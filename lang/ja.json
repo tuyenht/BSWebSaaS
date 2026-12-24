@@ -11822,7 +11822,7 @@
     "admin.payments.result_full": "注文 :code に :amount を記録しました。注文のプランとサービスが適用され、お客様に確認メールが届きます。",
     "admin.payments.result_full_no_mail": "注文 :code に :amount を記録しました。注文のプランとサービスが適用されました。",
     "admin.payments.result_under_lead": "不足しています。",
-    "admin.payments.result_under": "注文は引き続き入金待ちです。不足分の振込をお客様に依頼してください。",
+    "admin.payments.result_under": "注文は引き続き入金待ちです。複数回の振込を1件の注文に合算することはまだできません。この入金を返金し、全額 :amount を1回で振り込むようお客様に依頼してください。",
     "admin.payments.result_over_lead": "過入金です。",
     "admin.payments.result_over": "注文 :code に :amount を記録しました（:excess の超過）。プランは開始済みです。超過分は返金のため「要確認」にあります。",
     "admin.payments.result_late_lead": "遅延入金（期限後7日以内）。",

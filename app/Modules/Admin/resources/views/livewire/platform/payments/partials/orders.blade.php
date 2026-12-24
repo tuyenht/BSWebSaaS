@@ -1,6 +1,7 @@
 @php
     // The orders of a tab: a table where the list is wide, a card per order where it is not (board 1a, 1b).
-    // An order whose time is over, or that was cancelled, can still be recorded: its money then waits for staff.
+    // Money can be recorded for every order not paid: what the order no longer takes (it was cancelled, or the
+    // money came too late for it) waits for staff.
     $record = $mayRecord && $tab !== \App\Modules\Billing\Support\PaymentDesk::PAID;
     $now = \Carbon\CarbonImmutable::now();
     $lines = array_map(fn (array $r): array => $r + [

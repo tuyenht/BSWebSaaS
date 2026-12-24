@@ -742,7 +742,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     foreach ([
         'payments-record' => $desk()->call('openRecord', $orders['K7M2QX9P']),
         'payments-record-errors' => $typed('0', 'ghi chú')->assertHasErrors(['amount', 'reference']),
-        'payments-record-less' => $typed('2.520.000', 'FT1')->assertSee(__('admin.payments.result_under')),
+        'payments-record-less' => $typed('2.520.000', 'FT1')->assertSee(__('admin.payments.result_under', ['amount' => '2.640.000 ₫'])),
         'payments-settle' => $desk()->call('openSettle', 'item:'.DB::table('billing_attention_items')->where('kind', 'transfer')->value('ulid'))->set('way', 'dismiss')->call('settle')->assertHasErrors('note'),
         'payments-recorded' => $typed('2.700.000', 'FT2')->assertSet('recording', false),
     ] as $name => $component) {

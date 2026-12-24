@@ -11822,7 +11822,7 @@
     "admin.payments.result_full": "Recorded :amount for order :code. The plan and services in the order are now active; the customer gets a confirmation email.",
     "admin.payments.result_full_no_mail": "Recorded :amount for order :code. The plan and services in the order are now active.",
     "admin.payments.result_under_lead": "Not enough.",
-    "admin.payments.result_under": "The order is still awaiting payment; ask the customer to transfer the rest.",
+    "admin.payments.result_under": "The order is still awaiting payment. Several transfers cannot be added up for one order yet: refund this one and ask the customer to transfer the full :amount at once.",
     "admin.payments.result_over_lead": "Excess payment.",
     "admin.payments.result_over": "Recorded :amount for order :code, :excess more than due. The plan is running; the excess is under “Needs review” to be refunded to the customer.",
     "admin.payments.result_late_lead": "Late payment, within 7 days of the due date.",

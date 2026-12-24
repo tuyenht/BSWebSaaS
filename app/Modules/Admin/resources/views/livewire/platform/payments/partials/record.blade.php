@@ -63,7 +63,7 @@
             @include('admin::livewire.platform.payments.partials.field', ['id' => 'pay-reference', 'model' => 'reference', 'type' => 'text', 'label' => __('admin.payments.f_reference'), 'hint' => __('admin.payments.f_reference_hint'), 'mono' => true, 'bad' => $aboutReference])
 
             @if ($failure['text'] !== '')
-                <x-bs-admin::alert id="pay-failure" tabindex="-1" :color="$tone" :icon="$sign">@if ($reason === CheckoutRefused::UNDERPAID)<b>{{ __('admin.payments.result_under_lead') }}</b> {{ $failure['text'] }} {{ __('admin.payments.result_under') }}@else{{ $failure['text'] }}@endif</x-bs-admin::alert>
+                <x-bs-admin::alert id="pay-failure" tabindex="-1" :color="$tone" :icon="$sign">@if ($reason === CheckoutRefused::UNDERPAID)<b>{{ __('admin.payments.result_under_lead') }}</b> {{ $failure['text'] }} {{ __('admin.payments.result_under', ['amount' => PaymentReceived::vnd($open['amount_vnd'])]) }}@else{{ $failure['text'] }}@endif</x-bs-admin::alert>
             @endif
             @if ($needsNote)
                 @include('admin::livewire.platform.payments.partials.field', ['id' => 'pay-note', 'model' => 'note', 'type' => 'textarea', 'label' => __('admin.payments.f_why'), 'hint' => null])

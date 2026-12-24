@@ -13,6 +13,7 @@ use App\Modules\Billing\Notifications\PaymentReceived;
 use App\Modules\Billing\Support\ConfirmedPayment;
 use App\Modules\Billing\Support\PaymentDesk;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\BoundedRead;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -308,7 +309,8 @@ final class Index extends Component
         $view = view('admin::livewire.platform.payments.index', $data + [
             'allowed' => $allowed,
             'failed' => $failed,
-            'mayRecord' => $allowed && $this->may($user, 'platform.billing.manage'),
+            // the Actions refuse a support session, so it is offered no button
+            'mayRecord' => $allowed && $this->may($user, 'platform.billing.manage') && ! app(SupportSession::class)->active(),
         ]);
         $view->title(__('admin.payments.title'));
 
@@ -317,8 +319,9 @@ final class Index extends Component
 
     /**
      * How an order's time to pay reads on $now's day in Vietnam: the badge's colour and words, and the line
-     * under the date. An order that takes no late money (`late_until` = `pay_until`) is overdue from the minute its
-     * time is over, and nothing is said about a late transfer.
+     * under the date. An order still waiting past its `late_until` is overdue, and nothing is said about a late
+     * transfer: a change of a running plan from the minute its time is over (it takes no late money), a renewal
+     * once its late days are over (it is paid as long as its plan waits, with no date to promise).
      *
      * @param  array{status: string, pay_until: CarbonImmutable, late_until: CarbonImmutable}  $order
      * @return array{color: string, badge: string, date: string, note: string}
@@ -331,7 +334,7 @@ final class Index extends Component
             $list === PaymentDesk::PAID => ['success', __('admin.payments.tab_paid'), ''],
             $order['status'] === 'cancelled' => ['secondary', __('admin.payments.badge_cancelled'), ''],
             $list === PaymentDesk::CLOSED => ['secondary', __('admin.payments.badge_expired'), __('admin.payments.due_over')],
-            $order['late_until']->lessThanOrEqualTo($order['pay_until']) && $now->greaterThan($order['pay_until']) => ['warning', __('admin.payments.badge_overdue'), __('admin.payments.due_over')],
+            $now->greaterThan($order['late_until']) => ['warning', __('admin.payments.badge_overdue'), __('admin.payments.due_over')],
             $left > 0 => ['info', __('admin.payments.tab_waiting'), __('admin.payments.due_left', ['n' => $left])],
             $left === 0 => ['warning', __('admin.payments.badge_today'), __('admin.payments.due_today')],
             default => ['warning', __('admin.payments.badge_late'), __('admin.payments.due_late', ['date' => $order['late_until']->setTimezone(self::ZONE)->format('d/m')])],
@@ -354,9 +357,9 @@ final class Index extends Component
         if ($done->result === ConfirmedPayment::RECORDED) {
             $kept = self::line('warning', 'ri-close-circle', 'review');
 
-            // the money of an order paid already, whose plan changed since, or that takes no late money waits for
-            // staff too: the lead names neither, so it is left out
-            $tooLate = $order['late_until']->greaterThan($order['pay_until']) && $received->greaterThan($order['late_until']);
+            // the money of an order paid already (however late it came), whose plan changed since, or that takes no
+            // late money waits for staff too: the lead names none of these, so it is left out
+            $tooLate = $order['status'] !== 'paid' && $order['late_until']->greaterThan($order['pay_until']) && $received->greaterThan($order['late_until']);
 
             return [$order['status'] === 'cancelled' || $tooLate ? $kept : ['lead' => ''] + $kept];
         }

@@ -11822,7 +11822,7 @@
     "admin.payments.result_full": "已为订单 :code 登记 :amount。订单中的套餐和服务已生效；客户会收到确认邮件。",
     "admin.payments.result_full_no_mail": "已为订单 :code 登记 :amount。订单中的套餐和服务已生效。",
     "admin.payments.result_under_lead": "金额不足。",
-    "admin.payments.result_under": "订单仍在等待付款；请联系客户补足差额。",
+    "admin.payments.result_under": "订单仍在等待付款。系统暂不能将多次转账合计到一个订单：请退还这笔款项，并请客户一次性转账全额 :amount。",
     "admin.payments.result_over_lead": "多付。",
     "admin.payments.result_over": "已为订单 :code 登记 :amount，多付 :excess。套餐已生效；多付部分在“需要复核”中，等待退还客户。",
     "admin.payments.result_late_lead": "到账较晚，仍在到期后 7 天内。",

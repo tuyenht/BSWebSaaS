@@ -11822,7 +11822,7 @@
     "admin.payments.result_full": "Đã ghi nhận :amount cho đơn :code. Gói và dịch vụ trong đơn đã được áp dụng; khách nhận email xác nhận.",
     "admin.payments.result_full_no_mail": "Đã ghi nhận :amount cho đơn :code. Gói và dịch vụ trong đơn đã được áp dụng.",
     "admin.payments.result_under_lead": "Thiếu.",
-    "admin.payments.result_under": "Đơn vẫn chờ tiền; liên hệ khách chuyển phần còn thiếu.",
+    "admin.payments.result_under": "Đơn vẫn chờ tiền. Hệ thống chưa cộng được nhiều lần chuyển vào một đơn: hoàn lại khoản này và nhờ khách chuyển một lần đủ :amount.",
     "admin.payments.result_over_lead": "Thừa.",
     "admin.payments.result_over": "Đã ghi nhận :amount cho đơn :code, thừa :excess. Gói đã chạy; phần thừa nằm ở «Cần xem lại» để hoàn cho khách.",
     "admin.payments.result_late_lead": "Tiền về muộn, còn trong 7 ngày sau hạn.",

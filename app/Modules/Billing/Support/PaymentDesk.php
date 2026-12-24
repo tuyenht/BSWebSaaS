@@ -22,12 +22,15 @@ use stdClass;
  * Every method asks `platform.billing.view` (or a super admin) first; recording money and settling it are the
  * Actions' (ConfirmPayment, ResolveAttention, ResolveAttentionItem), which ask `platform.billing.manage`.
  *
- *  - WAITING: open, or past its time to pay by at most ExpireBilling::LATE_DAYS days; CLOSED: cancelled, or past
- *    it by longer; PAID;
- *  - `late_until`: until when money received after the time to pay still pays the order. The days of WAITING, but
- *    none for a change of a running plan (`late_until` = `pay_until`): only money the bank received in time pays
- *    it (ApplyPaidCheckout::changeStillFits), and it waits as long for staff to confirm such money. For a first
- *    plan never past the moment ExpireBilling may end it (FirstPayment::deadline);
+ *  - WAITING: not paid, and past its time to pay by at most ExpireBilling::LATE_DAYS days; a renewal whatever its
+ *    age, as it is paid as long as its plan waits for that period (whatever ends the wait cancels it: RollPeriod,
+ *    OpenRenewal, CancelSubscription, a change of the plan). CLOSED: cancelled, or, but for a renewal, past its
+ *    time by longer. PAID;
+ *  - `late_until`: until when money received after the time to pay counts as late money (lateUntil()), the last an
+ *    order of services takes (ConfirmPayment). None for a change of a running plan (`late_until` = `pay_until`):
+ *    only money the bank received in time pays it (ApplyPaidCheckout::changeStillFits), and it waits as long for
+ *    staff to confirm such money. For a first plan never past the moment ExpireBilling may end it
+ *    (FirstPayment::deadline). A renewal still waiting after it takes money with no date to promise;
  *  - each list goes newest first and grows by PAGE rows at a time, to PAGES_MAX pages, never by an offset; what
  *    an order buys, the customer and the website's address come with a fixed number of queries;
  *  - counts stop at COUNT_MAX;
@@ -190,6 +193,15 @@ final readonly class PaymentDesk
             ->orderByDesc('c.created_at')->orderByDesc('c.id')->limit(self::TARGETS_MAX)->get(self::columns())->all());
     }
 
+    /**
+     * Until when, by the bank's time, money received after an order's time to pay ($expiresAt, as the database
+     * writes it) is still money for that order: ExpireBilling::LATE_DAYS days more, the last moment included.
+     */
+    public static function lateUntil(mixed $expiresAt): CarbonImmutable
+    {
+        return CarbonImmutable::parse(Cast::string($expiresAt))->addDays(ExpireBilling::LATE_DAYS);
+    }
+
     private static function size(int $pages): int
     {
         return self::PAGE * min(max(1, $pages), self::PAGES_MAX);
@@ -251,13 +263,15 @@ final readonly class PaymentDesk
 
     private static function in(string $list): Builder
     {
+        // an order whose time to pay ended by then is past its late days; a renewal waits on all the same
         $taken = CarbonImmutable::now()->subDays(ExpireBilling::LATE_DAYS);
 
         return match ($list) {
             self::PAID => self::checkouts()->where('c.status', 'paid'),
             self::CLOSED => self::checkouts()->where(static fn (Builder $q): Builder => $q->where('c.status', 'cancelled')
-                ->orWhere(static fn (Builder $q): Builder => $q->whereIn('c.status', ['open', 'expired'])->where('c.expires_at', '<=', $taken))),
-            default => self::checkouts()->whereIn('c.status', ['open', 'expired'])->where('c.expires_at', '>', $taken),
+                ->orWhere(static fn (Builder $q): Builder => $q->whereIn('c.status', ['open', 'expired'])->where('c.expires_at', '<=', $taken)->where('c.purpose', '<>', 'renew'))),
+            default => self::checkouts()->whereIn('c.status', ['open', 'expired'])
+                ->where(static fn (Builder $q): Builder => $q->where('c.expires_at', '>', $taken)->orWhere('c.purpose', 'renew')),
         };
     }
 
@@ -309,7 +323,7 @@ final readonly class PaymentDesk
             // a first plan's order takes no money past the moment its plan may be ended, late days included
             $first = $r->purpose === 'new' && $r->plan_made !== null;
             $until = $first ? FirstPayment::deadline($r->expires_at, $r->plan_made) : $own;
-            $late = $own->addDays(ExpireBilling::LATE_DAYS);
+            $late = self::lateUntil($r->expires_at);
 
             return [
                 'ulid' => Cast::string($r->ulid), 'code' => Cast::string($r->code), 'subject' => $subject['title'], 'term' => $subject['term'],

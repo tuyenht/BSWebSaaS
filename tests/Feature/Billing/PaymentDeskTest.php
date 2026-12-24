@@ -119,10 +119,10 @@ it('keeps an order waiting for 7 days past its time to pay, then lists it as clo
         ->and($row)->not->toHaveKey('id');
 });
 
-it('takes late money for a first plan no longer than its plan may still wait', function (int $planDays, int $overdue, int $lateDays): void {
+it('takes late money for a first plan no longer than its plan may still wait', function (int $planDays, int $overdue, int $payDay, int $lateDay): void {
     $ulid = (string) Str::ulid();
     $made = CarbonImmutable::now()->startOfSecond()->subDays($planDays);
-    $due = CarbonImmutable::now()->startOfSecond()->subDays($overdue);
+    $due = $made->addDays($planDays - $overdue);
     DB::connection('pgsql_admin')->transaction(function ($admin) use ($ulid, $made, $due): void {
         $admin->statement('set local session_replication_role = replica');
         $plan = $admin->table('subscriptions')->insertGetId([
@@ -132,18 +132,19 @@ it('takes late money for a first plan no longer than its plan may still wait', f
         $admin->table('billing_checkouts')->insert([
             'ulid' => $ulid, 'code' => 'FFFF7777', 'tenant_id' => 1, 'site_id' => 1, 'subscription_id' => $plan, 'purpose' => 'new', 'cycle' => 'monthly',
             'net_vnd' => 100_000, 'vat_vnd' => 10_000, 'amount_vnd' => 110_000, 'pricing_version' => 1, 'status' => 'open', 'gateway' => 'self',
-            'created_at' => $due->subDays(7), 'expires_at' => $due, 'opened_xact' => DB::raw("'1'::xid8"),
+            'created_at' => $made, 'expires_at' => $due, 'opened_xact' => DB::raw("'1'::xid8"),
         ]);
     });
 
     $row = app(PaymentDesk::class)->order(pdkStaff(), $ulid);
-    expect($row['pay_until'])->toEqual($due)
-        ->and($row['late_until'])->toEqual($due->addDays($lateDays))
+    expect($row['pay_until'])->toEqual($made->addDays($payDay))
+        ->and($row['late_until'])->toEqual($made->addDays($lateDay))
         ->and($row['late_until']->lessThanOrEqualTo($made->addDays(ExpireBilling::PENDING_MAX_DAYS)))->toBeTrue();
 })->with([
-    'its first order: all 7 days' => [10, 3, 7],
-    'ordered again near the end: the days that are left' => [26, 2, 4],
-    'due on the plan\'s last day: none' => [29, 1, 0],
+    'its first order: all 7 days' => [10, 3, 7, 14],
+    'ordered again near the end: the days that are left' => [26, 2, 24, 28],
+    'due on the plan\'s last day: none' => [29, 1, 28, 28],
+    'due after the plan\'s last day: that day' => [20, -10, 28, 28],
 ]);
 
 it('finds an order by its code, the transfer\'s content or the amount, however it is typed', function (string $typed, array $codes): void {

@@ -2,13 +2,16 @@
 
 use App\Modules\Billing\Actions\CancelCheckout;
 use App\Modules\Billing\Actions\ConfirmPayment;
+use App\Modules\Billing\Actions\ExpireBilling;
 use App\Modules\Billing\Actions\OpenCheckout;
+use App\Modules\Billing\Actions\ResolveAttentionItem;
 use App\Modules\Billing\Events\CheckoutPaid;
 use App\Modules\Billing\Exceptions\CheckoutRefused;
 use App\Modules\Billing\Notifications\PaymentReceived;
 use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\ConfirmedPayment;
 use App\Modules\Billing\Support\OpenedCheckout;
+use App\Modules\Billing\Support\PaymentDesk;
 use App\Modules\Billing\Support\SiteComposition;
 use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Identity\Models\User;
@@ -17,6 +20,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\TenantHistory;
+use Carbon\CarbonImmutable;
 use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Notifications\AnonymousNotifiable;
@@ -414,6 +418,75 @@ it('applies an order of services: paid and invoiced, no subscription changed', f
         ->and(DB::table('subscriptions')->count())->toBe(0)
         ->and(DB::table('einvoices')->count())->toBe(1)
         ->and(DB::table('sites')->where('id', 1)->value('plan_id'))->toBeNull();
+});
+
+/**
+ * Website 1's order of services, its time to pay over 20 days ago, and that time.
+ *
+ * @return array{0: OpenedCheckout, 1: CarbonImmutable}
+ */
+function cpOldServices(User $staff): array
+{
+    $opened = app(OpenCheckout::class)->services($staff, 'SITEA000000000000000000001', ['service.write' => 1], null, CP_RETURN);
+    $due = CarbonImmutable::now()->startOfMinute()->subDays(20);
+    backdateCheckout($opened->ulid, $due->subDays(7), $due);
+
+    return [$opened, $due];
+}
+
+it('applies an order of services with money the bank received by the end of its late days, however long after staff confirm it', function (int $daysAfterDue): void {
+    $staff = cfpStaff();
+    [$opened, $due] = cpOldServices($staff);
+
+    $done = app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FTSERVICE', $due->addDays($daysAfterDue));
+
+    expect($done->result)->toBe(ConfirmedPayment::APPLIED)
+        ->and(cpCheckout($opened)->status)->toBe('paid')
+        ->and(cpTransfers())->toBe([]);
+})->with(['in its time to pay' => [-1], 'at the very end of its late days' => [ExpireBilling::LATE_DAYS]]);
+
+it('keeps for staff the money of an order of services received a minute after its late days: nothing applied, invoiced or mailed, then refunded', function (): void {
+    Event::fake([CheckoutPaid::class]);
+    Notification::fake();
+    $staff = cfpStaff();
+    [$opened, $due] = cpOldServices($staff);
+
+    $done = app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FTSERVICE', $due->addDays(ExpireBilling::LATE_DAYS)->addMinute());
+
+    $rows = app(PaymentDesk::class)->review($staff)['rows'];
+    expect($done->result)->toBe(ConfirmedPayment::RECORDED)
+        ->and($done->mailed)->toBeFalse()
+        ->and(cpCheckout($opened))->toEqual((object) ['status' => 'open', 'gateway_ref' => null, 'received_vnd' => null, 'attention' => null, 'applied' => false])
+        ->and(DB::table('einvoices')->count())->toBe(0)
+        ->and(json_decode((string) DB::table('audit_logs')->where('action', 'billing.checkout.transfer_recorded')->value('meta'), true)['why'])->toBe('late')
+        ->and(array_map(fn (array $r): array => [$r['kind'], $r['code'], $r['amount_vnd'], $r['reference']], $rows))
+        ->toBe([['transfer', $opened->code, $opened->amountVnd, 'FTSERVICE']]);
+    Event::assertNotDispatched(CheckoutPaid::class);
+    Notification::assertNothingSent();
+
+    app(ResolveAttentionItem::class)->refund($staff, (string) $rows[0]['item']);
+    expect(app(PaymentDesk::class)->review($staff)['rows'])->toBe([])
+        ->and(cpTransfers()[0]['resolution'])->toBe('refunded')
+        ->and(cpCheckout($opened)->status)->toBe('open');
+});
+
+it('moves a transfer to an order of services by the same rule: refused after its late days, naming the order it waits on, applied when it came in time', function (): void {
+    $staff = cfpStaff();
+    [$gone] = cpOldServices($staff);
+    app(CancelCheckout::class)->handle($staff, $gone->ulid);
+    cpConfirm($staff, $gone, $gone->amountVnd, 'FTMOVE');
+    [$opened, $due] = cpOldServices($staff);
+    $limit = $due->addDays(ExpireBilling::LATE_DAYS);
+    $item = (string) DB::table('billing_attention_items')->value('ulid');
+
+    $refused = cpRefusal(fn () => app(ConfirmPayment::class)->move($staff, $item, $opened->ulid, $limit->addMinute()));
+    expect($refused?->reason)->toBe(CheckoutRefused::REFERENCE_WAITING)
+        ->and($refused?->text())->toContain($gone->code)
+        ->and(cpCheckout($opened)->status)->toBe('open')
+        ->and(cpTransfers())->toBe([['checkout' => $gone->code, 'vnd' => $gone->amountVnd, 'ref' => 'FTMOVE', 'resolution' => null]]);
+
+    expect(app(ConfirmPayment::class)->move($staff, $item, $opened->ulid, $limit)->result)->toBe(ConfirmedPayment::APPLIED)
+        ->and(cpTransfers()[0]['resolution'])->toBe('moved');
 });
 
 it('refuses what cannot be a transfer before anything is read: a reference not plain ASCII, an amount of nothing, an unknown order', function (string $ref, int $vnd, string $reason): void {

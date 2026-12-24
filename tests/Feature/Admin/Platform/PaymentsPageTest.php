@@ -6,22 +6,28 @@ use App\Modules\Admin\Livewire\Platform\Payments\Index;
 use App\Modules\Billing\Actions\CancelCheckout;
 use App\Modules\Billing\Actions\ChangeSitePlan;
 use App\Modules\Billing\Actions\ConfirmPayment;
+use App\Modules\Billing\Actions\OpenCheckout;
+use App\Modules\Billing\Actions\OpenRenewal;
 use App\Modules\Billing\Actions\ResolveAttentionItem;
 use App\Modules\Billing\Notifications\PaymentReceived;
 use App\Modules\Billing\Support\CatalogSettings;
+use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\PaymentDesk;
 use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use Carbon\CarbonImmutable;
 use Database\Seeders\BillingCatalogSeeder;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Js;
 use Illuminate\Support\Str;
+use Illuminate\Support\Testing\Fakes\NotificationFake;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -110,6 +116,86 @@ function payAccount(string $email = 'an@anvinh.test'): void
     ]);
 }
 
+/** What an order of a plan needs: the starting catalog with the plans biz and ind open, and customer 1's invoice details. */
+function payPlans(): void
+{
+    (new BillingCatalogSeeder)->run();
+    DB::connection('pgsql_admin')->table('plans')->whereIn('key', ['biz', 'ind'])->update(['is_active' => true]);
+    CatalogSettings::bumpVersion();
+    payAccount();
+}
+
+/** Website 1's plan biz, running a month from $start to $end (SQL); its subscription id. */
+function payRunning(string $start, string $end): int
+{
+    $item = (int) DB::table('billing_items')->where('code', 'plan.biz')->value('id');
+
+    return (int) DB::table('subscriptions')->insertGetId([
+        'ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'site_id' => 1, 'item_id' => $item, 'kind' => 'plan', 'quantity' => 1, 'cycle' => 'monthly',
+        'price_id' => DB::table('billing_item_prices')->where('item_id', $item)->whereRaw('effective_from <= clock_timestamp()')->orderByDesc('effective_from')->orderByDesc('id')->value('id'),
+        'status' => 'active', 'current_period_start' => DB::raw($start), 'current_period_end' => DB::raw($end),
+    ]);
+}
+
+/**
+ * Website 1's running plan, its renewal opened 5 days before its period ends (to be paid within 7 days), and
+ * its period now over, unpaid: the plan past due. By the real clock, the database's.
+ *
+ * @return array{plan: int, ulid: string, amount: int}
+ */
+function payRenewal(): array
+{
+    payPlans();
+    DB::table('platform_settings')->upsert(
+        [['group_name' => 'billing', 'key' => CheckoutSwitch::KEY, 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]],
+        ['group_name', 'key'], ['value', 'updated_at'],
+    );
+    $plan = payRunning("now() - interval '26 days'", "now() + interval '5 days'");
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['plan_id' => DB::table('billing_items')->where('code', 'plan.biz')->value('plan_id')]);
+    $opened = app(OpenRenewal::class)->handle($plan) ?? throw new LogicException('The renewal is due.');
+    payPass($plan, '5 days 1 minute');
+
+    return ['plan' => $plan, 'ulid' => $opened->ulid, 'amount' => $opened->amountVnd];
+}
+
+/** $interval passes for subscription $plan, then the daily runs: its period, the day it was told and its orders lie that much further back. */
+function payPass(int $plan, string $interval): void
+{
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($plan, $interval): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->update(<<<'SQL'
+            update subscriptions
+            set current_period_start = current_period_start - ?::interval, current_period_end = current_period_end - ?::interval,
+                ends_unpaid_at = ends_unpaid_at - ?::interval, ending_reminded_at = ending_reminded_at - ?::interval
+            where id = ?
+            SQL, [$interval, $interval, $interval, $interval, $plan]);
+        $admin->update(<<<'SQL'
+            update billing_checkouts c
+            set created_at = c.created_at - ?::interval, expires_at = c.expires_at - ?::interval,
+                composition = jsonb_set(c.composition, '{renewal,from}', to_jsonb(to_char(s.current_period_end at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')))
+            from subscriptions s
+            where s.id = c.subscription_id and s.id = ?
+            SQL, [$interval, $interval, $plan]);
+    });
+    test()->artisan('billing:expire')->assertSuccessful();
+    test()->artisan('billing:roll')->assertSuccessful();
+}
+
+/** From here on $staff is signed in on a session in which support staff act as them. */
+function payUnderSupport(User $staff): void
+{
+    $session = app('session')->driver();
+    request()->setLaravelSession($session);
+    auth()->login($staff);
+    app(SupportSession::class)->start(User::factory()->create(), $staff, 1, 'Hỗ trợ kiểm tra thanh toán', now()->addMinutes(30));
+    // Livewire's test requests skip the middleware, so nothing starts the session on them
+    app()->rebinding('request', function ($app, Request $request) use ($session): void {
+        if (! $request->hasSession()) {
+            $request->setLaravelSession($session);
+        }
+    });
+}
+
 /**
  * Website 1 on a ready plan, and its order to move up to a bigger one: opened 10 days ago, its time to pay over
  * $overdue days ago. By the real clock, the database's: a plan change is held against the period it runs in.
@@ -118,16 +204,8 @@ function payAccount(string $email = 'an@anvinh.test'): void
  */
 function payChange(User $staff, int $overdue): array
 {
-    (new BillingCatalogSeeder)->run();
-    DB::connection('pgsql_admin')->table('plans')->whereIn('key', ['biz', 'ind'])->update(['is_active' => true]);
-    CatalogSettings::bumpVersion();
-    payAccount();
-    $item = (int) DB::table('billing_items')->where('code', 'plan.biz')->value('id');
-    DB::table('subscriptions')->insert([
-        'ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'site_id' => 1, 'item_id' => $item, 'kind' => 'plan', 'quantity' => 1, 'cycle' => 'monthly',
-        'price_id' => DB::table('billing_item_prices')->where('item_id', $item)->whereRaw('effective_from <= clock_timestamp()')->orderByDesc('effective_from')->orderByDesc('id')->value('id'),
-        'status' => 'active', 'current_period_start' => DB::raw("now() - interval '15 days'"), 'current_period_end' => DB::raw("now() + interval '15 days'"),
-    ]);
+    payPlans();
+    payRunning("now() - interval '15 days'", "now() + interval '15 days'");
     $opened = app(ChangeSitePlan::class)->plan($staff, 'SITEA000000000000000000001', 'plan.ind', 'https://a.test/admin/thanh-toan');
     backdateCheckout($opened->ulid, now()->subDays(10), now()->subDays($overdue));
 
@@ -205,6 +283,93 @@ it('says the customer gets a mail only when one is sent', function (?string $ema
     }
 })->with(['an address for invoices' => ['an@anvinh.test'], 'no invoice details' => [null]]);
 
+it('says nothing of a mail when sending it failed: the payment stands', function (): void {
+    payAccount();
+    Notification::swap(new class extends NotificationFake
+    {
+        #[Override]
+        public function send($notifiables, $notification): void
+        {
+            throw new RuntimeException('the queue is down');
+        }
+    });
+    $ulid = payOrder('K7M2QX9P');
+    $with = ['amount' => '110.000 ₫', 'code' => 'K7M2QX9P'];
+    payTyped(payStaff(), $ulid)->call('record')->assertSet('recording', false)
+        ->assertSee(__('admin.payments.result_full_no_mail', $with))->assertDontSee(__('admin.payments.result_full', $with));
+    expect(payStatus($ulid))->toBe('paid');
+});
+
+it('offers no button in a support session, where every recording and settling is refused', function (): void {
+    $staff = payStaff();
+    $gone = payOrder('Q2WN6HTA');
+    app(CancelCheckout::class)->handle($staff, $gone);
+    app(ConfirmPayment::class)->handle($staff, $gone, 110_000, 'FTGONE', now());
+    $key = 'item:'.DB::table('billing_attention_items')->value('ulid');
+    $ulid = payOrder('K7M2QX9P');
+    Livewire::actingAs($staff)->test(Index::class)->assertSeeHtml('openRecord(')->call('setTab', Index::REVIEW)->assertSeeHtml('openSettle(');
+
+    payUnderSupport($staff);
+    Livewire::actingAs($staff)->test(Index::class)->assertSee('K7M2QX9P')->assertDontSeeHtml('openRecord(')
+        ->call('setTab', Index::REVIEW)->assertSee('FTGONE')->assertDontSeeHtml('openSettle(');
+    payTyped($staff, $ulid)->call('record')->assertForbidden();
+    Livewire::actingAs($staff)->test(Index::class)->call('openSettle', $key)->call('settle')->assertForbidden();
+    expect(payStatus($ulid))->toBe('open')
+        ->and(DB::table('billing_attention_items')->value('resolution'))->toBeNull();
+});
+
+it('starts a first plan paid through the screen', function (): void {
+    $this->travelBack();
+    payPlans();
+    $staff = payStaff();
+    $opened = app(OpenCheckout::class)->plan($staff, 'SITEA000000000000000000001', 'plan.biz', 'monthly', 'https://a.test/admin/thanh-toan');
+    payTyped($staff, $opened->ulid, (string) $opened->amountVnd, at: payDaysAgo(0))->call('record')->assertSet('recording', false)
+        ->assertSee(__('admin.payments.result_full', ['amount' => PaymentReceived::vnd($opened->amountVnd), 'code' => $opened->code]));
+    expect(payStatus($opened->ulid))->toBe('paid')
+        ->and(DB::table('subscriptions')->value('status'))->toBe('active');
+});
+
+it('keeps a renewal among those waiting, overdue, after its late days, and its money renews the plan past due', function (): void {
+    $this->travelBack();
+    $staff = payStaff();
+    $renewal = payRenewal();
+    // its time to pay was over 10 days ago, its period 12 days ago
+    payPass($renewal['plan'], '12 days');
+    $desk = app(PaymentDesk::class);
+    $row = $desk->order($staff, $renewal['ulid']);
+    expect(DB::table('subscriptions')->value('status'))->toBe('past_due')
+        ->and($row['late_until']->isPast())->toBeTrue()
+        ->and(array_column($desk->orders($staff, PaymentDesk::WAITING)['rows'], 'ulid'))->toBe([$renewal['ulid']])
+        ->and($desk->orders($staff, PaymentDesk::CLOSED)['rows'])->toBe([])
+        ->and($desk->counts($staff)['waiting'])->toBe(1)
+        ->and(Index::due($row, PaymentDesk::WAITING, CarbonImmutable::now()))
+        ->toMatchArray(['color' => 'warning', 'badge' => __('admin.payments.badge_overdue'), 'note' => __('admin.payments.due_over')]);
+    Livewire::actingAs($staff)->test(Index::class)->assertSee([$row['code'], __('admin.payments.badge_overdue')])
+        ->assertDontSee(__('admin.payments.badge_late'))->assertDontSee(Str::before(__('admin.payments.due_late'), ':date'));
+
+    payTyped($staff, $renewal['ulid'], (string) $renewal['amount'], at: payDaysAgo(0))->call('record')->assertSet('recording', false)
+        ->assertSee(__('admin.payments.result_full', ['amount' => PaymentReceived::vnd($renewal['amount']), 'code' => $row['code']]));
+    expect(payStatus($renewal['ulid']))->toBe('paid');
+    $this->artisan('billing:roll')->assertSuccessful();
+    expect(DB::table('subscriptions')->value('status'))->toBe('active');
+});
+
+it('lists a renewal as cancelled once its plan ended unpaid', function (): void {
+    $this->travelBack();
+    $staff = payStaff();
+    $renewal = payRenewal();
+    payPass($renewal['plan'], '11 days');   // reminded, 3 days before the day it was told
+    $desk = app(PaymentDesk::class);
+    expect(array_column($desk->orders($staff, PaymentDesk::WAITING)['rows'], 'ulid'))->toBe([$renewal['ulid']]);
+
+    payPass($renewal['plan'], '10 days');   // the 7 days staff have after that day are over
+    $closed = $desk->orders($staff, PaymentDesk::CLOSED)['rows'];
+    expect(DB::table('subscriptions')->value('status'))->toBe('expired')
+        ->and($desk->orders($staff, PaymentDesk::WAITING)['rows'])->toBe([])
+        ->and(array_column($closed, 'ulid'))->toBe([$renewal['ulid']])
+        ->and(Index::due($closed[0], PaymentDesk::CLOSED, CarbonImmutable::now())['badge'])->toBe(__('admin.payments.badge_cancelled'));
+});
+
 it('reads the amount by one pattern in the browser and on the server, and never a part of a đồng as more money', function (): void {
     $ulid = payOrder('K7M2QX9P');
     $page = payTyped(payStaff(), $ulid, '110000.5')
@@ -248,9 +413,12 @@ it('puts a time that cannot be under the date field', function (string $at, stri
 
 it('keeps the order waiting and the dialog open when less than the amount due came in', function (): void {
     $ulid = payOrder('K7M2QX9P');
+    // staff ask for one transfer of the whole amount: two cannot be added up for one order
+    $under = __('admin.payments.result_under', ['amount' => '110.000 ₫']);
+    expect($under)->toContain('110.000 ₫');
     payTyped(payStaff(), $ulid, '100000')->call('record')
         ->assertSet('recording', true)->assertSet('amount', '100000')
-        ->assertSee([__('admin.payments.result_under_lead'), __('billing.refusal.underpaid'), __('admin.payments.result_under')])
+        ->assertSee([__('admin.payments.result_under_lead'), __('billing.refusal.underpaid'), $under])
         ->assertSeeHtml('aria-describedby="pay-failure pay-amount-h"')->assertDontSeeHtml('aria-describedby="pay-failure pay-reference-h"')
         ->assertDispatched('payments-focus', id: 'pay-failure');
     expect(payStatus($ulid))->toBe('open');
@@ -318,13 +486,27 @@ it('says what an excess and a late transfer did', function (): void {
         ->assertSee(__('admin.payments.result_late', ['code' => 'P9ZD3KEV', 'due' => '20/12', 'received' => '24/12']));
 });
 
-it('calls a transfer late up to the last minute an order still takes one', function (string $at, bool $late): void {
+it('takes a late transfer up to the last minute of an order\'s late days, and sends a later one to «Cần xem lại»', function (string $at, bool $taken): void {
     // made 14 days and an hour ago, to be paid by 17/12 09:00 in Vietnam, still taken until 24/12 09:00
-    payTyped(payStaff(), payOrder('K7M2QX9P', 14), at: $at)->call('record')->assertSet('recording', false)
-        ->assertSee($late
-            ? __('admin.payments.result_late', ['code' => 'K7M2QX9P', 'due' => '17/12', 'received' => '24/12'])
-            : __('admin.payments.result_full_no_mail', ['code' => 'K7M2QX9P', 'amount' => '110.000 ₫']));
+    $ulid = payOrder('K7M2QX9P', 14);
+    $page = payTyped(payStaff(), $ulid, at: $at)->call('record')->assertSet('recording', false);
+    if ($taken) {
+        $page->assertSee(__('admin.payments.result_late', ['code' => 'K7M2QX9P', 'due' => '17/12', 'received' => '24/12']));
+    } else {
+        $page->assertSee([__('admin.payments.result_review_lead'), __('admin.payments.result_review')])
+            ->call('setTab', Index::REVIEW)->assertSee([__('admin.payments.kind_transfer_other'), 'FT26358K2Q9X']);
+    }
+    expect(payStatus($ulid))->toBe($taken ? 'paid' : 'open');
 })->with(['the last minute' => ['2026-12-24T09:00', true], 'a minute later' => ['2026-12-24T09:01', false]]);
+
+it('names no wrong reason for a second transfer on a paid order, however late it came', function (): void {
+    $staff = payStaff();
+    $ulid = payOrder('K7M2QX9P', 14);
+    app(ConfirmPayment::class)->handle($staff, $ulid, 110_000, 'FTFIRST', now()->subDays(3));
+    payTyped($staff, $ulid)->call('record')->assertSet('recording', false)
+        ->assertSee(__('admin.payments.result_review'))->assertDontSee(__('admin.payments.result_review_lead'));
+    expect(DB::table('billing_attention_items')->where('kind', 'transfer')->value('bank_ref'))->toBe('FT26358K2Q9X');
+});
 
 it('promises no late transfer for a change of a running plan once its time to pay is over', function (): void {
     $this->travelBack();
