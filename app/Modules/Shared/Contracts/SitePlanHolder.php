@@ -12,7 +12,7 @@ namespace App\Modules\Shared\Contracts;
  * A website carries its customer's plan in `sites.plan_id`, but for one that stands apart (sitesApart()):
  *  - `paid`: it pays for a plan of its own now, a plan subscription active or past due, and carries that one;
  *  - `free`: it carries the free plan, and either it was made as a website to be paid for by itself and was
- *    never put back on its customer's paid plan, or its customer's plan is not a free one (no plan is not a
+ *    not put back on its customer's paid plan since it last had a plan of its own, or its customer's plan is not a free one (no plan is not a
  *    free one), which is where the end of its own paid plan past the customer's limit left it.
  * A change of the customer's plan (Tenancy\Actions\ChangeCustomerPlan) and `tenancy:backfill-site-plans
  * --resync` leave both where they are: a website gets no paid plan nobody pays for. Every other website

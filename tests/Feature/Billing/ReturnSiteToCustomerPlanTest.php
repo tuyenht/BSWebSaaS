@@ -280,6 +280,13 @@ it('follows its customer once its own plan ends on the very plan the customer ha
         ->and(DB::table('sites')->where('id', 2)->value('plan_id'))->toBe($same);
 });
 
+it('records nothing for an ordinary website that is on its customer\'s plan already', function (): void {
+    $rows = TenantHistory::query()->count();
+    app(SetSitePlan::class)->backToCustomer(1, 'Gói riêng dừng ở cuối kỳ');
+
+    expect(TenantHistory::query()->count())->toBe($rows);
+});
+
 it('follows its customer once its own plan ends while the customer has no plan', function (): void {
     $own = srpPlan('srp-own', 1);
     srpMadeToBePaid(SRP_B);

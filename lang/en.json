@@ -3719,6 +3719,7 @@
     "admin.customers_history_title": "History",
     "admin.customers_history_empty": "No changes have been recorded yet.",
     "admin.customers_history_plan_changed": "Plan changed :from → :to",
+    "admin.customers_history_site_follows": "Website :site back on the customer's plan :plan",
     "admin.customers_history_other": "Other change",
     "admin.customers_history_customer_created": "Customer created, plan :plan",
     "admin.customers_history_customer_created_no_plan": "Customer created, no plan",

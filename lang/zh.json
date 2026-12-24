@@ -3719,6 +3719,7 @@
     "admin.customers_history_title": "历史记录",
     "admin.customers_history_empty": "尚无已记录的更改。",
     "admin.customers_history_plan_changed": "更改套餐 :from → :to",
+    "admin.customers_history_site_follows": "网站 :site 重新使用客户的套餐 :plan",
     "admin.customers_history_other": "其他更改",
     "admin.customers_history_customer_created": "创建客户，套餐 :plan",
     "admin.customers_history_customer_created_no_plan": "创建客户，暂无套餐",
