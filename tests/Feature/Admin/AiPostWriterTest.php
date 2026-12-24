@@ -250,6 +250,7 @@ it('takes nothing the browser says about the post, its language, its category or
     'the language' => ['locale', 'en', CannotUpdateLockedPropertyException::class],
     'the draft' => ['seen', ['ulid' => 'x', 'run' => 1, 'status' => 'done', 'words_charged' => 0], CannotUpdateLockedPropertyException::class],
     'the order of the rows' => ['order', ['r9'], CannotUpdateLockedPropertyException::class],
+    'the words planned for the rows, which are their price' => ['planned', ['r1' => ['words' => 20, 'part' => null]], CannotUpdateLockedPropertyException::class],
     'the category' => ['category', '01ARZ3NDEKTSV4RRFFQ69G5FAV', CannotMutateReactivePropException::class],
 ]);
 
@@ -331,9 +332,21 @@ it('edits the outline for free: texts, order, points, rows; and writes from what
 it('takes no words or part of a row past the server', function (): void {
     $panel = awpOutlined($this->user);
     $key = $panel->get('order')[1];
-    awpOn(fn () => $panel->set("rows.{$key}.words", 99999)->call('write', $panel->get('seen'))->assertSet('step', 'outline')->assertSet('problem.field', 'outline.words'));
     awpOn(fn () => $panel->set("rows.{$key}", 'x')->call('write', $panel->get('seen'))->assertSet('step', 'outline')->assertSet('problem.row', $key));
     expect(awpRow()->status)->toBe('outlined');
+
+    // the words planned are the price: neither fewer nor more of them, nor another part, comes from the browser
+    $stored = fn (): array => array_map(fn (array $row): array => [$row['words'], $row['part'] ?? null], json_decode((string) awpRow()->outline, true)['rows']);
+    $before = $stored();
+    awpOn(function () use ($panel, $key): void {
+        foreach ($panel->get('order') as $row) {
+            $panel->set("rows.{$row}.words", 20)->set("rows.{$row}.part", 'faq');
+        }
+        $panel->set("rows.{$key}.heading", 'Tiêu đề mới')->call('keepOutline')->assertSet('notice', '')
+            ->assertSee(__('entries.write_ai.foot_outline', ['words' => '90', 'price' => '540', 'per' => '6', 'rows' => 3]))
+            ->call('write', $panel->get('seen'))->assertSet('step', 'draft');
+    });
+    expect($stored())->toBe($before)->and(awpHeadings()[1])->toBe('Tiêu đề mới');
 });
 
 it('shows the text of a draft as text, and stops and goes on', function (): void {
@@ -360,6 +373,24 @@ it('asks what to do with a draft from another time, and clears it only by starti
     expect(awpRow())->status->toBe('outlined')->ulid->toBe($old);
     awpOn(fn () => $panel->call('start', $panel->get('seen'))->assertSeeHtml('data-aw-card="outlining"'));
     expect(awpRow())->status->toBe('outline_queued')->and(json_decode(awpRow()->brief, true)['topic'])->toBe('Bài khác');
+});
+
+it('keeps the brief typed here when a draft was begun in another tab meanwhile', function (): void {
+    $here = awpPanel($this->user);
+    awpOn(fn () => $here->set('form.topic', 'Chủ đề gõ ở đây')->call('shut'));
+    awpOutlined($this->user);
+
+    awpOn(fn () => $here->call('open')->assertSet('asks', true)->call('startOver')->assertSet('step', 'brief')->assertSet('form.topic', 'Chủ đề gõ ở đây'));
+});
+
+it('drops no written draft by the keyboard shortcut of the brief, only by its button', function (): void {
+    $panel = awpWritten($this->user);
+    $run = awpRow()->run;
+    awpOn(fn () => $panel->call('goTo', 'brief')->assertSeeHtml('data-aw-card="waiting_brief"')->call('runStep', $panel->get('seen'))->assertSet('step', 'brief'));
+    expect(awpRow()->run)->toBe($run);
+
+    awpOn(fn () => $panel->call('start', $panel->get('seen')));
+    expect(awpRow()->status)->toBe('outline_queued');
 });
 
 it('starts over no draft that went on in another tab: it shows that one, and says so', function (): void {

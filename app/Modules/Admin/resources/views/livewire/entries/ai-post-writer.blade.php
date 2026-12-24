@@ -20,20 +20,30 @@
      that took the focused button away, or turned it off, leaves the focus in the panel. land(): the focus that comes
      into the panel as it opens goes on to the topic, where there is one. drawn(): the state of the draft shown at
      this moment, as a copy (an answer still on its way changes $wire.seen in place); every press that spends words
-     sends it along. aim(): a press of a pointer or of Space, which clicks as it comes up, names the state shown as
-     it goes down; release(): a while after it came up, once it has clicked, the next press looks for itself. --}}
+     sends it along. aim(): a press on a button names the state shown as it goes down: a pointer and Space click as
+     they come up, a held Enter goes on clicking. release(): a while after that same press came up, once it has
+     clicked, the next one looks for itself. A key pressed with Ctrl or ⌘ is not kept: on a Mac nothing says it came up. --}}
 <div x-data="{
          wide: false, rules: false, opening: false,
-         aimed: null,
+         aimed: {},
          state() { return JSON.parse(JSON.stringify($wire.seen ?? null)); },
          aim(event) {
-             if (event.repeat || (event.type === 'keydown' && event.key !== ' ' && event.key !== 'Enter')) return;
-             this.aimed = event.key !== 'Enter' && ! event.button && event.target.closest?.('button') ? { at: this.state() } : null;
+             const by = event.type === 'pointerdown' ? 'pointer' : event.key;
+             if (event.repeat || ! ['pointer', ' ', 'Enter'].includes(by)) return;
+             delete this.aimed[by];
+             if (event.button || event.ctrlKey || event.metaKey || ! event.target.closest?.('button')) return;
+             this.aimed[by] = { at: this.state() };
          },
-         release() { const aim = this.aimed; setTimeout(() => { if (this.aimed === aim) this.aimed = null; }, 400); },
-         drawn() { return this.aimed === null ? this.state() : this.aimed.at; },
+         release(by) {
+             const press = this.aimed[by];
+             if (press) setTimeout(() => { if (this.aimed[by] === press) delete this.aimed[by]; }, 400);
+         },
+         drawn() {
+             const first = Object.values(this.aimed)[0];
+             return first ? first.at : this.state();
+         },
          land() {
-             if (! this.opening || ! document.activeElement?.closest('[aria-modal=true]') || ! this.$root.querySelector('[aria-current=step]')) return;
+             if (! this.opening || ! document.activeElement?.closest('[role=dialog]') || ! this.$root.querySelector('[aria-current=step]')) return;
              this.opening = false;
              this.$root.querySelector('#aw-topic')?.focus({ preventScroll: true });
          },
@@ -51,8 +61,8 @@
      }" data-ai-writer
      x-init="$wire.$hook('morphed', () => $nextTick(() => { refocus(); land(); }))"
      x-on:ai-writer-open.window="opening = true" x-on:focusin="land()"
-     x-on:pointerdown.window.capture="aim($event)" x-on:keydown.window.capture="aim($event)" x-on:pointercancel.window="aimed = null" x-on:blur.window="aimed = null"
-     x-on:pointerup.window="release()" x-on:keyup.window="release()"
+     x-on:pointerdown.window.capture="aim($event)" x-on:keydown.window.capture="aim($event)" x-on:pointercancel.window.capture="delete aimed.pointer" x-on:blur.window="aimed = aimed.pointer ? { pointer: aimed.pointer } : {}"
+     x-on:pointerup.window.capture="release('pointer')" x-on:keyup.window.capture="release($event.key)"
      x-on:keydown.window="if ($event.key === 'Enter' && ($event.ctrlKey || $event.metaKey) && ! $event.isComposing && ! $event.repeat && $wire.shown && ! rules && $wire.ask === '') { $event.preventDefault(); $wire.runStep(drawn()); }">
     <x-bs-admin::modal work model="shown" dismiss="shut" hold="leaving()" :title="__('entries.write_ai.title')"
                        :subtitle="__('entries.write_ai.context', ['title' => trim($title) !== '' ? $title : __('entries.write_ai.new_post')])"

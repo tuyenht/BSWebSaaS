@@ -86,6 +86,10 @@ class AiPostWriter extends Component
     #[Locked]
     public bool $asks = false;
 
+    /** The brief on screen was typed before the draft that is asked about was known here. */
+    #[Locked]
+    public bool $typedBefore = false;
+
     /** @var array{ulid: string, run: int, status: string, words_charged: int}|null */
     #[Locked]
     public ?array $seen = null;
@@ -133,6 +137,7 @@ class AiPostWriter extends Component
         $view = $this->drafts()->open($user, $this->entryId(), $this->locale);
         if ($view !== null) {
             $this->refusal = '';
+            $this->typedBefore = $this->seen === null || ($this->asks && $this->typedBefore);
             // the draft the person left open a moment ago goes on; one from another time is asked about first
             $this->asks = $this->seen === null || $this->asks || $this->seen['ulid'] !== $view['ulid'];
             if ($this->asks) {
@@ -163,15 +168,20 @@ class AiPostWriter extends Component
         $this->reload();
     }
 
-    /** «Bắt đầu bài mới»: an empty brief. The draft there is cleared only by start(), under its lock. */
+    /**
+     * «Bắt đầu bài mới»: an empty brief, or the one typed here before the draft was known. The draft there is cleared
+     * only by start(), under its lock.
+     */
     public function startOver(): void
     {
         $this->say('');
         $this->asks = false;
         $this->step = 'brief';
-        $this->form = AiPostBriefForm::blank();
+        if (! $this->typedBefore) {
+            $this->form = AiPostBriefForm::blank();
+        }
         $this->refused($this->user());
-        $this->seedTopic(true);
+        $this->seedTopic();
     }
 
     /** A step of the head: back to one passed, or forward again to the draft that is there. */
@@ -219,11 +229,15 @@ class AiPostWriter extends Component
         $this->take($result);
     }
 
-    /** ⌘/Ctrl + Enter: the main button of the step. */
+    /**
+     * ⌘/Ctrl + Enter: the main button of the step. A new outline over a draft that was written, and of which nothing
+     * went into the post, is started by the button only: it stands under the card that says the draft is dropped.
+     */
     public function runStep(mixed $at = null): void
     {
         match (true) {
             ! $this->shown || $this->asks || $this->refusal !== '' || $this->ask !== '' => null,
+            $this->step === 'brief' && $this->seen !== null && $this->inserted === [] && $this->draftStep() === 'draft' => null,
             $this->step === 'brief' => $this->start($at),
             $this->step === 'outline' => $this->write($at),
             $this->isActive() => null,

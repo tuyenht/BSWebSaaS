@@ -9,7 +9,6 @@ use App\Modules\Admin\Support\Ai\AiPostDraftStatus;
 use App\Modules\Shared\Ai\Writing\PostExtra;
 use App\Modules\Shared\Ai\Writing\PostOutline;
 use App\Modules\Shared\Ai\Writing\PostOutlineRow;
-use App\Modules\Shared\Support\Cast;
 use Livewire\Attributes\Locked;
 
 /**
@@ -24,6 +23,13 @@ trait EditsAiPostOutline
 
     /** @var array<string, array<string, mixed>> what the browser holds; outlineRows() puts it in shape */
     public array $rows = [];
+
+    /**
+     * @var array<string, array{words: int, part: string|null}> what the server planned for each row: its words are
+     *                                                          its price, so neither is read from the browser
+     */
+    #[Locked]
+    public array $planned = [];
 
     /** @var list<string> */
     #[Locked]
@@ -71,7 +77,7 @@ trait EditsAiPostOutline
             return;
         }
         $this->order = array_values(array_diff($this->order, [$key]));
-        unset($this->rows[$key]);
+        unset($this->rows[$key], $this->planned[$key]);
         $this->keepOutline();
     }
 
@@ -96,7 +102,8 @@ trait EditsAiPostOutline
             return;
         }
         $key = 'r'.$this->nextRow++;
-        $this->rows[$key] = ['heading' => '', 'question' => '', 'points' => [], 'words' => self::NEW_ROW_WORDS, 'part' => null];
+        $this->rows[$key] = ['heading' => '', 'question' => '', 'points' => []];
+        $this->planned[$key] = ['words' => self::NEW_ROW_WORDS, 'part' => null];
         $this->order[] = $key;
         $this->dispatch('ai-writer-row-added', key: $key);
     }
@@ -150,10 +157,12 @@ trait EditsAiPostOutline
     private function loadRows(array $rows): void
     {
         $this->rows = [];
+        $this->planned = [];
         $this->order = [];
         foreach ($rows as $row) {
             $key = 'r'.$this->nextRow++;
-            $this->rows[$key] = ['heading' => $row['heading'], 'question' => $row['question'], 'points' => $row['points'], 'words' => $row['words'], 'part' => $row['part']];
+            $this->rows[$key] = ['heading' => $row['heading'], 'question' => $row['question'], 'points' => $row['points']];
+            $this->planned[$key] = ['words' => $row['words'], 'part' => $row['part']];
             $this->order[] = $key;
         }
         $this->kept = self::mark($this->outlineRows());
@@ -173,7 +182,7 @@ trait EditsAiPostOutline
             return new PostOutlineRow(
                 trim($row['heading']), trim($row['question']),
                 array_values(array_filter(array_map(trim(...), $row['points']), static fn (string $point): bool => $point !== '')),
-                $row['words'], PostExtra::tryFrom($row['part'] ?? ''),
+                $this->planned[$key]['words'], PostExtra::tryFrom($this->planned[$key]['part'] ?? ''),
             );
         }, $this->order);
     }
@@ -181,7 +190,7 @@ trait EditsAiPostOutline
     /**
      * Row $key as the browser left it, in shape.
      *
-     * @return array{heading: string, question: string, points: list<string>, words: int, part: string|null}
+     * @return array{heading: string, question: string, points: list<string>}
      */
     private function shaped(string $key): array
     {
@@ -191,7 +200,6 @@ trait EditsAiPostOutline
         return [
             'heading' => $text($row['heading'] ?? null), 'question' => $text($row['question'] ?? null),
             'points' => array_map($text, is_array($row['points'] ?? null) ? array_values($row['points']) : []),
-            'words' => Cast::int($row['words'] ?? null), 'part' => PostExtra::tryFrom($text($row['part'] ?? null))?->value,
         ];
     }
 

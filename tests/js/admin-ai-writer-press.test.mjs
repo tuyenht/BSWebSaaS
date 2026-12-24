@@ -15,24 +15,28 @@ function panel() {
 }
 const on = (extra) => ({ target: { closest: () => ({}) }, ...extra });
 const down = on({ type: 'pointerdown', button: 0 });
-const space = on({ type: 'keydown', key: ' ', repeat: false });
+const key = (name, extra = {}) => on({ type: 'keydown', key: name, repeat: false, ...extra });
 
 test('the page hands every press and release to the rule', () => {
     for (const wired of ['x-on:pointerdown.window.capture="aim($event)"', 'x-on:keydown.window.capture="aim($event)"',
-        'x-on:pointerup.window="release()"', 'x-on:keyup.window="release()"', 'x-on:pointercancel.window="aimed = null"', 'x-on:blur.window="aimed = null"']) {
+        `x-on:pointerup.window.capture="release('pointer')"`, 'x-on:keyup.window.capture="release($event.key)"',
+        'x-on:pointercancel.window.capture="delete aimed.pointer"', 'x-on:blur.window="aimed = aimed.pointer ? { pointer: aimed.pointer } : {}"']) {
         assert.ok(root.includes(wired), wired);
     }
 });
 
-for (const [name, press] of [['a pointer', down], ['Space', space]]) {
-    test(`${name} names the state shown as it goes down, also when an answer is drawn before it comes up`, (t) => {
+for (const [name, press, by] of [['a pointer', down, 'pointer'], ['Space', key(' '), ' '], ['a held Enter', key('Enter'), 'Enter']]) {
+    test(`${name} names the state shown as it goes down, until that same press has come up`, (t) => {
         t.mock.timers.enable({ apis: ['setTimeout'] });
         const { $wire, data } = panel();
         data.aim(press);
         $wire.seen.run = 2; // changed in place, as Livewire does
-        data.aim({ ...space, repeat: true });
-        data.aim(on({ type: 'keydown', key: 'Tab' }));
-        data.release();
+        data.aim({ ...press, repeat: true, ...(by === 'pointer' ? { type: 'keydown', key: 'a' } : {}) });
+        data.aim(key('Tab'));
+        data.release('Tab');
+        t.mock.timers.tick(400);
+        assert.equal(data.drawn().run, 1);
+        data.release(by);
         assert.equal(data.drawn().run, 1);
         t.mock.timers.tick(400);
         assert.equal(data.drawn().run, 2);
@@ -43,7 +47,7 @@ test('a new press is not forgotten with the release of the one before', (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const { $wire, data } = panel();
     data.aim(down);
-    data.release();
+    data.release('pointer');
     $wire.seen = { run: 2 };
     data.aim(down);
     $wire.seen = { run: 3 };
@@ -51,8 +55,18 @@ test('a new press is not forgotten with the release of the one before', (t) => {
     assert.equal(data.drawn().run, 2);
 });
 
-test('Enter, a right click, a press beside the buttons and a click without a press read the state of the moment', () => {
-    for (const press of [on({ type: 'keydown', key: 'Enter' }), on({ type: 'pointerdown', button: 2 }), { type: 'pointerdown', button: 0, target: { closest: () => null } }, null]) {
+test('another press meanwhile does not renew the one that is held', () => {
+    const { $wire, data } = panel();
+    data.aim(down);
+    $wire.seen = { run: 2 };
+    data.aim(key('Enter'));
+    data.release('Enter');
+    assert.equal(data.drawn().run, 1);
+});
+
+test('a shortcut, a right click, a press beside the buttons and a click without a press read the state of the moment', () => {
+    const beside = { target: { closest: () => null } };
+    for (const press of [key('Enter', { metaKey: true }), key('Enter', { ctrlKey: true }), on({ type: 'pointerdown', button: 2 }), { ...down, ...beside }, { ...key('Enter'), ...beside }, null]) {
         const { $wire, data } = panel();
         if (press) data.aim(press);
         $wire.seen = { run: 2 };
