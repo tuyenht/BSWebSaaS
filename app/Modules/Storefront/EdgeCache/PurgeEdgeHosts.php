@@ -12,6 +12,7 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /**
  * Drops every edge-cached page of a batch of host names, whatever sites they belong to: one
@@ -20,10 +21,11 @@ use Illuminate\Support\Facades\Log;
  *
  * When the edge could not take the call (Cloudflare limits host purges per minute), the home page of
  * each host goes by URL at once, the edit a site owner looks at first, and the call is tried again
- * later, a minute more each time. After the last try its hosts go to the purge line (EdgePurgeLine),
- * which purges them once calls go through and raises the alarm meanwhile: nothing is given up. A call
- * the edge refused for what it names goes there at once, and the line finds the refused name and
- * purges the others; while the edge refuses every call, it is tried again like one it could not take.
+ * later, a minute more each time. After the last try, or when the job itself fails, its hosts go to
+ * the purge line (EdgePurgeLine), which purges them once calls go through and raises the alarm
+ * meanwhile: nothing is given up. A call the edge refused for what it names goes there at once, and
+ * the line finds the refused name and purges the others; while the edge refuses every call, it is
+ * tried again like one it could not take.
  *
  * It shares the pace of the purge line (EdgePurgePace) and leaves some of it unused, so a sweep over
  * every website does not hold back the purges of the sites' own edits. Without a token it queues
@@ -95,6 +97,15 @@ final class PurgeEdgeHosts implements ShouldQueue
             EdgePurgeAnswer::NotNow => $this->retryLater($edge, $line, $hosts),
             EdgePurgeAnswer::Refused => $line->refused([], count($hosts))['every'] ? $this->retryLater($edge, $line, $hosts) : $this->handOver($line, $hosts, true),
         };
+    }
+
+    /** The job ended on a fault, or with its worker: the line takes its hosts too. */
+    public function failed(?Throwable $e): void
+    {
+        $hosts = PurgeSiteEdgeCache::purgeable($this->hosts);
+        if ($hosts !== []) {
+            $this->handOver(app(EdgePurgeLine::class), $hosts, false);
+        }
     }
 
     /** @param list<string> $hosts */

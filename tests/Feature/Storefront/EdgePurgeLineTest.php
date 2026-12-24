@@ -531,6 +531,17 @@ it('purges the good names of a sweep of one call in minutes though the only call
         ->and(edgeLineMembers())->toBe(['h:a.test', 's:1']);
 });
 
+it('puts a sweep\'s hosts in the line when its job fails before it could', function (): void {
+    (new PurgeEdgeHosts(['a.test', 'b.test']))->failed(new RuntimeException('worker gone'));
+
+    expect(edgeLineMembers())->toBe(['h:a.test', 'h:b.test']);
+    Bus::assertDispatched(PurgeEdgeLine::class);
+
+    forgetEdgePurgeLine();
+    (new PurgeEdgeHosts([]))->failed(null);
+    expect(edgeLineMembers())->toBe([]);
+});
+
 it('tries a sweep\'s refused call again while every call is refused, then hands it to the line, as it does at once otherwise', function (): void {
     $this->freezeTime();
     $status = 400;
