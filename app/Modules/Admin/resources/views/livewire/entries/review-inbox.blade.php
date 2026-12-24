@@ -395,8 +395,8 @@
                         </p>
                     @endif
 
-                    {{-- What the post still lacks (board 17 `missLine`): approving stays possible --}}
-                    @if ($reader['missing'] !== [])
+                    {{-- What the post still lacks (board 17 `missLine`): approving stays possible, so not said where the plan refuses it --}}
+                    @if ($reader['missing'] !== [] && $reader['closed'] === null)
                         <p class="m-0 flex gap-2.5 rounded-r border-l-2 border-warning-base bg-warning-base/15 px-3 py-3 text-small leading-relaxed text-warning-text" data-inbox-missing>
                             <x-bs-admin::icon name="ri-error-warning" class="size-ic shrink-0" />
                             <span class="min-w-0 [overflow-wrap:anywhere]">{{ __('admin.inbox.missing_line', ['items' => implode(', ', $reader['missing'])]) }}</span>

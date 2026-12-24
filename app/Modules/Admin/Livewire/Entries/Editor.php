@@ -3381,7 +3381,7 @@ final class Editor extends Component
             : ['url' => null, 'why' => $this->ulid === null ? Cast::string(__('admin.editor.preview_new')) : null];
 
         $panel = $workflow !== null ? $this->workflowPanel($workflow, $row) : null;
-        $band = $this->changeBand($workflow, $liveRow);
+        $band = $this->changeBand($workflow, $liveRow, $closed !== null);
         if ($closed !== null) {
             // of the workflow's moves only those off the website; a pending change may be read and thrown away
             if ($panel !== null) {

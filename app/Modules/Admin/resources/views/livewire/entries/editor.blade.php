@@ -511,7 +511,7 @@
                                     <p id="entry-cat-main-h" class="m-0 text-caption text-text-muted [overflow-wrap:anywhere]">{{ __('entries.ed.cat_main_hint') }}</p>
                                 </div>
                             @endif
-                            @if ($categoryCard['add'] !== null)
+                            @if ($categoryCard['add'] !== null && $closed === null)
                                 <div class="flex flex-col gap-1.5" x-show="! adding">
                                     @if ($categoryCard['add']['lock'] !== null)
                                         <button type="button" class="ped-star self-start" x-ref="casOpen" aria-disabled="true" aria-describedby="entry-cat-add-why"

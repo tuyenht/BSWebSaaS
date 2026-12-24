@@ -1024,6 +1024,16 @@ describe('the posts screens over a section the plan does not give', function ():
         expect($list())->toBeLessThanOrEqual($one);
     });
 
+    it('ask for no edit of a live post under an approval workflow', function (): void {
+        pscIn(fn () => app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true));
+        $live = pscPost($this->news, 'published', ['workflow_state' => 'published']);
+        $form = fn () => pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $live->ulid]));
+
+        $form()->assertViewHas('changeBand', null)->assertDontSeeHtml('data-change-band');
+        config(['tenancy.writes_by_plan' => false]);
+        $form()->assertSeeHtml('data-change-band')->assertSee(__('entries.chg.sub_editing_wf', ['noun' => __('entries.chg.noun_post')]));
+    });
+
     it('lead to a higher plan only while the platform invites to one', function (): void {
         $list = fn () => pscIn(fn () => Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts']));
         $list()->assertSeeHtml('data-read-only-strip')->assertDontSee(__('admin.ro_strip.cta'));
@@ -1040,6 +1050,7 @@ describe('the posts screens over a section the plan does not give', function ():
                 ->assertSeeHtml('data-inbox-read-only')
                 ->assertSee(__('admin.inbox.ro_head'))
                 ->assertDontSeeHtml('data-inbox-act="approve"')
+                ->assertDontSeeHtml('data-inbox-missing')   // «Duyệt đăng vẫn được…» is not true here
                 ->assertSeeHtml('data-inbox-act="reject"')
                 ->call('togglePick', $post->ulid)
                 ->assertViewHas('bulk', fn (array $bulk): bool => $bulk['ready'] === 0);

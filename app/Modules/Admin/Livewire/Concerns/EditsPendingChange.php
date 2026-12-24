@@ -854,17 +854,19 @@ trait EditsPendingChange
      * The band above the form while the entry is live and its edits are held back (board 07): where
      * the change stands, what visitors see, and the moves this member may make — or the line that
      * says an edit will be held back, before there is a change. Null when edits go straight live.
+     * $readOnly (the plan does not give the section): no edit is asked for, and of a stored change's moves only
+     * reading, giving back and dropping it stay.
      *
      * @return array{tone: 'info'|'warning', icon: string, head: string, sub: string, acts: list<array{do: string, label: string, icon: string, soft: bool, why: string|null, key: string|null}>, ask: array{title: string, ok: string, lines: list<string>}, discard: list<string>, return: array{by: string}, diff: array{sub: string, rows: list<array{lang: string|null, label: string, now: string, seen: string}>}}|null
      */
-    private function changeBand(?Workflow $workflow, ?Entry $entry): ?array
+    private function changeBand(?Workflow $workflow, ?Entry $entry, bool $readOnly = false): ?array
     {
         if (! $entry instanceof Entry || $this->status !== 'published') {
             return null;
         }
         $change = $this->pendingChange($entry);
         $held = $workflow !== null || ! $this->mayPublish;
-        if ($change === null && ! $held) {
+        if ($change === null && ($readOnly || ! $held)) {
             return null;
         }
         $noun = $this->changeNoun();
@@ -903,6 +905,10 @@ trait EditsPendingChange
                     $act('discard', 'entries.chg.btn_discard', 'ri-arrow-go-back', false, Cast::string(__('entries.change_err_change_pending')))]],
             default => $this->openBand($entry, $change, $noun, $by, $at, $old, [$compare, $discard]),
         };
+
+        if ($readOnly) {
+            $band['acts'] = array_values(array_filter($band['acts'], static fn (array $act): bool => in_array($act['do'], ['diff', 'return', 'discard'], true)));
+        }
 
         $draftLangs = $this->localeNames($diff['drafts']);
         $changeLangs = $this->localeNames(array_map('strval', array_keys($change->content['locales'])));
