@@ -891,7 +891,9 @@ describe('several languages of one item', function (): void {
         // nor is one deleted for good, to a member who may not see the website's pages
         app(Tenancy::class)->enter(1, fn () => Entry::onlyTrashed()->sole()->forceDelete());
         $languages = [iedLanguage('en', 'en/a', 'a'), iedLanguage('en', 'en/b', 'b')];
+        $unreadable = [iedLanguage('en', 'en/a', 'a', title: "A\xFF"), iedLanguage('en', 'en/b', 'b', title: "B\xFF")];
         expect(iedCodes(iedImport($languages, iedMember(['entries.create']))))->toBe(['forbidden', 'forbidden'])
+            ->and(iedCodes(iedImport($unreadable, iedMember(['entries.create']))))->toBe(['fields_invalid', 'fields_invalid'])
             ->and(iedCodes(iedImport($languages, iedMember(['entries.view', 'entries.create']))))->toBe(['forbidden', 'draft_deleted']);
     });
 

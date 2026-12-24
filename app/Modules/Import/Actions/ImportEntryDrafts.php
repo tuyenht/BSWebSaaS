@@ -14,6 +14,7 @@ use App\Modules\Cms\Exceptions\PageMoveRejectedException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Support\EntryCap;
+use App\Modules\Cms\Support\EntryDraftFields;
 use App\Modules\Identity\Models\User;
 use App\Modules\Import\Data\ImportBatch;
 use App\Modules\Import\Data\ImportedEntry;
@@ -270,6 +271,8 @@ final readonly class ImportEntryDrafts
             );
         }
         if ($item->addsLanguage()) {
+            // before the entry is looked for, as AddEntryLanguageDraft does: the answer says nothing of it
+            EntryDraftFields::refuseBadEncoding(['title' => $item->title, 'body' => $item->html, 'slug' => $item->slug, 'excerpt' => $item->excerpt, 'seo_description' => $item->seoDescription]);
             $entry = $this->otherLanguage($item, $actor);
             $this->languages->handle($entry, new EntryLanguageDraftData(
                 locale: $item->locale,
