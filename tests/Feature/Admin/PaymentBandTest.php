@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
+use Spatie\Permission\PermissionRegistrar;
 
 /*
  * The payment band under the top bar of a website's admin: every sentence it says is true at that minute, an
@@ -101,6 +102,18 @@ function pbdPaid(array $order = []): array
     ];
 }
 
+/** The e-invoice of every order so far. */
+function pbdInvoice(): void
+{
+    DB::connection('pgsql_admin')->transaction(function ($admin): void {
+        $admin->statement('set local session_replication_role = replica');
+        foreach ($admin->table('billing_checkouts')->pluck('id') as $checkout) {
+            $admin->table('einvoices')->insert(['ulid' => (string) Str::ulid(), 'checkout_id' => $checkout, 'kind' => 'original', 'provider' => 'bkav', 'status' => 'requested',
+                'buyer_snapshot' => json_encode(['buyer_kind' => 'person', 'buyer_name' => 'An', 'tax_code' => null, 'address' => null, 'invoice_email' => 'an@example.test'])]);
+        }
+    });
+}
+
 /** The band of an admin page as $user opens it: its kind and its text, or null. */
 function pbdBand(User $user, string $url = PBD_URL): ?array
 {
@@ -146,9 +159,9 @@ it('says how a first plan waits for its money, by the minute', function (string 
 })->with(function (): array {
     $wait = 'Đang chờ thanh toán 548.900 ₫ (đã gồm VAT), nội dung chuyển khoản BSW CODE. ';
     $start = 'Gói bắt đầu khi chúng tôi xác nhận đã nhận tiền, thường dưới 30 phút trong giờ làm việc. Trong lúc chờ, website chạy ở gói Dùng thử. ';
-    $first = $wait.$start.'Chưa trả trước 10/03/2027 thì đơn hết hạn, website vẫn ở gói Dùng thử, giữ nguyên dữ liệu.';
-    $tomorrow = $wait.$start.'Hạn cuối là ngày mai, 10/03/2027. Quá hạn thì đơn hết hạn, website vẫn ở gói Dùng thử, giữ nguyên dữ liệu.';
-    $today = $wait.'Hôm nay (10/03/2027) là hạn cuối. Chuyển khoản trong hôm nay để giữ đơn; đã chuyển thì không cần làm gì thêm.';
+    $first = $wait.$start.'Quá hạn 10/03/2027 mà chưa trả thì đơn hết hạn; dữ liệu giữ nguyên.';
+    $tomorrow = $wait.$start.'Hạn cuối là ngày mai, 10/03/2027. Quá hạn thì đơn hết hạn; dữ liệu giữ nguyên.';
+    $today = $wait.'Hôm nay (10/03/2027) là hạn cuối. Chuyển khoản trước 15:00 để giữ đơn; đã chuyển thì không cần làm gì thêm.';
     $late = 'Đơn CODE đã quá hạn ngày 10/03/2027. Nếu bạn đã chuyển khoản, chúng tôi vẫn nhận tiền về muộn và xác nhận trong 7 ngày, đến hết 17/03/2027. Chưa chuyển thì đừng chuyển vào đơn này: hãy chọn lại gói để tạo đơn mới.';
 
     return [
@@ -192,7 +205,7 @@ it('gives the hour on the last day of an order that takes nothing after it', fun
     $owner = blockLibraryUser(1, 'owner');
     $this->travelTo(CarbonImmutable::parse('2027-03-29 09:00:00+07'));
 
-    expect(pbdBand($owner)[1])->toEndWith('Hôm nay (29/03/2027) là hạn cuối. Chuyển khoản trước 15:00 để giữ đơn.');
+    expect(pbdBand($owner)[1])->toEndWith('Hôm nay (29/03/2027) là hạn cuối. Chuyển khoản trước 15:00 để giữ đơn; đã chuyển thì không cần làm gì thêm.');
     $this->travelTo(CarbonImmutable::parse('2027-03-29 15:00:00+07'));
     expect(pbdBand($owner))->toBeNull();
 });
@@ -208,6 +221,7 @@ it('says nothing of the free plan to a website on another one, nor what to write
 
 it('says once per member and order that the money is received', function (): void {
     $code = pbdOrder(...pbdPaid());
+    pbdInvoice();
     $owner = blockLibraryUser(1, 'owner');
     $accountant = blockLibraryUser(1, 'accountant', ['billing.manage', 'settings.manage']);
     expect(pbdBand($owner))->toBe(['paid', "Đã nhận tiền. Chúng tôi đã nhận 548.900 ₫ cho đơn {$code}. Gói «Website doanh nghiệp» đang chạy tới 10/04/2027. Hóa đơn điện tử gửi tới email nhận hóa đơn.", 'Đã hiểu']);
@@ -218,7 +232,7 @@ it('says once per member and order that the money is received', function (): voi
         expect($band->snapshot['data'])->toBe([]);
         // the mark of another order changes nothing
         $band->call('seen', str_repeat('0', 32))->assertSeeHtml('data-payment-state="paid"');
-        $band->call('seen', $mark)->assertDontSeeHtml('data-payment-state=');
+        $band->call('seen', $mark)->assertDontSeeHtml('data-payment-state=')->assertDispatched('payment-put-away');
     });
     expect(pbdBand($owner))->toBeNull()
         ->and($owner->fresh()->preferences['payment_seen'])->toBe(['s1' => $mark])
@@ -228,6 +242,28 @@ it('says once per member and order that the money is received', function (): voi
     [$order, $plan] = pbdPaid();
     pbdOrder([...$order, 'purpose' => 'upgrade', 'created_at' => now()], $plan);
     expect(pbdBand($owner)[0])->toBe('paid');
+});
+
+it('does not promise an e-invoice while none is asked for', function (): void {
+    pbdOrder(...pbdPaid());
+
+    expect(pbdBand(blockLibraryUser(1, 'owner'))[1])->toEndWith('đang chạy tới 10/04/2027.');
+});
+
+it('tells the order to a member who holds the right to pay themselves, on this website only', function (): void {
+    $code = pbdOrder();
+    $here = blockLibraryUser(1, 'admin');
+    $elsewhere = blockLibraryUser(1, 'admin');
+    $give = fn (User $user, int $site) => app(Tenancy::class)->enter($site, function () use ($user): void {
+        $user->givePermissionTo('billing.manage');
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+    });
+    expect(pbdBand($here)[0])->toBe('state');
+
+    $give($here, 1);
+    $give($elsewhere, 2);
+    expect(pbdBand($here)[1])->toContain($code)
+        ->and(pbdBand($elsewhere)[0])->toBe('state');
 });
 
 it('names the plan in the reader\'s language, approved, and a plan put together from features by no name', function (): void {
@@ -277,8 +313,17 @@ it('says that an order ran out while the website is on the free plan, unless its
         $admin->statement('set local session_replication_role = replica');
         $admin->table('billing_attention_items')->insert(['ulid' => (string) Str::ulid(), 'checkout_id' => $admin->table('billing_checkouts')->value('id'), 'kind' => 'transfer',
             'gateway' => 'self', 'bank_ref' => 'FT26000009', 'received_vnd' => 548_900]);
+        $admin->table('billing_checkouts')->update(['attention' => 'paid_cancelled']);
     });
     expect(pbdBand($owner))->toBeNull();
+
+    // written on this order by mistake, and settled as such: no money came for it
+    DB::connection('pgsql_admin')->transaction(function ($admin): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->table('billing_attention_items')->update(['resolution' => 'dismissed', 'resolution_note' => 'Ghi nhầm đơn', 'resolved_at' => now()]);
+        $admin->table('billing_checkouts')->update(['attention_resolved_at' => now()]);
+    });
+    expect(pbdBand($owner)[0] ?? null)->toBe('over');
 });
 
 it('speaks of a purpose only when a sentence is true of it', function (string $purpose, ?string $paid): void {

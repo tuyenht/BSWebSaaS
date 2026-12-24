@@ -23,7 +23,7 @@ use Illuminate\Support\HtmlString;
  *
  * What is said of the free plan is left out for a website that is on another one.
  *
- * @phpstan-type Order array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, on_trial: bool}
+ * @phpstan-type Order array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, invoiced: bool, on_trial: bool}
  * @phpstan-type Band array{kind: string, tone: string, icon: string, text: HtmlString, code: string|null, pay: bool, mark: string|null}
  */
 final class PaymentBand
@@ -84,13 +84,10 @@ final class PaymentBand
         $parts[] = [self::t('stop'), false];
 
         if ($state === FirstPaymentState::DueToday) {
-            // a plan ordered again as late as it may be takes nothing after its hour
-            $hour = $order['late_until']->lessThanOrEqualTo($order['expires_at']);
-
             return self::band('today', 'warning', 'ri-alarm-warning', [
                 ...$parts,
                 [' ', false], [self::t('today', ['date' => $date]), true],
-                [' '.($hour ? Cast::string(__('admin.bl.today_text', ['time' => self::hour($order['expires_at'])])) : self::t('today_text')), false],
+                [' '.self::t('today_text', ['time' => self::hour($order['expires_at'])]), false],
             ], $order['code'], true);
         }
 
@@ -152,7 +149,7 @@ final class PaymentBand
             [self::t('paid'), true],
             [' '.self::t('paid_text', ['amount' => OrderText::vnd($order['received_vnd'] ?? $order['amount_vnd']), 'code' => $order['code']]), false],
             [' '.($order['plan'] === null ? self::t('paid_custom', ['date' => $end]) : self::t('paid_plan', ['plan' => $order['plan'], 'date' => $end])), false],
-            [' '.self::t('paid_invoice'), false],
+            [$order['invoiced'] ? ' '.self::t('paid_invoice') : '', false],
         ], $order['code'], false, $mark);
     }
 

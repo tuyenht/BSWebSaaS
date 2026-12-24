@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Support;
 
 /**
- * Where the payment of a website's first plan stands (FirstPayment). The days are the website's own (SiteTime): an order due
+ * Where the payment of a website's first plan stands (FirstPayment). The days are Vietnam's: an order due
  * at any hour of today is DueToday until that moment, then Late. DueTomorrow and DueToday hint at a date, so
  * only a member holding the billing right is told them (FirstPayment::figures()); any other reads Waiting.
  */
