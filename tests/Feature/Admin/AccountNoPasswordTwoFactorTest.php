@@ -11,6 +11,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use Dom\Element;
 use Dom\HTMLDocument;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
@@ -377,3 +378,13 @@ it('names the way to set a password in every language: the link of the sign-in p
         $page->call('openDialog', 'enable')->assertSet('toast', $why);
     });
 })->with(['vi', 'en', 'ja', 'zh']);
+
+it('draws a button that is off without the colours it has under the mouse', function (string $variant, string $color): void {
+    $draw = fn (string $off): string => Blade::render(
+        '<x-bs-admin::button :variant="$variant" :color="$color" aria-disabled="'.$off.'">Tắt</x-bs-admin::button>',
+        ['variant' => $variant, 'color' => $color],
+    );
+
+    expect($draw('true'))->not->toContain('hover:')->toContain('aria-disabled:cursor-not-allowed')
+        ->and($draw('false'))->toContain('hover:');
+})->with([['outline', 'danger'], ['outline', 'neutral'], ['solid', 'primary'], ['ghost', 'danger']]);
