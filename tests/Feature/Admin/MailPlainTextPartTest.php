@@ -8,6 +8,7 @@ use App\Modules\Admin\Notifications\EmailOtpNotification;
 use App\Modules\Admin\Notifications\LeadAcknowledgementNotification;
 use App\Modules\Admin\Notifications\MemberInvitationNotification;
 use App\Modules\Admin\Notifications\OwnerRecoveredNotification;
+use App\Modules\Admin\Notifications\PausedSiteNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
 use App\Modules\Admin\Notifications\SiteOwnerInvitationNotification;
 use App\Modules\Admin\Notifications\SupportSignInNotification;
@@ -72,6 +73,7 @@ function mptCases(): array
         'lead acknowledgement' => [fn () => new LeadAcknowledgementNotification('Lan'), []],
         'member invitation' => [fn () => new MemberInvitationNotification('https://a.test/admin/invitations/abc', 'An Vinh', 'Lan', [['name' => 'editor', 'system' => true]], 'Mời bạn vào', '24/12/2026'), ['https://a.test/admin/invitations/abc']],
         'owner recovered' => [fn () => new OwnerRecoveredNotification('An Vinh', 'lan@anvinh.test', 'Mất mật khẩu', '10:30 17/12/2026'), []],
+        'paused website' => [fn () => new PausedSiteNotification(1, 'Lan', 'An *Vinh*', 60, 'p1'), ['https://a.test/admin/login']],
         'reset password' => [fn () => new ResetPasswordLinkNotification('https://a.test/admin/reset/abc'), ['https://a.test/admin/reset/abc']],
         'site owner invitation' => [fn () => new SiteOwnerInvitationNotification('https://a.test/admin/set-password/abc', 'An Vinh', '24/12/2026'), ['https://a.test/admin/set-password/abc']],
         'support sign in' => [fn () => new SupportSignInNotification('Nhân viên', 'Lan', 'Hỗ trợ', '10:30 17/12/2026'), []],

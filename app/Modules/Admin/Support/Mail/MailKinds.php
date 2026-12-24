@@ -12,6 +12,7 @@ use App\Modules\Admin\Notifications\EmailOtpNotification;
 use App\Modules\Admin\Notifications\LeadAcknowledgementNotification;
 use App\Modules\Admin\Notifications\MemberInvitationNotification;
 use App\Modules\Admin\Notifications\OwnerRecoveredNotification;
+use App\Modules\Admin\Notifications\PausedSiteNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
 use App\Modules\Admin\Notifications\SiteOwnerInvitationNotification;
 use App\Modules\Admin\Notifications\SupportSignInNotification;
@@ -51,10 +52,20 @@ final class MailKinds
         DomainNoticeNotification::class => 'domain_notice',
         DomainHelpRequestNotification::class => 'domain_help',
         TrackingHelpRequestNotification::class => 'tracking_help',
+        // about the website's trial, to its customer's owner: no code of its own in the column's CHECK
+        PausedSiteNotification::class => self::OTHER,
     ];
 
     /** The kinds the daily limit may hold back to the next day. */
     public const array HOLDABLE = ['invitation', 'domain_notice', 'domain_help', 'lead_ack', 'tracking_help'];
+
+    /**
+     * Mails sent in bulk that the platform's daily ceiling holds back, though no website's own limit does:
+     * named by class, so that no other mail of their kind waits.
+     *
+     * @var list<class-string>
+     */
+    public const array PLATFORM_CAPPED = [PausedSiteNotification::class];
 
     public const string OTHER = 'other';
 

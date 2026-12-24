@@ -115,6 +115,28 @@ final readonly class MailQuotaGate
     }
 
     /**
+     * Holds a bulk mail back once the platform's day has reached its ceiling; no website's limit is read or
+     * used. Without the ceiling or the count, the mail leaves.
+     *
+     * @throws MailHeld
+     */
+    public function holdAtPlatformCap(): void
+    {
+        try {
+            $cap = DB::transaction(fn (): ?int => $this->platformCap());
+            $sent = $cap === null ? 0 : Cast::int(Cache::get($this->platformKey()));
+        } catch (Throwable $e) {
+            report($e);
+
+            return;
+        }
+
+        if ($cap !== null && $sent >= $cap) {
+            throw new MailHeld('platform', $this->nextUtcMidnight());
+        }
+    }
+
+    /**
      * The daily limit a mail's ceiling is worked out from: the website's own. A mail about a person's
      * account (an invitation) has no outbox but the shared one, so for it a plan's limit under the
      * default counts as the default: a small limit, 0 included, never keeps people from being invited.
