@@ -47,6 +47,14 @@ function nearOwn(int $site, string $key, int $value): void
     app(Tenancy::class)->enter($site, fn () => SiteFeature::query()->updateOrCreate(['feature_key' => $key], ['value' => $value]));
 }
 
+/** @param list<string> $locales languages the website has besides its own */
+function nearLocales(int $site, array $locales): void
+{
+    foreach ($locales as $locale) {
+        DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => $site, 'locale' => $locale, 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
+    }
+}
+
 function nearMeasure(): void
 {
     test()->artisan('sites:measure-limits')->assertSuccessful();
@@ -111,15 +119,29 @@ it('forgets a limit once the website is under 80 % again, or once the limit was 
 
 it('keeps the new figures of a limit still near, and the other limits of the website apart', function (): void {
     nearStore(1, 900);
-    nearOwn(1, 'locales.max', 1);
+    nearLocales(1, ['en']);
+    nearOwn(1, 'locales.max', 2);
     nearMeasure();
-    expect(nearRows())->toBe([1 => ['locales.max' => [1, 1], 'media.storage_mb' => [900, 1000]]]);
+    expect(nearRows())->toBe([1 => ['locales.max' => [2, 2], 'media.storage_mb' => [900, 1000]]]);
 
     nearStore(1, 1200);
-    nearOwn(1, 'locales.max', 2);
+    nearOwn(1, 'locales.max', 3);
     nearMeasure();
 
     expect(nearRows())->toBe([1 => ['media.storage_mb' => [1200, 1000]]]);
+});
+
+it('leaves out the one language and the one domain name of a plan that gives one of each', function (): void {
+    nearOwn(1, 'locales.max', 1);
+    nearOwn(1, 'custom_domains.max', 1);
+    DB::connection('pgsql_admin')->table('domains')->insert(['site_id' => 1, 'hostname' => 'mot.vn', 'kind' => 'custom', 'is_primary' => false, 'created_at' => now(), 'updated_at' => now()]);
+    nearMeasure();
+    expect(nearRows())->toBe([]);
+
+    // a second language, more than the plan gives, is kept
+    nearLocales(1, ['en']);
+    nearMeasure();
+    expect(nearRows())->toBe([1 => ['locales.max' => [2, 1]]]);
 });
 
 it('leaves out a limit of 0 and one as wide as a limit goes', function (): void {

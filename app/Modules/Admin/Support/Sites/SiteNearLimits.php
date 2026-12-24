@@ -17,7 +17,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * (site_near_limits). Counted and compared by the rules of its «Tính năng» tab (SiteUsage), so the console's
  * «Tổng quan» never names another figure: the limits one website holds and whose use is counted there —
  * its storage, its languages, its own domain names. A limit of the whole customer is not one of them, nor
- * one of 0 (nothing to come near to) or as wide as a limit goes (no limit at all).
+ * one of 0 (nothing to come near to) or as wide as a limit goes (no limit at all). A use of one is never
+ * near: every website has one language, and «1 of 1» would list them all.
  *
  * Both methods read and write tenant tables: only inside the website's own tenant context.
  */
@@ -73,7 +74,7 @@ final readonly class SiteNearLimits
                 continue;
             }
             $limit = SiteUsage::limit($key, SiteUsage::ownValue($key, $own) ?? SiteUsage::granted($key, $granted), $own);
-            if ($limit > 0 && $limit < FeatureRegistry::LIMIT_MAX && $limit * self::NEAR_PERCENT <= $used[$key] * 100) {
+            if ($used[$key] > 1 && $limit > 0 && $limit < FeatureRegistry::LIMIT_MAX && $limit * self::NEAR_PERCENT <= $used[$key] * 100) {
                 $near[$key] = ['used' => $used[$key], 'limit' => $limit];
             }
         }
