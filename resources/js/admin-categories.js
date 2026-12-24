@@ -19,6 +19,10 @@ function slugify(text, max) {
     return fold(text).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, max).replace(/-+$/g, '');
 }
 
+// A call refused because the website stopped being open: the page's box says so (admin-session.js), and this
+// very answer is the one it spoke of. Any other failure is this screen's own to tell.
+const websiteClosed = (err) => err?.status === 403 && typeof err.body === 'string' && err.body === window.bsClosedRefusal;
+
 // The two bands around a category's list (CategoryBands), each 'default' | 'own' | 'none'.
 const BANDS = ['before_list', 'after_list'];
 const blank = () => ({ names: {}, slugs: {}, auto: {}, descriptions: {}, seoTitles: {}, seoDescriptions: {}, parent: '', listTemplate: '', detailTemplate: '', cover: null, coverChanged: false, bands: { before_list: 'default', after_list: 'default' } });
@@ -295,7 +299,10 @@ window.Alpine.data('bsCategories', (cfg) => {
                 run();
             }
         },
-        lost(retry) {
+        lost(err, retry) {
+            if (websiteClosed(err)) {
+                return;
+            }
             this.say(t.netFail, 'error', { act: t.retry, run: retry });
         },
         // support staff signed in for a member only look: a change says why and does nothing
@@ -319,8 +326,8 @@ window.Alpine.data('bsCategories', (cfg) => {
                 await this.$wire.$refresh();
                 this.refreshed();
                 this.say(t.reloaded, 'info');
-            } catch {
-                this.lost(() => this.reload());
+            } catch (err) {
+                this.lost(err, () => this.reload());
             }
         },
 
@@ -344,8 +351,8 @@ window.Alpine.data('bsCategories', (cfg) => {
             let r;
             try {
                 r = await this.$wire.move(cfg.section, k, parent, pos, confirm);
-            } catch {
-                this.lost(() => this.doMove(k, parent, pos, confirm));
+            } catch (err) {
+                this.lost(err, () => this.doMove(k, parent, pos, confirm));
                 return false;
             }
             if (!r.ok) {
@@ -373,9 +380,9 @@ window.Alpine.data('bsCategories', (cfg) => {
             let r;
             try {
                 r = await this.$wire.undoMove(cfg.section, tok);
-            } catch {
+            } catch (err) {
                 history.giveBack(tok, 'undo');
-                this.lost(() => this.undo());
+                this.lost(err, () => this.undo());
                 return;
             }
             if (!r.ok) {
@@ -740,9 +747,9 @@ window.Alpine.data('bsCategories', (cfg) => {
                 r = D.merge
                     ? await this.$wire.merge(cfg.section, D.k, target, confirm, p.limitedMembers)
                     : await this.$wire.delete(cfg.section, D.k, p.children ? (D.children === 'delete' ? 'delete' : 'lift') : null, items, target, confirm, p.limitedMembers);
-            } catch {
+            } catch (err) {
                 D.busy = false;
-                this.lost(() => {
+                this.lost(err, () => {
                     this.del = D;   // its own dialog, whatever is open by then
                     this.delGo();   // the place may have been changed since: what the person agreed to is asked again
                 });
@@ -1332,9 +1339,9 @@ window.Alpine.data('bsCategories', (cfg) => {
             let r;
             try {
                 r = await this.$wire.save(cfg.section, P.key, P.mode === 'add' ? d.parent || null : null, data);
-            } catch {
+            } catch (err) {
                 P.saving = false;
-                P.err = window.bsClosedRefusal ? null : 'network'; // a website no longer open: the page's box says so
+                P.err = websiteClosed(err) ? null : 'network';
                 P.again = again;
                 tell('stay');
                 return;
@@ -1426,9 +1433,11 @@ window.Alpine.data('bsCategories', (cfg) => {
             if (this.supportOnly()) {
                 return;
             }
-            const r = await this.$wire.save(cfg.section, null, null, { names: { [cfg.main]: name }, slugs: {}, descriptions: {}, seoTitles: {}, seoDescriptions: {} }).catch(() => null);
-            if (!r) {
-                this.lost(() => this.addExample(name));
+            let r;
+            try {
+                r = await this.$wire.save(cfg.section, null, null, { names: { [cfg.main]: name }, slugs: {}, descriptions: {}, seoTitles: {}, seoDescriptions: {} });
+            } catch (err) {
+                this.lost(err, () => this.addExample(name));
                 return;
             }
             if (!r.ok) {

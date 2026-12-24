@@ -748,15 +748,30 @@ test('Save sends only the bands whose choice moved, with the mode it read; a new
     assert.deepEqual(calls.filter((x) => x[0] === 'save').at(-1)[4].bands, { before_list: { mode: 'none', read: 'default' } });
 });
 
-test('a save that failed says it is the network, except on a website no longer open, where the page\'s box says why', async () => {
-    const { c } = screen([[R, 1], [J, 2]], { save: () => Promise.reject(new Error('403')) }, bandCfg);
-    c.openEdit('01J');
-    await c.save();
-    assert.deepEqual([c.pan.err, c.pan.saving], ['network', false]);
-    window.bsClosedRefusal = '<h1>closed</h1>';
-    await c.save();
-    assert.deepEqual([c.pan.err, c.pan.saving], [null, false]);
+test('a call refused because the website closed is left to the page\'s box; any other failure is still said here', async () => {
+    const closed = { status: 403, body: '<h1>closed</h1>' };
+    let fails = closed;
+    const no = () => Promise.reject(fails);
+    const { c } = screen([[R, 1], [J, 2]], { save: no, move: no }, bandCfg);
+    window.bsClosedRefusal = closed.body; // it stays on record until an update goes through again
+    const outcome = async () => {
+        c.toast = null;
+        c.openEdit('01J');
+        await c.save();
+        const saved = [c.pan.err, c.pan.saving, c.toast];
+        await c.doMove('01J', null, 0, false);
+        const moved = c.toast?.text ?? null;
+        c.toast = null;
+        await c.addExample('Tin tức');
+        return [...saved, moved, c.toast?.text ?? null];
+    };
+    assert.deepEqual(await outcome(), [null, false, null, null, null]);
+    for (fails of [new TypeError('no network'), { status: 503, body: '' }, { status: 403, body: '<h1>no right</h1>' }]) {
+        assert.deepEqual(await outcome(), ['network', false, null, 'netFail', 'netFail']);
+    }
     delete window.bsClosedRefusal;
+    fails = { status: 403 };
+    assert.deepEqual(await outcome(), ['network', false, null, 'netFail', 'netFail']);
 });
 
 test('«Sửa trong Trình dựng trang» opens the band in the drawer\'s language; a new category is saved first, unsaved changes are asked about', async () => {
