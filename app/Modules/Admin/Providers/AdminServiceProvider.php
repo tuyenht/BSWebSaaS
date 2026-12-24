@@ -8,6 +8,7 @@ use App\Modules\Admin\Console\EnsureMailMonths;
 use App\Modules\Admin\Console\FillPdfPages;
 use App\Modules\Admin\Console\MediaRefsById;
 use App\Modules\Admin\Console\PruneAiUsage;
+use App\Modules\Admin\Console\PruneEmailChangeReversals;
 use App\Modules\Admin\Console\PruneMailLogs;
 use App\Modules\Admin\Console\PurgeTemporaryUploads;
 use App\Modules\Admin\Console\ReconcileBlockUsage;
@@ -95,6 +96,7 @@ use App\Modules\Admin\Support\Mail\MailTemplateMail;
 use App\Modules\Admin\Support\Mail\MailTemplates;
 use App\Modules\Admin\Support\Mail\SiteSmtpTransport;
 use App\Modules\Admin\Support\Mail\UnsentTransport;
+use App\Modules\Admin\Support\NoticeWords;
 use App\Modules\Admin\Support\SecretCipherBox;
 use App\Modules\Admin\Support\SecurityReminder;
 use App\Modules\Admin\Support\Settings\BranchList;
@@ -106,6 +108,7 @@ use App\Modules\Admin\Theme\AdminChromeResolver;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Forms\Events\LeadReceived;
 use App\Modules\Identity\Models\User;
+use App\Modules\Notifications\Contracts\NoticeWording;
 use App\Modules\Rbac\Events\PlatformStaffJoined;
 use App\Modules\Rbac\Events\PlatformStaffRemoved;
 use App\Modules\Rbac\Support\PlatformAccess;
@@ -190,6 +193,7 @@ final class AdminServiceProvider extends ServiceProvider
         $this->app->bind(AiUsageBook::class, AiQuotaBook::class);
         // Billing's SchedulePrice refuses a price under the floor; the costs behind it are read here.
         $this->app->bind(PriceFloor::class, CatalogPriceFloor::class);
+        $this->app->bind(NoticeWording::class, NoticeWords::class);
     }
 
     public function boot(): void
@@ -197,7 +201,7 @@ final class AdminServiceProvider extends ServiceProvider
         View::addNamespace('admin', $this->app->basePath('app/Modules/Admin/resources/views'));
 
         if ($this->app->runningInConsole()) {
-            $this->commands([CheckSocialApps::class, FillPdfPages::class, MediaRefsById::class, ReconcileBlockUsage::class, ReconcileContentUsage::class, RecoverSiteOwnerCommand::class, RekeySiteMedia::class, EnsureMailMonths::class, PruneMailLogs::class, EnsureAiUsageMonths::class, PruneAiUsage::class, PurgeTemporaryUploads::class, SetWritingGuide::class, SliderSlideButtons::class]);
+            $this->commands([CheckSocialApps::class, FillPdfPages::class, MediaRefsById::class, ReconcileBlockUsage::class, ReconcileContentUsage::class, RecoverSiteOwnerCommand::class, RekeySiteMedia::class, EnsureMailMonths::class, PruneMailLogs::class, EnsureAiUsageMonths::class, PruneAiUsage::class, PruneEmailChangeReversals::class, PurgeTemporaryUploads::class, SetWritingGuide::class, SliderSlideButtons::class]);
         }
 
         // Meta's data-deletion callback and its status page: per IP, a burst Meta never needs.

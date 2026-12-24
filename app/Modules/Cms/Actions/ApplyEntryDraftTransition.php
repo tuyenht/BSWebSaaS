@@ -8,12 +8,14 @@ use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Support\EntryDraftApplier;
 use App\Modules\Cms\Support\EntryDraftAudit;
 use App\Modules\Cms\Support\EntryNotifier;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use App\Modules\Workflow\Models\Workflow;
@@ -56,6 +58,7 @@ final readonly class ApplyEntryDraftTransition
      *
      * @throws EntryNotGovernedException no workflow governs this entry (apply with ApplyEntryDraft)
      * @throws EntryDraftRejectedException not_live · change_stale · content_invalid · category_governed · slug_taken · subpage_path_taken
+     * @throws SectionReadOnlyException the post's section is outside the website's plan, and the move is not back to the starting stage
      * @throws InvalidTransitionException unknown move, wrong origin, or a missing required note
      * @throws AuthorizationException the actor lacks the move's permission, sends a change to an entry they may not edit (or moves an unsent one on without that right), the entry or the change's category lies outside their category limits, or $assignTo cannot take the change on
      */
@@ -83,6 +86,7 @@ final readonly class ApplyEntryDraftTransition
                 if ($entry->status !== 'published' || $entry->trashed()) {
                     throw new EntryDraftRejectedException('not_live');
                 }
+                app(SectionWrites::class)->guardMove($entry, $workflow, $transitionKey, ofChange: true);
 
                 $change = EntryDraft::query()->where('entry_id', $entry->id)->first();
                 if ($change === null || ! hash_equals($change->version(), $seenVersion)) {

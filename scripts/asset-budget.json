@@ -157,7 +157,7 @@
       "css": 0
     },
     "resources/js/sf-lead-form.js": {
-      "js": 766,
+      "js": 1841,
       "css": 0
     },
     "resources/js/sf-map.js": {
@@ -185,7 +185,11 @@
       "css": 0
     },
     "resources/js/sf-consent.js": {
-      "js": 3411,
+      "js": 4040,
+      "css": 0
+    },
+    "resources/js/sf-ad-pixels.js": {
+      "js": 673,
       "css": 0
     },
     "resources/js/storefront.js": {
@@ -263,7 +267,7 @@
       "css": 0
     },
     "resources/js/admin-menus.js": {
-      "js": 43073,
+      "js": 44440,
       "css": 0
     },
     "resources/js/admin-bell.js": {
@@ -272,6 +276,14 @@
     },
     "resources/js/admin-floating-contact-icon.js": {
       "js": 735,
+      "css": 0
+    },
+    "_worker_assets/pbkdf2.js": {
+      "js": 1521,
+      "css": 0
+    },
+    "resources/js/page-check.js": {
+      "js": 1005,
       "css": 0
     },
     "resources/js/admin-passkey.js": {
