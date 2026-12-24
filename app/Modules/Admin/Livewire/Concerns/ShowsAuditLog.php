@@ -299,7 +299,7 @@ trait ShowsAuditLog
         foreach ($users as $user) {
             $ulid = Cast::string($user->getAttribute('ulid'));
             if (isset($sampled[Cast::int($user->getKey())]) || in_array($ulid, $this->people, true)) {
-                $people[] = ['value' => $ulid, 'label' => Cast::string($user->getAttribute('name')) ?: ($called[Cast::int($user->getKey())] ?? '')];
+                $people[] = ['value' => $ulid, 'label' => trim(Cast::string($user->getAttribute('name'))) ?: ($called[Cast::int($user->getKey())] ?? '')];
             }
         }
         usort($people, fn (array $a, array $b): int => strcmp(VietnameseFold::text($a['label']), VietnameseFold::text($b['label'])));

@@ -109,7 +109,7 @@ final class Index extends Component
             ->where(fn (Builder $w) => $w->whereIn('id', $ids)->orWhereIn('ulid', $this->people))
             ->get(['id', 'ulid', 'name', 'email'])
             // an account with no name goes by its email, whatever words a row keeps for the website's log
-            ->each(fn (User $user) => $user->name === '' ? $user->name = $user->email : null);
+            ->each(fn (User $user) => trim($user->name) === '' ? $user->name = $user->email : null);
     }
 
     protected function sitesChosen(): bool

@@ -764,12 +764,12 @@ it('calls a support staff member with no name «Nhân viên hỗ trợ», never 
 it('calls an account with no name in the person filter what its rows call it, without a query per person', function (): void {
     $reader = actMember(1, 'Ngọc Anh');
     $left = User::factory()->create(['name' => '']);   // was a member here: its rows show the email
-    $both = actStaff('');                              // a helper who is a member here too
-    app(Tenancy::class)->enter(1, fn () => grantRole($both, 'nhom-hai-vai', ['activity.view']));
+    $both = actStaff('');                              // a helper who also has a row of their own, as a member here
     $row = fn (User $by, array $more = []): AuditLog => actRow('cms.menu.saved', 1, $more + ['actor_id' => $by->id, 'actor_label' => $by->email]);
     $row($reader);
     $row($left);
     $row($reader, ['impersonator_id' => $both->id, 'impersonator_label' => $both->email, 'support_session_ulid' => (string) Str::ulid()]);
+    $row($both);
     $labels = fn (Testable $page): array => collect($page->viewData('peopleChoices'))->pluck('label', 'value')->all();
     $queries = function () use ($reader): int {
         DB::flushQueryLog();

@@ -108,7 +108,7 @@ final class Index extends Component
 
         // an account with no name goes by what its rows here call it
         return $users->concat($chosen->whereIn('id', array_keys($seen))
-            ->each(fn (User $user) => $user->name === '' ? $user->name = $seen[$user->id] : null));
+            ->each(fn (User $user) => trim($user->name) === '' ? $user->name = $seen[$user->id] : null));
     }
 
     /**
