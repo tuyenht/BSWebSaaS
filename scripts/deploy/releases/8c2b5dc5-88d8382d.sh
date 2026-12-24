@@ -51,11 +51,14 @@
 #   SIGNUP_TRIAL_AD_ENABLED keeps its default.
 # The mail about a changed sign-in address has a button «Không phải tôi», open 72 hours, which gives the earlier address
 #   back. A mail queued by the old code goes out without it. That page and the new-password page of a website now open from
-#   any network address and while the website is paused or suspended; nothing else of its admin does.
+#   any network address, and while the website is paused, suspended or closed otherwise. The other pages of its admin keep
+#   their rules (on a paused trial the sign-in, forgotten-password and code pages were open before, and still are).
 # A customer who pays for a further website: the server part, behind billing.checkout_enabled. Step 0 stops when that switch
-#   is on, or when a website is not on its customer's plan (0 of both today), so nothing of it can run.
-# The cookie notice: a website that uses the standard words asks its visitors once more, because those words changed. A
-#   notice a website wrote itself keeps its words and asks nobody again.
+#   is on, or when a website, one in the trash too, is not on its customer's plan (0 of both today). One rule does not ask the
+#   switch: a website whose own paid plan ends goes to the free plan when its customer has more websites than the plan
+#   allows. There is no subscription today.
+# The cookie notice: its words are the ones on prod, so no visitor is asked again. New: a line when a choice could not be
+#   saved, and a refusal is kept.
 # New read-only page «Gói & mức dùng»; staff may open a website again whose trial was paused. The list of «Văn bản» shows
 #   only where a plan has that section: none has it until `cms:open-legal-documents` runs, which this file does not.
 # In the code, switched off: writing a post with AI (bs-ai.write_post.enabled, false without its .env name), a passkey in place of the password (step 0 stops when a stored setting turns it on; no screen
@@ -143,7 +146,7 @@ REL_COLUMN_WANT='boolean 1 false 111'
 REL_PASSKEY_SQL="select (select count(*) from platform_settings where group_name = 'security' and key = 'passkey_first' and value ->> 'enabled' = 'true') + (select count(*) from site_settings where group_name = 'admin_access' and key = 'passkey_first' and value ->> 'enabled' = 'true')"
 # the stored switch that lets customers open a payment themselves; websites on another plan than their customer's
 REL_CHECKOUT_SQL="select count(*) from platform_settings where group_name = 'billing' and key = 'checkout_enabled' and value = 'true'::jsonb"
-REL_APART_SQL="select count(*) from sites s join tenants t on t.id = s.tenant_id where s.deleted_at is null and s.plan_id is distinct from t.plan_id"
+REL_APART_SQL="select count(*) from sites s join tenants t on t.id = s.tenant_id where s.plan_id is distinct from t.plan_id"
 # the rows 2172 marks: its own condition, word for word
 REL_STAFF_WHERE="site_id IS NOT NULL
               AND impersonator_id IS NULL
