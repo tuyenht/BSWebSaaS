@@ -938,10 +938,13 @@ it('says the plan still fits only when 30 days take at most four fifths of what 
 ]);
 
 it('does not say the plan fits when several websites share its words once', function (): void {
-    pusEvent(pusLaterClock()->subDays(25), 800);
+    $now = pusLaterClock();
+    pusSold('Doanh nghiệp', 290_000); // the sentence stands above the plans on sale
+    pusEvent($now->subDays(25), 800);
     $html = pusLoaded(pusMember());
 
     expect(pusText($html, '[data-pu-plan-line]'))->toBe('Gói tháng: 1.000/1.000 từ')
+        ->and($html)->toContain('id="pu-plans-h"')
         ->and(pusText($html, '[data-pu-fits]'))->toBeNull();
 });
 
@@ -949,10 +952,12 @@ it('compares the 30 days with this website’s own plan, not with what all the c
     $now = pusLaterClock();
     // each website of the customer brings its plan’s words: two of them share 2,000
     pusPlan(['ai.words_monthly' => 1000, FeatureRegistry::pooled('ai.words_monthly') => true]);
+    pusSold('Doanh nghiệp', 290_000);
     pusEvent($now->subDays(25), $spent);
     $html = pusLoaded(pusMember());
 
     expect(pusText($html, '[data-pu-plan-line]'))->toBe('Gói tháng: 2.000/2.000 từ')
+        ->and($html)->toContain('id="pu-plans-h"')
         ->and(pusText($html, '[data-pu-fits]'))->toBe($said);
 })->with([
     'fits the one plan' => [800, 'Với mức dùng 30 ngày qua (800 từ), gói Khởi nghiệp vẫn vừa.'],
