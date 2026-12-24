@@ -9,6 +9,7 @@ use App\Modules\Admin\Support\Ai\AiBookMeter;
 use App\Modules\Admin\Support\Ai\AiQuotaBook;
 use App\Modules\Admin\Support\Ai\AiSeoRun;
 use App\Modules\Admin\Support\Ai\AiUsageLog;
+use App\Modules\Admin\Support\Ai\AiWordQuota;
 use App\Modules\Admin\Support\Plans\PlanFeatureText;
 use App\Modules\Admin\Support\Plans\WebsitePlanUsage;
 use App\Modules\Billing\Support\CustomerBilling;
@@ -217,7 +218,7 @@ final class PlanUsage extends Component
     }
 
     /**
-     * The «Nội dung chữ» card from the customer's meter. `state`: ok, low (low()), out, or none (no
+     * The «Nội dung chữ» card from the customer's meter. `state`: ok, low (AiWordQuota::low()), out, or none (no
      * allowance and no lot: nothing ran out, there was none). `monthly`: the 1st brings new words. `over`: the
      * month's use passed the allowance, which happens when it is lowered: this website's plan, a sibling's, or
      * a sibling gone; the figures do not say which. `enough`: what is left in runs of that job, at this
@@ -239,7 +240,7 @@ final class PlanUsage extends Component
         $state = match (true) {
             $total <= 0 => 'none',
             $m['left'] <= 0 => 'out',
-            self::low($m) => 'low',
+            AiWordQuota::low($m) => 'low',
             default => 'ok',
         };
         // the month on the quota's clock: today counts as one of the days gone by
@@ -272,18 +273,5 @@ final class PlanUsage extends Component
                 ? PlanFeatureText::number(max(1, (int) round($days)))
                 : null,
         ];
-    }
-
-    /**
-     * Whether few words are left, by the one rule every «sắp hết» of the AI words follows: a fifth or less
-     * of what the month had (the paid words spent in it and those still live counted), or fewer than one
-     * «Gợi ý tiêu đề & mô tả» may take.
-     *
-     * @param  array{used: int, limit: int, left: int, from_lots: int, lots_left: int}  $state
-     */
-    private static function low(array $state): bool
-    {
-        return $state['limit'] + $state['from_lots'] + $state['lots_left'] >= $state['left'] * 5
-            || $state['left'] < AiSeoRun::units();
     }
 }

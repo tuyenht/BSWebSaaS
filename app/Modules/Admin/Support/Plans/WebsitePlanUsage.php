@@ -31,8 +31,6 @@ use Illuminate\Support\Facades\DB;
  */
 final readonly class WebsitePlanUsage
 {
-    private const int MB = 1048576;
-
     /** The switches the card lists, in the board's order: feature => [word key, icon]. */
     private const array SWITCHES = [
         'workflow.editorial' => ['workflow', 'ri-git-pull-request'],
@@ -59,7 +57,7 @@ final readonly class WebsitePlanUsage
         }
         $bytes = $this->storage->usage();
         $share = MediaStorage::share($bytes['used'], $bytes['limit']);
-        $limits[] = self::row('storage', 'ri-image-2', max(0, $bytes['used']), $bytes['limit'], $share['pct'], $share['warn'], $share['over'], self::size(...));
+        $limits[] = self::row('storage', 'ri-image-2', max(0, $bytes['used']), $bytes['limit'], $share['pct'], $share['warn'], $share['over'], static fn (int $size): string => Bytes::ofPlan($size, max(0, $bytes['limit'])));
         $limits[] = self::count('locales', 'ri-translate-2', $site['locales'], $this->entitlement->localeLimit());
 
         $limits[] = self::count('domains', 'ri-links', $this->domains->used($siteId), $site['domains_max']);
@@ -146,11 +144,5 @@ final readonly class WebsitePlanUsage
                 default => null,
             },
         ];
-    }
-
-    /** Megabytes, or gigabytes from a thousand of them, as the board writes a size. */
-    private static function size(int $bytes): string
-    {
-        return $bytes >= 1000 * self::MB ? Bytes::gigabytes($bytes) : Bytes::megabytes($bytes);
     }
 }
