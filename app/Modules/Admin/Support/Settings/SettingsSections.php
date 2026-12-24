@@ -66,8 +66,8 @@ final class SettingsSections
             'settings' => [['storefront', 'verification'], ['tracking', 'config'], ['tracking', 'consent_policy_page']],
             'defaults' => ['tracking.config' => ['consent_mode' => 'mode', 'server_side' => false, 'consent_off_at' => null]],
         ],
-        // The mode, and the phone menu's products tab (one key of the header setting) saved on the same page.
-        'catalog' => ['settings' => [['catalog', 'mode']], 'keys' => [['storefront', 'header', ['drawer_products']]]],
+        // The mode, how products are shown, and the phone menu's products tab (one key of the header setting) saved on the same page.
+        'catalog' => ['settings' => [['catalog', 'mode'], ['catalog', 'display']], 'keys' => [['storefront', 'header', ['drawer_products']]]],
         'admin_theme' => ['settings' => [['admin_theme', 'config']]],
     ];
 

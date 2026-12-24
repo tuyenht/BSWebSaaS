@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace App\Modules\Catalog\Components;
 
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Contracts\Component;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SectionProps;
 use Illuminate\Database\Eloquent\Builder;
@@ -23,6 +25,8 @@ use Illuminate\Support\Collection;
  *
  * The `overlay` variant shows each product as a photo card with its category over it (the shared
  * card partial); it adds the products' categories and their names to the same batch (two reads).
+ * What a card shows of price and stock, and whether a product out of stock is listed, is CatalogMode's
+ * answer, resolved per render (this object is registered once and outlives the request).
  */
 final readonly class ProductGridComponent implements Component
 {
@@ -110,11 +114,13 @@ final readonly class ProductGridComponent implements Component
             return ['props' => $props, 'items' => $this->cards($products, $locale, $paths), 'variant' => $variant, 'display' => $display];
         }
 
-        $items = $products->map(function (Product $product) use ($locale, $paths): array {
+        $mode = app(CatalogMode::class);
+        $items = $products->map(function (Product $product) use ($locale, $paths, $mode): array {
             $translation = $product->translationFor($locale);
             $media = $product->images->first()?->media;
             $image = $media?->storage_key;
             $path = $paths->get($product->id);
+            $offer = $mode->offer($product);
 
             return [
                 'title' => $translation !== null ? $translation->name : '',
@@ -123,6 +129,7 @@ final readonly class ProductGridComponent implements Component
                 'srcset' => is_string($image) && $image !== '' ? $this->media->srcset($image, self::CARD_SRCSET_WIDTHS, $media->width) : null,
                 'short_outcome' => $translation !== null ? ($translation->summary ?? '') : '',
                 'sector' => '',
+                ...($offer !== null ? ['offer' => $offer] : []),
             ];
         })->all();
 
@@ -189,7 +196,10 @@ final readonly class ProductGridComponent implements Component
      */
     private function products(array $props, string $source, array $keys): Builder
     {
-        $query = Product::query()->where('status', 'published');
+        $query = app(CatalogMode::class)->listed(Product::query())->where('status', 'published');
+        if (! app(PlanWrites::class)->productsShown()) {
+            return $query->whereRaw('false');   // the website's plan has no products: as with none published
+        }
 
         if ($source === 'picked') {
             return $query->whereIn('ulid', $keys);
@@ -212,10 +222,11 @@ final readonly class ProductGridComponent implements Component
      *
      * @param  iterable<Product>  $products
      * @param  Collection<int|string, mixed>  $paths
-     * @return list<array{title: string, url: string, image: string, srcset: string|null, icon: string, excerpt: string, date: string, datetime: string, label: string}>
+     * @return list<array{title: string, url: string, image: string, srcset: string|null, icon: string, excerpt: string, date: string, datetime: string, label: string, offer?: array{amount: int|null, price: string, was: string, state: 'in'|'out'|null, stock: string}}>
      */
     private function cards(iterable $products, string $locale, Collection $paths): array
     {
+        $mode = app(CatalogMode::class);
         $cards = [];
         foreach ($products as $product) {
             $translation = $product->translationFor($locale);
@@ -223,6 +234,7 @@ final readonly class ProductGridComponent implements Component
             $key = $media?->storage_key;
             $path = $paths->get($product->id);
             $category = $product->primaryCategory();
+            $offer = $mode->offer($product);
 
             $cards[] = [
                 'title' => $translation !== null ? $translation->name : '',
@@ -235,6 +247,7 @@ final readonly class ProductGridComponent implements Component
                 'datetime' => '',
                 // The category's short card label when it has one, else its name (breadcrumbs and lists keep the name).
                 'label' => $category?->translationFor($locale)?->cardLabel() ?? '',
+                ...($offer !== null ? ['offer' => $offer] : []),
             ];
         }
 

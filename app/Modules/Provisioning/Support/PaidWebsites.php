@@ -22,7 +22,7 @@ use App\Modules\Tenancy\Domains\DomainName;
 use App\Modules\Tenancy\Domains\HostnameRegistry;
 use App\Modules\Tenancy\Entitlement\SiteLimit;
 use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
-use App\Modules\Tenancy\Models\TenantHistory;
+use App\Modules\Tenancy\Support\SitesMadeToBePaid;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Bus\UniqueLock;
 use Illuminate\Contracts\Auth\Authenticatable;
@@ -227,7 +227,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
 
     /**
      * The website at $hostname (its ulid) when it is this customer's, was made to be paid for, and never was;
-     * null for any other, one in the trash or stopped by staff included.
+     * null for any other, one in the trash, stopped by staff or put back on the customer's plan included.
      */
     private function unpaid(int $customerId, string $hostname): ?string
     {
@@ -237,10 +237,9 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
         if ($siteId === null || ! is_string($ulid) || PaidSitePlans::everPaid($siteId)) {
             return null;
         }
-        $made = TenantHistory::query()->where('tenant_id', $customerId)->where('kind', TenantHistory::KIND_SITE_CREATED)
-            ->where('meta->site', $ulid)->where('meta->'.TenantHistory::AWAITS_PAYMENT, true)->exists();
+        $made = DB::scalar('select exists (select 1 from ('.SitesMadeToBePaid::ulids('?').') m (site) where m.site = ?)', [$customerId, $ulid]);
 
-        return $made ? $ulid : null;
+        return Cast::bool($made) ? $ulid : null;
     }
 
     private static function paid(string $site): bool

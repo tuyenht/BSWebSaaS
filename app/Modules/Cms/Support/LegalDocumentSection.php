@@ -92,6 +92,28 @@ final readonly class LegalDocumentSection
     }
 
     /**
+     * Whether a category has one of the section's in its branch (itself included) while the website may not
+     * use the section: a stored count of that branch holds documents its page leaves out. A select expression.
+     *
+     * @param  literal-string  $path  the SQL naming the category's ltree path, qualified by its table
+     * @return array{0: literal-string, 1: list<int|string>} the SQL and its bindings
+     */
+    public function hiddenBelow(string $path): array
+    {
+        $site = app(CurrentSite::class);
+        if (! $site->hasId()) {
+            return ['false', []];
+        }
+        [$off, $offBindings] = $this->off();
+        [$held, $heldBindings] = $this->held();
+
+        return [
+            "({$off} and exists (select 1 from taxonomies below where below.site_id = ? and below.id = any ({$held}) and below.path <@ {$path}))",
+            [...$offBindings, $site->id(), ...$heldBindings],
+        ];
+    }
+
+    /**
      * Whether the current website has the section and may not use it now, as a value for the select of a
      * read the caller already makes: it tells a reader that walks the newest posts to put openEntry()
      * inside the walk too, a cost no other website needs to pay.

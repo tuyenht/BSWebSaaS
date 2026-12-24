@@ -15,6 +15,8 @@ use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use App\Modules\Workflow\Models\Workflow;
 use App\Modules\Workflow\Models\WorkflowLog;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\DB;
 
 /*
  * Cms as the workflow engine's first consumer (design.md §15.4 tier-2). The engine decides IF a
@@ -154,6 +156,29 @@ it('walks a post draft → pending → published, going live only at the publish
 
     // End-to-end: the approved post actually serves.
     $this->get('http://a.test/tin-tuc/ban-tin')->assertOk();
+});
+
+it('publishes the language it approves though a save took it back to a draft while the approval waited for the row', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.approve']);
+        $entry = newsPost();
+        activeNewsWorkflow();
+        $entry->update(['status' => 'pending', 'workflow_state' => 'pending']);
+        $entry->translations()->update(['status' => 'published']);   // the text that was on the website
+        $saved = false;
+        DB::listen(function (QueryExecuted $query) use ($entry, &$saved): void {
+            if (! $saved && str_contains($query->sql, 'for update') && str_contains($query->sql, '"entries"')) {
+                $saved = true;
+                DB::table('entry_translations')->where('entry_id', $entry->id)->update(['status' => 'draft']);
+            }
+        });
+
+        expect(app(ApplyEntryWorkflowTransition::class)->handle($entry, 'vi', $editor->fresh(), 'approve'))->toBe('published')
+            ->and($saved)->toBeTrue()
+            ->and($entry->fresh()->translationFor('vi')->status)->toBe('published');
+    });
 });
 
 it('takes live content back offline when it is retracted', function (): void {
