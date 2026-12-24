@@ -119,6 +119,10 @@ function lpFour(): int
 function lpGet(string $uri, string $host = 'mau.platform.test'): TestResponse
 {
     app()->forgetScopedInstances();
+    // a route keeps its controller, and that one the scoped services of the request before; the worker drops both
+    foreach (app('router')->getRoutes()->getRoutes() as $route) {
+        $route->flushController();
+    }
 
     return test()->get('http://'.$host.$uri);
 }
