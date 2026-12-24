@@ -451,6 +451,14 @@ it('shows a typed name as text, on the page and in the mail', function (): void 
         ->and($mail)->toContain(FeatureRegistry::all()[ATU_FEATURE]['name'])->not->toContain(ATU_FEATURE);
 });
 
+it('says only that support asked, in the mail, when the platform did', function (): void {
+    $owner = atuOwner();
+    app()->setLocale('vi');
+    $mail = app(Tenancy::class)->enter(1, fn (): string => (string) (new UpgradeRequestedNotification(['by_platform' => true, 'actor' => 'Tên Nội Bộ'], ATU_FEATURE, true))->toMail($owner)->render());
+
+    expect($mail)->toContain('Nhân viên hỗ trợ nhờ nâng gói')->not->toContain('Tên Nội Bộ');
+});
+
 it('leaves one line in the website\'s trail, with the feature', function (): void {
     atuOwner();
     $asker = atuWriter();
