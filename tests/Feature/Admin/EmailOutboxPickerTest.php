@@ -152,6 +152,33 @@ it('draws the four outboxes as one radio group, the shared one first and marked 
     });
 });
 
+it('explains under each outbox which mails leave from it, and that account mails keep the shared one', function (): void {
+    eopPlatformOutbox();
+    eopOwnSetup(['method' => 'smtp_password', 'reply_to' => 'lienhe@an-vinh.test']);
+    $admin = eopAdmin();
+    $text = function (string $outbox) use ($admin): string {
+        $html = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($admin)->test(EmailSettings::class)->html());
+        $box = explode('id="em-info-', explode('id="em-info-'.$outbox.'"', $html, 2)[1] ?? '', 2)[0];
+
+        return (string) preg_replace('/\s+/u', ' ', strip_tags($box));
+    };
+
+    $accounts = 'Lời mời và thư về tài khoản đăng nhập vẫn đi từ hộp thư chung.';
+    expect($text('google'))->toContain('thư của website gửi thẳng từ hộp thư này')->toContain($accounts)
+        ->and($text('microsoft'))->toContain($accounts)
+        ->and($text('other'))->toContain($accounts)
+        ->and($text('platform'))->toContain('Khách bấm Trả lời thư của website sẽ về lienhe@an-vinh.test.')
+        ->toContain('gửi tiếp hôm sau')
+        ->not->toContain($accounts)->not->toContain('Lời mời thành viên vẫn được gửi.');
+
+    DB::connection('pgsql_admin')->table('site_features')->insert(['site_id' => 1, 'feature_key' => 'mail.platform_daily', 'value' => '0', 'created_at' => now(), 'updated_at' => now()]);
+    app()->forgetScopedInstances();
+    expect($text('platform'))->toContain('Hạn mức đang là 0: thư thường được giữ lại, chưa gửi.')->toContain('Lời mời thành viên vẫn được gửi.')
+        ->not->toContain('gửi tiếp hôm sau');
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($admin)->test(EmailSettings::class)
+        ->assertSee('Hạn mức 0 thư/ngày')->assertDontSee('Còn 0 thư hôm nay'));
+});
+
 it('keeps the Yahoo row only for a website already signed in with Yahoo', function (): void {
     eopOwnSetup(['method' => 'oauth2', 'oauth' => ['provider' => 'yahoo', 'client_id' => 'cid', 'refresh_token' => 'x', 'email' => 'a@yahoo.com']]);
     $admin = eopAdmin();

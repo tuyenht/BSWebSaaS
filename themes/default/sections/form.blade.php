@@ -260,6 +260,9 @@
                                aria-describedby="{{ trim($sfId.'--files '.$sfDescribed) }}"
                                @if ($sfFirstBad === $field['key']) autofocus @endif>
                         <p class="lead-form__hint" id="{{ $sfId }}--files">{{ $field['file_hint'] }}</p>
+                        @if (($field['keep_months'] ?? null) !== null)
+                            <input type="hidden" name="{{ \App\Modules\Forms\Support\CvKeepingPeriod::POSTED }}[{{ $field['key'] }}]" value="{{ $field['keep_months'] }}">
+                        @endif
                     @elseif ($field['type'] === 'select')
                         {{-- The empty pick comes first: it is the answer an optional select leaves, and what a
                              required one asks to change. It reads the field's own example, else the general one.

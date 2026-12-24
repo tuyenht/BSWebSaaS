@@ -34,15 +34,16 @@ final readonly class AuditEntryView
     private const array TARGET_KEYS = ['hostname', 'name', 'member', 'role'];
 
     /** The keys shown under "Chi tiết", in this order. */
-    private const array DETAIL_KEYS = ['reason', 'minutes', 'why', 'factor', 'provider', 'context', 'hostname', 'role', 'name', 'member', 'was', 'value', 'rows', 'complete', 'confirmed'];
+    private const array DETAIL_KEYS = ['reason', 'minutes', 'why', 'factor', 'provider', 'context', 'hostname', 'role', 'name', 'member', 'was', 'was_status', 'value', 'rows', 'complete', 'confirmed'];
 
-    /** Values of `why`, `factor`, `provider`, `context` and `confirmed` that have words; any other value is left out. */
+    /** Values of `why`, `factor`, `provider`, `context`, `confirmed` and `was_status` that have words; any other value is left out. */
     private const array WORDED = [
         'why' => ['left', 'expired', 'replaced', 'logged_out', 'member_ended', 'ended_by', 'another_site', 'another_host', 'staff_lost_right', 'staff_taken_back', 'switched_off', 'site_inactive', 'member_removed'],
-        'factor' => ['email_otp', 'totp', 'recovery', 'social', 'passkey'],
+        'factor' => ['email_otp', 'totp', 'recovery', 'social', 'passkey', 'passkey_primary'],
         'provider' => ['google', 'facebook', 'microsoft', 'yahoo'],
         'context' => ['after_sign_in'],
         'confirmed' => ['password'],
+        'was_status' => ['draft', 'pending', 'rejected'],
     ];
 
     /**

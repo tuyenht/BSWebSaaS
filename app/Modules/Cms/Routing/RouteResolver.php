@@ -9,6 +9,7 @@ use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryShareImage;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use Closure;
 
 /**
@@ -20,6 +21,8 @@ use Closure;
  * («Gỡ khỏi website lúc», expires_at) not yet come. entries:unpublish-due archives an item within a
  * minute of that time; until it does, the item already answers as not found here, checked on the row
  * in hand (no query). The website's Home page is the one exception: «/» never goes dark by itself.
+ * A category or a post of the «Văn bản» section is not publishable while the website's plan leaves the
+ * section out: read with the row itself (LegalDocumentSection::STATE), no query of its own.
  * Staff preview (StorefrontController::preview) does not come through here and still shows it.
  */
 final class RouteResolver
@@ -118,12 +121,13 @@ final class RouteResolver
             ->where('status', 'published')
             // the cover's file named by id rides this read (og:image, the post's cover: EntryCover)
             ->addSelect([EntryCover::KEY => EntryCover::keySubquery()])
+            ->selectRaw(...app(LegalDocumentSection::class)->stateOfEntry('entries.id'))
             ->with(['translations' => static fn ($translations) => $translations->select('entry_translations.*')
                 // the share picture the editor picked per language rides this read (og:image: EntryShareImage)
                 ->addSelect([EntryShareImage::KEY => EntryShareImage::keySubquery()])])
             ->first();
 
-        if ($entry === null || $this->expired($entry)) {
+        if ($entry === null || $entry->getAttribute(LegalDocumentSection::STATE) === 'off' || $this->expired($entry)) {
             return null;
         }
 
@@ -152,9 +156,12 @@ final class RouteResolver
     {
         // Eager-load all translations (for hreflang alternates) — net-zero vs the lazy
         // translationFor() it replaces.
-        $taxonomy = Taxonomy::query()->whereKey($taxonomyId)->with('translations')->first();
+        $taxonomy = Taxonomy::query()->whereKey($taxonomyId)
+            ->select('taxonomies.*')
+            ->selectRaw(...app(LegalDocumentSection::class)->stateOfCategory('taxonomies.id'))
+            ->with('translations')->first();
 
-        if ($taxonomy === null) {
+        if ($taxonomy === null || $taxonomy->getAttribute(LegalDocumentSection::STATE) === 'off') {
             return null;
         }
 

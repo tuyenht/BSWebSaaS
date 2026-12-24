@@ -243,10 +243,19 @@ it('starts an application form with a one-file CV field when CVs are on, and lea
     config(['forms.file_kinds' => ['cad', 'cv', 'img']]);
 
     app(Tenancy::class)->enter(1, function () use ($manager): void {
-        Livewire::actingAs($manager)->test(FormEditor::class, ['purpose' => 'application'])->call('save');
+        $page = Livewire::actingAs($manager)->test(FormEditor::class, ['purpose' => 'application']);
+        $i = array_search('cv', array_column($page->get('fields'), 'key'), true);
+
+        // no period is chosen for the member: the form is not saved until they choose one
+        $page->call('save')->assertDispatched('bm-focus', id: 'bm-k-cv');
+        expect(Form::query()->count())->toBe(0);
+        $page->set("fields.{$i}.keep_months", 2)->assertForbidden();
+        $page = Livewire::actingAs($manager)->test(FormEditor::class, ['purpose' => 'application'])
+            ->set("fields.{$i}.keep_months", '6')->call('save')->assertSet('toastMsg', __('form_builder.toast_saved'));
+        expect($page->instance()->changeCount())->toBe(0);
         $form = Form::query()->latest('id')->firstOrFail();
         $cv = FormField::query()->where('form_id', $form->id)->where('key', 'cv')->firstOrFail();
-        expect([$cv->type, $cv->options['accept'] ?? null, $cv->validation['max_files'] ?? null])->toBe(['file', 'cv', 1]);
+        expect([$cv->type, $cv->options['accept'] ?? null, $cv->validation])->toBe(['file', 'cv', ['max_files' => 1, 'keep_months' => 6]]);
 
         config(['forms.file_kinds' => ['cad', 'img']]);
         $page = Livewire::actingAs($manager)->test(FormEditor::class, ['purpose' => 'application']);
@@ -355,6 +364,39 @@ it('saves every type the editor offers and still refuses a type it does not know
     expect(fn () => $save('color'))->toThrow(InvalidArgumentException::class);
 });
 
+it('says a moved field\'s new place in a region that was already there, and says nothing when nothing moved', function (): void {
+    $manager = builderManager();
+    $form = seedBuilderForm(1, 'bao-gia', 'Yêu cầu báo giá');
+
+    app(Tenancy::class)->enter(1, function () use ($manager, $form): void {
+        $region = '<p class="sr-only" role="status" aria-live="polite" data-moved>';
+        $page = Livewire::actingAs($manager)->test(FormEditor::class, ['ulid' => $form->ulid])
+            ->assertSee($region, false)->assertDontSee('bm-said-', false)
+            // the first field cannot go up, the last cannot go down, a drop on its own place is no move
+            ->call('move', 'name', -1)->call('move', 'email', 1)->call('sortField', 'email', 1)
+            ->assertSet('said', '')->assertSet('saidSeq', 0)->assertNotDispatched('bm-focus');
+
+        $page->call('move', 'email', -1)
+            ->assertSet('said', __('form_builder.moved_up', ['label' => 'Email', 'n' => 1]))
+            ->assertDispatched('bm-focus', id: 'bm-up-email', back: true)
+            ->assertSee('id="bm-up-email"', false)
+            ->assertSeeHtml('wire:key="bm-said-1"');
+        $page->call('move', 'email', 1)
+            ->assertSet('said', __('form_builder.moved_down', ['label' => 'Email', 'n' => 2]))
+            ->assertDispatched('bm-focus', id: 'bm-dn-email', back: true)
+            ->assertSee('id="bm-dn-email"', false);
+        // the same words again are a new element, so they are read again
+        $page->call('move', 'email', -1)->assertSeeHtml('wire:key="bm-said-3"');
+
+        $page->call('sortField', 'email', 9)
+            ->assertSet('said', __('form_builder.moved_to', ['label' => 'Email', 'n' => 2]))
+            ->assertSet('saidSeq', 4);
+        $page->set('fields.1.label', '  ')->call('sortField', 'email', 0)
+            ->assertSet('said', __('form_builder.moved_to', ['label' => __('form_builder.field_unnamed'), 'n' => 1]));
+        expect(array_column($page->get('fields'), 'key'))->toBe(['email', 'name']);
+    });
+});
+
 it('puts a removed field back with undo', function (): void {
     $manager = builderManager();
     $form = seedBuilderForm(1, 'bao-gia', 'Yêu cầu báo giá');
@@ -446,6 +488,7 @@ it('refuses a field key, a field kind or the recipients set straight from the pa
     'too many files' => ['fields.0.max_files', 9],
     'all fields' => ['fields', []],
     'a row the draft has not' => ['fields.9.label', 'Thêm'],
+    'a row named with a leading zero' => ['fields.00.label', 'Thêm'],
     'a list as a label' => ['fields.0.label', ['x']],
     'a word as required' => ['fields.0.required', 'yes'],
 ]);

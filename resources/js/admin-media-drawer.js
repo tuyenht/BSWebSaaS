@@ -283,7 +283,7 @@ export function mediaReplace(cfg) {
                 await wire.replaceDetail(cfg.ulid, tempKey);
             } catch (e) {
                 if (abort === mine) {
-                    wire.replaceFailed(e && typeof e.reason === 'string' ? e.reason : 'unexpected');
+                    wire.replaceFailed(e && typeof e.reason === 'string' ? e.reason : 'unexpected', file.size);
                 }
             } finally {
                 if (abort === mine) {

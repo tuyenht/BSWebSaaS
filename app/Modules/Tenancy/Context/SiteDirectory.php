@@ -159,6 +159,26 @@ final readonly class SiteDirectory
     }
 
     /**
+     * hostsOf for many websites in one query.
+     *
+     * @param  list<int>  $siteIds
+     * @return array<int, list<string>> website id => its host names; a website with none is left out
+     */
+    public function hostsOfMany(array $siteIds): array
+    {
+        if ($siteIds === []) {
+            return [];
+        }
+
+        $hosts = [];
+        foreach (Domain::query()->whereIn('site_id', $siteIds)->orderBy('id')->get(['id', 'site_id', 'hostname']) as $domain) {
+            $hosts[$domain->site_id][] = $domain->hostname;
+        }
+
+        return $hosts;
+    }
+
+    /**
      * The address a running website is read at right now: its primary, and whether that is the
      * customer's own domain (then verified, still pointing here, with HTTPS on) or a platform subdomain.
      * Null for a website that is not open or is gone, and while its own domain is not in service. Read

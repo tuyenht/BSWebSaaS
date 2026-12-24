@@ -360,7 +360,7 @@ it('ties each error message to its field', function (): void {
     $bound = (string) $this->blade('<x-bs-admin::input name="contact-email" wire:model="email" />');
 
     expect($field)->toContain('aria-describedby="email-hint email-error"')
-        ->toContain('<p id="email-error" class="mt-1 text-sm text-danger-text">Email chưa đúng.</p>')
+        ->toContain('<p id="email-error" class="mt-1 text-body text-danger-text">Email chưa đúng.</p>')
         ->and($bound)->toContain('aria-invalid="true"')
         ->toContain('aria-describedby="contact-email-error"')
         ->toContain('<p id="contact-email-error"')
