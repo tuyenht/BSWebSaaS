@@ -539,7 +539,7 @@ window.Alpine.data('bsCategories', (cfg) => {
         // items the count leaves out (in the Trash, or filed here second) still need a place to go
         get delHeld() {
             const p = this.del?.p;
-            return !p?.held ? '' : p.inTrash ? fill(t.inTrash, { noun: this.delNoun }) : this.delNoun + ' ' + t.attached;
+            return !p?.held ? '' : p.inTrash ? t.inTrash : t.heldItems;
         },
         get delTargetName() {
             const D = this.del;
@@ -629,8 +629,8 @@ window.Alpine.data('bsCategories', (cfg) => {
                 const D2 = D;
                 this.del = null;
                 this.askOpen({
-                    title: fill(t.cxLeaveTitle, { n: p.leavingItems }),
-                    lines: [fill(t.cxLeaveLine, { n: p.leavingItems, from: cfg.label })],
+                    title: fill(p.leavingItems ? t.cxLeaveTitle : t.cxLeaveTrashTitle, { n: p.leavingItems }),
+                    lines: [fill(p.leavingItems ? t.cxLeaveLine : t.cxLeaveTrashLine, { n: p.leavingItems, from: cfg.label })],
                     ok: this.delBtnFor(D2),
                     danger: true,
                 }, () => {

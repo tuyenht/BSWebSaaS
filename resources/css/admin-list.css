@@ -2772,7 +2772,7 @@
         --c: var(--color-warning-text);
     }
     .list-doc-val[data-v='not_yet'] {
-        --c: var(--color-secondary-text);
+        --c: color-mix(in oklab, var(--color-secondary-text) 80%, var(--color-text-strong));
     }
 
     /* «Mô tả»: the record's excerpt under its name, wrapped in full like every other list text (never cut). */

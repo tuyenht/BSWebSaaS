@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support\Categories;
 
 use App\Modules\Admin\Support\SectionWords;
+use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Actions\Taxonomies\DeleteTaxonomy;
 use App\Modules\Cms\Enums\CategoryChildrenOnDelete;
 use App\Modules\Cms\Models\Entry;
@@ -27,7 +28,8 @@ use Illuminate\Support\Facades\Gate;
  *  - categories: how many categories go (1, or the whole branch when the sub-categories go too);
  *  - items: the items whose main category goes (items_count — the kept counter, no live count);
  *  - leavingItems: of those, the ones that end up in another section (or in none) with the chosen
- *    target, which the person confirms (sectionChange);
+ *    target, which the person confirms (sectionChange, which is also true for posts in the Trash
+ *    alone: leavingItems is 0 then);
  *  - menuLinks: the menu links (in the menu trash too) that follow the items onto $target —
  *    none without a target, as DeleteTaxonomy moves them only then;
  *  - limitedMembers: the names of the members whose limits name a category that goes, then the
@@ -36,7 +38,7 @@ use Illuminate\Support\Facades\Gate;
  *    governed: the section runs an approval workflow, so its posts may not leave it;
  *    kindRequired: documents go, and each must keep a type, so they are moved, never detached;
  *    held: the count is 0 and items are still filed there, which DeleteTaxonomy asks a place for
- *    (has_items): inTrash when some of them are posts in the Trash, which the count leaves out;
+ *    (has_items): inTrash when some of them are in the Trash, which the count leaves out;
  *  - targets: where the items can go — same vocabulary, outside what goes (for a merge, outside
  *    the whole branch) — each with its refusal reason (workflow_governed,
  *    document_kind_required — for documents, a place that is no document type — outside_category_limits).
@@ -67,15 +69,16 @@ final readonly class CategoryDeletePreview
         $gone = $cascade ? $branch : [$taxonomy->id];
         $items = $forest->items($gone);
         $from = $forest->sectionOf($taxonomy->id);
-        $governed = $from !== null && $items > 0 && $this->workflows->forCategory($taxonomy) !== null;
-
         $isKind = $from === LegalDocumentSection::KEY;
         $held = $items === 0 && $this->relinker->hasItems($gone);
-        $inTrash = $held && Entry::onlyTrashed()->whereHas('taxonomies', fn (Builder $filed) => $filed->whereKey($gone))->exists();
+        $inTrash = $held && $this->hasTrashed($taxonomy->vocabulary === CategorySections::PRODUCT_VOCABULARY ? Product::class : Entry::class, $gone);
+        // posts whose main category goes, the ones in the Trash too: what DeleteTaxonomy judges a section by
+        $decides = $items > 0 || ($held && $this->relinker->hasPrimaryPosts($gone));
+        $governed = $from !== null && $decides && $this->workflows->forCategory($taxonomy) !== null;
         $kindRequired = $isKind && ($items > 0 || $held);
 
         $to = $target === null ? null : $forest->sectionOf($target->id);
-        $leaving = $from !== null && $items > 0 && ($target === null || $to !== $from) ? $items : 0;
+        $leaves = $from !== null && $decides && ($target === null || $to !== $from);
         // judged on the axis of the category's own vocabulary (posts, products); other vocabularies are never limited
         $limited = CategoryScopes::isAxis($taxonomy->vocabulary) && $this->scopes->isLimited($viewer, $taxonomy->vocabulary);
 
@@ -126,8 +129,8 @@ final readonly class CategoryDeletePreview
             'children' => count($forest->children($taxonomy->id)),
             'categories' => count($gone),
             'items' => $items,
-            'leavingItems' => $leaving,
-            'sectionChange' => $leaving > 0,
+            'leavingItems' => $leaves ? $items : 0,
+            'sectionChange' => $leaves,
             // Exactly what the delete moves: only onto a target, and the links in the menu trash too.
             'menuLinks' => $target === null ? 0 : MenuItem::withTrashed()->where('routable_type', 'taxonomy')->whereIn('routable_id', $gone)->count(),
             'limitedMembers' => array_column($members, 'name'),
@@ -139,5 +142,16 @@ final readonly class CategoryDeletePreview
             'inTrash' => $inTrash,
             'targets' => $groups,
         ];
+    }
+
+    /**
+     * Whether something in the Trash is filed under these categories.
+     *
+     * @param  class-string<Entry|Product>  $model
+     * @param  list<int>  $gone
+     */
+    private function hasTrashed(string $model, array $gone): bool
+    {
+        return $model::onlyTrashed()->whereHas('taxonomies', fn (Builder $filed) => $filed->whereKey($gone))->exists();
     }
 }

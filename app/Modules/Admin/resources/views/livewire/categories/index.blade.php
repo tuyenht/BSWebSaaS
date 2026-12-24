@@ -10,6 +10,8 @@
     $words = fn (string $key, array $r = []): string => \App\Modules\Admin\Support\SectionWords::text($section, 'categories.'.$key, $r);
     $u = fn (string $key, array $r = []): string => $words('ui_'.$key, $r);
     $supWhy = $words('reason_support_session');
+    // only documents must keep a type (kindRequired): no other section's page carries the sentence
+    $kindWhy = $section === \App\Modules\Cms\Support\LegalDocumentSection::KEY ? $words('reason_document_kind_required') : '';
     $j = fn (string $text): string => \Illuminate\Support\Js::from($text)->toHtml();
     $noun = $products ? $u('noun_products') : $u('noun_posts');
     $layoutName = fn (?string $name): string => $name === null ? $u('tpl_default') : (\Illuminate\Support\Facades\Lang::has('categories.ui_layout_'.$name) ? $u('layout_'.$name) : $name);
@@ -57,7 +59,7 @@
             'cxTitle', 'cxText', 'cxLine', 'nounProducts', 'nounPosts', 'mergeTitle', 'delTitle', 'mergeLead', 'nKids', 'and',
             'delLead', 'delLeadNone', 'noProducts', 'noPosts', 'home', 'fxPagesKids', 'fxPage', 'fxItemsMove', 'fxItemsDetach',
             'fxRedirects', 'fxMenu', 'fxKidsUp', 'outer', 'mergeOk', 'delOk', 'mergeOkItems', 'delOkMany', 'andItems', 'delAnd',
-            'delMoveItems', 'delDetachItems', 'inTrash', 'attached', 'pickTarget', 'cxLeaveTitle', 'cxLeaveLine', 'merged', 'deletedKids', 'deleted',
+            'delMoveItems', 'delDetachItems', 'pickTarget', 'cxLeaveTitle', 'cxLeaveLine', 'cxLeaveTrashTitle', 'cxLeaveTrashLine', 'merged', 'deletedKids', 'deleted',
             'movedItems', 'movedItemsTo', 'detachedItems', 'tooDeepAdd', 'editTitle', 'addChildTitle', 'addTitle', 'lineSrc',
             'lineFull', 'lineEmpty', 'slugPage', 'slugAuto', 'slugKeep', 'slugWarn', 'outerOpt', 'unsavedTitle', 'unsavedText',
             'unsavedDrop', 'unsavedSave', 'saved', 'added', 'copied', 'example', 'tplGone', 'lockedOpt', 'onSave', 'saveMove',
@@ -66,7 +68,8 @@
             'bandNoneT', 'bandNoneS', 'bandEmptyOwn', 'bandEmptyDef', 'bandEmptyS', 'bandOwnT', 'bandOwnS', 'bandDefT', 'bandDefS',
             'bandHintOwnHas', 'bandHintOwnEmpty', 'bandHintDef', 'bandOptDefHas', 'bandOptDefNone', 'bandDrop', 'bandPage', 'bandPageAny',
             'bandOpening', 'bandMapAria', 'bandItem', 'bandItems',
-        ])->mapWithKeys(fn (string $k): array => [$k => $u(\Illuminate\Support\Str::snake($k))])->all();
+        ])->mapWithKeys(fn (string $k): array => [$k => $u(\Illuminate\Support\Str::snake($k))])
+            ->merge(['inTrash' => $u($products ? 'in_trash_products' : 'in_trash_posts'), 'heldItems' => $u($products ? 'held_products' : 'held_posts')])->all();
         $config = [
             'section' => $screen['section']['key'], 'label' => $label, 'main' => $main, 'locales' => $locales, 'langNames' => $langNames,
             'bases' => $bases, 'layouts' => $layouts, 'detailLayouts' => $detailLayouts, 'products' => $products, 'canManage' => $canManage, 'limits' => $screen['limits'], 'texts' => $texts,
@@ -621,7 +624,7 @@
                                 </div>
                                 <template x-if="!del.merge">
                                     <label class="flex min-h-hit items-start gap-3" x-bind:class="del.p.governed || del.p.kindRequired || del.p.limitedMembers.length ? 'opacity-70' : ''"><input type="radio" name="cm-di" class="mt-1" x-bind:checked="!delMove" x-bind:disabled="del.p.governed || del.p.kindRequired || del.p.limitedMembers.length > 0" x-on:change="delPick('items', 'detach')" /><span>{{ $u('items_detach') }}<span class="block text-small text-text-muted"
-                                        x-text="del.p.limitedMembers.length ? fill({{ $j($u('detach_scoped')) }}, { n: del.p.limitedMembers.length }) : del.p.kindRequired ? {{ $j($words('reason_document_kind_required')) }} : del.p.governed ? {{ $j($u('detach_gov', ['section' => $label])) }} : {{ $j($products ? $u('detach_sub_products') : $u('detach_sub_posts')) }}"></span></span></label>
+                                        x-text="del.p.limitedMembers.length ? fill({{ $j($u('detach_scoped')) }}, { n: del.p.limitedMembers.length }) : del.p.kindRequired ? {{ $j($kindWhy) }} : del.p.governed ? {{ $j($u('detach_gov', ['section' => $label])) }} : {{ $j($products ? $u('detach_sub_products') : $u('detach_sub_posts')) }}"></span></span></label>
                                 </template>
                                 <p x-show="del.p.governed" role="note" class="text-small text-text-muted">{{ $words('reason_workflow_governed') }}</p>
                             </fieldset>
@@ -633,7 +636,7 @@
                             <x-bs-admin::alert color="info"><span x-text="fill({{ $j($u('merge_kids')) }}, { n: del.p.children, parent: del.parentName ? fill({{ $j($u('under_q')) }}, { name: del.parentName }) : {{ $j($u('outer')) }}, name: delTargetName || '…' })"></span></x-bs-admin::alert>
                         </template>
                         <template x-if="del.p && del.p.sectionChange">
-                            <x-bs-admin::alert color="warning"><span x-text="fill({{ $j($u('cx_leave_line')) }}, { n: del.p.leavingItems, from: {{ $j($label) }} })"></span></x-bs-admin::alert>
+                            <x-bs-admin::alert color="warning"><span x-text="fill(del.p.leavingItems ? {{ $j($u('cx_leave_line')) }} : {{ $j($u('cx_leave_trash_line')) }}, { n: del.p.leavingItems, from: {{ $j($label) }} })"></span></x-bs-admin::alert>
                         </template>
                         <x-bs-admin::alert color="info">
                             <b>{{ $u('after') }}</b>
