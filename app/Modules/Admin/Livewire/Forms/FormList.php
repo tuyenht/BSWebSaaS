@@ -294,7 +294,7 @@ final class FormList extends Component
         return true; // every row of the list
     }
 
-    private function deleted(string $message): void
+    private function deleted(string $message, bool $later): void
     {
         $this->toast($message);
     }

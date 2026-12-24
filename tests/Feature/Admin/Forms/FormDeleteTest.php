@@ -26,6 +26,7 @@ use Illuminate\Support\Js;
 use Illuminate\Support\Number;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
+use Spatie\Permission\PermissionRegistrar;
 
 /*
  * «Xóa» on the «Biểu mẫu» list: a form goes for good with its fields and every lead it took (no
@@ -886,10 +887,76 @@ it('deletes only the form the editor has open, never the system form, and leaves
         app(DeleteForm::class)->handle($form);
         $page->call('askDelete', $form->ulid)
             ->assertSet('confirmOpen', false)
-            ->assertJs(leftForList(['text' => __('form_builder.toast_gone'), 'icon' => 'error', 'stay' => true]));
+            ->assertJs(leftForList(['text' => __('form_builder.toast_gone'), 'stay' => true, 'close' => __('admin.close')]));
     });
 
     expect(formRowsLeft($other)['forms'])->toBe(1)
         ->and(formRowsLeft($theirs)['forms'])->toBe(1)
         ->and(formRowsLeft($system)['forms'])->toBe(1);
 });
+
+it('keeps «Hoàn tác» in the editor to what the message on the screen says', function (): void {
+    $manager = blockLibraryUser(1, 'admin');
+    $form = deletableForm(1, 'bao-gia', 'Yêu cầu báo giá', leads: 1);
+    $status = fn (): string => (string) DB::connection('pgsql_admin')->table('forms')->where('id', $form->id)->value('status');
+
+    app(Tenancy::class)->enter(1, function () use ($manager, $form, $status): void {
+        // a field taken out, then the question asked again: that message offers nothing to undo
+        $page = Livewire::actingAs($manager)->test(FormEditor::class, ['ulid' => $form->ulid])
+            ->call('removeField', 'name')->assertSet('removed.field.key', 'name')
+            ->call('askDelete', $form->ulid);
+        FormSubmission::query()->create(['form_id' => $form->id, 'data' => ['message' => 'Mới'], 'name' => 'Khách mới', 'status' => 'new']);
+        $page->call('confirmDelete')->assertSet('toastMsg', __('form_builder.toast_more_leads'))->assertSet('removed', null);
+
+        // the switch turned off in the draft and not saved: undoing «Tắt biểu mẫu» leaves that change unsaved as it was
+        $page = Livewire::actingAs($manager)->test(FormEditor::class, ['ulid' => $form->ulid])
+            ->set('active', false)
+            ->call('askDelete', $form->ulid)->call('switchOffInstead');
+        expect($status())->toBe('disabled')->and($page->instance()->changeCount())->toBe(0);
+        $page->call('undoLast')->assertSet('active', false);
+        expect($status())->toBe('active')->and($page->instance()->changeCount())->toBe(1);
+
+        // turned off by a colleague while the question was open: nothing was switched, nothing to undo
+        $page = Livewire::actingAs($manager)->test(FormEditor::class, ['ulid' => $form->ulid])
+            ->call('removeField', 'name')->call('askDelete', $form->ulid);
+        Form::query()->whereKey($form->id)->update(['status' => 'disabled']);
+        $page->call('switchOffInstead')->assertSet('switchUndo', null)->assertSet('removed', null);
+    });
+});
+
+it('says in the list, until it is closed, that a form with many leads is still being deleted', function (): void {
+    Queue::fake();
+    config(['forms.delete_inline_max_leads' => 1]);
+    $manager = blockLibraryUser(1, 'admin');
+    $form = deletableForm(1, 'bao-gia', 'Yêu cầu báo giá', leads: 2);
+
+    app(Tenancy::class)->enter(1, function () use ($manager, $form): void {
+        Livewire::actingAs($manager)->test(FormEditor::class, ['ulid' => $form->ulid])
+            ->call('askDelete', $form->ulid)->call('confirmDelete')
+            ->assertJs(leftForList([
+                'text' => __('form_builder.toast_deleting', ['leads' => trans_choice('form_builder.leads_n', 2, ['n' => 2])]),
+                'stay' => true, 'close' => __('admin.close'),
+            ]));
+    });
+});
+
+it('neither deletes nor switches a form once the right is taken away with the editor open', function (string $step): void {
+    $manager = blockLibraryUser(1, 'admin');
+    $form = deletableForm(1, 'bao-gia', 'Yêu cầu báo giá', leads: 1);
+
+    app(Tenancy::class)->enter(1, function () use ($manager, $form, $step): void {
+        $page = Livewire::actingAs($manager)->test(FormEditor::class, ['ulid' => $form->ulid])->call('askDelete', $form->ulid);
+        if ($step === 'undoLast') {
+            $page->call('switchOffInstead');
+        }
+        $before = Form::query()->whereKey($form->id)->value('status');
+        $manager->roles()->firstOrFail()->revokePermissionTo('forms.manage');
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+        auth()->setUser($manager->fresh());
+
+        $page->call($step)->assertSet('toastMsg', __('form_builder.toast_cannot'));
+        expect(Form::query()->whereKey($form->id)->value('status'))->toBe($before);
+    });
+
+    expect(formRowsLeft($form)['leads'])->toBe(1);
+})->with(['delete' => 'confirmDelete', 'switch off' => 'switchOffInstead', 'undo' => 'undoLast']);

@@ -149,7 +149,7 @@ final class FormEditor extends Component
     #[Locked]
     public int $saidSeq = 0;
 
-    /** What «Hoàn tác» turns the form back to after «Tắt biểu mẫu». */
+    /** After «Tắt biểu mẫu»: the draft's own switch before it, which «Hoàn tác» puts back with the form turned on again. */
     #[Locked]
     public ?bool $switchUndo = null;
 
@@ -326,7 +326,8 @@ final class FormEditor extends Component
         $place = $this->reorder($key, $i + ($step < 0 ? -1 : 1));
         if ($place !== null) {
             $this->say($step < 0 ? 'form_builder.moved_up' : 'form_builder.moved_down', $place);
-            $this->dispatch('bm-focus', id: ($step < 0 ? 'bm-up-' : 'bm-dn-').$key);
+            // `back`: only while the focus is still there, not once the member went on to another field
+            $this->dispatch('bm-focus', id: ($step < 0 ? 'bm-up-' : 'bm-dn-').$key, back: true);
         }
     }
 
@@ -396,18 +397,20 @@ final class FormEditor extends Component
         if ($this->openKey === $key) {
             $this->openKey = null;
         }
-        $this->removed = ['field' => $field, 'index' => $i];
         $label = trim($field['label']) !== '' ? $field['label'] : __('form_builder.type.'.$field['type']);
         $this->toast(__('form_builder.toast_field_removed', ['label' => $label]));
+        $this->removed = ['field' => $field, 'index' => $i];
     }
 
     public function undoLast(): void
     {
         if ($this->switchUndo !== null) {
-            $before = $this->switchUndo;
+            $drawn = $this->switchUndo;
             $this->switchUndo = null;
             $this->toastMsg = '';
-            $this->setStatus((string) $this->ulid, $before);
+            if ($this->setStatus((string) $this->ulid, true) !== null) {
+                $this->active = $drawn;
+            }
 
             return;
         }
@@ -1094,10 +1097,9 @@ final class FormEditor extends Component
 
     private function toast(string $message, string $tone = 'success'): void
     {
-        if ($tone === 'error') {
-            $this->removed = null;
-        }
-        $this->switchUndo = null; // «Hoàn tác» belongs to the message on the screen
+        // «Hoàn tác» belongs to the message on the screen: the caller that offers it says so after this
+        $this->removed = null;
+        $this->switchUndo = null;
         $this->toastMsg = $message;
         $this->toastTone = $tone;
         $this->toastSeq++;
@@ -1108,21 +1110,28 @@ final class FormEditor extends Component
         return $ulid === $this->ulid; // this editor deletes only the form it has open
     }
 
-    private function deleted(string $message): void
+    private function deleted(string $message, bool $later): void
     {
-        $this->leaveForList(['text' => $message]);
+        // «Đang xóa…» tells what goes on after this: it stays until it is read
+        $this->leaveForList(['text' => $message] + ($later ? $this->untilClosed() : []));
     }
 
     private function formGone(): void
     {
-        $this->leaveForList(['text' => (string) __('form_builder.toast_gone'), 'icon' => 'error', 'stay' => true]);
+        $this->leaveForList(['text' => (string) __('form_builder.toast_gone')] + $this->untilClosed());
+    }
+
+    /** @return array{stay: true, close: string} a message on the next screen that stays until it is closed */
+    private function untilClosed(): array
+    {
+        return ['stay' => true, 'close' => (string) __('admin.close')];
     }
 
     /**
      * To the list, where the message is shown. The draft goes with the form, so the unsaved-changes
      * guard lets go (bsLeaveTo).
      *
-     * @param  array{text: string, icon?: string, stay?: bool}  $toast
+     * @param  array{text: string, stay?: bool, close?: string}  $toast
      */
     private function leaveForList(array $toast): void
     {
@@ -1132,9 +1141,9 @@ final class FormEditor extends Component
 
     private function switchOff(string $ulid): void
     {
+        $drawn = $this->active;
         if ($this->setStatus($ulid, false) === true) {
-            $this->removed = null;
-            $this->switchUndo = true;
+            $this->switchUndo = $drawn;
         }
     }
 

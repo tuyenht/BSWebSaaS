@@ -15,7 +15,7 @@
     $or = fn (string $text, string $fallback): string => trim($text) !== '' ? trim($text) : trim($fallback);
     $shownName = $translating ? $or($name, $src['name']) : trim($name);
 @endphp
-<div class="flex flex-col gap-4" x-on:bm-focus.window="requestAnimationFrame(() => document.getElementById($event.detail.id)?.focus())"
+<div class="flex flex-col gap-4" x-on:bm-focus.window="requestAnimationFrame(() => { const to = document.getElementById($event.detail.id); if (! $event.detail.back || [document.body, to].includes(document.activeElement)) to?.focus() })"
      x-on:bm-first-error.window="$wire.openFirstError()">
     <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
         {{-- the way back sits on its own line on a phone, beside the title from 640 --}}
@@ -28,7 +28,7 @@
             <h1 class="m-0 min-w-0 flex-auto text-[calc(1.25rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong [overflow-wrap:anywhere]">{{ $title }}</h1>
             @if ($ulid !== null)
                 @php $formName = $translating ? $src['name'] : trim($saved['name']); @endphp
-                <x-bs-admin::list.actions head name="" :label="__('admin.list.more_for', ['name' => __('form_builder.editing_form')])" :title="$formName">
+                <x-bs-admin::list.actions head name="" :label="__('admin.list.more_for', ['name' => __('form_builder.editing_form')])" :title="__('form_builder.more_aria', ['name' => $formName])">
                     <x-slot:menu>
                         @if ($pagePath !== null)
                             <x-bs-admin::list.menu-item icon="ri-external-link" :href="$pagePath" target="_blank" rel="noopener">{{ __('form_builder.view_page') }}</x-bs-admin::list.menu-item>

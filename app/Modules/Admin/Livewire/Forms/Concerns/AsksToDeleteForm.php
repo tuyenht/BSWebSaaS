@@ -33,7 +33,7 @@ trait AsksToDeleteForm
     public ?array $deleting = null;
 
     /**
-     * «Xóa» in the row's ⋮: the question names the form and how many leads go with it, and offers
+     * «Xóa» in the ⋮ of the list's row and of the editor's head: the question names the form and how many leads go with it, and offers
      * «Tắt biểu mẫu» instead while the form is on and has leads. The system form has no «Xóa».
      * Support staff signed in for a member never delete one on their behalf (the member does it).
      */
@@ -87,14 +87,14 @@ trait AsksToDeleteForm
             // a form with this many leads is emptied in batches off the request: it is off and hidden at once
             $this->deleted(__('form_builder.toast_deleting', ['leads' => $asked['leads'] > FormList::LEAD_CAP
                 ? __('form_builder.leads_over', ['n' => $this->num(FormList::LEAD_CAP)])
-                : trans_choice('form_builder.leads_n', $asked['leads'], ['n' => $this->num($asked['leads'])])]));
+                : trans_choice('form_builder.leads_n', $asked['leads'], ['n' => $this->num($asked['leads'])])]), later: true);
 
             return;
         }
         $leads = $done['leads'];
         $this->deleted($leads > 0
             ? __('form_builder.toast_deleted_leads', ['leads' => trans_choice('form_builder.leads_n', $leads, ['n' => $this->num($leads)])])
-            : __('form_builder.toast_deleted'));
+            : __('form_builder.toast_deleted'), later: false);
     }
 
     #[Renderless]
@@ -177,8 +177,8 @@ trait AsksToDeleteForm
     /** Whether this screen asks about the form $ulid at all. */
     abstract private function mayAskToDelete(string $ulid): bool;
 
-    /** The form is deleted (or being deleted); $message says so. */
-    abstract private function deleted(string $message): void;
+    /** The form is deleted, or ($later) being deleted in batches; $message says so. */
+    abstract private function deleted(string $message, bool $later): void;
 
     /** The form is no longer there. */
     abstract private function formGone(): void;

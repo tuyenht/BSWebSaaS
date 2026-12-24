@@ -378,12 +378,12 @@ it('says a moved field\'s new place in a region that was already there, and says
 
         $page->call('move', 'email', -1)
             ->assertSet('said', __('form_builder.moved_up', ['label' => 'Email', 'n' => 1]))
-            ->assertDispatched('bm-focus', id: 'bm-up-email')
+            ->assertDispatched('bm-focus', id: 'bm-up-email', back: true)
             ->assertSee('id="bm-up-email"', false)
             ->assertSeeHtml('wire:key="bm-said-1"');
         $page->call('move', 'email', 1)
             ->assertSet('said', __('form_builder.moved_down', ['label' => 'Email', 'n' => 2]))
-            ->assertDispatched('bm-focus', id: 'bm-dn-email')
+            ->assertDispatched('bm-focus', id: 'bm-dn-email', back: true)
             ->assertSee('id="bm-dn-email"', false);
         // the same words again are a new element, so they are read again
         $page->call('move', 'email', -1)->assertSeeHtml('wire:key="bm-said-3"');
