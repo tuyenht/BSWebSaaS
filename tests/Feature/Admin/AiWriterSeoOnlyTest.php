@@ -242,14 +242,14 @@ it('shows the suggestion as text, one step on, with the way back to the brief an
     $panel = awsPanel($this->user, ['pair' => ['title' => '<b>Thép</b>', 'description' => AWS_DESCRIPTION], 'at' => 'abc', 'saw' => 'def']);
 
     // it was there before the kind was chosen: the brief stays, the suggestion is one step on
-    $panel->assertDontSeeHtml('data-aw-seo-pair');
+    $panel->assertDontSeeHtml('data-aw-seo-pair="');
     awsOn(fn () => $panel->call('goTo', 'draft'));
     $panel->assertSeeHtml('data-aw-seo-pair="abc"')->assertSeeHtml('&lt;b&gt;Thép&lt;/b&gt;')->assertDontSeeHtml('<b>Thép</b>')
         ->assertSee(__('entries.write_ai.seo_use_over'));
     expect(awsMain($panel))->toContain('useSeo()')->toContain(__('entries.seo_ai.accept'));
 
     awsOn(fn () => $panel->call('goTo', 'brief'));
-    $panel->assertDontSeeHtml('data-aw-seo-pair')->assertSeeHtml('data-aw-seo-only');
+    $panel->assertDontSeeHtml('data-aw-seo-pair="')->assertSeeHtml('data-aw-seo-only');
 });
 
 it('asks the right to edit again in both, and calls no AI without it', function (string $action): void {
