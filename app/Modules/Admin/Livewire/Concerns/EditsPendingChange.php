@@ -32,6 +32,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlainText;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use App\Modules\Workflow\Models\Workflow;
@@ -350,7 +351,7 @@ trait EditsPendingChange
      */
     private function liveBodyAsSaved(EntryTranslation $live): array
     {
-        $blocks = array_values(Cast::arr($live->body['blocks'] ?? []));
+        $blocks = BlockLists::blocks(Cast::arr($live->body['blocks'] ?? []));
         if (! $this->prose) {
             return $blocks;
         }

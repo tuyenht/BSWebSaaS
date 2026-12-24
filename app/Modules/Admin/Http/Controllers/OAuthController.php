@@ -613,13 +613,7 @@ final readonly class OAuthController
             // platform staff sign in on the console only, which has no social sign-in
             signsIn: ! $this->platformAccess->isOperator($user),
         ))->forCurrentSite()->locale($this->localeOf($user));
-        try {
-            $user->notify($notice);
-        } catch (Throwable $e) {
-            // Not queued: on record as a notice the queue could not send.
-            report($e);
-            $notice->failed($e);
-        }
+        $notice->tellAfterCommit($user); // nobody is told of a link that was rolled back
 
         if ($this->isConsole($origin)) {
             return redirect()->route('platform.account', ['tab' => 'linked', 'oauth' => 'connected']);

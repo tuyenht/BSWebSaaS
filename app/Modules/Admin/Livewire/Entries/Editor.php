@@ -106,6 +106,7 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\SlideButtons;
@@ -5248,7 +5249,9 @@ final class Editor extends Component
         $this->seoDescription = SeoFields::singleLine($this->seoDescription);
         $this->coverAlt = PlainText::label($this->coverAlt);
         $this->focusKeyword = PlainText::label($this->focusKeyword);
-        $this->blocks = PlainText::linesIn($this->blocks);
+        /** @var list<array<string, mixed>> $cleaned only text and the keys of lists change */
+        $cleaned = BlockLists::blocks(PlainText::linesIn($this->blocks));
+        $this->blocks = $cleaned;
 
         $filled = $this->fillBlankSlug();
         $proseBody = null;
