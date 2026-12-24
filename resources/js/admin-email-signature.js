@@ -304,9 +304,10 @@ window.Alpine.data('bsEmailSig', (cfg) => ({
         const html = e.clipboardData.getData('text/html');
         let out = '';
         if (html) {
-            const d = document.createElement('div');
-            d.innerHTML = html;
-            d.querySelectorAll('style,script,meta,link,title').forEach((n) => n.remove());
+            // read in a document of its own, cleaned there: nothing in it loads or runs in this page
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            const d = doc.body;
+            d.querySelectorAll('style,script,meta,link,title,template,iframe,object,embed,svg,math').forEach((n) => n.remove());
             [...d.querySelectorAll('*')].reverse().forEach((n) => {
                 [...n.attributes].forEach((a) => {
                     if (a.name !== 'href' || !/^(https?:|mailto:|tel:)/i.test(a.value)) {
@@ -314,7 +315,7 @@ window.Alpine.data('bsEmailSig', (cfg) => ({
                     }
                 });
                 if (!KEEP.includes(n.tagName)) {
-                    n.replaceWith(document.createTextNode(n.textContent ?? ''));
+                    n.replaceWith(doc.createTextNode(n.textContent ?? ''));
                 }
             });
             out = d.innerHTML;

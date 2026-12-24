@@ -93,7 +93,7 @@ it('says on arrival that no code went out, and from when one can', function (str
 it('says it on arrival after a Google sign-in too', function (): void {
     $user = ccMember();
     ccFill('account', $user);
-    Cache::put('oauth-login:tok', ['uid' => $user->id, 'nonce' => hash('sha256', 'n'), 'provider' => 'google', 'trusted' => false], 120);
+    Cache::put('oauth-login:tok', ['uid' => $user->id, 'account' => $user->signInFingerprint(), 'nonce' => hash('sha256', 'n'), 'provider' => 'google', 'trusted' => false], 120);
 
     $this->withCookie('oauth_login_nonce', 'n')->get('http://a.test/admin/oauth/finish?token=tok')->assertRedirect('http://a.test/admin/otp/challenge');
     $this->get('http://a.test/admin/otp/challenge')->assertOk()->assertSee(ccText('none', '11:00', 60));
