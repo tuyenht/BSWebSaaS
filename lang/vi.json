@@ -952,7 +952,7 @@
     "admin.search_page.site_active": "Đang chạy",
     "admin.search_page.site_provisioning": "Đang chuẩn bị",
     "admin.search_page.site_suspended": "Tạm ngưng",
-    "admin.search_page.site_archived": "Đã đóng",
+    "admin.search_page.sites_short": "Website chỉ tìm được khi từ khóa có ít nhất ba chữ hoặc số liền nhau, ví dụ tên miền hoặc tên website. Gõ thêm chữ để tìm website.",
     "admin.search_screens": "Màn hình",
     "admin.search_quick": "Kết quả nhanh",
     "admin.search_quick_none": "Không thấy mục nào khớp. Bấm Enter để tìm trong mọi nội dung.",
