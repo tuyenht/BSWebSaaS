@@ -350,7 +350,7 @@ it('leaves out a product grid\'s settings that do nothing under its source', fun
 ]);
 
 it('still shows a count that cannot be saved while the products are picked by hand', function (): void {
-    foreach ([99, 0, -1, 'x'] as $limit) {
+    foreach ([99, 0, -1, 'x', 5.5, '5.5', '1e1', ' 5', [5]] as $limit) {
         expect(ProductPicker::idle('product_grid', 'limit', ['source' => 'picked', 'limit' => $limit]))->toBeFalse();
     }
     foreach ([null, '', 1, '50'] as $limit) {

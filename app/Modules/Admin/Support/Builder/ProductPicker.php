@@ -77,7 +77,13 @@ final class ProductPicker
 
     private static function savableLimit(mixed $limit): bool
     {
-        return $limit === null || $limit === '' || (is_numeric($limit) && $limit >= ListDisplay::LIMIT_MIN && $limit <= ListDisplay::LIMIT_MAX);
+        if ($limit === null || $limit === '') {
+            return true;
+        }
+
+        // whole numbers only, as the save takes them (ValidPageJson)
+        return (is_int($limit) || (is_string($limit) && preg_match('/\A\d{1,15}\z/', $limit) === 1))
+            && $limit >= ListDisplay::LIMIT_MIN && $limit <= ListDisplay::LIMIT_MAX;
     }
 
     /** Whether the member may be shown products here. */
