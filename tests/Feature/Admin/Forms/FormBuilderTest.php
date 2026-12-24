@@ -196,7 +196,7 @@ it('lists forms on a flat query budget (lead counts in one statement)', function
     $admin->table('plan_features')->insert(['plan_id' => $plan, 'feature_key' => 'forms.attachments', 'value' => 'true']);
     $admin->table('tenants')->where('id', 1)->update(['plan_id' => $plan]);
 
-    warmPlatformBrand(); // in production a request of the last minute has read the shared copy of the platform's name
+    warmPlatformBrand(); // in production a request of the last minute has filled the shared copy of the platform's name
     $count = countQueries(fn () => $this->actingAs($manager)->get('http://a.test/admin/form-builder')->assertOk()->assertSee('Biểu mẫu 8')
         ->assertSee(__('form_builder.purpose_desc.quote_file')));
 

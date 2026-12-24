@@ -1014,7 +1014,7 @@ it('sends the strict storefront content policy and only __Host- cookies on every
 });
 
 it('reads no table of its own on the pages and keeps each form post within its query budget', function (): void {
-    warmPlatformBrand(); // in production a request of the last minute has read the shared copy of the platform's name
+    warmPlatformBrand(); // in production a request of the last minute has filled the shared copy of the platform's name
     expect(countQueries(fn () => suPage()))->toBe(0);
 
     $start = countQueries(fn () => suStart(suEmail()));

@@ -37,7 +37,7 @@ beforeEach(function (): void {
     enableMembers();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
-    warmPlatformBrand(); // in production a request of the last minute has read the shared copy of the platform's name
+    warmPlatformBrand(); // in production a request of the last minute has filled the shared copy of the platform's name
 });
 
 it('lists admin entries on a flat query budget (no N+1 across rows)', function (): void {
