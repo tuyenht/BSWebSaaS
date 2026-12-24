@@ -175,7 +175,12 @@ final readonly class AuditEntryView
 
                 continue;
             }
-            $value = $this->worded($key, $meta[$key]);
+            $feature = $meta['feature'] ?? null;
+            // a limit's number has its unit, as on the plan screens
+            $value = in_array($key, ['value', 'was'], true) && is_int($meta[$key]) && is_string($feature)
+                && isset(FeatureRegistry::listed()[$feature]) && PlanFeatureText::isLimit($feature)
+                ? PlanFeatureText::value($feature, $meta[$key])
+                : $this->worded($key, $meta[$key]);
             if ($value !== null) {
                 $details[] = ['label' => __('admin.audit.meta.'.$key), 'value' => $value];
             }

@@ -1,6 +1,8 @@
 <?php
 
 use App\Modules\Admin\Livewire\Platform\Audit\Index;
+use App\Modules\Admin\Support\AuditEntryView;
+use App\Modules\Admin\Support\Plans\PlanFeatureText;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -408,6 +410,19 @@ it('names a plan feature by its name, never its key, and keeps at most 50 choice
     $page->set('people', [])->call('closeDetail')->set('q', 'so ngon ngu')
         ->assertSee('Số ngôn ngữ');
     expect($page->viewData('rows'))->toHaveCount(1);
+
+    // and so does the registry's name, still shown on a customer's own page
+    expect($page->set('q', 'Số ngôn ngữ tối đa')->viewData('rows'))->toHaveCount(1);
+});
+
+it('writes a limit in the details with its unit, and a switch as on or off', function (): void {
+    $limit = auditRow('tenancy.site.feature_overridden', ['site_id' => 1, 'meta' => ['feature' => 'media.storage_mb', 'value' => 2000, 'was' => 500]]);
+    $switch = auditRow('tenancy.site.feature_overridden', ['site_id' => 1, 'meta' => ['feature' => 'rbac.custom_roles', 'value' => true, 'was' => false]]);
+    $values = fn (AuditLog $row): array => array_column((new AuditEntryView([], 'BS'))->details($row), 'value');
+
+    expect($values($limit))->toEqualCanonicalizing([PlanFeatureText::value('media.storage_mb', 2000), PlanFeatureText::value('media.storage_mb', 500)])
+        ->and(PlanFeatureText::value('media.storage_mb', 2000))->toBe('2.000 MB')
+        ->and($values($switch))->toEqualCanonicalizing([__('admin.audit.meta.on'), __('admin.audit.meta.off')]);
 });
 
 it('opens one entry from a link, and ignores a link to nothing', function (): void {

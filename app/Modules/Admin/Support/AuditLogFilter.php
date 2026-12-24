@@ -283,7 +283,7 @@ final readonly class AuditLogFilter
         } elseif ($needle !== '') {
             $like = VietnameseFold::like($needle);
             $codes = $catalog->codesMatching($needle);
-            $features = self::featuresNamed($needle);
+            $features = self::featuresNamed($needle, registry: true);
             // every matching person and website, as subqueries: a common name ("nguyễn") may match many;
             // trigram indexes on these exact expressions serve them (2039_01_01_000100), so keep them as written
             $users = fn () => User::query()->select('id')
@@ -350,14 +350,18 @@ final readonly class AuditLogFilter
 
     /**
      * The keys of the plan features whose name holds $needle: a row keeps the key and shows the name
-     * (AuditEntryView::target()), in the reader's language, and never names an internal plan value.
+     * (AuditEntryView::target()), in the reader's language, and never names an internal plan value. With
+     * $registry also by the registry's own name, which other console screens show for the same feature.
      *
      * @return list<string>
      */
-    private static function featuresNamed(string $needle): array
+    private static function featuresNamed(string $needle, bool $registry = false): array
     {
-        return array_values(array_filter(array_keys(FeatureRegistry::listed()),
-            static fn (string $key): bool => str_contains(VietnameseFold::text(PlanFeatureText::name($key)), $needle)));
+        $listed = FeatureRegistry::listed();
+
+        return array_values(array_filter(array_keys($listed),
+            static fn (string $key): bool => str_contains(VietnameseFold::text(PlanFeatureText::name($key)), $needle)
+                || ($registry && str_contains(VietnameseFold::text($listed[$key]['name']), $needle))));
     }
 
     /**
