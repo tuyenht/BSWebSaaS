@@ -64,6 +64,7 @@ final readonly class PlatformNotify
     private function send(Closure $receivers, string $kind, array $data, array $except): int
     {
         DB::beginTransaction(); // inside the caller's transaction: a savepoint
+        $level = DB::transactionLevel();
         try {
             $right = PlatformNotificationKinds::rightOf($kind)
                 ?? throw new InvalidArgumentException("Unknown platform notice kind [{$kind}].");
@@ -81,7 +82,9 @@ final readonly class PlatformNotify
 
             return count($rows);
         } catch (Throwable $e) {
-            DB::rollBack();
+            if (DB::transactionLevel() >= $level) { // a closed savepoint leaves only the caller's transaction, which stays
+                DB::rollBack();
+            }
             report($e);
 
             return 0;

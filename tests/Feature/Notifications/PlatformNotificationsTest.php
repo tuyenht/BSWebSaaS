@@ -12,8 +12,10 @@ use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -173,6 +175,29 @@ it('saves the work even when its notice cannot be written, and reports the notic
     'an unknown kind' => ['promotion.unknown', [], InvalidArgumentException::class],
 ]);
 
+it('leaves the caller\'s transaction alone when something fails after the notice\'s savepoint has closed', function (): void {
+    Exceptions::fake();
+    pntStaff('super_admin');
+    $email = Str::lower(Str::random(12)).'@example.test';
+
+    DB::transaction(function () use ($email): void {
+        User::factory()->create(['email' => $email]);
+        $thrown = false;
+        Event::listen(TransactionCommitted::class, function () use (&$thrown): void {
+            if (! $thrown && DB::transactionLevel() === 1) {
+                $thrown = true;
+                throw new RuntimeException('a listener failed');
+            }
+        });
+        app(PlatformNotify::class)->holdersOf(PlatformAccess::SUPER_ADMIN, 'promotion.submitted', ['name' => 'Chào hè']);
+
+        expect($thrown)->toBeTrue()->and(DB::transactionLevel())->toBe(1);
+    });
+
+    expect(DB::connection('pgsql_admin')->table('users')->where('email', $email)->count())->toBe(1);
+    Exceptions::assertReported(RuntimeException::class);
+});
+
 it('reads the sentence in the reader\'s language, with the day on the console\'s clock', function (): void {
     $super = pntStaff('super_admin');
     pntRow($super);
@@ -276,6 +301,14 @@ it('removes notices after 90 days, every day', function (): void {
     expect(PlatformNotification::query()->pluck('ulid')->all())->toBe([$kept])
         ->and($event->expression)->toBe('0 0 * * *');
 });
+
+it('removes nothing when the number of days is not a whole number from 1', function (string $command, string $days): void {
+    $old = pntRow(pntStaff('super_admin'), at: now()->subDays(30)->toIso8601String());
+
+    $this->artisan($command, ['--days' => $days])->expectsOutputToContain('Nothing was removed')->assertFailed();
+
+    expect(PlatformNotification::query()->pluck('ulid')->all())->toBe([$old]);
+})->with(['platform-notifications:prune', 'notifications:prune'])->with(['abc', '0', '1.5']);
 
 it('lets the app change nothing of a notice but the time it was read', function (): void {
     $ulid = pntRow(pntStaff('super_admin'));

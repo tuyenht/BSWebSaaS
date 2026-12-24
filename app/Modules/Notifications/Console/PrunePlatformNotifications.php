@@ -22,7 +22,12 @@ final class PrunePlatformNotifications extends Command
 
     public function handle(): int
     {
-        $days = max(1, (int) $this->option('days'));
+        $days = filter_var($this->option('days'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($days === false) {
+            $this->error('--days must be a whole number, 1 or more. Nothing was removed.');
+
+            return self::FAILURE;
+        }
         $deleted = Cast::int(PlatformNotification::query()->where('created_at', '<', now()->subDays($days))->delete());
 
         $this->info("Removed {$deleted} platform notices older than {$days} days.");
