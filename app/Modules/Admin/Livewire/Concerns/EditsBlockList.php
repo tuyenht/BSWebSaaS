@@ -928,10 +928,7 @@ trait EditsBlockList
     {
         $props = [];
         foreach ($schema as $prop => $spec) {
-            // a prop of an older shape (`legacy`) is never given to a new block
-            if (! (is_array($spec) && ($spec['legacy'] ?? false) === true)) {
-                $props[(string) $prop] = $this->defaultForSpec($spec);
-            }
+            $props[(string) $prop] = $this->defaultForSpec($spec);
         }
 
         return $props;

@@ -33,9 +33,26 @@ final readonly class BillingAccounts
     {
         $this->access->authorizeView($actor);
 
+        return $this->account('t.ulid', $tenantUlid);
+    }
+
+    /**
+     * The same account for a reader that has authorized its caller already and read the customer from the
+     * website the caller is on (CustomerBilling::buyer()).
+     *
+     * @return array{buyer_kind: string, buyer_name: string, tax_code: string|null, address: string|null, invoice_email: string, updated_at: CarbonImmutable}|null
+     */
+    public function ofCustomer(int $tenantId): ?array
+    {
+        return $this->account('t.id', $tenantId);
+    }
+
+    /** @return array{buyer_kind: string, buyer_name: string, tax_code: string|null, address: string|null, invoice_email: string, updated_at: CarbonImmutable}|null */
+    private function account(string $column, int|string $customer): ?array
+    {
         $row = DB::table('billing_accounts as a')
             ->join('tenants as t', 't.id', '=', 'a.tenant_id')
-            ->where('t.ulid', $tenantUlid)
+            ->where($column, $customer)
             ->whereNull('t.deleted_at')
             ->where('a.gateway', $this->gateway->key())
             ->first(['a.buyer_kind', 'a.buyer_name', 'a.tax_code', 'a.address', DB::raw('a.invoice_email::text as invoice_email'), 'a.updated_at']);

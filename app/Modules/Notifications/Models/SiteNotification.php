@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Notifications\Models;
 
+use App\Modules\Notifications\Contracts\NoticeWording;
 use App\Modules\Notifications\Support\NotificationSearchText;
 use App\Modules\Shared\Concerns\HasUlidColumn;
 use App\Modules\Tenancy\Concerns\BelongsToSite;
@@ -57,6 +58,9 @@ class SiteNotification extends Model
                 $placeholders[$key] = (string) $value;
             }
         }
+
+        // facts stored as codes (a role, a screen) are worded now, in the reader's language
+        $placeholders = [...$placeholders, ...app(NoticeWording::class)->words($this->data)];
 
         // A notice about a pending change to a subject (rather than the subject itself) reads its
         // own sentence: "a change to «…»", since the subject stays as it was until approved. A

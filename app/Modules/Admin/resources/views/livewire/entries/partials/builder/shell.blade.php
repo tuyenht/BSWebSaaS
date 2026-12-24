@@ -58,7 +58,7 @@
 @endphp
 <div x-ignore wire:ignore.self data-bs-lazy="bsBuilder" x-data="bsBuilder(@js($pbCfg))" data-pb-host>
     <span x-ref="live" hidden data-pb-count="{{ $builder['count'] }}" data-pb-changes="{{ $changes }}" data-pb-forms="{{ $builderOpen ? '1' : '0' }}"
-          data-pb-live="{{ $builder['live'] ? '1' : '0' }}" data-pb-save="{{ $builder['save'] }}" data-pb-names="{{ json_encode($pbNames, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) }}" data-pb-icons="{{ json_encode($pbIcons, JSON_THROW_ON_ERROR) }}" data-pb-ids="{{ json_encode($pbIds, JSON_THROW_ON_ERROR) }}"></span>
+          data-pb-live="{{ $builder['live'] ? '1' : '0' }}" data-pb-save="{{ $builder['save'] ?? '' }}" data-pb-names="{{ json_encode($pbNames, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) }}" data-pb-icons="{{ json_encode($pbIcons, JSON_THROW_ON_ERROR) }}" data-pb-ids="{{ json_encode($pbIds, JSON_THROW_ON_ERROR) }}"></span>
     {{-- the keys are heard on the whole document while the builder is open (key() keeps those of its own
          layer, or with the focus dropped on the page's body); tabindex -1: the focus can be put on the
          layer itself when what held it went away --}}

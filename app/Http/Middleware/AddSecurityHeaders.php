@@ -10,10 +10,13 @@ use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Domains\DomainName;
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Symfony\Component\HttpFoundation\Response;
+use Throwable;
 
 /**
- * Adds HTTP security headers to every web response on both planes.
+ * Adds HTTP security headers to every web response on both planes. First in the `web` group
+ * (bootstrap/app.php), so an answer given by any other middleware of the route carries them too.
  *
  * Five baseline headers apply unconditionally (storefront + admin + platform):
  *   Strict-Transport-Security (by kind of host, see hsts()), X-Content-Type-Options, X-Frame-Options,
@@ -30,6 +33,9 @@ use Symfony\Component\HttpFoundation\Response;
  *   acceptable because access is gated behind authentication and the five
  *   baseline headers still protect against the most common framing / sniffing
  *   attacks.
+ *
+ * Cache-Control: a page answered to a signed-in person on the admin or the platform console is
+ * `no-store, private` (keepsNoCopy()). The storefront's caching headers are never touched here.
  *
  * Plane detection: a request is NOT on the storefront plane when it targets the
  * dedicated platform console host OR when its URL path starts with the
@@ -69,9 +75,30 @@ final readonly class AddSecurityHeaders
             foreach (app(PageCsp::class)->headers($response->getStatusCode()) as $name => $value) {
                 $response->headers->set($name, $value);
             }
+        } elseif ($this->keepsNoCopy($response)) {
+            $response->headers->set('Cache-Control', 'no-store, private');
         }
 
         return $response;
+    }
+
+    /**
+     * Whether this admin or console answer is a page drawn for a signed-in person that does not yet
+     * tell the browser to keep no copy. Livewire says so for a page that holds one of its components;
+     * this holds for every other page too, however it is drawn, so Back after the session ended asks
+     * the server again. A redirect shows nothing and keeps its own caching (the 301 to a website's
+     * running address), as does anything that is not HTML (a download, JSON). Reads who the request
+     * already found signed in: no query.
+     */
+    private function keepsNoCopy(Response $response): bool
+    {
+        // An error page has no type yet at this point: Laravel fills it in later, and it is HTML.
+        $type = $response->headers->get('Content-Type');
+
+        return Auth::guard()->hasUser()
+            && ! $response->isRedirection()
+            && ($type === null || str_starts_with(strtolower($type), 'text/html'))
+            && ! $response->headers->hasCacheControlDirective('no-store');
     }
 
     /**
@@ -94,7 +121,13 @@ final readonly class AddSecurityHeaders
         }
 
         if (! $resolved instanceof ResolvedHost) {
-            $resolved = $this->sites->resolve($host);
+            try {
+                $resolved = $this->sites->resolve($host);
+            } catch (Throwable $e) {
+                // the answer in hand still leaves with its headers; a platform name was settled above
+                report($e);
+                $resolved = null;
+            }
         }
 
         return $resolved?->isPlatformSubdomain === true ? $strong : 'max-age=2592000';

@@ -11,6 +11,7 @@ use App\Modules\Storefront\Console\FlushContactClicks;
 use App\Modules\Storefront\Console\PruneConsentRecords;
 use App\Modules\Storefront\Console\PruneContactClicks;
 use App\Modules\Storefront\Console\PurgeEdgeCache;
+use App\Modules\Storefront\Console\PurgeEdgeWaiting;
 use App\Modules\Storefront\Console\RebuildSiteSearchWords;
 use App\Modules\Storefront\Console\ReconcileConsentChoices;
 use App\Modules\Storefront\EdgeCache\CloudflareEdgeCache;
@@ -22,6 +23,7 @@ use App\Modules\Storefront\IndexNow\IndexNowNotices;
 use App\Modules\Storefront\Support\DrawerProducts;
 use App\Modules\Storefront\Support\PrivacyPolicyLink;
 use App\Modules\Storefront\Support\SiteEmbedCode;
+use App\Modules\Storefront\Tracking\AdPixels;
 use App\Modules\Storefront\Tracking\Consent\ConsentBanner;
 use App\Modules\Storefront\Tracking\GoogleTag;
 use App\Modules\Storefront\Tracking\Webhook\HostResolver;
@@ -65,6 +67,8 @@ final class StorefrontServiceProvider extends ServiceProvider
         $this->app->scoped(SiteEmbedCode::class);
         // Per request: whether this response printed the website's Google tags (its CSP follows them).
         $this->app->scoped(GoogleTag::class);
+        // Per request: whether this response carries the ids of Meta Pixel or TikTok Pixel (likewise).
+        $this->app->scoped(AdPixels::class);
         // Per request: the consent banner this page shows, decided once for the bar and the footer link.
         $this->app->scoped(ConsentBanner::class);
         // Per request: the privacy page each language links, looked up once for the bar and the forms.
@@ -78,7 +82,7 @@ final class StorefrontServiceProvider extends ServiceProvider
     public function boot(): void
     {
         if ($this->app->runningInConsole()) {
-            $this->commands([FlushContactClicks::class, PruneConsentRecords::class, PruneContactClicks::class, PurgeEdgeCache::class, RebuildSiteSearchWords::class, ReconcileConsentChoices::class]);
+            $this->commands([FlushContactClicks::class, PruneConsentRecords::class, PruneContactClicks::class, PurgeEdgeCache::class, PurgeEdgeWaiting::class, RebuildSiteSearchWords::class, ReconcileConsentChoices::class]);
         }
 
         // app(), not $this->app: under Octane each request runs in a clone of the booted app.
