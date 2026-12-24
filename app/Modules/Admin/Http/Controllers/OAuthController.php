@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\EmailOtp;
 use App\Modules\Admin\Support\OAuthError;
 use App\Modules\Admin\Support\OAuthFlow;
 use App\Modules\Admin\Support\OAuthState;
+use App\Modules\Admin\Support\PassedFirstStep;
 use App\Modules\Admin\Support\PasskeySignIn;
 use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
@@ -266,8 +267,7 @@ final readonly class OAuthController
         // vouching provider verified that very address, and the emailed code proves the inbox.
         if ($user->two_factor_confirmed_at !== null || ($data['trusted'] ?? false) !== true
             || app(PlatformAccess::class)->isOperator($user)) {
-            $request->session()->put('2fa.user_id', $user->getAuthIdentifier());
-            $request->session()->put('2fa.via', $provider);
+            PassedFirstStep::begin($user, $provider);
 
             if ($user->two_factor_confirmed_at !== null) {
                 return redirect()->route('admin.two-factor.challenge')->withCookie($forget);
@@ -283,7 +283,7 @@ final readonly class OAuthController
         }
 
         // A half-done second-factor step from an earlier attempt is not left lying in the session.
-        $request->session()->forget(['2fa.user_id', '2fa.via']);
+        PassedFirstStep::end();
         Auth::login($user);
         $request->session()->regenerate();
         Audit::record('auth.login.succeeded', [

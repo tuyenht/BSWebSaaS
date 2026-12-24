@@ -217,6 +217,11 @@ Schedule::command('mail:prune')->dailyAt('03:35')->timezone('UTC')->withoutOverl
 Schedule::command('ai:usage-months')->dailyAt('03:10')->timezone('UTC')->withoutOverlapping(720);
 Schedule::command('ai:usage-prune')->dailyAt('03:40')->timezone('UTC')->withoutOverlapping(720);
 
+// Failed jobs are kept 30 days: time enough to retry one, and the data of the people named in it does not
+// stay on the server for good. Expired password links are left alone on purpose: auth:clear-resets would
+// go by their 60 minutes and delete the week-long owner invitations kept in the same table.
+Schedule::command('queue:prune-failed --hours=720')->dailyAt('03:50')->timezone('UTC')->withoutOverlapping(720);
+
 // Error notices: the morning summary of the counting day that just closed, at a local time set
 // explicitly (the app clock stays UTC). Mails only when there is something to say.
 Schedule::command('monitoring:summary')
