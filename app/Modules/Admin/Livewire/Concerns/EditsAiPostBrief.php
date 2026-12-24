@@ -16,12 +16,10 @@ use App\Modules\Shared\Support\Cast;
 /**
  * The brief step of the writing panel. Its fields are the browser's until start(): every read of them goes
  * through AiPostBriefForm, and AiPostDrafts::start() refuses what is over a limit, with the text left as typed.
- *
- * @phpstan-import-type Form from AiPostBriefForm
  */
 trait EditsAiPostBrief
 {
-    /** @var Form */
+    /** @var array<string, mixed> what the browser holds; AiPostBriefForm::read() puts it in shape */
     public array $form = [];
 
     public string $keywordDraft = '';

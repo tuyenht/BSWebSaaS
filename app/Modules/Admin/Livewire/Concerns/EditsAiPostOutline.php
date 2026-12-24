@@ -22,7 +22,7 @@ trait EditsAiPostOutline
     /** Words planned for a row the person adds. */
     private const int NEW_ROW_WORDS = 150;
 
-    /** @var array<string, array{heading: string, question: string, points: list<string>, words: int, part: string|null}> */
+    /** @var array<string, array<string, mixed>> what the browser holds; outlineRows() puts it in shape */
     public array $rows = [];
 
     /** @var list<string> */
