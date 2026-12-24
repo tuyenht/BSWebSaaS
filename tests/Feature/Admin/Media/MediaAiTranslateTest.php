@@ -43,6 +43,7 @@ beforeEach(function (): void {
 });
 
 afterEach(function (): void {
+    app(UpgradeInvitation::class)->set(false);
     resetAiLedger();
     DB::connection('pgsql_admin')->statement('truncate billing_checkouts, billing_discount_groups, billing_items restart identity cascade');
 });
