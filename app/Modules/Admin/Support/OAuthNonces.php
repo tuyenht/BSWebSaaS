@@ -11,19 +11,39 @@ use Symfony\Component\HttpFoundation\Cookie;
 
 /**
  * The nonces of the provider flows (OAuthController) running in this browser: one per flow, together in
- * one HttpOnly cookie on the host the flows began on. A flow completes only with its own nonce, which is
- * spent then; the others stay, so flows in two tabs each end on their own. At most MAX, the oldest goes.
+ * one HttpOnly cookie on the host the flows began on. A flow that ends on a website completes only with
+ * its own nonce, which is spent then; the others stay, so flows in two tabs each end on their own. At most
+ * MAX, the oldest goes. A link on the console ends in the operator's own session on the console's host
+ * (OAuthController::callback) and asks for no nonce: the one it began with is not spent, it ages out here.
+ *
+ * Each answer writes the whole cookie from what its request carried: when two answers cross, the later
+ * cookie wins, and a flow whose nonce is not in it ends on the failed screen with nothing stored.
  *
  * How long a flow may take is set by what the server keeps of it (its state, then its token): a nonce
  * left in the cookie after that matches nothing.
  */
 final class OAuthNonces
 {
+    /** The cookie's plain name; name() is the one in use. */
     public const string COOKIE = 'oauth_login_nonce';
 
     public const int MAX = 4;
 
     private const string SEPARATOR = '.';
+
+    /**
+     * Where cookies go out over HTTPS only, for the whole host and with no Domain (the session cookie's
+     * settings, which this cookie follows), the name starts with "__Host-": browsers then accept the
+     * cookie only from the host it belongs to.
+     */
+    public static function name(): string
+    {
+        $hostOnly = filter_var(config('session.secure'), FILTER_VALIDATE_BOOL)
+            && config('session.path') === '/'
+            && in_array(config('session.domain'), [null, ''], true);
+
+        return ($hostOnly ? '__Host-' : '').self::COOKIE;
+    }
 
     /** The cookie with the nonce of a flow that starts now. */
     public static function add(Request $request, string $nonce, int $minutes): Cookie
@@ -43,13 +63,13 @@ final class OAuthNonces
             return null;
         }
 
-        return $others === [] ? Cookies::forget(self::COOKIE) : self::cookie(array_values($others), $minutes);
+        return $others === [] ? Cookies::forget(self::name()) : self::cookie(array_values($others), $minutes);
     }
 
     /** @return list<string> oldest first */
     private static function held(Request $request): array
     {
-        $value = Cast::string($request->cookie(self::COOKIE));
+        $value = Cast::string($request->cookie(self::name()));
 
         return array_values(array_filter(explode(self::SEPARATOR, $value), static fn (string $nonce): bool => $nonce !== ''));
     }
@@ -57,6 +77,6 @@ final class OAuthNonces
     /** @param  list<string>  $nonces */
     private static function cookie(array $nonces, int $minutes): Cookie
     {
-        return Cookies::make(self::COOKIE, implode(self::SEPARATOR, array_slice($nonces, -self::MAX)), $minutes, null, null, null, true, false, 'lax');
+        return Cookies::make(self::name(), implode(self::SEPARATOR, array_slice($nonces, -self::MAX)), $minutes, null, null, null, true, false, 'lax');
     }
 }

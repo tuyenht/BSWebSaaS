@@ -357,7 +357,7 @@ Route::prefix(config('admin.prefix', 'admin'))
         // host, after the same checks of the signed-in session as its start: the controller stores the
         // provider's answer only for the member and the browser that began.
         Route::get('/oauth/return', [OAuthController::class, 'finishOnSite'])
-            ->middleware(['auth.session', TrackSignedInDevice::class])
+            ->middleware(['auth.session', TrackSignedInDevice::class, 'throttle:30,1,oauth-return'])
             ->name('admin.oauth.return');
 
         // Support sign-in: the console's single-use link lands here (a GET — CSP form-action 'self'

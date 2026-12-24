@@ -17,6 +17,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Notifications\ChannelManager;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Hash;
@@ -142,6 +143,9 @@ it('links once in the browser and for the member that began, on record, and tell
     Notification::assertSentToTimes($member, SocialLinkedNotification::class, 1);
     Notification::assertSentTo($member, SocialLinkedNotification::class, fn (SocialLinkedNotification $notice, array $channels): bool => in_array('mail', $channels, true)
         && count($channels) === 2 && $notice->tenantSiteId === 1 && $notice->locale === 'vi');
+    $this->get('http://a.test/admin/account?tab=linked&oauth=connected')->assertOk()
+        ->assertSee(__('admin.account.linked_done'))->assertSee(__('admin.account.linked_intro'))->assertSee(__('admin.account.linked_auto'))
+        ->assertDontSee(__('admin.account.linked_done_staff'));
 });
 
 it('connects the website\'s mailbox once, in the browser and for the member that began', function (): void {
@@ -200,6 +204,63 @@ it('stores nothing when the way back is opened anywhere but where it began', fun
 
         return $t->actingAs($member)->withCookie('oauth_login_nonce', $nonce)->get(str_replace('//a.test', '//b.test', $return));
     }, null, 'b.test'],
+]);
+
+it('writes nothing for a token it does not know', function (): void {
+    [$return, $nonce] = alThroughProvider($this, alMember(), 'connect');
+    alAssertFailedScreen($this->withCookie('oauth_login_nonce', $nonce)->get(substr($return, 0, -48).str_repeat('A', 48)), 'connect');
+
+    expect(Cache::has('oauth-return:'.hash('sha256', str_repeat('A', 48)).':used'))->toBeFalse();
+});
+
+it('gives a token only to the first request that claims it', function (): void {
+    [$return, $nonce] = alThroughProvider($this, alMember(), 'connect');
+    // claimed by another request, which has not taken the answer yet
+    Cache::add('oauth-return:'.hash('sha256', substr($return, -48)).':used', 1, 240);
+
+    alAssertFailedScreen($this->withCookie('oauth_login_nonce', $nonce)->get($return), 'connect');
+    alNothingStored();
+});
+
+it('says in plain words to wait when the way back is opened too often, and goes on after the wait', function (): void {
+    [$return, $nonce] = alThroughProvider($this, alMember(), 'connect');
+    foreach (range(1, 30) as $ignored) {
+        alAssertFailedScreen($this->withCookie('oauth_login_nonce', $nonce)->get(substr($return, 0, -48).str_repeat('A', 48)), 'connect');
+    }
+
+    $this->withCookie('oauth_login_nonce', $nonce)->get($return)->assertTooManyRequests()->assertSee(__('errors.rate.title'));
+    alNothingStored();
+    $this->travel(61)->seconds();
+    $this->withCookie('oauth_login_nonce', $nonce)->get($return)->assertRedirectContains('oauth=connected');
+});
+
+it('holds the browser\'s cookie to its one host wherever cookies go out over HTTPS only, for the whole host', function (): void {
+    config(['session.secure' => true, 'session.path' => '/', 'session.domain' => null]);
+    Cookie::setDefaultPathAndDomain('/', null, true, 'lax');
+    $member = alMember();
+    $start = $this->actingAs($member)->withSession(alGrant($member))->get('http://a.test/admin/oauth/google/start?purpose=connect');
+    $cookie = $start->getCookie('__Host-oauth_login_nonce');
+    expect($cookie)->not->toBeNull()
+        ->and($cookie->isSecure())->toBeTrue()->and($cookie->isHttpOnly())->toBeTrue()
+        ->and($cookie->getPath())->toBe('/')->and($cookie->getDomain())->toBeNull();
+    $start->assertCookieMissing('oauth_login_nonce');
+    parse_str((string) parse_url((string) $start->headers->get('Location'), PHP_URL_QUERY), $query);
+    $return = (string) $this->get('http://a.test/oauth/callback?code=the-code&state='.$query['state'])->headers->get('Location');
+
+    $spent = $this->withCookie('__Host-oauth_login_nonce', $cookie->getValue())->get($return)
+        ->assertRedirectContains('oauth=connected')->assertCookieExpired('__Host-oauth_login_nonce')->getCookie('__Host-oauth_login_nonce');
+    // a browser takes the emptied cookie under this name only when it is sent the same way
+    expect($spent->isSecure())->toBeTrue()->and($spent->getPath())->toBe('/')->and($spent->getDomain())->toBeNull();
+});
+
+it('keeps the cookie\'s plain name where cookies are not held to HTTPS and the whole host', function (array $session): void {
+    config([...['session.secure' => true, 'session.path' => '/', 'session.domain' => null], ...$session]);
+
+    expect(OAuthNonces::name())->toBe('oauth_login_nonce');
+})->with([
+    'not HTTPS only' => [['session.secure' => null]],
+    'one path' => [['session.path' => '/admin']],
+    'a domain' => [['session.domain' => '.a.test']],
 ]);
 
 it('stores nothing in a support session, where staff are signed in as the member', function (string $purpose): void {
@@ -326,6 +387,9 @@ it('tells an operator who links on a website of the link only, in the bell and b
 
         return count($channels) === 2 && ! str_contains($lines, 'đăng nhập') && str_contains($lines, 'đã được liên kết với tài khoản của bạn lúc');
     });
+    $this->get('http://a.test/admin/account?tab=linked&oauth=connected')->assertOk()
+        ->assertSee(__('admin.account.linked_done_staff'))->assertSee(__('admin.account.linked_intro_staff'))
+        ->assertDontSee(__('admin.account.linked_done'))->assertDontSee(__('admin.account.linked_auto'));
 });
 
 it('stores no mailbox once the member lost the right to manage mail on the way back', function (): void {
@@ -366,6 +430,15 @@ it('starts no link without the account page\'s confirmation, whatever address is
     'for another host' => [['host' => 'b.test']],
     'past its time' => [['until' => 0]],
 ]);
+
+it('spends the confirmation even when the start answers that the provider is not set up', function (string $provider): void {
+    $member = alMember();
+
+    $this->actingAs($member)->withSession(alGrant($member, ['provider' => $provider]))->get("http://a.test/admin/oauth/{$provider}/start?purpose=connect")
+        ->assertRedirect('http://a.test/admin/account?tab=linked')
+        ->assertSessionHasErrors(['oauth' => __('admin.oauth_provider_not_configured')])
+        ->assertSessionMissing(SocialLinkGrant::KEY);
+})->with(['no app here' => ['facebook'], 'no such provider' => ['nowhere']]);
 
 it('spends the confirmation on one start', function (): void {
     $member = alMember();

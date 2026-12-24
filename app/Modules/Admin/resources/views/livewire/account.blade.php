@@ -8,6 +8,7 @@
     On the platform console ($platform) the header names the console instead of a website, «Liên kết» goes on to the
     console's own link flow (platform.oauth.start), and the notification choices give way to the board's note
     (the console has no notification store).
+    Platform staff sign in with no linked account: on «Tài khoản liên kết» ($linkedStaff) nothing promises it.
     Platform staff ($keepsAuthenticator: the console, or an operator on a website) see the «required» chip and the
     rule line in place of «Tắt xác thực 2 lớp»; every other member keeps the off button.
     «Chuyển sang điện thoại mới» ($mvStep 1–4) moves the authenticator app while two-step sign-in stays on; its
@@ -650,9 +651,9 @@
                         <section class="ac-card" aria-labelledby="ac-h-lk">
                             <div class="ac-ch"><h2 class="ac-h3" id="ac-h-lk">{{ $t('tab_linked') }}</h2></div>
                             <div class="ac-cb">
-                                <p class="ac-rule">{{ $t('linked_intro') }}</p>
+                                <p class="ac-rule">{{ $t($linkedStaff ? 'linked_intro_staff' : 'linked_intro') }}</p>
                                 @if (request()->query('oauth') === 'connected')
-                                    <x-bs-admin::alert color="success" icon="ri-checkbox-circle">{{ $t('linked_done') }}</x-bs-admin::alert>
+                                    <x-bs-admin::alert color="success" icon="ri-checkbox-circle">{{ $t($linkedStaff ? 'linked_done_staff' : 'linked_done') }}</x-bs-admin::alert>
                                 @elseif ($oauthError = $errors->first('oauth') ?: \App\Modules\Admin\Support\OAuthError::messageFor(request()->query('oauth_error')))
                                     <x-bs-admin::alert color="warning" icon="ri-error-warning">{{ $oauthError }}</x-bs-admin::alert>
                                 @endif
@@ -670,7 +671,7 @@
                                                             <span class="ac-chip" @if ($p['linked']) data-t="ok" @endif>{{ $p['linked'] ? $t('linked_yes') : $t('linked_no') }}</span>
                                                         </div>
                                                         <span class="ac-rule">
-                                                            {{ $p['linked'] ? $t('linked_meta', ['email' => $p['email'], 'since' => $p['since']]) : $t('linked_meta_no', ['provider' => $p['label']]) }}
+                                                            {{ $p['linked'] ? $t('linked_meta', ['email' => $p['email'], 'since' => $p['since']]) : $t($linkedStaff ? 'linked_meta_no_staff' : 'linked_meta_no', ['provider' => $p['label']]) }}
                                                         </span>
                                                     </div>
                                                     <div>
@@ -703,7 +704,9 @@
                                                 @endif
                                             @endforeach
                                         </div>
-                                        <div class="ac-lnote"><x-bs-admin::icon name="ri-magic" class="mt-0.5 {{ $small }}" /><span>{{ $t('linked_auto') }}</span></div>
+                                        @unless ($linkedStaff)
+                                            <div class="ac-lnote"><x-bs-admin::icon name="ri-magic" class="mt-0.5 {{ $small }}" /><span>{{ $t('linked_auto') }}</span></div>
+                                        @endunless
                                     </div>
                                 @endif
                             </div>

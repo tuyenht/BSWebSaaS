@@ -137,6 +137,22 @@ it('sends again once the cap lifted, and says so', function (): void {
     Livewire::test(EmailOtpChallenge::class)->assertDontSee('trong một giờ qua');
 });
 
+it('says that a code has to be asked for once the cap lifted and none went out', function (bool $openedBefore): void {
+    $user = ccMember();
+    ccFill('account', $user);
+    $this->travel(50)->minutes();
+    ccPassPassword($user);
+    $page = Livewire::test(EmailOtpChallenge::class)->assertSee(ccText('none', '11:00', 10));
+
+    $this->travel(11)->minutes();
+    $page = $openedBefore ? $page->call('$refresh') : Livewire::test(EmailOtpChallenge::class)->assertSet('capUntil', 0)->assertSet('resent', '');
+    $page->assertSee(__('auth.step2_hint_email_none'))->assertSeeHtml('aria-describedby="step2-code-help"')->assertSeeHtml('id="step2-code-help"')
+        ->assertDontSee('Nhập mã 6 số vừa gửi tới')->assertDontSee(__('auth.step2_hint_email'))->assertDontSee('trong một giờ qua');
+
+    $page->call('resend')->assertSee('Nhập mã 6 số vừa gửi tới')->assertSee(__('auth.step2_hint_email'))->assertDontSee(__('auth.step2_hint_email_none'));
+    Notification::assertSentToTimes($user, EmailOtpNotification::class, 1);
+})->with(['the page opened before' => [true], 'the page opened now' => [false]]);
+
 it('still answers a resend within the minute with the short wait', function (): void {
     $user = ccMember();
     ccPassPassword($user);

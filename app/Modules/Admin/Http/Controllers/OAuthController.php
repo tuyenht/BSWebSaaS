@@ -109,6 +109,11 @@ final readonly class OAuthController
 
     private function begin(Request $request, string $provider, string $purpose): RedirectResponse
     {
+        // One more way to sign in is added only by someone who just confirmed they are the member: the
+        // account page asks, and its one-time grant is spent here first, whatever the start then answers.
+        $member = Auth::user();
+        $granted = $purpose === 'connect' && $member instanceof User && SocialLinkGrant::take($member, $provider);
+
         $cfg = config("oauth.providers.$provider");
 
         if (! is_array($cfg) || ! in_array($purpose, Cast::arr($cfg['supports'] ?? null), true)) {
@@ -144,10 +149,7 @@ final readonly class OAuthController
             return $this->failLocal($purpose, OAuthError::NotConfigured);
         }
 
-        // One more way to sign in is added only by someone who just confirmed they are the member: the
-        // account page asks, and its one-time grant is spent here.
-        $member = Auth::user();
-        if ($purpose === 'connect' && ! ($member instanceof User && SocialLinkGrant::take($member, $provider))) {
+        if ($purpose === 'connect' && ! $granted) {
             return $this->failLocal($purpose, OAuthError::Failed);
         }
 
@@ -387,6 +389,8 @@ final readonly class OAuthController
      * support session, and, for the site's sender, they still hold its right and the website is not
      * paused. Otherwise nothing is stored and the screen they came from says the connection was not
      * completed. The token is spent either way, and the flow's nonce with it; other flows keep theirs.
+     * A refused return keeps nothing of the provider's answer here; what the member agreed to at the
+     * provider stands there until they withdraw it there.
      */
     public function finishOnSite(Request $request): RedirectResponse
     {
@@ -419,7 +423,7 @@ final readonly class OAuthController
 
     /**
      * What bounceToSite() left under this token, once: of two requests with the same token only the
-     * first gets it (add() is an atomic set-if-absent).
+     * first gets it (add() is an atomic set-if-absent). Nothing is written for a token that holds nothing.
      *
      * @return array<array-key, mixed>|null
      */
@@ -429,7 +433,7 @@ final readonly class OAuthController
             return null;
         }
         $key = self::returnKey($token);
-        if (! Cache::add($key.':used', 1, self::LOGIN_TTL * 2)) {
+        if (! Cache::has($key) || ! Cache::add($key.':used', 1, self::LOGIN_TTL * 2)) {
             return null;
         }
         $held = Cache::pull($key);

@@ -67,8 +67,10 @@ final class EmailOtpChallenge extends Component
 
         $this->preparePasskey();
         $this->codeSent = ! $this->hasPasskey();
-        // step one asked for a code and an hourly cap stopped it: say so, not «vừa gửi»
-        $this->capUntil = PassedFirstStep::codeHeldUntil();
+        // step one asked for a code and an hourly cap stopped it: say so, not «vừa gửi»; a cap that has
+        // lifted since holds nothing back any more
+        $held = PassedFirstStep::codeHeldUntil();
+        $this->capUntil = $held > now()->getTimestamp() ? $held : 0;
         $this->resent = $this->capUntil > 0 ? 'cap' : '';
 
         return null;
@@ -302,14 +304,15 @@ final class EmailOtpChallenge extends Component
     }
 
     /**
-     * The sentence of a full hourly cap while it holds, and whether no code is there to type. Shown
+     * The sentence of a full hourly cap while it holds, and whether no code is there to type because the
+     * last one asked for did not go out (still so once the cap has lifted, until one goes out). Shown
      * only to someone whose first step passed, so it tells a stranger nothing about an account.
      *
      * @return array{capText: ?string, noCode: bool}
      */
     private function capView(?User $user): array
     {
-        if ($user === null || $this->capUntil === 0) {
+        if ($user === null || PassedFirstStep::codeHeldUntil() === 0) {
             return ['capText' => null, 'noCode' => false];
         }
 

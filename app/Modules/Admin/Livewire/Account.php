@@ -1612,6 +1612,8 @@ final class Account extends Component
             'mvKey' => $moveSecret !== null ? implode(' ', str_split($moveSecret, 4)) : null,
             'mvRawKey' => $moveSecret,
             'providers' => $this->providerRows($user),
+            // platform staff may link an account but never sign in by it: the «Tài khoản liên kết» tab says so
+            'linkedStaff' => $this->tab === 'linked' && $this->isPlatformStaff($user),
             'locales' => Locales::available(),
             'prefs' => $this->preferenceState($user),
             'noticeGroups' => $this->noticeGroups($user),
@@ -1836,6 +1838,11 @@ final class Account extends Component
      * once per request at most (PlatformAccess memoizes it); the console's boot has already asked.
      */
     private function keepsAuthenticator(User $user): bool
+    {
+        return $this->isPlatformStaff($user);
+    }
+
+    private function isPlatformStaff(User $user): bool
     {
         return AdminPlane::isPlatform() || app(PlatformAccess::class)->isOperator($user);
     }

@@ -170,9 +170,10 @@
             @endif
             @if ($showForm)
                 @php
-                    // no email to look for when none was sent: the field then reads the cap's line above
+                    // no email to look for when none was sent: the field then reads the cap's line above, or,
+                    // once the cap has lifted, that a code has to be asked for
                     $noMail = $email && ! $recovery && $noCode;
-                    $codeHelp = $codeMsg !== '' || ! $noMail ? 'step2-code-help' : ($capText !== null ? 'step2-cap' : null);
+                    $codeHelp = $codeMsg === '' && $noMail && $capText !== null ? 'step2-cap' : 'step2-code-help';
                 @endphp
                 <form wire:submit="verify" class="auth-step-block" novalidate>
                     <label class="auth-label" for="code">{{ $recovery ? __('auth.recovery_label') : ($email ? __('auth.step2_label_email') : __('auth.step2_label_app')) }}</label>
@@ -180,11 +181,13 @@
                            autocomplete="one-time-code" inputmode="{{ $recovery ? 'text' : 'numeric' }}" maxlength="12"
                            placeholder="{{ $recovery ? 'ABCD-2345' : '123 456' }}"
                            class="auth-input auth-input--no-icon-left auth-input--no-action-right auth-input--code"
-                           @if ($codeHelp !== null) aria-describedby="{{ $codeHelp }}" @endif
+                           aria-describedby="{{ $codeHelp }}"
                            @if ($codeMsg !== '') aria-invalid="true" @endif
                            @disabled($locked)>
                     @if ($codeMsg !== '')
                         <p class="auth-step-err" id="step2-code-help"><x-bs-admin::icon name="ri-error-warning" /><span>{{ $codeMsg }}</span></p>
+                    @elseif ($noMail && $capText === null)
+                        <p class="auth-step-hint" id="step2-code-help">{{ __('auth.step2_hint_email_none') }}</p>
                     @elseif (! $noMail)
                         <p class="auth-step-hint" id="step2-code-help">{{ $recovery ? __('auth.step2_hint_recovery') : ($email ? __('auth.step2_hint_email') : __('auth.step2_hint_app')) }}</p>
                     @endif

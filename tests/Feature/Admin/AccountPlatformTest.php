@@ -453,7 +453,17 @@ it('links the account to the signed-in operator and comes back to the console\'s
     // the code was exchanged with the platform's shared app, never a website's own
     Http::assertSent(fn ($request): bool => str_contains($request->url(), 'oauth2.googleapis.com')
         && $request['client_id'] === 'g-app' && $request['client_secret'] === 'g-secret');
-    $this->actingAs($operator)->get((string) $back)->assertOk()->assertSee(__('admin.account.linked_done'));
+    $this->actingAs($operator)->get((string) $back)->assertOk()
+        ->assertSee(__('admin.account.linked_done_staff'))->assertDontSee(__('admin.account.linked_done'));
+});
+
+it('promises the operator no signing in by a linked account', function (): void {
+    consoleGoogleReady();
+
+    $this->actingAs(consoleOperator())->get(consoleUrl('/account?tab=linked'))->assertOk()
+        ->assertSee(__('admin.account.linked_intro_staff'))->assertDontSee(__('admin.account.linked_intro'))
+        ->assertSee(__('admin.account.linked_meta_no_staff', ['provider' => 'Google']))->assertDontSee(__('admin.account.linked_meta_no', ['provider' => 'Google']))
+        ->assertDontSee(__('admin.account.linked_auto'));
 });
 
 it('starts the console\'s link once the operator\'s password was right, and promises a notice by email only', function (): void {
