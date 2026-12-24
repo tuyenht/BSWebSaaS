@@ -19,8 +19,6 @@ use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\LazyCollection;
 use LogicException;
-use PDO;
-use PDOException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Throwable;
 use WeakReference;
@@ -351,16 +349,10 @@ final readonly class Tenancy
 
         // a listener that faults just before a COMMIT, seen by nobody when the step caught it: Laravel
         // counts the transaction as ended and sends no ROLLBACK, so the database itself is asked
-        $open = false;
-        $left = $this->uncounted($connection);
-        if ($left !== null) {
+        $ended = $connection instanceof TrackedPostgresConnection ? $connection->endUncounted() : null;
+        $open = $ended === false;
+        if ($ended !== null) {
             $fault ??= new LogicException('A step after the commit left a transaction open.');
-
-            try {
-                $open = ! $left->rollBack();
-            } catch (PDOException) {
-                $open = true;
-            }
         }
 
         if ($fault !== null) {
@@ -402,14 +394,6 @@ final readonly class Tenancy
     private function session(Connection $connection): ?WeakReference
     {
         return $connection instanceof TrackedPostgresConnection ? $connection->session() : null;
-    }
-
-    /** The handle that still holds a transaction though Laravel counts none, or null. */
-    private function uncounted(Connection $connection): ?PDO
-    {
-        $pdo = $connection->getRawPdo();
-
-        return $connection->transactionLevel() === 0 && $pdo instanceof PDO && $pdo->inTransaction() ? $pdo : null;
     }
 
     /**

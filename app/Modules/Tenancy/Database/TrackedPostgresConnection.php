@@ -8,6 +8,7 @@ use Closure;
 use Illuminate\Database\PostgresConnection;
 use Illuminate\Database\QueryException;
 use PDO;
+use PDOException;
 use WeakReference;
 
 /**
@@ -50,6 +51,25 @@ final class TrackedPostgresConnection extends PostgresConnection implements Coun
         $handle = $this->getRawPdo();
 
         return $handle instanceof PDO ? WeakReference::create($handle) : null;
+    }
+
+    /**
+     * Rolls back a transaction the database still holds though Laravel counts none: a listener that faults
+     * just before a COMMIT makes Laravel count it as ended and send no ROLLBACK. Null when there was none,
+     * else whether it is gone.
+     */
+    public function endUncounted(): ?bool
+    {
+        $handle = $this->getRawPdo();
+        if ($this->transactionLevel() > 0 || ! $handle instanceof PDO || ! $handle->inTransaction()) {
+            return null;
+        }
+
+        try {
+            return $handle->rollBack();
+        } catch (PDOException) {
+            return false;
+        }
     }
 
     /**
