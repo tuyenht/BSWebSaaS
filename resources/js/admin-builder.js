@@ -292,6 +292,15 @@ export function markItem(panel, i, list, n, still = () => true) {
     return markWith(panel, i, (fields) => fields.findIndex((f) => f.item === want), still);
 }
 
+/** A colour set of the right panel says what it is like as its tip (its words are in the button, drawn hidden there). */
+export function schemeTip(el) {
+    const set = el?.closest?.('.pb-form .block-look__scheme');
+    const words = set?.querySelector('.block-look__hint')?.textContent.trim();
+    if (words && set.title !== words) {
+        set.title = words;
+    }
+}
+
 /** The item of a list a card of the right panel is (data-pb-item, «3.slides.1»): { i, list, n }, or null. */
 export function itemOf(value) {
     const m = /^(\d{1,3})\.([a-z_]{1,40})\.(\d{1,3})$/.exec(String(value ?? ''));
@@ -490,13 +499,15 @@ export function formsKeeper({ drawn, call, told }) {
     };
 }
 
-function keptDevice() {
+/** The frame size the member chose last; none chosen yet: the phone's in a window as narrow as one, else the computer's. */
+export function keptDevice() {
+    const first = window.innerWidth <= 640 ? 'phone' : 'desktop';
     try {
         const v = window.localStorage.getItem(KEEP);
 
-        return v && WIDTHS[v] ? v : 'desktop';
+        return v && WIDTHS[v] ? v : first;
     } catch {
-        return 'desktop';
+        return first;
     }
 }
 
@@ -647,6 +658,8 @@ export function builder(cfg) {
             window.addEventListener('message', this._msg);
             this._item = (e) => this.panelItem(e);
             window.addEventListener('focusin', this._item);
+            this._tip = (e) => schemeTip(e.target);
+            window.addEventListener('pointerover', this._tip, { passive: true });
             window.addEventListener('pointerdown', this._item);
             window.addEventListener('popstate', this._pop);
             window.addEventListener('bs-builder-open', this._open);
@@ -667,7 +680,7 @@ export function builder(cfg) {
                 if (this.hist) {
                     this.hist.now.sel = i;
                 }
-                this.tell('select', { i, show: true });
+                this.tell('select', { i, show: true, over: this.barOver() });
             });
             const lw = window.Livewire;
             if (lw && typeof lw.hook === 'function') {
@@ -694,6 +707,7 @@ export function builder(cfg) {
         destroy() {
             window.removeEventListener('message', this._msg);
             window.removeEventListener('focusin', this._item);
+            window.removeEventListener('pointerover', this._tip);
             window.removeEventListener('pointerdown', this._item);
             window.removeEventListener('popstate', this._pop);
             window.removeEventListener('bs-builder-open', this._open);
@@ -756,7 +770,7 @@ export function builder(cfg) {
                 boost: Number.isFinite(px) ? Math.max(0, Math.min(16, Math.round(px))) : 0,
             });
             this.tell('scale', { s: this.scale });
-            this.tell('select', { i: this.sel, show });
+            this.tell('select', { i: this.sel, show, over: this.barOver() });
             for (const [id, n] of Object.entries(this.slideAt)) {
                 const i = this.ids.indexOf(id);
                 if (i >= 0 && i < this.count) {
@@ -1428,7 +1442,9 @@ export function builder(cfg) {
                     // the member moved on meanwhile
                     return;
                 }
-                const to = fromBar ? this.$refs.bar?.querySelector('[data-pb-bar-dup]') : this.$root.querySelector(`[data-pb-dup="${i}"]`);
+                // a row's buttons show on the chosen row alone: the copy's own, where the press came from one
+                const row = Number.isInteger(at) ? at : i;
+                const to = fromBar ? this.$refs.bar?.querySelector('[data-pb-bar-dup]') : (was?.closest?.('.pb-row') ? this.$root.querySelector(`[data-pb-dup="${row}"]`) : null);
                 if (shownEl(to) && !to.disabled) {
                     to.focus();
                 } else if (fromBar) {
@@ -1447,7 +1463,8 @@ export function builder(cfg) {
         // to the chosen block's row, else to the layer itself. Focus anywhere else is the member's: kept.
         focusBack(was) {
             const a = document.activeElement;
-            if (a && a !== document.body && a.isConnected !== false) {
+            // a button of a row no longer chosen is not drawn any more: as good as gone
+            if (a && a !== document.body && a.isConnected !== false && !(a.closest?.('.pb-act') && !shownEl(a))) {
                 return;
             }
             const ov = this.$refs.ov;
@@ -1478,6 +1495,26 @@ export function builder(cfg) {
 
         barIn() {
             return this.scale >= 1;
+        },
+
+        // how far down the page the toolbar reaches when it lies over the top of a frame drawn smaller, in
+        // real pixels (read even while it is not shown yet): a block shown on choosing starts below it
+        barOver() {
+            if (this.barIn()) {
+                return 0;
+            }
+            const bar = this.$refs.bar;
+            const wrap = this.$refs.barw;
+            const frame = this.shown ? this.$refs['frame_' + this.shown] : null;
+            if (!bar?.style || !wrap || !frame) {
+                return 0;
+            }
+            const was = bar.style.display;
+            bar.style.display = '';
+            const h = bar.offsetHeight;
+            bar.style.display = was;
+
+            return Math.max(0, Math.min(300, Math.ceil(h - (frame.getBoundingClientRect().top - wrap.getBoundingClientRect().top))));
         },
 
         barAt() {

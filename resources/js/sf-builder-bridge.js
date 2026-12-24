@@ -24,6 +24,8 @@
 // whenever the page may have moved them (its size, a picture loaded). Where the chosen block is seen
 // goes back as `rects`: one box, the part of it in view, in the frame's own pixels (none when it is
 // out of view or nothing is chosen), so the editor puts its toolbar at the block's top right.
+// «Chèn khối» shows on the line the mouse is near, on the keyboard's focus and at the top and bottom of
+// the chosen block; a screen whose main pointer is a finger shows them all (the stylesheet).
 // A home slider of more than one slide (board 27, «Băng chuyển ảnh») gets its own arrows, a dot per
 // slide and «Ảnh n/N» over it, on the layer (its own controls are hidden here, and it never turns by
 // itself in this frame): a slide shown here is said as `slide` (the block and the slide's place in its
@@ -65,6 +67,8 @@ if (nonce && window.parent !== window && error) {
     let words = { pick: '', ins: '', insAt: '', pill: '', end: '', slPrev: '', slNext: '', slGo: '', slOf: '', slGroup: '', slTip: '' };
     let chosen = null;
     let boxes = [];
+    // how much larger than drawn the page is (1 / the frame's scale): real pixels to the page's own
+    let inv = 1;
     // a new page has said nothing yet: until the editor tells it which block is chosen, the editor keeps
     // the toolbar where it was (no blink, no lost focus while the page reloads); its answer to the
     // editor's `select` is always said
@@ -94,7 +98,9 @@ if (nonce && window.parent !== window && error) {
     };
 
     // each block's box on the page: every element of its place together (a shared block of three
-    // blocks is one place); a place drawn nowhere (hidden at this width) has no box
+    // blocks is one place); a place drawn nowhere (hidden at this width) has no box. A block the next one
+    // is drawn over (a band of figures pulled up over the header) ends where that one begins, so its ring
+    // never crosses it; 44 real pixels of it, or all of a lower one, are always left to press
     const measure = () => {
         const found = new Map();
         for (const el of blocks()) {
@@ -109,6 +115,14 @@ if (nonce && window.parent !== window && error) {
             found.set(i, was ? { x: Math.min(was.x, b.x), y: Math.min(was.y, b.y), r: Math.max(was.r, b.r), b: Math.max(was.b, b.b), empty: was.empty && empty } : b);
         }
         const width = document.documentElement.clientWidth;
+        const drawn = Array.from(found.keys()).sort((a, b) => a - b);
+        drawn.forEach((i, k) => {
+            const b = found.get(i);
+            const next = found.get(drawn[k + 1]);
+            if (next && !b.empty && next.y > b.y && next.y < b.b && next.x < b.r && next.r > b.x) {
+                b.b = Math.max(next.y, Math.min(b.b, b.y + 44 * inv));
+            }
+        });
 
         return Array.from({ length: count }, (_, i) => {
             const b = found.get(i);
@@ -249,6 +263,37 @@ if (nonce && window.parent !== window && error) {
         place();
     };
 
+    // «Chèn khối» at the top of the chosen block, and at its bottom (the next line drawn), stay shown
+    const marks = () => {
+        const lines = Array.from(layer.children).filter((el) => el.classList.contains('pbx-ins') && !el.hidden);
+        const at = chosen === null ? -1 : lines.findIndex((el) => Number(el.dataset.i) === chosen);
+        lines.forEach((el, k) => el.classList.toggle('is-on', at >= 0 && (k === at || k === at + 1)));
+    };
+    // the line the mouse is near (within the height of its pill): the lines themselves take no pointer, so
+    // a finger never presses one that is not shown
+    const near = (e) => {
+        const y = e && e.pointerType === 'mouse' ? e.clientY + window.scrollY : null;
+        const x = e ? e.clientX + window.scrollX : 0;
+        let best = null;
+        let far = 20 * inv;
+        for (const el of layer.children) {
+            if (y === null || !el.classList.contains('pbx-ins') || el.classList.contains('pbx-end') || el.hidden) {
+                continue;
+            }
+            const box = boxes[Number(el.dataset.i)];
+            const off = box && x >= box.x && x <= box.x + box.w ? Math.abs(box.y - y) : Infinity;
+            if (off <= far) {
+                best = el;
+                far = off;
+            }
+        }
+        for (const el of layer.children) {
+            if (el.classList.contains('is-near') !== (el === best)) {
+                el.classList.toggle('is-near', el === best);
+            }
+        }
+    };
+
     let queued = false;
     const place = () => {
         queued = false;
@@ -288,6 +333,7 @@ if (nonce && window.parent !== window && error) {
                 el.classList.toggle('pbx-pick--empty', box.empty);
             }
         }
+        marks();
         tell();
     };
 
@@ -298,18 +344,20 @@ if (nonce && window.parent !== window && error) {
         }
     };
 
-    const choose = (i, show) => {
+    const choose = (i, show, over = 0) => {
         chosen = i;
         for (const el of layer.children) {
             if (el.classList.contains('pbx-pick')) {
                 el.setAttribute('aria-pressed', Number(el.dataset.i) === i ? 'true' : 'false');
             }
         }
+        marks();
         const box = i === null ? null : boxes[i];
         if (show && box) {
-            const view = window.innerHeight;
-            if (box.y + Math.min(box.h, 80) < window.scrollY || box.y > window.scrollY + view - 40) {
-                window.scrollTo({ top: Math.max(0, box.y - 24), behavior: 'instant' });
+            // its top edge in view, below the editor's toolbar where that lies over the page's top (`over`)
+            const room = 24 + over * inv;
+            if (box.y < window.scrollY + Math.min(room, box.y) || box.y > window.scrollY + window.innerHeight - Math.max(40, room)) {
+                window.scrollTo({ top: Math.max(0, box.y - room), behavior: 'instant' });
             }
         }
         tell();
@@ -347,6 +395,8 @@ if (nonce && window.parent !== window && error) {
             blocks().forEach((el) => ro.observe(el));
         }
         window.addEventListener('resize', later);
+        window.addEventListener('pointermove', near, { passive: true });
+        document.documentElement.addEventListener('pointerleave', () => near(null));
         // what the page adds to the body later (a widget's popup) is inert as well
         new MutationObserver((list) => {
             for (const m of list) {
@@ -438,7 +488,7 @@ if (nonce && window.parent !== window && error) {
         } else if (d.type === 'select' && (d.i === null || whole(d.i))) {
             // the editor asked: it always hears where the block is seen, nothing included (a new page)
             told = '';
-            choose(d.i, d.show === true);
+            choose(d.i, d.show === true, Number.isInteger(d.over) && d.over >= 0 && d.over <= 300 ? d.over : 0);
         } else if (d.type === 'focus' && Number.isInteger(d.i) && d.i >= 0 && d.i <= count) {
             // back to a block's own button, or to «Chèn khối vào đây» at that place (`ins`)
             const to = layer.querySelector(`.${d.ins === true ? 'pbx-ins' : 'pbx-pick'}[data-i="${d.i}"]`);
@@ -453,8 +503,10 @@ if (nonce && window.parent !== window && error) {
                 showSlide(d.i, k);
             }
         } else if (d.type === 'scale' && typeof d.s === 'number' && d.s > 0 && d.s <= 1) {
-            layer.style.setProperty('--pbx-i', String(1 / d.s));
-            gap.style.setProperty('--pbx-i', String(1 / d.s));
+            inv = 1 / d.s;
+            layer.style.setProperty('--pbx-i', String(inv));
+            gap.style.setProperty('--pbx-i', String(inv));
+            later();
         }
     });
 
