@@ -10,6 +10,7 @@ use App\Modules\Admin\Support\Categories\CategoryDeletePreview;
 use App\Modules\Admin\Support\Categories\CategoryMoveTargets;
 use App\Modules\Admin\Support\Categories\CategoryScreen;
 use App\Modules\Admin\Support\Categories\CategorySections;
+use App\Modules\Admin\Support\SectionWords;
 use App\Modules\Admin\Support\SeoFields;
 use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
 use App\Modules\Cms\Actions\Taxonomies\DeleteTaxonomy;
@@ -296,24 +297,25 @@ final class Index extends Component
     /**
      * Delete $key. $children: lift | delete | null (refused as has_children when it has some);
      * $items: reassign (onto $target) | detach | null (refused as has_items when it has some);
-     * $confirm: the person agreed to posts leaving their section. Returns DeleteTaxonomy's counts.
+     * $confirm: the person agreed to posts leaving their section; $limits: the preview's limitedMembers
+     * the person has read, null (a page opened before it was sent) for none. Returns DeleteTaxonomy's counts.
      *
      * @return array<string, mixed>
      */
-    public function delete(mixed $section, mixed $key, mixed $children = null, mixed $items = null, mixed $target = null, mixed $confirm = false): array
+    public function delete(mixed $section, mixed $key, mixed $children = null, mixed $items = null, mixed $target = null, mixed $confirm = false, mixed $limits = null): array
     {
         $childrenOnDelete = is_string($children) ? CategoryChildrenOnDelete::tryFrom($children) : null;
         $itemsOnDelete = is_string($items) ? CategoryItemsOnDelete::tryFrom($items) : null;
         if (! $this->isUlid($key) || ($children !== null && $childrenOnDelete === null) || ($items !== null && $itemsOnDelete === null)
-            || ($target !== null && ! $this->isUlid($target)) || ! is_bool($confirm)) {
+            || ($target !== null && ! $this->isUlid($target)) || ! is_bool($confirm) || ($limits !== null && ! is_int($limits))) {
             return $this->invalid();
         }
 
-        return $this->inSection($section, function (array $found) use ($key, $childrenOnDelete, $itemsOnDelete, $target, $confirm): array {
+        return $this->inSection($section, function (array $found) use ($key, $childrenOnDelete, $itemsOnDelete, $target, $confirm, $limits): array {
             $category = $this->category($found, $key);
             $this->ensure('delete', $category);
             $into = $target === null ? null : $this->place($found, $target, 'target_invalid');
-            $counts = app(DeleteTaxonomy::class)->handle($category, $itemsOnDelete, $into, $childrenOnDelete, $confirm);
+            $counts = app(DeleteTaxonomy::class)->handle($category, $itemsOnDelete, $into, $childrenOnDelete, $confirm, $limits ?? 0);
 
             return ['ok' => true, ...$counts, 'version' => TaxonomyTree::version($found['vocabulary'])];
         }, write: true);
@@ -321,21 +323,21 @@ final class Index extends Component
 
     /**
      * "Gộp vào chuyên mục khác": the items of $key move onto $target, its sub-categories go up a
-     * level, and $key is removed (MergeTaxonomy). $confirm as for delete().
+     * level, and $key is removed (MergeTaxonomy). $confirm and $limits as for delete().
      *
      * @return array<string, mixed>
      */
-    public function merge(mixed $section, mixed $key, mixed $target, mixed $confirm = false): array
+    public function merge(mixed $section, mixed $key, mixed $target, mixed $confirm = false, mixed $limits = null): array
     {
-        if (! $this->isUlid($key) || ! $this->isUlid($target) || ! is_bool($confirm)) {
+        if (! $this->isUlid($key) || ! $this->isUlid($target) || ! is_bool($confirm) || ($limits !== null && ! is_int($limits))) {
             return $this->invalid();
         }
 
-        return $this->inSection($section, function (array $found) use ($key, $target, $confirm): array {
+        return $this->inSection($section, function (array $found) use ($key, $target, $confirm, $limits): array {
             $category = $this->category($found, $key);
             $this->ensure('delete', $category);
             $into = $this->place($found, $target, 'target_invalid');
-            $counts = app(MergeTaxonomy::class)->handle($category, $into, $confirm);
+            $counts = app(MergeTaxonomy::class)->handle($category, $into, $confirm, $limits ?? 0);
 
             return ['ok' => true, ...$counts, 'version' => TaxonomyTree::version($found['vocabulary'])];
         }, write: true);
@@ -514,7 +516,7 @@ final class Index extends Component
             }
             // a support session only looks: search, filters and the editor's fields, never a change
             if (app(SupportSession::class)->active()) {
-                return $this->refused('support_session');
+                return $this->refused('support_session', section: $found['key']);
             }
 
             return DB::transaction(function () use ($run, $found): array {
@@ -523,7 +525,7 @@ final class Index extends Component
                 return $run($found);
             });
         } catch (TaxonomyChangeRejectedException $refusal) {
-            return $this->refused($refusal->reason, $refusal->count);
+            return $this->refused($refusal->reason, $refusal->count, $found['key']);
         }
     }
 
@@ -780,11 +782,14 @@ final class Index extends Component
     }
 
     /**
+     * A refusal in the words of $section («loại văn bản» in «Văn bản»), the general ones without it.
+     *
      * @return array{ok: false, reason: string, message: string}
      */
-    private function refused(string $reason, int $count = 0): array
+    private function refused(string $reason, int $count = 0, ?string $section = null): array
     {
-        return ['ok' => false, 'reason' => $reason, 'message' => __('categories.reason_'.$reason, ['depth' => TaxonomyRules::MAX_DEPTH, 'count' => $count])];
+        return ['ok' => false, 'reason' => $reason, 'message' => SectionWords::text($section, 'categories.reason_'.$reason, ['depth' => TaxonomyRules::MAX_DEPTH, 'count' => $count])
+            .($reason === 'section_locked' ? ' '.SectionWords::text($section, 'categories.why_section_locked') : '')];
     }
 
     /**

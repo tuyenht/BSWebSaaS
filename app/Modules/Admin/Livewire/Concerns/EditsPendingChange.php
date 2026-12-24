@@ -6,6 +6,7 @@ use App\Modules\Admin\Support\Entries\PendingChangeDiff;
 use App\Modules\Admin\Support\Entries\SubPageTakenText;
 use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Admin\Support\LangBar;
+use App\Modules\Admin\Support\LangName;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Cms\Actions\ApplyEntryDraft;
 use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
@@ -951,7 +952,7 @@ trait EditsPendingChange
             'return' => ['by' => $by],
             'diff' => [
                 'sub' => Cast::string(__('entries.chg.diff_sub', ['n' => count($diff['rows']), 'langs' => $langs !== '' ? $langs : $changeLangs])),
-                'rows' => array_map(static fn (array $row): array => ['lang' => $row['code'] !== null ? strtoupper($row['code']) : null, 'label' => $row['label'], 'now' => $row['now'], 'seen' => $row['seen']], $diff['rows']),
+                'rows' => array_map(static fn (array $row): array => ['lang' => $row['code'] !== null ? LangName::short($row['code']) : null, 'label' => $row['label'], 'now' => $row['now'], 'seen' => $row['seen']], $diff['rows']),
             ],
         ];
     }

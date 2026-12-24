@@ -392,18 +392,19 @@ it('refuses a category change that would bring live posts without facts under th
         $root = Taxonomy::query()->findOrFail($documents->parent_id);
         // but a live document may not lose its type: to the section's own category, or to none
         expect($reason(fn () => app(DeleteTaxonomy::class)->handle($category, CategoryItemsOnDelete::Reassign, $root, evenIfSectionChanges: true)))->toBe('documents_incomplete');
-        $typed = $loose();
-        DB::transaction(fn () => app(MoveTaxonomy::class)->handle($typed, $documents, 0, true));
+        $typed = ldpCategory($root);
         $live = ldpPost($typed->fresh());
         ldpFacts($live, ['doc_number' => '20/2026/NĐ-CP']);
         $live->update(['status' => 'published', 'published_at' => now()->subDay()]);
         $detach = fn () => app(DeleteTaxonomy::class)->handle($typed->fresh(), CategoryItemsOnDelete::Detach, evenIfSectionChanges: true);
         expect($reason($detach))->toBe('documents_incomplete');
         $live->update(['status' => 'draft']);
-        expect($reason($detach))->toBeNull();
+        expect($reason($detach))->toBe('document_kind_required');   // a draft keeps a type too
         ldpPost($category);
-        expect($reason($move))->toBeNull()
-            ->and($category->fresh()->parent_id)->toBe($documents->id);
+        expect($reason($move))->toBe('section_locked')   // its posts may join the section, the category itself may not
+            ->and($category->fresh()->parent_id)->toBeNull()
+            ->and($reason($delete))->toBeNull()
+            ->and($post->fresh()->primaryCategory()?->id)->toBe($documents->id);
         $second = $loose();
         ldpPost($second);
         expect($reason(fn () => app(DeleteTaxonomy::class)->handle($second, CategoryItemsOnDelete::Reassign, $documents, evenIfSectionChanges: true)))->toBeNull();
@@ -437,7 +438,8 @@ it('never lets a restore put a post without facts on the website after its categ
         ldpFacts($back);
         $back->delete();
         ldpPost($category)->delete();
-        expect(ldpRefusal($move))->toBeNull();
+        expect(ldpRefusal($move))->toBe('section_locked')
+            ->and(ldpRefusal($merge))->toBeNull();
         Entry::onlyTrashed()->findOrFail($post->id)->restore();
         expect(app(LegalDocumentPublication::class)->missing(Entry::query()->findOrFail($post->id)))->toBe([]);
     });
@@ -501,10 +503,11 @@ it('lets a type be deleted when the document still has another one, and not when
             expect(ldpRefusal(ldpDetach($type)))->toBe('documents_incomplete');
         }
 
-        // a category of another section left: an ordinary post again
+        // with a category of another section left it would be an ordinary post there: no longer a document
         $gone = ldpCategory($root);
         $moved = ldpLive([$gone, $news], '50/2026');
-        expect(ldpRefusal(ldpDetach($gone)))->toBeNull()
+        expect(ldpRefusal(ldpDetach($gone)))->toBe('document_kind_required')
+            ->and($moved->fresh()->primaryCategory()?->id)->toBe($gone->id)
             ->and($missing($moved))->toBe([]);
     });
 });
@@ -536,7 +539,7 @@ it('checks a delete in the same number of queries however many posts it touches'
             $deleted = ldpCategory($root);
             for ($i = 0; $i < $posts; $i++) {
                 ldpLive([$deleted, $type], $number++.'/2026');
-                ldpLive([$deleted, $news]);
+                ldpPost(null)->assignCategories([$deleted->id, $type->id, $news->id]);
             }
             $delete[] = countQueries(function () use ($deleted): void {
                 expect(ldpRefusal(ldpDetach($deleted)))->toBeNull();
@@ -657,6 +660,36 @@ it('refuses the delete when a document is filed and published there after its po
     });
 });
 
+it('refuses the delete when a draft is filed there after its posts were re-filed', function (bool $moved, bool $second): void {
+    $this->actingAs(app(Tenancy::class)->enter(1, fn (): User => ldpPublisher()));
+    app(Tenancy::class)->enter(1, function () use ($moved, $second): void {
+        $other = ldpSection();
+        $type = ldpCategory(Taxonomy::query()->findOrFail($other->parent_id));
+        $draft = null;
+        $order = [];
+        // the other person's draft lands as above; nothing moves its next category up any more
+        DB::listen(function (QueryExecuted $query) use ($type, $other, $second, &$draft, &$order): void {
+            if ($draft === null && str_starts_with($query->sql, 'select distinct "entry_id" from "entry_taxonomies"')) {
+                $order[] = 're-file';
+                $draft = ldpPost(null);
+                $draft->assignCategories($second ? [$type->id, $other->id] : [$type->id]);
+            }
+            if (preg_match('/^select .* from "taxonomies" .*order by "id" asc for update$/', $query->sql) === 1) {
+                $order[] = 'lock';
+            }
+            if (str_starts_with($query->sql, 'delete from "taxonomies"')) {
+                $order[] = 'delete';
+            }
+        });
+        $delete = $moved ? fn () => app(DeleteTaxonomy::class)->handle($type->fresh(), CategoryItemsOnDelete::Reassign, $other) : ldpDetach($type);
+
+        expect(ldpRefusal($delete))->toBe('document_kind_required')
+            ->and($draft)->not->toBeNull()
+            ->and($order)->toBe(['re-file', 'lock', 'delete'])   // locked earlier, it could wait for a save that waits for it
+            ->and($type->fresh())->not->toBeNull();
+    });
+})->with(['its posts detached' => false, 'its posts moved' => true])->with(['no other type' => false, 'another type next' => true]);
+
 it('lets a post that was already unfinished stand in nobody\'s way, and counts only the ones a change spoils', function (): void {
     $this->actingAs(app(Tenancy::class)->enter(1, fn (): User => ldpPublisher()));
     app(Tenancy::class)->enter(1, function (): void {
@@ -666,7 +699,7 @@ it('lets a post that was already unfinished stand in nobody\'s way, and counts o
 
         $unrelated = ldpCategory($news);
         ldpLive([$unrelated]);
-        $branch = ldpCategory();
+        $branch = ldpCategory(Taxonomy::query()->findOrFail($type->parent_id));
         ldpLive([$branch], '80/2026');
         expect(ldpRefusal(ldpDetach($unrelated)))->toBeNull()
             ->and(ldpRefusal(fn () => app(MoveTaxonomy::class)->handle($branch->fresh(), $type, 0, true)))->toBeNull();
@@ -698,7 +731,7 @@ it('shows that number on the categories screen when it refuses a delete', functi
         $type = ldpSection();
         ldpLive([$type], '70/2026');
         ldpLive([$type], '71/2026');
-        $said = __('categories.reason_documents_incomplete', ['count' => 2]);
+        $said = __('sections.legal_documents.categories.reason_documents_incomplete', ['count' => 2]);
 
         Livewire::actingAs($publisher)->test(CategoriesScreen::class)
             ->call('delete', LegalDocumentSection::KEY, $type->ulid, null, 'detach', null, true)

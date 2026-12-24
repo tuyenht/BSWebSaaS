@@ -51,10 +51,10 @@
                             @foreach (['', ...$languages] as $code)
                                 @php
                                     $on = $code === $lang;
-                                    $name = $code === '' ? __('admin.search_page.lang_all') : mb_strtoupper($code);
+                                    $name = $code === '' ? __('admin.search_page.lang_all') : \App\Modules\Admin\Support\LangName::short($code);
                                 @endphp
                                 <button type="button" aria-pressed="{{ $on ? 'true' : 'false' }}" wire:click="pickLang(@js($code))"
-                                        title="{{ $code === '' ? __('admin.search_page.lang_all') : __('admin.search_page.lang_only', ['code' => $name]) }}"
+                                        title="{{ $code === '' ? __('admin.search_page.lang_all') : __('admin.search_page.lang_only', ['lang' => $name]) }}"
                                         @class([$chip, $on ? $chipOn : $chipOff])>{{ $name }}</button>
                             @endforeach
                         </div>

@@ -6,7 +6,9 @@
     // the list is named as its section in the menu ("Tin tức", "Trang"), with no "Quản lý" before it
     $pageTitle = $sectionLabel;
     $isPost = $type === 'post';
-    $noun = __('entries.noun_'.$type);
+    // a section with words of its own («Loại văn bản» for «Chuyên mục») reads them, every other the general ones
+    $words = static fn (string $key, array $replace = []): string => \App\Modules\Admin\Support\SectionWords::text($sectionKey, $key, $replace);
+    $noun = $words('entries.noun_'.$type);
     // A locked item's click: its reason in a toast with the lock mark, kept until the member closes it.
     $lockMark = \Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon name="ri-lock" class="size-4" />');
     $lockToast = fn (string $why): Js => Js::from(['text' => $why, 'icon' => $lockMark, 'stay' => true, 'close' => __('admin.close')]);
@@ -16,7 +18,7 @@
     // The rows' ⋮ and status menus: each kind of item drawn once for the list (partials/row-menu-part), each row
     // carrying which items it has, chosen below from its own rights, and its own words (App\Modules\Admin\Support\ListMenuKit)
     $menuKit = new \App\Modules\Admin\Support\ListMenuKit('entries', ['t', 'u', 'vh', 'cu', 'ch', 'cw', 'tl', 'o', 'ow', 'oc', 'ocw', 'wt', 'wd'],
-        fn (string $kind, array $v): string => view('admin::livewire.entries.partials.row-menu-part', ['kind' => $kind, 'v' => $v, 'type' => $type, 'lockToast' => $lockToast, 'schedDefault' => $schedDefault, 'leaveAsk' => $leaveAsk])->render());
+        fn (string $kind, array $v): string => view('admin::livewire.entries.partials.row-menu-part', ['kind' => $kind, 'v' => $v, 'type' => $type, 'noun' => $noun, 'lockToast' => $lockToast, 'schedDefault' => $schedDefault, 'leaveAsk' => $leaveAsk])->render());
     // a list stops counting past 10,000 rows: such a count reads "hơn 10.000"
     $fmt = fn (int|string $n): string => is_string($n) ? $n : ($n > \App\Modules\Admin\Support\Entries\EntryListQuery::CAP ? __('entries.count_over') : \Illuminate\Support\Number::format($n, locale: app()->getLocale()));
     $num = fn (int $n): string => \Illuminate\Support\Number::format($n, locale: app()->getLocale());
@@ -64,10 +66,13 @@
     // "Cột" in the design's order: Đường dẫn · Mô tả · Bản dịch · Chuyên mục (Mẫu trang) · Bước duyệt (only
     // while the section runs an approval workflow) · Lượt xem · Người tạo.
     $colOptions = ['path' => __('entries.col_path'), 'desc' => __('entries.col_desc')];
+    if ($documents !== null) {
+        unset($colOptions['desc']); // a document's row shows its facts there, never the description
+    }
     if ($multilingual) {
         $colOptions['langs'] = __('entries.col_translations');
     }
-    $colOptions[$isPost ? 'cat' : 'tpl'] = $isPost ? __('entries.col_category') : __('entries.filter_template');
+    $colOptions[$isPost ? 'cat' : 'tpl'] = $isPost ? $words('entries.col_category') : __('entries.filter_template');
     if ($isPost && $governed) {
         $colOptions['step'] = __('entries.col_step');
     }
@@ -97,7 +102,14 @@
     ];
     // a post list's categories lead its filters, as in the design (offered while the section has any)
     if ($isPost && ($catOptions !== [] || $catF !== [])) {
-        $sections[] = ['key' => 'cat', 'rank' => 1, 'label' => __('entries.col_category'), 'icon' => 'ri-price-tag-3', 'model' => 'catF', 'multiple' => true, 'value' => $catF, 'options' => $catOptions];
+        $sections[] = ['key' => 'cat', 'rank' => 1, 'label' => $words('entries.col_category'), 'short' => $documents === null ? null : __('legal_documents.list.b_kinds'), 'icon' => 'ri-price-tag-3', 'model' => 'catF', 'multiple' => true, 'value' => $catF, 'options' => $catOptions];
+    }
+    // the document filters, after the kind as the board ranks them; no numbers beside their choices
+    foreach ($documents === null ? [] : ['years' => ['yearF', 'ri-calendar', $yearF], 'issuers' => ['issuerF', 'ri-government', $issuerF], 'validity' => ['validityF', 'ri-shield-check', $validityF]] as $key => [$model, $icon, $chosen]) {
+        $search = $key === 'issuers' && $documents['issuerSearch'] ? ['model' => 'issuerQuery', 'label' => __('legal_documents.list.issuer_search')] : null;
+        if ($documents[$key] !== [] || $chosen !== [] || $search !== null) {
+            $sections[] = ['key' => $key, 'rank' => 1, 'label' => __('legal_documents.list.f_'.$key), 'short' => __('legal_documents.list.b_'.$key), 'icon' => $icon, 'model' => $model, 'multiple' => true, 'value' => $chosen, 'options' => $documents[$key], 'search' => $search];
+        }
     }
     if (! $isPost) {
         $sections[] = ['key' => 'template', 'rank' => 1, 'label' => __('entries.filter_template'), 'icon' => 'ri-layout-2', 'model' => 'templateF', 'multiple' => true, 'value' => $templateF, 'options' => $facets['template']];
@@ -112,7 +124,7 @@
         $sections[] = ['key' => 'creator', 'rank' => 2, 'label' => __('entries.col_creator'), 'icon' => 'ri-user-3', 'model' => 'creatorF', 'multiple' => true, 'value' => $creatorF, 'options' => $facets['creator']];
     }
     if ($isPost) {
-        $sections[] = ['key' => 'when', 'rank' => 3, 'label' => __('entries.f_when'), 'icon' => 'ri-calendar', 'model' => 'when', 'value' => $when, 'default' => '', 'note' => __('entries.when_note'),
+        $sections[] = ['key' => 'when', 'rank' => 3, 'label' => __('entries.f_when'), 'icon' => 'ri-calendar', 'model' => 'when', 'value' => $when, 'default' => '', 'note' => $words('entries.when_note'),
             'options' => array_map(fn (string $v): array => ['value' => $v, 'label' => $whenLabels[$v]], EntriesIndex::WHEN),
             'range' => ['from' => 'from', 'to' => 'to', 'from_label' => __('entries.when_from'), 'to_label' => __('entries.when_to')]]
             + ($when === EntriesIndex::RANGE ? ['on' => true, 'summary' => $whenText, 'suffix' => ': '.$whenText] : []);
@@ -123,7 +135,7 @@
         'options' => array_map(fn (string $k, string $l): array => ['value' => $k, 'label' => $l], array_keys($cardOptions), $cardOptions)];
 
     $sortOptions = [];
-    $sortIcons = ['order' => 'ri-node-tree', 'name' => 'ri-sort-alphabet-asc', 'updated' => 'ri-history', 'pub' => 'ri-calendar', 'status' => 'ri-flag', 'views' => 'ri-eye', 'creator' => 'ri-user-3'];
+    $sortIcons = ['order' => 'ri-node-tree', 'issued' => 'ri-calendar-2', 'name' => 'ri-sort-alphabet-asc', 'updated' => 'ri-history', 'pub' => 'ri-calendar', 'status' => 'ri-flag', 'views' => 'ri-eye', 'creator' => 'ri-user-3'];
     foreach ($sorts as $key) {
         $sortOptions[] = ['key' => $key, 'label' => __('entries.sort_'.$key), 'icon' => $sortIcons[$key]];
     }
@@ -172,13 +184,13 @@
             ['label' => __('admin.list')],
         ]"
         :desc="__('entries.desc_'.$type, ['label' => mb_strtolower(mb_substr($sectionLabel, 0, 1)).mb_substr($sectionLabel, 1)])"
-        :mdesc="__('entries.mdesc_'.$type)" :guide="$guide">
+        :mdesc="$words('entries.mdesc_'.$type)" :guide="$guide">
         {{-- Only with the right to create; a member limited to some categories gets the page list's button locked,
              with the reason (a page has no category). --}}
         @if ($addLock)
             <x-bs-admin::button color="primary" class="shrink-0" data-guide="add" aria-disabled="true" :title="$addLock"
-                :aria-label="__('entries.add_'.$type).' — '.$addLock" x-on:click="$bsToast({{ $lockToast($addLock) }})"
-                :label="__('entries.add_'.$type)" :short="__('admin.list.add_short')">
+                :aria-label="$words('entries.add_'.$type).' — '.$addLock" x-on:click="$bsToast({{ $lockToast($addLock) }})"
+                :label="$words('entries.add_'.$type)" :short="__('admin.list.add_short')">
                 <x-bs-admin::icon name="ri-lock" class="size-4" />
             </x-bs-admin::button>
         @elseif ($canCreate && $pagesFull !== null)
@@ -190,7 +202,7 @@
             </x-bs-admin::button>
         @elseif ($canCreate)
             <x-bs-admin::button color="primary" class="shrink-0" data-guide="add" :href="route('admin.entries.create', $sectionKey ? ['section' => $sectionKey] : [])"
-                :label="__('entries.add_'.$type)" :short="__('admin.list.add_short')">
+                :label="$words('entries.add_'.$type)" :short="__('admin.list.add_short')">
                 <x-bs-admin::icon name="ri-add" class="size-4" />
             </x-bs-admin::button>
         @endif
@@ -221,12 +233,12 @@
          the section's glyph, «Chưa có bài nào», a line, and the add button for whoever may add here. --}}
     @if ($nothingYet)
         <div class="min-w-0 rounded-md border border-border bg-surface shadow-card" data-guide="list-empty">
-            <x-bs-admin::list.state :icon="\App\Modules\Admin\Navigation\AdminNav::sectionIcon($sectionModel)" kind="empty" :title="__('entries.state_empty_title_'.$type)">
-                {{ __($createOk ? 'entries.state_empty_create_'.$type : 'entries.state_empty_view_'.$type) }}
+            <x-bs-admin::list.state :icon="\App\Modules\Admin\Navigation\AdminNav::sectionIcon($sectionModel)" kind="empty" :title="$words('entries.state_empty_title_'.$type)">
+                {{ $words($createOk ? 'entries.state_empty_create_'.$type : 'entries.state_empty_view_'.$type) }}
                 @if ($createOk)
                     <x-slot:action>
                         <x-bs-admin::button color="primary" :href="route('admin.entries.create', $sectionKey ? ['section' => $sectionKey] : [])">
-                            <x-bs-admin::icon name="ri-add" class="size-4" /> {{ __('entries.add_'.$type) }}
+                            <x-bs-admin::icon name="ri-add" class="size-4" /> {{ $words('entries.add_'.$type) }}
                         </x-bs-admin::button>
                     </x-slot:action>
                 @endif
@@ -332,7 +344,7 @@
                 {{-- The search and the tools share one line as soon as the list is wide enough: the search keeps its set
                      width and may shrink to fit its short hint; the filters that do not fit go into «Lọc thêm». --}}
                 <div data-guide="search" class="min-w-0 text-body @min-[40rem]/lt:min-w-45 @min-[40rem]/lt:flex-[0_1_16.25rem]">
-                    <x-bs-admin::search id="entries-search" :label="__('entries.search_placeholder')" :placeholder="__('entries.search_hint_'.$type)" wire:model.live.debounce.300ms="search" />
+                    <x-bs-admin::search id="entries-search" :label="$words('entries.search_placeholder')" :placeholder="$words('entries.search_hint_'.$type)" wire:model.live.debounce.300ms="search" />
                 </div>
                 <x-bs-admin::tool-row class="@min-[40rem]/lt:min-w-min @min-[40rem]/lt:flex-1">
                     @if ($pageUlids !== [])
@@ -419,7 +431,7 @@
             <template x-ref="tick"><x-bs-admin::icon name="ri-check" class="list-box-i" /></template>
             <div x-ref="rows" data-fold-wait class="min-w-0 @max-[56.25rem]/lt:order-3 max-[599.98px]:rounded-md max-[599.98px]:border max-[599.98px]:border-border max-[599.98px]:bg-surface max-[599.98px]:[&_.list-g]:border-t-0">
             <x-bs-admin::list :label="__('entries.list_label', ['label' => $sectionLabel])" :kind="$isPost ? 'posts' : null" :data-page-tree="$treeMode ? '1' : null"
-                busy="tab,setTab,search,sortKey,sortDir,sortBy,setSort,resetSort,page,gotoPage,turnPage,perPage,setPerPage,cursor,catF,langF,creatorF,templateF,transF,when,from,to,clearWhen,toggleFilterValue,resetFilterGroup,clearAllFilters,$refresh"
+                busy="tab,setTab,search,sortKey,sortDir,sortBy,setSort,resetSort,page,gotoPage,turnPage,perPage,setPerPage,cursor,catF,langF,creatorF,templateF,transF,yearF,issuerF,validityF,when,from,to,clearWhen,toggleFilterValue,resetFilterGroup,clearAllFilters,$refresh"
                 x-bind:data-hide="[mode === 'cols' && ! show('creator') ? 'au' : '', mode === 'cols' && ! show('cat') ? 'cat' : '', {{ $governed ? 'true' : 'false' }} && vStep ? '' : 'step'].join(' ').trim()" x-bind:data-fold="fold" x-bind:data-acts="acts">
 
                 <x-bs-admin::list.head data-guide="list-head">
@@ -429,10 +441,10 @@
                         @endif
                     </x-bs-admin::list.cell>
                     <x-bs-admin::list.cell head col="main" :sort="$ariaSort('name')">
-                        <x-bs-admin::list.sort :active="$sortOn === 'name'" :dir="$sortWay" wire:click="sortBy('name')">{{ __('entries.title_label') }}</x-bs-admin::list.sort>
+                        <x-bs-admin::list.sort :active="$sortOn === 'name'" :dir="$sortWay" wire:click="sortBy('name')">{{ $words('entries.title_label') }}</x-bs-admin::list.sort>
                     </x-bs-admin::list.cell>
                     @if ($isPost)
-                        <x-bs-admin::list.cell head col="cat">{{ __('entries.col_category') }}</x-bs-admin::list.cell>
+                        <x-bs-admin::list.cell head col="cat">{{ $words('entries.col_category') }}</x-bs-admin::list.cell>
                     @endif
                     @if ($isPost && $governed)
                         <x-bs-admin::list.cell head col="step">{{ __('entries.col_step') }}</x-bs-admin::list.cell>
@@ -523,7 +535,7 @@
                         </x-bs-admin::list.cell>
 
                         <x-bs-admin::list.cell col="main">
-                            @if ($isPost)
+                            @if ($isPost && $documents === null)
                                 <div class="list-pw">
                                 @if ($rowCover[$entry->ulid] ?? null)
                                     <span class="list-th" title="{{ __('entries.cover') }}"><img src="{{ $rowCover[$entry->ulid] }}" alt="" loading="lazy" decoding="async" width="64" height="36"></span>
@@ -543,6 +555,16 @@
                                     // a flat row leads with the pages above it, muted (no @if inside the slot: Livewire would mark it)
                                     $chain = $treeMode ? [] : ($parentPaths[$entry->ulid] ?? []);
                                     $nameHtml = $chain === [] ? e($title) : '<span><span class="list-anc">'.e(implode(' › ', $chain)).' › </span>'.e($title).'</span>';
+                                    // a document leads with its kind and number, and marks what the search found
+                                    $doc = $documents['rows'][$entry->ulid] ?? null;
+                                    if ($doc !== null) {
+                                        $found = static fn (string $text): string => implode('', array_map(static fn (array $p): string => $p['hit']
+                                            ? '<mark class="rounded-xs bg-[color-mix(in_srgb,var(--color-warning-base)_35%,var(--color-surface))] px-px text-inherit">'.e($p['s']).'</mark>'
+                                            : e($p['s']), \App\Modules\Admin\Support\Search\SearchHighlight::parts($text, $documents['marks'])));
+                                        $nameHtml = '<span class="min-w-0">'.(filled($doc['number'])
+                                            ? '<span class="list-doc">'.e($doc['kind'] === null ? __('legal_documents.list.number') : __('legal_documents.list.kind_number', ['kind' => $doc['kind']])).' <b>'.$found($doc['number']).'</b></span>'
+                                            : '').$found($title).'</span>';
+                                    }
                                 @endphp
                                 <div x-show="! editing">
                                     <x-bs-admin::list.name :data-guide="$quickEdit ? 'row-title-qe' : 'row-title'" :href="$quickEdit || $readOnlyEdit ? route('admin.entries.edit', ['ulid' => $entry->ulid]) : ($trashed ? null : $path)" :external="! $quickEdit && ! $readOnlyEdit" :tip="$readOnlyEdit ? __('entries.ro_open_title') : null"
@@ -556,7 +578,15 @@
                                         @keydown.escape="cancel = true; value = orig; $el.blur()"
                                         @blur="if (! editing) { return } editing = false; if (! cancel) { const v = value; if (v.trim() === '') { value = orig } $wire.saveTitle(@js($entry->ulid), v) }">
                                 @endif
-                                @if (in_array('desc', $cols, true) && filled($t?->excerpt))
+                                @if ($doc !== null && ($doc['line'] !== '' || $doc['state'] !== null))
+                                    <p class="list-doc-meta">
+                                        <span>{{ $doc['line'] }}</span>
+                                        @if ($doc['state'] !== null)
+                                            <span class="list-doc-val" data-v="{{ $doc['state'] }}">{{ __('legal_documents.validity.'.$doc['state']) }}</span>
+                                        @endif
+                                    </p>
+                                @endif
+                                @if ($documents === null && in_array('desc', $cols, true) && filled($t?->excerpt))
                                     <p class="list-desc" x-show="vDesc" data-guide="row-desc">{{ $t->excerpt }}</p>
                                 @endif
 
@@ -590,7 +620,7 @@
                                         @endif
                                     </span>
                                     @if ($isPost)
-                                        <span class="list-m [overflow-wrap:anywhere]" data-for="cat" x-show="vCat">{{ $rowCategory[$entry->ulid] ?? __('entries.cat_none') }}</span>
+                                        <span class="list-m [overflow-wrap:anywhere]" data-for="cat" x-show="vCat">{{ $rowCategory[$entry->ulid] ?? $words('entries.cat_none') }}</span>
                                     @endif
                                     @if (isset($rowStep[$entry->ulid]))
                                         <span class="list-m" data-for="step" x-show="vStep">{{ $rowStep[$entry->ulid]['text'] }}</span>
@@ -598,7 +628,7 @@
                                     <x-bs-admin::list.langs :locales="$locales" :source="$locale" :name="$title" show="vLangs"
                                         :has="$entry->translations->pluck('locale')->all()"
                                         :href="$quickEdit ? fn (string $lc): string => route('admin.entries.edit', ['ulid' => $entry->ulid, 'locale' => $lc]) : null"
-                                        :why="$closed !== null ? __('entries.ro_title', ['section' => $closed]) : ($trashed ? __('entries.lc_why_trashed') : __('entries.lc_why_view_only', ['noun' => __('entries.noun_'.$entry->type)]))" />
+                                        :why="$closed !== null ? __('entries.ro_title', ['section' => $closed]) : ($trashed ? __('entries.lc_why_trashed') : __('entries.lc_why_view_only', ['noun' => $words('entries.noun_'.$entry->type)]))" />
                                     {{-- a page's «Mẫu trang»: the layout its kind gives (a plain page: «Mặc định»), as board 05 names every row's --}}
                                     @if (! $isPost)
                                         <span class="list-m" data-for="tpl" x-show="vTpl">{{ __('entries.meta_tpl', ['name' => \App\Modules\Admin\Support\Entries\PageKindNames::template(\App\Modules\Admin\Support\Entries\PageKindNames::shown($entry))]) }}</span>
@@ -620,13 +650,13 @@
                                     @endif
                                 </x-bs-admin::list.meta>
                             </div>
-                            @if ($isPost)
+                            @if ($isPost && $documents === null)
                                 </div>
                             @endif
                         </x-bs-admin::list.cell>
 
                         @if ($isPost)
-                            <x-bs-admin::list.cell col="cat"><span class="list-ell" title="{{ $rowCategory[$entry->ulid] ?? '' }}">{{ $rowCategory[$entry->ulid] ?? __('entries.cat_none') }}</span></x-bs-admin::list.cell>
+                            <x-bs-admin::list.cell col="cat"><span class="list-ell" title="{{ $rowCategory[$entry->ulid] ?? '' }}">{{ $rowCategory[$entry->ulid] ?? $words('entries.cat_none') }}</span></x-bs-admin::list.cell>
                         @endif
                         @if ($isPost && $governed)
                             <x-bs-admin::list.cell col="step">
@@ -652,9 +682,9 @@
                                                         $run = '$wire.applyTransition('.$Js::from($entry->ulid).', '.$Js::from($move['key']).')';
                                                         $moveCall = match (true) {
                                                             $move['note'] => '$dispatch(\'entries-wf-note\', '.$Js::from(['ulid' => $entry->ulid, 'key' => $move['key'], 'title' => __('entries.wf_note_title', ['label' => $move['label']]), 'warn' => $move['off'] ? $leaveText : null]).')',
-                                                            $move['first'] => '$bsConfirm({ icon: \'question\', danger: false, title: '.$Js::from(__('entries.wf_ap_title', ['title' => $title])).', text: '.$Js::from(__('entries.wf_ap_text')).', confirm: '.$Js::from(__('entries.wf_ap_ok')).', cancel: '.$Js::from(__('entries.wf_ap_cancel')).' }).then(ok => ok && '.$run.')',
+                                                            $move['first'] => '$bsConfirm({ icon: \'question\', danger: false, title: '.$Js::from(__('entries.wf_ap_title', ['title' => $title])).', text: '.$Js::from($words('entries.wf_ap_text')).', confirm: '.$Js::from(__('entries.wf_ap_ok')).', cancel: '.$Js::from(__('entries.wf_ap_cancel')).' }).then(ok => ok && '.$run.')',
                                                             $move['off'] && $closed !== null => $leaveAsk.'.then(ok => ok && '.$run.')',
-                                                            $move['off'] => '$bsConfirm({ icon: \'warning\', title: '.$Js::from(__('entries.wf_off_title', ['title' => $title])).', text: '.$Js::from(__('entries.wf_off_text')).', confirm: '.$Js::from(__('entries.wf_off_ok')).', cancel: '.$Js::from(__('entries.wf_off_cancel')).' }).then(ok => ok && '.$run.')',
+                                                            $move['off'] => '$bsConfirm({ icon: \'warning\', title: '.$Js::from(__('entries.wf_off_title', ['title' => $title])).', text: '.$Js::from($words('entries.wf_off_text')).', confirm: '.$Js::from(__('entries.wf_off_ok')).', cancel: '.$Js::from(__('entries.wf_off_cancel')).' }).then(ok => ok && '.$run.')',
                                                             default => $run,
                                                         };
                                                         $moveFlag = match (true) {
@@ -670,7 +700,7 @@
                                                 @endforeach
                                                 @isset ($rowLater[$entry->ulid])
                                                     {{-- approved for later: «Hủy hẹn giờ», asked first — back to waiting at its stage, never published at that time --}}
-                                                    <button type="button" data-unsched data-row="{{ $entry->ulid }}" x-on:click="open = false; $bsConfirm({ icon: 'warning', title: {{ $Js::from(__('entries.unsched_title')) }}, text: {{ $Js::from(__('entries.unsched_text', ['noun' => __('entries.noun_'.$entry->type), 'time' => $when?->format('H:i'), 'date' => $when?->format('d/m/Y'), 'step' => $rowLater[$entry->ulid]])) }}, confirm: {{ $Js::from(__('entries.unsched')) }}, cancel: {{ $Js::from(__('entries.unsched_keep')) }} }).then(ok => ok && $wire.unschedule({{ $Js::from($entry->ulid) }}))" class="list-mi rounded">
+                                                    <button type="button" data-unsched data-row="{{ $entry->ulid }}" x-on:click="open = false; $bsConfirm({ icon: 'warning', title: {{ $Js::from(__('entries.unsched_title')) }}, text: {{ $Js::from(__('entries.unsched_text', ['noun' => $words('entries.noun_'.$entry->type), 'time' => $when?->format('H:i'), 'date' => $when?->format('d/m/Y'), 'step' => $rowLater[$entry->ulid]])) }}, confirm: {{ $Js::from(__('entries.unsched')) }}, cancel: {{ $Js::from(__('entries.unsched_keep')) }} }).then(ok => ok && $wire.unschedule({{ $Js::from($entry->ulid) }}))" class="list-mi rounded">
                                                         <x-bs-admin::status-pill dot status="scheduled" /><span class="min-w-0 [overflow-wrap:anywhere]">{{ __('entries.unsched') }}</span>
                                                     </button>
                                                 @endisset
@@ -908,7 +938,7 @@
                     <x-bs-admin::list.row>
                         <x-bs-admin::list.cell col="full" aria-colspan="{{ ($isPost ? 6 : 5) + ($isPost && $governed ? 1 : 0) }}">
                             <x-bs-admin::list.state icon="ri-search-eye" :kind="$narrowing ? 'nomatch' : 'none'" data-guide="list-none">
-                                {{ $tab === 'trash' ? __('entries.state_trash_empty') : __($narrowing ? 'entries.state_no_match_'.$type : 'entries.state_group_empty_'.$type) }}
+                                {{ $tab === 'trash' ? __('entries.state_trash_empty') : $words($narrowing ? 'entries.state_no_match_'.$type : 'entries.state_group_empty_'.$type) }}
                                 @if ($narrowing)
                                     <x-slot:action>
                                         <x-bs-admin::button variant="outline" color="neutral" wire:click="clearAllFilters">
