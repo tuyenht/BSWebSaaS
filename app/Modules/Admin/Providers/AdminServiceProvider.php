@@ -115,6 +115,7 @@ use App\Modules\Admin\Support\Mail\UnsentTransport;
 use App\Modules\Admin\Support\NoticeWords;
 use App\Modules\Admin\Support\SecretCipherBox;
 use App\Modules\Admin\Support\SecurityReminder;
+use App\Modules\Admin\Support\SentInvitations;
 use App\Modules\Admin\Support\Settings\BranchList;
 use App\Modules\Admin\Support\Settings\FloatingContactInput;
 use App\Modules\Admin\Support\Settings\HeadingDecorInput;
@@ -463,6 +464,8 @@ final class AdminServiceProvider extends ServiceProvider
         // When and on which host each session signed in: an ended session the index may have forgotten is
         // told apart by the time, and a session holds on its own host only (SessionHost).
         Event::listen(SignedIn::class, TrackSignedInDevice::signedIn(...));
+        // A sign-in ends what the browser could still do for an account it took back without one.
+        Event::listen(SignedIn::class, SentInvitations::close(...));
         // A sign-in taken back with its request's transaction leaves no entry in the index.
         Event::listen(CurrentDeviceLogout::class, TrackSignedInDevice::signedOutHere(...));
 
