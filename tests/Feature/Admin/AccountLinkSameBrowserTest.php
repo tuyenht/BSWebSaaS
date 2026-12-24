@@ -144,8 +144,10 @@ it('links once in the browser and for the member that began, on record, and tell
     Notification::assertSentToTimes($member, SocialLinkedNotification::class, 1);
     Notification::assertSentTo($member, SocialLinkedNotification::class, fn (SocialLinkedNotification $notice, array $channels): bool => in_array('mail', $channels, true)
         && count($channels) === 2 && $notice->tenantSiteId === 1 && $notice->locale === 'vi');
-    $this->get('http://a.test/admin/account?tab=linked&oauth=connected')->assertOk()
-        ->assertSee(__('admin.account.linked_done'))->assertSee(__('admin.account.linked_intro'))->assertSee(__('admin.account.linked_auto'))
+    $back = $this->get('http://a.test/admin/account?tab=linked&oauth=connected')->assertOk();
+    // read out politely: it is news, not an error
+    expect((string) $back->getContent())->toMatch('/<div role="status"(?:(?!<\/div>).)*'.preg_quote(e(__('admin.account.linked_done')), '/').'/s');
+    $back->assertSee(__('admin.account.linked_done'))->assertSee(__('admin.account.linked_intro'))->assertSee(__('admin.account.linked_auto'))
         ->assertDontSee(__('admin.account.linked_done_staff'));
 });
 
@@ -551,7 +553,7 @@ it('says how long the wait is after too many wrong passwords, tied to the field'
             $page->set('confirmPassword', 'sai')->call('linkProvider');
         }
         $page->assertSee(Str::before(__('admin.account.throttled'), ':seconds'))->assertDispatched('account-focus', id: 'ac-dlg-pw')
-            ->assertSeeHtml('aria-invalid="true" aria-describedby="ac-dlg-h"')->assertSeeHtml('id="ac-dlg-h" role="alert"')
+            ->assertSeeHtml('aria-invalid="true" aria-describedby="ac-dlg-h"')->assertSeeHtml('role="alert" id="ac-dlg-h"')
             // while a try is checked: the button says so, and neither the field nor «Hủy» can be used
             ->assertSee(__('admin.account.checking'));
         expect(preg_match_all('/<(?:input|button)(?=[^>]*wire:loading\.attr="disabled")(?=[^>]*wire:target="linkProvider")/', $page->html()))->toBe(3);

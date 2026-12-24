@@ -919,7 +919,7 @@
                            @error('confirmPassword') aria-invalid="true" aria-describedby="ac-dlg-h" @enderror>
                 </div>
                 @error('confirmPassword')
-                    <p class="ac-err" id="ac-dlg-h" role="alert"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $message }}</p>
+                    <x-bs-admin::field-error class="ac-err" id="ac-dlg-h">{{ $message }}</x-bs-admin::field-error>
                 @enderror
             </div>
         @elseif ($dialog === 'codes')

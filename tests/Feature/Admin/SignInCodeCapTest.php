@@ -178,17 +178,19 @@ it('keeps the cap\'s line over a wrong code while a code already mailed still wo
     $this->travel(2)->minutes();
     ccFill('account', $user);
 
-    $page->call('resend')->assertSee(ccText('stands', '11:02', 60));
-    $page->set('code', '000000')->call('verify')->assertSee(ccText('stands', '11:02', 60))->assertSee(__('auth.step2_err_email'));
+    // the hour runs from the first code, mailed at 10:00
+    $page->call('resend')->assertSee(ccText('stands', '11:00', 58));
+    $page->set('code', '000000')->call('verify')->assertSee(ccText('stands', '11:00', 58))->assertSee(__('auth.step2_err_email'));
 });
 
 it('tells someone who types nothing, with no code mailed, how to get one', function (bool $lifted): void {
     $user = ccMember();
     ccFill('account', $user);
+    $this->travel(50)->minutes();
     ccPassPassword($user);
     $page = Livewire::test(EmailOtpChallenge::class);
     if ($lifted) {
-        $this->travel(61)->minutes();
+        $this->travel(11)->minutes();
     }
 
     $page->set('code', '')->call('verify')->assertHasErrors('code')->assertSeeHtml('aria-invalid="true"');

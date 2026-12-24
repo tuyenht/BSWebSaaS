@@ -15,6 +15,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Js;
 use Illuminate\Support\Str;
 use Illuminate\Support\Timebox;
 use Illuminate\Validation\ValidationException;
@@ -413,10 +414,13 @@ it('ends a reset on «Đã đặt mật khẩu mới», with the providers still
         ->assertSeeHtml('id="rp-h" tabindex="-1"')->assertSee('Đã đặt mật khẩu mới')->assertDispatched('auth-focus', field: 'rp-h')
         ->assertSee('Mật khẩu đã được đặt lại.')->assertSee('Vui lòng đăng nhập.')
         ->assertSeeHtml('href="'.route('admin.login').'" class="auth-submit"')
-        ->assertDontSeeHtml('id="password"')->assertDontSee('Microsoft')->assertDontSeeHtml('class="rp-sub"');
+        ->assertDontSeeHtml('id="password"')->assertDontSee('Microsoft')->assertDontSeeHtml('class="rp-sub"')
+        // a reload goes to the sign-in page, not to the link just spent
+        ->assertSeeHtml('x-init="history.replaceState(history.state, \'\', '.e(Js::from(route('admin.login'))).')"');
 
+    $drawn = (string) preg_replace('/<!--.*?-->/s', '', $page->html());
     foreach (['google' => 'Google', 'facebook' => 'Facebook'] as $key => $name) {
-        expect(substr_count($page->html(), '<span>'.$name.'<small>Liên kết từ 02/2026</small></span>'))->toBe(in_array($key, $linked, true) ? 1 : 0);
+        expect(substr_count($drawn, '<span>'.$name.'<small>Liên kết từ 02/2026</small></span>'))->toBe(in_array($key, $linked, true) ? 1 : 0);
     }
     if ($head === null) {
         $page->assertDontSeeHtml('class="rp-box"')->assertDontSee('Đặt lại mật khẩu không gỡ liên kết');

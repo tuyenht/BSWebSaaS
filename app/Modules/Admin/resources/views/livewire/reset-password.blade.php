@@ -8,11 +8,23 @@
         'dead' => __('auth.reset_dead_sub'),
         default => '',
     };
+    // the green box: a password set, or a new link on its way
+    [$okIcon, $okHead, $okText] = match ($state) {
+        'done' => ['ri-checkbox-circle', __('auth.reset_done'), __('auth.reset_done_next')],
+        'sent' => ['ri-mail-check', __('auth.reset_sent_head'), __('auth.reset_sent_text', ['email' => $masked, 'minutes' => $minutes])],
+        default => ['', '', ''],
+    };
 @endphp
 <div class="auth-glass">
     <h1 class="auth-title" id="rp-h" tabindex="-1" wire:key="rp-h-{{ $state }}">{{ $title }}</h1>
     @if ($sub !== '')
         <p class="rp-sub">{{ $sub }}</p>
+    @endif
+    @if ($okHead !== '')
+        <div class="auth-alert auth-alert--success rp-alert" role="status">
+            <x-bs-admin::icon :name="$okIcon" />
+            <div><b>{{ $okHead }}</b><span>{{ $okText }}</span></div>
+        </div>
     @endif
 
     @if ($state === 'form')
@@ -72,10 +84,6 @@
         @endphp
         {{-- the link is spent: opening this address again would only call it broken, so a reload goes to the sign-in page --}}
         <div x-data x-init="history.replaceState(history.state, '', @js($plane::route('login')))">
-            <div class="auth-alert auth-alert--success rp-alert" role="status">
-                <x-bs-admin::icon name="ri-checkbox-circle" />
-                <div><b>{{ __('auth.reset_done') }}</b><span>{{ __('auth.reset_done_next') }}</span></div>
-            </div>
             @if ($providers !== [])
                 <div class="rp-box">
                     <b id="rp-links">{{ __($staff ? 'auth.reset_links_staff' : (count($providers) > 1 ? 'auth.reset_links_many' : 'auth.reset_links_one')) }}</b>
@@ -137,10 +145,6 @@
             <a href="{{ $plane::route('login') }}" class="rp-back"><x-bs-admin::icon name="ri-arrow-left" />{{ __('auth.reset_back') }}</a>
         </div>
     @else
-        <div class="auth-alert auth-alert--success rp-alert" role="status">
-            <x-bs-admin::icon name="ri-mail-check" />
-            <div><b>{{ __('auth.reset_sent_head') }}</b><span>{{ __('auth.reset_sent_text', ['email' => $masked, 'minutes' => $minutes]) }}</span></div>
-        </div>
         <div class="rp-acts">
             <a href="{{ $plane::route('login') }}" class="rp-back"><x-bs-admin::icon name="ri-arrow-left" />{{ __('auth.reset_back') }}</a>
         </div>
