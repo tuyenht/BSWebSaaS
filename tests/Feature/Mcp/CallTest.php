@@ -164,6 +164,11 @@ it('answers everything that is not a live connection of the website with the sam
 
         return [$this->token, MCP_SITE_A];
     }],
+    'a person whose authenticator app is off' => [function (): array {
+        $this->user->forceFill(['two_factor_confirmed_at' => null])->save();
+
+        return [$this->token, MCP_SITE_A];
+    }],
     'a closed website without a live connection' => [function (): array {
         mcpSiteStatus('suspended');
 

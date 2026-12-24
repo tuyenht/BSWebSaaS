@@ -195,11 +195,11 @@ Claude Code reads a website's content through `/mcp/sites/{ulid}` on the console
 - **Turn off:** set that line of `.env` to `false`, then the last three commands of the line above. Connections are kept and work again once it is back on, unless their renewals ran out meanwhile.
 - **Withdraw** a connection (`<site>` is a website's code or one of its addresses):
   ```bash
-  docker exec bsweb_prod_app php artisan mcp:revoke <site>                       # list, changes nothing
+  docker exec bsweb_prod_app php artisan mcp:revoke <site>                       # the 50 newest open ones, changes nothing
   docker exec -it bsweb_prod_app php artisan mcp:revoke <site> <connection>      # one, asks first
   docker exec -it bsweb_prod_app php artisan mcp:revoke <site> --user=<email>    # all of one person on that website
   ```
-  A connection also ends when its person loses their last role on the website, or changes their password (on every website at once). Taking their staff role away refuses each call but ends nothing: with the role back, the connection works again.
+  A connection also ends when its person loses their last role on the website, or changes their password (on every website at once). Taking their staff role away, or turning their authenticator app off, refuses each call and renewal but ends nothing: with the role or the app back, the connection works again.
 - **Clear up** applications that registered and were never allowed anywhere. By hand, on the admin database role (the app's own role may not delete them and could not tell which are in use), so never from the scheduler:
   ```bash
   docker compose --profile ops run --rm --no-deps migrate php artisan mcp:prune-applications --dry-run   # then without --dry-run

@@ -16,6 +16,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\Psr7\ServerRequest;
 use Illuminate\Contracts\Container\Container;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Laravel\Passport\Passport;
 use League\OAuth2\Server\AuthorizationServer;
@@ -75,9 +76,9 @@ final readonly class ExchangeToken
                 return $this->container->make(AuthorizationServer::class)->respondToAccessTokenRequest($request, new Response);
             });
         } catch (TokenReused $reused) {
-            if (! $reused->justRenewed) {
-                $this->tenancy->enter($siteId, fn () => $this->endTokens($siteId, $reused));
-            }
+            $this->tenancy->enter($siteId, function () use ($siteId, $reused): void {
+                $reused->justRenewed ? $this->noteSecondUse($reused) : $this->endTokens($siteId, $reused);
+            });
 
             throw $this->refusal('invalid_grant');
         } catch (OAuthServerException $refused) {
@@ -130,6 +131,15 @@ final readonly class ExchangeToken
             'invalid_grant', 'invalid_request' => new OAuthRefusal('invalid_grant', 'The code or refresh token is not valid here, was used, or has ended. Connect again.'),
             default => $from === null ? new OAuthRefusal('invalid_request', 'The request cannot be answered.') : throw $from,
         };
+    }
+
+    /** Two windows that renewed together, most likely: nothing ends, and one line says it happened. */
+    private function noteSecondUse(TokenReused $reused): void
+    {
+        $grant = McpGrant::query()->where('oauth_client_id', $reused->clientId)->first(['ulid']);
+        if ($grant !== null) {
+            Log::warning('An MCP refresh token was sent again less than a minute after it was used: refused, and nothing was ended.', ['connection' => $grant->ulid, 'application' => $reused->clientId]);
+        }
     }
 
     /**

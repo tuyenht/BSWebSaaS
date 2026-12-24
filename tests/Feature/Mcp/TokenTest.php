@@ -9,9 +9,11 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use Defuse\Crypto\Crypto;
 use Illuminate\Contracts\Encryption\Encrypter;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Testing\TestResponse;
 use Laravel\Passport\Bridge\Client as ClientEntity;
 use Laravel\Passport\Bridge\Scope;
@@ -58,6 +60,15 @@ function mcpLive(string $client): array
 function mcpReuseLines(): int
 {
     return DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'mcp.connection.token_reused')->where('site_id', 1)->count();
+}
+
+/** @return ArrayObject<int, array{string, string, array<string, mixed>}> the application's log lines from now on */
+function mcpLogged(): ArrayObject
+{
+    $lines = new ArrayObject;
+    Event::listen(MessageLogged::class, static fn (MessageLogged $line) => $lines->append([$line->level, $line->message, $line->context]));
+
+    return $lines;
 }
 
 /** The refresh tokens used so far were used $seconds ago. */
@@ -205,16 +216,29 @@ it('renews once and replaces both tokens', function (): void {
     mcpExchange(mcpRefreshForm($this->mcp, $second['refresh_token']))->assertOk();
 });
 
-it('only refuses a refresh token used twice within a minute, and ends the tokens after that', function (int $seconds, bool $ends): void {
+it('only refuses a refresh token used twice within a minute, with one line in the log, and ends the tokens after that', function (int $seconds, bool $ends): void {
     $first = mcpExchange(mcpCodeForm($this->mcp, mcpCode($this->user, $this->mcp)))->json('refresh_token');
     mcpExchange(mcpRefreshForm($this->mcp, $first))->assertOk();
     mcpUsedAgo($seconds);
+    $logged = mcpLogged();
 
     mcpRefused(mcpExchange(mcpRefreshForm($this->mcp, $first)), 'invalid_grant');
     expect(mcpLive($this->mcp))->toBe($ends ? ['tokens' => 0, 'refresh' => 0] : ['tokens' => 1, 'refresh' => 1])
         ->and(mcpReuseLines())->toBe($ends ? 1 : 0)
-        ->and(mcpGrant($this->mcp)->revoked_at)->toBeNull();
+        ->and(mcpGrant($this->mcp)->revoked_at)->toBeNull()
+        // the whole line: neither a token nor an address
+        ->and($logged->getArrayCopy())->toBe($ends ? [] : [['warning', 'An MCP refresh token was sent again less than a minute after it was used: refused, and nothing was ended.',
+            ['connection' => mcpGrant($this->mcp)->ulid, 'application' => $this->mcp]]]);
 })->with(['30 seconds' => [30, false], '61 seconds' => [61, true]]);
+
+it('logs nothing about a connection when its used refresh token is shown for another website', function (): void {
+    $first = mcpExchange(mcpCodeForm($this->mcp, mcpCode($this->user, $this->mcp)))->json('refresh_token');
+    mcpExchange(mcpRefreshForm($this->mcp, $first))->assertOk();
+    $logged = mcpLogged();
+
+    mcpRefused(mcpExchange([...mcpRefreshForm($this->mcp, $first), 'resource' => mcpUrl('/mcp/sites/'.MCP_SITE_B)]), 'invalid_grant');
+    expect($logged->getArrayCopy())->toBe([]);
+});
 
 it('treats a used refresh token whose row was purged as used', function (): void {
     $first = mcpExchange(mcpCodeForm($this->mcp, mcpCode($this->user, $this->mcp)))->json('refresh_token');
@@ -335,6 +359,7 @@ it('gives no token once what was allowed no longer holds', function (string $kin
 })->with(['code', 'refresh token'])->with([
     'no longer a member' => [fn (User $user) => app(Tenancy::class)->enter(1, fn () => $user->roles()->detach())],
     'no longer staff' => [fn (User $user) => app(PlatformAccess::class)->onPlatform(fn () => $user->roles()->detach())],
+    'authenticator app turned off' => [fn (User $user) => $user->forceFill(['two_factor_confirmed_at' => null])->save()],
     'connection stopped' => [fn (User $user, string $client) => app(Tenancy::class)->enter(1, fn () => DB::table('mcp_grants')->where('oauth_client_id', $client)->update(['revoked_at' => now()]))],
     'application stopped' => [fn (User $user, string $client) => DB::table('oauth_clients')->where('id', $client)->update(['revoked' => true]), 'invalid_client', 401],
 ]);

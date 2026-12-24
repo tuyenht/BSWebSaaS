@@ -51,6 +51,12 @@ final class McpServiceProvider extends ServiceProvider
 
     public const string CALL_LIMITER = 'mcp-call';
 
+    /** The longest body, in bytes, of a registration or a token request: a few addresses, or one code or token. */
+    public const int OAUTH_BODY = 32 * 1024;
+
+    /** The longest body, in bytes, of one call. */
+    public const int CALL_BODY = 1024 * 1024;
+
     /** How long a one-time code, a token and its renewal last; the renewal's year counts from its last use. */
     private const string CODE_LIFE = 'PT5M';
 

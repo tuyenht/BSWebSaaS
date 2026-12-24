@@ -59,7 +59,7 @@ final readonly class RequireConsoleAuthenticator
     {
         $user = $request->user();
 
-        return $user instanceof User && $user->two_factor_confirmed_at === null;
+        return $user instanceof User && ! $user->hasAuthenticatorApp();
     }
 
     private function open(Request $request): bool

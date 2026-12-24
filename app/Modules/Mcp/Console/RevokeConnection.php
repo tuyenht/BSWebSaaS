@@ -20,7 +20,7 @@ use Laravel\Passport\Passport;
 
 /**
  * Operator tool: see which applications are connected to a website, and stop them at once. Without a
- * connection or a person it only lists them.
+ * connection or a person it only lists the open ones, the newest first.
  *
  *   mcp:revoke av1.baoson.net
  *   mcp:revoke av1.baoson.net 01JZZZZZZZZZZZZZZZZZZZZZZA
@@ -28,6 +28,9 @@ use Laravel\Passport\Passport;
  */
 final class RevokeConnection extends Command
 {
+    /** Open connections shown; how many more there are is said below them. */
+    private const int LISTED = 50;
+
     #[\Override]
     protected $signature = 'mcp:revoke
         {site : Mã website hoặc tên miền}
@@ -62,10 +65,12 @@ final class RevokeConnection extends Command
     /** @param  array{id: int, name: string}  $site */
     private function list(array $site, Tenancy $tenancy): int
     {
-        $rows = $tenancy->enter($site['id'], function (): array {
-            $grants = McpGrant::query()->orderByDesc('created_at')->orderByDesc('id')->get();
+        [$rows, $more] = $tenancy->enter($site['id'], function (): array {
+            // a password change ends the application and leaves the website's own row as it was
+            $open = McpGrant::query()->whereNull('revoked_at')
+                ->whereIn('oauth_client_id', Passport::client()->newQuery()->select('id')->where('revoked', false));
+            $grants = $open->clone()->orderByDesc('created_at')->orderByDesc('id')->limit(self::LISTED)->get();
             $people = User::query()->select(['id', 'name', 'email'])->findMany($grants->pluck('user_id')->unique())->keyBy('id');
-            $running = Passport::client()->newQuery()->whereKey($grants->pluck('oauth_client_id'))->where('revoked', false)->pluck('id')->all();
             $rows = [];
             foreach ($grants as $grant) {
                 $person = $people->get($grant->user_id);
@@ -75,23 +80,21 @@ final class RevokeConnection extends Command
                     implode(', ', $grant->scopes),
                     $this->time($grant->created_at),
                     $this->time($grant->last_used_at),
-                    match (true) {
-                        $grant->revoked_at !== null => 'đã thu hồi '.$this->time($grant->revoked_at),
-                        ! in_array($grant->oauth_client_id, $running, true) => 'đã kết thúc do đổi mật khẩu',
-                        default => 'đang mở',
-                    },
                 ];
             }
 
-            return $rows;
+            return [$rows, $open->count() - count($rows)];
         });
 
         if ($rows === []) {
-            $this->info("Website {$site['name']} chưa có kết nối nào.");
+            $this->info("Website {$site['name']} không có kết nối nào đang mở.");
 
             return self::SUCCESS;
         }
-        $this->table(['Mã kết nối', 'Người cho phép', 'Quyền', 'Cho phép lúc', 'Dùng gần nhất', 'Trạng thái'], $rows);
+        $this->table(['Mã kết nối', 'Người cho phép', 'Quyền', 'Cho phép lúc', 'Dùng gần nhất'], $rows);
+        if ($more > 0) {
+            $this->line("Còn {$more} kết nối đang mở nữa, được cho phép trước các kết nối trên.");
+        }
 
         return self::SUCCESS;
     }

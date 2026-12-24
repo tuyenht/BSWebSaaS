@@ -5,6 +5,7 @@ use App\Modules\Mcp\Http\Controllers\MetadataController;
 use App\Modules\Mcp\Http\Controllers\RegisterController;
 use App\Modules\Mcp\Http\Controllers\TokenController;
 use App\Modules\Mcp\Http\Middleware\AuthenticateConnection;
+use App\Modules\Mcp\Http\Middleware\LimitBody;
 use App\Modules\Mcp\Http\Middleware\NeverStored;
 use App\Modules\Mcp\Http\Middleware\RequireConnectionsOn;
 use App\Modules\Mcp\Providers\McpServiceProvider;
@@ -31,15 +32,15 @@ Route::domain(Cast::string(config('tenancy.platform_host')))
 Route::domain(Cast::string(config('tenancy.platform_host')))
     ->middleware([AddSecurityHeaders::class, NeverStored::class, RequireConnectionsOn::class])
     ->group(function (): void {
-        Route::post('/mcp/oauth/register', RegisterController::class)->middleware('throttle:'.McpServiceProvider::REGISTER_LIMITER)->name('mcp.oauth.register');
-        Route::post('/mcp/oauth/token', TokenController::class)->middleware('throttle:'.McpServiceProvider::TOKEN_LIMITER)->name('mcp.oauth.token');
+        Route::post('/mcp/oauth/register', RegisterController::class)->middleware(['throttle:'.McpServiceProvider::REGISTER_LIMITER, LimitBody::class.':'.McpServiceProvider::OAUTH_BODY])->name('mcp.oauth.register');
+        Route::post('/mcp/oauth/token', TokenController::class)->middleware(['throttle:'.McpServiceProvider::TOKEN_LIMITER, LimitBody::class.':'.McpServiceProvider::OAUTH_BODY])->name('mcp.oauth.token');
     });
 
 // The MCP server of one website. The library answers GET and DELETE with "method not allowed" and serves POST.
 // Its own 401 header names no error and an address we do not have: AuthenticateConnection writes ours.
 Route::domain(Cast::string(config('tenancy.platform_host')))
     ->where(['ulid' => ResourceAddress::ULID])
-    ->middleware([AddSecurityHeaders::class, NeverStored::class, RequireConnectionsOn::class, ValidateOrigin::class, 'throttle:'.McpServiceProvider::CALL_LIMITER])
+    ->middleware([AddSecurityHeaders::class, NeverStored::class, RequireConnectionsOn::class, ValidateOrigin::class, 'throttle:'.McpServiceProvider::CALL_LIMITER, LimitBody::class.':'.McpServiceProvider::CALL_BODY])
     ->group(function (): void {
         Mcp::web('/mcp/sites/{ulid}', WebsiteServer::class)
             ->middleware(AuthenticateConnection::class)

@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Livewire\Livewire;
 
@@ -164,6 +165,18 @@ it('refuses a person without a staff role, and serves them again once they have 
     mcpWorks($this->b);
 });
 
+it('refuses a person while their authenticator app is off, and serves them again once it is on', function (): void {
+    $this->user->forceFill(['two_factor_confirmed_at' => null])->save();
+
+    mcpEnded($this->a, 'invalid_grant', 400);
+    mcpEnded($this->b, 'invalid_grant', 400);
+    expect(mcpGrant($this->a['client'])->revoked_at)->toBeNull()->and(mcpStopLines())->toBe([]);
+
+    $this->user->forceFill(['two_factor_confirmed_at' => now()])->save();
+    mcpWorks($this->a);
+    mcpWorks($this->b);
+});
+
 /** Both places where a person changes the password of an account that exists. */
 dataset('ways to change a password', [
     'on the account page' => [function (User $user): void {
@@ -265,7 +278,7 @@ it('lets a person connect again after the password changed, with an application 
     mcpWorks(mcpHeld($this->user, MCP_SITE_A));
 });
 
-it('lists the connections of a website by its code or its address, and changes nothing', function (): void {
+it('lists the open connections of a website by its code or its address, and changes nothing', function (): void {
     event(new PasswordChanged($this->user));
     $code = DB::connection('pgsql_admin')->table('sites')->where('id', 1)->value('code');
     $running = mcpHeld($this->user, MCP_SITE_A);
@@ -274,12 +287,46 @@ it('lists the connections of a website by its code or its address, and changes n
     foreach (['a.test', 'A.TEST', $code] as $given) {
         Artisan::call('mcp:revoke', ['site' => $given]);
         $shown = Artisan::output();
-        expect($shown)->toContain(mcpGrant($running['client'])->ulid)->toContain('đang mở')
-            ->toContain(mcpGrant($this->a['client'])->ulid)->toContain('đã kết thúc do đổi mật khẩu')
+        expect($shown)->toContain(mcpGrant($running['client'])->ulid)
+            ->not->toContain(mcpGrant($this->a['client'])->ulid)->not->toContain('nữa')
             ->toContain('Nguyễn Thu Hà')->not->toContain($this->user->email)
             ->not->toContain((string) app(Tenancy::class)->enter(2, fn (): string => McpGrant::query()->sole()->ulid));
     }
     mcpWorks($running);
+});
+
+it('lists the fifty newest open connections and says how many more there are', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    $add = function (int $minutesAgo, bool $stopped = false, bool $applicationStopped = false) use ($admin): string {
+        $client = (string) Str::uuid7();
+        $admin->table('oauth_clients')->insert(['id' => $client, 'name' => 'Claude Code', 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => $applicationStopped, 'created_at' => now(), 'updated_at' => now()]);
+        $admin->table('mcp_grants')->insert(['ulid' => $ulid = (string) Str::ulid(), 'site_id' => 1, 'user_id' => $this->user->id, 'oauth_client_id' => $client, 'scopes' => '{mcp:read}',
+            'created_at' => now()->subMinutes($minutesAgo), 'revoked_at' => $stopped ? now() : null]);
+
+        return $ulid;
+    };
+    // the connection of beforeEach is the newest; these follow it, given in another order than their times
+    $open = [];
+    foreach ([...range(50, 26), ...range(1, 25)] as $minutes) {
+        $open[$minutes] = $add($minutes);
+    }
+    ksort($open);
+    $closed = [$add(1, stopped: true), $add(2, applicationStopped: true)];
+    $shown = function (): array {
+        Artisan::call('mcp:revoke', ['site' => 'a.test']);
+        preg_match_all('/\b[0-9A-HJKMNP-TV-Z]{26}\b/', $said = Artisan::output(), $found);
+
+        return [$found[0], $said];
+    };
+
+    [$listed, $said] = $shown();
+    expect($listed)->toBe([mcpGrant($this->a['client'])->ulid, ...array_slice(array_values($open), 0, 49)])
+        ->and(array_intersect($closed, $listed))->toBe([])
+        ->and($said)->toContain('Còn 1 kết nối đang mở nữa, được cho phép trước các kết nối trên.');
+
+    $admin->table('mcp_grants')->where('ulid', $open[50])->update(['revoked_at' => now()]);
+    [$listed, $said] = $shown();
+    expect($listed)->toHaveCount(50)->and($said)->not->toContain('nữa');
 });
 
 it('stops one connection from the command line, after asking', function (): void {
@@ -327,8 +374,8 @@ it('says what it did not find, and never names another website\'s connection', f
     'a connection and a person' => [fn (): array => ['site' => 'a.test', 'connection' => MCP_SITE_A, '--user' => 'x@example.test'], 'Chọn một'],
 ]);
 
-it('says so when a website has no connection', function (): void {
-    DB::connection('pgsql_admin')->table('oauth_clients')->delete();
+it('says so when a website has no open connection', function (): void {
+    event(new PasswordChanged($this->user));
 
-    $this->artisan('mcp:revoke', ['site' => 'a.test'])->expectsOutputToContain('chưa có kết nối nào')->assertSuccessful();
+    $this->artisan('mcp:revoke', ['site' => 'a.test'])->expectsOutputToContain('không có kết nối nào đang mở')->assertSuccessful();
 });
