@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Support\Settings\SetLayoutBlocks;
+use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
 use App\Modules\Cms\Actions\PublishEntry;
 use App\Modules\Cms\Actions\RecordEntryRevision;
 use App\Modules\Cms\Actions\RestoreEntryRevision;
@@ -128,5 +129,18 @@ it('puts a version saved with the band\'s buttons into the pending change with e
         expect($page->fresh()->translationFor('vi')->body['blocks'][0]['type'])->toBe('cta')
             ->and(EntryDraft::query()->where('entry_id', $page->id)->sole()->content['locales']['vi']['body']['blocks'][0])
             ->toEqual(['type' => 'hero_slider', 'props' => sswSlideProps()]);
+    });
+});
+
+it('refuses an unsafe band address in the slots, checked as the slide button it becomes', function (): void {
+    $this->actingAs(sswUser('ssw-settings', ['settings.manage']));
+
+    app(Tenancy::class)->enter(1, function (): void {
+        $slider = sswBandSlider();
+        $slider['props']['cta_url'] = 'javascript:alert(1)';
+
+        expect(fn () => app(SetLayoutBlocks::class)->handle(['after_list' => ['vi' => ['blocks' => [$slider]]]]))
+            ->toThrow(SettingsChangeRejected::class);
+        expect(SiteSetting::query()->where('group_name', 'storefront')->where('key', 'layout_blocks')->exists())->toBeFalse();
     });
 });

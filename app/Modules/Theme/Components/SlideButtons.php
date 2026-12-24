@@ -9,12 +9,11 @@ namespace App\Modules\Theme\Components;
  * buttons (`slides[n].cta_label` / `cta_url` and `cta2_label` / `cta2_url`, each link with its typed
  * value `<prop>_do`, ButtonLink). A slide whose button label is blank has no such button.
  *
- * An older block kept one pair of buttons for the whole band, at the top of its props. move() gives
- * every slide the band's button fields it does not hold yet (board 27 `slMig`) and drops the band's
- * own: what the page shows does not change. A link moves with its typed value as one: a slide that
- * holds either part of a link keeps its own. Until every stored body has been moved
- * (cms:slider-slide-buttons), forSlide() reads a slide's button from the band when the slide holds
- * none of its own, so a page saved in the old shape keeps its buttons.
+ * An older block kept one pair of buttons for the whole band, at the top of its props. The page never
+ * reads them: every road that writes a body (the editor, a restored version, block slots, a content
+ * pack) passes it through move() first, which gives every slide the band's button fields it does not
+ * hold yet (board 27 `slMig`) and drops the band's own. A link moves with its typed value as one: a
+ * slide that holds either part of a link keeps its own.
  */
 final class SlideButtons
 {
@@ -163,24 +162,20 @@ final class SlideButtons
     }
 
     /**
-     * The two buttons slide $slide shows: its own fields, or the band's for a field group it does not
-     * hold (a body not moved yet). Each is its label and the props its link is read from (ButtonLink::of).
+     * The two buttons slide $slide shows, from its own fields: each its label and the props its link is
+     * read from (ButtonLink::of).
      *
      * @param  array<array-key, mixed>  $slide
-     * @param  array<array-key, mixed>  $props
      * @return array{cta: array{label: string, link: array{href: string, blank: bool, download: bool}|null}, cta2: array{label: string, link: array{href: string, blank: bool, download: bool}|null}}
      */
-    public static function forSlide(array $slide, array $props): array
+    public static function forSlide(array $slide): array
     {
-        $out = [];
-        foreach (['cta', 'cta2'] as $button) {
-            $label = self::holdsAny($slide, [$button.'_label']) ? $slide : $props;
-            $link = self::holdsAny($slide, [$button.'_url', $button.'_url'.ButtonLink::SUFFIX]) ? $slide : $props;
-            $out[$button] = ['label' => SectionProps::text($label, $button.'_label'), 'link' => ButtonLink::of($link, $button.'_url')];
-        }
+        $button = static fn (string $name): array => [
+            'label' => SectionProps::text($slide, $name.'_label'),
+            'link' => ButtonLink::of($slide, $name.'_url'),
+        ];
 
-        /** @var array{cta: array{label: string, link: array{href: string, blank: bool, download: bool}|null}, cta2: array{label: string, link: array{href: string, blank: bool, download: bool}|null}} $out */
-        return $out;
+        return ['cta' => $button('cta'), 'cta2' => $button('cta2')];
     }
 
     /**

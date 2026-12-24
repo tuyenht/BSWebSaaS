@@ -5004,6 +5004,10 @@ final class Editor extends Component
                 $proseBody = $this->proseBlocks();
                 $this->blocks = $proseBody;
             } else {
+                // the band's buttons go onto the slides first, so what is checked is what is stored
+                /** @var list<array<string, mixed>> $moved only a slider's props change */
+                $moved = SlideButtons::moveAll($this->blocks)['blocks'];
+                $this->blocks = $moved;
                 $layoutBody = $this->layoutForStorage();
             }
             // «Đăng» puts a scheduled entry up now: its end time is judged against now, not the old schedule
