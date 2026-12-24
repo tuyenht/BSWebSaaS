@@ -3839,6 +3839,12 @@ final class Index extends Component
                 }
             }
         }
+        // a post of a closed section in a list of every post is moved from its own section's list or its form
+        foreach (array_keys($rowMoves) as $ulid) {
+            if ($closed === null && ($rowCan[$ulid]['off'] ?? false)) {
+                $rowMoves[$ulid] = [];
+            }
+        }
         $roleNote = $roleShows ? PostRoleNote::with($user, $workflow, $postSection->localizedLabel(), $scoped, $this->section) : null;
 
         $canDelete = $deleteAny || $deleteOwn;

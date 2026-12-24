@@ -730,7 +730,9 @@
                                             </button>
                                         </div>
                                     </div>
-                                @elseif ($may['publish'] && ! $trashed && (! $rowShut || $status === 'published'))
+                                {{-- none on a post of a closed section in a list of every post: its own section's list and its form ask the
+                                     plan's question first --}}
+                                @elseif ($may['publish'] && ! $trashed && ($closed !== null ? $status === 'published' : ! $rowShut))
                                     {{-- the status menu as board 05 draws it: «Đổi trạng thái» over the statuses in one order, Đã đăng ·
                                          Hẹn giờ đăng · Bản nháp · Gỡ khỏi website (a live row only, what it does on a small second line),
                                          each with its colour dot; the row's own status is not listed. The live Home page stays published:
@@ -750,7 +752,7 @@
                                                 $stOpts[] = $opt;
                                             }
                                         }
-                                        if ($rowShut) {
+                                        if ($closed !== null) {
                                             $stOpts = ['archived'];
                                         }
                                         $stMenu = $menuKit->menu('panel:st', array_map(fn (string $opt): string => match (true) {

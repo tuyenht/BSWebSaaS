@@ -1055,7 +1055,10 @@ describe('the posts screens over a section the plan does not give', function ():
         $list('moi-bai')->assertViewHas('closed', null)->assertSeeHtml($preview($live))->assertDontSeeHtml('href="/bai-'.$live->id.'"')
             ->assertDontSeeHtml($preview($shown))->assertSeeHtml('href="/bai-'.$shown->id.'"')
             ->assertViewHas('rowCan', fn (array $rows): bool => ! $rows[$live->ulid]['duplicate'] && $rows[$shown->ulid]['duplicate'])
-            ->tap(fn ($screen) => expect(substr_count($screen->html(), 'data-guide="row-title-qe"'))->toBe(1));   // the open one alone
+            // quick edit and the status menu: on the open one alone; both may still go to the Trash
+            ->tap(fn ($screen) => expect(substr_count($screen->html(), 'data-guide="row-title-qe"'))->toBe(1)
+                ->and(substr_count($screen->html(), 'title="'.__('entries.status_menu_label').'"'))->toBe(1))
+            ->assertViewHas('rowCan', fn (array $rows): bool => $rows[$live->ulid]['delete'] && $rows[$shown->ulid]['delete']);
 
         // a member who may only read the list has neither: the name is no link there, and one in an open section
         $this->member = pscMember(['entries.view']);
