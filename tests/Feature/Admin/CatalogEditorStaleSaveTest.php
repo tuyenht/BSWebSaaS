@@ -422,6 +422,36 @@ it('keeps offering what «Lấy bản mới» replaced, also after another messa
     });
 });
 
+it('writes over a value the question did not show only after asking about it', function (): void {
+    [$a, $b] = pssMembers();
+
+    app(Tenancy::class)->enter(1, function () use ($a, $b): void {
+        $product = pssProduct();
+        $mine = pssOpen($b, $product)->set('name', 'Đồ gá hàn khung');
+        pssOpen($a, $product)->set('name', 'Đồ gá kẹp')->call('save')->assertHasNoErrors();
+        pssOrder($product, 2);
+        $this->actingAs($b);
+        $labels = fn (): array => array_column($mine->get('stale')['rows'] ?? [], 'label');
+        $mine->call('save');
+        expect($labels())->toBe([__('catalog.name_label')]);
+
+        // the kept version is refused by a field, so the answer stands; the stock typed next was never asked about
+        $mine->set('name', str_repeat('a', 400))->call('keepMine')->assertHasErrors('name');
+        $mine->set('name', 'Đồ gá hàn khung')->set('stock', '20')->call('save');
+        expect($labels())->toContain(__('catalog.ed.stock_label'))->and($product->fresh()->stock)->toBe(3);
+        $mine->call('keepMine')->assertHasNoErrors()->assertSet('stale', null);
+        expect($product->fresh()->stock)->toBe(20);
+
+        // typed in the same moment as the answer: asked about first too
+        pssOpen($a, $product)->set('name', 'Đồ gá kẹp')->call('save')->assertHasNoErrors();
+        pssOrder($product, 5);
+        $this->actingAs($b);
+        $mine->set('name', 'Đồ gá hàn khung lớn')->call('save');
+        $mine->set('stock', '30')->call('keepMine');
+        expect($labels())->toContain(__('catalog.ed.stock_label'))->and($product->fresh()->stock)->toBe(15);
+    });
+});
+
 it('puts back only what nothing newer stands in since', function (): void {
     [$a, $b] = pssMembers();
 
@@ -440,7 +470,8 @@ it('puts back only what nothing newer stands in since', function (): void {
         $mine->call('undoLast', $mine->get('toastSeq') - 1)->assertSet('name', 'Đồ gá hàn')->assertSet('undo', 'taken');
         $mine->call('undoLast', $mine->get('toastSeq'))
             ->assertSet('name', 'Đồ gá hàn khung')->assertSet('stock', '20')
-            ->assertSet('summary', 'Gõ lại lần nữa')->assertSet('price', '850.000')->assertSet('undoTyped', []);
+            ->assertSet('summary', 'Gõ lại lần nữa')->assertSet('price', '850.000')->assertSet('undoTyped', [])
+            ->assertSet('toastMsg', __('catalog.ed.stale_undo_left'))->assertSet('undo', null);
         expect($product->fresh()->price)->toBe(850000);
     });
 });
@@ -560,12 +591,12 @@ it('reads each stored part once for the question, and takes the row lock before 
         DB::disableQueryLog();
         $at = fn (string $start) => $sql->filter(fn (string $query): bool => str_starts_with($query, $start));
 
-        $version = $at('select * from "product_translations"');
+        $version = $at('select * from "product_translations" where "product_translations"."product_id"'); // not the look for a taken address
         $pictures = $at('select "media_id" from "product_images"');
         expect($version)->toHaveCount(1)
             ->and($pictures->count())->toBeLessThanOrEqual(2) // the question's, then the gallery's own before it writes
             ->and($sql->search(fn (string $query): bool => str_contains($query, 'from "products"') && str_contains($query, 'for no key update')))
             ->toBeLessThan($version->keys()->first())
-            ->and($sql->filter(fn (string $query): bool => str_starts_with($query, 'update "products"')))->toHaveCount(1);
+            ->and($sql->filter(fn (string $query): bool => str_starts_with($query, 'update "product_translations"')))->toHaveCount(1);
     });
 });

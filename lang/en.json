@@ -12193,6 +12193,7 @@
     "catalog.ed.lang_changed": "The :lang version was just changed elsewhere (published, or translated by AI). Nothing from this page was saved — reload the page to see the latest version, then continue.",
     "catalog.ed.stale_taken": "Took :name's new version in place of what you were editing.",
     "catalog.ed.stale_taken_anon": "Took the new version in place of what you were editing.",
+    "catalog.ed.stale_undo_left": "Fields changed again after taking the new version were left as they are.",
     "entries.ai.r_left": ":count texts could not be translated — they are still in :lang.",
     "entries.ai.job_unit_many": "Done :done/:total languages · ~:words AI words",
     "entries.ai.job_unit_one": "~:words AI words",

@@ -12193,6 +12193,7 @@
     "catalog.ed.lang_changed": ":lang版本刚在其他地方被更改（已发布或由 AI 翻译）。本页内容尚未保存 — 请重新加载页面查看最新版本后再继续。",
     "catalog.ed.stale_taken": "已用 :name 的新版本替换您正在编辑的内容。",
     "catalog.ed.stale_taken_anon": "已用新版本替换您正在编辑的内容。",
+    "catalog.ed.stale_undo_left": "采用新版本后又改动过的栏位保持不变。",
     "entries.ai.r_left": "有 :count 段文字未能翻译 — 仍为:lang原文。",
     "entries.ai.job_unit_many": "已完成 :done/:total 种语言 · 约 :words 个 AI 字词",
     "entries.ai.job_unit_one": "约 :words 个 AI 字词",

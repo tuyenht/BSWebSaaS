@@ -12193,6 +12193,7 @@
     "catalog.ed.lang_changed": ":lang 版が別の場所で変更されました（公開、または AI による翻訳）。このページの内容は保存されていません。ページを再読み込みして最新の版を表示してから続けてください。",
     "catalog.ed.stale_taken": "編集中の内容を :name さんの新しい版に置き換えました。",
     "catalog.ed.stale_taken_anon": "編集中の内容を新しい版に置き換えました。",
+    "catalog.ed.stale_undo_left": "新しい版を取り込んだあとに変更された項目は、そのまま残しました。",
     "entries.ai.r_left": ":count個のテキストは翻訳できませんでした。「:lang」のままです。",
     "entries.ai.job_unit_many": "完了 :done/:total 言語 · 約:words AI語",
     "entries.ai.job_unit_one": "約:words AI語",

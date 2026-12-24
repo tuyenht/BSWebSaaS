@@ -630,12 +630,16 @@ final class Editor extends Component
         $video = $this->undoVideo;
         $expiry = $this->undoExpiry;
         $typed = $this->stillTaken();
+        $left = count($this->undoTyped) - count($typed);
         $this->clearToast();
         if ($undo === 'trash' && $this->screen === 'trash') {
             $this->bringBack(asDraft: false);
-        } elseif ($undo === 'taken' && $typed !== [] && $this->screen === 'form') {
+        } elseif ($undo === 'taken' && $this->screen === 'form') {
             $this->authorizeEdit();
             $this->putBackTyped($typed);
+            if ($left > 0) {
+                $this->say(Cast::string(__('catalog.ed.stale_undo_left')), null);
+            }
         } elseif ($undo === 'expiry' && $this->screen === 'form') {
             $this->authorizeEdit();
             if (! $this->sharedRefused()) {
@@ -2170,12 +2174,7 @@ final class Editor extends Component
 
         try {
             $product = DB::transaction(fn (): ?Product => $this->persist($quiet));
-        } catch (ProductsReadOnlyException $refused) {
-            // the plan stopped taking product writes since the check above: said by exception()
-            $this->fill($before);
-
-            throw $refused;
-        } catch (ExpiredContentException|LangDraftChanged|RouteConflictException|UniqueConstraintViolationException|ValidationException $e) {
+        } catch (ExpiredContentException|LangDraftChanged|ProductsReadOnlyException|RouteConflictException|UniqueConstraintViolationException|ValidationException $e) {
             // nothing was kept: a value shown as stored would be taken for one the member changed
             $this->fill($before);
             if ($wasNew) {
@@ -2186,6 +2185,12 @@ final class Editor extends Component
             // A link made for a save that failed must not stay behind: it would pin the old name.
             if ($slugWasBlank) {
                 $this->slug = '';
+            }
+            if ($e instanceof ProductsReadOnlyException) {
+                // the plan stopped taking product writes since the check above: said by exception()
+                $this->fill($typed);
+
+                throw $e;
             }
             if ($e instanceof LangDraftChanged) {
                 // nothing written: the member reloads to see what the other tab left (said once by autosave)
@@ -2955,7 +2960,8 @@ final class Editor extends Component
                 $this->target === 'archived' => 'unpublish',
                 default => 'toDraft',
             },
-            'print' => $stored,
+            // what «Giữ bản của tôi» may write over: the values shown here, no other
+            'print' => $for,
         ];
 
         return true;

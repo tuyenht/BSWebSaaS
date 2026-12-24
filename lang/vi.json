@@ -12193,6 +12193,7 @@
     "catalog.ed.lang_changed": "Bản :lang vừa được thay đổi ở nơi khác (đăng, hoặc AI vừa dịch). Trang này chưa lưu gì — hãy tải lại trang để xem bản mới nhất rồi sửa tiếp.",
     "catalog.ed.stale_taken": "Đã lấy bản mới của :name thay cho phần bạn đang sửa.",
     "catalog.ed.stale_taken_anon": "Đã lấy bản mới thay cho phần bạn đang sửa.",
+    "catalog.ed.stale_undo_left": "Ô nào đã đổi lại sau khi lấy bản mới thì được giữ nguyên.",
     "entries.ai.r_left": ":count đoạn chưa dịch được — vẫn là chữ bản :lang.",
     "entries.ai.job_unit_many": "Xong :done/:total ngôn ngữ · ~:words từ AI",
     "entries.ai.job_unit_one": "~:words từ AI",
