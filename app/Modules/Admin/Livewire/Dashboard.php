@@ -437,7 +437,7 @@ final class Dashboard extends Component
      * The «Lượt xem website» card: its range counted from the website's own today, and its numbers, read
      * in a savepoint like every card.
      *
-     * @return array{range: ViewsRange, today: CarbonImmutable, read: array{ok: bool, data: array{oldest: string|null, since: string|null, pruned: bool, views: array<string, int>}|null}}
+     * @return array{range: ViewsRange, today: CarbonImmutable, read: array{ok: bool, data: array{oldest: string|null, since: string|null, new: bool, pruned: bool, views: array<string, int>}|null}}
      */
     private function views(): array
     {

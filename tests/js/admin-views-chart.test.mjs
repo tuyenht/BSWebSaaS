@@ -41,7 +41,7 @@ const box = (answer) => Object.assign(bsViewsDays(), {
     $nextTick(run) { run(); },
     $refs: {
         btn: { contains: (el) => el === own, focus() { this.pressed = (this.pressed || 0) + 1; } },
-        pop: { dataset: { from: '2026-12-18', to: '2026-12-24', both: 'Chọn đủ', order: 'Đổi lại', lost: 'Mất kết nối', close: 'Đóng' } },
+        pop: { dataset: { from: '2026-12-18', to: '2026-12-24', both: 'Chọn đủ', order: 'Đổi lại', lost: 'Mất kết nối', lostIcon: '<svg/>', close: 'Đóng' } },
     },
     $wire: { sent: [], async applyViewsDays(...days) { this.sent.push(days); if (answer instanceof Object) { throw answer; } return answer; } },
 });
@@ -135,7 +135,7 @@ const listening = () => {
     return { one, said, lose };
 };
 
-const toast = { text: 'Mất kết nối', icon: 'error', stay: true, close: 'Đóng' };
+const toast = { text: 'Mất kết nối', icon: '<svg/>', stay: true, close: 'Đóng' };
 
 test('a lost request of a range button or «Thử lại» says so, and another action says nothing', () => {
     const { one, said, lose } = listening();

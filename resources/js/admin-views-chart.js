@@ -94,8 +94,8 @@ export function bsViewsDays() {
                     if (days && this.open) {
                         return; // the box is there to say it: apply() does
                     }
-                    const { lost, close } = this.$refs.pop.dataset;
-                    window.bsToast?.({ text: lost, icon: 'error', stay: true, close });
+                    const { lost, lostIcon, close } = this.$refs.pop.dataset;
+                    window.bsToast?.({ text: lost, icon: lostIcon, stay: true, close });
                 };
                 onFailure(say);
                 onError(({ response, preventDefault }) => {

@@ -70,7 +70,7 @@
                 </button>
                 <div x-ref="pop" x-show="open" x-cloak x-trap.noreturn="open && !away" x-on:keydown.escape.window="open && close()" x-on:pointerdown.outside="open && $event.button === 0 && (away = true)" x-on:pointercancel.outside="away = false" x-on:contextmenu.outside="away = false" x-on:focusin="away = false" x-on:click.outside="leave($event)" role="dialog" aria-label="{{ __('dash.ch_pop') }}"
                      data-from="{{ $viewsFrom !== '' ? $viewsFrom : max($vMin, $vRange->from->toDateString()) }}" data-to="{{ $viewsTo !== '' ? $viewsTo : $vRange->to->toDateString() }}"
-                     data-both="{{ __('dash.ch_err_both') }}" data-order="{{ __('dash.ch_err_order') }}" data-lost="{{ __('admin.nav_loading.failed_text') }}" data-close="{{ __('admin.close') }}"
+                     data-both="{{ __('dash.ch_err_both') }}" data-order="{{ __('dash.ch_err_order') }}" data-lost="{{ __('admin.nav_loading.failed_text') }}" data-lost-icon="{{ \Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon name="ri-wifi-off" class="size-4" />') }}" data-close="{{ __('admin.close') }}"
                      class="absolute right-4 top-[calc(100%-4px)] z-30 flex w-[min(300px,calc(100cqw-32px))] flex-col gap-3 rounded-md border border-border-strong bg-surface p-3.5 shadow-[0_10px_30px_rgb(20_22_30/.16)]">
                     <div class="{{ $tt }}">{{ __('dash.ch_pop') }}</div>
                     <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,calc(7.5rem+var(--user-text-boost)*8)),1fr))] gap-2.5">

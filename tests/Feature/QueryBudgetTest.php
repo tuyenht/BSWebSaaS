@@ -604,7 +604,7 @@ it('renders the admin "Tổng quan" with every card on a flat query budget', fun
     expect($html)->toContain(__('dash.rev_title'))->toContain(__('dash.wr_title'))->toContain(__('dash.wr_returned_title'))
         ->toContain(__('dash.start_title'))->toContain(__('dash.todo_leads', ['n' => 12]))->toContain(__('dash.st_label'))->toContain('id="tq-m-storage"')
         ->toContain('id="tq-m-pages"')->toContain('id="tq-m-posts"')->toContain('id="tq-m-contacts"')
-        ->toContain('id="tq-h-act"')
+        ->toContain('id="tq-h-act"')->toContain('id="tq-h-chart"')
         // The shell (tenancy, nav, entitlement) and one bounded read per card: the newest unread
         // leads, the domains, the first steps, the review queue (with its rows' relations), the
         // member's own posts counted up to 99+ in one statement, five recent pages and posts, and
