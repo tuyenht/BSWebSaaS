@@ -708,14 +708,18 @@ it('leaves a website that appears while a resync batch runs on the plan it was m
     $admin = DB::connection('pgsql_admin');
     $admin->table('tenants')->where('id', 1)->update(['plan_id' => $now->id]);
     $admin->table('sites')->whereIn('id', [1, 2])->update(['plan_id' => $old->id]);
-    $site = static fn (int $id): array => ['id' => $id, 'ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'name' => "Website {$id}", 'status' => 'active',
+    // a customer with no website in the batch: those of the batch are locked, and take no new website meanwhile
+    $other = (int) $admin->table('tenants')->insertGetId([
+        'ulid' => (string) Str::ulid(), 'name' => 'T2', 'settings' => '{}', 'plan_id' => $now->id, 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    $site = static fn (int $id, int $customer): array => ['id' => $id, 'ulid' => (string) Str::ulid(), 'tenant_id' => $customer, 'name' => "Website {$id}", 'status' => 'active',
         'plan_id' => $old->id, 'created_at' => now(), 'updated_at' => now()];
-    $admin->table('sites')->insert($site(9));   // so number 5 falls inside the batch
+    $admin->table('sites')->insert($site(9, 1));   // so number 5 falls inside the batch
     $made = false;
-    DB::listen(function (QueryExecuted $query) use ($admin, $site, &$made): void {
+    DB::listen(function (QueryExecuted $query) use ($admin, $site, $other, &$made): void {
         if (! $made && str_contains($query->sql, 'for no key update')) {
             $made = true;
-            $admin->table('sites')->insert($site(5));
+            $admin->table('sites')->insert($site(5, $other));
         }
     });
 
