@@ -103,6 +103,7 @@ use App\Modules\Storefront\Http\Controllers\RecordConsent;
 use App\Modules\Storefront\Http\Controllers\RecordContactClick;
 use App\Modules\Storefront\Http\Controllers\RecordCspReport;
 use App\Modules\Storefront\Http\Controllers\RecordEntryView;
+use App\Modules\Storefront\Http\Controllers\RecordPageView;
 use App\Modules\Storefront\Http\Controllers\SearchController;
 use App\Modules\Storefront\Http\Controllers\SearchSuggestController;
 use App\Modules\Storefront\Http\Controllers\SitemapController;
@@ -667,14 +668,20 @@ Route::get(IssueBotCheck::PATH.'/{scope}', IssueBotCheck::class)
     ->middleware([SetCurrentSite::class, 'site.active:paused'])
     ->name('storefront.bot-check');
 
-// ── Storefront page views — POST /_view/{entry ulid}, sent by the visitor's browser (sf-view.js)
-//    so a page served from the edge is counted too. Public like the lead form: no session, no
-//    cookie, no CSRF token (it records a tally, acts as nobody); per-IP rate limit, bots ignored.
+// ── Storefront page views — POST /_view/{entry ulid} for a page or post, POST /_view for the website's
+//    other pages (lists, tags, products), sent by the visitor's browser (sf-view.js) so a page served
+//    from the edge is counted too. Public like the lead form: no session, no
+//    cookie, no CSRF token (it records a tally, acts as nobody); one per-IP rate limit for both, bots and
+//    posts another website sends ignored.
 Route::post('/_view/{entry}', RecordEntryView::class)
     ->where('entry', '[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}')
     ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
     ->middleware([SetCurrentSite::class, 'site.active'])
     ->name('storefront.views.record');
+Route::post(RecordPageView::PATH, RecordPageView::class)
+    ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
+    ->middleware([SetCurrentSite::class, 'site.active'])
+    ->name('storefront.views.record-page');
 
 // ── Storefront contact button taps — POST /_click, sent by the visitor's browser (sendBeacon) when a
 //    contact button is tapped. Public like the page views: no session, no cookie, no CSRF token; the

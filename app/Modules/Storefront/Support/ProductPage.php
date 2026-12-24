@@ -9,6 +9,7 @@ use App\Modules\Catalog\Models\ProductTranslation;
 use App\Modules\Catalog\Support\ContactPageSetting;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Support\ReusableBlockExpander;
+use App\Modules\Storefront\Http\Controllers\RecordPageView;
 use App\Modules\Theme\Rendering\PageRenderer;
 use App\Modules\Theme\Theming\StorefrontSettings;
 use Illuminate\Database\Eloquent\Builder;
@@ -71,8 +72,8 @@ final readonly class ProductPage
      * box's links and the other products of the same category.
      *
      * A preview prints none of what tells search engines or link previews about a page (no
-     * canonical, no JSON-LD, no share tags), asks not to be indexed, and says on the page that it is
-     * a preview.
+     * canonical, no JSON-LD, no share tags), asks not to be indexed, counts no view, and says on the
+     * page that it is a preview. The public page names where its view is counted (sf-view.js).
      *
      * @param  string  $path  the product's unprefixed address in $locale
      * @param  array<string, mixed>  $chrome  page chrome (PageChrome)
@@ -89,6 +90,7 @@ final readonly class ProductPage
         } else {
             $extra['canonical'] = $canonical;
             $extra['ogType'] = 'product';
+            $extra['viewBeacon'] = RecordPageView::PATH;
         }
         $category = $product->primaryCategory();
         $extra['breadcrumb'] = [
