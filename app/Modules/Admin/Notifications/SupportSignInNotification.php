@@ -8,6 +8,7 @@ use App\Modules\Admin\Notifications\Concerns\QueuesTenantMail;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Notifications\Channels\SiteDatabaseChannel;
 use App\Modules\Notifications\Contracts\ToSiteDatabase;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\MailText;
 use App\Modules\Shared\Support\PlatformBrand;
 use Illuminate\Bus\Queueable;
