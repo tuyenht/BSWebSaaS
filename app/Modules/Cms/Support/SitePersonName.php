@@ -8,6 +8,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Shared\Support\Cast;
 use Closure;
+use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
@@ -44,16 +45,65 @@ final class SitePersonName
             ->selectRaw('max(model_has_roles.site_id)');
     }
 
-    /** What an eager load of a person selects, for of() to name them. */
-    public static function load(int $siteId): Closure
+    /**
+     * What an eager load of a person selects, for of() to name them.
+     *
+     * @param  string  ...$columns  the columns of `users` the screen needs besides the id and the name
+     */
+    public static function load(int $siteId, string ...$columns): Closure
     {
-        return static fn (Relation $person) => $person->select(['users.id', 'users.name'])->selectSub(self::standing('users.id', $siteId), self::STANDING);
+        return static fn (Relation $person) => $person
+            ->select(['users.id', 'users.name', ...array_map(static fn (string $column): string => 'users.'.$column, array_values($columns))])
+            ->selectSub(self::standing('users.id', $siteId), self::STANDING);
+    }
+
+    /**
+     * People read by themselves, for of() to name them.
+     *
+     * @return EloquentBuilder<User>
+     */
+    public static function people(int $siteId): EloquentBuilder
+    {
+        return User::query()->select(['users.id', 'users.name'])->selectSub(self::standing('users.id', $siteId), self::STANDING);
+    }
+
+    /**
+     * The names of these accounts by id, in one query (none without an id). Somebody who is not named, or
+     * whose account is gone, is left out: the screen says its own words for them.
+     *
+     * @param  array<int|null>  $ids
+     * @return array<int, string>
+     */
+    public static function named(array $ids, int $siteId): array
+    {
+        $ids = array_values(array_unique(array_filter($ids, is_int(...))));
+        $names = [];
+        foreach ($ids === [] ? [] : self::people($siteId)->whereIn('users.id', $ids)->get() as $person) {
+            $name = self::of($person);
+            if ($name !== null) {
+                $names[$person->id] = $name;
+            }
+        }
+
+        return $names;
     }
 
     /** The name of a person read with load(); null when they are not named, or were read without their roles. */
     public static function of(?User $person): ?string
     {
         return $person === null ? null : self::say($person->getAttribute(self::STANDING), Cast::string($person->getAttribute('name')));
+    }
+
+    /** The same for a screen with no words of its own: «Người đã rời website» for a person who is not named; null only without a person. */
+    public static function orLeft(?User $person): ?string
+    {
+        return $person === null ? null : (self::of($person) ?? self::left());
+    }
+
+    /** What a screen with no words of its own says of a person who is not named. */
+    public static function left(): string
+    {
+        return Cast::string(__('admin.members.inv_by_left'));
     }
 
     /** @param  mixed  $standing  what standing() answered */

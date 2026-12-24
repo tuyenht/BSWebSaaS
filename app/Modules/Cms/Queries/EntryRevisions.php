@@ -115,7 +115,7 @@ final readonly class EntryRevisions
     /** @return array{ulid: string, kind: RevisionKind, at: CarbonImmutable, who: string|null} */
     private static function plain(EntryRevision $row): array
     {
-        $who = $row->created_by === null ? null : (SitePersonName::of($row->creator) ?? Cast::string(__('admin.members.inv_by_left')));
+        $who = $row->created_by === null ? null : SitePersonName::orLeft($row->creator);
 
         return ['ulid' => $row->ulid, 'kind' => $row->kind, 'at' => $row->created_at, 'who' => $who];
     }

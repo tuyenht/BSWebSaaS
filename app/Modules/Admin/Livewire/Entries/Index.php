@@ -66,6 +66,7 @@ use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\PageRules;
 use App\Modules\Cms\Support\ScheduledSubPages;
 use App\Modules\Cms\Support\SectionWrites;
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Cms\Support\TranslationStatus;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
@@ -380,15 +381,8 @@ final class Index extends Component
     /** At most this many pages ride below the top pages of one page of the tree. */
     private const int TREE_CHILDREN = PageRules::WALK_SIZE;
 
-    /** What a row shows besides its own columns, loaded for the rows of the page only. */
+    /** What a row shows besides its own columns and its author, loaded for the rows of the page only. */
     private const array ROW_RELATIONS = [
-        'translations:id,entry_id,locale,title,slug,status',
-        'routes:id,entry_id,locale,path',
-        'author:id,ulid,name',
-    ];
-
-    /** The same, less the author: a list read in SQL already knows its authors. */
-    private const array ROW_RELATIONS_BUT_AUTHOR = [
         'translations:id,entry_id,locale,title,slug,status',
         'routes:id,entry_id,locale,path',
     ];
@@ -3958,7 +3952,7 @@ final class Index extends Component
     {
         $query = $list->base();
         $scopes->selectHasLimits($query, $user, EntryListQuery::COLUMNS);
-        $base = $query->with($this->rowRelations(self::ROW_RELATIONS))->get();
+        $base = $query->with([...$this->rowRelations(self::ROW_RELATIONS), 'author' => SitePersonName::load(app(CurrentSite::class)->id(), 'ulid')])->get();
 
         $limited = $base->isNotEmpty()
             && $scopes->learnHasLimits($user, $base->first()->getAttribute(CategoryScopes::HAS_LIMITS)) && $scopes->isLimited($user);
@@ -4391,11 +4385,11 @@ final class Index extends Component
      * tab already read for the Người tạo filter; one missing from it (written meanwhile) is read.
      *
      * @param  EloquentCollection<int, Entry>  $rows
-     * @param  list<array{id: int, ulid: string, name: string}>  $people
+     * @param  list<array{id: int, ulid: string, name: string, standing: int|null, account: string}>  $people
      */
     private function loadRows(EloquentCollection $rows, array $people): void
     {
-        $rows->load($this->rowRelations(self::ROW_RELATIONS_BUT_AUTHOR));
+        $rows->load($this->rowRelations(self::ROW_RELATIONS));
         $byId = [];
         foreach ($people as $person) {
             $byId[$person['id']] = $person;
@@ -4405,10 +4399,10 @@ final class Index extends Component
             if ($id === null) {
                 $entry->setRelation('author', null);
             } elseif (isset($byId[$id])) {
-                $entry->setRelation('author', (new User)->newFromBuilder($byId[$id]));
+                $entry->setRelation('author', (new User)->newFromBuilder(['id' => $id, 'ulid' => $byId[$id]['ulid'], 'name' => $byId[$id]['account'], SitePersonName::STANDING => $byId[$id]['standing']]));
             }
         }
-        $rows->loadMissing('author:id,ulid,name');
+        $rows->loadMissing(['author' => SitePersonName::load(app(CurrentSite::class)->id(), 'ulid')]);
     }
 
     /**
@@ -4428,7 +4422,7 @@ final class Index extends Component
             $option = ['value' => $author['ulid'], 'label' => $author['name']] + ($counted ? ['count' => $this->countLabel($author['count'])] : [])
                 + ['active' => in_array($author['ulid'], $this->creatorF, true)];
             if ($author['ulid'] === $mine) {
-                $option['label'] = __('entries.f_mine', ['name' => $author['name']]);
+                $option['label'] = __('entries.f_mine', ['name' => $me->name]);
                 array_unshift($out, $option);
             } else {
                 $out[] = $option;
@@ -4528,7 +4522,7 @@ final class Index extends Component
             }
             $ulid = (string) $author->ulid;
             if (! isset($byUlid[$ulid])) {
-                $byUlid[$ulid] = ['value' => $ulid, 'label' => (string) $author->name, 'count' => 0, 'active' => in_array($ulid, $this->creatorF, true)];
+                $byUlid[$ulid] = ['value' => $ulid, 'label' => (string) SitePersonName::orLeft($author), 'count' => 0, 'active' => in_array($ulid, $this->creatorF, true)];
             }
             $byUlid[$ulid]['count']++;
         }
@@ -4536,7 +4530,7 @@ final class Index extends Component
         // The member themself comes first, named "Của tôi (…)", so their own work is one tap away.
         $mine = (string) $me->ulid;
         if (isset($byUlid[$mine])) {
-            $byUlid[$mine]['label'] = __('entries.f_mine', ['name' => $byUlid[$mine]['label']]);
+            $byUlid[$mine]['label'] = __('entries.f_mine', ['name' => $me->name]);
             $byUlid = [$mine => $byUlid[$mine]] + $byUlid;
         } else {
             $byUlid = [$mine => ['value' => $mine, 'label' => Cast::string(__('entries.f_mine', ['name' => $me->name])), 'count' => 0,
@@ -4747,12 +4741,10 @@ final class Index extends Component
         return $translation !== null ? mb_strtolower($translation->title) : '';
     }
 
-    /** The author's name for creator sorting; '' when the entry has no author. */
+    /** What the list calls the author, for creator sorting; '' when the entry has no author. */
     private function sortableCreator(Entry $entry): string
     {
-        $author = $entry->author;
-
-        return $author !== null ? mb_strtolower($author->name) : '';
+        return mb_strtolower(SitePersonName::orLeft($entry->author) ?? '');
     }
 
     /**

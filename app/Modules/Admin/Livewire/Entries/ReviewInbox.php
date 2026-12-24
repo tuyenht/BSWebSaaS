@@ -24,6 +24,7 @@ use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\JobFacts;
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Services\MediaUrlResolver;
@@ -1136,7 +1137,7 @@ final class ReviewInbox extends Component
         // there is no tenant context left to render under.
         $level = DB::transactionLevel();
         try {
-            $entries = DB::transaction(fn (): EloquentCollection => app(ReviewWaiting::class)->read($this->actor(), self::MAX_QUEUE, oldestFirst: $this->sort !== self::SORT_NEW)['entries']);
+            $entries = DB::transaction(fn (): EloquentCollection => app(ReviewWaiting::class)->read($this->actor(), self::MAX_QUEUE, [...ReviewWaiting::INBOX_RELATIONS, 'author' => SitePersonName::load(app(CurrentSite::class)->id())], oldestFirst: $this->sort !== self::SORT_NEW)['entries']);
         } catch (PDOException $failed) {   // QueryException and DeadlockException are PDOExceptions
             if (DB::transactionLevel() < $level) {
                 throw $failed;
@@ -1160,9 +1161,8 @@ final class ReviewInbox extends Component
         $filtered = $entries->filter(function (Entry $entry) use ($term, $locale, $section, $me): bool {
             if ($term !== '') {
                 $translation = $entry->translationFor($locale);
-                $author = $entry->author;
                 $title = mb_strtolower($translation instanceof EntryTranslation ? $translation->title : '');
-                $authorName = mb_strtolower($author instanceof User ? $author->name : '');
+                $authorName = mb_strtolower($entry->author instanceof User ? $this->authorName($entry) : '');
 
                 if (! str_contains($title, $term) && ! str_contains($authorName, $term)) {
                     return false;
@@ -1312,6 +1312,7 @@ final class ReviewInbox extends Component
         }
 
         $trail = app(WorkflowTrail::class)->forEntry($entry->id, $this->trailShown);
+        $movers = SitePersonName::named(array_column($trail['rows'], 'actor_id'), $entry->site_id);
         $body = $this->bodyLines($translation);
         $words = 0;
         foreach ($body as $line) {
@@ -1360,7 +1361,7 @@ final class ReviewInbox extends Component
             'trail' => array_map(static fn (array $row): array => [
                 'id' => $row['id'],
                 'at' => $row['at']->locale(app()->getLocale())->diffForHumans(),
-                'actor' => $row['actor'],
+                'actor' => $movers[$row['actor_id'] ?? 0] ?? null,
                 'transition' => $row['transition'],
                 'from' => $row['from'],
                 'to' => $row['to'],
@@ -1592,12 +1593,10 @@ final class ReviewInbox extends Component
         return $at instanceof DateTimeInterface ? $at : null;
     }
 
-    /** The person who wrote it, or a plain line when that account is gone (author_id is SET NULL). */
+    /** Who wrote it, as SitePersonName names them, or a plain line: the account is gone (author_id is SET NULL), or it is not named. */
     private function authorName(Entry $entry): string
     {
-        $author = $entry->author;
-
-        return $author instanceof User ? $author->name : __('admin.wfb.actor_gone');
+        return SitePersonName::of($entry->author) ?? Cast::string(__('admin.wfb.actor_gone'));
     }
 
     private function currentEntry(): ?Entry
