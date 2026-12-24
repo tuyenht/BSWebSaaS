@@ -456,12 +456,13 @@ it('withdraws nothing it cannot write or put on record: the row says so, and the
         $page = siResetPage(siResetLink(siBlock($token)))->assertCount('invitations', 1);
         $fails = true;
         $page->call('withdrawInvitation', $ulid)->assertSet('invitations.0.state', 'failed')->assertSee('Chưa hủy được lời mời này');
-        expect($fails)->toBeFalse()->and(siRow($ulid)->revoked_at)->toBeNull()->and(app(CurrentSite::class)->id())->toBe(1)
+        expect($fails)->toBeFalse()->and(app(CurrentSite::class)->id())->toBe(1)
             ->and(DB::scalar("select current_setting('app.current_site_id', true)"))->toBe('1');
 
         $page->call('withdrawInvitation', $ulid)->assertSet('invitations.0.state', 'withdrawn');
     });
-    expect(siRow($ulid)->revoked_at)->not->toBeNull();
+    // the first press kept nothing: the second one is what withdrew it, on record
+    expect(siRow($ulid)->revoked_at)->not->toBeNull()->and(AuditLog::query()->where('action', 'rbac.invitation.revoked')->count())->toBe(1);
 })->with(['the invitation' => 'update "invitations"', 'the record' => 'insert into "audit_logs"']);
 
 // ── what it costs ───────────────────────────────────────────────────────────────────────

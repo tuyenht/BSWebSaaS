@@ -1,8 +1,10 @@
 {{-- Board c-dat-lai-mat-khau, «Không phải tôi»: asks first; «Đã chặn» with the address back goes on to
      the reset page, the two that could not give it back show support's channels, and a link that
-     no longer works says what to do next, in the same words to everybody. The button is busy, never
-     disabled, while it works: a disabled one would drop the focus. --}}
-<div class="auth-glass">
+     no longer works says what to do next, in the same words whatever is wrong with it. The button is busy, never
+     disabled, while it works: a disabled one would drop the focus.
+     «Chặn» gives this browser a new session. Where the page stays, Livewire reads the form token of its
+     next press from data-csrf here (the first one in the document), so the invitations can be withdrawn. --}}
+<div class="auth-glass" data-csrf="{{ csrf_token() }}">
     <h1 class="auth-title" id="rp-h" tabindex="-1" wire:key="rp-h-{{ $state }}">{{ $title }}</h1>
 
     @if ($state === 'ask')

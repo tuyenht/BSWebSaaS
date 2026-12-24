@@ -472,7 +472,9 @@ it('says after the new password whether the sign-in page opens there, and shows 
     expect($html)->toContain('Mật khẩu mới dùng cho mọi website bạn đang tham gia.')->toContain('Chưa đăng nhập được ở website này')->toContain($why)
         ->toContain('Làm tiếp')->toContain('hotro@nentang.test')
         ->and($dead)->toContain('Chưa đăng nhập được ở website này')->toContain(rtrim($why, '.').', nên lúc này chưa dùng được «Quên mật khẩu» ở website này.')
-        ->toContain($status === 'active' ? 'Đăng nhập từ mạng website cho phép' : 'Cần vào website này khi nó mở lại: liên hệ chủ website.')
+        ->toContain(...$status === 'active'
+            ? ['Đăng nhập từ mạng website cho phép', 'Không vào được mạng đó, hoặc nghi người khác đã đổi giới hạn này']
+            : ['hỗ trợ kiểm tra việc chặn đã xong chưa', 'Cần vào website này khi nó mở lại: liên hệ chủ website.'])
         ->and($form)->toContain('id="password_confirmation"')->not->toContain('Quay lại đăng nhập')
         ->and($html)
         ->not->toContain('class="auth-submit"')->not->toContain('Google')->not->toContain('Vui lòng đăng nhập.')
@@ -486,6 +488,25 @@ it('says after the new password whether the sign-in page opens there, and shows 
     'from another network' => ['active', RP_OUTSIDE, 'và mạng bạn đang dùng không nằm trong số đó.'],
     'suspended, from another network' => ['suspended', RP_OUTSIDE, 'Website này đang tạm ngưng nên trang đăng nhập của nó chưa mở.'],
 ]);
+
+it('hands the page that stays the form token of the new session', function (): void {
+    $member = rpPerson('quan');
+    $token = rpMoved($member);
+    User::factory()->create(['email' => $member->email]);
+    $sid = Str::random(40);
+    $url = rpUrl('website', '/email/not-me?token='.$token);
+    $page = rpGet($this, $sid, $url);
+    $pressed = rpPress($this, $sid, $page, $url, 'block');
+
+    $now = app('session.store');
+    $now->setId(rpNextSid($pressed));
+    $now->start();
+    $html = (string) $pressed->assertOk()->json('components.0.effects.html');
+    expect($html)->toContain('Đã chặn')->toContain('data-csrf="'.$now->token().'"')
+        ->and((string) $page->getContent())->not->toContain($now->token())
+        // the first one in the document is the one Livewire reads
+        ->and(strpos((string) $page->getContent(), 'data-csrf='))->toBe(strpos((string) $page->getContent(), 'data-csrf=', (int) strpos((string) $page->getContent(), '<div class="auth-glass"')));
+});
 
 it('withdraws an invitation the account sent, on a closed website and from a refused address, in this browser alone', function (): void {
     $member = rpPerson('quan');
