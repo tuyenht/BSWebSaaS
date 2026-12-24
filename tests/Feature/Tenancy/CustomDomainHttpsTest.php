@@ -1,6 +1,8 @@
 <?php
 
 use App\Modules\Shared\Contracts\DomainProvisioner;
+use App\Modules\Shared\Http\SafeHttp;
+use App\Modules\Shared\Http\SafeHttpException;
 use App\Modules\Tenancy\Actions\AttachDomain;
 use App\Modules\Tenancy\Actions\CheckDomain;
 use App\Modules\Tenancy\Actions\EnableHttps;
@@ -28,6 +30,7 @@ use Illuminate\Queue\Jobs\FakeJob;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
@@ -208,18 +211,58 @@ it('lets a failed domain try again after the wait', function (): void {
     expect($row->ssl_status)->toBe('pending')->and($row->failure_reason)->toBeNull();
 });
 
+/** The provisioner for a domain whose name answers $ips. */
+function certificateProbe(string ...$ips): CaddyOnDemandProvisioner
+{
+    return new CaddyOnDemandProvisioner(new SafeHttp(static fn (string $host): array => array_values($ips)));
+}
+
 it('asks the web server for the certificate with one HTTPS request to the domain', function (): void {
     Http::fake(['https://shop.example/*' => Http::response('', 301, ['Location' => 'https://elsewhere.example/'])]);
 
-    expect((new CaddyOnDemandProvisioner)->ensureCertificate('shop.example'))->toBeNull();   // any answer = the handshake worked
+    expect(certificateProbe('93.184.216.34')->ensureCertificate('shop.example'))->toBeNull();   // any answer = the handshake worked
 
+    Http::assertSentCount(1);
     Http::assertSent(fn ($request): bool => $request->url() === 'https://shop.example/');
+});
+
+it('sends no request for a domain that does not point at the public internet', function (string ...$ips): void {
+    Http::fake();
+    Exceptions::fake();
+
+    expect(certificateProbe(...$ips)->ensureCertificate('shop.example'))->toBe('certificate_not_issued');
+
+    Http::assertNothingSent();
+    Exceptions::assertReported(fn (RuntimeException $e): bool => str_contains($e->getMessage(), 'shop.example') && $e->getPrevious() instanceof SafeHttpException);
+})->with([
+    'a private address' => ['10.0.0.7'],
+    'this machine' => ['127.0.0.1'],
+    'one public answer and one private' => ['93.184.216.34', '192.168.1.5'],
+    'an IPv6 address that carries a private one' => ['::ffff:169.254.169.254'],
+    'no address at all' => [],
+]);
+
+it('sends the request straight to the web server when the platform names one', function (): void {
+    config(['tenancy.custom_domains.tls_endpoint' => 'caddy:443']);
+    $seen = null;
+    Http::fake(function ($request, array $options) use (&$seen) {
+        $seen = [$request->url(), $options['curl'][CURLOPT_CONNECT_TO] ?? null, $options['allow_redirects'] ?? null];
+
+        return Http::response('', 200);
+    });
+
+    expect(certificateProbe()->ensureCertificate('shop.example'))->toBeNull()
+        ->and($seen)->toBe(['https://shop.example/', ['shop.example:443:caddy:443'], false]);
 });
 
 it('reports a certificate that could not be issued', function (): void {
     Http::fake(fn () => throw new ConnectionException('SSL: no alternative certificate subject name matches'));
+    Exceptions::fake();
 
-    expect((new CaddyOnDemandProvisioner)->ensureCertificate('shop.example'))->toBe('certificate_not_issued');
+    expect(certificateProbe('93.184.216.34')->ensureCertificate('shop.example'))->toBe('certificate_not_issued');
+
+    // the log says what the connection itself said
+    Exceptions::assertReported(fn (RuntimeException $e): bool => str_contains((string) $e->getPrevious()?->getPrevious()?->getMessage(), 'no alternative certificate subject name'));
 });
 
 // ── HTTPS on its own, once the name goes live ───────────────────────────────────────────────
@@ -493,8 +536,8 @@ it('gives the connection the whole tls_timeout: the web server holds the handsha
         return Http::response('', 200);
     });
 
-    expect((new CaddyOnDemandProvisioner)->ensureCertificate('shop.example'))->toBeNull()
-        ->and($seen)->toBe(['connect' => 45, 'total' => 45]);
+    expect(certificateProbe('93.184.216.34')->ensureCertificate('shop.example'))->toBeNull()
+        ->and($seen)->toEqual(['connect' => 45, 'total' => 45]);
 });
 
 // ── The first own domain becomes primary ────────────────────────────────────────────────────

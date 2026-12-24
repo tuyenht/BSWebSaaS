@@ -20,6 +20,7 @@ use App\Modules\Cms\Support\BlankEntrySlug;
 use App\Modules\Cms\Support\BlockLayoutTranslation;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Ai\TranslationContext;
@@ -131,6 +132,10 @@ final readonly class EntryAiItem implements AiTranslatable
         if ($entry->approvedForLater()) {
             return 'entries.err_approved_later';
         }
+        $closed = app(SectionWrites::class)->refusal($entry);
+        if ($closed !== null) {
+            return $closed;   // the sentence itself: it names the section, and __() leaves words that are no key as they are
+        }
         if (app(SaveEntryDraft::class)->holdsBack($entry, $this->actor)) {
             $change = EntryDraft::query()->where('entry_id', $entry->id)->first();
             $workflows = app(EntryWorkflowResolver::class);
@@ -153,6 +158,11 @@ final readonly class EntryAiItem implements AiTranslatable
 
     public function write(string $from, string $to, array $saved, array $values, array $byId, int $fieldsDone, bool $replace = false): array
     {
+        // the plan may have changed since the run was asked for: the charge goes back with the part's savepoint
+        $closed = app(SectionWrites::class)->refusal($this->entry);
+        if ($closed !== null) {
+            throw new AiWriteRefused($closed);
+        }
         $built = $this->layout->applyTranslations($saved['body'], $byId, $from, $to);
         $blocks = $built['body']['blocks'];
         $report = $built['report'];
