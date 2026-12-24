@@ -484,6 +484,18 @@ describe('under an approval workflow', function (): void {
         });
     });
 
+    it('leaves a post approved for later as it is when a tab opened before the approval sends it back', function (): void {
+        $post = pscPost($this->news, 'pending', ['workflow_state' => 'pending']);
+        pscIn(function () use ($post): void {
+            $tab = Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $post->ulid]);
+            Entry::query()->whereKey($post->id)->update(['status' => 'scheduled', 'published_at' => now()->addDay(), 'scheduled_by' => $this->member->id]);
+            $before = pscStored();
+            $tab->set('transitionNote', 'Thiếu ảnh')->call('applyTransition', 'reject')
+                ->assertHasErrors(['workflow' => __('entries.err_approved_later')]);
+            expect(pscStored())->toBe($before);
+        });
+    });
+
     it('takes no step to another stage that is not on the website, of a post or of its change', function (): void {
         pscIn(fn () => app(InstantiateWorkflow::class)->handle('editorial', 'posts', active: true));
         $pending = pscPost($this->news, 'pending', ['workflow_state' => 'pending']);

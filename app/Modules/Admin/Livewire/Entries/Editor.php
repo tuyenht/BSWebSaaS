@@ -2386,11 +2386,18 @@ final class Editor extends Component
         $this->addError('slug', __($e->reserved() ? 'entries.slug_reserved' : 'entries.slug_conflict'));
     }
 
-    /** The post as stored, when the closed section it is in still takes this move of its workflow (SectionWrites::allowsMove()); else null. */
+    /**
+     * The post as stored, when the closed section it is in still takes this move of its workflow
+     * (SectionWrites::allowsMove()); else null, and persist() says why. One approved for later is not moved
+     * from here in any section: only «Hủy hẹn giờ» takes its time back.
+     */
     private function movableAsStored(string $key): ?Entry
     {
         $entry = $this->resolveOrFail(Cast::string($this->ulid));
         $this->authorize('update', $entry);
+        if ($entry->approvedForLater()) {
+            return null;
+        }
         $workflow = app(EntryWorkflowResolver::class)->forEntry($entry);
 
         return $workflow !== null && app(SectionWrites::class)->allowsMove($entry, $workflow, $key) ? $entry : null;
