@@ -158,11 +158,14 @@ export function typeParts({ mark }) {
 
         // a click on words, or on a card, of the chosen block
         async typeAsk(d) {
+            // the words the builder has just added itself: their field is known, whatever else says the same
+            const own = this.addAsked(d);
+            if (d.own === true && !own) {
+                return; // the member has gone elsewhere since
+            }
             const panel = this.typePanel();
             const id = this.ids[d.i] ?? null;
             const turn = ++this.asks;
-            // the words the builder has just added itself: their field is known, whatever else says the same
-            const own = this.addAsked(d);
             this.asking = false;
             this.offSaid = this.offSaid && d.text === '' && !d.card; // only a page that has the part names words
             this.pop = null;

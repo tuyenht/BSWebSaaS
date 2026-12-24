@@ -985,6 +985,7 @@ export function builder(cfg) {
             this.drawer = null;
             this.menu = false;
             this.refocus = null;
+            this.startOff();
             this.showNext = false;
             this.pvOff();
             this.pace.stop();
@@ -1189,6 +1190,7 @@ export function builder(cfg) {
                 return;
             }
             this.refocus = null;
+            this.startOff();
             if (!(typeof e?.target?.closest === 'function' && e.target.closest('input[type=search]'))) {
                 this.dirty = true;
             }
@@ -1272,6 +1274,7 @@ export function builder(cfg) {
 
         failed(code, retry) {
             this.refocus = null;
+            this.startOff();
             clearTimeout(this._timer);
             clearTimeout(this._slow);
             this.loading = null;
@@ -1614,6 +1617,7 @@ export function builder(cfg) {
         focusIn(e) {
             if (e && e.target && typeof e.target.closest === 'function' && e.target.closest('#pb-left, #pb-right')) {
                 this.refocus = null;
+                this.startOff();
             }
         },
 
@@ -1855,7 +1859,7 @@ export function builder(cfg) {
                 this.unsentFor = null;
                 const sent = this.$wire.$commit().catch((err) => {
                     this.dirty = true;
-                    this.unsentFor = err; // why, for whoever has to say so
+                    this.unsentFor = err ?? {}; // why, for whoever has to say so
                 });
                 this.flushing = sent;
                 sent.then(() => {
@@ -1890,6 +1894,7 @@ export function builder(cfg) {
                 return false;
             }
             this.busy = true;
+            this.startOff();
             const from = document.activeElement;
             let ok = false;
             try {

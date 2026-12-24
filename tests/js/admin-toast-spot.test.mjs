@@ -80,6 +80,28 @@ test('a question sheet from the bottom (its «Ở lại» under the toast): the 
     assert.ok(844 - spot.bottom - 87 >= 8); // its top edge stays at least 8px below the top of the screen
 });
 
+test('a question among the dialogs of the page ([data-bs-modal]): closed it moves no toast, opened under one it does', async () => {
+    const s = await scene({
+        ...phone,
+        html: '<div data-bs-modal><div id="layer" style="position:fixed;z-index:90"><div id="ask" role="alertdialog" aria-modal="true"><button id="stay">Ở lại</button></div></div></div>',
+        rects: { ask: R(560, 844, 0, 390), stay: R(760, 804, 16, 374) },
+    });
+    const ask = doc.getElementById('ask');
+    const boxes = ask.getClientRects;
+    const shut = async (on) => {
+        ask.getClientRects = on ? () => [] : boxes;
+        doc.getElementById('layer').style.display = on ? 'none' : '';
+        await frame();
+        await frame();
+    };
+    assert.equal(s.spot(), 'up');
+    await shut(true);
+    assert.equal(s.spot(), 'def');
+    await shut(false);
+    assert.equal(s.spot(), 'up');
+    await s.done();
+});
+
 test('a dialog the toast touches but whose controls it does not cover: the usual spot', () => {
     assert.deepEqual(toastSpot({ ...phone, box: R(68, 844, 0, 390), hits: false }), { mode: 'def' });
 });

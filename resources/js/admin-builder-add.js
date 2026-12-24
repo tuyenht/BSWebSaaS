@@ -8,25 +8,28 @@
 const blank = (v) => String(v ?? '').trim() === '';
 const lines = (v) => String(v ?? '').split(/\r\n?|\n/).map((s) => s.trim()).filter((s) => s !== '');
 const list = (v) => (Array.isArray(v) ? v : []);
+const LINKED = ['page', 'url', 'anchor', 'phone', 'email', 'media']; // what a typed link (ButtonLink) can name
 
 /** A message of the page about a press: a block of the page and a field's name (trusted() checked who sent it). */
 export const addShape = (d, blocks) => Number.isInteger(d.i) && d.i >= 0 && d.i < blocks && typeof d.path === 'string' && /^[a-z0-9_]+(\.\d{1,3}\.[a-z0-9_]+)?$/.test(d.path) && d.path.length <= 100;
 
 /**
- * The buttons of one block, by its type and values: { path, kind, text }. `kind`: `btn` (a button with no
- * words), `line` (after the last line of a list), `pic` (an empty picture's place), `bg` (a banner's
- * picture). `texts` names the type's plain-text fields, `max` the most lines a plan shows.
+ * The buttons of one block, by its type and values: { path, kind, text, name }. `kind`: `btn` (a button with
+ * no words), `line` (after the last line of a list), `pic` (an empty picture's place), `bg` (a banner's
+ * picture). `name`, where several say the same: those words, then whose it is (a plan, a person). `texts`
+ * names the type's plain-text fields, `max` the most lines a plan shows.
  */
 export function addsOf(type, props, texts, { say, max, pics }) {
     const out = [];
+    const whose = (text, who) => (blank(who) ? {} : { name: `${text}: ${String(who).trim().slice(0, 80)}` });
     const btn = (path, field, v, text) => {
         if (texts.includes(field) && blank(v)) {
             out.push({ path, kind: 'btn', text });
         }
     };
-    const pic = (kind, path, text) => {
+    const pic = (kind, path, text, who) => {
         if (pics) {
-            out.push({ path, kind, text });
+            out.push({ path, kind, text, ...whose(text, who) });
         }
     };
     const band = () => pic('bg', 'image_url', say(blank(props.image_url) ? 'add_bg' : 'add_bg_on'));
@@ -44,17 +47,21 @@ export function addsOf(type, props, texts, { say, max, pics }) {
     } else if (type === 'about' && blank(props.image_url)) {
         pic('pic', 'image_url', say('add_pic'));
     } else if (type === 'team') {
-        list(props.members).forEach((m, n) => blank(m?.photo) && pic('pic', `members.${n}.photo`, say('add_photo')));
+        list(props.members).forEach((m, n) => blank(m?.photo) && pic('pic', `members.${n}.photo`, say('add_photo'), m?.name));
     } else if (type === 'testimonial') {
-        list(props.items).forEach((q, n) => blank(q?.avatar) && pic('pic', `items.${n}.avatar`, say('add_avatar')));
+        list(props.items).forEach((q, n) => blank(q?.avatar) && pic('pic', `items.${n}.avatar`, say('add_avatar'), q?.name));
     } else if (type === 'pricing' && texts.includes('plans.*.features')) {
-        list(props.plans).forEach((p, n) => lines(p?.features).length < max && out.push({ path: `plans.${n}.features`, kind: 'line', text: say('add_line') }));
+        list(props.plans).forEach((p, n) => lines(p?.features).length < max && out.push({ path: `plans.${n}.features`, kind: 'line', text: say('add_line'), ...whose(say('add_line'), p?.name) }));
     }
 
     return out;
 }
 
-/** What a press on a button or a line writes: [[path, value], …]. */
+/**
+ * What a press on a button or a line writes: [[path, value], …]. A button with no link gets one, or it would
+ * not be drawn. A link chosen in the panel (`<url>_do`) counts before the plain address, as ButtonLink::of
+ * reads them; one that names nothing yet goes, so the two never disagree (EditsButtonActions::putButton).
+ */
 export function writesOf(add, props, { say, max }) {
     const at = (path) => path.split('.').reduce((o, k) => o?.[k], props);
     if (add.kind === 'line') {
@@ -64,15 +71,30 @@ export function writesOf(add, props, { say, max }) {
     }
     const url = add.path.replace(/_label$/, '_url');
 
-    return [[add.path, say(add.path.endsWith('cta2_label') ? 'new_btn2' : 'new_btn')], ...(blank(at(url)) ? [[url, '/lien-he']] : [])];
+    const typed = at(`${url}_do`) ?? null;
+    const words = [add.path, say(add.path.endsWith('cta2_label') ? 'new_btn2' : 'new_btn')];
+    if (typed === null ? !blank(at(url)) : LINKED.some((k) => !blank(typed[k]))) {
+        return [words];
+    }
+
+    return [words, [url, '/lien-he'], ...(typed === null ? [] : [[`${url}_do`, null]])];
 }
 
 export function addParts({ on, pics, max }) {
     return {
         // a press is on its way
         adding: false,
-        // the words just added, to be typed in once the page shows them: { i, id, path }, or null
-        start: null,
+        // the words just added, to be typed in once the page shows them: { i, id, path, old }, or null. Only
+        // the first page drawn with them is told (`old`: the pages from before), and only while the member
+        // has done nothing else since (startOff)
+        added: null,
+        // the same words, once the page was told to open them and until it asked about them
+        asked: null,
+
+        startOff() {
+            this.added = null;
+            this.asked = null;
+        },
 
         addsNow(i = this.sel) {
             const b = on && i !== null && this.view === 'frame' && !this.writing && typeof this.names[i] === 'string' && !this.isHidden(i) && !this.sharedAt.includes(i) ? this.typeProps(i) : null;
@@ -88,7 +110,7 @@ export function addParts({ on, pics, max }) {
             const id = this.ids[d.i] ?? null;
             this.adding = true;
             this.pop = null;
-            this.start = null;
+            this.startOff();
             try {
                 // what was typed before goes first, a step of its own (the page then still shows this block here)
                 await this.flush();
@@ -105,20 +127,28 @@ export function addParts({ on, pics, max }) {
                 for (const [path, value] of writes) {
                     this.$wire.set(`blocks.${d.i}.props.${path}`, value, false);
                 }
-                this.start = { i: d.i, id, path: d.path };
+                this.added = { i: d.i, id, path: d.path, old: [this.shown, this.loading].map((k) => this.frames[k]?.nonce) };
                 this.dirty = true;
                 await this.flush();
-                if (this.dirty) {
-                    // it did not reach the editor: kept, and sent with the next change, as a field's words are
-                    this.start = null;
-                    this.lost(this.unsentFor);
+                if (this.unsentFor) {
+                    this.addLost(this.unsentFor);
                 }
             } catch (err) {
-                this.start = null;
-                this.lost(err);
+                this.addLost(err);
             } finally {
                 this.adding = false;
             }
+            // the page may have shown the words before the editor had them
+            requestAnimationFrame(() => this.addStart());
+        },
+
+        // the words did not reach the editor: kept, and sent with the next change, as a field's words are. The
+        // page is drawn with them, as after typing in the panel: the one shown says something else by now,
+        // so nothing clicked on it would be acted on
+        addLost(err) {
+            this.startOff();
+            this.lost(err);
+            this.load();
         },
 
         // the picture library, by the panel's own button for this field
@@ -127,17 +157,18 @@ export function addParts({ on, pics, max }) {
             Array.from(this.typePanel()?.querySelectorAll('button') ?? []).find((b) => (b.getAttribute('wire:click') ?? '').replaceAll('\\u0027', "'") === call)?.click();
         },
 
-        // a new page is shown: typing starts at the words just added, if the block is still the chosen one
+        // a new page is shown: typing starts at the words just added, if the block is still the chosen one and
+        // the focus is not at work elsewhere. Said to one page, once
         addStart() {
-            const s = this.start;
-            if (!s) {
+            const s = this.added;
+            if (!s || this.adding || s.old.includes(this.frames[this.shown]?.nonce)) {
                 return;
             }
-            if (this.sel !== s.i || (this.ids[s.i] ?? null) !== s.id) {
-                this.start = null;
-
+            this.added = null;
+            if (this.sel !== s.i || (this.ids[s.i] ?? null) !== s.id || !this.focusFree()) {
                 return;
             }
+            this.asked = s;
             this.$nextTick(() => {
                 this.$refs['frame_' + this.shown]?.focus();
                 this.tell('start', { i: s.i, path: s.path });
@@ -146,10 +177,10 @@ export function addParts({ on, pics, max }) {
 
         // whether the page's question about words is the one it was told to ask (addStart): said once
         addAsked(d) {
-            const s = this.start;
-            this.start = null;
+            const s = this.asked;
+            this.startOff();
 
-            return !!s && s.i === d.i && s.path === d.path && (this.ids[d.i] ?? null) === s.id;
+            return !!s && d.own === true && s.i === d.i && s.path === d.path && (this.ids[d.i] ?? null) === s.id;
         },
     };
 }

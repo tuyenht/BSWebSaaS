@@ -169,9 +169,12 @@ export function adding({ layer, send, field, inv }) {
             b.className = `pbx-add pbx-add--${a.kind}`;
             b.dataset.i = String(now.i);
             b.dataset.path = a.path;
+            // several say the same (a plan's, a person's): the name read out says whose it is too
+            if (a.kind === 'pic' || typeof a.name === 'string') {
+                b.setAttribute('aria-label', a.name ?? a.text);
+            }
             if (a.kind === 'pic') {
                 b.title = a.text;
-                b.setAttribute('aria-label', a.text);
                 b.innerHTML = at.made ? icon('pic') : '';
             } else {
                 b.innerHTML = icon(a.kind === 'bg' ? 'edit' : 'add');

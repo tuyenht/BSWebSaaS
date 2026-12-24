@@ -6,6 +6,7 @@ use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\SectionProps;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -26,21 +27,32 @@ beforeEach(function (): void {
 });
 
 /**
- * The editor of a page of one banner, the builder open.
+ * The editor of a page of one banner and two plans, the builder open.
  *
  * @param  list<string>  $permissions
  */
 function addOnPageEditor(array $permissions): Testable
 {
+    return addOnPageForm($permissions)->call('openBuilder')->assertHasNoErrors();
+}
+
+/**
+ * The same page's editor, not in the builder yet; `$state`: the entry's own status and time.
+ *
+ * @param  list<string>  $permissions
+ * @param  array<string, mixed>  $state
+ */
+function addOnPageForm(array $permissions, array $state = []): Testable
+{
     $user = User::factory()->create();
     grantRole($user, 'editor', $permissions);
-    $entry = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $user->id, 'meta' => []]);
+    $entry = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $user->id, 'meta' => [], ...$state]);
     $entry->translations()->create(['locale' => 'vi', 'title' => 'Giới thiệu', 'slug' => 'gioi-thieu', 'status' => 'draft', 'body' => ['blocks' => [
         ['type' => 'hero', 'props' => ['heading' => 'Chào']],
         ['type' => 'pricing', 'props' => ['plans' => [['name' => 'A', 'features' => 'Một'], ['name' => 'B']]]],
     ]]]);
 
-    return Livewire::actingAs($user->fresh() ?? $user)->test(Editor::class, ['ulid' => $entry->ulid])->call('openBuilder')->assertHasNoErrors();
+    return Livewire::actingAs($user->fresh() ?? $user)->test(Editor::class, ['ulid' => $entry->ulid]);
 }
 
 /** What the builder was told about adding on the page. */
@@ -63,6 +75,31 @@ it('offers pictures only to a member who may open the library, and says how many
 it('offers them to one who may', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         expect(addOnPageConfig(addOnPageEditor(['entries.view', 'entries.create', 'entries.edit.any', 'media.view'])))->toContain('"on":true,"pics":true');
+    });
+});
+
+it('offers nothing on a page its schedule locks for the member', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $rights = ['entries.view', 'entries.create', 'entries.edit.any', 'media.view'];
+
+        expect(addOnPageConfig(addOnPageForm($rights)))->toContain('"on":true')
+            ->and(addOnPageConfig(addOnPageForm($rights, ['status' => 'scheduled', 'published_at' => now()->addDay()])))->toContain('"on":false');
+    });
+});
+
+it('gives a new button its link in place of one chosen in the panel that names nothing yet', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $editor = addOnPageEditor(['entries.view', 'entries.create', 'entries.edit.any'])->call('setButtonKind', '0.props.cta2_url', 'tel');
+        $chosen = (array) $editor->get('blocks.0.props');
+        expect($chosen['cta2_url_do'])->toBe(['k' => 'tel'])
+            // beside it a plain address opens nothing, so the button would not be drawn
+            ->and(ButtonLink::of(['cta2_url' => '/lien-he'] + $chosen, 'cta2_url'))->toBeNull();
+
+        // what a press on the page writes (writesOf in admin-builder-add.js)
+        $editor->set(['blocks.0.props.cta2_label' => 'Nút phụ', 'blocks.0.props.cta2_url' => '/lien-he', 'blocks.0.props.cta2_url_do' => null])
+            ->call('save')->assertHasNoErrors();
+        $body = Entry::query()->firstOrFail()->translations()->firstOrFail()->body;
+        expect(ButtonLink::of((array) data_get($body, 'blocks.0.props'), 'cta2_url')['href'] ?? null)->toBe('/lien-he');
     });
 });
 

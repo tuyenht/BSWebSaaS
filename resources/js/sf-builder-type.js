@@ -293,7 +293,7 @@ export function typing({ layer, send, press, field }) {
             return;
         }
         want = { ask: ++asked, i, node, text, all: true };
-        send({ type: 'text', i, ask: asked, text, path, of: Math.max(1, times(i, text)), card: false, y: Math.round(node.parentElement.getBoundingClientRect().top) });
+        send({ type: 'text', i, ask: asked, text, path, of: Math.max(1, times(i, text)), card: false, own: true, y: Math.round(node.parentElement.getBoundingClientRect().top) });
     };
 
     // the editor's answer: these words may be typed in. Checked again here; what cannot be opened is said
