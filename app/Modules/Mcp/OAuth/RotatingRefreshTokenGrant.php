@@ -6,6 +6,7 @@ namespace App\Modules\Mcp\OAuth;
 
 use App\Modules\Mcp\Exceptions\TokenReused;
 use App\Modules\Shared\Support\Cast;
+use DateTimeImmutable;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Grant\RefreshTokenGrant;
 use LogicException;
@@ -42,7 +43,7 @@ final class RotatingRefreshTokenGrant extends RefreshTokenGrant
             throw OAuthServerException::invalidRefreshToken();
         }
         if ($this->tokens->isRefreshTokenRevoked($tokenId)) {
-            throw new TokenReused($clientId, $this->tokens->justRenewed($tokenId));
+            throw new TokenReused($clientId, $this->tokens->justRenewed($tokenId), $this->issuedAt(Cast::int($sent['expire_time'] ?? 0)));
         }
 
         return [
@@ -53,5 +54,15 @@ final class RotatingRefreshTokenGrant extends RefreshTokenGrant
             'user_id' => Cast::string($sent['user_id'] ?? null),
             'expire_time' => Cast::int($sent['expire_time'] ?? 0),
         ];
+    }
+
+    /**
+     * When a refresh token that ends at $end was given out. It carries only its end, and its row may be gone;
+     * the time between is the one every refresh token is given. Should that time ever change, tokens given out
+     * before the change are off by the difference until they have ended.
+     */
+    private function issuedAt(int $end): int
+    {
+        return (new DateTimeImmutable('@'.$end))->sub($this->refreshTokenTTL)->getTimestamp();
     }
 }

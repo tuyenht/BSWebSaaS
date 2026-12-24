@@ -15,9 +15,9 @@ use InvalidArgumentException;
 /**
  * An outside application (a Claude MCP client) a member let work in this website, and what it may do. The
  * ulid is its public reference; the bigint id never leaves the server. An application belongs to one website
- * for good, and the database lets the app change only scopes, last_used_at, revoked_at and revoked_by_id and
- * never delete a row; once revoked_at is set the row no longer changes (save() then writes 0 rows without an
- * error). No updated_at: the three times say what happened. site_id → RLS.
+ * for good, and the database lets the app change only scopes, code_traded_at, last_used_at, revoked_at and
+ * revoked_by_id and never delete a row; once revoked_at is set the row no longer changes (save() then writes 0
+ * rows without an error). No updated_at: the four times say what happened. site_id → RLS.
  *
  * Only who, which application and what it may do can be mass-assigned; use and revocation are set by name.
  *
@@ -28,6 +28,7 @@ use InvalidArgumentException;
  * @property string $oauth_client_id the application (oauth_clients, a uuid)
  * @property list<string> $scopes one or more of SCOPES, in that order
  * @property Carbon|null $created_at
+ * @property Carbon|null $code_traded_at when the last consent's code became tokens: those in use were given out from then on
  * @property Carbon|null $last_used_at
  * @property Carbon|null $revoked_at
  * @property int|null $revoked_by_id
@@ -54,6 +55,7 @@ final class McpGrant extends Model
     {
         return [
             'user_id' => 'integer',
+            'code_traded_at' => 'datetime',
             'last_used_at' => 'datetime',
             'revoked_at' => 'datetime',
             'revoked_by_id' => 'integer',

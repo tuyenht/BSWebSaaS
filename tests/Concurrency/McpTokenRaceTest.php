@@ -10,8 +10,8 @@ use Symfony\Component\Process\Process;
 require_once __DIR__.'/../Feature/Mcp/helpers.php';
 
 /*
- * Two things that must not both happen, at the same moment: one refresh token or code exchanged twice, and a
- * password change beside a consent or an exchange. The rival, a PHP process of its own, does one of them and
+ * Two things that must not both happen, at the same moment: one refresh token or code exchanged twice, a
+ * password change beside a consent or an exchange, and a consent beside the end of the person's last role. The rival, a PHP process of its own, does one of them and
  * holds its transaction open just before the commit until Postgres shows ours waiting on it; ours then reads
  * what it committed. A rival nobody waited on fails, so each test also proves the lock. The last test holds
  * the person's row itself and lets a rival run into it.
@@ -62,6 +62,14 @@ const MCP_RIVAL = <<<'PHP'
         }),
         'stop' => app(App\Modules\Tenancy\Context\Tenancy::class)->enter(1, fn () => app(App\Modules\Mcp\Actions\StopConnection::class)
             ->handle($with['grant'], $user(), App\Modules\Mcp\Enums\StopReason::Command)) ? 'stopped' : 'nothing',
+        'last role' => app(App\Modules\Tenancy\Context\Tenancy::class)->enter(1, function () use ($user, $with): string {
+            $owner = App\Modules\Identity\Models\User::query()->findOrFail($with['owner']);
+            auth()->setUser($owner);
+            app(App\Modules\Rbac\Actions\RevokeRole::class)->handle($owner, $user(),
+                App\Modules\Rbac\Models\Role::findByName('editor', App\Modules\Rbac\Registry\PermissionRegistry::GUARD));
+
+            return 'taken';
+        }),
     };
     PHP;
 
@@ -206,6 +214,36 @@ it('ends what an exchange gave when a password change meets it on its way', func
         ->and(mcpLiveTokens($client))->toBe(0);
 })->with(['code', 'refresh token']);
 
+it('stops a connection whose consent was on its way when the last role was taken', function (): void {
+    $user = mcpStaff(1);
+    $client = mcpRegistered();
+
+    $rival = mcpRival('consent', ['user' => $user->id, 'query' => (string) parse_url(mcpConsentUrl($client), PHP_URL_QUERY)]);
+    mcpTakeRole($user);
+    $address = mcpRivalSaid($rival);
+    parse_str((string) parse_url($address, PHP_URL_QUERY), $answer);
+
+    expect($address)->toStartWith(MCP_CALLBACK.'?code=')
+        ->and(mcpGrant($client)?->revoked_at)->not->toBeNull();
+    mcpExchange(mcpCodeForm($client, $answer['code']))->assertUnauthorized()->assertJsonPath('error', 'invalid_client');
+    expect(mcpLiveTokens($client))->toBe(0);
+});
+
+it('refuses a consent that comes while the last role is being taken', function (): void {
+    $user = mcpStaff(1);
+    $client = mcpRegistered();
+    $owner = mcpOwner();
+    $key = mcpKeyOn($this->actingAs($user)->get(mcpConsentUrl($client)));
+
+    $rival = mcpRival('last role', ['user' => $user->id, 'owner' => $owner->id]);
+    $ours = mcpDecide($key);
+
+    expect(mcpRivalSaid($rival))->toBe('taken')
+        ->and($ours->getStatusCode())->toBe(403)
+        ->and(mcpGrant($client))->toBeNull()
+        ->and(DB::table('oauth_auth_codes')->count())->toBe(0);
+});
+
 it('waits for the person before it holds the application', function (string $act): void {
     $user = mcpStaff(1);
     $client = mcpRegistered();
@@ -215,6 +253,7 @@ it('waits for the person before it holds the application', function (string $act
         'refresh token' => mcpRefreshForm($client, mcpExchange($code)->assertOk()->json('refresh_token')),
         'consent' => ['user' => $user->id, 'query' => (string) parse_url(mcpConsentUrl($client), PHP_URL_QUERY)],
         'stop' => ['user' => $user->id, 'grant' => mcpGrant($client)?->id],
+        'last role' => ['user' => $user->id, 'owner' => mcpOwner()->id],
     };
 
     // A password change that has the person's row and comes to the application's next: if the rival had that one
@@ -242,6 +281,7 @@ it('waits for the person before it holds the application', function (string $act
         ->and(mcpRivalSaid($rival))->toStartWith(match ($act) {
             'consent' => MCP_CALLBACK.'?code=',
             'stop' => 'stopped',
+            'last role' => 'taken',
             default => '200',
         });
-})->with(['code', 'refresh token', 'consent', 'stop']);
+})->with(['code', 'refresh token', 'consent', 'stop', 'last role']);

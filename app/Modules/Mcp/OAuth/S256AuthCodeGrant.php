@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Mcp\OAuth;
 
 use App\Modules\Mcp\Actions\EndTokens;
+use App\Modules\Mcp\Models\McpGrant;
 use DateInterval;
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
@@ -18,7 +19,8 @@ use Psr\Http\Message\ServerRequestInterface;
  * One-time codes only for an application that proves, with S256, that it is the one that asked. The library
  * also takes "plain", where the proof is readable in the address, and takes it when no method is named. The
  * consent screen reads and checks the request itself, so the library's own reading of it is closed.
- * A code stands for a new consent: what the application held before ends when the code is traded.
+ * A code stands for a new consent: what the application held before ends when the code is traded, and the time
+ * is kept, so that a refresh token from before is known as one later on (ExchangeToken).
  */
 final class S256AuthCodeGrant extends AuthCodeGrant
 {
@@ -48,6 +50,7 @@ final class S256AuthCodeGrant extends AuthCodeGrant
     protected function issueAccessToken(DateInterval $accessTokenTTL, ClientEntityInterface $client, ?string $userIdentifier, array $scopes = []): AccessTokenEntityInterface
     {
         $this->older->of([$client->getIdentifier()]);
+        McpGrant::query()->where('oauth_client_id', $client->getIdentifier())->update(['code_traded_at' => now()]);
 
         return parent::issueAccessToken($accessTokenTTL, $client, $userIdentifier, $scopes);
     }

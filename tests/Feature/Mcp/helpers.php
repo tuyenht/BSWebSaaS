@@ -5,7 +5,10 @@ use App\Modules\Identity\Events\PasswordChanged;
 use App\Modules\Identity\Models\User;
 use App\Modules\Mcp\Actions\RegisterApplication;
 use App\Modules\Mcp\Models\McpGrant;
+use App\Modules\Rbac\Actions\RevokeRole;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Models\Role;
+use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
@@ -103,6 +106,30 @@ function mcpStaff(int ...$sites): User
     }
 
     return $user->fresh();
+}
+
+/** An owner of website A. */
+function mcpOwner(): User
+{
+    return app(Tenancy::class)->enter(1, function (): User {
+        $owner = User::factory()->create();
+        $top = Role::findOrCreate('owner', PermissionRegistry::GUARD);
+        $top->forceFill(['level' => 90])->save();
+        $top->syncPermissions(PermissionRegistry::TENANT_PERMISSIONS);
+        $owner->assignRole($top);
+
+        return $owner->fresh();
+    });
+}
+
+/** An owner of website A takes a role of $user there, on the admin's own path. */
+function mcpTakeRole(User $user, string $role = 'editor'): User
+{
+    $owner = mcpOwner();
+    test()->actingAs($owner);
+    app(Tenancy::class)->enter(1, fn () => app(RevokeRole::class)->handle($owner, $user->fresh(), Role::findByName($role, PermissionRegistry::GUARD)));
+
+    return $owner;
 }
 
 function mcpRegistered(): string

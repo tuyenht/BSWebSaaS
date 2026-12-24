@@ -12,8 +12,11 @@ use RuntimeException;
  */
 final class TokenReused extends RuntimeException
 {
-    /** @param  bool  $justRenewed  its first use was moments ago: two windows of one application renewed together */
-    public function __construct(public readonly string $clientId, public readonly bool $justRenewed = false)
+    /**
+     * @param  bool  $justRenewed  its first use was moments ago: two windows of one application renewed together
+     * @param  int|null  $issuedAt  when a refresh token was given out, a Unix time; null for a code
+     */
+    public function __construct(public readonly string $clientId, public readonly bool $justRenewed = false, public readonly ?int $issuedAt = null)
     {
         parent::__construct('A code or refresh token was used again.');
     }

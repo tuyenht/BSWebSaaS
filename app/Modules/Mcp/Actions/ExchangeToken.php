@@ -27,7 +27,8 @@ use Psr\Http\Message\ResponseInterface;
  * one transaction in the context of the website the request names (`resource`), and gives a token only while
  * the connection is live there. A code or refresh token that comes back a second time may be in somebody
  * else's hands: the application's tokens end, and the person has to allow it again. The code of that new
- * consent ends whatever the application still held (S256AuthCodeGrant).
+ * consent ends whatever the application still held (S256AuthCodeGrant). A refresh token from before that code
+ * opens nothing any more, whoever shows it: it is refused, and the tokens in use stay.
  *
  * Rows are locked in one order everywhere in this module: the person, then the application, then its code
  * and tokens. So a password change waits for a running exchange and ends what that gave, or the exchange
@@ -43,6 +44,12 @@ final readonly class ExchangeToken
 
     /** Holds no connection: a website that does not exist is answered like one that has none of this application. */
     private const int NO_WEBSITE = 0;
+
+    /**
+     * How far the clocks of two servers may differ. A refresh token given out less than this before the last
+     * code was traded still counts as one of the tokens in use, so a second use of it ends them.
+     */
+    private const int CLOCK_SECONDS = 5;
 
     /** The server is made only when used: building it reads the signing key. */
     public function __construct(private Tenancy $tenancy, private SiteDirectory $sites, private EndTokens $tokens, private Container $container) {}
@@ -69,7 +76,7 @@ final readonly class ExchangeToken
             });
         } catch (TokenReused $reused) {
             if (! $reused->justRenewed) {
-                $this->tenancy->enter($siteId, fn () => $this->endTokens($siteId, $reused->clientId));
+                $this->tenancy->enter($siteId, fn () => $this->endTokens($siteId, $reused));
             }
 
             throw $this->refusal('invalid_grant');
@@ -125,16 +132,19 @@ final readonly class ExchangeToken
         };
     }
 
-    /** Ends what the application holds, if it is connected to this website; the connection itself stays. */
-    private function endTokens(int $siteId, string $clientId): void
+    /**
+     * Ends what the application holds, if it is connected to this website and what was used again is not of an
+     * earlier consent; the connection itself stays.
+     */
+    private function endTokens(int $siteId, TokenReused $reused): void
     {
-        $application = Passport::client()->newQuery()->whereKey($clientId)->lockForUpdate()->first(['id']);
-        $grant = McpGrant::query()->where('oauth_client_id', $clientId)->first();
-        if ($application === null || $grant === null) {
+        $application = Passport::client()->newQuery()->whereKey($reused->clientId)->lockForUpdate()->first(['id']);
+        $grant = McpGrant::query()->where('oauth_client_id', $reused->clientId)->first();
+        if ($application === null || $grant === null || $this->ofEarlierConsent($reused, $grant)) {
             return;
         }
 
-        if ($this->tokens->of([$clientId]) === 0) {
+        if ($this->tokens->of([$reused->clientId]) === 0) {
             return;
         }
 
@@ -146,5 +156,12 @@ final readonly class ExchangeToken
             'auditable_id' => $grant->id,
             'meta' => ['connection' => $grant->ulid, ...($person === null ? [] : ['member' => SupportSession::staffLabel($person)])],
         ]);
+    }
+
+    /** Not known when either was given out: one of the tokens in use, the side that ends them. */
+    private function ofEarlierConsent(TokenReused $reused, McpGrant $grant): bool
+    {
+        return $reused->issuedAt !== null && $grant->code_traded_at !== null
+            && $reused->issuedAt < $grant->code_traded_at->getTimestamp() - self::CLOCK_SECONDS;
     }
 }

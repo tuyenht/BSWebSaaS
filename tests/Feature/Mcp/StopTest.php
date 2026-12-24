@@ -5,15 +5,13 @@ declare(strict_types=1);
 use App\Modules\Admin\Livewire\Account;
 use App\Modules\Admin\Livewire\ResetPassword;
 use App\Modules\Admin\Support\EmailChangeReversals;
+use App\Modules\Admin\Support\EmailReversalOutcome;
 use App\Modules\Identity\Events\PasswordChanged;
 use App\Modules\Identity\Models\User;
 use App\Modules\Mcp\Actions\StopConnection;
 use App\Modules\Mcp\Enums\StopReason;
 use App\Modules\Mcp\Models\McpGrant;
-use App\Modules\Rbac\Actions\RevokeRole;
 use App\Modules\Rbac\Events\SiteMembershipChanged;
-use App\Modules\Rbac\Models\Role;
-use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Http\Request;
@@ -82,22 +80,6 @@ function mcpStopLines(): array
 {
     return DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'mcp.connection.stopped')->orderBy('id')->get()
         ->map(fn (object $line): array => ['site_id' => $line->site_id, 'actor_id' => $line->actor_id, 'meta' => json_decode($line->meta, true)])->all();
-}
-
-/** An owner of website A takes a role of $user there, on the admin's own path. */
-function mcpTakeRole(User $user, string $role = 'editor'): User
-{
-    return app(Tenancy::class)->enter(1, function () use ($user, $role): User {
-        $owner = User::factory()->create();
-        $top = Role::findOrCreate('owner', PermissionRegistry::GUARD);
-        $top->forceFill(['level' => 90])->save();
-        $top->syncPermissions(PermissionRegistry::TENANT_PERMISSIONS);
-        $owner->assignRole($top);
-        test()->actingAs($owner);
-        app(RevokeRole::class)->handle($owner->fresh(), $user->fresh(), Role::findByName($role, PermissionRegistry::GUARD));
-
-        return $owner;
-    });
 }
 
 it('stops a connection for good, once, with one line in the website\'s log', function (): void {
@@ -227,22 +209,52 @@ it('keeps the old password when the connections could not be ended', function (C
     mcpWorks($this->a);
 })->with('ways to change a password');
 
-it('ends every connection of a person whose account goes back to its earlier address, and nobody else\'s', function (): void {
-    $other = mcpHeld(mcpStaff(1), MCP_SITE_A);
-    $reversals = app(EmailChangeReversals::class);
-    $user = $this->user->fresh();
-    $token = DB::transaction(function () use ($reversals, $user): ?string {
+/**
+ * The sign-in address of $user changes; returns the token that takes the account back.
+ *
+ * @param  bool  $ownApp  their authenticator app has been in place for long: such staff get the address back
+ */
+function mcpAddressMoved(User $user, bool $ownApp): string
+{
+    if ($ownApp) {
+        $user->forceFill(['two_factor_secret' => 'JBSWY3DPEHPK3PXP', 'two_factor_secret_set_at' => now()->subDays(30)])->save();
+    }
+
+    return (string) DB::transaction(function () use ($user): ?string {
         $from = $user->email;
         $user->forceFill(['email' => 'moved-'.$from])->save();
 
-        return $reversals->issue($user, $from, $user->email);
+        return app(EmailChangeReversals::class)->issue($user, $from, $user->email);
     });
+}
+
+it('ends every connection of a person whose account is taken back, whether or not its earlier address returns, and nobody else\'s', function (bool $ownApp, EmailReversalOutcome $outcome): void {
+    $other = mcpHeld(mcpStaff(1), MCP_SITE_A);
+    $earlier = $this->user->email;
+    $token = mcpAddressMoved($this->user->fresh(), $ownApp);
     mcpCall($this->a['token'])->assertOk();
 
-    expect($reversals->use((string) $token))->not->toBeNull();
+    expect(app(EmailChangeReversals::class)->use($token)?->outcome)->toBe($outcome);
+    $now = $this->user->fresh()->email;
+    expect($now === $earlier)->toBe($ownApp)->and($now)->not->toBe('moved-'.$earlier);
     mcpEnded($this->a);
     mcpEnded($this->b);
     mcpWorks($other);
+})->with([
+    'an authenticator app of their own: the address returns' => [true, EmailReversalOutcome::Restored],
+    'staff without one: the address does not return' => [false, EmailReversalOutcome::StaffWithoutApp],
+]);
+
+it('takes nothing back when the connections could not be ended', function (): void {
+    $token = mcpAddressMoved($this->user->fresh(), true);
+    $before = $this->user->fresh()->getAttributes();
+    Event::listen(PasswordChanged::class, fn () => throw new RuntimeException('a later listener fails'));
+
+    expect(fn () => app(EmailChangeReversals::class)->use($token))->toThrow(RuntimeException::class, 'a later listener fails');
+    expect($this->user->fresh()->getAttributes())->toBe($before)
+        ->and(app(EmailChangeReversals::class)->find($token))->not->toBeNull();
+    mcpWorks($this->a);
+    mcpWorks($this->b);
 });
 
 it('lets a person connect again after the password changed, with an application that registers anew', function (): void {

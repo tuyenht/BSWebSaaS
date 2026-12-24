@@ -7,10 +7,15 @@ use App\Modules\Mcp\Models\McpGrant;
 use App\Modules\Mcp\OAuth\ScopeRepository;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
+use Defuse\Crypto\Crypto;
+use Illuminate\Contracts\Encryption\Encrypter;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
 use Laravel\Passport\Bridge\Client as ClientEntity;
 use Laravel\Passport\Bridge\Scope;
+use Laravel\Passport\Passport;
 use League\OAuth2\Server\Exception\OAuthServerException;
 
 require_once __DIR__.'/helpers.php';
@@ -61,6 +66,15 @@ function mcpUsedAgo(int $seconds): void
     DB::table('oauth_access_tokens')->where('revoked', true)->update(['updated_at' => now()->subSeconds($seconds)]);
 }
 
+/** The refresh token $refresh as it would be, had it been given out $seconds earlier. */
+function mcpAged(string $refresh, int $seconds): string
+{
+    $key = Passport::tokenEncryptionKey(app(Encrypter::class));
+    $token = json_decode(Crypto::decryptWithPassword($refresh, $key), true);
+
+    return Crypto::encryptWithPassword((string) json_encode([...$token, 'expire_time' => $token['expire_time'] - $seconds]), $key);
+}
+
 it('gives an hour\'s token and a year\'s renewal for a code, never stored on the way', function (): void {
     $answer = mcpExchange(mcpCodeForm($this->mcp, mcpCode($this->user, $this->mcp, ['scope' => 'mcp:read mcp:import'])))->assertOk();
     $row = DB::table('oauth_access_tokens')->where('client_id', $this->mcp)->sole();
@@ -74,7 +88,8 @@ it('gives an hour\'s token and a year\'s renewal for a code, never stored on the
         ->and($answer->headers->getCookies())->toBe([])
         ->and($row->user_id)->toBe($this->user->id)
         ->and(json_decode($row->scopes, true))->toBe(['mcp:read', 'mcp:import'])
-        ->and((int) round(now()->diffInDays($renewal->expires_at)))->toBe(365);
+        ->and((int) round(now()->diffInDays($renewal->expires_at)))->toBe(365)
+        ->and(mcpGrant($this->mcp)->code_traded_at?->diffInSeconds(now()))->toBeLessThan(30);
 });
 
 it('does not show the person in the text of the token', function (): void {
@@ -208,6 +223,58 @@ it('treats a used refresh token whose row was purged as used', function (): void
 
     mcpRefused(mcpExchange(mcpRefreshForm($this->mcp, $first)), 'invalid_grant');
     expect(mcpLive($this->mcp))->toBe(['tokens' => 0, 'refresh' => 0])->and(mcpReuseLines())->toBe(1);
+});
+
+it('refuses the refresh tokens of an earlier consent and leaves the new ones alone', function (bool $cleaned): void {
+    $first = mcpExchange(mcpCodeForm($this->mcp, mcpCode($this->user, $this->mcp)))->json('refresh_token');
+    $second = mcpExchange(mcpRefreshForm($this->mcp, $first))->assertOk()->json('refresh_token');
+    $new = mcpExchange(mcpCodeForm($this->mcp, mcpCode($this->user, $this->mcp)))->assertOk()->json();
+    mcpUsedAgo(61);
+    if ($cleaned) {
+        DB::connection('pgsql_admin')->table('oauth_access_tokens')->where('client_id', $this->mcp)->where('revoked', true)->update(['expires_at' => now()->subDays(8)]);
+        Artisan::call('passport:purge', ['--expired' => true]);
+        expect(DB::table('oauth_refresh_tokens')->count())->toBe(1);
+    }
+
+    // both were given out an hour before the new consent; shown twice, they change nothing the second time either
+    foreach ([$first, $second, $second] as $old) {
+        mcpRefused(mcpExchange(mcpRefreshForm($this->mcp, mcpAged($old, 3600))), 'invalid_grant');
+    }
+    expect(mcpLive($this->mcp))->toBe(['tokens' => 1, 'refresh' => 1])->and(mcpReuseLines())->toBe(0);
+    mcpCall($new['access_token'])->assertOk();
+    mcpExchange(mcpRefreshForm($this->mcp, $new['refresh_token']))->assertOk();
+})->with(['their rows are there' => false, 'the clean-up removed their rows' => true]);
+
+it('tells an earlier consent by when the last code was traded, and ends the tokens when in doubt', function (?int $before, bool $ends): void {
+    $first = mcpExchange(mcpCodeForm($this->mcp, mcpCode($this->user, $this->mcp)))->json('refresh_token');
+    $issued = Carbon::parse(DB::table('oauth_refresh_tokens')->sole()->expires_at)->subDays(365);
+    mcpExchange(mcpRefreshForm($this->mcp, $first))->assertOk();
+    mcpUsedAgo(61);
+    app(Tenancy::class)->enter(1, fn () => DB::table('mcp_grants')->where('oauth_client_id', $this->mcp)
+        ->update(['code_traded_at' => $before === null ? null : $issued->addSeconds($before)]));
+
+    mcpRefused(mcpExchange(mcpRefreshForm($this->mcp, $first)), 'invalid_grant');
+    expect(mcpLive($this->mcp))->toBe($ends ? ['tokens' => 0, 'refresh' => 0] : ['tokens' => 1, 'refresh' => 1])
+        ->and(mcpReuseLines())->toBe($ends ? 1 : 0);
+})->with([
+    'given out after the code was traded' => [-3600, true],
+    'in the same second' => [0, true],
+    'before it by no more than two clocks may differ' => [5, true],
+    'before it by more' => [6, false],
+    'no trade is known' => [null, true],
+]);
+
+it('ends nothing when another application shows a used refresh token', function (): void {
+    $first = mcpExchange(mcpCodeForm($this->mcp, mcpCode($this->user, $this->mcp)))->json('refresh_token');
+    mcpExchange(mcpRefreshForm($this->mcp, $first))->assertOk();
+    $other = mcpRegistered();
+    mcpExchange(mcpCodeForm($other, mcpCode($this->user, $other)))->assertOk();
+    mcpUsedAgo(61);
+
+    mcpRefused(mcpExchange(mcpRefreshForm($other, $first)), 'invalid_grant');
+    expect(mcpLive($this->mcp))->toBe(['tokens' => 1, 'refresh' => 1])
+        ->and(mcpLive($other))->toBe(['tokens' => 1, 'refresh' => 1])
+        ->and(mcpReuseLines())->toBe(0);
 });
 
 it('names nobody as the one who used a code again, only whose connection it is', function (): void {
