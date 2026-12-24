@@ -20,6 +20,7 @@ use App\Modules\Admin\Livewire\Settings\Redirects;
 use App\Modules\Admin\Livewire\SocialSettings;
 use App\Modules\Admin\Livewire\Users\Concerns\ManagesInvitations;
 use App\Modules\Admin\Livewire\Users\Index as UsersIndex;
+use App\Modules\Admin\Support\DialogLock;
 use Illuminate\Support\Facades\Blade;
 use Livewire\Attributes\Renderless;
 
@@ -52,24 +53,30 @@ it('lets the page behind scroll again when the host takes an open dialog out of 
     $form = html_entity_decode(Blade::render('<x-bs-admin::modal state="pick" close="pick = null" title="Chọn"><p>Nội dung</p></x-bs-admin::modal>'), ENT_QUOTES | ENT_HTML5);
     $question = html_entity_decode(Blade::render('<x-bs-admin::confirm-dialog model="asking" title="Xóa?" ok="Xóa" confirm="confirmAsk" cancel="cancelAsk"><p>Một dòng</p></x-bs-admin::confirm-dialog>'), ENT_QUOTES | ENT_HTML5);
 
-    expect($form)->toContain('destroy() { if (this.open) { this.unlock(); } }')->toContain('} else { unlock(); }')
-        ->and($question)->toContain('destroy() { if (this.up) { document.body.style.overflow = ``; } }');
+    // one rule for both: a dialog closed, replaced or taken away under another one leaves the page locked.
+    // The question counts among the open dialogs, and nothing else in either lets the page go
+    foreach ([$form, $question] as $html) {
+        expect($html)->toContain(DialogLock::RELEASE)
+            ->toContain('data-bs-modal')
+            ->toContain("x-effect=\"if (open) { document.body.style.overflow = 'hidden'; } else { unlock(); }\"")
+            ->and(substr_count($html, 'document.body.style.overflow'))->toBe(2);
+    }
 });
 
 it('hides a question in the browser before its cancel reaches the server, and shows it again when the server asks again', function (): void {
     $html = html_entity_decode(Blade::render('<x-bs-admin::confirm-dialog model="asking" title="Xóa?" ok="Xóa" confirm="confirmAsk" cancel="cancelAsk"><p>Một dòng</p></x-bs-admin::confirm-dialog>'), ENT_QUOTES | ENT_HTML5);
 
-    expect($html)->toContain("open: \$wire.entangle('asking').live, shut: false, get up() { return !! this.open && ! this.shut; }")
-        ->toContain("this.\$watch('open', (v) => { if (v) { this.shut = false; } })")
+    expect($html)->toContain("flag: \$wire.entangle('asking').live, shut: false, get open() { return !! this.flag && ! this.shut; }")
+        ->toContain("this.\$watch('flag', (v) => { if (v) { this.shut = false; } })")
         ->toContain('dismiss() { this.shut = true; this.$wire.cancelAsk().catch(() => { this.shut = false; }); }')
-        ->toContain('x-show="up"', 'x-trap="up"', '@keydown.escape.window="up && dismiss()"', '@click="dismiss()"', 'x-on:click="dismiss()"')
+        ->toContain('x-show="open"', 'x-trap="open"', '@keydown.escape.window="open && dismiss()"', '@click="dismiss()"', 'x-on:click="dismiss()"')
         ->not->toContain('wire:click="cancelAsk"');
 });
 
 it('keeps a browser-state question as it was', function (): void {
     $html = html_entity_decode(Blade::render('<x-bs-admin::confirm-dialog state="ask" confirm="askOk()" cancel="askNo()"><p>Một dòng</p></x-bs-admin::confirm-dialog>'), ENT_QUOTES | ENT_HTML5);
 
-    expect($html)->toContain('@keydown.escape.window="up && askNo()"', '@click="askNo()"')
+    expect($html)->toContain('@keydown.escape.window="open && askNo()"', '@click="askNo()"')
         ->not->toContain('dismiss()');
 });
 
