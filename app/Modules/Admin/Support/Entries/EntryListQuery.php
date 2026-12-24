@@ -907,7 +907,7 @@ final class EntryListQuery
         $out = [];
         $this->authorIds = [];
         $standing = SitePersonName::standing('u.id', $this->siteId);
-        foreach (DB::select("select u.id, u.ulid, u.name, ({$standing->toSql()}) as standing from users u where u.id in ({$ids})", [...$standing->getBindings(), ...$bindings]) as $row) {
+        foreach (DB::select("select u.id, u.ulid, u.name, ({$standing->toSql()})::text as standing from users u where u.id in ({$ids})", [...$standing->getBindings(), ...$bindings]) as $row) {
             $row = (array) $row;
             $out[] = $this->knowAuthor(Cast::int($row['id'] ?? 0), Cast::string($row['ulid'] ?? ''), Cast::string($row['standing'] ?? ''), Cast::string($row['name'] ?? ''));
         }
