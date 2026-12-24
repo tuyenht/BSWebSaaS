@@ -13,6 +13,7 @@ use App\Modules\Forms\Components\FormComponent;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Theme\Components\BlockReference;
+use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\StyleProps;
 use App\Modules\Theme\Rendering\ArticleToc;
@@ -26,7 +27,7 @@ use Illuminate\Support\Facades\DB;
  * published shared block in it (this language, else the default one: ReusableBlockExpander), of the
  * blocks a post's layout puts beside and below it, an id the layout prints, or a heading of the table of
  * contents (known by its shape: the headings get their ids when the page is drawn). `#top` is the top of
- * any page.
+ * any page. A block hidden from visitors (HiddenBlocks) is no place: nobody is taken to it.
  *
  * The page's own blocks answer without a query; the shared blocks, then the layout's slots, are read only
  * when a link is still without a place. So are the ids two blocks print from what they show, one query
@@ -47,7 +48,7 @@ final readonly class PageAnchors
      */
     public function missing(array $wanted, array $blocks, string $locale, AnchorHost $host): array
     {
-        $blocks = array_values(array_filter($blocks, is_array(...)));
+        $blocks = array_values(array_filter(HiddenBlocks::visible($blocks), is_array(...)));
         $printed = [...StyleProps::LAYOUT_IDS, ...($host->post ? ArticleToc::LAYOUT_IDS : [])];
         $wanted = array_filter(array_unique($wanted), static fn (string $anchor): bool => strtolower($anchor) !== 'top');
         $left = array_filter($wanted, static fn (string $anchor): bool => ! in_array($anchor, $printed, true)
@@ -86,10 +87,11 @@ final readonly class PageAnchors
      */
     public function sharedNames(array $anchors, array $blocks, string $locale): array
     {
-        $ulids = $anchors === [] ? [] : BlockReference::ulids(array_values($blocks));
+        $blocks = HiddenBlocks::visible($blocks);
+        $ulids = $anchors === [] ? [] : BlockReference::ulids($blocks);
         if ($ulids !== []) {
             // all the bodies in one read (none when missing() has read them), then each block's own from those
-            $this->expander->expand(['blocks' => array_values($blocks)], [], $locale);
+            $this->expander->expand(['blocks' => $blocks], [], $locale);
         }
         $holders = [];
         foreach ($ulids as $ulid) {

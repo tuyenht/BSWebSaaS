@@ -13,6 +13,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Shared\Support\VietnameseFold;
 use App\Modules\Theme\Components\ButtonLink;
+use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\StyleProps;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\JoinClause;
@@ -458,7 +459,7 @@ final class ButtonActions
     }
 
     /**
-     * The parts of the page a button can scroll to: the blocks with an anchor, named by heading.
+     * The parts of the page a button can scroll to: the blocks visitors see with an anchor, named by heading.
      *
      * @param  array<array-key, mixed>  $blocks
      * @param  array<string, array<array-key, mixed>>  $schemas
@@ -467,7 +468,7 @@ final class ButtonActions
     private function anchors(array $blocks, array $schemas): array
     {
         $anchors = [];
-        foreach ($blocks as $block) {
+        foreach (HiddenBlocks::visible($blocks) as $block) {
             $props = is_array($block) && is_array($block['props'] ?? null) ? $block['props'] : [];
             $id = $props['anchor_id'] ?? null;
             $type = is_array($block) ? Cast::string($block['type'] ?? '') : '';

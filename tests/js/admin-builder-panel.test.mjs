@@ -293,6 +293,33 @@ test('a press made while a block is on its way waits for it, and is sent when no
     assert.equal(show(), 'features:ACD faq:1234');
 });
 
+test('a press waiting while the page is loaded anew is dropped, before the editor is drawn again', async (t) => {
+    const { b, calls, show } = slow(t, [letters('features', 'ABCD')]);
+    b.itemMove(0, 'items', 0, 1);
+    const press = b.itemDrop(0, 'items', 1);
+    await beat(5);
+    // «Tải bản mới nhất» sent behind the first press
+    b.pending++;
+    await beat(40);
+    Object.assign(b.$wire, { blocks: [letters('faq', '1234')], layoutEpoch: 2, layoutVersion: 9 });
+    b.pending--;
+    await press;
+    assert.deepEqual(calls, ['moveItemDown(0, items, 0)']);
+    assert.equal(show(), 'faq:1234');
+});
+
+test('a press behind a refused one waits for a dialog’s block sent right after the refusal', async (t) => {
+    const { b, calls, show } = slow(t, [letters('features', 'ABCD')]);
+    b.$wire.moveItemDown = async () => { calls.push('refused'); await beat(20); throw new Error('500'); };
+    b.itemMove(0, 'items', 0, 1);
+    const press = b.itemDrop(0, 'items', 0);
+    await beat(30);
+    b.placed({ detail: { at: await b.$wire.addBlock('cta', 0) }, preventDefault: () => {} });
+    await press;
+    assert.deepEqual(calls, ['refused', 'addBlock(cta)']);
+    assert.equal(show(), 'cta: features:ABCD');
+});
+
 test('a press that breaks does not hold up the next one', async (t) => {
     const { p, calls } = panel(t, 3);
     const count = p.itemCount;

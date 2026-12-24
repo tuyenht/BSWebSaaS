@@ -96,7 +96,7 @@ if (nonce && window.parent !== window && error) {
     gap.inert = true;
     let count = 0;
     let names = [];
-    let words = { pick: '', ins: '', insAt: '', pill: '', end: '', slPrev: '', slNext: '', slGo: '', slOf: '', slGroup: '', slTip: '' };
+    let words = { pick: '', ins: '', insAt: '', pill: '', end: '', slPrev: '', slNext: '', slGo: '', slOf: '', slGroup: '', slTip: '', off: '' };
     let chosen = null;
     let boxes = [];
     // how much larger than drawn the page is (1 / the frame's scale): real pixels to the page's own
@@ -148,12 +148,13 @@ if (nonce && window.parent !== window && error) {
             const i = Number.parseInt(el.dataset.pbI, 10);
             const r = el.getBoundingClientRect();
             const empty = el.hasAttribute('data-pb-empty');
+            const off = el.hasAttribute('data-pb-hidden');
             if (!Number.isInteger(i) || i < 0 || i >= count || (!empty && r.width === 0 && r.height === 0)) {
                 continue;
             }
-            const b = { x: r.left + window.scrollX, y: r.top + window.scrollY, r: r.right + window.scrollX, b: r.bottom + window.scrollY, empty };
+            const b = { x: r.left + window.scrollX, y: r.top + window.scrollY, r: r.right + window.scrollX, b: r.bottom + window.scrollY, empty, off };
             const was = found.get(i);
-            found.set(i, was ? { x: Math.min(was.x, b.x), y: Math.min(was.y, b.y), r: Math.max(was.r, b.r), b: Math.max(was.b, b.b), empty: was.empty && empty } : b);
+            found.set(i, was ? { x: Math.min(was.x, b.x), y: Math.min(was.y, b.y), r: Math.max(was.r, b.r), b: Math.max(was.b, b.b), empty: was.empty && empty, off } : b);
         }
         const width = document.documentElement.clientWidth;
         const drawn = Array.from(found.keys()).sort((a, b) => a - b);
@@ -168,7 +169,7 @@ if (nonce && window.parent !== window && error) {
         return Array.from({ length: count }, (_, i) => {
             const b = found.get(i);
 
-            return b ? { x: round(b.x), y: round(b.y), w: round((b.empty ? width : b.r) - (b.empty ? 0 : b.x)), h: round(b.b - b.y), empty: b.empty } : null;
+            return b ? { x: round(b.x), y: round(b.y), w: round((b.empty ? width : b.r) - (b.empty ? 0 : b.x)), h: round(b.b - b.y), empty: b.empty, off: b.off } : null;
         });
     };
 
@@ -337,6 +338,28 @@ if (nonce && window.parent !== window && error) {
         }
     };
 
+    // a block hidden from visitors: veiled and striped, with a pill saying so, its own button still
+    // choosing it; its button's name says it too
+    const hush = (pick, off) => {
+        const tag = pick.querySelector('.pbx-off');
+        if (off === (tag !== null)) {
+            return;
+        }
+        pick.classList.toggle('pbx-pick--off', off);
+        const name = words.pick.replace(':name', () => names[Number(pick.dataset.i)] ?? '');
+        pick.setAttribute('aria-label', off ? name + ' · ' + words.off : name);
+        if (!off) {
+            tag.remove();
+
+            return;
+        }
+        const pill = document.createElement('span');
+        pill.className = 'pbx-off';
+        pill.setAttribute('aria-hidden', 'true');
+        pill.textContent = words.off;
+        pick.append(pill);
+    };
+
     let queued = false;
     const place = () => {
         queued = false;
@@ -377,6 +400,7 @@ if (nonce && window.parent !== window && error) {
             if (el.classList.contains('pbx-pick')) {
                 el.style.height = (box.empty ? 0 : box.h) + 'px';
                 el.classList.toggle('pbx-pick--empty', box.empty);
+                hush(el, box.off);
             }
         }
         marks();

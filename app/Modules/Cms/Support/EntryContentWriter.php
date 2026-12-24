@@ -19,6 +19,7 @@ use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\SchemaImages;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use Closure;
@@ -39,7 +40,7 @@ use Illuminate\Support\Facades\Validator;
  * decision, made from what write() returns. write() runs in the caller's transaction and takes no
  * lock of its own.
  *
- * @phpstan-type EntryContent array{title: string, slug: string, blocks: list<array{type: string, props: array<array-key, mixed>}>, excerpt: string|null, seo_title: string|null, seo_description: string|null, og_image_id: int|null, author_name?: string|null, cover_alt?: string|null, focus_keyword?: string|null, template_override: string|null, cover_media_id: int|null, meta: array<array-key, mixed>, page_kind?: string|null}
+ * @phpstan-type EntryContent array{title: string, slug: string, blocks: list<array{type: string, props: array<array-key, mixed>, disabled?: true}>, excerpt: string|null, seo_title: string|null, seo_description: string|null, og_image_id: int|null, author_name?: string|null, cover_alt?: string|null, focus_keyword?: string|null, template_override: string|null, cover_media_id: int|null, meta: array<array-key, mixed>, page_kind?: string|null}
  */
 final readonly class EntryContentWriter
 {
@@ -183,11 +184,12 @@ final readonly class EntryContentWriter
             return null;
         }
 
-        // Stored exactly as the editor stores a block: its type and its props, nothing else.
+        // Stored exactly as the editor stores a block: its type, its props and whether it is hidden from
+        // visitors, nothing else.
         $normalized = [];
         foreach ($blocks as $block) {
             if (is_array($block) && is_string($block['type'] ?? null)) {
-                $normalized[] = ['type' => $block['type'], 'props' => is_array($block['props'] ?? null) ? $block['props'] : []];
+                $normalized[] = ['type' => $block['type'], 'props' => is_array($block['props'] ?? null) ? $block['props'] : []] + HiddenBlocks::keyOf($block);
             }
         }
 

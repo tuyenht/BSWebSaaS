@@ -110,6 +110,7 @@ use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\SlideButtons;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
@@ -1935,6 +1936,43 @@ final class Editor extends Component
         return $at;
     }
 
+    /**
+     * «Ẩn / hiện với khách» on a block in «Trình dựng»: the block stays in its place, and visitors do not
+     * get it ($hide true) or get it again (false); unsaved. The wanted state is named, so the same press
+     * sent twice changes nothing more. A shared block's place is not offered the button (board 27), so it
+     * is only ever shown again here.
+     */
+    public function hideBlock(int $index, mixed $hide): void
+    {
+        $this->authorizeEditing();
+        $block = $this->prose ? null : ($this->blocks[$index] ?? null);
+        if (! is_array($block) || ! is_bool($hide) || HiddenBlocks::is($block) === $hide || ($hide && BlockReference::is($block))) {
+            return;
+        }
+        unset($block[HiddenBlocks::KEY]);
+        if ($hide) {
+            $block[HiddenBlocks::KEY] = true;
+        }
+        // the keys in the order an opened layout has them: shown again, the block is what it was
+        $block = BlockIds::keysOf($block) + $block;
+        $blocks = $this->blocks;
+        $blocks[$index] = $block;
+        if ($hide && ! $this->fitsSave($blocks)) {
+            $this->refuseTooBig();
+
+            return;
+        }
+        $this->resetErrorBag('blocks');
+        $this->blocks = $blocks;
+        $this->dispatch('bs-toast', text: Cast::string(__($hide ? 'entries.pb.hid' : 'entries.pb.shown')));
+    }
+
+    /** This screen marks a hidden block and shows it again (hideBlock). */
+    private function pasteKeepsHidden(): bool
+    {
+        return true;
+    }
+
     /** A page body is checked as its save checks it (shared blocks new to the page must be this website's). */
     private function pasteRule(): ValidPageJson
     {
@@ -2309,8 +2347,9 @@ final class Editor extends Component
         if (! $quiet) {
             $this->dispatch('bs-toast', text: Cast::string(__('entries.ed.block_removed')));
         }
-        // No block left, or only one formatted text: the body is written text again, in «Soạn thảo».
-        if ($blocks === [] || (count($blocks) === 1 && $blocks[0]['type'] === EntryProseBody::TYPE)) {
+        // No block left, or only one formatted text: the body is written text again, in «Soạn thảo» (one
+        // hidden from visitors stays a block: written text could not say so).
+        if ($blocks === [] || (count($blocks) === 1 && $blocks[0]['type'] === EntryProseBody::TYPE && ! HiddenBlocks::is($blocks[0]))) {
             /** @var array<string, mixed> $props */
             $props = $blocks === [] ? [] : $blocks[0]['props'];
             $html = $props['html'] ?? '';
@@ -2909,7 +2948,8 @@ final class Editor extends Component
 
     /**
      * Public-facing fields still empty on this post — said up front so the author fills them
-     * before a reviewer has to send it back. Only what the storefront actually shows for a post.
+     * before a reviewer has to send it back. Only what the storefront actually shows for a post (a
+     * layout whose blocks are all hidden shows nothing).
      *
      * @return list<string>
      */
@@ -2919,7 +2959,7 @@ final class Editor extends Component
         if ($this->coverUlid === '') {
             $missing[] = __('admin.wfb.missing_cover');
         }
-        if ($this->prose ? EntryProseBody::isBlank($this->bodyHtml) : $this->blocks === []) {
+        if ($this->prose ? EntryProseBody::isBlank($this->bodyHtml) : HiddenBlocks::visible($this->blocks) === []) {
             $missing[] = __('admin.wfb.missing_body');
         }
 

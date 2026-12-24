@@ -11,6 +11,7 @@ use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\SlideButtons;
 use Closure;
 use Illuminate\Contracts\Validation\ValidationRule;
@@ -148,6 +149,13 @@ final readonly class ValidPageJson implements ValidationRule
             if (! is_string($type) || ! $this->registry->has($type) || (! $this->slots && $this->registry->slotOnly($type))) {
                 $shown = is_string($type) ? $type : '?';
                 $fail(__('entries.err_block_unsupported', ['type' => $shown]));
+
+                return;
+            }
+
+            // hidden from visitors is said by `disabled: true` alone: anything else would leave it unclear
+            if (HiddenBlocks::malformed($block)) {
+                $fail(__('entries.err_block_invalid', ['position' => $position]));
 
                 return;
             }

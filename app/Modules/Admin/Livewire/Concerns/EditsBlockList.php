@@ -21,6 +21,7 @@ use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SchemaImages;
 use App\Modules\Theme\Components\SlideButtons;
@@ -248,8 +249,8 @@ trait EditsBlockList
 
             return;
         }
-        // a copy is a block of its own wherever it goes: it takes no block id along
-        $stored = ['type' => $stored['type'], 'props' => $stored['props']];
+        // a copy is a block of its own wherever it goes: it takes no block id along (a hidden one stays hidden)
+        $stored = ['type' => $stored['type'], 'props' => $stored['props']] + HiddenBlocks::keyOf($stored);
         $json = json_encode($stored, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $name = $this->clipNameOf($stored);
         if ($json === false || strlen($json) > ValidPageJson::MAX_BYTES || ! app(BuilderClipboard::class)->putBlock($stored, $name)) {
@@ -268,8 +269,9 @@ trait EditsBlockList
      * is taken as a saved block opens: what it names is looked up in this website and what is gone is said
      * (BuilderClipboard::pastable), then put in the editor's form (layoutForEditor). Then come the save's
      * checks (LayoutForStorage, the screen's ValidPageJson rule) and the screen's own limits (pastePlaced:
-     * the most blocks, the most shared blocks, the size of the whole layout). Returns where it went, or
-     * null when nothing was pasted (the reason is said).
+     * the most blocks, the most shared blocks, the size of the whole layout). A hidden block stays hidden
+     * only where the screen can show it again (pasteKeepsHidden). Returns where it went, or null when
+     * nothing was pasted (the reason is said).
      */
     public function pasteBlock(): ?int
     {
@@ -295,6 +297,9 @@ trait EditsBlockList
             return null;
         }
 
+        if (! $this->pasteKeepsHidden()) {
+            unset($taken['block'][HiddenBlocks::KEY]);
+        }
         $dropped = $taken['dropped'];
         $block = $this->normalizeBlocks([$taken['block']])[0] ?? null;
         if ($block === null) {
@@ -1098,6 +1103,7 @@ trait EditsBlockList
     /**
      * The stored blocks in the editor's form: each its type and props (numbers pulled into range), and
      * its lists renumbered (BlockLists: a body stored with other keys opens as 0..n-1), and
+     * `disabled` while it is hidden from visitors, and
      * its block id and source id when well-formed (BlockIds; a malformed one is dropped here and a host
      * that keeps ids gives a new one when the layout opens).
      *
@@ -1172,6 +1178,12 @@ trait EditsBlockList
      * @return list<string>
      */
     abstract private function pasteKinds(): array;
+
+    /** Whether a hidden block is pasted hidden: only on a screen that marks it and can show it again. */
+    private function pasteKeepsHidden(): bool
+    {
+        return false;
+    }
 
     /**
      * A pasted block goes at the end of the layout, its form open (the page editor has its own place for it); refused when the layout holds the most

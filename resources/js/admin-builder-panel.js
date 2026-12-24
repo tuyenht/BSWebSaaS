@@ -189,6 +189,8 @@ export function panelParts() {
                     while ((this.busy || this.pending > 0) && !job.gone) {
                         await new Promise((done) => setTimeout(done, 30));
                     }
+                    // the answer may have loaded another layout, which drops the presses waiting
+                    this.track?.();
                     if (!job.gone) {
                         await run(job);
                     }
@@ -209,6 +211,9 @@ export function panelParts() {
 
                 return true;
             } catch {
+                // a dialog's block that waited behind it is sent now: known before the next press goes
+                await new Promise((done) => setTimeout(done, 30));
+
                 return false;
             } finally {
                 waiting = waiting.filter((other) => other !== job);

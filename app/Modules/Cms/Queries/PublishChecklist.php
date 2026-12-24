@@ -20,6 +20,7 @@ use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\SlideButtons;
 use Illuminate\Support\Facades\DB;
 
@@ -38,7 +39,7 @@ use Illuminate\Support\Facades\DB;
  * left in another language's version (owner 01/12: a reminder, not a stop), a picture with no description,
  * a button with nowhere to go, a link to a place (#anchor) the page does not have (PageAnchors), a link to
  * a page the website does not have, a shared block still a draft or without this language, a background
- * video with no picture before it, more than one Hero, a language with no content.
+ * video with no picture before it, more than one Hero, a language with no content or with every block hidden.
  *
  * What the save already refuses (a type the website does not know, an unsafe link, a malformed button,
  * a block only a slot may hold) cannot be in a stored body, so it is not checked again.
@@ -157,13 +158,21 @@ final readonly class PublishChecklist
      */
     private function run(array $bodies, bool $warn, AnchorHost $host): array
     {
+        // a language with a block of its own, hidden or not
+        $held = array_map(static fn (array $blocks): bool => $blocks !== [], $bodies);
+        $any = in_array(true, $held, true);
+        // a block hidden from visitors is not published: nothing is said about it, and a language with
+        // nothing else shows an empty page (the places of the others stay the editor's)
+        $bodies = array_map(static fn (array $blocks): array => array_filter($blocks, static fn (mixed $block): bool => ! HiddenBlocks::is($block)), $bodies);
         $refs = $this->references($bodies, $warn);
         $out = [];
-        $any = array_any($bodies, static fn (array $blocks): bool => $blocks !== []);
         foreach ($bodies as $locale => $blocks) {
             if ($blocks === []) {
-                // a language with a version of its own but nothing in it: visitors choosing it see an empty page
-                if ($warn && $any) {
+                if ($warn && $held[$locale]) {
+                    // every block hidden: visitors see an empty page, also where it is the page's only language
+                    $out[] = self::item('warn', $locale, null, __('entries.pf.all_hidden', ['lang' => self::language($locale)]));
+                } elseif ($warn && $any) {
+                    // a language with a version of its own but nothing in it: visitors choosing it see an empty page
                     $out[] = self::item('warn', $locale, null, __('entries.pf.empty_locale', ['lang' => self::language($locale)]));
                 }
 
@@ -445,7 +454,7 @@ final readonly class PublishChecklist
      * What the rules need from the database, read once for every language and block: at most five
      * queries (three for the errors alone), each only when a block asks.
      *
-     * @param  array<string, list<array<array-key, mixed>>>  $bodies
+     * @param  array<string, array<int, array<array-key, mixed>>>  $bodies
      * @return array{forms: array<string, true>, categories: array<string, true>, blocks: array<string, array{status: string, locales: list<string>, name: string}>, alts: array<int, array<string, string>>, paths: array<string, true>}
      */
     private function references(array $bodies, bool $warn): array
@@ -582,7 +591,7 @@ final readonly class PublishChecklist
     /**
      * The links of each block that lead to a place the page in $locale does not have, each said once.
      *
-     * @param  list<array<array-key, mixed>>  $blocks
+     * @param  array<int, array<array-key, mixed>>  $blocks
      * @return array<int, list<array{string, string}>> the block's place → its links (anchor, words)
      */
     private function lostLinks(string $locale, array $blocks, AnchorHost $host): array
