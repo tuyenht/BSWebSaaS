@@ -7,6 +7,7 @@ use App\Modules\Admin\Support\Categories\CategoryDeletePreview;
 use App\Modules\Admin\Support\Categories\CategoryMoveTargets;
 use App\Modules\Admin\Support\Categories\CategoryScreen;
 use App\Modules\Admin\Support\Categories\CategorySections;
+use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Actions\Menus\SaveMenu;
 use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
 use App\Modules\Cms\Data\TaxonomyData;
@@ -336,11 +337,12 @@ it('asks before posts that are all in the Trash change section, as the action it
     $preview = fn (Taxonomy $category, ?Taxonomy $into, bool $merge = false): array => cxCall($this->editor, 'deletePreview', 'tin-tuc', $category->ulid, 'lift', $into?->ulid, $merge, 'reassign');
 
     // an approval workflow keeps them in their section: no other place is offered, nothing is announced as leaving
-    cxIn(1, fn () => Workflow::query()->create(['key' => 'review', 'name' => 'Duyệt bài', 'applies_to_type' => 'posts', 'is_active' => true]));
+    cxIn(1, fn () => Workflow::query()->create(['key' => 'review', 'name' => 'Duyệt bài', 'applies_to_type' => 'tin-tuc', 'is_active' => true]));
     $governed = $places($moved);
     expect($governed)->toMatchArray(['items' => 0, 'governed' => true])
         ->and($governed['options']['Công trình'])->toMatchArray(['ok' => false, 'reason' => 'workflow_governed'])
         ->and($governed['options']['Thông cáo'])->toMatchArray(['ok' => true, 'confirm' => false])
+        ->and(cxCall($this->editor, 'move', 'tin-tuc', $moved->ulid, $projects->ulid, 0, true)['reason'])->toBe('workflow_governed')
         ->and($preview($deleted, null))->toMatchArray(['items' => 0, 'held' => true, 'governed' => true, 'sectionChange' => false]);
     cxIn(1, fn () => Workflow::query()->where('key', 'review')->update(['is_active' => false]));
 
@@ -353,6 +355,23 @@ it('asks before posts that are all in the Trash change section, as the action it
         ->and(cxCall($this->editor, 'merge', 'tin-tuc', $merged->ulid, $site->ulid, true)['ok'])->toBeTrue()
         ->and($preview($deleted, $site))->toMatchArray(['sectionChange' => true, 'leavingItems' => 0])
         ->and(cxCall($this->editor, 'delete', 'tin-tuc', $deleted->ulid, null, 'reassign', $site->ulid, true)['ok'])->toBeTrue();
+});
+
+it('says a product category still holds products that are in the Trash', function (): void {
+    cxIn(1, fn () => SiteModule::create(['module_key' => 'catalog', 'enabled' => true]));
+    app()->forgetScopedInstances(); // a new request: the site's modules are read again
+    $keeper = cxUser(['taxonomies.manage', 'catalog.view']);
+    [$held, $empty] = cxIn(1, function (): array {
+        $held = cxCreate('Máy tiện', vocabulary: 'product_cat');
+        $product = Product::query()->create(['status' => 'draft']);
+        $product->assignCategories([$held->id]);
+        $product->delete();
+
+        return [$held, cxCreate('Máy phay', vocabulary: 'product_cat')];
+    });
+
+    expect(cxCall($keeper, 'deletePreview', 'catalog', $held->ulid))->toMatchArray(['ok' => true, 'items' => 0, 'held' => true, 'inTrash' => true, 'governed' => false, 'sectionChange' => false])
+        ->and(cxCall($keeper, 'deletePreview', 'catalog', $empty->ulid))->toMatchArray(['ok' => true, 'items' => 0, 'held' => false, 'inTrash' => false]);
 });
 
 it('finds categories by name whatever the accents', function (): void {

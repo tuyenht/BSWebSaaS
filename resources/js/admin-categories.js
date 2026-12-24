@@ -447,13 +447,14 @@ window.Alpine.data('bsCategories', (cfg) => {
             }
             const o = m.to;
             const pos = o.key === null ? this.kidsOf(null).length : this.kidsOf(o.key).filter((c) => c.key !== m.k).length;
+            const label = this.mvBtn;   // the question's button says what the dialog's own button said
             this.mv = null;
             if (o.confirm) {
                 this.askOpen({
                     title: fill(t.cxTitle, { name: m.name, section: o.groupLabel }),
                     lead: fill(t.cxText, { section: o.groupLabel }),
                     lines: [fill(m.items ? t.cxLine : t.cxTrashLine, { n: m.items, from: cfg.label, section: o.groupLabel })],
-                    ok: m.items ? fill(t.cxOk, { n: m.items, section: o.groupLabel }) : t.mvPick,
+                    ok: label,
                 }, () => this.doMove(m.k, o.key, pos, true));
                 return;
             }
