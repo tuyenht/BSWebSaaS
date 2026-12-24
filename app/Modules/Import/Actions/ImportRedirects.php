@@ -13,6 +13,7 @@ use App\Modules\Import\Data\ImportedRedirect;
 use App\Modules\Import\Data\ImportItemResult;
 use App\Modules\Import\Data\ImportReport;
 use App\Modules\Import\Enums\ImportOutcome;
+use App\Modules\Import\Enums\ImportProblem;
 use App\Modules\Import\Models\ImportItem;
 use App\Modules\Import\Support\ImportContext;
 use App\Modules\Import\Support\ImportLedger;
@@ -47,8 +48,9 @@ use Throwable;
  * Two lists for one website run one after the other (RedirectImport::takeTurn, before anything is read).
  *
  * Refused as a whole as ImportEntryDrafts is. A database or programming fault undoes the whole list
- * (nothing of it is kept) and is logged without its addresses. Call it outside any website context.
- * Holds no state.
+ * (nothing of it is kept) and is logged without its addresses. When the batch's `stopAt` has passed the
+ * list is not begun at all, and once begun it is finished. Every row not added has one ImportProblem
+ * beside its sentence. Call it outside any website context. Holds no state.
  */
 final readonly class ImportRedirects
 {
@@ -82,6 +84,10 @@ final readonly class ImportRedirects
         };
         $run = $this->runs->start($siteId, $batch, RedirectImport::MAX_ROWS, $actor, $authorize);
 
+        if ($batch->timeIsUp()) {
+            return $this->runs->finish($siteId, $run, $actor, self::all($batch, ImportOutcome::NotReached, (string) __('import.not_reached'), ImportProblem::NotReached), $batch->connection);
+        }
+
         try {
             $results = $this->context->asMember($siteId, $actor, function () use ($siteId, $batch, $run, $authorize): array {
                 $authorize();
@@ -89,18 +95,18 @@ final readonly class ImportRedirects
                 return $this->bring($siteId, $batch, $run?->id);
             }, keep: $run !== null);
         } catch (SiteNotActive) {
-            $results = self::all($batch, ImportOutcome::NotReached, (string) __('import.not_reached'));
+            $results = self::all($batch, ImportOutcome::NotReached, (string) __('import.website_closed'), ImportProblem::WebsiteClosed);
         } catch (AuthorizationException $refused) {
-            $results = self::all($batch, ImportOutcome::Failed, $refused->getMessage());
+            $results = self::all($batch, ImportOutcome::Failed, $refused->getMessage(), ImportProblem::Forbidden);
         } catch (Throwable $e) {
             $lost = $this->context->fault($e, ['site_id' => $siteId, 'run' => $run?->ulid]);
-            $results = self::all($batch, ImportOutcome::Failed, (string) __($lost ? 'import.connection_lost' : 'import.fault'));
+            $results = self::all($batch, ImportOutcome::Failed, (string) __($lost ? 'import.connection_lost' : 'import.fault'), $lost ? ImportProblem::ConnectionLost : ImportProblem::Fault);
         }
         if ($run === null) {
             $results = array_map(static fn (ImportItemResult $result): ImportItemResult => $result->undone(), $results);
         }
 
-        return $this->runs->finish($siteId, $run, $actor, $results);
+        return $this->runs->finish($siteId, $run, $actor, $results, $batch->connection);
     }
 
     /**
@@ -121,15 +127,15 @@ final readonly class ImportRedirects
         foreach ($batch->items as $index => $item) {
             $locale = $item->locale === '' ? $this->locales->default() : strtolower($item->locale);
             $address = self::address($item, $host, $hosts);
-            $problem = match (true) {
-                trim($item->from) === '' => (string) __('admin.rd.err_from_empty'),
-                $address === null || ! SourceAddress::readable($item->to) || strlen($item->to) > SourceAddress::MAX_LENGTH => (string) __('import.address_unreadable'),
-                ! in_array($item->code, ['', '301', '302'], true) => (string) __('import.redirect_kind'),
-                preg_match(self::LOCALE, $locale) !== 1 => (string) __('entries.change_err_locale_disabled'),
+            $unread = match (true) {
+                trim($item->from) === '' => [ImportProblem::FieldsInvalid, 'admin.rd.err_from_empty'],
+                $address === null || ! SourceAddress::readable($item->to) || strlen($item->to) > SourceAddress::MAX_LENGTH => [ImportProblem::FieldsInvalid, 'import.address_unreadable'],
+                ! in_array($item->code, ['', '301', '302'], true) => [ImportProblem::FieldsInvalid, 'import.redirect_kind'],
+                preg_match(self::LOCALE, $locale) !== 1 => [ImportProblem::LanguageOff, 'entries.change_err_locale_disabled'],
                 default => null,
             };
-            if ($problem !== null) {
-                $results[$index] = new ImportItemResult($index + 1, $item->from, ImportOutcome::Failed, $problem);
+            if ($unread !== null) {
+                $results[$index] = new ImportItemResult($index + 1, $item->from, ImportOutcome::Failed, (string) __($unread[1]), code: $unread[0]);
 
                 continue;
             }
@@ -151,17 +157,17 @@ final readonly class ImportRedirects
         foreach ($rows as $index => $row) {
             $item = $batch->items[$index];
             if ($row->status === 'created') {
-                $problem = $gone[$index] ?? self::left(ImportLedger::sameText($row, self::textHash($item)));
+                [$code, $problem] = $gone[$index] ?? self::left(ImportLedger::sameText($row, self::textHash($item)));
                 $settled[] = ['id' => $row->id, 'status' => 'created', 'problem' => $problem];
-                $results[$index] = new ImportItemResult($index + 1, $item->from, ImportOutcome::Skipped, $problem, $row->ulid);
+                $results[$index] = new ImportItemResult($index + 1, $item->from, ImportOutcome::Skipped, $problem, $row->ulid, code: $code);
 
                 continue;
             }
             if (isset($unfit[$index])) {
-                [$outcome, $problem] = $unfit[$index];
+                [$outcome, $problem, $code] = $unfit[$index];
                 $settled[] = ['id' => $row->id, 'status' => $outcome === ImportOutcome::Skipped ? 'skipped' : 'failed', 'problem' => $problem, 'address' => $wanted[$index]['address']];
                 // a trial's row is undone with it
-                $results[$index] = new ImportItemResult($index + 1, $item->from, $outcome, $problem, $runId === null ? null : $row->ulid);
+                $results[$index] = new ImportItemResult($index + 1, $item->from, $outcome, $problem, $runId === null ? null : $row->ulid, code: $code);
 
                 continue;
             }
@@ -179,21 +185,26 @@ final readonly class ImportRedirects
                 ? ['id' => $row->id, 'status' => 'created', 'problem' => null, 'hash' => self::textHash($item), 'address' => $address]
                 : ['id' => $row->id, 'status' => 'failed', 'problem' => $problem, 'address' => $address];
             $results[$index] = new ImportItemResult($index + 1, $item->from,
-                $problem === null ? ImportOutcome::Created : ImportOutcome::Failed, $problem, $row->ulid);
+                $problem === null ? ImportOutcome::Created : ImportOutcome::Failed, $problem, $row->ulid, code: match (true) {
+                    $problem === null => null,
+                    ! $this->locales->isEnabled($wanted[$index]['locale']) => ImportProblem::LanguageOff,
+                    default => ImportProblem::FieldsInvalid,
+                });
         }
         $this->ledger->settle($runId, $settled);
         foreach ($again as $index => $stands) {
             if ($results[$stands]->outcome === ImportOutcome::Failed) {
                 // nothing came of the first one, so this row is not one imported before
                 $results[$index] = new ImportItemResult($index + 1, $batch->items[$index]->from, ImportOutcome::Failed,
-                    (string) __('import.repeat_of_refused', ['line' => $stands + 1]));
+                    (string) __('import.repeat_of_refused', ['line' => $stands + 1]), code: ImportProblem::FieldsInvalid);
 
                 continue;
             }
             // what was said of the address itself holds for its second row too
-            $said = isset($gone[$stands]) || ($unfit[$stands][0] ?? null) === ImportOutcome::Skipped ? $results[$stands]->problem : null;
-            $results[$index] = new ImportItemResult($index + 1, $batch->items[$index]->from, ImportOutcome::Skipped,
-                $said ?? self::left(self::textHash($batch->items[$stands]) === self::textHash($batch->items[$index])));
+            [$code, $problem] = isset($gone[$stands]) || ($unfit[$stands][0] ?? null) === ImportOutcome::Skipped
+                ? [$results[$stands]->code, $results[$stands]->problem]
+                : self::left(self::textHash($batch->items[$stands]) === self::textHash($batch->items[$index]));
+            $results[$index] = new ImportItemResult($index + 1, $batch->items[$index]->from, ImportOutcome::Skipped, $problem, code: $code);
         }
         ksort($results);
 
@@ -208,7 +219,7 @@ final readonly class ImportRedirects
      *
      * @param  array<int, ImportItem>  $rows
      * @param  list<string>  $hosts  this website's own names
-     * @return array<int, string>
+     * @return array<int, array{0: ImportProblem, 1: string}>
      */
     private function gone(array $rows, array $hosts): array
     {
@@ -226,7 +237,9 @@ final readonly class ImportRedirects
         );
         $live = $this->addresses->live(array_values($pages));
 
-        return array_map(static fn (array $page): string => (string) __(isset($live[SiteAddresses::key(...$page)]) ? 'import.redirect_not_needed' : 'import.redirect_deleted'), $pages);
+        return array_map(static fn (array $page): array => isset($live[SiteAddresses::key(...$page)])
+            ? [ImportProblem::AlreadyHere, (string) __('import.redirect_not_needed')]
+            : [ImportProblem::DraftDeleted, (string) __('import.redirect_deleted')], $pages);
     }
 
     /**
@@ -238,20 +251,20 @@ final readonly class ImportRedirects
      * @param  ImportBatch<ImportedRedirect>  $batch
      * @param  array<int, array{locale: string, address: SourceAddress}>  $new
      * @param  list<string>  $hosts  this website's own names
-     * @return array<int, array{0: ImportOutcome, 1: string}>
+     * @return array<int, array{0: ImportOutcome, 1: string, 2: ImportProblem}>
      */
     private function unfit(ImportBatch $batch, array $new, array $hosts): array
     {
         $unfit = $from = $to = [];
         foreach ($new as $index => ['locale' => $locale, 'address' => $address]) {
             if ($address->hasQuery) {
-                $unfit[$index] = [ImportOutcome::Failed, (string) __('import.address_query')];
+                $unfit[$index] = [ImportOutcome::Failed, (string) __('import.address_query'), ImportProblem::FieldsInvalid];
             } elseif ($this->locales->isEnabled($locale)) {
                 $item = $batch->items[$index];
                 $old = $this->book->oldPath($item->from, $locale, $hosts);
                 $leads = $this->book->oldPath($item->to, $locale, $hosts);
                 if ($old !== null && $this->addresses->place($locale, $old) !== [$locale, $old]) {
-                    $unfit[$index] = [ImportOutcome::Failed, (string) __('import.address_prefixed')];
+                    $unfit[$index] = [ImportOutcome::Failed, (string) __('import.address_prefixed'), ImportProblem::FieldsInvalid];
 
                     continue;
                 }
@@ -266,12 +279,12 @@ final readonly class ImportRedirects
         $live = $this->addresses->live([...array_values($from), ...array_values($to)]);
         foreach ($to as $index => $place) {
             if (! isset($live[SiteAddresses::key(...$place)])) {
-                $unfit[$index] = [ImportOutcome::Failed, (string) __('import.target_not_live')];
+                $unfit[$index] = [ImportOutcome::Failed, (string) __('import.target_not_live'), ImportProblem::FieldsInvalid];
             }
         }
         foreach ($from as $index => $place) {
             if (isset($live[SiteAddresses::key(...$place)])) {
-                $unfit[$index] = [ImportOutcome::Skipped, (string) __('import.redirect_not_needed')];
+                $unfit[$index] = [ImportOutcome::Skipped, (string) __('import.redirect_not_needed'), ImportProblem::AlreadyHere];
             }
         }
 
@@ -297,10 +310,16 @@ final readonly class ImportRedirects
         });
     }
 
-    /** Why a redirect imported before was left alone. */
-    private static function left(bool $same): string
+    /**
+     * Why a redirect imported before was left alone.
+     *
+     * @return array{0: ImportProblem, 1: string}
+     */
+    private static function left(bool $same): array
     {
-        return (string) __($same ? 'import.already_here' : 'import.redirect_changed');
+        return $same
+            ? [ImportProblem::AlreadyHere, (string) __('import.already_here')]
+            : [ImportProblem::SourceChanged, (string) __('import.redirect_changed')];
     }
 
     /** What a redirect leads to, compared at the next import: SHA-256 (hex) of the new address and the kind. */
@@ -313,11 +332,11 @@ final readonly class ImportRedirects
      * @param  ImportBatch<ImportedRedirect>  $batch
      * @return list<ImportItemResult>
      */
-    private static function all(ImportBatch $batch, ImportOutcome $outcome, string $problem): array
+    private static function all(ImportBatch $batch, ImportOutcome $outcome, string $problem, ImportProblem $code): array
     {
         $results = [];
         foreach ($batch->items as $index => $item) {
-            $results[] = new ImportItemResult($index + 1, $item->from, $outcome, $problem);
+            $results[] = new ImportItemResult($index + 1, $item->from, $outcome, $problem, code: $code);
         }
 
         return $results;

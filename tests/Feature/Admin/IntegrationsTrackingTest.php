@@ -404,13 +404,26 @@ it('«Khôi phục» on a website that never saved the page writes no tracking s
     expect(itrTracking())->toBeNull();
 });
 
+it('warns that data is collected unasked only for a tool that runs without consent', function (): void {
+    $admin = itrAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)->set('consentMode', 'off')
+            ->call('toggle', 'meta')->set('ids.meta', '481920735560284')
+            ->call('toggle', 'gads')->set('ids.gads', 'AW-123456789')->assertDontSee(__('admin.int.consent_ga_unasked'))
+            ->call('toggle', 'ga4')->assertDontSee(__('admin.int.consent_ga_unasked'))   // switched on, its id not typed yet
+            ->set('ids.ga4', 'G-8XY2AVML7Q')->assertSee(__('admin.int.consent_ga_unasked'))
+            ->set('consentMode', 'strict')->assertDontSee(__('admin.int.consent_ga_unasked'))->assertSee(__('admin.int.sec_consent_on'));
+    });
+});
+
 it('stores the consent mode and when «Tắt hỏi» was chosen', function (): void {
     $admin = itrAdmin();
 
     app(Tenancy::class)->enter(1, function () use ($admin): void {
         Livewire::actingAs($admin)->test(IntegrationsSettings::class)
             ->call('toggle', 'meta')->set('ids.meta', '481920735560284')
-            ->set('consentMode', 'off')->assertSee('chưa xin phép')
+            ->set('consentMode', 'off')->assertSee('không chạy với khách nào')->assertDontSee(__('admin.int.consent_ga_unasked'))
             ->call('save')->assertHasNoErrors();
     });
     $first = itrTracking();

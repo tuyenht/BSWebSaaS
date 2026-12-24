@@ -19,6 +19,8 @@ use Illuminate\Support\Facades\Storage;
  * months it said; the CV is kept for the smaller of that and the field's setting when it arrives, and the
  * consent kept with the lead says the same number. From a page that said none of the periods no CV is
  * kept, and the visitor is told a file was missed; the lead always is. What is written then never changes.
+ * A refused CV leaves a row with its name, which ends as a kept one's does: with the months agreed, else
+ * after the shortest of the periods.
  */
 
 const CKP_CONSENT = 'Tôi đồng ý cho website lưu thông tin trên.';
@@ -49,12 +51,12 @@ function ckpForm(array $cv = ['cv' => 6], string $kind = 'cv'): Form
     });
 }
 
-/** Sends the form with one PDF per key of $files; $shown is what the page posts as `_cv_months`. @param list<string> $files */
-function ckpSend(mixed $shown, array $files = ['cv']): void
+/** Sends the form with $each PDFs per key of $files; $shown is what the page posts as `_cv_months`. @param list<string> $files */
+function ckpSend(mixed $shown, array $files = ['cv'], int $each = 1): void
 {
     $sent = [];
     foreach ($files as $key) {
-        $sent[$key] = [UploadedFile::fake()->createWithContent('CV.pdf', "%PDF-1.4\n".str_repeat('x', 64))];
+        $sent[$key] = array_map(fn (): UploadedFile => UploadedFile::fake()->createWithContent('CV.pdf', "%PDF-1.4\n".str_repeat('x', 64)), range(1, $each));
     }
     test()->from('http://a.test/tuyen-dung')
         ->post('http://a.test/forms/ung-tuyen', ['name' => 'Bình', 'consent' => '1', ...$sent, ...($shown === null ? [] : ['_cv_months' => $shown])])
@@ -106,11 +108,12 @@ it('keeps a CV for the smaller of what the page said and the setting, and the co
 ]);
 
 it('keeps the lead and no CV when the page said none of the periods, and tells the visitor', function (mixed $shown): void {
+    $this->travelTo(Carbon::parse('2027-01-31 09:00', 'Asia/Ho_Chi_Minh'));
     ckpForm(['cv' => 6]);
 
     ckpSend($shown);
 
-    expect(ckpFiles())->toBe([['rejected', null, null]])
+    expect(ckpFiles())->toBe([['rejected', 1, '2027-02-28 09:00']])
         ->and(Storage::disk('leads')->allFiles())->toBe([])
         ->and(ckpConsent())->toBe(CKP_CONSENT)
         ->and(session('form_files_missed'))->toBe(1);
@@ -133,11 +136,12 @@ it('never gives another kind of file a period', function (): void {
 });
 
 it('keeps no file without an end from a page that told one, once the field takes drawings instead', function (): void {
+    $this->travelTo(Carbon::parse('2027-01-31 09:00', 'Asia/Ho_Chi_Minh'));
     ckpForm(['cv' => 6], 'cad'); // the page was drawn while the field took CVs
 
     ckpSend(['cv' => '6']);
 
-    expect(ckpFiles())->toBe([['rejected', null, null]])
+    expect(ckpFiles())->toBe([['rejected', 1, '2027-02-28 09:00']])
         ->and(Storage::disk('leads')->allFiles())->toBe([])
         ->and(session('form_files_missed'))->toBe(1);
 });
@@ -148,10 +152,22 @@ it('keeps no CV of a field the page did not know yet, and the others for the num
 
     ckpSend(['cv' => '6'], ['cv', 'thu']);
 
-    expect(ckpFiles())->toBe([['stored', 6, '2027-07-15 09:00'], ['rejected', null, null]])
+    expect(ckpFiles())->toBe([['stored', 6, '2027-07-15 09:00'], ['rejected', 1, '2027-02-15 09:00']])
         ->and(ckpConsent())->toBe(ckpSays(6))
         ->and(session('form_files_missed'))->toBe(1);
 });
+
+it('ends the row of a CV over the field\'s number of files with the CVs kept beside it, and gives a drawing over it none', function (string $kind, mixed $shown, array $period): void {
+    $this->travelTo(Carbon::parse('2027-01-15 09:00', 'Asia/Ho_Chi_Minh'));
+    ckpForm(['cv' => 6], $kind); // two files at most
+
+    ckpSend($shown, ['cv'], 3);
+
+    expect(ckpFiles())->toBe([['stored', ...$period], ['stored', ...$period], ['rejected', ...$period]]);
+})->with([
+    'CVs' => ['cv', ['cv' => '3'], [3, '2027-04-15 09:00']],
+    'drawings' => ['cad', null, [null, null]],
+]);
 
 it('leaves a CV already received as it is when the setting changes', function (): void {
     $this->travelTo(Carbon::parse('2027-01-31 09:00', 'Asia/Ho_Chi_Minh'));
