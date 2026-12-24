@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Http\Controllers;
 
+use App\Modules\Admin\Errors\AdminErrorPages;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Identity\Models\User;
@@ -39,6 +40,26 @@ final class LocaleSwitchController
             }
         }
 
-        return back(fallback: AdminPlane::route('login'));
+        return $this->back($request);
+    }
+
+    /**
+     * Back to the page the switcher was on. This address can also be where a sign-in returns to (the
+     * session had ended when it was opened): the page before is then a sign-in page, which has nothing
+     * left to ask a signed-in member, so they go to the first page of the admin. The page before is
+     * never this address itself, which would send the browser round in circles.
+     */
+    private function back(Request $request): RedirectResponse
+    {
+        $fallback = Auth::check() ? AdminErrorPages::home() : AdminPlane::route('login');
+        $previous = parse_url(url()->previous($fallback));
+        $path = is_array($previous) ? ($previous['path'] ?? '/') : '';
+
+        if (trim($path, '/') === $request->path()
+            || (Auth::check() && AdminErrorPages::safeReturnPath($request, $path, $previous['host'] ?? '') === null)) {
+            return redirect()->to($fallback);
+        }
+
+        return back(fallback: $fallback);
     }
 }

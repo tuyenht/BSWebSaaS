@@ -697,6 +697,19 @@ it('refuses the start of an OAuth link or sender connect to an ended session wri
         ->and(DB::connection('pgsql_admin')->table('social_identities')->where('user_id', $user->id)->count())->toBe(0);
 })->with(['connect', 'email']);
 
+it('saves no language for an ended session written back by a request in flight', function (): void {
+    $user = dvMember();
+    $sid = dvSid();
+    dvEndedWrittenBack($this, $user, $sid);
+
+    $this->actingAs($user)->withCookie(config('session.cookie'), $sid)
+        ->get('http://a.test/admin/locale?set=ja', ['X-Livewire-Navigate' => '1'])
+        ->assertRedirectContains('/admin/login');
+
+    $this->assertGuest();
+    expect($user->fresh()->preferences['locale'] ?? null)->toBeNull();
+});
+
 it('refuses the start of an OAuth link or sender connect from a session whose password changed elsewhere', function (string $purpose): void {
     $user = dvOAuthManager();
     $sid = dvSid();

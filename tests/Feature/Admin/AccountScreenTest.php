@@ -481,6 +481,30 @@ it('does not save a language for a session opened under a password the member no
     $this->assertGuest();
 })->with(['http://a.test/admin/locale?set=ja', 'http://platform.bswebsaas.test/locale?set=ja']);
 
+it('takes a signed-in member to the first page when the page before was a sign-in page', function (string $host, string $from, string $home): void {
+    // A session that ended is sent to sign in again and comes back to this address: its page before is the sign-in.
+    $this->actingAs(accountMember())
+        ->get("http://{$host}/".($host === 'a.test' ? 'admin/' : '').'locale?set=ja', ['Referer' => "http://{$host}{$from}"])
+        ->assertRedirect("http://{$host}{$home}");
+})->with([
+    'the second step' => ['a.test', '/admin/two-factor/challenge', '/admin'],
+    'the emailed code' => ['a.test', '/admin/otp/challenge', '/admin'],
+    'the sign-in form' => ['a.test', '/admin/login', '/admin'],
+    'this address itself' => ['a.test', '/admin/locale?set=en', '/admin'],
+    'the console\'s second step' => ['platform.bswebsaas.test', '/two-factor/challenge', '/tenants'],
+]);
+
+it('returns to the page the language was picked on, with its filter', function (): void {
+    $this->actingAs(accountMember())
+        ->get('http://a.test/admin/locale?set=ja', ['Referer' => 'http://a.test/admin/posts?status=draft'])
+        ->assertRedirect('http://a.test/admin/posts?status=draft');
+});
+
+it('keeps a guest on the sign-in page the language was picked on', function (): void {
+    $this->get('http://a.test/admin/locale?set=ja', ['Referer' => 'http://a.test/admin/login'])
+        ->assertRedirect('http://a.test/admin/login')->assertSessionHas('locale', 'ja');
+});
+
 it('changes this session only when the language address is opened without the admin\'s own link', function (): void {
     // A plain GET can be fired from another site (an <img>), so it must not write the account.
     $user = accountMember(attributes: ['preferences' => ['locale' => 'en']]);

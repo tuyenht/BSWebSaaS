@@ -147,12 +147,17 @@ it('names the reader’s language on every mail sent to a bare address', functio
                 continue;
             }
             preg_match_all('/new (\w+)\(/', $code, $made);
+            $notices = 0;
             foreach (array_unique($made[1]) as $class) {
                 foreach (glob(app_path("Modules/*/Notifications/{$class}.php")) ?: [] as $path) {
+                    $notices++;
                     if (! str_contains((string) file_get_contents($path), '$this->locale = ')) {
                         $silent[] = $file->getFilename().': '.$class;
                     }
                 }
+            }
+            if ($notices === 0) {   // the notice was made in another file: this send must name the language itself
+                $silent[] = $file->getFilename().': no language named';
             }
         }
     }
