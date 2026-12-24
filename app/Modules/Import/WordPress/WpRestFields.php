@@ -100,9 +100,12 @@ final readonly class WpRestFields
         return self::text(is_array($value) ? $value['rendered'] ?? null : null, $field, $max);
     }
 
+    /** Without control characters: the database refuses one of them, and nobody sees the others. */
     private static function text(mixed $raw, string $field, int $max): string
     {
-        return is_string($raw) && strlen($raw) <= $max ? $raw : throw new UnexpectedValueException($field);
+        return is_string($raw) && strlen($raw) <= $max
+            ? (string) preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]++/', '', $raw)
+            : throw new UnexpectedValueException($field);
     }
 
     /**

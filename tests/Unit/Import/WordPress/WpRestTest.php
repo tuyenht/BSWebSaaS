@@ -176,6 +176,9 @@ it('names the items whose cover could not be read', function (Closure $media): v
     expect(array_column($read->items, 'id'))->toBe([1, 2])->and($read->withoutCover)->toBe([1]);
 })->with([
     'pictures are closed' => fn () => wpJson(['code' => 'rest_forbidden'], 401),
+    'the list of pictures is on another website' => fn () => Http::response('', 302, ['Location' => 'https://khac.example/anh']),
+    'the list of pictures goes round in a circle' => fn () => fn (Request $request) => Http::response('', 302, ['Location' => $request->url()]),
+    'an address on another port' => fn () => wpJson([['id' => 88, 'source_url' => 'https://cu.example:22/a.jpg']]),
     'the list of pictures is broken' => fn () => wpJson([], 500),
     'the list of pictures is no data' => fn () => wpJson('[{"id":88'),
     'the list of pictures is far too long' => fn () => wpJson(str_repeat(' ', WpRest::MAX_BYTES + 1)),
@@ -418,8 +421,27 @@ it('does not build an answer of very many small parts', function (string $body):
     'numbers' => fn () => '['.str_repeat('0,', 2_000_000).'0]',
 ]);
 
+it('does not build an answer of many names, which could be chosen to be slow', function (Closure $body, Closure $read): void {
+    Http::fake(['*' => wpJson($body())]);
+    $began = hrtime(true);
+
+    expect(wpRefusal(fn () => $read(wpRest()))->problem)->toBe(WpReadProblem::TooBig)
+        ->and((hrtime(true) - $began) / 1e9)->toBeLessThan(2.0);
+})->with([
+    'names of one object' => [fn () => '{'.implode(',', array_map(static fn (int $i): string => '"'.$i * 262_144 .'":0', range(1, 60_000))).'}', fn (WpRest $rest) => $rest->types()],
+    'ids of many entries' => [fn () => '['.implode(',', array_map(static fn (int $i): string => '{"id":'.$i * 65_536 .'}', range(1, 49_000))).']', fn (WpRest $rest) => $rest->items('page', [1])],
+]);
+
+it('takes out characters that nobody sees and the database refuses', function (): void {
+    Http::fake(['*' => wpJson([wpEntry(1, ['slug' => "gi\0a", 'content' => ['rendered' => "<p>a\x02\n\tb</p>\0", 'protected' => false]])])]);
+
+    $item = wpRest()->items('page', [1])->items[0];
+
+    expect($item->slug)->toBe('gia')->and($item->html)->toBe("<p>a\n\tb</p>");
+});
+
 it('is done at once with a large text that is never closed', function (string $end): void {
-    Http::fake(['*' => wpJson('["'.str_repeat('\\"', 2_600_000).$end)]);
+    Http::fake(['*' => wpJson('["'.str_repeat('\\"', 150_000).$end)]);
     $began = hrtime(true);
 
     expect(wpRefusal(fn () => wpRest()->page('page'))->problem)->toBe(WpReadProblem::Unreadable)

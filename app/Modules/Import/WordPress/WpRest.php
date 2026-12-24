@@ -56,6 +56,9 @@ final class WpRest
 
     private const int MAX_VALUES = 200_000;
 
+    /** Names of values. Many number-like names chosen to collide would make PHP slow, quadratically. */
+    private const int MAX_NAMES = 20_000;
+
     private const int MAX_TYPES = 100;
 
     /** Lists of people and of what they wrote: not even counted. */
@@ -220,9 +223,9 @@ final class WpRest
         try {
             [$entries] = $this->byId('media', $ids, 'id,source_url');
         } catch (WpReadRefused $e) {
-            // a list of pictures that is closed or broken must not hold back the texts; a busy website, a lost
-            // connection and used-up time are for the caller to try again
-            $noList = in_array($e->problem, [WpReadProblem::Refused, WpReadProblem::Unreadable, WpReadProblem::TooBig], true)
+            // a list of pictures that is closed, broken or elsewhere must not hold back the texts; a busy website,
+            // a lost connection and used-up time are for the caller to try again
+            $noList = in_array($e->problem, [WpReadProblem::Refused, WpReadProblem::Moved, WpReadProblem::Unreadable, WpReadProblem::TooBig], true)
                 || ($e->problem === WpReadProblem::Unreachable && $e->status !== null);
 
             return $noList ? [] : throw $e;
@@ -230,7 +233,8 @@ final class WpRest
         $addresses = [];
         foreach ($entries as $id => $entry) {
             $address = trim(Cast::string($entry['source_url'] ?? null));
-            if (WpPicture::of($address) !== null) {
+            // the old website wrote this address: it may not point us at any port of any host
+            if (WpPicture::of($address) !== null && in_array(parse_url($address, PHP_URL_PORT), [null, 80, 443], true)) {
                 $addresses[$id] = $address;
             }
         }
@@ -256,7 +260,7 @@ final class WpRest
         $found = [];
         foreach (self::entries($answer, PHP_INT_MAX) as $entry) {
             $id = is_array($entry) ? WpRestFields::id($entry['id'] ?? null) : null;
-            if ($id !== null) {
+            if (in_array($id, $ids, true)) {
                 $found[$id] ??= $entry;
             }
         }
@@ -387,6 +391,8 @@ final class WpRest
                 // no previous exception: it names the old website's address
                 throw match (true) {
                     $e->reason === 'redirect_off_host' => new WpReadRefused(WpReadProblem::Moved, host: $this->host->other((string) $e->host)),
+                    // it answers, but only with ways round in a circle or to nowhere
+                    in_array($e->reason, ['too_many_redirects', 'redirect_invalid'], true) => new WpReadRefused(WpReadProblem::Refused),
                     $e->reason === 'fetch_unreachable' && ($this->secondsLeft() <= 0 || ($connected && $timedOut)) => new WpReadRefused(WpReadProblem::OutOfTime),
                     default => new WpReadRefused(WpReadProblem::Unreachable),
                 };
@@ -444,7 +450,7 @@ final class WpRest
         // counted outside the quoted texts, before anything is built from it; a text that is never closed counts
         // to the end, or each quote in it would be tried as a new start
         $marks = $more ? '' : count_chars(preg_replace('~"(?:[^"\\\\]++|\\\\.)*+(?:"|\\\\?\z)~s', '', $body) ?? $body);
-        if ($marks === '' || $marks[ord('[')] + $marks[ord('{')] > self::MAX_LISTS || $marks[ord(',')] > self::MAX_VALUES) {
+        if ($marks === '' || $marks[ord('[')] + $marks[ord('{')] > self::MAX_LISTS || $marks[ord(',')] > self::MAX_VALUES || $marks[ord(':')] > self::MAX_NAMES) {
             throw new WpReadRefused(WpReadProblem::TooBig, $response->status());
         }
         $answer = json_decode($body, true, self::MAX_DEPTH);
