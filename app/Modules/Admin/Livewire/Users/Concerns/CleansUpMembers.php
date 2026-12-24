@@ -23,8 +23,8 @@ use Illuminate\Database\Eloquent\Model;
  * waiting invitations, each read page by page from a cursor, as in the screen's two tables. The roles
  * screen leads here with one role chosen (?nhom=…): the list then keeps to its holders and their
  * invitations, a line above it says so and «Xem tất cả» takes the filter off; each part's heading counts
- * the matching against all of that part. A role nobody holds any more says that no one matches. A role
- * name the website does not have is left out of the filter.
+ * the matching against all of that part. A role nobody holds any more says that no one matches. One role
+ * at a time: the first in the address that the website has.
  *
  * GatesMembersPlan decides who gets it; everyone else sees the locked card and nothing is read.
  */
@@ -79,10 +79,11 @@ trait CleansUpMembers
         $guard = app(RoleHierarchyGuard::class);
         $actor = $this->actor();
 
-        // the filter keeps only roles this website has: the address may name anything
+        // the address may name anything: the list keeps to the first role in it that this website has
         $filterRoles = $this->siteRoles($this->groups);
         if ($this->groups !== []) {
-            $this->groups = array_values(array_intersect($this->groups, Cast::strings($filterRoles->pluck('name')->all())));
+            $this->groups = array_slice(array_values(array_intersect($this->groups, Cast::strings($filterRoles->pluck('name')->all()))), 0, 1);
+            $filterRoles = $filterRoles->whereIn('name', $this->groups);
         }
         $filtered = $this->groups !== [];
         [$page, $waiting] = $this->cleanUpPages($directory, $invitations);

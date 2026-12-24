@@ -1381,7 +1381,7 @@ final class Index extends Component
     private function clean(): void
     {
         $this->search = mb_substr($this->search, 0, MemberDirectory::SEARCH_MAX);
-        $this->groups = array_slice(array_values(array_unique(array_filter(Cast::strings($this->groups), fn (string $v): bool => $v !== '' && strlen($v) <= 125))), 0, 50);
+        $this->groups = array_slice(array_values(array_unique(array_filter(Cast::strings($this->groups), fn (string $v): bool => $v !== '' && mb_strlen($v) <= 125))), 0, 50);
         $this->per = in_array($this->per, MemberDirectory::PER_PAGE, true) ? $this->per : 20;
         $this->after = self::ulidOr($this->after);
         $this->before = self::ulidOr($this->before);

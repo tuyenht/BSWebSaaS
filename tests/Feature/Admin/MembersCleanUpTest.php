@@ -207,8 +207,9 @@ it('keeps to the holders of the role the roles screen asks about, says so and co
         $page = Livewire::withQueryParams(['nhom' => ['editor']])->actingAs($owner->fresh())->test(Index::class);
         expect($names($page))->toBe(['Lê Biên Tập'])->and($page->viewData('cleanUp')['total'])->toBe(1)->and($page->viewData('cleanUp')['invitations'])->toBe([]);
         $role = __('rbac.role.editor');
-        $page->assertSeeHtml('role="status"')->assertSee('Đang lọc theo nhóm “'.$role.'” — chỉ hiện người và lời mời của nhóm này.')
-            ->assertSeeHtml(['aria-label="'.__('admin.members.chip_role_aria', ['role' => $role]).'"', 'wire:click="showAllCleanUp"', '>1 / 3</span>'])
+        $page->assertSeeHtml('wire:key="cl-filter" role="status"')->assertSee('Đang lọc theo nhóm “'.$role.'” — chỉ hiện người và lời mời của nhóm này.')
+            ->assertSeeHtml(['wire:click="showAllCleanUp"', '>1 / 3</span>'])->assertSee(__('admin.ntf.see_all'))
+            ->assertDontSee(__('admin.members.chip_role_aria', ['role' => $role]))   // the button is named by the words on it
             ->assertDontSeeHtml('id="members-clean-i"');   // a part with nothing in it is not drawn
 
         $viewers = Livewire::withQueryParams(['nhom' => ['viewer']])->actingAs($owner->fresh())->test(Index::class);
@@ -216,7 +217,12 @@ it('keeps to the holders of the role the roles screen asks about, says so and co
         $viewers->assertSeeHtmlInOrder(['id="members-clean-m"', '>1 / 3</span>', 'id="members-clean-i"', '>1 / 1</span>'])
             ->call('showAllCleanUp')->assertOk()->assertSet('groups', [])
             ->assertDontSee('Đang lọc theo nhóm')->assertDontSeeHtml(' / 3</span>');
-        expect($names($viewers))->toBe(['Trần Chủ', 'Lê Biên Tập', 'Đỗ Thu Hà']);
+        expect((string) json_encode($viewers->effects['xjs'] ?? []))->toContain('members-clean-h')   // the button is gone: the focus goes to the heading
+            ->and($names($viewers))->toBe(['Trần Chủ', 'Lê Biên Tập', 'Đỗ Thu Hà']);
+
+        $two = Livewire::withQueryParams(['nhom' => ['khong-co', 'editor', 'viewer']])->actingAs($owner->fresh())->test(Index::class)
+            ->assertSet('groups', ['editor'])->assertSee('Đang lọc theo nhóm “'.__('rbac.role.editor').'”');
+        expect($names($two))->toBe(['Lê Biên Tập']);
     });
 });
 
@@ -270,6 +276,19 @@ it('starts both parts from their first page when the filter comes off', function
             ->assertSet('after', $first->ulid)->assertSet('invAfter', $newest)
             ->call('showAllCleanUp')
             ->assertSet('after', '')->assertSet('before', '')->assertSet('invAfter', '')->assertSet('invBefore', '');
+    });
+});
+
+it('keeps the filter for a role whose Vietnamese name is long in bytes', function (): void {
+    $owner = memberCleanUpUser('owner');
+    $holder = memberCleanUpUser('viewer', ['name' => 'Đỗ Thu Hà']);
+    $name = trim(str_repeat('Biên tập viên ', 8));
+    expect(strlen($name))->toBeGreaterThan(125)->and(mb_strlen($name))->toBeLessThanOrEqual(125);
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $holder, $name): void {
+        $holder->assignRole(Role::findOrCreate($name, PermissionRegistry::GUARD));
+        Livewire::withQueryParams(['nhom' => [$name]])->actingAs($owner->fresh())->test(Index::class)
+            ->assertSet('groups', [$name])->assertSee('Đang lọc theo nhóm “'.$name.'”')->assertSee('Đỗ Thu Hà');
     });
 });
 
@@ -382,10 +401,13 @@ it('reads the members and the invitations page by page on a flat query budget', 
     $url = 'http://a.test/admin/users';
     $this->actingAs($owner)->get($url)->assertOk();
     $few = countQueries(fn () => $this->actingAs($owner)->get($url)->assertOk());
+    $filtered = $url.'?nhom%5B0%5D=viewer';
+    $fewFiltered = countQueries(fn () => $this->actingAs($owner)->get($filtered)->assertOk());
     $more(3, 24);
     $this->actingAs($owner)->get($url)->assertOk();   // changing a role empties the permission cache; this request fills it again
     $many = countQueries(fn () => $this->actingAs($owner)->get($url)->assertOk());
-    expect($many)->toBeLessThanOrEqual($few + 1);
+    $manyFiltered = countQueries(fn () => $this->actingAs($owner)->get($filtered)->assertOk()->assertSee(' / 25'));
+    expect($many)->toBeLessThanOrEqual($few + 1)->and($manyFiltered)->toBeLessThanOrEqual($fewFiltered + 1);
 
     // a later page counts the rows before it: the same number of statements on the second page as on the third
     [$second, $third] = app(Tenancy::class)->enter(1, function () use ($owner): array {
@@ -410,5 +432,14 @@ it('reads the members and the invitations page by page on a flat query budget', 
         $last = $page->call('older', $next['older'])->call('olderInvitations', $next['invOlder'])->assertSeeHtmlInOrder(['21–25 / 25', '21–24 / 24'])->viewData('cleanUp');
         expect($last['older'])->toBeNull()->and($last['invOlder'])->toBeNull();
         $page->call('newer', $last['newer'])->call('newerInvitations', $last['invNewer'])->assertSeeHtmlInOrder(['11–20 / 25', '11–20 / 24']);
+    });
+
+    // last, because the address a Livewire test is given stays for the ones after it: under a filter a later page keeps the counts, and «Xem tất cả» goes back to the first page of everyone
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        $page = Livewire::withQueryParams(['nhom' => ['viewer']])->actingAs($owner->fresh())->test(Index::class);
+        $view = $page->viewData('cleanUp');
+        $page->call('older', $view['older'])->call('olderInvitations', $view['invOlder'])
+            ->assertSeeHtmlInOrder(['>24 / 25</span>', '11–20 / 24', '>24 / 24</span>', '11–20 / 24'])
+            ->call('showAllCleanUp')->assertSeeHtmlInOrder(['1–10 / 25', '1–10 / 24']);
     });
 });

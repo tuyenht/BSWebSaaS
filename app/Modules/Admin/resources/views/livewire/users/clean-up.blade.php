@@ -26,8 +26,7 @@
         <div wire:key="cl-filter" role="status" class="mx-4 mb-2 flex flex-wrap items-center gap-x-2.5 gap-y-2 rounded-lg bg-[color-mix(in_srgb,var(--color-primary-text)_8%,var(--color-surface))] py-2 ps-3 pe-2.5 text-text">
             <x-bs-admin::icon name="ri-filter-3" class="size-[min(24px,calc(1rem+var(--user-text-boost)))] shrink-0 text-primary-text" />
             <p class="m-0 min-w-0 flex-[1_1_14ch] text-body [overflow-wrap:anywhere] [text-wrap:pretty]">{{ __('admin.members.clean_filtered', ['role' => $cleanUp['filter']]) }}</p>
-            <x-bs-admin::button size="sm" variant="outline" color="secondary" class="ms-auto shrink-0 any-pointer-coarse:min-h-hit" wire:click="showAllCleanUp"
-                :aria-label="__('admin.members.chip_role_aria', ['role' => $cleanUp['filter']])">{{ __('admin.ntf.see_all') }}</x-bs-admin::button>
+            <x-bs-admin::button size="sm" variant="outline" color="secondary" class="ms-auto shrink-0 any-pointer-coarse:min-h-hit" wire:click="showAllCleanUp">{{ __('admin.ntf.see_all') }}</x-bs-admin::button>
         </div>
     @endif
     @if ($cleanUp['nobody'])
