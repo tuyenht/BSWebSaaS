@@ -89,6 +89,12 @@ final readonly class ContentSections
         return $out;
     }
 
+    /** The section's name as the admin menu says it, in the current language; the key itself when there is no such section. */
+    public function labelOf(string $key): string
+    {
+        return ContentSection::query()->where('key', $key)->first()?->localizedLabel() ?? $key;
+    }
+
     /**
      * The FIRST category the section with $key covers (content_sections.taxonomy_id: the one a
      * single-category kind such as the catalog names), or null when there is no such section or it
