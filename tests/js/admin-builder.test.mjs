@@ -600,6 +600,11 @@ test('says «các khối» when the template\'s count is not known, never «0 kh
     }
     assert.equal(askFor('k', { n: 2, m: 3, name: 'x', page: 'y' }, say).text, 'đặt 3 khối của mẫu');
     assert.equal(askFor('k', { n: 2, m: 3, name: 'x', page: 'y' }, say).v, null, 'no version given: none kept');
+
+    // a page too large to be brought back: the sentence without «Hoàn tác», the reason, «Thay toàn bộ» off
+    const big = askFor('k', { n: 2, m: 3, name: 'x', page: 'y', v: 1, big: true }, { ...say, ask_text_big: 'không hoàn tác được :m', ask_big: 'lớn quá' });
+    assert.deepEqual([big.big, big.text, big.bigText], [true, 'không hoàn tác được 3', 'lớn quá']);
+    assert.equal(askFor('k', { n: 2, m: 3, name: 'x', page: 'y', v: 1 }, say).big, undefined);
 });
 
 // A page that has blocks: the editor answers with the question; it takes the dialog's place, once the

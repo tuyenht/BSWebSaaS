@@ -2240,6 +2240,14 @@ final class Editor extends Component
         return $json !== false && $this->restorable($json) !== null;
     }
 
+    /** «Hoàn tác» would not take this layout back for its size alone: past what a page may hold. */
+    private function tooBigToComeBack(): bool
+    {
+        $json = json_encode($this->prose ? $this->proseLayout() : $this->blocks, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        return $json !== false && strlen($json) > ValidPageJson::MAX_BYTES && ! $this->canComeBack();
+    }
+
     /**
      * «Xóa khối» on a block's row: the block leaves this language's layout, unsaved. The editor's form
      * asks first and says «Đã xóa khối»; «Trình dựng» asks nothing and says it itself, with «Hoàn tác»

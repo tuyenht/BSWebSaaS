@@ -441,9 +441,13 @@ it('replaces nothing on a page «Hoàn tác» could not bring back, saying so, a
         $step = $written ? [['type' => EntryProseBody::TYPE, 'props' => ['html' => $html]]] : $blocks;
         $component->call('restoreLayout', (string) json_encode($step, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $version)->assertReturned(null);
 
+        // the question itself already says the page cannot be replaced
+        $component->call('applyPageTemplate', $key)
+            ->assertReturned(fn (mixed $r): bool => ($r['ask']['big'] ?? null) === true);
+
         $component->call('applyPageTemplate', $key, 'replace', $version)
             ->assertHasErrors('blocks')
-            ->assertReturned(['error' => __('entries.pb.undo_refused')])
+            ->assertReturned(['error' => __('entries.tpl.err_undo_big')])
             ->assertNotDispatched('bs-toast');
         expect($component->get('blocks'))->toBe($blocks)
             ->and($component->get('bodyHtml'))->toBe($html)

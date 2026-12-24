@@ -18,6 +18,7 @@ use App\Modules\Cms\ContentBlocks\ContentBlockVersion;
 use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Models\ContentBlock;
+use App\Modules\Cms\Models\ContentBlockTranslation;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Models\EntryTranslation;
@@ -342,6 +343,52 @@ it('refuses putting it live from the list, saying why', function (): void {
             ->call('changeStatus', $post->ulid, 'published')
             ->assertDispatched('bs-toast', fn (string $name, array $params): bool => str_contains(Cast::string($params['text'] ?? ''), PUBCHECK_SAMPLE));
         expect($post->fresh()->status)->toBe('draft');
+    });
+});
+
+it('reminds about a button leading to a place no block of the page has, in each language on its own', function (): void {
+    $siteId = StorefrontCards::site();
+    $shared = app(Tenancy::class)->enter($siteId, function (): ContentBlock {
+        $block = ContentBlock::query()->create(['key' => 'lien-he', 'name' => 'Liên hệ', 'region' => 'inline', 'status' => 'published']);
+        ContentBlockTranslation::query()->create(['content_block_id' => $block->id, 'locale' => 'vi', 'body' => ['blocks' => [pubCheckCta('Gọi', ['anchor_id' => 'trong-khoi-chung'])]]]);
+
+        return $block;
+    });
+    $to = fn (string $anchor, string $label = 'Xem'): array => pubCheckCta('Xưởng An Phú', ['button_label' => $label, 'button_url_do' => ['k' => 'anchor', 'anchor' => $anchor]]);
+    $ref = ['type' => 'reusable_ref', 'props' => ['block' => $shared->ulid]];
+    $post = pubCheckPost($siteId, [
+        pubCheckCta('Mở đầu', ['anchor_id' => 'bao-gia']),
+        $to('bao-gia'),
+        $to('trong-khoi-chung'),
+        $to('noi-dung'),
+        $to('da-xoa', 'Nhận báo giá'),
+        ['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'Một', 'cta_label' => 'Đi', 'cta_url_do' => ['k' => 'anchor', 'anchor' => 'o-slide']]]]],
+        pubCheckCta('Liên kết cũ', ['button_label' => 'Cũ', 'button_url' => '#cu']),
+        $ref,
+    ], more: ['en' => [$to('bao-gia', 'Quote'), $to('trong-khoi-chung', 'Call'), $ref]]);
+
+    app(Tenancy::class)->enter($siteId, function () use ($post): void {
+        $bodies = PublishChecklist::bodiesOf($post->fresh());
+        $checklist = app(PublishChecklist::class);
+        $items = collect($checklist->check($bodies));
+        $gone = fn (string $locale): array => $items->where('locale', $locale)->filter(fn (array $i): bool => str_contains($i['text'], '(#'))->values()->all();
+        $name = __('entries.block.cta');
+
+        expect(array_column($gone('vi'), 'text'))->toBe([
+            __('entries.pf.anchor_gone', ['block' => $name, 'label' => 'Nhận báo giá', 'anchor' => 'da-xoa']),
+            __('entries.pf.anchor_gone', ['block' => __('entries.block.hero_slider'), 'label' => 'Đi', 'anchor' => 'o-slide']),
+            __('entries.pf.anchor_gone', ['block' => $name, 'label' => 'Cũ', 'anchor' => 'cu']),
+        ])
+            // the Vietnamese page's anchor is no place of the English one; a shared block shows the default language there
+            ->and(array_column($gone('en'), 'text'))->toBe([__('entries.pf.anchor_gone', ['block' => $name, 'label' => 'Quote', 'anchor' => 'bao-gia'])])
+            ->and(collect($gone('vi'))->pluck('level')->unique()->all())->toBe(['warn'])
+            ->and($checklist->errors($bodies))->toBe([]);
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $checklist->check($bodies);
+        expect(count(DB::getQueryLog()))->toBeLessThanOrEqual(5);
+        DB::disableQueryLog();
     });
 });
 

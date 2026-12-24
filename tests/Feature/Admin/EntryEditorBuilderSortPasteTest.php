@@ -124,9 +124,9 @@ function espTooBig(): string
 }
 
 /** What a member is told of the things a pasted block names that are no longer on the website. */
-function espGone(int $n): string
+function espGone(int $n, string $list): string
 {
-    return "Có {$n} ảnh, tệp, trang, sản phẩm, chuyên mục hoặc biểu mẫu không còn trên website — hãy kiểm tra và chọn lại.";
+    return "Đã bỏ {$n} phần không còn trên website: {$list} — hãy kiểm tra và chọn lại.";
 }
 
 /** A block on this member's clipboard of website 1, as «Sao chép khối» leaves it. */
@@ -308,7 +308,11 @@ it('leaves out a picture or a file no longer on the website, and says so', funct
 
         $c = espEditor($member, espPage($member, [espCta('A')], 'dich'));
         $c->call('pasteBlock')->assertHasNoErrors()->assertReturned(1)
-            ->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(1));
+            ->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(1, match ($case) {
+                'deleted picture', 'another website\'s picture' => '1 ảnh',
+                'a page deleted for good' => '1 trang',
+                default => '1 tệp',
+            }));
 
         $pasted = $c->get('blocks.1.props');
         match ($case) {
@@ -694,7 +698,7 @@ it('looks up what each slide\'s own button leads to, and leaves out only what is
 
         $c = espEditor($member, espPage($member, [espCta('A')], 'dich'));
         $c->call('pasteBlock')->assertHasNoErrors()->assertReturned(1)
-            ->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(2));
+            ->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(2, '1 trang, 1 tệp'));
 
         expect(array_column($c->get('blocks.1.props.slides'), 'cta_url_do'))->toBe([
             ['k' => 'page', 'page' => $page->ulid],
@@ -727,7 +731,7 @@ it('leaves out a background video no longer in the library', function (): void {
         $video->delete();
 
         $c = espEditor($member, espPage($member, [espCta('A')]));
-        $c->call('pasteBlock')->assertReturned(1)->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(1));
+        $c->call('pasteBlock')->assertReturned(1)->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(1, '1 video'));
 
         expect($c->get('blocks.1.props.bg_video'))->toBeNull();
     });
@@ -752,7 +756,9 @@ it('keeps a category of this website on a pasted grid, and leaves out any other'
 
         $c = espEditor($member, espPage($member, [espCta('A')]))->call('openBuilder');
         $c->call('pasteBlock')->assertHasNoErrors()->assertReturned(1)
-            ->assertDispatched('bs-toast', text: 'Đã dán khối: Khối'.($kept === null ? '. '.espGone(1) : ''));
+            ->assertDispatched('bs-toast', text: 'Đã dán khối: Khối'.($kept === null
+                ? '. '.espGone(1, $case === 'one of the wrong kind' ? 'chuyên mục «Dự án»' : '1 chuyên mục')
+                : ''));
 
         expect($c->get('blocks.1.props.taxonomy_key'))->toBe($kept)
             ->and($c->get('blocks.1.props'))->not->toHaveKey('taxonomy_slug');
@@ -774,7 +780,7 @@ it('keeps the picked products of this website, in their order, and leaves out th
 
         $c = espEditor($member, espPage($member, [espCta('A')]));
         $c->call('pasteBlock')->assertHasNoErrors()->assertReturned(1)
-            ->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(2));
+            ->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(2, '1 sản phẩm, sản phẩm «Máy B»'));
 
         expect($c->get('blocks.1.props.product_keys'))->toBe([$last->ulid, $first->ulid]);
     });
@@ -790,12 +796,17 @@ it('says a pasted form is gone and keeps its name, so it never sends to another 
         // the same key on another website is not this website's form
         espClip($member, ['type' => 'form', 'props' => ['form_key' => 'bao-gia']]);
         $c = espEditor($member, espPage($member, [espCta('A')]))->call('openBuilder');
-        $c->call('pasteBlock')->assertReturned(1)->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(1))->assertSee($asks);
+        $c->call('pasteBlock')->assertReturned(1)->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(1, '1 biểu mẫu'))->assertSee($asks);
         expect($c->get('blocks.1.props.form_key'))->toBe('bao-gia');
 
         espClip($member, ['type' => 'form', 'props' => ['form_key' => 'contact']]);
         $d = espEditor($member, espPage($member, [espCta('B')], 'co-form'))->call('openBuilder');
         $d->call('pasteBlock')->assertReturned(1)->assertDispatched('bs-toast', text: 'Đã dán khối: Khối')->assertDontSee($asks);
+
+        // one switched off is still known by its name
+        Form::query()->create(['key' => 'tu-van', 'name' => ['vi' => 'Nhận tư vấn'], 'status' => 'disabled']);
+        espClip($member, ['type' => 'form', 'props' => ['form_key' => 'tu-van']]);
+        $d->call('pasteBlock')->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(1, 'biểu mẫu «Nhận tư vấn»'));
     });
 });
 
@@ -809,7 +820,7 @@ it('pastes formatted text with its pictures shown by address, without those gone
 
         $c = espEditor($member, espPage($member, [espCta('A')]));
         $c->call('pasteBlock')->assertHasNoErrors()->assertReturned(1)
-            ->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(1));
+            ->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(1, '1 ảnh'));
 
         $shown = $c->get('blocks.1.props.html');
         expect($shown)->toContain('alt="Còn"')->toContain($kept->storage_key)

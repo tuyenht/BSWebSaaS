@@ -43,7 +43,7 @@ trait AppliesPageTemplates
      * template whatever $mode says. Applied, `at` is the position of its first block; when nothing was
      * applied, `error` says why in plain words (also the `blocks` error), for the dialog to show it.
      *
-     * @return array{at: int}|array{error: string}|array{ask: array{n: int, m: int, name: string, page: string, v: int}}
+     * @return array{at: int}|array{error: string}|array{ask: array{n: int, m: int, name: string, page: string, v: int, big?: true}}
      */
     public function applyPageTemplate(mixed $key, mixed $mode = null, mixed $asked = null): array
     {
@@ -64,13 +64,13 @@ trait AppliesPageTemplates
                 'name' => $template['label'],
                 'page' => $page !== '' ? $page : Cast::string(__('entries.untitled')),
                 'v' => $this->layoutVersionOut(),
-            ]];
+            ] + ($this->tooBigToComeBack() ? ['big' => true] : [])];
         }
 
         $replace = $had > 0 && $mode === 'replace';
         // the question promises «Hoàn tác»: a layout it would refuse to bring back is not taken away
         if ($replace && ! $this->canComeBack()) {
-            return $this->templateRefused(Cast::string(__('entries.pb.undo_refused')));
+            return $this->templateRefused(Cast::string(__($this->tooBigToComeBack() ? 'entries.tpl.err_undo_big' : 'entries.pb.undo_refused')));
         }
         // a replacement is measured on the template alone: its refusals say so, never «delete some blocks»
         $at = $replace

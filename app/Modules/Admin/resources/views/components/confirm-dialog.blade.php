@@ -12,6 +12,7 @@
     'okIcon' => 'ri-delete-bin',
     'changeIcon' => null,
     'busy' => null,
+    'off' => null,
     'wide' => false,
 ])
 @php
@@ -36,10 +37,13 @@
     // `busy` (Alpine only, optional) is an expression that holds while the host's answer is on its
     // way: Hủy and the change are then aria-busy and aria-disabled (faded, still focusable), so a press
     // or Escape that has to wait for it shows why (the host's `alt` buttons bind the same themselves).
+    // `off` (Alpine only, optional) holds while the change cannot be made at all: its button is disabled
+    // and the slot says why.
     $alpine = $state !== null;
     $busyBind = $alpine && $busy !== null
         ? ['x-bind:aria-busy' => "({$busy}) ? 'true' : 'false'", 'x-bind:aria-disabled' => "({$busy}) ? 'true' : 'false'"]
         : [];
+    $changeBind = $busyBind + ($alpine && $off !== null ? ['x-bind:disabled' => $off] : []);
     $seed = substr(md5((string) ($model ?? $state)), 0, 8);
     $tid = 'confirm-title-'.$seed;
     $did = 'confirm-lines-'.$seed;
@@ -90,11 +94,11 @@
                     <x-bs-admin::button variant="outline" color="secondary" autofocus x-on:click="{{ $cancel }}" :attributes="new \Illuminate\View\ComponentAttributeBag($busyBind)">{{ $cancelLabel ?? __('admin.cancel') }}</x-bs-admin::button>
                     {{ $alt ?? '' }}
                     {{-- two buttons, so a danger confirm keeps the danger colours for hover and press too --}}
-                    <x-bs-admin::button x-show="!({{ $state }})?.danger" x-on:click="{{ $confirm }}" :attributes="new \Illuminate\View\ComponentAttributeBag($busyBind)">
+                    <x-bs-admin::button x-show="!({{ $state }})?.danger" x-on:click="{{ $confirm }}" :attributes="new \Illuminate\View\ComponentAttributeBag($changeBind)">
                         @if ($changeIcon)<x-bs-admin::icon :name="$changeIcon" class="size-[calc(1rem+var(--user-text-boost))]" />@endif
                         <span x-text="({{ $state }})?.ok || @js(__('admin.confirm'))">{{ __('admin.confirm') }}</span>
                     </x-bs-admin::button>
-                    <x-bs-admin::button color="danger" x-show="({{ $state }})?.danger" x-cloak x-on:click="{{ $confirm }}" :attributes="new \Illuminate\View\ComponentAttributeBag($busyBind)">
+                    <x-bs-admin::button color="danger" x-show="({{ $state }})?.danger" x-cloak x-on:click="{{ $confirm }}" :attributes="new \Illuminate\View\ComponentAttributeBag($changeBind)">
                         <x-bs-admin::icon :name="$okIcon" class="size-ic" />
                         <span x-text="({{ $state }})?.ok || @js(__('admin.confirm'))">{{ __('admin.confirm') }}</span>
                     </x-bs-admin::button>

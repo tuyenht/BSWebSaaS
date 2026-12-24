@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support\Builder;
 
 use App\Modules\Catalog\Components\ProductGridComponent;
+use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
@@ -29,7 +30,8 @@ use Throwable;
  * cannot be read is the same as nothing copied.
  *
  * pastable() takes a copied block back for this website as it is now. Everything the block names is
- * looked up in the current website (tenant scope and RLS) and what is not there is counted: a picture, a
+ * looked up in the current website (tenant scope and RLS) and what is not there is said: by its name for a
+ * category, a form or a product this website still knows, else counted by kind. A picture, a
  * video, a page or a file of a button, a category or a picked product is left out; a form keeps its name,
  * so the block asks for another form instead of quietly sending to the website's default one; a shared
  * block refuses the paste. What a save checks besides is the caller's (the editor's own save rule).
@@ -93,36 +95,47 @@ final readonly class BuilderClipboard
     }
 
     /**
-     * A copied block as it may go into this website now, and how many of the things it named are no
-     * longer there; null with the reason when it cannot go in at all (a kind no page holds, a shared block that is
+     * A copied block as it may go into this website now, and what it named that is no longer there
+     * (`dropped` how many, `gone` each as a sentence names it); null with the reason when it cannot go in at all (a kind no page holds, a shared block that is
      * not the website's).
      *
      * @param  array{type: string, props: array<string, mixed>}  $block
-     * @return array{block: array{type: string, props: array<string, mixed>}|null, dropped: int, why: string|null}
+     * @return array{block: array{type: string, props: array<string, mixed>}|null, dropped: int, gone: list<string>, why: string|null}
      */
     public function pastable(array $block): array
     {
         $type = $block['type'];
         if (! $this->registry->has($type) || $this->registry->slotOnly($type)) {
-            return ['block' => null, 'dropped' => 0, 'why' => Cast::string(__('entries.err_block_unsupported', ['type' => $type]))];
+            return ['block' => null, 'dropped' => 0, 'gone' => [], 'why' => Cast::string(__('entries.err_block_unsupported', ['type' => $type]))];
         }
         if (BlockReference::is($block)) {
             $ulid = BlockReference::ulid($block);
             $here = $ulid !== null && ContentBlock::query()->where('ulid', $ulid)->exists();
 
             return $here
-                ? ['block' => ['type' => $type, 'props' => [BlockReference::PROP => $ulid]], 'dropped' => 0, 'why' => null]
-                : ['block' => null, 'dropped' => 0, 'why' => Cast::string(__('entries.pb.paste_ref_gone'))];
+                ? ['block' => ['type' => $type, 'props' => [BlockReference::PROP => $ulid]], 'dropped' => 0, 'gone' => [], 'why' => null]
+                : ['block' => null, 'dropped' => 0, 'gone' => [], 'why' => Cast::string(__('entries.pb.paste_ref_gone'))];
         }
 
         $schema = $this->registry->schemaFor($type);
-        $dropped = 0;
-        $props = $this->ownMedia($block['props'], $schema, $dropped);
-        $props = $this->ownButtons($props, $schema, $dropped);
-        $props = $this->ownSources($type, $props, $dropped);
+        /** @var array<string, int> $count kind → how many gone, no name known */
+        $count = [];
+        /** @var list<array{string, string}> $named kind, name */
+        $named = [];
+        $props = $this->ownMedia($block['props'], $schema, $count);
+        $props = $this->ownButtons($props, $schema, $count);
+        $props = $this->ownSources($type, $props, $count, $named);
+
+        $gone = [];
+        foreach (array_filter($count) as $kind => $n) {
+            $gone[] = trans_choice('entries.pb.gone_'.$kind, $n, ['n' => $n]);
+        }
+        foreach ($named as [$kind, $name]) {
+            $gone[] = Cast::string(__('entries.pb.gone_'.$kind.'_named', ['name' => $name]));
+        }
 
         /** @var array<string, mixed> $props the walks keep the props' own keys */
-        return ['block' => ['type' => $type, 'props' => $props], 'dropped' => $dropped, 'why' => null];
+        return ['block' => ['type' => $type, 'props' => $props], 'dropped' => array_sum($count) + count($named), 'gone' => $gone, 'why' => null];
     }
 
     /**
@@ -132,14 +145,18 @@ final readonly class BuilderClipboard
      *
      * @param  array<array-key, mixed>  $props
      * @param  array<array-key, mixed>  $schema
+     * @param  array<string, int>  $count
      * @return array<array-key, mixed>
      */
-    private function ownMedia(array $props, array $schema, int &$dropped): array
+    private function ownMedia(array $props, array $schema, array &$count): array
     {
         $ids = SchemaImages::ids($props, $schema);
         if ($ids !== []) {
             $live = array_values(array_map(static fn (mixed $id): int => Cast::int($id), Media::query()->whereIn('id', $ids)->pluck('id')->all()));
-            $dropped += count($ids) - count($live);
+            $missing = array_diff($ids, $live);
+            $videos = count(array_intersect($missing, SchemaImages::videoIds($props, $schema)));
+            self::add($count, 'video', $videos);
+            self::add($count, 'picture', count($missing) - $videos);
             $props = SchemaImages::retain($props, $schema, $live);
             if (($props['bg'] ?? null) === 'image' && ($props['bg_image'] ?? null) === null) {
                 $props['bg'] = isset($props['scheme']) ? 'scheme' : 'none';
@@ -152,7 +169,7 @@ final readonly class BuilderClipboard
         }
         $written = array_values(array_unique($written));
         if ($written !== []) {
-            $dropped += count($written) - Media::withTrashed()->whereIn('id', $written)->count();
+            self::add($count, 'picture', count($written) - Media::withTrashed()->whereIn('id', $written)->count());
         }
 
         return $props;
@@ -164,9 +181,10 @@ final readonly class BuilderClipboard
      *
      * @param  array<array-key, mixed>  $props
      * @param  array<array-key, mixed>  $schema
+     * @param  array<string, int>  $count
      * @return array<array-key, mixed>
      */
-    private function ownButtons(array $props, array $schema, int &$dropped): array
+    private function ownButtons(array $props, array $schema, array &$count): array
     {
         $refs = ButtonLink::refs($props, $schema);
         if ($refs['pages'] === [] && $refs['media'] === []) {
@@ -176,14 +194,14 @@ final readonly class BuilderClipboard
         $media = $refs['media'] === [] ? [] : self::keys(Media::withTrashed()
             ->whereIn('mime', ButtonLink::DOCUMENT_MIMES)->whereIn('ulid', $refs['media'])->pluck('ulid')->all());
 
-        return ButtonLink::walk($props, $schema, static function (array $do) use ($pages, $media, &$dropped): array {
+        return ButtonLink::walk($props, $schema, static function (array $do) use ($pages, $media, &$count): array {
             $kind = $do['k'] ?? null;
             $page = $do['page'] ?? null;
             $file = $kind === 'file' ? ButtonLink::fileRef($do) : null;
             $gone = ($kind === 'page' && is_string($page) && $page !== '' && ! in_array(strtoupper($page), $pages, true))
                 || ($file !== null && ! in_array($file, $media, true));
             if ($gone) {
-                $dropped++;
+                self::add($count, $kind === 'page' ? 'page' : 'file', 1);
 
                 return ['k' => 'page'];
             }
@@ -195,22 +213,28 @@ final readonly class BuilderClipboard
     /**
      * What a block draws from: the category of a grid (of the grid's own kind of category), the products
      * picked for a product grid, the form of a form block. A category known only by its slug is left out:
-     * a slug belongs to one language, and here it could name another category.
+     * a slug belongs to one language, and here it could name another category. Every name is read from
+     * this website alone (tenant scope and RLS).
      *
      * @param  array<array-key, mixed>  $props
+     * @param  array<string, int>  $count
+     * @param  list<array{string, string}>  $named
      * @return array<array-key, mixed>
      */
-    private function ownSources(string $type, array $props, int &$dropped): array
+    private function ownSources(string $type, array $props, array &$count, array &$named): array
     {
         $vocabulary = CategoryPicker::VOCABULARIES[$type] ?? null;
         if ($vocabulary !== null) {
             $key = GridCategoryKey::of($props['taxonomy_key'] ?? null);
             if ($key !== null && ! Taxonomy::query()->where('ulid', $key)->where('vocabulary', $vocabulary)->exists()) {
                 unset($props['taxonomy_key']);
-                $dropped++;
+                // a category of the website, only not of this grid's kind, is still known by its name
+                $other = Taxonomy::query()->where('ulid', $key)->with('translations')->first();
+                $name = $other === null ? '' : (($other->translationFor(app()->getLocale()) ?? $other->translations->first())->name ?? '');
+                $this->gone('category', $name, $count, $named);
             }
             if ($key === null && GridCategoryKey::legacySlug(['type' => $type, 'props' => $props]) !== null) {
-                $dropped++;
+                self::add($count, 'category', 1);
             }
             unset($props['taxonomy_slug']);
         }
@@ -218,16 +242,45 @@ final readonly class BuilderClipboard
         $picked = $type === 'product_grid' ? Cast::arr($props['product_keys'] ?? null) : [];
         if ($picked !== []) {
             $kept = ProductGridComponent::ownKeys($picked);
-            $dropped += max(0, count($picked) - count($kept));
+            $missing = array_values(array_diff(self::keys($picked), self::keys($kept)));
+            // one in the Trash is still known by its name
+            $trashed = $missing === [] ? [] : Product::onlyTrashed()->whereIn('ulid', $missing)->with('translations')->get()->all();
+            foreach ($trashed as $product) {
+                $this->gone('product', ($product->translationFor(app()->getLocale()) ?? $product->translations->first())->name ?? '', $count, $named);
+            }
+            self::add($count, 'product', count($missing) - count($trashed));
             $props['product_keys'] = $kept;
         }
 
         $form = $type === 'form' ? ($props['form_key'] ?? null) : null;
         if (is_string($form) && $form !== '' && ! Form::query()->where('key', $form)->where('status', 'active')->exists()) {
-            $dropped++;
+            $off = Form::query()->where('key', $form)->first();
+            $name = $off === null ? '' : Cast::string($off->name[app()->getLocale()] ?? array_values($off->name)[0] ?? '');
+            $this->gone('form', $name, $count, $named);
         }
 
         return $props;
+    }
+
+    /**
+     * @param  array<string, int>  $count
+     * @param  list<array{string, string}>  $named
+     */
+    private function gone(string $kind, string $name, array &$count, array &$named): void
+    {
+        if (trim($name) === '') {
+            self::add($count, $kind, 1);
+        } else {
+            $named[] = [$kind, trim($name)];
+        }
+    }
+
+    /** @param  array<string, int>  $count */
+    private static function add(array &$count, string $kind, int $n): void
+    {
+        if ($n > 0) {
+            $count[$kind] = ($count[$kind] ?? 0) + $n;
+        }
     }
 
     /**

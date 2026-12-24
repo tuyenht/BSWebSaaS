@@ -299,7 +299,7 @@ trait EditsBlockList
             $this->renameAnchor($at, $anchor, $this->freeAnchor($anchor, $at));
         }
         $this->resetErrorBag('blocks');
-        $words = ['name' => $clip['name'], 'n' => $dropped];
+        $words = ['name' => $clip['name'], 'n' => $dropped, 'list' => implode(', ', $taken['gone'])];
         $this->dispatch('bs-toast', text: Cast::string(__($dropped > 0 ? 'entries.pb.pasted_dropped' : 'entries.pb.pasted', $words)));
 
         return $at;

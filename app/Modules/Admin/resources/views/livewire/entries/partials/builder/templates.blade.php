@@ -41,7 +41,8 @@
         'call_lost' => __('entries.pb.call_lost'), 'call_error' => __('entries.pb.call_error'), 'err_419' => __('entries.pb.err_419'),
         'err_403' => __('entries.pb.err_403', ['unit' => mb_strtolower($unit)]), 'err_404' => __('entries.pb.err_404', ['unit' => mb_strtolower($unit)]),
         'ask_title' => __('entries.tpl.ask_title'), 'ask_text' => __('entries.tpl.ask_text'), 'ask_text_some' => __('entries.tpl.ask_text_some'),
-        'ask_replace' => __('entries.tpl.ask_replace'), 'ask_stale' => __('entries.tpl.ask_stale')]];
+        'ask_replace' => __('entries.tpl.ask_replace'), 'ask_stale' => __('entries.tpl.ask_stale'),
+        'ask_text_big' => __('entries.tpl.ask_text_big'), 'ask_text_big_some' => __('entries.tpl.ask_text_big_some'), 'ask_big' => __('entries.tpl.err_undo_big')]];
 @endphp
 <div x-ignore wire:ignore.self data-bs-lazy="bsTplPick" x-data="bsTplPick(@js($tplCfg))" x-on:bs-tpl-pick.window="open()" data-tpl-picker>
     <x-bs-admin::modal state="tp" close="tp = false" size="wider" :title="__('entries.tpl.title')" :subtitle="$tplSub" :close-label="__('entries.tpl.close')">
@@ -86,8 +87,14 @@
         </x-slot:footer>
     </x-bs-admin::modal>
     <div data-tpl-ask>
-        <x-bs-admin::confirm-dialog state="ask" cancel="cancelAsk()" confirm="choose('replace')" busy="busy !== null" icon="ri-layout-grid" wide>
+        <x-bs-admin::confirm-dialog state="ask" cancel="cancelAsk()" confirm="choose('replace')" busy="busy !== null" off="!! ask && ask.big" icon="ri-layout-grid" wide>
             <p class="m-0 [overflow-wrap:anywhere]" x-text="ask ? ask.text : ''"></p>
+            {{-- a page too large to be brought back is not replaced: said here, «Thay toàn bộ» off --}}
+            <template x-if="ask && ask.big">
+                <x-bs-admin::alert color="danger" icon="ri-error-warning" data-tpl-ask-big>
+                    <span class="block text-small" x-text="ask ? ask.bigText : ''"></span>
+                </x-bs-admin::alert>
+            </template>
             <template x-if="ask && error !== ''">
                 <x-bs-admin::alert color="danger" icon="ri-error-warning" data-tpl-ask-error>
                     {{-- the page changed since the question: the board says only that --}}

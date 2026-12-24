@@ -16,7 +16,10 @@ use App\Modules\Cms\Support\TemplateSamples;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\SiteLocale;
+use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\StyleProps;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -32,7 +35,8 @@ use Illuminate\Support\Facades\DB;
  *     category or one that is gone, a shared block that was deleted, a map that is not a Google Maps link.
  * Items to look at (`warn`) never stop it: the template's texts that may be true of the business, Vietnamese
  * left in another language's version (owner 01/12: a reminder, not a stop), a picture with no description,
- * a button with nowhere to go, a link to a page the website does not have, a shared block still a draft or
+ * a button with nowhere to go, a link to a place (#anchor) no block of the page has, a link to a page the
+ * website does not have, a shared block still a draft or
  * without this language, a background video with no picture before it, more than one Hero, a language
  * with no content.
  *
@@ -64,6 +68,7 @@ final readonly class PublishChecklist
     public function __construct(
         private ComponentRegistry $components,
         private TemplateSamples $samples,
+        private SiteLocale $locales,
     ) {}
 
     /** Whether an error refuses publishing (config cms.publish_check.enforce); the list shows either way. */
@@ -162,6 +167,7 @@ final readonly class PublishChecklist
                 continue;
             }
             $heroes = 0;
+            $anchors = $warn ? $this->anchors($locale, $blocks, $refs['blocks']) : [];
             foreach ($blocks as $index => $block) {
                 $type = is_string($block['type'] ?? null) ? $block['type'] : '';
                 $props = is_array($block['props'] ?? null) ? $block['props'] : [];
@@ -173,6 +179,13 @@ final readonly class PublishChecklist
                 $this->links($out, $locale, $index, $name, $type, $props, $refs, $warn);
                 if ($warn) {
                     $this->quality($out, $locale, $index, $name, $type, $props, $refs, $heroes);
+                    foreach ($this->anchorLinks($this->components->schemaFor($type), $props) as [$anchor, $label]) {
+                        if (! isset($anchors[$anchor])) {
+                            $out[] = self::item('warn', $locale, $index, $label === ''
+                                ? __('entries.pf.anchor_gone_bare', ['block' => $name, 'anchor' => $anchor])
+                                : __('entries.pf.anchor_gone', ['block' => $name, 'label' => $label, 'anchor' => $anchor]));
+                        }
+                    }
                 }
             }
         }
@@ -230,7 +243,7 @@ final readonly class PublishChecklist
      *
      * @param  list<Item>  $out
      * @param  array<array-key, mixed>  $props
-     * @param  array{forms: array<string, true>, categories: array<string, true>, blocks: array<string, array{status: string, locales: list<string>, name: string}>, alts: array<int, array<string, string>>, paths: array<string, true>}  $refs
+     * @param  array{forms: array<string, true>, categories: array<string, true>, blocks: array<string, array{status: string, locales: list<string>, name: string, anchors: array<string, list<string>>}>, alts: array<int, array<string, string>>, paths: array<string, true>}  $refs
      */
     private function links(array &$out, string $locale, int $index, string $name, string $type, array $props, array $refs, bool $warn): void
     {
@@ -268,7 +281,7 @@ final readonly class PublishChecklist
      *
      * @param  list<Item>  $out
      * @param  array<array-key, mixed>  $props
-     * @param  array{forms: array<string, true>, categories: array<string, true>, blocks: array<string, array{status: string, locales: list<string>, name: string}>, alts: array<int, array<string, string>>, paths: array<string, true>}  $refs
+     * @param  array{forms: array<string, true>, categories: array<string, true>, blocks: array<string, array{status: string, locales: list<string>, name: string, anchors: array<string, list<string>>}>, alts: array<int, array<string, string>>, paths: array<string, true>}  $refs
      */
     private function quality(array &$out, string $locale, int $index, string $name, string $type, array $props, array $refs, int &$heroes): void
     {
@@ -432,7 +445,7 @@ final readonly class PublishChecklist
      * queries (three for the errors alone), each only when a block asks.
      *
      * @param  array<string, list<array<array-key, mixed>>>  $bodies
-     * @return array{forms: array<string, true>, categories: array<string, true>, blocks: array<string, array{status: string, locales: list<string>, name: string}>, alts: array<int, array<string, string>>, paths: array<string, true>}
+     * @return array{forms: array<string, true>, categories: array<string, true>, blocks: array<string, array{status: string, locales: list<string>, name: string, anchors: array<string, list<string>>}>, alts: array<int, array<string, string>>, paths: array<string, true>}
      */
     private function references(array $bodies, bool $warn): array
     {
@@ -443,6 +456,7 @@ final readonly class PublishChecklist
         $ulids = [];
         $media = [];
         $paths = [];
+        $anchored = false;
         foreach ($bodies as $locale => $blocks) {
             foreach ($blocks as $block) {
                 $type = Cast::string($block['type'] ?? '');
@@ -464,6 +478,7 @@ final readonly class PublishChecklist
                     $ulids[strtoupper($props['block'])] = true;
                 }
                 if ($warn && $this->components->has($type)) {
+                    $anchored = $anchored || $this->anchorLinks($this->components->schemaFor($type), $props) !== [];
                     foreach ($this->pictures($this->components->schemaFor($type), $props) as [$id]) {
                         $media[$id] = true;
                     }
@@ -479,7 +494,7 @@ final readonly class PublishChecklist
         return [
             'forms' => $forms === [] ? [] : array_fill_keys(Form::query()->whereIn('key', array_keys($forms))->where('status', 'active')->pluck('key')->map(Cast::string(...))->all(), true),
             'categories' => $languages === [] ? [] : $this->categories(array_map(strval(...), array_keys($languages)), array_map(strval(...), array_keys($keys)), array_map(strval(...), array_keys($slugs))),
-            'blocks' => $ulids === [] ? [] : $this->sharedBlocks(array_keys($ulids)),
+            'blocks' => $ulids === [] ? [] : $this->sharedBlocks(array_keys($ulids), $anchored),
             'alts' => $media === [] ? [] : Media::query()->whereIn('id', array_keys($media))->get(['id', 'alt'])
                 ->mapWithKeys(static fn (Media $m): array => [$m->id => array_map(Cast::string(...), $m->alt)])->all(),
             'paths' => $paths === [] ? [] : array_fill_keys(SiteRoute::query()->whereIn('path', array_keys($paths))->distinct()->pluck('path')->map(Cast::string(...))->all(), true),
@@ -530,20 +545,112 @@ final readonly class PublishChecklist
 
     /**
      * @param  list<string>  $ulids
-     * @return array<string, array{status: string, locales: list<string>, name: string}>
+     * @param  bool  $anchored  a button of the page leads to a place: the anchors inside the shared blocks are read too
+     * @return array<string, array{status: string, locales: list<string>, name: string, anchors: array<string, list<string>>}>
      */
-    private function sharedBlocks(array $ulids): array
+    private function sharedBlocks(array $ulids, bool $anchored): array
     {
         $out = [];
-        foreach (ContentBlock::query()->whereIn('ulid', $ulids)->with('translations:id,content_block_id,locale')->get(['id', 'ulid', 'name', 'status']) as $block) {
+        $columns = 'translations:id,content_block_id,locale'.($anchored ? ',body' : '');
+        foreach (ContentBlock::query()->whereIn('ulid', $ulids)->with($columns)->get(['id', 'ulid', 'name', 'status']) as $block) {
+            $anchors = [];
+            if ($anchored) {
+                foreach ($block->translations as $translation) {
+                    $anchors[strtolower($translation->locale)] = self::ownAnchors(self::blocksIn($translation->body));
+                }
+            }
             $out[strtoupper($block->ulid)] = [
                 'status' => $block->status,
                 'name' => $block->name,
                 'locales' => array_values(array_map(static fn (mixed $l): string => strtolower(Cast::string($l)), $block->translations->pluck('locale')->all())),
+                'anchors' => $anchors,
             ];
         }
 
         return $out;
+    }
+
+    /**
+     * The places a link of the page in $locale can lead to: the anchors of its own blocks, those of the
+     * shared blocks in it (as the website shows them: this language, else the default one) and the page
+     * layout's own.
+     *
+     * @param  list<array<array-key, mixed>>  $blocks
+     * @param  array<string, array{status: string, locales: list<string>, name: string, anchors: array<string, list<string>>}>  $shared
+     * @return array<string, true>
+     */
+    private function anchors(string $locale, array $blocks, array $shared): array
+    {
+        $anchors = [...StyleProps::LAYOUT_IDS, ...self::ownAnchors($blocks)];
+        foreach ($blocks as $block) {
+            $ulid = ($block['type'] ?? null) === 'reusable_ref' && is_array($block['props'] ?? null) ? ($block['props']['block'] ?? null) : null;
+            $inside = is_string($ulid) ? ($shared[strtoupper($ulid)]['anchors'] ?? []) : [];
+            if ($inside !== []) {
+                array_push($anchors, ...($inside[$locale] ?? $inside[$this->locales->default()] ?? []));
+            }
+        }
+
+        return array_fill_keys($anchors, true);
+    }
+
+    /**
+     * @param  list<array<array-key, mixed>>  $blocks
+     * @return list<string>
+     */
+    private static function ownAnchors(array $blocks): array
+    {
+        $anchors = [];
+        foreach ($blocks as $block) {
+            $anchor = is_array($block['props'] ?? null) ? ($block['props']['anchor_id'] ?? null) : null;
+            if (is_string($anchor) && $anchor !== '') {
+                $anchors[] = $anchor;
+            }
+        }
+
+        return $anchors;
+    }
+
+    /**
+     * Every link of a block that leads to a place on the page, lists included: a button's typed value
+     * (or its older plain address) and a plain link field.
+     *
+     * @param  array<array-key, mixed>  $schema
+     * @param  array<array-key, mixed>  $props
+     * @return list<array{string, string}> the anchor, the button's words ('' when it has none)
+     */
+    private function anchorLinks(array $schema, array $props): array
+    {
+        $found = [];
+        foreach ($schema as $key => $spec) {
+            if (! is_array($spec)) {
+                continue;
+            }
+            $labelProp = ButtonLink::labelProp($spec);
+            if ($labelProp !== null || ($spec['type'] ?? null) === 'url') {
+                $do = $props[$key.ButtonLink::SUFFIX] ?? null;
+                $plain = trim(Cast::string($props[$key] ?? ''));
+                $anchor = match (true) {
+                    is_array($do) => ($do['k'] ?? null) === 'anchor' ? trim(Cast::string($do['anchor'] ?? '')) : '',
+                    str_starts_with($plain, '#') => substr($plain, 1),
+                    default => '',
+                };
+                if ($anchor !== '') {
+                    $found[] = [$anchor, $labelProp === null ? '' : trim(Cast::string($props[$labelProp] ?? ''))];
+                }
+
+                continue;
+            }
+            $of = ($spec['type'] ?? null) === 'list' ? ($spec['of'] ?? null) : null;
+            if (is_array($of) && ! isset($of['type']) && is_array($props[$key] ?? null)) {
+                foreach ($props[$key] as $item) {
+                    if (is_array($item)) {
+                        array_push($found, ...$this->anchorLinks($of, $item));
+                    }
+                }
+            }
+        }
+
+        return $found;
     }
 
     /** A block's name as the builder shows it (board 27 `R.label`). */
