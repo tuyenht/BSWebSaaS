@@ -29,6 +29,8 @@
             </div>
         </div>
 
+        @include('admin::partials.send-check')
+
         <button type="submit" class="auth-submit" wire:loading.attr="disabled" wire:target="submit">
             <span wire:loading.remove wire:target="submit">{{ __('auth.send_reset_link') }}</span>
             <svg wire:loading.remove wire:target="submit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
