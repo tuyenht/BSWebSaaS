@@ -31,7 +31,7 @@ test('words, basic marks and web addresses are kept; styles and other attributes
 });
 
 test('drawings, frames and scripts are dropped with their content', () => {
-    assert.equal(paste('<b>Một</b><svg><title><i>x</i></title></svg><iframe src="https://b.test"></iframe><script>a()</script><template><i>y</i></template>'), '<b>Một</b>');
+    assert.equal(paste('<b>Một</b><svg><title><i>x</i></title><text>x</text></svg><iframe src="https://b.test"></iframe><script>a()</script><template><i>y</i></template>'), '<b>Một</b>');
 });
 
 test('the pasted source never becomes part of the page’s own document', () => {

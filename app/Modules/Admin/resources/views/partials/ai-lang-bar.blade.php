@@ -28,7 +28,7 @@
          aiAskEnd(ok) { this.aiAsking = false; const done = this.aiAskDone; this.aiAskDone = null; if (done) done(ok) },
          aiBack() { this.$nextTick(() => this.$refs.aiBtn && this.$refs.aiBtn.focus()) },
          aiDrop(codes) { this.aiPending = this.aiPending.filter((c) => ! codes.includes(c)) },
-         aiToast(text, error) { $dispatch('bs-toast', error ? { text, icon: 'error', stay: true } : { text }) },
+         aiToast(text, error) { $dispatch('bs-toast', error ? { text, icon: 'error', stay: true, close: {{ \Illuminate\Support\Js::from(__('admin.close')) }} } : { text }) },
          aiUnit() {
              return this.aiMany
                  ? this.aiFill(this.aiBar.job.unitMany, { done: this.aiDone, total: this.aiTotal, words: this.aiNum(this.aiWords * this.aiTotal) })
