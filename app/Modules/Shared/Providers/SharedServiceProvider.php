@@ -4,17 +4,20 @@ declare(strict_types=1);
 
 namespace App\Modules\Shared\Providers;
 
+use App\Modules\Shared\Ai\AnthropicPostWriter;
 use App\Modules\Shared\Ai\AnthropicSeoSuggester;
 use App\Modules\Shared\Ai\AnthropicTextTranslator;
 use App\Modules\Shared\Ai\Console\AiEvalCommand;
 use App\Modules\Shared\Ai\CurrentWritingGuide;
 use App\Modules\Shared\Contracts\BotChallenge;
+use App\Modules\Shared\Contracts\PostWriter;
 use App\Modules\Shared\Contracts\SeoSuggester;
 use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Shared\Support\BotCheck\AltchaChallenge;
 use App\Modules\Shared\Support\BotCheck\Console\BotCheckRatesCommand;
 use App\Modules\Shared\Support\BotCheck\NoChallenge;
 use App\Modules\Shared\Support\BotCheck\TurnstileChallenge;
+use App\Modules\Shared\Support\NoPostWriter;
 use App\Modules\Shared\Support\NoSeoSuggester;
 use App\Modules\Shared\Support\PlainTextMarkdown;
 use App\Modules\Shared\Support\RichTextSanitizer;
@@ -53,6 +56,11 @@ final class SharedServiceProvider extends ServiceProvider
         $this->app->bind(SeoSuggester::class, static fn (): SeoSuggester => AnthropicSeoSuggester::configured()
             ? new AnthropicSeoSuggester
             : new NoSeoSuggester);
+
+        // «Viết bài bằng AI», decided at each resolve; without its switch or its key nothing is written
+        $this->app->bind(PostWriter::class, static fn (): PostWriter => AnthropicPostWriter::configured()
+            ? new AnthropicPostWriter
+            : new NoPostWriter);
 
         // The house writing guide, read once per request or queued job by the first translation that
         // needs it; scoped, so it never outlives either (a guide set or cleared is seen at the next one).

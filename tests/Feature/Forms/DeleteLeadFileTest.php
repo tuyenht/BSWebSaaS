@@ -118,6 +118,34 @@ it('takes one CV off its lead at once, once, with one audit row that names no on
     'a lead in the Trash' => [true],
 ]);
 
+it('is not counted by the sweeper as a CV whose period had ended, even when that end comes before the sweep', function (): void {
+    $this->freezeSecond();
+    $this->actingAs(dlfMember(['forms.view', 'forms.manage']));
+    $file = dlfFile();
+    DB::connection('pgsql_admin')->table('form_submission_files')->where('id', $file->id)->update(['delete_after' => now()->addSecond()]);
+    expect(dlfDelete($file))->toBeTrue();
+
+    $this->travel(10)->minutes();
+    $this->artisan('forms:sweep-files')->expectsOutputToContain('Deleted 1 file(s) that had left their lead, 0 of them because their keeping period had ended.')->assertSuccessful();
+
+    $swept = DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'forms.lead_files.swept')->pluck('meta')->all();
+    expect($swept)->toHaveCount(1)
+        ->and(json_decode((string) $swept[0], true))->toBe(['count' => 1, 'expired' => 0, 'scheduled' => true]);
+});
+
+it('leaves a CV whose period has ended to the sweeper, and a refused one until its own end', function (): void {
+    $this->freezeSecond();
+    $this->actingAs(dlfMember(['forms.view', 'forms.manage']));
+    $refused = dlfFile();
+    DB::connection('pgsql_admin')->table('form_submission_files')->where('id', $refused->id)->update(['status' => 'rejected', 'storage_key' => null]);
+    expect(dlfDelete($refused))->toBeFalse()->and(dlfLeadOf($refused))->toBe($refused->form_submission_id);
+
+    $ended = dlfFile();
+    $this->travelTo($ended->delete_after);
+    expect(dlfDelete($ended))->toBeFalse()->and(dlfLeadOf($ended))->toBe($ended->form_submission_id)
+        ->and(dlfAudits())->toBe([]);
+});
+
 it('refuses a member who may not erase a lead', function (array $permissions): void {
     $this->actingAs(dlfMember($permissions));
     $file = dlfFile();
