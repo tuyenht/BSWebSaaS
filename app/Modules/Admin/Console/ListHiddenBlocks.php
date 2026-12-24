@@ -66,8 +66,11 @@ final class ListHiddenBlocks extends Command
             return self::INVALID;
         }
 
+        /** @var array<string, int> $count */
         $count = array_fill_keys(self::KINDS, 0);
-        $sites = $holding = $places = $versions = 0;
+        /** @var int $places */
+        $places = 0;
+        $sites = $holding = $versions = 0;
         /** @var list<string> $unread */
         $unread = [];
 
@@ -269,7 +272,7 @@ final class ListHiddenBlocks extends Command
      */
     private function entries(array $ids): Collection
     {
-        return $ids === [] ? new Collection : Entry::withTrashed()->whereIn('id', array_unique($ids))->get(['id', 'site_id', 'ulid', 'type', 'status', 'deleted_at'])->keyBy('id');
+        return $ids === [] ? new Collection : Entry::withTrashed()->whereIn('id', $ids)->get(['id', 'site_id', 'ulid', 'type', 'status', 'deleted_at'])->keyBy('id');
     }
 
     /** How many blocks of a body ({"blocks": […]}) are hidden. */
