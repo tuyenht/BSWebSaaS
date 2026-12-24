@@ -18,6 +18,7 @@ use App\Modules\Admin\Support\Entries\PostRoleNote;
 use App\Modules\Admin\Support\Entries\ScheduleInput;
 use App\Modules\Admin\Support\Entries\SectionListViews;
 use App\Modules\Admin\Support\FirstHints;
+use App\Modules\Admin\Support\PersonLines;
 use App\Modules\Admin\Support\SectionWords;
 use App\Modules\Admin\Support\SeoFields;
 use App\Modules\Admin\Support\TreeRows;
@@ -209,7 +210,7 @@ final class Index extends Component
     #[Url(as: 'lang')]
     public array $langF = [];
 
-    /** @var list<string> selected author ulids — OR within the group. */
+    /** @var list<string> selected author lines (a member's ulid, PersonLines::GROUPS) — OR within the group. */
     #[Url(as: 'author')]
     public array $creatorF = [];
 
@@ -4070,6 +4071,14 @@ final class Index extends Component
         $limited = $base->isNotEmpty()
             && $scopes->learnHasLimits($user, $base->first()->getAttribute(CategoryScopes::HAS_LIMITS)) && $scopes->isLimited($user);
 
+        $standings = [];
+        foreach ($base as $entry) {
+            if ($entry->author !== null) {
+                $standings[(string) $entry->author->ulid] = $entry->author->getAttribute(SitePersonName::STANDING);
+            }
+        }
+        $this->creatorF = PersonLines::settle($this->creatorF, $standings, (string) $user->ulid);
+
         [$from, $until] = $this->period();
         $facets = [
             'lang' => $this->langFacet($base, $locales),
@@ -4143,6 +4152,7 @@ final class Index extends Component
         // an author with nothing in the group has no run in the author order
         $authors = [];
         $people = $tally['people'] ?? $list->authors();
+        $this->creatorF = $list->settleCreators((string) $user->ulid);
         foreach ($people as $author) {
             $n = $tally['author'][$author['id']] ?? 0;
             if ($tally === null || ! $tally['exact'] || $n > 0) {
@@ -4223,7 +4233,7 @@ final class Index extends Component
      * search) of up to 10,000 rows; a larger one offers its values without a number.
      *
      * @param  array{n: int, exact: bool, counts: array<string, int>, lang: array<string, int>, trans: array<string, int>, author: array<int, int>, template: array<string, int>}  $tally
-     * @param  list<array{id: int, ulid: string, name: string, count: int}>  $authors
+     * @param  list<array{id: int, ulid: string, name: string, standing: int|null, count: int}>  $authors
      * @param  list<string>  $locales
      * @return array{lang: list<array<string, mixed>>, creator: list<array<string, mixed>>, template: list<array<string, mixed>>, trans: list<array<string, mixed>>}
      */
@@ -4521,25 +4531,20 @@ final class Index extends Component
     /**
      * The Người tạo options from the counted authors: the member first, as "Của tôi (…)" — always, even
      * before they have written anything here (then counted 0, and marked `added`: that line alone does
-     * not make the filter appear, creatorShown()).
+     * not make the filter appear, creatorShown()). The platform's staff are one line, and so is everybody
+     * who left (PersonLines).
      *
-     * @param  list<array{id: int, ulid: string, name: string, count: int}>  $authors
+     * @param  list<array{ulid: string, name: string, standing: mixed, count: int}>  $authors
      * @return list<array{value: string, label: string, count?: int|string, active: bool, added?: true}>
      */
     private function creatorOptions(array $authors, User $me, bool $counted): array
     {
-        usort($authors, fn (array $a, array $b): int => [mb_strtolower($a['name']), $a['ulid']] <=> [mb_strtolower($b['name']), $b['ulid']]);
         $mine = (string) $me->ulid;
         $out = [];
-        foreach ($authors as $author) {
-            $option = ['value' => $author['ulid'], 'label' => $author['name']] + ($counted ? ['count' => $this->countLabel($author['count'])] : [])
-                + ['active' => in_array($author['ulid'], $this->creatorF, true)];
-            if ($author['ulid'] === $mine) {
-                $option['label'] = __('entries.f_mine', ['name' => $me->name]);
-                array_unshift($out, $option);
-            } else {
-                $out[] = $option;
-            }
+        foreach (PersonLines::fold($authors, $mine, $this->creatorF) as $line) {
+            $out[] = ['value' => $line['value'], 'label' => $line['value'] === $mine ? Cast::string(__('entries.f_mine', ['name' => $me->name])) : $line['name']]
+                + ($counted ? ['count' => $this->countLabel($line['count'])] : [])
+                + ['active' => in_array($line['value'], $this->creatorF, true)];
         }
 
         if (($out[0]['value'] ?? null) !== $mine) {
@@ -4619,38 +4624,25 @@ final class Index extends Component
     }
 
     /**
-     * Author facet: distinct authors (by ulid, never the raw id) + their page counts; the member's own
-     * «Của tôi» first, always (counted 0 and marked `added` when they have written none, as creatorOptions()).
+     * Author facet: the authors of the rows with their page counts, as creatorOptions() lists them.
      *
      * @param  EloquentCollection<int, Entry>  $base
-     * @return list<array{value: string, label: string, count: int, active: bool, added?: true}>
+     * @return list<array{value: string, label: string, count?: int|string, active: bool, added?: true}>
      */
     private function creatorFacet(EloquentCollection $base, User $me): array
     {
-        $byUlid = [];
+        $authors = [];
         foreach ($base as $entry) {
             $author = $entry->author;
             if ($author === null) {
                 continue;
             }
             $ulid = (string) $author->ulid;
-            if (! isset($byUlid[$ulid])) {
-                $byUlid[$ulid] = ['value' => $ulid, 'label' => (string) SitePersonName::orLeft($author), 'count' => 0, 'active' => in_array($ulid, $this->creatorF, true)];
-            }
-            $byUlid[$ulid]['count']++;
+            $authors[$ulid] ??= ['ulid' => $ulid, 'name' => (string) SitePersonName::orLeft($author), 'standing' => $author->getAttribute(SitePersonName::STANDING), 'count' => 0];
+            $authors[$ulid]['count']++;
         }
 
-        // The member themself comes first, named "Của tôi (…)", so their own work is one tap away.
-        $mine = (string) $me->ulid;
-        if (isset($byUlid[$mine])) {
-            $byUlid[$mine]['label'] = __('entries.f_mine', ['name' => $me->name]);
-            $byUlid = [$mine => $byUlid[$mine]] + $byUlid;
-        } else {
-            $byUlid = [$mine => ['value' => $mine, 'label' => Cast::string(__('entries.f_mine', ['name' => $me->name])), 'count' => 0,
-                'active' => in_array($mine, $this->creatorF, true), 'added' => true]] + $byUlid;
-        }
-
-        return array_values($byUlid);
+        return $this->creatorOptions(array_values($authors), $me, true);
     }
 
     /**
@@ -4734,7 +4726,7 @@ final class Index extends Component
 
         if ($this->creatorF !== []) {
             $author = $entry->author;
-            if ($author === null || ! in_array($author->ulid, $this->creatorF, true)) {
+            if ($author === null || ! PersonLines::covers($this->creatorF, (string) $author->ulid, $author->getAttribute(SitePersonName::STANDING))) {
                 return false;
             }
         }

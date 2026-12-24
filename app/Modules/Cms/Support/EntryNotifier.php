@@ -15,7 +15,8 @@ use Illuminate\Database\Eloquent\Builder;
  * something waits for them, the author when their entry goes live or is sent back — with the
  * reviewer's note — and an assignee when work is handed to them. Never the person who made the
  * move. In-app notices only; each person's preferences decide. Runs inside the caller's tenant
- * transaction, so a move that rolls back takes its notices with it.
+ * transaction, so a move that rolls back takes its notices with it. Who made the move is kept as
+ * SitePersonName::actorFacts() says: never the name of the platform's staff.
  *
  * A pending change to a live entry moves through the same stages with the same kinds of notice.
  * Passing it as $change adds the `change` fact (the sentence then speaks of a change to the
@@ -178,7 +179,7 @@ final class EntryNotifier
             'entry' => $entry->ulid,
             'locale' => $locale,
             'title' => $title,
-            'actor' => $actor->name,
+            ...SitePersonName::actorFacts($actor, $entry->site_id),
         ] + ($change !== null ? ['change' => true] : []);
     }
 }

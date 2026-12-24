@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Livewire;
 
 use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Actions\AcceptInvitation as AcceptInvitationAction;
@@ -150,7 +151,7 @@ final class AcceptInvitation extends Component
             'mode' => $mode,
             'invitation' => $invitation,
             'siteName' => $this->siteName(),
-            'inviterName' => $invitation->inviter()->value('name'),
+            'inviterName' => SitePersonName::named([$invitation->invited_by], $invitation->site_id)[$invitation->invited_by ?? 0] ?? null,
             'roleLabels' => $invitation->roles()->get()->map(fn (Role $role): string => RoleLabel::for($role))->all(),
             'signedInAs' => $user instanceof User ? $user->email : null,
         ];

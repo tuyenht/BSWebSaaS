@@ -9,6 +9,7 @@ use App\Modules\Admin\Support\Mail\MailTemplateMail;
 use App\Modules\Admin\Support\Mail\MailTemplates;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Rbac\Support\RoleLabel;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\MailText;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
@@ -41,12 +42,13 @@ final class MemberInvitationNotification extends Notification implements ShouldB
     public int $tries = 3;
 
     /**
+     * @param  string|null  $inviterName  null for the platform's staff, whose name the website is not told
      * @param  list<array{name: string, system: bool}>  $roles  labelled in toMail(), i.e. in the mail's own locale
      */
     public function __construct(
         private readonly string $acceptUrl,
         private readonly string $siteName,
-        private readonly string $inviterName,
+        private readonly ?string $inviterName,
         private readonly array $roles,
         private readonly ?string $personalMessage,
         private readonly string $expiresOn,
@@ -92,9 +94,10 @@ final class MemberInvitationNotification extends Notification implements ShouldB
             static fn (array $role): string => RoleLabel::forName($role['name'], $role['system']),
             $this->roles,
         ));
+        $inviter = $this->inviterName ?? Cast::string(__('admin.support.staff'));
         // The website's (or the platform's) wording of «Lời mời thành viên» when it has one.
         $templated = app(MailTemplateMail::class)->message('team_invite', [
-            '{inviter_name}' => $this->inviterName,
+            '{inviter_name}' => $inviter,
             '{site_name}' => $this->siteName,
             '{roles}' => $roles,
             '{invite_message}' => $this->personalMessage ?? '',
@@ -109,7 +112,7 @@ final class MemberInvitationNotification extends Notification implements ShouldB
             ->subject(__('rbac.invitation.mail_subject', ['site' => $this->siteName]))
             ->greeting(__('rbac.invitation.mail_greeting'))
             ->line(__('rbac.invitation.mail_intro', [
-                'inviter' => MailText::plain($this->inviterName),
+                'inviter' => MailText::plain($inviter),
                 'site' => MailText::plain($this->siteName),
                 'roles' => implode(', ', array_map(
                     static fn (array $role): string => MailText::plain(RoleLabel::forName($role['name'], $role['system'])),

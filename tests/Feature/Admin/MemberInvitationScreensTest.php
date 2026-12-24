@@ -15,6 +15,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Models\Invitation;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
 use Illuminate\Notifications\AnonymousNotifiable;
@@ -135,6 +136,31 @@ it('mails a link to the invitation page on the site’s own host', function (): 
             && str_starts_with((string) $mail->actionUrl, 'http://a.test/admin/invitations/')
             && str_contains(implode(' ', $mail->introLines), 'Chỉ xem');   // role by its label, never `viewer`
     });
+});
+
+it('names the platform\'s staff who invite as «Nhân viên hỗ trợ», in the mail\'s language and on the invitation\'s page', function (): void {
+    Notification::fake();
+    screensMember('viewer');
+    $staff = User::factory()->withAuthenticatorApp()->create(['name' => 'Phúc Kỹ Thuật']);
+    app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('super_admin'));
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($staff->fresh())->test(Index::class)
+        ->set('inviteEmail', 'moi@example.test')->set('inviteRoles', ['viewer'])->call('sendInvites')->assertHasNoErrors());
+
+    $url = '';
+    Notification::assertSentOnDemand(MemberInvitationNotification::class, function (MemberInvitationNotification $note, array $channels, object $notifiable) use (&$url): bool {
+        foreach (['vi' => 'Nhân viên hỗ trợ', 'en' => 'Support staff'] as $locale => $words) {
+            app()->setLocale($locale);
+            $mail = $note->toMail($notifiable);
+            expect($mail->subject.' '.$mail->render())->toContain($words)->not->toContain('Phúc Kỹ Thuật');
+        }
+        $url = (string) $mail->actionUrl;
+
+        return ! str_contains(serialize($note), 'Phúc Kỹ Thuật');
+    });
+
+    auth()->logout();
+    $this->withSession(['locale' => 'vi'])->get($url)->assertOk()->assertSee('Nhân viên hỗ trợ')->assertDontSee('Phúc Kỹ Thuật');
 });
 
 it('keeps names and the personal message as plain text in the invitation mail', function (): void {

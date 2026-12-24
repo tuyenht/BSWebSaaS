@@ -101,7 +101,7 @@ it('tells the member managers above the requester, and nobody else', function ()
 
     $notice = app(Tenancy::class)->enter(1, fn () => SiteNotification::query()->where('user_id', $admin->id)->sole());
     expect($notice->data)->toEqual([
-        'actor' => $member->name, 'requester' => $member->ulid, 'screen_route' => 'admin.settings.general', 'permission' => 'settings.manage',
+        'actor' => $member->name, 'by_platform' => false, 'requester' => $member->ulid, 'screen_route' => 'admin.settings.general', 'permission' => 'settings.manage',
     ])
         ->and($notice->summary())->toBe(__('notifications.member.access_requested', ['actor' => $member->name, 'screen' => __('admin.settings')]))
         ->and(app(Tenancy::class)->enter(1, fn () => NotificationLink::for($notice)))

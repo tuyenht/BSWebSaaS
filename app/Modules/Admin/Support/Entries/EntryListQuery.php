@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Support\Entries;
 
+use App\Modules\Admin\Support\PersonLines;
 use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\LegalDocumentDetail;
@@ -63,8 +64,11 @@ final class EntryListQuery
     /** @var 'page'|'post' */
     private readonly string $type;
 
-    /** @var array<string, int>|null the authors' ids by ulid, once read (see knowAuthors()) */
-    private ?array $authorIds = null;
+    /** @var array<string, array{id: int, standing: int|null}>|null the authors by ulid, once read (see knowAuthor()) */
+    private ?array $people = null;
+
+    /** @var list<string> the chosen lines of the Người tạo filter (PersonLines) */
+    private array $creators;
 
     /** While facets() builds its statement: the section's posts are read from its `sec` set. */
     private bool $sectionSet = false;
@@ -76,6 +80,7 @@ final class EntryListQuery
         private readonly Closure $select,
     ) {
         $this->type = $filter->type === 'post' ? 'post' : 'page';
+        $this->creators = $filter->creators;
     }
 
     /**
@@ -308,13 +313,15 @@ final class EntryListQuery
         }
 
         if ($f->creators !== []) {
-            if ($this->authorIds !== null) {
-                // one author is an equality the author index walks in order; a ulid nobody wrote with matches nothing
-                $ids = array_values(array_intersect_key($this->authorIds, array_flip($f->creators)));
-                $ids === [] ? $query->whereRaw('false') : $query->whereIn('entries.author_id', $ids);
-            } else {
-                $query->whereIn('entries.author_id', fn (QueryBuilder $people) => $people->select('users.id')->from('users')->whereIn('users.ulid', $f->creators));
+            // everybody under the chosen lines, by id: one author is an equality the author index walks in order;
+            // a value nobody wrote under matches nothing
+            $ids = [];
+            foreach ($this->people() as $ulid => $person) {
+                if (PersonLines::covers($this->creators, $ulid, $person['standing'])) {
+                    $ids[] = $person['id'];
+                }
             }
+            $ids === [] ? $query->whereRaw('false') : $query->whereIn('entries.author_id', $ids);
         }
 
         // «Mẫu trang» of a page list: the page's kind (its layout follows it), a plain page stored as none
@@ -855,7 +862,7 @@ final class EntryListQuery
             $standing = SitePersonName::standing('u.id', $this->siteId);
             $parts[] = "select 'who', u.ulid::text || coalesce(({$standing->toSql()})::text, '') || ':' || u.name, u.id from users u where u.id in ({$ids})";
             $bindings = [...$bindings, ...$standing->getBindings(), ...$values];
-            $this->authorIds = [];
+            $this->people = [];
         }
         foreach ($also as $key => [$sql, $values]) {
             if ($size !== null && $sql === $size[0] && $values === $size[1]) {
@@ -894,8 +901,8 @@ final class EntryListQuery
 
     /**
      * The people who wrote rows of this type here (live, or in the Trash on the Trash tab), by id.
-     * Their ids stay on the server: the list names them by ulid. Once read, the Người tạo filter
-     * matches their ids directly. `name` is what the list shows and sorts by (SitePersonName), `standing`
+     * Their ids stay on the server: the list names them by ulid. The Người tạo filter matches the ids
+     * of the people read here. `name` is what the list shows and sorts by (SitePersonName), `standing`
      * and `account` what a row's author is made of again.
      *
      * @return list<array{id: int, ulid: string, name: string, standing: int|null, account: string}>
@@ -905,7 +912,7 @@ final class EntryListQuery
         [$ids, $bindings] = $this->authorIdSql();
 
         $out = [];
-        $this->authorIds = [];
+        $this->people = [];
         $standing = SitePersonName::standing('u.id', $this->siteId);
         foreach (DB::select("select u.id, u.ulid, u.name, ({$standing->toSql()}) as standing from users u where u.id in ({$ids})", [...$standing->getBindings(), ...$bindings]) as $row) {
             $row = (array) $row;
@@ -915,14 +922,33 @@ final class EntryListQuery
         return $out;
     }
 
+    /**
+     * The chosen Người tạo lines as this list reads them (PersonLines::settle), for the screen to keep.
+     *
+     * @return list<string>
+     */
+    public function settleCreators(string $me): array
+    {
+        return $this->creators = PersonLines::settle($this->creators, array_map(static fn (array $person): ?int => $person['standing'], $this->people()), $me);
+    }
+
+    /** @return array<string, array{id: int, standing: int|null}> the authors by ulid, read once */
+    private function people(): array
+    {
+        if ($this->people === null) {
+            $this->authors();
+        }
+
+        return $this->people ?? [];
+    }
+
     /** @return array{id: int, ulid: string, name: string, standing: int|null, account: string} */
     private function knowAuthor(int $id, string $ulid, string $standing, string $account): array
     {
         $ulid = trim($ulid);
-        $this->authorIds ??= [];
-        $this->authorIds[$ulid] = $id;
-
         $standing = $standing === '' ? null : (int) $standing;
+        $this->people ??= [];
+        $this->people[$ulid] = ['id' => $id, 'standing' => $standing];
 
         return ['id' => $id, 'ulid' => $ulid, 'name' => SitePersonName::say($standing, $account) ?? SitePersonName::left(),
             'standing' => $standing, 'account' => $account];

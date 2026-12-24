@@ -207,18 +207,55 @@ final class MediaLibraryDirectory
     }
 
     /**
-     * The chosen «Người tạo» people who uploaded a file here (live or in the Trash), by ulid, with
-     * what SitePersonName::of() names them by and their ulid only. Anyone else's ulid (another site's member, one made up) is left
-     * out, so no other site's name reaches the page and it never counts as a condition.
+     * The people behind the chosen «Người tạo» lines (PersonLines) who uploaded a file here, with what
+     * SitePersonName::of() names them by and their ulid only: one chosen by ulid (live files or the
+     * Trash), everybody of a chosen group (of the place shown: the live files, or the Trash). Anyone
+     * else's ulid (another site's member, one made up) is left out, so no other site's name reaches the
+     * page and it never counts as a condition.
      *
-     * @param  list<string>  $ulids
+     * @param  list<string>  $chosen
+     * @param  string  $me  the reader's own ulid
      * @return Collection<int, User>
      */
-    public function uploadersAmong(array $ulids): Collection
+    public function uploadersAmong(array $chosen, string $me, bool $trash): Collection
     {
-        return SitePersonName::people(app(CurrentSite::class)->id())->addSelect('users.ulid')->whereIn('users.ulid', $ulids)
+        $siteId = app(CurrentSite::class)->id();
+        $ulids = array_values(array_diff($chosen, PersonLines::GROUPS));
+        $people = $ulids === [] ? new Collection : SitePersonName::people($siteId)->addSelect('users.ulid')->whereIn('users.ulid', $ulids)
             ->whereExists(Media::withTrashed()->selectRaw('1')->whereColumn('media.created_by', 'users.id'))
             ->get();
+        $groups = array_intersect(PersonLines::GROUPS, PersonLines::settle($chosen, self::standings($people), $me));
+        if ($groups === []) {
+            return $people;
+        }
+
+        // the live files skip through the uploader index one person at a time (a few probes, however many
+        // files); the Trash is small and short-lived
+        $live = 'm.site_id = ? and m.deleted_at is null';
+        [$sql, $bindings] = $trash
+            ? ['select distinct m.created_by from media m where m.site_id = ? and m.deleted_at is not null and m.created_by is not null', [$siteId]]
+            : ["with recursive a(id) as ((select m.created_by from media m where {$live} and m.created_by is not null order by m.created_by limit 1) "
+                ."union all select (select m.created_by from media m where {$live} and m.created_by > a.id order by m.created_by limit 1) from a where a.id is not null) "
+                .'select id from a where id is not null', [$siteId, $siteId]];
+        $all = SitePersonName::people($siteId)->addSelect('users.ulid')->whereRaw("users.id in ({$sql})", $bindings)->get();
+
+        return $people->merge($all->filter(static fn (User $person): bool => in_array(PersonLines::group($person->getAttribute(SitePersonName::STANDING)), $groups, true)));
+    }
+
+    /**
+     * What each of these people is on the website, by ulid (PersonLines::settle).
+     *
+     * @param  iterable<User>  $people
+     * @return array<string, mixed>
+     */
+    public static function standings(iterable $people): array
+    {
+        $out = [];
+        foreach ($people as $person) {
+            $out[(string) $person->ulid] = $person->getAttribute(SitePersonName::STANDING);
+        }
+
+        return $out;
     }
 
     /**

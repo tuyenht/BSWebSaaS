@@ -7,6 +7,7 @@ use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
 use App\Modules\Admin\Support\MediaDeleteRights;
 use App\Modules\Admin\Support\MediaLibraryDirectory;
 use App\Modules\Admin\Support\MediaUsageLocator;
+use App\Modules\Admin\Support\PersonLines;
 use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Identity\Models\User;
@@ -79,7 +80,7 @@ final class Library extends Component
     /** @var list<string> */
     public array $uses = [];
 
-    /** @var list<string> «Người tạo»: the chosen uploaders' ulids */
+    /** @var list<string> «Người tạo»: the chosen lines (an uploader's ulid, PersonLines::GROUPS) */
     public array $by = [];
 
     /** «Thời gian» by upload day: a MediaLibraryDirectory::WHEN choice ('' = every time). */
@@ -1309,11 +1310,12 @@ final class Library extends Component
                 if ($this->tally && count($uploaderIds) >= 2) {
                     $people = SitePersonName::people(app(CurrentSite::class)->id())->addSelect('users.ulid')->whereIn('users.id', $uploaderIds)->get();
                 } elseif ($this->by !== []) {
-                    $people = $directory->uploadersAmong($this->by);
+                    $people = $directory->uploadersAmong($this->by, $this->mine(), $trash);
                 }
                 // a ulid of nobody who uploaded here filters nothing, so it neither stays chosen nor counts on «Lọc»
-                $known = $people->pluck('ulid')->map(fn (mixed $u): string => Cast::string($u))->all();
-                $this->by = array_values(array_filter($this->by, fn (string $u): bool => in_array($u, $known, true)));
+                $standings = MediaLibraryDirectory::standings($people);
+                $this->by = array_values(array_filter(PersonLines::settle($this->by, $standings, $this->mine()),
+                    fn (string $line): bool => in_array($line, PersonLines::GROUPS, true) || array_key_exists($line, $standings)));
                 $filters = $this->filters($current, $folders, $trash, $people);
                 $visible = function (Builder $query) use ($trash): Builder {
                     return $trash ? MediaDeleteRights::visibleTrash($query) : $query;
@@ -1739,7 +1741,8 @@ final class Library extends Component
     /**
      * The «Người tạo» options (board 12): the site's uploaders, the member first as «Của tôi (…)», the
      * others by name; each with how many files match with every other condition on, while the filters
-     * are open ($counts null: no count, the options are then only the chosen people, for their names).
+     * are open ($counts null: no count, the options are then only the chosen lines, for their names). The
+     * platform's staff are one line, and so is everybody who left (PersonLines).
      *
      * @param  Collection<int, User>  $people
      * @param  array<int, int>|null  $counts
@@ -1747,19 +1750,30 @@ final class Library extends Component
      */
     private function uploaderOptions(Collection $people, ?array $counts): array
     {
-        $me = Auth::id();
-        $name = static fn (User $person): string => (string) SitePersonName::orLeft($person);
-        $sorted = $people->sort(fn (User $a, User $b): int => [$a->id !== $me, mb_strtolower($name($a)), (string) $a->ulid]
-            <=> [$b->id !== $me, mb_strtolower($name($b)), (string) $b->ulid]);
+        $me = $this->mine();
+        $rows = [];
+        foreach ($people as $person) {
+            $rows[] = ['ulid' => (string) $person->ulid, 'standing' => $person->getAttribute(SitePersonName::STANDING),
+                'name' => (string) SitePersonName::orLeft($person), 'count' => $counts[$person->id] ?? 0];
+        }
         $out = [];
-        foreach ($sorted as $person) {
+        foreach (PersonLines::fold($rows, $me, $this->by) as $line) {
+            if ($counts === null && ! in_array($line['value'], $this->by, true)) {
+                continue;
+            }
             $out[] = [
-                'value' => (string) $person->ulid,
-                'label' => $person->id === $me ? Cast::string(__('entries.f_mine', ['name' => $person->name])) : $name($person),
-            ] + ($counts === null ? [] : ['count' => $counts[$person->id] ?? 0]);
+                'value' => $line['value'],
+                'label' => $line['value'] === $me ? Cast::string(__('entries.f_mine', ['name' => Auth::user()?->name])) : $line['name'],
+            ] + ($counts === null ? [] : ['count' => $line['count']]);
         }
 
         return $out;
+    }
+
+    /** The reader's own ulid: their line of «Người tạo». */
+    private function mine(): string
+    {
+        return (string) Auth::user()?->ulid;
     }
 
     /**
@@ -1770,6 +1784,12 @@ final class Library extends Component
     private function filters(?MediaFolder $current, Collection $folders, bool $trash, Collection $people): array
     {
         [$since, $until] = MediaLibraryDirectory::window($this->when, $this->from, $this->to);
+        $by = [];
+        foreach ($people as $person) {
+            if (PersonLines::covers($this->by, (string) $person->ulid, $person->getAttribute(SitePersonName::STANDING))) {
+                $by[] = Cast::int($person->id);
+            }
+        }
 
         return [
             // a folder shows its sub-folders' files too
@@ -1780,7 +1800,8 @@ final class Library extends Component
             'kinds' => $this->kinds,
             'formats' => $this->formats,
             'uses' => $trash ? [] : $this->uses,
-            'by' => array_values(array_map(fn (mixed $id): int => Cast::int($id), $people->whereIn('ulid', $this->by)->pluck('id')->all())),
+            // a chosen group with nobody in it here matches no file (0 is nobody's id), not every file
+            'by' => $by === [] && $this->by !== [] ? [0] : $by,
             'since' => $since,
             'until' => $until,
         ];
@@ -1792,7 +1813,7 @@ final class Library extends Component
         $this->kinds = array_values(array_intersect(array_filter($this->kinds, 'is_string'), MediaLibraryDirectory::KINDS));
         $this->formats = array_values(array_intersect(array_filter($this->formats, 'is_string'), array_keys(MediaLibraryDirectory::FORMATS)));
         $this->uses = array_values(array_intersect(array_filter($this->uses, 'is_string'), MediaLibraryDirectory::USES));
-        $this->by = array_values(array_unique(array_filter(Cast::strings($this->by), fn (string $u): bool => self::ulidOr($u) !== '')));
+        $this->by = array_values(array_unique(array_filter(Cast::strings($this->by), fn (string $u): bool => in_array($u, PersonLines::GROUPS, true) || self::ulidOr($u) !== '')));
         $this->from = self::dayOr($this->from);
         $this->to = self::dayOr($this->to);
         if (! in_array($this->when, MediaLibraryDirectory::WHEN, true)) {

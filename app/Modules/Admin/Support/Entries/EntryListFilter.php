@@ -22,7 +22,7 @@ final readonly class EntryListFilter
     /**
      * @param  'page'|'post'  $type
      * @param  list<string>  $langs  content languages, any of
-     * @param  list<string>  $creators  author ulids, any of
+     * @param  list<string>  $creators  lines of the Người tạo filter (author ulids, PersonLines::GROUPS), any of
      * @param  list<string>  $templates  template names, TEMPLATE_NONE for none
      * @param  list<string>  $trans  translation states (full / partial / none)
      * @param  list<string>  $locales  the site's enabled languages

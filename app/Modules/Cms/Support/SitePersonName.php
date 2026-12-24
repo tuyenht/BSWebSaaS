@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace App\Modules\Cms\Support;
 
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Shared\Support\Cast;
 use Closure;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -115,6 +117,28 @@ final class SitePersonName
     public static function byPlatform(mixed $standing): ?bool
     {
         return $standing === null ? null : Cast::int($standing) === PermissionRegistry::PLATFORM_TEAM_ID;
+    }
+
+    /**
+     * What a notice or a mail about something $actor does now keeps of them, for whoever reads it later, in
+     * their own language: the platform's staff by the mark `by_platform` alone, no name; a member by their name
+     * and the mark false. In a support session the staff member is the one at the keyboard, as for a saved
+     * version (RecordEntryRevision). Somebody with no role here is kept by name without a mark, as notices
+     * from before the mark are.
+     *
+     * @return array{actor?: string, by_platform?: bool}
+     */
+    public static function actorFacts(User $actor, int $siteId): array
+    {
+        $byPlatform = Auth::id() === $actor->id && app(SupportSession::class)->active()
+            ? true
+            : self::byPlatform(self::standingOf($actor->id, $siteId)->value(self::STANDING));
+
+        return match ($byPlatform) {
+            true => ['by_platform' => true],
+            false => ['actor' => $actor->name, 'by_platform' => false],
+            null => ['actor' => $actor->name],
+        };
     }
 
     /**

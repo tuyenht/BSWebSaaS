@@ -384,11 +384,11 @@ it('sorts and filters the list by author as the names it shows, keeping each per
         $facet = $list->viewData('facets')['creator'];
         expect($facet[0]['label'])->toBe(__('entries.f_mine', ['name' => 'Bình Đọc']))
             ->and(array_column($facet, 'label', 'value'))->toMatchArray([
-                $people['An Viết']->ulid => 'An Viết', $people['staff']->ulid => 'Nhân viên hỗ trợ', $people['gone']->ulid => 'Người đã rời website',
+                $people['An Viết']->ulid => 'An Viết', 'staff' => 'Nhân viên hỗ trợ', 'left' => 'Người đã rời website',
             ]);
 
-        // filtered by a person nobody names, the row found is theirs
-        $list->set('creatorF', [$people['gone']->ulid]);
+        // filtered by the people nobody names, the row found is theirs
+        $list->set('creatorF', ['left']);
         expect(collect($list->viewData('rows')->items())->map(fn (array $r): string => $r['entry']->ulid)->all())->toBe([$rows['gone']]);
 
         $list->set('creatorF', [])->call('setSort', 'creator');
@@ -415,3 +415,76 @@ it('finds a waiting post by the name the inbox shows, never by a name it does no
             ->and($found('ánh cũ'))->toBe([]);
     });
 });
+
+it('offers the platform\'s staff as one line of «Người tạo», and everybody who left as another', function (string $type, string $section, bool $searching): void {
+    $reader = wpnMember('Bình Đọc', ['entries.view']);
+    $people = [
+        'member' => wpnPerson('member', 'An Viết', 'an@khach.test'),
+        'namesake' => wpnPerson('member', 'An Viết', 'an2@khach.test'),
+        'staff' => wpnPerson('staff', 'Âu Nền Tảng', 'au@nen-tang.test'),
+        'staff2' => wpnPerson('staff', 'Yên Nền Tảng', 'yen@nen-tang.test'),
+        'gone' => wpnPerson('nobody', 'Ánh Cũ', 'anh@khach.test'),
+        'elsewhere' => wpnPerson('elsewhere', 'Oanh Nơi Khác', 'oanh@khach.test'),
+    ];
+    $rows = wpnIn(function () use ($people, $type): array {
+        ContentSection::query()->firstOrCreate(['key' => 'pages'], ['label' => 'Trang', 'entry_type' => 'page', 'permission_prefix' => 'entries', 'sort_order' => 0]);
+
+        return array_map(fn (User $person): string => wpnEntry($type, $person)->ulid, $people);
+    });
+
+    wpnIn(function () use ($reader, $people, $rows, $section, $searching): void {
+        $list = Livewire::actingAs($reader)->test(Index::class, ['section' => $section]);
+        if ($searching) {
+            $list->set('search', 'Dòng kiểm tên');
+        }
+        $found = function (array $chosen) use ($list, $rows): array {
+            $list->set('creatorF', $chosen);
+            $ulids = collect($list->viewData('rows')->items())->map(fn (array $r): string => $r['entry']->ulid)->all();
+
+            return array_keys(array_intersect($rows, $ulids));
+        };
+
+        expect(array_map(fn (array $o): array => [$o['value'], $o['label'], $o['count']], $list->viewData('facets')['creator']))->toEqualCanonicalizing([
+            [$reader->ulid, __('entries.f_mine', ['name' => 'Bình Đọc']), 0],
+            [$people['member']->ulid, 'An Viết', 1], [$people['namesake']->ulid, 'An Viết', 1],
+            ['staff', 'Nhân viên hỗ trợ', 2], ['left', 'Người đã rời website', 2],
+        ]);
+        foreach (['staff', 'staff2', 'gone', 'elsewhere'] as $who) {
+            expect($list->html())->not->toContain($people[$who]->ulid)->not->toContain($people[$who]->name);
+        }
+
+        expect($found(['staff']))->toBe(['staff', 'staff2'])
+            ->and($found(['left']))->toBe(['gone', 'elsewhere'])
+            ->and($found(['staff', $people['member']->ulid]))->toBe(['member', 'staff', 'staff2'])
+            ->and($found([$people['member']->ulid]))->toBe(['member'])
+            // a value that is nobody's here finds nothing
+            ->and($found(['support']))->toBe([])
+            ->and($found([(string) Str::ulid()]))->toBe([]);
+
+        // a link kept with one support account's own code opens as the line that account is in now
+        expect($found([$people['staff2']->ulid]))->toBe(['staff', 'staff2']);
+        $list->assertSet('creatorF', ['staff']);
+    });
+})->with([
+    'posts' => ['post', 'posts', false], 'pages' => ['page', 'pages', false], 'posts searched' => ['post', 'posts', true],
+]);
+
+it('keeps the staff reader\'s own rows apart under «Của tôi», and in the staff\'s line too', function (string $type, string $section): void {
+    $me = wpnPerson('staff', 'Âu Nền Tảng', 'au@nen-tang.test');
+    $other = wpnPerson('staff', 'Yên Nền Tảng', 'yen@nen-tang.test');
+    $rows = wpnIn(function () use ($me, $other, $type): array {
+        ContentSection::query()->firstOrCreate(['key' => 'pages'], ['label' => 'Trang', 'entry_type' => 'page', 'permission_prefix' => 'entries', 'sort_order' => 0]);
+
+        return ['me' => wpnEntry($type, $me)->ulid, 'other' => wpnEntry($type, $other)->ulid];
+    });
+
+    wpnIn(function () use ($me, $rows, $section): void {
+        $list = Livewire::actingAs($me)->test(Index::class, ['section' => $section]);
+        $found = fn (array $chosen): array => collect($list->set('creatorF', $chosen)->viewData('rows')->items())->map(fn (array $r): string => $r['entry']->ulid)->all();
+
+        expect(array_column($list->viewData('facets')['creator'], 'count', 'value'))->toBe([$me->ulid => 1, 'staff' => 2])
+            ->and($found([$me->ulid]))->toBe([$rows['me']])
+            ->and($found(['staff']))->toEqualCanonicalizing(array_values($rows));
+        $list->set('creatorF', [$me->ulid])->assertSet('creatorF', [$me->ulid]);
+    });
+})->with(['posts' => ['post', 'posts'], 'pages' => ['page', 'pages']]);
