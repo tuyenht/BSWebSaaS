@@ -10,7 +10,8 @@ namespace App\Modules\Shared\Ai;
  * case, its contract and its tests; choosing the provider and model of a job is configuration (P0:
  * `.env` through config/bs-ai.php; P1: the platform console's tables).
  *
- * Only Translate and SeoPair are wired in P0 (AiGateway::enabled()); the others are named so the routes, the
+ * Translate, SeoPair and WritePost (switched off by default, no screen yet) are wired in P0
+ * (AiGateway::enabled()); the others are named so the routes, the
  * usage events and the console of later phases share one vocabulary.
  */
 enum AiTask: string
