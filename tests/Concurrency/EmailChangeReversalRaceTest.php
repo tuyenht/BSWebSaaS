@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Livewire\Account;
 use App\Modules\Admin\Livewire\ResetPassword;
+use App\Modules\Admin\Support\EmailChange;
 use App\Modules\Admin\Support\EmailChangeReversals;
 use App\Modules\Admin\Support\EmailReversalOutcome;
 use App\Modules\Admin\Support\SupportSessions;
@@ -12,6 +13,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
@@ -192,6 +194,32 @@ it('stores no password changed on the account page when the account was taken ba
         ->and($user->fresh()->password)->toBe($taken)
         ->and(erraAudits('auth.password.changed', $user))->toBe(0)
         ->and(erraAudits('identity.email.reversed', $user))->toBe(1);
+});
+
+it('moves the account nowhere when it was taken back while a change to a third address was at its last step', function (): void {
+    [$user, $token] = erraMoved();
+    // moved back by hand meanwhile: the address the waiting change began from is the one the undo leaves
+    $home = (string) DB::table('email_change_reversals')->where('user_id', $user->id)->value('old_email');
+    $user->forceFill(['email' => $home])->save();
+    $third = 'erra-'.Str::lower(Str::random(12)).'@example.test';
+    $change = app(EmailChange::class);
+    $change->begin($user, 'their-browser', $third);
+    $key = 'email-change:'.$user->id;
+    Cache::put($key, [...Cache::get($key), 'passed' => true, 'hash' => hash('sha256', '123456'), 'sent_at' => now()->getTimestamp()], 600);
+    RateLimiter::clear('email-change-verify:'.$user->id);
+    $outcome = null;
+    $came = justBeforeMemberLock(function () use ($token, &$outcome): void {
+        $outcome = app(EmailChangeReversals::class)->use($token)?->outcome;
+    });
+
+    $answer = app(Tenancy::class)->enter(1, fn (): string => $change->confirm($user, 'their-browser', '123456'));
+
+    expect($came())->toBeTrue()
+        ->and($outcome)->toBe(EmailReversalOutcome::Restored)
+        ->and($answer)->toBe(EmailChange::GONE)
+        ->and($user->fresh()->email)->toBe($home)
+        ->and(User::query()->where('email', $third)->exists())->toBeFalse()
+        ->and(erraAudits('identity.email.changed', $user))->toBe(0);
 });
 
 it('stores no password of a reset link when the account was taken back after the link was checked', function (): void {

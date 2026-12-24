@@ -8,6 +8,7 @@ use App\Modules\Admin\Notifications\EmailChangeCodeNotification;
 use App\Modules\Admin\Notifications\EmailChangedNotification;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passwords\PasswordReplaced;
 use App\Modules\Identity\TwoFactor\TwoFactorService;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ClientAddress;
@@ -236,10 +237,9 @@ final class EmailChange
         $new = $record['new'];
         try {
             $outcome = DB::transaction(function () use ($user, $old, $new): string {
-                $locked = User::query()->whereKey($user->getKey())->lockForUpdate()
-                    ->first(['id', 'email', 'two_factor_secret', 'two_factor_confirmed_at', 'two_factor_secret_set_at']);
+                $locked = $user->lockUnderSamePassword();
                 // changed some other way meanwhile, or by a second request with the same code
-                if (! $locked instanceof User || Str::lower($locked->email) !== Str::lower($old)) {
+                if (Str::lower($locked->email) !== Str::lower($old)) {
                     return self::GONE;
                 }
                 $user->forceFill(['email' => $new, 'email_verified_at' => now()])->save();
@@ -254,6 +254,9 @@ final class EmailChange
 
                 return self::CHANGED;
             });
+        } catch (PasswordReplaced) {
+            // the account got another password while this change was on its way: it was taken back or secured
+            $outcome = self::GONE;
         } catch (UniqueConstraintViolationException) {
             $outcome = self::TAKEN;
         }
