@@ -248,7 +248,7 @@ it('calls an account with no name by its email, as the screen does', function ()
     auditCsvRow('cms.menu.saved', ['impersonator_id' => $helper->id, 'impersonator_label' => __('admin.support.staff')]);
 
     $file = (string) $this->actingAs(auditCsvOperator('support'))->get(auditCsvUrl())->assertOk()->streamedContent();
-    expect(auditCsvLines($file)[1][4])->toBe($helper->email);
+    expect(auditCsvLines($file)[1][3])->toContain($helper->email)->not->toContain(__('admin.support.staff'));
 });
 
 it('keeps every cell from being read as a formula', function (): void {

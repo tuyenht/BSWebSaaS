@@ -224,8 +224,8 @@ final readonly class AuditEntryView
 
     private function person(mixed $id, mixed $label): string
     {
-        $name = $id === null ? null : ($this->names[Cast::int($id)] ?? null);
-        if ($name !== null && $name !== '') {
+        $name = $id === null ? '' : trim($this->names[Cast::int($id)] ?? '');
+        if ($name !== '') {
             return $name;
         }
         $label = Cast::string($label);

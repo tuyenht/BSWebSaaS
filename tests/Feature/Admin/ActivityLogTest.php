@@ -734,9 +734,9 @@ it('refuses to mark rows from a time that is missing, unclear, long ago or still
     'still to come' => [fn () => now()->addMinutes(5)->toIso8601String()],
 ]);
 
-it('calls a support staff member with no name «Nhân viên hỗ trợ», never by their email', function (): void {
+it('calls a support staff member with no name «Nhân viên hỗ trợ», never by their email', function (string $name): void {
     $reader = actMember(1, 'Ngọc Anh');
-    $staff = actStaff('');
+    $staff = actStaff($name);
     $session = (string) Str::ulid();
     $own = ['actor_id' => $staff->id, 'actor_label' => $staff->email, 'support_session_ulid' => $session];
     $rows = [
@@ -759,7 +759,7 @@ it('calls a support staff member with no name «Nhân viên hỗ trợ», never 
             ->and($page->set('q', $staff->email)->viewData('rows')->count())->toBe(0);
     });
     expect(actText(actCsv($reader)))->toContain('Nhân viên hỗ trợ')->not->toContain($staff->email);
-});
+})->with(['empty' => '', 'a space' => ' ']);
 
 it('calls an account with no name in the person filter what its rows call it, without a query per person', function (): void {
     $reader = actMember(1, 'Ngọc Anh');
