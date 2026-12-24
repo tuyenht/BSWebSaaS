@@ -50,9 +50,9 @@ Schedule::command('leads:purge-trash')->daily()->withoutOverlapping(720);
 // last changed over 30 days ago, with their search words and the bell's notices of them.
 Schedule::command('leads:purge-old')->daily()->withoutOverlapping(720);
 
-// Delete the files of leads that are gone (every way a lead is deleted leaves its file rows with no
-// lead): the object first, then the row (SweepLeadFiles). Hourly, so an erased visitor's CV does not
-// outlive the erase by more than an hour.
+// Take the CVs whose keeping period has ended off their lead, then delete every file that has left its
+// lead (those, a CV a member deleted, and the files of leads that are gone): the object first, then the
+// row (SweepLeadFiles). Hourly, so an erased visitor's CV does not outlive the erase by more than an hour.
 Schedule::command('forms:sweep-files')->hourly()->withoutOverlapping(55);
 
 // Delete the lead-file objects no row names (a request killed after writing a file and before

@@ -85,7 +85,7 @@ function fapForm(string $kind = 'cad'): Form
         $form->fields()->createMany([
             ['key' => 'name', 'type' => 'text', 'label' => ['vi' => 'Họ tên'], 'is_required' => true, 'sort_order' => 1],
             ['key' => 'drawing', 'type' => 'file', 'label' => ['vi' => 'Tệp kèm theo'], 'is_required' => false, 'sort_order' => 2,
-                'options' => ['accept' => $kind], 'validation' => ['max_files' => 2]],
+                'options' => ['accept' => $kind], 'validation' => ['max_files' => 2, ...($kind === 'cv' ? ['keep_months' => 3] : [])]],
         ]);
 
         return $form;
@@ -98,7 +98,8 @@ function fapSend(UploadedFile $file): array
     app()->forgetScopedInstances(); // a new request: the plan is read again
     $drawn = array_column(app(Tenancy::class)->enter(1, fn () => app(FormComponent::class)->data(['form_key' => 'quote']))['fields'], 'key');
     Cache::flush();
-    test()->from('http://a.test/bao-gia')->post('http://a.test/forms/quote', ['name' => 'Bình', 'drawing' => [$file]])->assertSessionHasNoErrors();
+    $takesCv = app(Tenancy::class)->enter(1, fn (): bool => FormFieldTypes::fileKind(FormField::query()->where('key', 'drawing')->firstOrFail()) === 'cv');
+    test()->from('http://a.test/bao-gia')->post('http://a.test/forms/quote', ['name' => 'Bình', 'drawing' => [$file], ...($takesCv ? ['_cv_months' => ['drawing' => '3']] : [])])->assertSessionHasNoErrors();
 
     return app(Tenancy::class)->enter(1, fn (): array => [
         $drawn,
