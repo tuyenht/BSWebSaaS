@@ -123,7 +123,7 @@ it('offers the platform’s staff as one line of «Người tạo» and everybod
     mfFile(2, 'site-b.png', ['created_by' => $elsewhere->id]);
 
     app(Tenancy::class)->enter(1, function () use ($me, $staff, $gone): void {
-        $lines = [[$me->ulid, __('entries.f_mine', ['name' => 'Bảo Ngọc']), 1], ['left', 'Người đã rời website', 2], ['staff', 'Nhân viên hỗ trợ', 2]];
+        $lines = [[$me->ulid, __('entries.f_mine', ['name' => 'Bảo Ngọc']), 1], ['left', __('admin.members.inv_by_left'), 2], ['staff', __('admin.support.staff'), 2]];
         $open = Livewire::actingAs($me)->test(Library::class)->set('tally', true);
         expect(array_map(fn (array $o): array => [$o['value'], $o['label'], $o['count']], $open->viewData('uploaders')))->toBe($lines);
         foreach ([...$staff, $gone] as $person) {
@@ -135,7 +135,7 @@ it('offers the platform’s staff as one line of «Người tạo» and everybod
             $page = Livewire::actingAs($me)->test(Library::class)->set('tally', $tally);
             $page->set('by', ['staff'])->assertSet('by', ['staff'])
                 ->assertSee('ho-tro-1')->assertSee('ho-tro-2')->assertDontSee('cua-toi')->assertDontSee('da-roi-1');
-            expect(array_column($page->viewData('uploaders'), 'label', 'value'))->toHaveKey('staff', 'Nhân viên hỗ trợ');
+            expect(array_column($page->viewData('uploaders'), 'label', 'value'))->toHaveKey('staff', __('admin.support.staff'));
             $page->set('by', ['left'])->assertSee('da-roi-1')->assertSee('da-roi-2')->assertDontSee('ho-tro-1')->assertDontSee('site-b');
             $page->set('by', ['staff', $me->ulid])->assertSee('ho-tro-2')->assertSee('cua-toi')->assertDontSee('da-roi-1');
             // the code of one support account, chosen before they were one line, is that line now

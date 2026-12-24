@@ -276,7 +276,7 @@ it('asks for entries.view on this website from the content list\'s card, then re
 
     $notice = app(Tenancy::class)->enter(1, fn () => SiteNotification::query()->where('user_id', $admin->id)->sole());
     expect($notice->data)->toEqual([
-        'actor' => $member->name, 'requester' => $member->ulid, 'screen_route' => 'admin.entries.index', 'permission' => 'entries.view',
+        'actor' => $member->name, 'by_platform' => false, 'requester' => $member->ulid, 'screen_route' => 'admin.entries.index', 'permission' => 'entries.view',
     ])->and(askNotices($otherSite, 2))->toBe([]);
 
     $html = $this->actingAs($member)->get('http://a.test/admin/content')->assertOk()->getContent();
