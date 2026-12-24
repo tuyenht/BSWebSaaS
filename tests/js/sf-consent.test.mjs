@@ -1668,9 +1668,12 @@ for (const how of ['visible', 'focus']) {
         goes(p, 'visible');
         assert.equal(told(p.win.ttq).length, calls, 'ads are still allowed');
 
-        goes(p, how === 'focus' ? 'visible' : 'hidden');
         p.d.cookie = `__Host-bs_consent=${V('000')}; Path=/; Secure`; // what the other tab saved
         p.win.sessionStorage.setItem('tt_pixel_is_enrich_ipv6_triggered_by_enrich_am', 'true');
+        if (how === 'visible') {
+            goes(p, 'hidden');
+            assert.equal(told(p.win.ttq).length, calls, 'nothing while the tab is away');
+        }
         goes(p, how);
         assert.deepEqual([cookieNames(p), told(p.win.ttq).at(-1), told(p.win.fbq.queue).at(-1)], [['__Host-bs_consent'], ['revokeConsent'], ['consent', 'revoke']]);
         assert.equal(p.win.sessionStorage.getItem('tt_pixel_is_enrich_ipv6_triggered_by_enrich_am'), null);
@@ -1694,15 +1697,22 @@ test('ad pixels: after such a stop a pixel still waiting never runs here, though
     idle[0]();
     await settle();
     assert.deepEqual(vendors(p), [FBEVENTS]);
+
+    // allowed here by a click: the page that stopped one is reloaded first
+    await p.click('[data-sf-consent-do="save"]');
+    assert.deepEqual([p.reloads.length, vendors(p)], [1, [FBEVENTS]]);
 });
 
-test('ad pixels: a tab whose notice the newest choice does not answer stops them and leaves the cookies while that choice allows ads', async () => {
-    const p = page({ pixels: both(true), cookie: V('010'), google: false, others: ['_fbp=1; Path=/'] });
-    await settle();
-    // allowed again on the page in another language, in another tab
-    p.d.cookie = `__Host-bs_consent=${V('110', ['en:default-bbbbbbbbbbbb'])}; Path=/; Secure`;
-    goes(p, 'visible');
-    assert.deepEqual([cookieNames(p), told(p.win.ttq).at(-1)], [['__Host-bs_consent', '_fbp'], ['revokeConsent']]);
+test('ad pixels: a page whose notice the newest choice does not answer stops them and leaves the cookies while that choice allows ads', async () => {
+    const byBack = (p) => p.win.dispatchEvent(Object.assign(new p.win.Event('pageshow'), { persisted: true }));
+    for (const [comes, reloads] of [[(p) => goes(p, 'visible'), 0], [byBack, 1]]) {
+        const p = page({ pixels: both(true), cookie: V('010'), google: false, others: ['_fbp=1; Path=/'] });
+        await settle();
+        // allowed again on the page in another language, in another tab
+        p.d.cookie = `__Host-bs_consent=${V('110', ['en:default-bbbbbbbbbbbb'])}; Path=/; Secure`;
+        comes(p);
+        assert.deepEqual([cookieNames(p), told(p.win.ttq).at(-1), p.reloads.length], [['__Host-bs_consent', '_fbp'], ['revokeConsent'], reloads]);
+    }
 
     // nor does the next page of a tab that was stopped, once ads are on again
     const next = page({ pixels: both(true), cookie: V('010'), google: false, others: ['_fbp=1; Path=/'], run: false });

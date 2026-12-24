@@ -23,8 +23,8 @@ use App\Modules\Theme\Chrome\StorefrontCsp;
  *    hosts and, with a Google tag, its init script's hash) goes as
  *    Content-Security-Policy-Report-Only, reporting to REPORT_PATH, and the enforced one allows the
  *    scripts of the tools that may load now but lets images, connections and frames, where a printed
- *    tool uses them, reach any https host, so a host the list missed breaks nothing while it is reported (form posts open only to the
- *    listed hosts: Meta's). Once
+ *    tool uses them, reach any https host, so a host the list missed breaks nothing while it is
+ *    reported (form posts open only to the listed hosts: Meta's). Once
  *    storefront.tracking_csp.enforce_exact ends that round, the enforced policy is the exact list of
  *    the tools that may load now, and no Report-Only policy is sent. A tool held back until a consent
  *    update (Google Ads) is named only in the Report-Only policy where the website never asks for consent;

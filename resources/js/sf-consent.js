@@ -65,8 +65,9 @@
 //    on), also one that may not run them: a visitor with a session, a page that does not exist, a search.
 //    Cookies alone never reload a page: another website's under the same parent may come back at any time.
 //    The next page in that tab deletes them once more, for what a pixel wrote on its way out, and so does
-//    any page once the browser asks not to be tracked. These clean-ups, which no click asked for, leave the
-//    cookies alone while the newest choice, whatever notice it answers, still allows ads. A page
+//    any page of a browser that has begun to ask not to be tracked, where the saved choice still allows ads.
+//    Without that request, a clean-up no click asked for leaves the cookies alone while the newest choice,
+//    whatever notice it answers, allows ads. A page
 //    brought back by the browser's Back with its pixels still in it, after ads were turned off on another
 //    page or the browser began to ask not to be tracked, stops them and reloads too. A tab or window the visitor
 //    comes back to stops them as well, without a reload: a form half filled in there keeps what was typed;
@@ -327,7 +328,8 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
     };
     // whether this page runs a pixel the visitor no longer allows, by what another page or tab has saved since
     const outdated = () => running.length > 0 && (gpc() || !valid()?.ads);
-    // whether nothing saved here allows ads any more, whatever notice it answers
+    // whether ads are refused: the browser asks not to be tracked, or no choice saved here, whatever notice it
+    // answers, allows them
     const refused = () => gpc() || !stored()?.ads;
     // The visitor no longer allows ads: the running pixels are told and, with $clean, their cookies go. A page
     // that runs one unloads it with its next reload: at once for a choice made here or a page brought by Back.
