@@ -55,6 +55,8 @@ beforeEach(function (): void {
         ],
     ]);
     DB::connection('pgsql_admin')->statement('truncate trial_claims, trial_claim_keys restart identity');
+    // no Google app: the typed form alone
+    DB::table('platform_settings')->where('group_name', 'oauth_social')->where('key', 'google')->delete();
     $GLOBALS['suSession'] = null;
     $GLOBALS['suIp'] = '203.0.113.7';
 });
@@ -1014,7 +1016,9 @@ it('sends the strict storefront content policy and only __Host- cookies on every
 });
 
 it('reads no table on the pages and keeps each form post within its query budget', function (): void {
-    expect(countQueries(fn () => suPage()))->toBe(0);
+    // whether Google may be offered is asked once a minute, for every visitor
+    expect(countQueries(fn () => suPage()))->toBeLessThanOrEqual(1)
+        ->and(countQueries(fn () => suPage()))->toBe(0);
 
     $start = countQueries(fn () => suStart(suEmail()));
     expect($start)->toBeLessThanOrEqual(1);

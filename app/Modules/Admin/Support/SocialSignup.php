@@ -8,6 +8,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Support\SignupHost;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Symfony\Component\HttpFoundation\Cookie;
 
 /**
@@ -25,15 +26,26 @@ final readonly class SocialSignup
 
     public const string PROVIDER = 'google';
 
+    /** Whether the platform's app is ready, as the page last found it. */
+    public const string READY_CACHE = 'signup:google:ready';
+
+    /** Seconds a page may go on that answer. */
+    private const int READY_SECONDS = 60;
+
     public function __construct(
         private SocialAuth $social,
         private OAuthRoundTrip $trip,
     ) {}
 
-    /** Whether the button may be shown: sign-up is on and the platform's shared Google app is ready. */
+    /**
+     * Whether the button may be shown: sign-up is on and the platform's shared Google app is ready. The
+     * answer may be up to a minute old, so the public page reads no table; begin() asks the settings
+     * themselves.
+     */
     public function ready(): bool
     {
-        return self::origin() !== null && $this->credentials() !== null;
+        return self::origin() !== null
+            && Cache::remember(self::READY_CACHE, self::READY_SECONDS, fn (): int => $this->credentials() === null ? 0 : 1) === 1;
     }
 
     /** Whether $origin is the sign-up host's, while sign-up is switched on: the whole value, scheme included. */

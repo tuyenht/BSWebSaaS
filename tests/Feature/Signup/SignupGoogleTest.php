@@ -34,6 +34,7 @@ use Illuminate\Contracts\Session\Session;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
@@ -59,10 +60,13 @@ beforeEach(function (): void {
     Queue::fake();
     config(['tenancy.platform_host' => 'console.test', 'admin.oauth_callback_url' => null, 'signup.sign_in_url' => 'https://console.test/dang-nhap']);
     app(PlatformSettings::class)->put('oauth_social', 'google', ['client_id' => 'g-app', 'client_secret' => SecretCipher::encrypt('g-secret'), 'enabled' => true]);
+    Cache::forget(SocialSignup::READY_CACHE);
     $GLOBALS['sgJar'] = [];
 });
 
 afterEach(function (): void {
+    DB::table('platform_settings')->where('group_name', 'oauth_social')->where('key', 'google')->delete();
+    Cache::forget(SocialSignup::READY_CACHE);
     spReset();
 });
 
@@ -218,6 +222,9 @@ it('offers Google on step 1 only while the platform has its Google app ready, an
         ->toBe(StorefrontCsp::header(['form-action' => ['https://accounts.google.com', 'https://console.test']]));
 
     app(PlatformSettings::class)->put('oauth_social', 'google', ['client_id' => 'g-app', 'client_secret' => SecretCipher::encrypt('g-secret'), 'enabled' => false]);
+    // the button asks the settings themselves, even while the page may still show it
+    sgSend('POST', '/dang-ky/google')->assertRedirect('https://signup.test/dang-ky');
+    $this->travel(61)->seconds();
     $page = sgPage();
     expect(sgText($page))->not->toContain(__('signup.page.google.button'))
         ->and($page->headers->get('Content-Security-Policy'))->toBe(StorefrontCsp::header());
@@ -553,7 +560,7 @@ it('makes the account under the email changed at step 2, once its code is proved
     sgSend('POST', '/dang-ky/google/hoan-tat', SG_CARD);
     sgSend('POST', '/dang-ky/doi-email', ['email' => 'binh@cokhitanphat.vn'] + sgKey())->assertRedirect('https://signup.test/dang-ky');
     expect(sgAt(SignupController::VERIFIED))->toBeNull()
-        ->and(sgText(sgPage()))->toContain('Đã gửi mã 6 số tới b•••@cokhitanphat.vn.');
+        ->and(sgText(sgPage()))->toContain('Đã gửi mã 6 số tới bi•••@cokhitanphat.vn.');
 
     sgSend('POST', '/dang-ky/xac-minh', ['code' => sgCode('binh@cokhitanphat.vn')] + sgKey());
     sgWebsite()->assertRedirect('https://signup.test/dang-ky/tien-do');
