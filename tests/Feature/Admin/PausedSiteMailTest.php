@@ -17,6 +17,7 @@ use App\Modules\Billing\Support\TrialSiteGuard;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Registry\PermissionRegistry;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\PlanFeature;
@@ -164,6 +165,14 @@ it('leaves out the support channels that are not set', function (): void {
     psmRun(psmPause()[0]);
 
     expect(psmMails($this->psmTransport)[0]['text'])->toContain('bạn không cần làm gì.')->not->toContain('Cần giúp');
+});
+
+it('gives the support address the platform chose on its own screen before the server\'s', function (): void {
+    app(PlatformSettings::class)->put(PlatformBrand::GROUP, PlatformBrand::KEY, ['support_email' => 'cham-soc@nen-tang.test']);
+    psmOwner();
+    psmRun(psmPause()[0]);
+
+    expect(psmMails($this->psmTransport)[0]['text'])->toContain('Cần giúp: 0900 123 456 · cham-soc@nen-tang.test')->not->toContain('ho-tro@');
 });
 
 it('goes through the platform\'s outbox even when the website has its own', function (): void {

@@ -13,6 +13,7 @@ use App\Modules\Billing\Support\ResumeOutcome;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\MailSafeText;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Entitlement\SiteLimit;
 use App\Modules\Tenancy\Models\Site;
@@ -126,8 +127,8 @@ final class PausedSiteNotification extends Notification implements ShouldBeEncry
                 'https://'.$host.'/'.trim(Cast::string(config('admin.prefix', 'admin')), '/').'/login',
             );
 
-        // the mailbox as set, never SupportChannels' fallback to the sender: here that is the outbox's own address
-        $mailbox = trim(Cast::string(config('support.mailbox')));
+        // the address chosen for support, never SupportChannels' fallback to the sender: here that is the outbox's own address
+        $mailbox = app(PlatformBrand::class)->chosenSupportEmail();
         $contacts = implode(' · ', array_filter([
             SupportChannels::all()['phone'],
             filter_var($mailbox, FILTER_VALIDATE_EMAIL) !== false ? $mailbox : '',
