@@ -125,7 +125,13 @@ it('keeps in front of staff, for 3 days, the order whose money came on the last 
     $ulid = pdkOrder('GGGG8888');
     DB::connection('pgsql_admin')->transaction(function ($admin) use ($ulid, $purpose): void {
         $admin->statement('set local session_replication_role = replica');
-        $admin->table('billing_checkouts')->where('ulid', $ulid)->update(['purpose' => $purpose]);
+        if ($purpose === 'new') {
+            $plan = $admin->table('subscriptions')->insertGetId([
+                'ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'site_id' => 1, 'item_id' => 1, 'kind' => 'plan', 'quantity' => 1,
+                'cycle' => 'monthly', 'status' => 'pending', 'created_at' => now()->subDays(15),
+            ]);
+            $admin->table('billing_checkouts')->where('ulid', $ulid)->update(['purpose' => 'new', 'subscription_id' => $plan, 'cycle' => 'monthly']);
+        }
     });
     $lists = function (string $due) use ($staff, $ulid): array {
         backdateCheckout($ulid, CarbonImmutable::parse($due, 'Asia/Ho_Chi_Minh')->subDays(7)->utc(), CarbonImmutable::parse($due, 'Asia/Ho_Chi_Minh')->utc());

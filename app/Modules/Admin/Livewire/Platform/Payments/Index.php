@@ -321,7 +321,8 @@ final class Index extends Component
      * How an order's time to pay reads on $now's day in Vietnam: the badge's colour and words, and the line
      * under the date. An order still waiting past its `late_until` is overdue, and nothing is said about a late
      * transfer: from the minute its time is over for a change of a running plan (it takes no late money) and for a
-     * renewal (it is paid as long as its plan waits, with no date to promise).
+     * renewal (it is paid as long as its plan waits, with no date to promise); once its late days end for a
+     * first plan and an order of services, listed ExpireBilling::CONFIRM_DAYS more for staff to confirm.
      *
      * @param  array{status: string, pay_until: CarbonImmutable, late_until: CarbonImmutable}  $order
      * @return array{color: string, badge: string, date: string, note: string}
