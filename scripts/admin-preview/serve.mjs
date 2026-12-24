@@ -80,6 +80,12 @@ function counted(c) {
         }
         if (Number.isInteger(snap.data?.layoutVersion)) {
             snap.data.layoutVersion++;
+            // no editor here makes the change asked for: the first block carries it, as a step of «Hoàn tác»
+            // is taken only of a layout that differs from the one before
+            const first = called ? plain(plain(snap.data.blocks)?.[0]) : null;
+            if (first !== null && typeof first === 'object') {
+                first.changed = snap.data.layoutVersion;
+            }
 
             return JSON.stringify(snap);
         }
