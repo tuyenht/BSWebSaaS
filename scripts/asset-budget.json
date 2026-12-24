@@ -84,6 +84,10 @@
       "js": 0,
       "css": 3348
     },
+    "resources/css/sf-chat.css": {
+      "js": 0,
+      "css": 1537
+    },
     "resources/css/sf-404.css": {
       "js": 0,
       "css": 1077
@@ -206,6 +210,10 @@
     },
     "resources/js/sf-ad-pixels.js": {
       "js": 746,
+      "css": 0
+    },
+    "resources/js/sf-chat.js": {
+      "js": 2270,
       "css": 0
     },
     "resources/js/storefront.js": {
