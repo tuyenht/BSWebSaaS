@@ -3094,7 +3094,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
 
             return $form->set('legalIssuer', 'Ban Giám đốc')->call('save');
         }],
-        'legal-document-editor-duplicate' => ['id="entry-legal-dup"', fn () => $documentForm()->set('legalNumber', '08/2026/QĐ-CT')->set('legalIssued', '2026-02-10')->call('save')],
+        'legal-document-editor-duplicate' => ['id="entry-legal-dup"', fn () => $documentForm()->set('legalNumber', '08/2026/QĐ-CT')->set('legalIssued', '2026-02-10')->set('legalIssuer', 'Công ty Demo')->call('save')],
     ] as $name => [$shown, $state]) {
         $part = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot($state()));
         expect($part)->toContain($shown);
