@@ -225,3 +225,18 @@ it('prints a value into an expression of a block\'s form only encoded', function
             ->and(array_values($raw))->toBe([], $view.' prints a value into an expression without Js::from');
     }
 });
+
+it('encodes the key of a tag, an address, an anchor and a contact channel in the call that uses it', function (string $view, string $call): void {
+    $source = (string) file_get_contents(app_path("Modules/Admin/resources/views/livewire/{$view}.blade.php"));
+    preg_match_all('/'.preg_quote($call, '/').'\((.*?)\)"/', $source, $m);
+
+    expect($m[1])->not->toBeEmpty();
+    foreach ($m[1] as $values) {
+        expect(preg_replace('/\{\{ \\\\Illuminate\\\\Support\\\\Js::from\([^{}]*\) \}\}/', '', $values))->not->toContain('{{');
+    }
+})->with([
+    'tag' => ['entries/editor', 'removeTag'],
+    'address' => ['forms/editor', 'removeEmail'],
+    'anchor' => ['entries/partials/button-action', 'pickButtonAnchor'],
+    'channel' => ['floating-contact-settings', 'getElementById'],
+]);
