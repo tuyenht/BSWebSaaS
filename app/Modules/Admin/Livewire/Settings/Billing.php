@@ -1,0 +1,274 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Admin\Livewire\Settings;
+
+use App\Modules\Billing\Actions\SaveBillingAccount;
+use App\Modules\Billing\Exceptions\BillingAccountRefused;
+use App\Modules\Billing\Support\BuyerSave;
+use App\Modules\Billing\Support\CustomerBilling;
+use App\Modules\Identity\Models\User;
+use App\Modules\Shared\Support\Cast;
+use Closure;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
+use Illuminate\View\View;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\Url;
+use Livewire\Component;
+use Throwable;
+
+/**
+ * «Thanh toán & hóa đơn»: the current website's orders, who its customer's invoices are made out to, and the
+ * e-invoices issued. Everything is read through CustomerBilling (`billing.manage`, held to the website and its
+ * customer) and written by BuyerSave alone.
+ *
+ * The page opens for any member of the website and tells one without the right whom to ask; it reads nothing
+ * for them, and every action asks the right again. Of an order the browser gets its code, never an id.
+ *
+ * Saving the invoice details is queued (BuyerSave): the page asks how it ended until it is told, or until
+ * nothing can be saved any more. What was typed stays in the form unless it was saved.
+ */
+#[Layout('admin::layouts.app')]
+final class Billing extends Component
+{
+    public const array TABS = ['orders', 'buyer', 'invoices'];
+
+    #[Url]
+    public string $tab = 'orders';
+
+    /** Pages of the open list shown, one under the other. */
+    #[Locked]
+    public int $pages = 1;
+
+    /** @var array<string, string> the invoice details as typed, by SaveBillingAccount::FIELDS */
+    public array $form = ['buyer_kind' => 'person', 'buyer_name' => '', 'tax_code' => '', 'address' => '', 'invoice_email' => ''];
+
+    #[Locked]
+    public bool $filled = false;
+
+    /** The save the page waits for, and since when (Unix seconds). */
+    #[Locked]
+    public ?string $saving = null;
+
+    #[Locked]
+    public int $savingSince = 0;
+
+    /** How the last save ended (a BuyerSave outcome). */
+    #[Locked]
+    public ?string $saved = null;
+
+    public function mount(): void
+    {
+        $this->tab = self::tabOf($this->tab);
+    }
+
+    public function updatedTab(): void
+    {
+        $this->allowed();
+        $this->tab = self::tabOf($this->tab);
+        $this->pages = 1;
+        $this->saved = null;
+    }
+
+    /** A field left: its own error is told or taken away, the others are left as they stand. */
+    public function updatedForm(mixed $value, ?string $field = null): void
+    {
+        $this->editor();
+        if ($field === null || ! in_array($field, SaveBillingAccount::FIELDS, true)) {
+            return;
+        }
+        $this->saved = $this->saved === BuyerSave::SAVED ? null : $this->saved;
+        if ($field === 'buyer_kind') {
+            $this->resetErrorBag(['form.buyer_kind', 'form.tax_code', 'form.address']);
+
+            return;
+        }
+        $this->resetErrorBag('form.'.$field);
+        try {
+            SaveBillingAccount::buyer(str_repeat('0', 26), $this->input());
+        } catch (ValidationException $e) {
+            $message = $e->validator->errors()->first($field);
+            if ($message !== '') {
+                $this->addError('form.'.$field, $message);
+            }
+        }
+    }
+
+    /** «Xem thêm đơn»: the next 20 under those shown. */
+    public function more(): void
+    {
+        $this->allowed();
+        $this->pages++;
+        $this->dispatch('bl-more', row: ($this->pages - 1) * CustomerBilling::PAGE);
+    }
+
+    public function save(BuyerSave $saves): void
+    {
+        $user = $this->editor();
+        if ($this->saving !== null) {
+            return;
+        }
+        $this->saved = null;
+        $this->resetErrorBag();
+        try {
+            $this->saving = $saves->start($user, $this->input());
+            $this->savingSince = now()->getTimestamp();
+        } catch (ValidationException $e) {
+            foreach ($e->validator->errors()->messages() as $field => $messages) {
+                $this->addError('form.'.$field, Cast::string($messages[0] ?? ''));
+            }
+            $this->dispatch('bl-focus', id: 'bl-'.array_key_first($e->validator->errors()->messages()));
+        } catch (BillingAccountRefused $e) {
+            $this->saved = $e->reason;
+        }
+    }
+
+    /** Asked while a save is under way: how it ended, or, past the last moment it could have, that it did not. */
+    public function answer(BuyerSave $saves): void
+    {
+        $user = $this->allowed();
+        if ($this->saving === null) {
+            return;
+        }
+        $outcome = $saves->outcome($user, $this->saving)
+            ?? (now()->getTimestamp() > $this->savingSince + BuyerSave::ANSWER_WITHIN ? BuyerSave::FAILED : null);
+        if ($outcome === null) {
+            return;
+        }
+        $this->saving = null;
+        $this->saved = $outcome;
+        $this->filled = $this->filled && $outcome !== BuyerSave::SAVED;
+    }
+
+    public function render(CustomerBilling $billing, BuyerSave $saves): View
+    {
+        $user = auth()->user();
+        $open = $user instanceof User && Gate::allows('view', CustomerBilling::class);
+        $data = ['locked' => ! $open, 'orders' => null, 'invoices' => null, 'buyer' => null, 'mayEdit' => false, 'failure' => null];
+        if ($open) {
+            $data = [...$data, ...match ($this->tab) {
+                'buyer' => $this->buyerTab($billing, $saves, $user),
+                'invoices' => ['invoices' => self::block(fn (): array => $this->pagesOf(static fn (?string $after): array => $billing->invoiceList($user, $after)))],
+                default => ['orders' => self::block(fn (): array => $this->pagesOf(static fn (?string $after): array => $billing->orders($user, $after)))],
+            }];
+        }
+        $view = view('admin::livewire.settings.billing', $data);
+        $view->title(Cast::string(__('admin.bl.title')));
+
+        return $view;
+    }
+
+    /** @return array{buyer: array{none: bool}|false, mayEdit: bool, failure: string|null} */
+    private function buyerTab(CustomerBilling $billing, BuyerSave $saves, User $user): array
+    {
+        $stored = self::block(static fn (): array => ['buyer' => $billing->buyer($user), 'may' => $saves->may($user)]);
+        if ($stored === false) {
+            return ['buyer' => false, 'mayEdit' => false, 'failure' => null];
+        }
+        // the stored details fill the form once; a member who cannot change them always reads those stored
+        if (! $this->filled || ! $stored['may']) {
+            foreach (SaveBillingAccount::FIELDS as $field) {
+                $this->form[$field] = $stored['buyer'][$field] ?? ($field === 'buyer_kind' ? 'person' : '');
+            }
+            $this->filled = true;
+        }
+
+        return ['buyer' => ['none' => $stored['buyer'] === null], 'mayEdit' => $stored['may'], 'failure' => match ($this->saved) {
+            null, BuyerSave::SAVED => null,
+            BillingAccountRefused::GATEWAY_UNAVAILABLE, BillingAccountRefused::INVALID => new BillingAccountRefused($this->saved)->textForCustomer(),
+            default => new BillingAccountRefused(BillingAccountRefused::GATEWAY_CONFLICT)->textForCustomer(),
+        }];
+    }
+
+    /**
+     * What is saved: a person's invoice needs no tax code or address and the form does not ask for them, so
+     * those of a company typed or stored before are left out, and those stored for a person are kept.
+     *
+     * @return array<string, mixed>
+     */
+    private function input(): array
+    {
+        $input = array_intersect_key($this->form, array_flip(SaveBillingAccount::FIELDS));
+        if (($input['buyer_kind'] ?? null) !== 'company') {
+            $stored = app(CustomerBilling::class)->buyer($this->allowed());
+            $kept = $stored !== null && $stored['buyer_kind'] === 'person' ? $stored : null;
+            $input['tax_code'] = $kept['tax_code'] ?? null;
+            $input['address'] = $kept['address'] ?? null;
+        }
+
+        return $input;
+    }
+
+    /**
+     * The pages shown of one list, read one after the other by its cursor.
+     *
+     * @template T of array<string, mixed>
+     *
+     * @param  Closure(string|null): array{rows: list<T>, next: string|null}  $read
+     * @return array{rows: list<T>, more: bool}
+     */
+    private function pagesOf(Closure $read): array
+    {
+        $rows = [];
+        $after = null;
+        for ($page = 0; $page < $this->pages; $page++) {
+            $got = $read($after);
+            $rows = [...$rows, ...$got['rows']];
+            $after = $got['next'];
+            if ($after === null) {
+                break;
+            }
+        }
+
+        return ['rows' => $rows, 'more' => $after !== null];
+    }
+
+    /**
+     * A block's data, or false when it cannot be read; in a savepoint, so the request's transaction stays usable.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $read
+     * @return T|false
+     */
+    private static function block(Closure $read): mixed
+    {
+        try {
+            return DB::transaction($read);
+        } catch (AuthorizationException $e) {
+            throw $e;
+        } catch (Throwable $e) {
+            report($e);
+
+            return false;
+        }
+    }
+
+    /** The member, who may read what the website pays. */
+    private function allowed(): User
+    {
+        $user = auth()->user();
+        abort_unless($user instanceof User && Gate::allows('view', CustomerBilling::class), 403);
+
+        return $user;
+    }
+
+    /** The member, who may change the invoice details. */
+    private function editor(): User
+    {
+        $user = $this->allowed();
+        abort_unless(app(BuyerSave::class)->may($user), 403);
+
+        return $user;
+    }
+
+    private static function tabOf(string $tab): string
+    {
+        return in_array($tab, self::TABS, true) ? $tab : 'orders';
+    }
+}

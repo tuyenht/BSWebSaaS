@@ -7,6 +7,10 @@ namespace App\Modules\Admin\Navigation;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\SiteOwner;
 use App\Modules\Admin\Support\TenantMailer;
+use App\Modules\Billing\Support\CheckoutSwitch;
+use App\Modules\Billing\Support\CustomerBilling;
+use App\Modules\Identity\Models\User;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\SiteVerification;
@@ -166,6 +170,10 @@ final class SettingsMenu
         // only the owner changes); another holder of settings.manage who opens the address reads it.
         $advanced = $manage && ($active === 'advanced' || SiteOwner::is(auth()->user()));
 
+        // Thanh toán & hóa đơn: for who may read what the website pays, once there is something to pay (an order,
+        // or customers may open one); never on the console, which has no website. The page itself opens for any member and tells whom to ask, so it stays.
+        $billing = $active === 'billing' || (app(CurrentSite::class)->hasId() && Gate::allows('view', CustomerBilling::class) && self::hasBilling());
+
         $groups[] = self::group('general', $manage ? [
             self::item('general', 'admin.settings.general', 'admin.gs.title', 'ri-information-2'),
             self::item('appearance', 'admin.settings.appearance', 'admin.website_look', 'ri-palette'),
@@ -186,12 +194,20 @@ final class SettingsMenu
             $domains ? self::item('domains', 'admin.settings.domains', 'admin.domains', 'ri-global') : null,
             $manage ? self::item('email', 'admin.settings.email', 'admin.email_settings', 'ri-mail-send') : null,
             $manage ? self::item('social', 'admin.settings.social', 'admin.social_login', 'ri-shield-user') : null,
+            $billing ? self::item('billing', 'admin.billing.index', 'admin.bl.title', 'ri-bank-card') : null,
         ]);
         $groups[] = self::group('advanced', [
             $advanced ? self::item('advanced', 'admin.settings.advanced', 'admin.adv.title', 'ri-lock-2') : null,
         ], fold: true);
 
         return $groups;
+    }
+
+    private static function hasBilling(): bool
+    {
+        $user = auth()->user();
+
+        return CheckoutSwitch::enabled() || ($user instanceof User && app(CustomerBilling::class)->hasOrders($user));
     }
 
     /**

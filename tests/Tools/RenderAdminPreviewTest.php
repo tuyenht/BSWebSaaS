@@ -41,6 +41,7 @@ use App\Modules\Admin\Livewire\Platform\Sites\Features as SiteFeaturesTab;
 use App\Modules\Admin\Livewire\Platform\Support\StartDialog;
 use App\Modules\Admin\Livewire\Roles\Index as RolesIndex;
 use App\Modules\Admin\Livewire\SeoSettings;
+use App\Modules\Admin\Livewire\Settings\Billing as CustomerBillingPage;
 use App\Modules\Admin\Livewire\Settings\Domains as DomainSettings;
 use App\Modules\Admin\Livewire\Settings\Permalinks as PermalinkSettings;
 use App\Modules\Admin\Livewire\Settings\Redirects as RedirectSettings;
@@ -55,6 +56,8 @@ use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Billing\Actions\PauseIdleTrialSites;
+use App\Modules\Billing\Support\CheckoutSwitch;
+use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\ProductIndexLink;
 use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
@@ -130,6 +133,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Tests\Fixtures\SoftPasskey;
@@ -815,6 +819,9 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/social')->assertOk()->getContent();
     expect($html)->toContain(e(__('admin.sl.providers_site')));
     file_put_contents($dir.'/social.html', $html);
+    // «Thanh toán & hóa đơn»: its three tabs empty and with orders, one order in each state, the invoice
+    // details refused and being saved, and what a member without the right reads.
+    renderCustomerBillingPreview($dir, $owner);
     // «Email» → «Nhà cung cấp khác»: «Chọn dịch vụ» on SendGrid not set up yet, then Amazon SES with
     // its key saved and checked (with two notice addresses); then a signed-in Google mailbox, whose
     // sending address is locked
@@ -2482,3 +2489,88 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     // a floor, not the exact number: branches that each add a screen do not all have to edit this line
     expect(count(glob($dir.'/*.html') ?: []))->toBeGreaterThanOrEqual(254);
 });
+
+/** Orders, invoices and the switch of website 1 for «Thanh toán & hóa đơn», each state to its file; the tables are left empty. */
+function renderCustomerBillingPreview(string $dir, User $owner): void
+{
+    $db = DB::connection('pgsql_admin');
+    $clear = static function () use ($db): void {
+        $db->statement('truncate billing_accounts, billing_checkouts, subscriptions, billing_items restart identity cascade');
+        $db->table('platform_settings')->where('group_name', 'billing')->delete();
+    };
+    $clear();
+    $db->table('tenants')->where('id', 1)->update(['owner_user_id' => $owner->id]);
+    $db->table('platform_settings')->insert(['group_name' => 'billing', 'key' => CheckoutSwitch::KEY, 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]);
+    TransferAccount::tidy('970436', '0123456789', 'CONG TY DEMO')->save();
+    $url = 'http://'.ADMIN_PREVIEW_HOST.'/admin/settings/billing';
+    $page = static function (string $name, string $path, ?User $as = null) use ($dir, $owner, $url): string {
+        test()->flushSession();
+        $html = (string) test()->actingAs($as ?? $owner)->get($url.$path)->assertOk()->getContent();
+        file_put_contents($dir.'/'.$name.'.html', $html);
+
+        return $html;
+    };
+    expect($page('billing-empty', ''))->toContain(e(__('admin.bl.none')))
+        ->and($page('billing-invoices-empty', '?tab=invoices'))->toContain(e(__('admin.bl.inv_none')))
+        ->and($page('billing-buyer', '?tab=buyer'))->toContain(e(__('admin.bl.buyer_first')));
+
+    $item = (int) $db->table('billing_items')->insertGetId(['code' => 'service.preview', 'kind' => 'service', 'recurrence' => 'once', 'scope' => 'site']);
+    $db->table('billing_item_translations')->insert(['item_id' => $item, 'locale' => 'vi', 'name' => 'Nhập nội dung', 'status' => 'source']);
+    $paid = ['status' => 'paid', 'received_vnd' => 1_100_000, 'paid_at' => now(), 'applied_at' => now()];
+    foreach ([
+        'K7M2QX9P' => [],
+        'K7M2QX8D' => ['expires_at' => now('Asia/Ho_Chi_Minh')->endOfDay()->utc()],
+        'K7M2QX7E' => ['expires_at' => now()->addSecond()],
+        'H4N8TRW2' => [...$paid, 'gateway_ref' => 'FT26000001'],
+        'H4N8TRW3' => [...$paid, 'gateway_ref' => 'FT26000002', 'received_vnd' => 1_200_000, 'attention' => 'overpaid'],
+        'C3V6BMZ5' => ['status' => 'cancelled'],
+    ] as $code => $with) {
+        // an order is born open: what became of it is written after
+        $became = array_diff_key($with, ['expires_at' => true]);
+        $born = array_intersect_key($with, ['expires_at' => true]);
+        $db->transaction(function () use ($db, $code, $born, $item): void {
+            $id = $db->table('billing_checkouts')->insertGetId(['ulid' => (string) Str::ulid(), 'code' => $code, 'tenant_id' => 1, 'site_id' => 1, 'purpose' => 'service',
+                'net_vnd' => 1_000_000, 'vat_vnd' => 100_000, 'amount_vnd' => 1_100_000, 'pricing_version' => 1, 'status' => 'open', 'gateway' => 'self', 'expires_at' => now()->addDays(7), ...$born]);
+            $db->table('billing_checkout_lines')->insert(['checkout_id' => $id, 'item_id' => $item, 'label' => 'Nhập nội dung', 'quantity' => 1, 'unit_price_vnd' => 1_000_000, 'net_vnd' => 1_000_000, 'tax_code' => 'vat', 'vat_rate_bp' => 1000]);
+        });
+        if ($became !== []) {
+            $db->table('billing_checkouts')->where('code', $code)->update($became);
+        }
+    }
+    foreach (['H4N8TRW2' => ['status' => 'issued', 'series' => '1C26TBS', 'number' => 1234, 'issued_at' => now(), 'lookup_code' => 'BK7Q2M9XZ', 'lookup_url' => 'https://tracuu.example.test'], 'H4N8TRW3' => []] as $code => $with) {
+        $ulid = (string) Str::ulid();
+        $db->table('einvoices')->insert(['ulid' => $ulid, 'checkout_id' => $db->table('billing_checkouts')->where('code', $code)->value('id'), 'kind' => 'original', 'provider' => 'bkav', 'status' => 'requested',
+            'buyer_snapshot' => json_encode(['buyer_kind' => 'person', 'buyer_name' => 'An', 'tax_code' => null, 'address' => null, 'invoice_email' => 'an@example.test'])]);
+        if ($with !== []) {
+            $db->table('einvoices')->where('ulid', $ulid)->update($with);
+        }
+    }
+    test()->travel(2)->seconds();
+    expect($page('billing-orders', ''))->toContain('K7M2QX9P', 'C3V6BMZ5')
+        ->and($page('billing-invoices', '?tab=invoices'))->toContain('00001234');
+    foreach (['waiting' => 'K7M2QX9P', 'today' => 'K7M2QX8D', 'late_open' => 'K7M2QX7E', 'paid' => 'H4N8TRW2', 'overpaid' => 'H4N8TRW3', 'cancelled' => 'C3V6BMZ5'] as $standing => $code) {
+        expect($page('billing-order-'.str_replace('_', '-', $standing), '/orders/'.$code))->toContain('data-bl-standing="'.$standing.'"');
+    }
+    test()->travelBack();
+    expect($page('billing-locked', '', blockLibraryUser(1, 'admin')))->toContain('data-bl-locked');
+
+    // the form as it answers: every field refused, and while the save is under way
+    Queue::fake();
+    $form = (string) file_get_contents($dir.'/billing-buyer.html');
+    foreach ([
+        'billing-buyer-errors' => [['buyer_kind' => 'company'], 'aria-invalid="true"'],
+        'billing-buyer-saving' => [['buyer_kind' => 'company', 'buyer_name' => 'Công ty TNHH An Vinh', 'tax_code' => '0101234567', 'address' => 'Hà Nội', 'invoice_email' => 'ketoan@anvinh.test'], 'wire:poll'],
+    ] as $name => [$typed, $shows]) {
+        $html = app(Tenancy::class)->enter(1, function () use ($owner, $typed): string {
+            $state = Livewire::actingAs($owner->fresh() ?? $owner)->test(CustomerBillingPage::class)->set('tab', 'buyer');
+            foreach ($typed as $field => $value) {
+                $state->set('form.'.$field, $value);
+            }
+
+            return $state->call('save')->html();
+        });
+        expect(preg_match('~<form wire:submit="save".*?</form>~s', $html, $part))->toBe(1)->and($part[0])->toContain($shows);
+        file_put_contents($dir.'/'.$name.'.html', (string) preg_replace_callback('~<form wire:submit="save".*?</form>~s', static fn (): string => $part[0], $form, 1));
+    }
+    $clear();
+}

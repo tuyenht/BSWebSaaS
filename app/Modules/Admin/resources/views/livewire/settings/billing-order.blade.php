@@ -1,0 +1,112 @@
+@php
+    // One order (design board c-thanh-toan-hoa-don, parts 2 and 3), inside the settings frame: what became of it
+    // or how to pay it, beside its lines; one under the other where there is no room for both.
+    use App\Modules\Admin\Support\Billing\OrderText;
+    $tones = ['open' => 'warning', 'paid' => 'success', 'expired' => 'secondary', 'cancelled' => 'secondary'];
+    $h = 'm-0 text-lead font-semibold leading-tight text-text-strong';
+@endphp
+<div>
+    <x-bs-admin::settings-shell active="billing" card="none">
+        @if ($locked)
+            <x-bs-admin::alert color="warning" icon="ri-lock-2" data-bl-locked>{{ __('admin.bl.locked') }}</x-bs-admin::alert>
+        @else
+            @php $due = OrderText::day($order['expires_at']); @endphp
+            <div class="@container flex min-w-0 flex-col gap-4" data-bl-standing="{{ $standing }}">
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                    <div class="min-w-0">
+                        <h2 class="m-0 flex flex-wrap items-center gap-2 text-[calc(1.25rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong">
+                            <span>{{ __('admin.bl.order') }} <span class="font-mono">{{ $order['code'] }}</span></span>
+                            <x-bs-admin::badge soft pill :color="$tones[$chip]">{{ __('admin.bl.state.'.$chip) }}</x-bs-admin::badge>
+                        </h2>
+                        <p class="m-0 mt-1 text-small text-text-muted [overflow-wrap:anywhere]">{{ OrderText::subject($order) }} · {{ __('admin.bl.made', ['date' => OrderText::day($order['created_at'])]) }}@if ($pays) · <b class="font-semibold">{{ __('admin.bl.due', ['date' => $due]) }}</b>@endif</p>
+                    </div>
+                    <x-bs-admin::button :href="route('admin.billing.index')" variant="outline" color="secondary">
+                        <x-bs-admin::icon name="ri-arrow-left" class="size-ic shrink-0" /> {{ __('admin.bl.back') }}
+                    </x-bs-admin::button>
+                </div>
+
+                <div class="grid grid-cols-1 items-start gap-4 @min-[56rem]:grid-cols-2">
+                    <div class="flex min-w-0 flex-col gap-4">
+                        @switch ($standing)
+                            @case ('today')
+                                <x-bs-admin::alert color="warning" icon="ri-alarm-warning" role="status"><b>{{ __('admin.bl.today', ['date' => $due]) }}</b> {{ __('admin.bl.today_text', ['time' => OrderText::time($order['expires_at'])]) }}</x-bs-admin::alert>
+                                @break
+                            @case ('late')
+                                <x-bs-admin::alert color="warning" icon="ri-time" role="status"><b>{{ __('admin.bl.late', ['date' => $due]) }}</b> {{ __('admin.bl.late_text', ['date' => OrderText::day($lateUntil)]) }}</x-bs-admin::alert>
+                                @break
+                            @case ('late_open')
+                                <x-bs-admin::alert color="warning" icon="ri-time" role="status"><b>{{ __('admin.bl.late', ['date' => $due]) }}</b></x-bs-admin::alert>
+                                @break
+                            @case ('paid')
+                                <x-bs-admin::alert color="info" icon="ri-checkbox-circle" role="status"><b>{{ __('admin.bl.paid') }}</b> {{ __('billing.mail.paid_received', ['amount' => OrderText::vnd($order['received_vnd'] ?? $order['amount_vnd']), 'code' => $order['code']]) }}</x-bs-admin::alert>
+                                @break
+                            @case ('overpaid')
+                                <x-bs-admin::alert color="info" icon="ri-coins" role="status"><b>{{ __('admin.bl.overpaid', ['amount' => OrderText::vnd($order['overpaid_vnd'])]) }}</b> {{ __('admin.bl.overpaid_text') }}</x-bs-admin::alert>
+                                @break
+                            @case ('expired')
+                            @case ('cancelled')
+                                <x-bs-admin::alert color="info" icon="ri-close-circle" role="status"><b>{{ __('admin.bl.over_'.$standing) }}</b> {{ __('admin.bl.over_text') }}</x-bs-admin::alert>
+                                @break
+                        @endswitch
+
+                        @if ($pays)
+                            <x-bs-admin::card>
+                                <x-slot:header><h3 class="{{ $h }}">{{ __('admin.bl.transfer') }}</h3></x-slot:header>
+                                @if ($transfer === [])
+                                    <x-bs-admin::alert color="warning" icon="ri-information" role="status" data-bl-no-account>{{ __('admin.bl.no_account') }}</x-bs-admin::alert>
+                                @else
+                                    <div class="flex flex-wrap items-start gap-4">
+                                        <figure class="m-0 flex w-[10.5rem] shrink-0 flex-col items-center gap-1.5 rounded-md border border-border bg-white p-2">
+                                            <img src="{{ $qr }}" width="150" height="150" alt="{{ __('admin.bl.qr_alt', ['amount' => OrderText::vnd($order['amount_vnd']), 'code' => $order['code']]) }}">
+                                            <figcaption class="text-center text-caption text-admin-dark">{{ __('admin.bl.qr_hint') }}</figcaption>
+                                        </figure>
+                                        <div class="min-w-0 flex-[1_1_16.25rem]">
+                                            @foreach ($transfer as $row)
+                                                @include('admin::livewire.settings.partials.billing-copy', ['label' => __('admin.bl.to.'.$row['key']), 'value' => $row['value'], 'copy' => $row['copy'], 'mono' => $row['mono']])
+                                            @endforeach
+                                        </div>
+                                    </div>
+                                    @php [$before, $after] = [...explode('|', __('admin.bl.content_note', ['content' => '|']), 2), '']; @endphp
+                                    <x-bs-admin::alert color="warning" icon="ri-edit-2" role="status" class="mt-4">{{ $before }}<b class="font-mono [overflow-wrap:anywhere]">{{ $transfer[4]['value'] }}</b>{{ $after }} {{ __('billing.mail.owed_confirm') }}</x-bs-admin::alert>
+                                @endif
+                            </x-bs-admin::card>
+                        @endif
+                    </div>
+
+                    <x-bs-admin::card class="min-w-0">
+                        <x-slot:header><h3 class="{{ $h }}">{{ __('admin.bl.lines') }}</h3></x-slot:header>
+                        <x-bs-admin::table>
+                            <thead>
+                                <tr>
+                                    @foreach (['item', 'qty', 'unit', 'discount', 'net'] as $col)
+                                        <th scope="col">{{ __('admin.bl.col.'.$col) }}</th>
+                                    @endforeach
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach ($lines as $line)
+                                    <tr>
+                                        <td class="[overflow-wrap:anywhere]">{{ $line['label'] }}</td>
+                                        <td>{{ $line['quantity'] }}</td>
+                                        <td class="whitespace-nowrap">{{ OrderText::vnd($line['unit_price_vnd']) }}</td>
+                                        <td class="whitespace-nowrap">{{ $line['discount_vnd'] > 0 ? OrderText::vnd($line['discount_vnd']) : '—' }}</td>
+                                        <td class="whitespace-nowrap">{{ OrderText::vnd($line['net_vnd']) }}</td>
+                                    </tr>
+                                @endforeach
+                                <tr><td colspan="4">{{ __('admin.bl.net') }}</td><td class="whitespace-nowrap">{{ OrderText::vnd($order['net_vnd']) }}</td></tr>
+                                <tr>
+                                    <td colspan="4">{{ $rate === null ? __('admin.bl.vat') : __('admin.bl.vat_rate', ['rate' => $rate]) }} <span class="text-small text-text-muted">{{ __('admin.bl.vat_hint') }}</span></td>
+                                    <td class="whitespace-nowrap">{{ OrderText::vnd($order['vat_vnd']) }}</td>
+                                </tr>
+                                <tr class="font-semibold text-text-strong"><td colspan="4">{{ __('admin.bl.total') }}</td><td class="whitespace-nowrap">{{ OrderText::vnd($order['amount_vnd']) }}</td></tr>
+                            </tbody>
+                        </x-bs-admin::table>
+                        @if ($pays)
+                            <p class="m-0 mt-2.5 text-small text-text-muted">{{ __('admin.bl.invoice_after') }}</p>
+                        @endif
+                    </x-bs-admin::card>
+                </div>
+            </div>
+        @endif
+    </x-bs-admin::settings-shell>
+</div>
