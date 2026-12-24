@@ -644,7 +644,7 @@ final class Account extends Component
         $user->notify((new TwoFactorDisabledNotification(
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
             turnedOn: true,
-        ))->forCurrentSite());
+        ))->forCurrentSite()->locale(app()->getLocale()));
 
         // read from what enable() has just stored on $user: never read again, or this session would take over
         // the hash of a password replaced in between and stay signed in
@@ -873,7 +873,7 @@ final class Account extends Component
         $user->notify((new TwoFactorDisabledNotification(
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
             moved: true,
-        ))->forCurrentSite());
+        ))->forCurrentSite()->locale(app()->getLocale()));
 
         $this->reset('mvPassword', 'mvOld', 'mvNew');
         $this->mvStep = 4;
@@ -1001,7 +1001,7 @@ final class Account extends Component
         Audit::record('auth.2fa.disabled', ['actor_id' => $user->getKey(), 'actor_label' => $user->email]);
         $user->notify((new TwoFactorDisabledNotification(
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
-        ))->forCurrentSite());
+        ))->forCurrentSite()->locale(app()->getLocale()));
 
         $this->closeDialog();
         $this->tfaStep = 0;

@@ -392,5 +392,6 @@ it('lets a paused website through only to the sign-in pages and to the signed-in
         'admin.session.state',
         'admin.two-factor.challenge',
         'admin.verification.verify',
+        'storefront.bot-check', // the background check of the sign-in and reset pages
     ]);
 });

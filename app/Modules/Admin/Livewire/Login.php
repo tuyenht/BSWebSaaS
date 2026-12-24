@@ -11,6 +11,7 @@ use App\Modules\Admin\Support\LoginTurnstile;
 use App\Modules\Admin\Support\PassedFirstStep;
 use App\Modules\Admin\Support\PasskeyFirstSwitch;
 use App\Modules\Admin\Support\PasskeySignIn;
+use App\Modules\Admin\Support\SignInBotCheck;
 use App\Modules\Admin\Support\SignInCeilings;
 use App\Modules\Admin\Support\SignInVerificationMail;
 use App\Modules\Audit\Facades\Audit;
@@ -60,6 +61,9 @@ final class Login extends Component
     /** Cloudflare Turnstile token, sent with the login call through a hidden wire:model field (see turnstile-field). */
     public string $turnstileToken = '';
 
+    /** The background check's answer, sent through a hidden wire:model field (send-check partial): only counted. */
+    public ?string $botCheck = '';
+
     /**
      * Cloudflare Turnstile tokens are single-use: a successful verify consumes the token, and a
      * duplicate/expired one is rejected. So on ANY rejected attempt — the challenge itself or a later
@@ -70,6 +74,7 @@ final class Login extends Component
     private function refreshChallenge(): void
     {
         $this->turnstileToken = '';
+        $this->botCheck = '';
         $this->dispatch('bs-turnstile-reset');
     }
 
@@ -103,6 +108,8 @@ final class Login extends Component
         if ($wait !== null) {
             return $this->throttled($wait);
         }
+
+        $check = SignInBotCheck::observe($this->botCheck); // counted, never decides
 
         // Bot challenge next: a missing/failed Turnstile never reaches the credential check. Active
         // only when the CF keys are configured, the operator's system-wide toggle is on, and this host
@@ -209,6 +216,7 @@ final class Login extends Component
         // one-time code emailed to the (verified) address. The user is NOT authenticated
         // here — Auth::login happens only after the challenge passes.
         PassedFirstStep::begin($user);
+        SignInBotCheck::passed($check);
 
         if ($user->two_factor_confirmed_at !== null) {
             return $this->redirectRoute(AdminPlane::prefix().'.two-factor.challenge', navigate: false);

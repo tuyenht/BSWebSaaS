@@ -195,6 +195,6 @@ final readonly class AccountPasskeys
             host: $host,
             // on a website whose switch is on, the mail says the new passkey signs in alone
             passkeyAlone: $added && ! AdminPlane::isPlatform() && app(PasskeyFirstSwitch::class)->on(),
-        ))->forCurrentSite());
+        ))->forCurrentSite()->locale(app()->getLocale()));
     }
 }

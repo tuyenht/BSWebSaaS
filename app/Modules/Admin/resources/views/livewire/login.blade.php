@@ -70,6 +70,7 @@
 
         {{-- Bot challenge (Cloudflare Turnstile) — dormant until TURNSTILE_SITE_KEY is set --}}
         @include('admin::partials.turnstile-field')
+        @include('admin::partials.send-check')
 
         {{-- Error banner (auth failure / rate limit are attached to the email field) --}}
         @error('email')
