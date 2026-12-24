@@ -11,6 +11,7 @@ use App\Modules\Monitoring\Support\EventCapture;
 use App\Modules\Monitoring\Support\NoticeMailer;
 use App\Modules\Monitoring\Support\ReportScope;
 use Closure;
+use Illuminate\Console\Events\ScheduledBackgroundTaskFinished;
 use Illuminate\Console\Events\ScheduledTaskFailed;
 use Illuminate\Console\Scheduling\Event as ScheduledEvent;
 use Illuminate\Contracts\Bus\Dispatcher;
@@ -20,6 +21,7 @@ use Illuminate\Notifications\SendQueuedNotifications;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobReleasedAfterException;
 use Illuminate\Support\Facades\Log;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -106,6 +108,19 @@ final readonly class ErrorReporter
 
             $this->count($this->capture->forCommand($event->exception, $command), commandFailure: true);
         });
+    }
+
+    /** A scheduled command that ran in the background ended: a non-zero exit code is a failure like any other. */
+    public function backgroundTaskFinished(ScheduledBackgroundTaskFinished $event): void
+    {
+        $code = (int) $event->task->exitCode;
+
+        if ($code !== 0) {
+            $this->scheduledTaskFailed(new ScheduledTaskFailed(
+                $event->task,
+                new RuntimeException("Scheduled background command failed with exit code [{$code}]."),
+            ));
+        }
     }
 
     public function commandStarting(string $command): void
