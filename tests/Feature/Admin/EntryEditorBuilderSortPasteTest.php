@@ -5,6 +5,8 @@ use App\Modules\Admin\Livewire\Categories\BandEditor;
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\BlockKinds;
 use App\Modules\Admin\Support\Builder\BuilderClipboard;
+use App\Modules\Admin\Support\Builder\CategoryPicker;
+use App\Modules\Cms\Actions\OpenLegalDocumentSection;
 use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
 use App\Modules\Cms\Data\TaxonomyData;
 use App\Modules\Cms\Models\ContentBlock;
@@ -13,6 +15,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\MemberCategoryScope;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Identity\Models\User;
@@ -761,6 +764,33 @@ it('keeps a category of this website on a pasted grid, and leaves out any other'
         $kept === null && $type === 'entry_grid' ? $c->assertSee($asks) : $c->assertDontSee($asks);
     });
 })->with(['its own', 'a product category', 'another website\'s', 'a deleted one', 'one of the wrong kind', 'one known by its slug only']);
+
+it('neither offers nor keeps a category of the documents section while the plan leaves the section out', function (): void {
+    $plan = static fn (bool $on) => DB::connection('pgsql_admin')->table('site_features')->upsert(
+        [['site_id' => 1, 'feature_key' => LegalDocumentSection::FEATURE, 'value' => $on ? 'true' : 'false', 'created_at' => now(), 'updated_at' => now()]],
+        ['site_id', 'feature_key'],
+        ['value', 'updated_at'],
+    );
+    /** @return array{bool, bool} whether the list offers it, and whether a paste keeps it */
+    $tried = fn (): array => app(Tenancy::class)->enter(1, function (): array {
+        $root = Taxonomy::query()->findOrFail(ContentSection::query()->where('key', LegalDocumentSection::KEY)->sole()->taxonomy_id);
+        $member = espMember();
+        espClip($member, ['type' => 'entry_grid', 'props' => ['heading' => 'Danh sách', 'taxonomy_key' => $root->ulid]]);
+        $c = espEditor($member, espPage($member, [espCta('A')], 'trang-'.Str::lower(Str::random(6))))->call('openBuilder')->call('pasteBlock')->assertReturned(1);
+
+        return [
+            in_array($root->ulid, array_column(app(CategoryPicker::class)->options('entry_grid', 'vi'), 'key'), true),
+            $c->get('blocks.1.props.taxonomy_key') === $root->ulid,
+        ];
+    });
+
+    $plan(true);
+    app(Tenancy::class)->enter(1, fn (): bool => app(OpenLegalDocumentSection::class)->handle());
+    expect($tried())->toBe([true, true]);
+
+    $plan(false);
+    expect($tried())->toBe([false, false]);
+});
 
 it('keeps the picked products of this website, in their order, and leaves out the others', function (): void {
     $foreign = app(Tenancy::class)->enter(2, fn (): string => StorefrontCards::product('Máy site hai', 'may-site-hai')->ulid);

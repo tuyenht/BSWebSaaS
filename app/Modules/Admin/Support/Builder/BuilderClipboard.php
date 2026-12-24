@@ -9,6 +9,7 @@ use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\GridCategoryKey;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Support\Cast;
@@ -195,7 +196,8 @@ final readonly class BuilderClipboard
     /**
      * What a block draws from: the category of a grid (of the grid's own kind of category), the products
      * picked for a product grid, the form of a form block. A category known only by its slug is left out:
-     * a slug belongs to one language, and here it could name another category.
+     * a slug belongs to one language, and here it could name another category. So is one of the «Văn bản»
+     * section while the website's plan leaves it out (CategoryPicker does not offer it either).
      *
      * @param  array<array-key, mixed>  $props
      * @return array<array-key, mixed>
@@ -205,7 +207,8 @@ final readonly class BuilderClipboard
         $vocabulary = CategoryPicker::VOCABULARIES[$type] ?? null;
         if ($vocabulary !== null) {
             $key = GridCategoryKey::of($props['taxonomy_key'] ?? null);
-            if ($key !== null && ! Taxonomy::query()->where('ulid', $key)->where('vocabulary', $vocabulary)->exists()) {
+            if ($key !== null && ! Taxonomy::query()->where('ulid', $key)->where('vocabulary', $vocabulary)
+                ->whereRaw(...app(LegalDocumentSection::class)->openCategory('taxonomies.id'))->exists()) {
                 unset($props['taxonomy_key']);
                 $dropped++;
             }
