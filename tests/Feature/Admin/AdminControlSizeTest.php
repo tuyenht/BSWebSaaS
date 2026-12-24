@@ -210,6 +210,8 @@ it('gives the workflow close buttons the main-control size and its switches a 44
             expect($button)->toMatch('/class="(?:switch hit-area|switch-row)"/');
         }
     }
+    // the shared switch brings its own target (SwitchComponentTest): the track with hit-area, or the row
+    $seen['switch'] += preg_match_all('/<x-bs-admin::switch\b/', $source);
 
     expect($seen)->toBe(['close' => $closes, 'switch' => $switches]);
 })->with([
@@ -224,9 +226,13 @@ it('draws every on/off switch of the admin with the one shared switch', function
     $found = 0;
     foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($views, FilesystemIterator::SKIP_DOTS)) as $file) {
         $source = (string) file_get_contents($file->getPathname());
+        // the shared switch draws one of the two looks itself (SwitchComponentTest), so a use of it
+        // counts; its own file builds the class and is left out of the hand-written ones
+        $found += preg_match_all('/<x-bs-admin::switch\b/', $source);
         // any element with the switch role, its attributes in any order (no attribute holds a "<")
         preg_match_all('/<\w+\b[^<]*\brole="switch"[^<]*/s', $source, $switches);
-        foreach ($switches[0] as $switch) {
+        $own = str_ends_with(str_replace('\\', '/', $file->getPathname()), 'components/switch.blade.php');
+        foreach ($own ? [] : $switches[0] as $switch) {
             $found++;
             expect(preg_match('/\bclass="([^"]*)"/', $switch, $class) === 1 ? $class[1] : '')
                 ->toBeIn(['switch hit-area', 'switch-row'], $file->getFilename());
