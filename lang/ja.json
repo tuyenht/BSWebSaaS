@@ -30,6 +30,8 @@
     "entries.ed.toast_sent": ":unitをレビューに送りました。",
     "entries.ed.here_post": ":name さんがこの記事を編集しています（:time から）",
     "entries.ed.here_page": ":name さんがこのページを編集しています（:time から）",
+    "entries.ed.here_many_post": ":name さんとほか :n 人がこの記事を編集しています（:time から）",
+    "entries.ed.here_many_page": ":name さんとほか :n 人がこのページを編集しています（:time から）",
     "entries.ed.here_sub": "二人とも保存すると、後から保存した版が先の版に置き換わります。保存する前に :name さんと相談してください。",
     "entries.ed.saved_post": ":name さんが :time にこの記事を保存しました",
     "entries.ed.saved_page": ":name さんが :time にこのページを保存しました",

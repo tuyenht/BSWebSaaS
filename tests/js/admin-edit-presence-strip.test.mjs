@@ -17,6 +17,8 @@ const { BEAT_MS } = await import('../../resources/js/admin-edit-presence.js');
 
 const WORDS = {
     here: ':name đang sửa bài này (từ :time)',
+    hereOneMore: ':name và :n người khác (một) đang sửa bài này (từ :time)',
+    hereMore: ':name và :n người khác đang sửa bài này (từ :time)',
     hereSub: 'trao đổi với :name trước khi lưu.',
     saved: ':name vừa lưu bài này lúc :time',
     savedSub: 'không ghi đè bản của :name.',
@@ -103,14 +105,27 @@ async function beat(next = {}) {
 function request(id = 'c1') {
     const ends = [];
     const message = { component: { id } };
-    messages.forEach((listener) => listener({ message, onFinish: (end) => ends.push(end) }));
+    messages.forEach((listener) => listener({ message, onError: () => {}, onFinish: (end) => ends.push(end) }));
     return () => ends.forEach((end) => end());
+}
+/** Whether Livewire opens the answer over the page when a request with these messages of the form fails, as its error() does. */
+function boxOpens(status, ...calls) {
+    const failed = [];
+    const together = { messages: new Set() };
+    for (const names of calls) {
+        const message = { component: { id: 'c1' }, actions: new Set(names.map((name) => ({ name }))), request: together };
+        together.messages.add(message);
+        messages.forEach((listener) => listener({ message, onError: (callback) => failed.push(callback), onFinish: () => {} }));
+    }
+    let open = true;
+    failed.forEach((callback) => callback({ response: { status }, body: '', preventDefault: () => (open = false) }));
+    return open;
 }
 
 test('names who is there, follows a change, and goes when they are gone', async () => {
     answer.others = [HOA, MINH];
     const strip = await open();
-    assert.equal(strip.head, HERE, 'the first who came');
+    assert.equal(strip.head, 'Lê Hoa và 1 người khác (một) đang sửa bài này (từ 10:42)', 'the first who came');
     assert.equal(strip.sub, 'trao đổi với Lê Hoa trước khi lưu.');
 
     await beat({ others: [MINH] });
@@ -118,6 +133,29 @@ test('names who is there, follows a change, and goes when they are gone', async 
     await beat({ others: [] });
     assert.deepEqual([strip.head, strip.sub], ['', '']);
     assert.equal(asks, 0, 'nothing was stored: nothing to ask');
+});
+
+test('counts the others beside the first who came, one apart from several', async () => {
+    const HA = { name: 'Vũ Hà', since: '2026-12-24T10:55:00+07:00' };
+    answer.others = [HOA, MINH, HA];
+    const strip = await open();
+    assert.equal(strip.head, 'Lê Hoa và 2 người khác đang sửa bài này (từ 10:42)');
+    assert.equal(strip.sub, 'trao đổi với Lê Hoa trước khi lưu.', 'the board keeps the line below');
+
+    await beat({ others: [MINH, HA] });
+    assert.equal(strip.head, 'Trần Minh và 1 người khác (một) đang sửa bài này (từ 10:50)');
+    await beat({ others: [HOA] });
+    assert.equal(strip.head, HERE);
+});
+
+test('opens no error page over the form for a question nobody pressed, and leaves every other one', async () => {
+    await open();
+    assert.equal(boxOpens(500, ['savedByAnother']), false);
+    assert.equal(boxOpens(503, ['savedByAnother']), false);
+    assert.equal(boxOpens(419, ['savedByAnother']), true, 'an expired page is said');
+    assert.equal(boxOpens(500, ['save']), true, 'the person\'s own click');
+    assert.equal(boxOpens(500, ['savedByAnother', 'save']), true, 'their click sent in the same message');
+    assert.equal(boxOpens(500, ['savedByAnother'], ['save']), true, 'or in the same request');
 });
 
 test('writes nothing when a beat changes nothing, so nothing is read out again', async () => {
@@ -257,5 +295,6 @@ test('stops with the editor: a goodbye, no more beats, no more listening, a late
 
 test('fills a name in as it is, whatever it holds', () => {
     assert.equal(fill(':name (:time)', { name: '$& :time <b>', time: '10:42' }), '$& :time <b> (10:42)');
+    assert.equal(fill(':name + :n (:time)', { name: ':n :time', n: '2', time: '10:42' }), ':n :time + 2 (10:42)');
     assert.equal(clock('2026-12-24T10:42:00+07:00'), '10:42');
 });

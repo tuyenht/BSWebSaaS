@@ -835,3 +835,31 @@ it('counts no one as editing a post whose section the plan does not give: its fo
         $form->call('savedByAnother')->assertReturned(null);
     });
 });
+
+it('redraws a form in a closed section without reading the post or its categories again', function (): void {
+    $post = pscPost($this->news);
+    $form = pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $post->ulid])->assertSet('sectionShut', true));
+    $reads = fn (): array => pscIn(function () use ($form): array {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $form->refresh()->assertDontSeeHtml('data-edit-presence');
+        DB::disableQueryLog();
+
+        return array_values(array_filter(array_column(DB::getQueryLog(), 'query'), static fn (string $sql): bool => str_contains($sql, 'from "entries"') || str_contains($sql, '"entry_taxonomies"')));
+    });
+    $closed = $reads();
+    config(['tenancy.writes_by_plan' => false]);   // no section is closed: nothing is asked of one
+
+    expect($closed)->toBe($reads());
+});
+
+it('looks again whether the section is closed with a save that files the post anew', function (): void {
+    $post = pscPost($this->news);
+    $form = pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $post->ulid])->assertSet('sectionShut', true));
+
+    config(['tenancy.writes_by_plan' => false]);   // the plan gives the section again while the form is open
+    pscIn(function () use ($form): void {
+        $form->set('categoryId', $this->services->id)->call('save')->assertHasNoErrors()
+            ->assertSet('sectionShut', false)->assertSeeHtml('data-edit-presence');
+    });
+});

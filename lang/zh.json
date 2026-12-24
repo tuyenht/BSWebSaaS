@@ -30,6 +30,8 @@
     "entries.ed.toast_sent": ":unit已提交审核。",
     "entries.ed.here_post": ":name 正在编辑这篇文章（从 :time 开始）",
     "entries.ed.here_page": ":name 正在编辑这个页面（从 :time 开始）",
+    "entries.ed.here_many_post": ":name 和另外 :n 人正在编辑这篇文章（从 :time 开始）",
+    "entries.ed.here_many_page": ":name 和另外 :n 人正在编辑这个页面（从 :time 开始）",
     "entries.ed.here_sub": "两个人都保存时，后保存的版本会替换先保存的版本。保存前请先与 :name 沟通。",
     "entries.ed.saved_post": ":name 刚于 :time 保存了这篇文章",
     "entries.ed.saved_page": ":name 刚于 :time 保存了这个页面",

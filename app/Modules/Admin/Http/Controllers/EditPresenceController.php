@@ -26,7 +26,8 @@ use Illuminate\Support\Facades\Gate;
  *  - beat: the item is found inside the website and the right to change it is asked every time. A
  *    member who loses that right (or the item's category), or whose item is now in the Trash, stops
  *    counting as an editor at the next beat: it takes their own row away. The answer is who else is
- *    there and, for a page or a post, the mark of what is stored (EntryMark). Anything refused is one same empty 404, so a guessed ulid learns nothing.
+ *    there and, for a page or a post, the mark of what is stored (EntryMark). Anything refused is one same
+ *    empty 404, so a guessed ulid learns nothing.
  *  - leave: takes only the caller's own row away, so no right is asked: somebody who has just lost
  *    theirs may still close the editor. Always 204, whatever was sent.
  *

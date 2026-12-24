@@ -89,6 +89,7 @@ use App\Modules\Cms\Support\PageCap;
 use App\Modules\Cms\Support\PageRules;
 use App\Modules\Cms\Support\ScheduledSubPages;
 use App\Modules\Cms\Support\SectionWrites;
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Cms\Taxonomy\TaxonomyRules;
 use App\Modules\Cms\Validation\DisplayDateNotAfterToday;
 use App\Modules\Cms\Validation\EntryContentRules;
@@ -605,6 +606,13 @@ final class Editor extends Component
     /** The ⋮ offers «Chuyển sang mục khác…»: a saved post the member may edit, on a website with another post section, as of the last open or save. */
     #[Locked]
     public bool $mayMove = false;
+
+    /**
+     * The plan does not give the section a saved post is filed in, as of the last open or save: this form takes
+     * no save, so it carries no strip (presence). What a save may do is always asked afresh (sectionClosed).
+     */
+    #[Locked]
+    public bool $sectionShut = false;
 
     /** @var EloquentCollection<int, ContentSection>|null the website's non-page sections, read once per request (never sent to the browser) */
     protected ?EloquentCollection $sectionRowsMemo = null;
@@ -3600,7 +3608,7 @@ final class Editor extends Component
      */
     private function presence(array $actions): ?array
     {
-        if ($this->ulid === null || ($actions['secondary'] === null && $actions['primary'] === null) || $this->sectionClosed() !== null) {
+        if ($this->ulid === null || ($actions['secondary'] === null && $actions['primary'] === null) || $this->sectionShut) {
             return null;
         }
         $kind = $this->type === 'page' ? 'page' : 'post';
@@ -3616,7 +3624,11 @@ final class Editor extends Component
                 'savedSub' => 'saved_sub',
                 'savedAnon' => 'saved_anon_'.$kind,
                 'savedAnonSub' => 'saved_anon_sub',
-            ]),
+            ]) + [
+                // the browser counts the others: the words for one person more, and for several
+                'hereOneMore' => Cast::string(trans_choice('entries.ed.here_many_'.$kind, 1)),
+                'hereMore' => Cast::string(trans_choice('entries.ed.here_many_'.$kind, 2)),
+            ],
         ];
     }
 
@@ -3861,6 +3873,10 @@ final class Editor extends Component
     {
         // a form opened before «Mẫu hiển thị», «Ngày đăng hiện trên bài», «Thông tin tuyển dụng», «Từ khóa muốn lên top», «Ảnh chia sẻ» and «Loại trang» could not change them: read as stored
         $later = array_intersect_key($stored, ['template' => true, 'display_date' => true, 'job' => true, 'focus_keyword' => true, 'share' => true, 'kind' => true]);
+        /**
+         * @param  array<string, string>  $print
+         * @return array<string, string>
+         */
         $asRead = function (array $print) use ($stored, $later): array {
             // a form opened before «Mô tả ảnh» existed read it as empty (and so did a question it asked then)
             $print += ['cover_alt' => md5('')] + $later;
@@ -3938,7 +3954,7 @@ final class Editor extends Component
     /**
      * Who saved last after this form was loaded, and at what time of the website's day. Who: the newest
      * history version of this language saved by another member since then (history is kept for live
-     * content); otherwise no one is named.
+     * content), named as SitePersonName says; otherwise no one is named.
      *
      * @return array{name: string|null, time: string}
      */
@@ -3951,8 +3967,7 @@ final class Editor extends Component
             static fn ($row): bool => $row->created_by !== null && (int) $row->created_by !== $me
                 && ($since === null || $row->created_at->gt($since)),
         );
-        $name = $revision?->creator?->name;
-        $name = is_string($name) && $name !== '' ? $name : null;
+        $name = SitePersonName::of($revision?->creator);
 
         $at = $revision?->created_at;
         if (! $at instanceof DateTimeInterface) {
@@ -4844,13 +4859,18 @@ final class Editor extends Component
         return ! is_string($own) || $own !== $offer[0]->key;
     }
 
-    /** What the frame's «Xem trước» and ⋮ offer for a saved entry: the member's preview and delete rights, and whether it is the Home page. */
+    /**
+     * What the frame's «Xem trước» and ⋮ offer for a saved entry: the member's preview and delete rights, and whether
+     * it is the Home page; and whether the plan closes its section. Read when the form opens and when a save files
+     * the post anew, never on a redraw.
+     */
     private function frameRights(Entry $entry): void
     {
         $user = $this->user();
         $this->mayPreview = $user->can('preview', $entry);
         $this->mayTrash = $user->can('delete', $entry);
         $this->mayMove = $this->type === 'post' && $user->can('update', $entry) && $this->hasOtherPostSection();
+        $this->sectionShut = app(SectionWrites::class)->refusal($entry) !== null;
         // asked only where it changes something (the ⋮'s Trash item, the status list of live content): one query
         $home = ($this->mayTrash || $entry->status === EntryStatus::Published->value) && HomePages::is($entry);
         $this->homePage = $home;

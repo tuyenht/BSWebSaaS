@@ -7,6 +7,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\EntryMark;
 use App\Modules\Identity\Models\User;
+use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -116,6 +117,25 @@ function eepAsk(User $user, Testable $form): mixed
     });
 }
 
+/**
+ * «Lịch sử phiên bản» as $user reads it: who saved each version, newest first, and the page with the newest one opened.
+ *
+ * @return array{list<string>, string}
+ */
+function eepHistory(User $user, Entry $entry): array
+{
+    $form = eepOpen($user, $entry);
+
+    return eepIn(function () use ($user, $form): array {
+        test()->actingAs($user);
+        $rows = $form->call('loadRevisions')->get('revRows');
+        $form->call('viewRevision', $rows[0]['ulid']);
+        expect($form->get('revView')['sub'])->toContain($rows[0]['who']);
+
+        return [array_column($rows, 'who'), $form->html()];
+    });
+}
+
 /** Whether this form's own save stops at the question. */
 function eepAsked(User $user, Testable $form): bool
 {
@@ -156,6 +176,8 @@ it('carries the strip on a stored page and post, with the board\'s words', funct
             'savedSub' => 'Bạn bấm lưu thì hệ thống hỏi trước để không ghi đè bản của :name.',
             'savedAnon' => ($type === 'page' ? 'Trang' : 'Bài').' này vừa được lưu ở nơi khác lúc :time',
             'savedAnonSub' => 'Bạn bấm lưu thì hệ thống hỏi trước để không ghi đè bản vừa lưu.',
+            'hereOneMore' => str_replace(':name', ':name và :n người khác', $here),
+            'hereMore' => str_replace(':name', ':name và :n người khác', $here),
         ]);
 })->with([
     'a page' => ['page', ':name đang sửa trang này (từ :time)', ':name vừa lưu trang này lúc :time'],
@@ -166,11 +188,20 @@ it('has the words in every language of the admin, each with its places', functio
     $places = ['here_post' => [':name', ':time'], 'here_page' => [':name', ':time'], 'here_sub' => [':name'],
         'saved_post' => [':name', ':time'], 'saved_page' => [':name', ':time'], 'saved_sub' => [':name'],
         'saved_anon_post' => [':time'], 'saved_anon_page' => [':time'], 'saved_anon_sub' => []];
-    foreach ($places as $key => $names) {
-        $words = (string) __('entries.ed.'.$key, [], $locale);
+    $holds = function (string $words, string $key, array $names): void {
         preg_match_all('/:[a-z]+/', $words, $found);
-        expect($words)->not->toBe('entries.ed.'.$key)
+        expect($words)->not->toBe('entries.ed.'.$key)->not->toContain('|')
             ->and(collect($found[0])->sort()->values()->all())->toBe($names);
+    };
+    foreach ($places as $key => $names) {
+        $holds((string) __('entries.ed.'.$key, [], $locale), $key, $names);
+    }
+    // counted in the browser: one form for one person more, one for several
+    foreach (['here_many_post', 'here_many_page'] as $key) {
+        foreach ([1, 2] as $more) {
+            $holds(trans_choice('entries.ed.'.$key, $more, [], $locale), $key, [':n', ':name', ':time']);
+        }
+        expect(trans_choice('entries.ed.'.$key, 1, [], $locale) !== trans_choice('entries.ed.'.$key, 2, [], $locale))->toBe($locale === 'en');
     }
 })->with(['vi', 'en', 'ja', 'zh']);
 
@@ -238,6 +269,27 @@ it('moves the mark with a save, another language\'s text and the filing, and thi
     expect($fresh->get('storedMark'))->not->toBe($seen[4])->toBe(eepBeatMark($hoa, $post));
 });
 
+it('moves the mark when the file of the cover or of a share picture is deleted for good', function (string $table, string $column): void {
+    $hoa = eepMember('Lê Hoa');
+    $post = eepEntry();
+    $file = eepIn(function () use ($table, $column, $post): Media {
+        $file = Media::query()->create([
+            'collection' => 'library', 'slug' => 'bia', 'hash' => str_repeat('7', 64), 'original_filename' => 'bia.png',
+            'storage_key' => 'a/library/bia.png', 'disk' => 'r2', 'mime' => 'image/png', 'size' => 1024,
+        ]);
+        DB::table($table)->where($table === 'entries' ? 'id' : 'entry_id', $post->id)->update([$column => $file->id]);
+
+        return $file;
+    });
+    $before = eepBeatMark($hoa, $post);
+
+    // the database empties the column; no time moves
+    eepIn(fn () => DB::table('media')->where('id', $file->id)->delete());
+
+    expect(eepIn(fn () => DB::table($table)->where($table === 'entries' ? 'id' : 'entry_id', $post->id)->value($column)))->toBeNull()
+        ->and(eepBeatMark($hoa, $post))->not->toBe($before);
+})->with(['the cover' => ['entries', 'cover_media_id'], 'a share picture' => ['entry_translations', 'og_image_id']]);
+
 it('says who saved live content and when, in the website\'s time, exactly when the save asks', function (): void {
     [$hoa, $minh] = [eepMember('Lê Hoa'), eepMember('Trần Minh')];
     $post = eepEntry();
@@ -250,6 +302,42 @@ it('says who saved live content and when, in the website\'s time, exactly when t
     expect(eepAsk($hoa, $form))->toBe(['name' => 'Trần Minh', 'time' => '10:45'])
         ->and(eepAsked($hoa, $form))->toBeTrue()
         ->and($form->get('stale')['name'])->toBe('Trần Minh');
+});
+
+it('names the platform\'s staff by what they are, in the strip, the question and the history', function (): void {
+    [$hoa, $minh] = [eepMember('Lê Hoa'), eepMember('Trần Minh')];
+    $staff = User::factory()->create(['name' => 'Phúc Kỹ Thuật', 'email' => 'phuc@nen-tang.test']);
+    app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('super_admin'));
+    $staff = $staff->fresh() ?? $staff;
+    $post = eepEntry();
+    eepIn(fn () => app(PublishEntry::class)->handle($post, 'vi', $minh));
+    $form = eepOpen($hoa, $post);
+    eepSave($staff, $post, ['title' => 'Máy tiện CNC']);
+
+    expect(eepAsk($hoa, $form))->toBe(['name' => 'Nhân viên hỗ trợ', 'time' => '10:45'])
+        ->and(eepAsked($hoa, $form))->toBeTrue()
+        ->and($form->get('stale')['name'])->toBe('Nhân viên hỗ trợ');
+    $form->assertDontSee('Phúc Kỹ Thuật')->assertDontSee('phuc@nen-tang.test');
+
+    [$who, $html] = eepHistory($hoa, $post);
+    expect($who)->toBe(['Nhân viên hỗ trợ', 'Trần Minh'])->and($html)->not->toContain('Phúc Kỹ Thuật');
+    // whoever reads: the platform's staff see the website's own screen
+    expect(eepHistory($staff, $post)[0])->toBe($who);
+});
+
+it('names a member of the website who is on the platform\'s staff too, and not one whose role was taken away', function (): void {
+    [$hoa, $minh, $gone] = [eepMember('Lê Hoa'), eepMember('Trần Minh'), eepMember('Người Cũ')];
+    app(PlatformAccess::class)->onPlatform(fn () => $minh->assignRole('support'));
+    $post = eepEntry();
+    eepIn(fn () => app(PublishEntry::class)->handle($post, 'vi', $minh));
+    $form = eepOpen($hoa, $post);
+    eepSave($gone, $post, ['title' => 'Máy tiện CNC']);
+    expect(eepAsk($hoa, $form)['name'])->toBe('Người Cũ');
+
+    eepIn(fn () => $gone->syncRoles([]));
+
+    expect(eepAsk($hoa, $form))->toBe(['name' => null, 'time' => '10:45'])
+        ->and(eepHistory($hoa, $post)[0])->toBe(['Người đã rời website', 'Trần Minh']);
 });
 
 it('names no one when the history does not: a draft', function (): void {
