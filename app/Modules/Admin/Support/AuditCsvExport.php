@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support;
 
+use App\Modules\Admin\Support\Export\ConsoleDownload;
+use App\Modules\Admin\Support\Export\SpreadsheetText;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\BoundedRead;
@@ -21,10 +23,7 @@ use Illuminate\Database\Eloquent\Collection;
  * behalf during support), whether it was support work, the website, the IP address and the device.
  * Never a database id, and the people and websites by name.
  *
- * The file is written as LeadCsvExport writes the leads: tab-separated, UTF-16LE with a byte-order
- * mark, which Excel opens in separate columns with the Vietnamese letters whatever the Windows
- * regional format is (a comma file collapses into one column where the list separator is not a
- * comma, as in Vietnamese).
+ * The lines are SpreadsheetText's, as the leads file's are.
  * The log can hold millions of rows: they are read CHUNK at a time by keyset on (created_at, id),
  * each read under the list's own time limit (BoundedRead), so one chunk is in memory, never the lot.
  * Only rows written up to the moment the download began are read, its own audit row left out, so an
@@ -34,16 +33,13 @@ use Illuminate\Database\Eloquent\Collection;
  * A website's own log (a filter made by forSite()) has no Website column. The file is written after the
  * request, so after its transaction has ended: each chunk, with the lines made of it, is read inside a
  * transaction of its own that carries the website's setting (Tenancy::enter), under the same time limit.
- *
- * A cell that starts with = + - @, a tab or a carriage return gets a leading apostrophe, so a
- * spreadsheet shows the text instead of running it as a formula.
  */
 final readonly class AuditCsvExport
 {
     public const int CHUNK = 1000;
 
     /** The longest one file is written for (10 minutes); past it the file ends as unfinished. */
-    public const int MAX_SECONDS = 600;
+    public const int MAX_SECONDS = ConsoleDownload::MAX_SECONDS;
 
     /** What a line needs, and nothing more. */
     private const array COLUMNS = ['id', 'created_at', 'action', 'actor_id', 'actor_label', 'impersonator_id', 'impersonator_label', 'site_id', 'ip_address', 'user_agent', 'meta'];
@@ -54,12 +50,6 @@ final readonly class AuditCsvExport
     public static function fileName(SiteTime $time, bool $onSite = false): string
     {
         return Cast::string(__($onSite ? 'admin.activity.export_file' : 'admin.audit.export_file', ['date' => $time->now()->format('d-m-Y')])).'.csv';
-    }
-
-    /** A cell as a spreadsheet must take it: text, never a formula. */
-    public static function cell(string $value): string
-    {
-        return $value !== '' && in_array($value[0], ['=', '+', '-', '@', "\t", "\r"], true) ? "'".$value : $value;
     }
 
     /**
@@ -74,10 +64,8 @@ final readonly class AuditCsvExport
      */
     public function write(AuditLogFilter $filter, CarbonImmutable $until, string $own, $out, int &$written = 0): bool
     {
-        // the UTF-16LE byte-order mark first, before anything can fail: the «unfinished» line that ends a
-        // failed file is UTF-16LE too (see put())
-        fwrite($out, "\xFF\xFE");
-        $this->put($out, array_map(fn (string $key): string => Cast::string(__('admin.audit.csv_'.$key)), $filter->siteId === null
+        fwrite($out, SpreadsheetText::BOM);
+        SpreadsheetText::put($out, array_map(fn (string $key): string => Cast::string(__('admin.audit.csv_'.$key)), $filter->siteId === null
             ? ['at', 'what', 'target', 'who', 'support', 'site', 'ip', 'device']
             : ['at', 'what', 'target', 'who', 'support', 'ip', 'device']));
 
@@ -106,7 +94,7 @@ final readonly class AuditCsvExport
                 : $this->tenancy->enter($filter->siteId, fn (): array => $this->bounded->within($read));
             [$rows, $lines] = $chunk;
             foreach ($lines as $line) {
-                $this->put($out, $line);
+                SpreadsheetText::put($out, $line);
                 $written++;
             }
             flush();
@@ -135,7 +123,7 @@ final readonly class AuditCsvExport
      */
     public function unfinished($out): void
     {
-        $this->put($out, [Cast::string(__('admin.audit.csv_unfinished'))]);
+        SpreadsheetText::put($out, [Cast::string(__('admin.audit.csv_unfinished'))]);
     }
 
     /**
@@ -202,27 +190,5 @@ final readonly class AuditCsvExport
             $entries->ip($row) ?? '',
             $entries->device($row),
         ];
-    }
-
-    /**
-     * One line: tab-separated and ending in CR LF (as Excel writes its own Unicode text), a cell with a
-     * tab, quote or line break quoted, then converted from UTF-8 to UTF-16LE (the line is built in
-     * memory first, so the response stream needs no filter).
-     *
-     * @param  resource  $out
-     * @param  list<string>  $cells
-     */
-    private function put($out, array $cells): void
-    {
-        $buffer = fopen('php://memory', 'w+b');
-        if ($buffer === false) {
-            throw new \RuntimeException('Cannot open the memory buffer for an audit log line.');
-        }
-        fputcsv($buffer, array_map(self::cell(...), $cells), "\t", '"', '', "\r\n");
-        rewind($buffer);
-        $line = (string) stream_get_contents($buffer);
-        fclose($buffer);
-
-        fwrite($out, mb_convert_encoding($line, 'UTF-16LE', 'UTF-8'));
     }
 }

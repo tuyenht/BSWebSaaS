@@ -4,6 +4,7 @@ use App\Modules\Admin\Http\Controllers\AuditExportController;
 use App\Modules\Admin\Livewire\Platform\Audit\Index;
 use App\Modules\Admin\Support\AuditCsvExport;
 use App\Modules\Admin\Support\AuditEntryView;
+use App\Modules\Admin\Support\Export\SpreadsheetText;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
@@ -258,8 +259,8 @@ it('keeps every cell from being read as a formula', function (): void {
         ["'-2+3", "'@cmd"],
         ["'\rCR", "'\tTab"],
     ])->and($rows[0][5])->toBe('Nền tảng')
-        ->and(AuditCsvExport::cell('Bình thường'))->toBe('Bình thường')
-        ->and(AuditCsvExport::cell(''))->toBe('');
+        ->and(SpreadsheetText::cell('Bình thường'))->toBe('Bình thường')
+        ->and(SpreadsheetText::cell(''))->toBe('');
 });
 
 it('reads a big log a chunk at a time by keyset, every row once, in order', function (): void {
