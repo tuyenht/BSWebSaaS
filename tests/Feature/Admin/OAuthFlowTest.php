@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Support\OAuthFlow;
 use App\Modules\Admin\Support\OAuthState;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SettingsRepository;
@@ -62,6 +63,13 @@ it('sends a configured social-login start to the provider with a PKCE-bound stat
         ->assertRedirectContains('access_type=offline');
 });
 
+it('asks Google for lasting access where a mailbox is connected or a person signs in', function (string $purpose): void {
+    $url = app(OAuthFlow::class)->authorizeUrl('google', $purpose, 'id', 'https://a.test/oauth/callback', 's');
+    parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+
+    expect($query)->toHaveKey('access_type', 'offline')->toHaveKey('prompt', 'consent');
+})->with(['login', 'email', 'connect']);
+
 it('rejects an OAuth callback carrying an unknown state', function (): void {
     $location = (string) $this->get('http://a.test/oauth/callback?state=bogus&code=whatever')->headers->get('Location');
 
@@ -118,7 +126,7 @@ it('sets a browser-bound nonce cookie when starting social login', function (): 
 it('completes oauth finish when the browser nonce matches the login token', function (): void {
     $user = User::factory()->create();
     $nonce = 'the-initiating-browser-nonce';
-    Cache::put('oauth-login:tok-ok', ['uid' => $user->getKey(), 'nonce' => hash('sha256', $nonce), 'trusted' => true], 120);
+    Cache::put('oauth-login:tok-ok', ['uid' => $user->getKey(), 'account' => $user->signInFingerprint(), 'nonce' => hash('sha256', $nonce), 'trusted' => true], 120);
 
     $this->withCookie('oauth_login_nonce', $nonce)
         ->get('http://a.test/admin/oauth/finish?token=tok-ok')
@@ -132,8 +140,8 @@ it('asks a login token that does not vouch for the mailbox for the emailed code'
     Notification::fake();
     $user = User::factory()->create();
     $nonce = 'the-initiating-browser-nonce';
-    // e.g. a token written before this rule: no 'trusted' flag at all means no shortcut.
-    Cache::put('oauth-login:tok-plain', ['uid' => $user->getKey(), 'nonce' => hash('sha256', $nonce), 'provider' => 'facebook'], 120);
+    // no 'trusted' flag at all means no shortcut
+    Cache::put('oauth-login:tok-plain', ['uid' => $user->getKey(), 'account' => $user->signInFingerprint(), 'nonce' => hash('sha256', $nonce), 'provider' => 'facebook'], 120);
 
     $this->withCookie('oauth_login_nonce', $nonce)
         ->get('http://a.test/admin/oauth/finish?token=tok-plain')
@@ -150,7 +158,7 @@ it('signs no platform staff in on a website\'s host, answering as for any failed
     app(PlatformAccess::class)->forgetMemo();
     app(TeamContext::class)->forget();
     $nonce = 'the-initiating-browser-nonce';
-    Cache::put('oauth-login:tok-staff', ['uid' => $user->getKey(), 'nonce' => hash('sha256', $nonce), 'provider' => 'google', 'trusted' => true], 120);
+    Cache::put('oauth-login:tok-staff', ['uid' => $user->getKey(), 'account' => $user->signInFingerprint(), 'nonce' => hash('sha256', $nonce), 'provider' => 'google', 'trusted' => true], 120);
 
     $this->withCookie('oauth_login_nonce', $nonce)
         ->get('http://a.test/admin/oauth/finish?token=tok-staff')
@@ -168,7 +176,7 @@ it('signs no platform staff in on a website\'s host, answering as for any failed
 
 it('refuses oauth finish when the browser presents no nonce cookie', function (): void {
     $user = User::factory()->create();
-    Cache::put('oauth-login:tok-nocookie', ['uid' => $user->getKey(), 'nonce' => hash('sha256', 'real-nonce')], 120);
+    Cache::put('oauth-login:tok-nocookie', ['uid' => $user->getKey(), 'account' => $user->signInFingerprint(), 'nonce' => hash('sha256', 'real-nonce')], 120);
 
     // A replayed token in a browser that never began the flow — no nonce cookie.
     $this->get('http://a.test/admin/oauth/finish?token=tok-nocookie')
@@ -179,7 +187,7 @@ it('refuses oauth finish when the browser presents no nonce cookie', function ()
 
 it('refuses oauth finish when the browser nonce does not match the token', function (): void {
     $user = User::factory()->create();
-    Cache::put('oauth-login:tok-wrong', ['uid' => $user->getKey(), 'nonce' => hash('sha256', 'real-nonce')], 120);
+    Cache::put('oauth-login:tok-wrong', ['uid' => $user->getKey(), 'account' => $user->signInFingerprint(), 'nonce' => hash('sha256', 'real-nonce')], 120);
 
     $this->withCookie('oauth_login_nonce', 'a-different-nonce')
         ->get('http://a.test/admin/oauth/finish?token=tok-wrong')

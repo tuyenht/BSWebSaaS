@@ -25,7 +25,7 @@
     <p class="su-ld">{{ __('signup.page.website.lead') }}</p>
 
     @if ($errors->has('form'))
-        <div class="su-al su-al--bad" role="alert">@include('signup::partials.icon', ['name' => 'alert'])<span>{{ $errors->first('form') }}</span></div>
+        <div class="su-al su-al--bad" role="alert">@include('signup::partials.icon', ['name' => 'alert'])<span>{{ \App\Modules\Signup\Http\Controllers\SignupController::withSupport($errors->first('form')) }}</span></div>
     @endif
 
     <label class="su-fl" for="su-site-name">{{ __('signup.page.website.name') }}</label>

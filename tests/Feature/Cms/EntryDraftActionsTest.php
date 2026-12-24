@@ -10,6 +10,7 @@ use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryRevision;
@@ -715,13 +716,14 @@ it('approves a two-language change within its query budget', function (): void {
         $fresh = $entry->fresh();
         $queries = countQueries(fn () => $move->handle($fresh, 'vi', $reviewer, 'approve', $version));
 
-        // Measured 36: the workflow lookup, lock + read, the engine's guard and log (~9); per
+        // The workflow lookup, lock + read, the engine's guard and log (~9); per
         // language the translation read/write and block-usage rebuild (~6), plus the route move and
         // 301 for the one new address (~9); a revision per language (2 each); the storefront search
-        // words of each language whose title changed (delete + insert, 2 each; measured 42 with
-        // them); delete, audit and the author's notice. It grows with the languages in the change,
-        // never with the site's size.
-        expect($queries)->toBeLessThanOrEqual(44);
+        // words of each language whose title changed (delete + insert, 2 each); delete, audit and the
+        // author's notice; and, on a website with several languages, one read of when the default
+        // language last changed, for a change that does not name whose share picture it holds. Measured
+        // 45 with all of them. It grows with the languages in the change, never with the site's size.
+        expect($queries)->toBeLessThanOrEqual(45);
     });
 });
 
@@ -998,5 +1000,26 @@ it('names the picture of a change by its row, and the applied post too, with no 
             expect($entry->fresh()->cover_media_id)->toBeNull()
                 ->and($entry->fresh()->meta)->toMatchArray(['image_url' => $value]);
         }
+    });
+});
+
+it('never puts live, nor sends for review, a change that holds an error of the check before publishing', function (): void {
+    config(['cms.publish_check.enforce' => true]);
+
+    app(Tenancy::class)->enter(1, function (): void {
+        [$author, $approver] = changeCast();
+        $entry = changeLivePost($author, changeNewsCategory());
+        $before = $entry->translations()->where('locale', 'vi')->value('title');
+        $bad = ['title' => 'Bản tin mới', 'body' => ['blocks' => [['type' => 'cta', 'props' => ['heading' => 'MST [Mã số doanh nghiệp]']]]]];
+        $change = app(SaveEntryDraft::class)->handle($entry, $author, 'vi', $bad);
+        expect(fn () => app(ApplyEntryDraft::class)->handle($entry->fresh(), $approver, $change->fresh()->version()))
+            ->toThrow(PublishBlockedException::class);
+
+        changeWorkflow();
+        $change = app(SaveEntryDraft::class)->handle($entry->fresh(), $author, 'vi', $bad);
+        expect(fn () => app(ApplyEntryDraftTransition::class)->handle($entry->fresh(), 'vi', $author, 'submit', $change->fresh()->version()))
+            ->toThrow(PublishBlockedException::class)
+            ->and($entry->translations()->where('locale', 'vi')->value('title'))->toBe($before)
+            ->and(changeOf($entry))->not->toBeNull();
     });
 });

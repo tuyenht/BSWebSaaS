@@ -81,6 +81,16 @@ final readonly class AiWordQuota
     }
 
     /**
+     * The plan gives no AI words and no paid lot stands in for it: what AI does is out of the plan.
+     *
+     * @param  array{used: int, limit: int, left: int, from_lots: int, lots_left: int}  $state
+     */
+    public static function none(array $state): bool
+    {
+        return $state['limit'] <= 0 && $state['left'] <= 0;
+    }
+
+    /**
      * $state once the ledger answered that the month's use is now $used: the allowance pays first, then
      * the lots, as the ledger does. Computed, never read again: a paid call's answer must not depend on
      * one more query. For display only: a lot or an allowance changed during the call shows at the next
@@ -154,6 +164,42 @@ final readonly class AiWordQuota
     public function period(): string
     {
         return app(AiUsageBook::class)->period();
+    }
+
+    /**
+     * The month's words as the bar says them: the chip, its tooltip, and whether few are left. The
+     * tooltip's «đã dùng» is what the month's allowance paid, beside the allowance; what is left counts
+     * the paid lots too.
+     *
+     * @param  array{used: int, limit: int, left: int, from_lots: int, lots_left: int}  $state
+     * @return array{quota: string, quotaTip: string, low: bool}
+     */
+    public static function labels(array $state): array
+    {
+        $left = number_format($state['left'], 0, ',', '.');
+
+        return [
+            'quota' => Cast::string(__($state['left'] > 0 ? 'entries.ai.quota' : 'entries.ai.quota_out', ['left' => $left])),
+            'quotaTip' => Cast::string(__($state['lots_left'] > 0 ? 'entries.ai.quota_tip_lots' : 'entries.ai.quota_tip', [
+                'limit' => number_format($state['limit'], 0, ',', '.'),
+                'used' => number_format($state['used'] - $state['from_lots'], 0, ',', '.'),
+                'left' => $left,
+                'lots' => number_format($state['lots_left'], 0, ',', '.'),
+            ])),
+            'low' => self::low($state),
+        ];
+    }
+
+    /**
+     * Whether few words are left, the one rule of the «sắp hết» colour: a fifth or less of what the month
+     * had (the paid words counted), or fewer than one «Gợi ý tiêu đề & mô tả» holds. It stops nothing.
+     *
+     * @param  array{used: int, limit: int, left: int, from_lots: int, lots_left: int}  $state
+     */
+    public static function low(array $state): bool
+    {
+        return $state['limit'] + $state['from_lots'] + $state['lots_left'] >= $state['left'] * 5
+            || $state['left'] < AiSeoRun::units();
     }
 
     /**

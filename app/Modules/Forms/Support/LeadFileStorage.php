@@ -23,6 +23,10 @@ use LogicException;
  * written as `application/octet-stream` + `attachment`, and the only way out is a signed link that
  * lives LINK_SECONDS, made after the permission check and the audit row
  * (LeadFileDownloadController).
+ *
+ * No code removes a website for good today (soft delete only); one that does must first empty the
+ * website's `leads/{site ulid}/` here and only then delete its rows: forms:sweep-files and
+ * forms:reconcile-files walk the websites there are, so nothing would find those files after.
  */
 final class LeadFileStorage
 {
@@ -94,7 +98,8 @@ final class LeadFileStorage
 
     /**
      * The name a downloaded file is saved under: `tep-dinh-kem-{n}.{type}`, n its place among its
-     * lead's files (as the lead's detail lists them, refused ones included), the type its kept
+     * lead's files (as the lead's detail lists them, refused ones included, those past their keeping
+     * period left out), the type its kept
      * extension. Nothing of the visitor: no name, not even transliterated, since a file name is
      * often the visitor's own («CV Nguyễn Văn A.pdf») and this one travels in the signed link.
      */
@@ -105,6 +110,7 @@ final class LeadFileStorage
         $place = $file->form_submission_id === null ? 1 : FormSubmissionFile::query()
             ->where('form_submission_id', $file->form_submission_id)
             ->where('id', '<=', $file->id)
+            ->unexpired()
             ->count();
 
         return 'tep-dinh-kem-'.max(1, $place).'.'.$extension;

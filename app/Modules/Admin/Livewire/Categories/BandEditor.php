@@ -17,6 +17,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Support\LayoutSlotBlocks;
 use App\Modules\Cms\Taxonomy\TaxonomyTree;
+use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
@@ -300,6 +301,18 @@ final class BandEditor extends Component
     protected function pickedSingleImage(Media $media): void
     {
         $this->placeBlockImage($media);
+    }
+
+    /** A band is checked as a block slot (its save, LayoutSlotInput). */
+    private function pasteRule(): ValidPageJson
+    {
+        return app(ValidPageJson::class)->forSlots();
+    }
+
+    /** «Thêm khối» here: the listed kinds this band takes. */
+    private function pasteKinds(): array
+    {
+        return $this->types();
     }
 
     private function authorizeEditing(): void

@@ -2,6 +2,8 @@
 
 use App\Modules\Cms\Models\BlockUsage;
 use App\Modules\Cms\Models\ContentBlock;
+use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Provisioning\ContentPack\PackReader;
@@ -80,6 +82,29 @@ it('writes the slots, keeps the other meta keys and then plans the item unchange
 
     [, $again] = ContentPacks::run();
     expect(ContentPacks::verdict($again, 'tax:post_cat/tin-tuc'))->toBe('unchanged');
+});
+
+it('stores the items of a block as a list, in a slot and in a page, whatever keys the pack gives them', function (): void {
+    $first = ['q' => 'Giá bao nhiêu?', 'a' => 'Liên hệ'];
+    $second = ['q' => 'Bao lâu?', 'a' => 'Hai tuần'];
+    $faq = ['type' => 'faq', 'props' => ['heading' => 'Hỏi đáp', 'items' => ['b' => $first, 'a' => $second]]];
+    tlbPack($this->folder, ['after_list' => ['vi' => ['blocks' => [$faq]]]]);
+    ContentPacks::item($this->folder, 'pages.json', 'page:/gioi-thieu', function (array $page) use ($faq): array {
+        $page['body']['vi'][] = $faq;
+
+        return $page;
+    });
+    expect(tlbProblems())->toBe('');
+
+    [$exit, $output] = ContentPacks::load();
+    expect($exit)->toBe(0, $output);
+    $body = ContentPacks::in($this->siteId, fn (): array => (array) EntryTranslation::query()->where('locale', 'vi')->where('entry_id', SiteRoute::query()->where('path', '/gioi-thieu')->value('entry_id'))->firstOrFail()->body);
+    expect(tlbMeta($this->siteId, 'tin-tuc')['layout_blocks']['after_list']['vi']['blocks'][0]['props']['items'])->toEqual([$first, $second])
+        ->and(collect($body['blocks'])->firstWhere('type', 'faq')['props']['items'])->toEqual([$first, $second]);
+
+    [, $again] = ContentPacks::run();
+    expect(ContentPacks::verdict($again, 'tax:post_cat/tin-tuc'))->toBe('unchanged')
+        ->and(ContentPacks::verdict($again, 'page:/gioi-thieu'))->toBe('unchanged');
 });
 
 it('keeps other meta keys of the category', function (): void {

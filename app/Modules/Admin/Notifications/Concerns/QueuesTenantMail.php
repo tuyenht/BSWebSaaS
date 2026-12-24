@@ -4,11 +4,16 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Notifications\Concerns;
 
+use App\Modules\Admin\Support\Mail\MailExpired;
 use App\Modules\Admin\Support\Mail\MailLogWriter;
 use App\Modules\Admin\Support\Mail\MailQuota;
+use App\Modules\Admin\Support\Mail\PlatformOutboxNotReady;
 use App\Modules\Admin\Support\TenantMailer;
+use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Jobs\WithinSite;
+use Illuminate\Notifications\AnonymousNotifiable;
+use Illuminate\Support\Facades\DB;
 use Throwable;
 
 /**
@@ -30,6 +35,8 @@ use Throwable;
  */
 trait QueuesTenantMail
 {
+    use PlatformOutboxMail;
+
     /** Site this mail is sent for; null on the platform plane (operator console). */
     public ?int $tenantSiteId = null;
 
@@ -58,7 +65,8 @@ trait QueuesTenantMail
      * isolation an HTTP request gets (transaction + SET LOCAL app.current_site_id +
      * CurrentSite), and on the mail channel MailQuota (after it, inside the site) may hold an
      * ordinary mail back to the next day when the website's shared-outbox ceiling is reached.
-     * No site (platform plane) → no middleware → platform-default mailer.
+     * No site (platform plane) → none of these → platform-default mailer. Around them all, a mail whose
+     * code or link has an end finishes at once past it (EndExpiredMail).
      *
      * @return array<int, object>
      */
@@ -68,14 +76,36 @@ trait QueuesTenantMail
             $this->queuedChannel = $channel;
         }
 
+        $end = $channel === 'mail' ? $this->endMiddleware() : [];
         if ($this->tenantSiteId === null) {
-            return [];
+            return $end;
         }
 
         return $channel === 'mail'
-            ? [new WithinSite($this->tenantSiteId), new MailQuota]
+            ? [...$end, new WithinSite($this->tenantSiteId), new MailQuota]
             : [new WithinSite($this->tenantSiteId)];
     }
+
+    /**
+     * Queues this notice to $to once the change it tells of is committed (at once with no open
+     * transaction). The change is saved by then, so a queue that refuses the notice must not answer the
+     * member with an error: the failure is reported and on record, like a send that failed for good.
+     * Only for a notice whose via() reads nothing of the website: its context is gone after the commit.
+     */
+    public function tellAfterCommit(User|AnonymousNotifiable $to): void
+    {
+        DB::afterCommit(function () use ($to): void {
+            try {
+                $to->notify($this);
+            } catch (Throwable $e) {
+                report($e);
+                rescue(fn () => $this->failed($e));
+            }
+        });
+    }
+
+    /** Told of a send that failed for good. */
+    abstract public function failed(Throwable $e): void;
 
     /**
      * Log a mail that failed for good in the website's «Thư gần đây» list and day count. Call from
@@ -114,9 +144,17 @@ trait QueuesTenantMail
      * As applyTenantMailer(), but only ever the platform's shared outbox: for a mail about who can sign
      * in, to the person's account or to a website (TenantMailer::applyPlatform() names them). Such a
      * mail says so in platformOutboxOnly() too.
+     *
+     * An outbox that is stored but cannot be used just now fails this try before anything leaves: the
+     * queue tries the mail again (its $tries and backoff()), and only the last failure is recorded. With
+     * none stored a retry would change nothing: the mail goes to the log mailer, recorded as not sent,
+     * and the answer is false.
+     *
+     * @throws MailExpired
+     * @throws PlatformOutboxNotReady
      */
-    protected function applyPlatformMailer(): void
+    protected function applyPlatformMailer(): bool
     {
-        app(TenantMailer::class)->applyPlatform();
+        return $this->setUpPlatformOutbox();
     }
 }

@@ -170,9 +170,9 @@ final class ThemeServiceProvider extends ServiceProvider
         // The home slider: up to five photos, each with a heading, a line and its own two buttons (a
         // blank label = no such button on that slide). autoplay is seconds per slide (0 = off, else
         // 5–15); overlay is the darkening over the photos in percent (55–80, so white text stays
-        // readable on any picture). The band's own buttons are an older shape (`legacy`: never drawn
-        // in the editor, never given to a new block): kept in the schema so a body not moved yet is
-        // still checked and drawn (SlideButtons) until cms:slider-slide-buttons has run everywhere.
+        // readable on any picture). The band itself has no button. SlideButtons::move gives the slides
+        // those of an older body where blocks come in from outside (the block editors, a restored
+        // version, block slots, a content pack); a copy of a stored body is taken as it is.
         'hero_slider' => [
             'slides' => ['type' => 'list', 'of' => [
                 'image_url' => ['type' => 'image'],
@@ -183,10 +183,6 @@ final class ThemeServiceProvider extends ServiceProvider
                 'cta2_label' => ['type' => 'text'],
                 'cta2_url' => ['type' => 'url', 'action' => 'cta2_label'],
             ]],
-            'cta_label' => ['type' => 'text', 'legacy' => true],
-            'cta_url' => ['type' => 'url', 'action' => 'cta_label', 'legacy' => true],
-            'cta2_label' => ['type' => 'text', 'legacy' => true],
-            'cta2_url' => ['type' => 'url', 'action' => 'cta2_label', 'legacy' => true],
             'autoplay' => ['type' => 'int', 'default' => 0],
             'overlay' => ['type' => 'int', 'default' => 60],
         ],

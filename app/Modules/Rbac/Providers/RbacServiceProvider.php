@@ -6,6 +6,7 @@ namespace App\Modules\Rbac\Providers;
 
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Console\BootstrapSuperAdmin;
+use App\Modules\Rbac\Console\PrunePlatformInvitations;
 use App\Modules\Rbac\Console\SyncRbac;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Listeners\SyncPermissionCache;
@@ -34,7 +35,7 @@ final class RbacServiceProvider extends ServiceProvider
 
         // Singleton so the per-request isSuperAdmin memo (see PlatformAccess) survives
         // all Gate::before calls within one request. FlushRbacTeamContext resets the memo
-        // at RequestTerminated / TaskTerminated / TickTerminated (Octane hygiene).
+        // at RequestTerminated / TaskTerminated / TickTerminated / WorkerErrorOccurred (Octane hygiene).
         $this->app->singleton(PlatformAccess::class);
 
         // The package's registrar, made to see role and permission changes other workers make
@@ -82,6 +83,7 @@ final class RbacServiceProvider extends ServiceProvider
             $this->commands([
                 SyncRbac::class,
                 BootstrapSuperAdmin::class,
+                PrunePlatformInvitations::class,
             ]);
         }
     }

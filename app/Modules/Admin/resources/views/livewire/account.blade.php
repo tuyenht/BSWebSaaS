@@ -7,7 +7,7 @@
     «Liên kết» asks for the password in the shared modal below ($dialog 'link') before going to the provider.
     On the platform console ($platform) the header names the console instead of a website, «Liên kết» goes on to the
     console's own link flow (platform.oauth.start), and the notification choices give way to the board's note
-    (the console has no notification store).
+    (the console's notices offer no choice per kind yet).
     Platform staff sign in with no linked account: on «Tài khoản liên kết» ($linkedStaff) nothing promises it.
     Platform staff ($keepsAuthenticator: the console, or an operator on a website) see the «required» chip and the
     rule line in place of «Tắt xác thực 2 lớp»; every other member keeps the off button.
@@ -653,7 +653,7 @@
                             <div class="ac-cb">
                                 <p class="ac-rule">{{ $t($linkedStaff ? 'linked_intro_staff' : 'linked_intro') }}</p>
                                 @if (request()->query('oauth') === 'connected')
-                                    <x-bs-admin::alert color="success" icon="ri-checkbox-circle">{{ $t($linkedStaff ? 'linked_done_staff' : 'linked_done') }}</x-bs-admin::alert>
+                                    <x-bs-admin::alert color="success" icon="ri-checkbox-circle" role="status">{{ $t($linkedStaff ? 'linked_done_staff' : 'linked_done') }}</x-bs-admin::alert>
                                 @elseif ($oauthError = $errors->first('oauth') ?: \App\Modules\Admin\Support\OAuthError::messageFor(request()->query('oauth_error')))
                                     <x-bs-admin::alert color="warning" icon="ri-error-warning">{{ $oauthError }}</x-bs-admin::alert>
                                 @endif
@@ -663,6 +663,7 @@
                                     <div class="ac-card overflow-hidden" aria-describedby="{{ $lockId }}">
                                         <div class="px-4 py-1.5">
                                             @foreach ($providers as $p)
+                                                {{-- no password to ask for: «Liên kết» is off and the line under the name says why --}}
                                                 <div class="ac-lrow">
                                                     <x-bs-admin::icon :name="$providerIcons[$p['key']] ?? 'ri-links'" class="size-6 text-text-strong" />
                                                     <div class="flex min-w-0 flex-col gap-0.5">
@@ -670,8 +671,12 @@
                                                             <span class="font-semibold text-text-strong">{{ $p['label'] }}</span>
                                                             <span class="ac-chip" @if ($p['linked']) data-t="ok" @endif>{{ $p['linked'] ? $t('linked_yes') : $t('linked_no') }}</span>
                                                         </div>
-                                                        <span class="ac-rule">
-                                                            {{ $p['linked'] ? $t('linked_meta', ['email' => $p['email'], 'since' => $p['since']]) : $t($linkedStaff ? 'linked_meta_no_staff' : 'linked_meta_no', ['provider' => $p['label']]) }}
+                                                        <span class="ac-rule" id="ac-lk-{{ $p['key'] }}">
+                                                            {{ match (true) {
+                                                                $p['linked'] => $t('linked_meta', ['email' => $p['email'], 'since' => $p['since']]),
+                                                                $p['noPassword'] => $t('pk_why_no_password'),
+                                                                default => $t($linkedStaff ? 'linked_meta_no_staff' : 'linked_meta_no', ['provider' => $p['label']]),
+                                                            } }}
                                                         </span>
                                                     </div>
                                                     <div>
@@ -681,8 +686,9 @@
                                                                                 :disabled="$readOnly || $p['lastWay']" :title="$p['lastWay'] ? $t('linked_last_way') : null">
                                                                 <x-bs-admin::icon name="ri-link-unlink-m" class="{{ $small }}" />{{ $t('unlink') }}
                                                             </x-bs-admin::button>
-                                                        @elseif ($readOnly)
-                                                            <x-bs-admin::button variant="outline" color="secondary" size="sm" disabled>
+                                                        @elseif ($readOnly || $p['noPassword'])
+                                                            <x-bs-admin::button variant="outline" color="secondary" size="sm" disabled
+                                                                                :title="$p['noPassword'] ? $t('pk_why_no_password') : null" aria-describedby="ac-lk-{{ $p['key'] }}">
                                                                 <x-bs-admin::icon name="ri-link" class="{{ $small }}" />{{ $t('link') }}
                                                             </x-bs-admin::button>
                                                         @else
@@ -909,10 +915,11 @@
                 <div class="ac-pw">
                     <input id="ac-dlg-pw" class="field" type="password" autocomplete="current-password" autofocus
                            wire:model="confirmPassword" wire:keydown.enter="{{ $dlgAction }}"
+                           @if ($dialog === 'link') wire:loading.attr="disabled" wire:target="linkProvider" @endif
                            @error('confirmPassword') aria-invalid="true" aria-describedby="ac-dlg-h" @enderror>
                 </div>
                 @error('confirmPassword')
-                    <p class="ac-err" id="ac-dlg-h"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $message }}</p>
+                    <x-bs-admin::field-error class="ac-err" id="ac-dlg-h">{{ $message }}</x-bs-admin::field-error>
                 @enderror
             </div>
         @elseif ($dialog === 'codes')
@@ -975,7 +982,7 @@
                  keeping the address. The server moves focus to each step's field and to a field it refused. --}}
             @php($emRecovery = $emailFactor === 'app' && $emailUseRecovery)
             {{-- the step line never says a code was sent when none was ($emailNotSent); while the hourly number of code mails is used up the hint says from when one can be ($emailCapText) --}}
-            @php($emStepText = match ($emailStep) { 1 => $t('em_step1'), 2 => $emailFactor === 'app' ? $t('em_step2_app') : $t($emailNotSent ? 'em_step2_mail_cap' : 'em_step2_mail', ['email' => $emailSentTo]), 3 => $t($emailNotSent ? 'em_step3_cap' : 'em_step3', ['email' => $emailSentTo]), default => '' })
+            @php($emStepText = match ($emailStep) { 1 => $t('em_step1'), 2 => $emailFactor === 'app' ? $t('em_step2_app') : $t($emailNoCode ? 'em_step2_mail_none' : ($emailNotSent ? 'em_step2_mail_cap' : 'em_step2_mail'), ['email' => $emailSentTo]), 3 => $t($emailNoCode ? 'em_step3_none' : ($emailNotSent ? 'em_step3_cap' : 'em_step3'), ['email' => $emailSentTo]), default => '' })
             <div class="flex items-start gap-3">
                 <span class="ac-dic"><x-bs-admin::icon name="ri-mail-settings" class="size-5" /></span>
                 <p class="ac-rule">{{ $emStepText }}</p>
@@ -1020,7 +1027,7 @@
                     @error('emailFactorCode')
                         <x-bs-admin::field-error class="ac-err" id="ac-em-f-h" wire:key="ac-em-f-error">{{ $message }}</x-bs-admin::field-error>
                     @else
-                        <p class="ac-hint" id="ac-em-f-h" wire:key="ac-em-f-hint">@if ($emailFactor === 'app'){{ $emRecovery ? $t('em_rc_hint') : $t('em_app_hint') }}@elseif ($emailCapText !== null)<x-bs-admin::icon name="ri-time" class="inline size-[1.15em] align-[-0.125em]" /> {{ $emailCapText }}@else{{ $t('em_mail_hint') }}@endif</p>
+                        <p class="ac-hint" id="ac-em-f-h" wire:key="ac-em-f-hint">@if ($emailFactor === 'app'){{ $emRecovery ? $t('em_rc_hint') : $t('em_app_hint') }}@elseif ($emailCapText !== null)<x-bs-admin::icon name="ri-time" class="inline size-[1.15em] align-[-0.125em]" /> {{ $emailCapText }}@else{{ $t($emailNoCode ? 'em_no_code' : 'em_mail_hint') }}@endif</p>
                     @enderror
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
@@ -1045,7 +1052,7 @@
                     @error('emailCode')
                         <x-bs-admin::field-error class="ac-err" id="ac-em-code-h" wire:key="ac-em-code-error">{{ $message }}</x-bs-admin::field-error>
                     @else
-                        <p class="ac-hint" id="ac-em-code-h" wire:key="ac-em-code-hint">@if ($emailCapText !== null)<x-bs-admin::icon name="ri-time" class="inline size-[1.15em] align-[-0.125em]" /> {{ $emailCapText }}@else{{ $t('em_mail_hint') }}@endif</p>
+                        <p class="ac-hint" id="ac-em-code-h" wire:key="ac-em-code-hint">@if ($emailCapText !== null)<x-bs-admin::icon name="ri-time" class="inline size-[1.15em] align-[-0.125em]" /> {{ $emailCapText }}@else{{ $t($emailNoCode ? 'em_no_code' : 'em_mail_hint') }}@endif</p>
                     @enderror
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
@@ -1108,7 +1115,8 @@
                     </x-bs-admin::button>
                 @endif
             @else
-                <x-bs-admin::button variant="outline" color="secondary" wire:click="closeDialog">{{ __('admin.cancel') }}</x-bs-admin::button>
+                {{-- while the password for a link is checked the dialog waits: «Hủy» is off too --}}
+                <x-bs-admin::button variant="outline" color="secondary" wire:click="closeDialog" wire:loading.attr="disabled" wire:target="linkProvider">{{ __('admin.cancel') }}</x-bs-admin::button>
                 @if ($dialog === 'enable')
                     <x-bs-admin::button wire:click="startTwoFactor" wire:loading.attr="disabled" wire:target="startTwoFactor">
                         {{ $t('next') }}<x-bs-admin::icon name="ri-arrow-right" class="{{ $small }}" />
@@ -1123,7 +1131,9 @@
                     </x-bs-admin::button>
                 @elseif ($dialog === 'link')
                     <x-bs-admin::button wire:click="linkProvider" wire:loading.attr="disabled" wire:target="linkProvider">
-                        {{ $t('next') }}<x-bs-admin::icon name="ri-arrow-right" class="{{ $small }}" />
+                        <span wire:loading.remove wire:target="linkProvider">{{ $t('next') }}</span>
+                        <span wire:loading wire:target="linkProvider">{{ $t('checking') }}</span>
+                        <x-bs-admin::icon name="ri-arrow-right" class="{{ $small }}" />
                     </x-bs-admin::button>
                 @elseif ($dialog === 'unlink')
                     <x-bs-admin::button color="danger" wire:click="unlinkProvider" wire:loading.attr="disabled" wire:target="unlinkProvider">
