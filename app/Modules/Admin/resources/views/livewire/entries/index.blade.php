@@ -498,8 +498,9 @@
                         if ($heldText !== null) {
                             $whenText = null;
                         }
-                        // visitors see only a published record, so only its views are named
-                        $isLive = $status === 'published' && ! $trashed;
+                        // visitors see only a published record, so only its views are named; none in a section the plan
+                        // takes off the website
+                        $isLive = $status === 'published' && ! $trashed && $closed === null;
                         $slugLeaf = $t?->slug;
                         $slugPrefix = ($path !== null && $slugLeaf) ? \Illuminate\Support\Str::beforeLast($path, $slugLeaf) : '/';
                         $quickEdit = $closed === null && ($rowEditable[$entry->ulid] ?? false) && ! $trashed;

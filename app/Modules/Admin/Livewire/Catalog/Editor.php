@@ -2366,12 +2366,13 @@ final class Editor extends Component
     }
 
     /**
-     * The live address visitors can open: liveUrl, unless the language is open to editors only. The
+     * The live address visitors can open: liveUrl, unless the language is open to editors only or the plan
+     * takes the products off the website. The
      * address field keeps liveUrl (the version is published and routed: a slug change still leaves a 301).
      */
     private function publicUrl(): ?string
     {
-        return $this->liveUrl !== null && $this->languageIsPublic() ? $this->liveUrl : null;
+        return $this->liveUrl !== null && $this->languageIsPublic() && app(PlanWrites::class)->productsShown() ? $this->liveUrl : null;
     }
 
     /**

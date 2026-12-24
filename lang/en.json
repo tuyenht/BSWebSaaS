@@ -9163,6 +9163,7 @@
     "catalog.ro_menu_trash_hint": "Undo stays for 10 seconds; after 10 minutes it cannot be restored",
     "catalog.ro_lang_why": "Your current plan does not include Products — view only",
     "catalog.ro_restored": "Restored :count product(s) to their previous status.",
+    "catalog.ro_open_named": "View “:name”",
     "catalog.err_cap_full": "Your plan allows up to :max products, Trash included — all used. Delete some for good from the Trash, or upgrade your plan to add more.",
     "catalog.slug_owner_product": "The address “:slug” is already used by the product “:name”. Add a few words to make it different.",
     "catalog.slug_owner_product_trash": "The address “:slug” is already used by the product “:name” in the Trash. Add a few words to make it different.",

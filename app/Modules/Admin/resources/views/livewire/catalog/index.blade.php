@@ -459,8 +459,9 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                         $whenText = $stampText === null ? null : ($trashed ? ($isLate ? __('catalog.ro_trash_late') : __('catalog.trash_days_left', ['n' => \App\Modules\Catalog\Support\ProductTrash::daysLeft($stamp, $nowAt)])) : __('catalog.updated_at', ['date' => $stampText]));
                         $whenTitle = $stampText === null ? null : ($trashed ? __('catalog.trashed_at_title', ['date' => $stampText]) : __('catalog.updated_full', ['date' => $stampText]));
                         $whenCard = $trashed || $stamp === null ? $whenText : $editedShort($stamp);
-                        // the row's «Xem»: the live page, else the preview in a language the product has
-                        $isLive = ! $trashed && $product->status === 'published' && $fullUrl !== null;
+                        // the row's «Xem»: the live page, else the preview in a language the product has; while the plan
+                        // takes the products off the website, the preview for a published one too
+                        $isLive = ! $trashed && ! $readOnly && $product->status === 'published' && $fullUrl !== null;
                         $previewLocale = $t !== null ? null : collect($locales)->first(fn ($l) => in_array($l, $langHas, true));
                         $heldUrl = $held === null ? null : ($isLive ? $fullUrl : ($t !== null || $previewLocale !== null ? route('admin.catalog.preview', array_filter(['ulid' => $product->ulid, 'locale' => $previewLocale])) : null));
                         // taken down at its end time (board 08): «Hết hạn dd/mm/yyyy» under the pill and in the card's line; the pill stays
@@ -637,7 +638,7 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                 $live = $isLive;
                                 // not on the website yet: whoever manages products opens its real page in a preview tab instead
                                 // a product with no page in the default language opens in the first enabled language it has
-                                $previewUrl = $canManage && ! $trashed && ! $live && $product->status !== 'published' && ($t !== null || $previewLocale !== null)
+                                $previewUrl = $canManage && ! $trashed && ! $live && ($readOnly || $product->status !== 'published') && ($t !== null || $previewLocale !== null)
                                     ? route('admin.catalog.preview', array_filter(['ulid' => $product->ulid, 'locale' => $previewLocale]))
                                     : null;
                                 $shownUrl = $fullUrl === null ? '' : (string) preg_replace('#^https?://#', '', $fullUrl);
@@ -668,7 +669,7 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                         @endif
                                         @if ($readOnly)
                                             <x-bs-admin::button size="sm" variant="soft" color="primary" :href="route('admin.catalog.edit', ['ulid' => $product->ulid])"
-                                                :aria-label="__('catalog.view_named', ['name' => $name])">
+                                                :aria-label="__('catalog.ro_open_named', ['name' => $name])">
                                                 <x-bs-admin::icon name="ri-eye" class="size-4" /> {{ __('catalog.view_action') }}
                                             </x-bs-admin::button>
                                         @elseif ($held === null)

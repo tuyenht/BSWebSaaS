@@ -43,6 +43,7 @@ use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\EntryCategoryWriter;
 use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
@@ -937,10 +938,12 @@ describe('the categories screen', function (): void {
                 ->assertViewHas('closed', true)
                 ->assertSeeHtml('data-read-only-strip')
                 ->assertSee(__('categories.reason_section_read_only'))
+                ->assertDontSeeHtml('x-on:click="visit(')   // their pages are off the website
                 ->assertSeeHtml('openMv(')
                 ->assertSeeHtml('openDel(');
             $open('services')
                 ->assertViewHas('closed', false)
+                ->assertSeeHtml('x-on:click="visit(')
                 ->assertDontSeeHtml('data-read-only-strip')
                 ->assertDontSee(__('categories.reason_section_read_only'));
         });
@@ -1032,6 +1035,24 @@ describe('the posts screens over a section the plan does not give', function ():
         config(['tenancy.writes_by_plan' => false]);
         pscIn(fn () => Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts'])
             ->assertViewHas('closed', null)->assertViewHas('canCreate', true)->assertDontSeeHtml('data-read-only-strip'));
+    });
+
+    it('lead to the preview of a live post, not to its page the plan took off the website', function (): void {
+        $live = pscPost($this->news, 'published');
+        $shown = pscPost($this->services, 'published');
+        pscIn(fn () => array_map(fn (Entry $post): string => app(RouteSync::class)->sync($post->fresh(), 'vi', 'bai-'.$post->id), [$live, $shown]));
+        $list = fn (string $section) => pscIn(fn () => Livewire::actingAs($this->member)->test(Index::class, ['section' => $section]));
+        $form = fn (Entry $post) => pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $post->ulid]));
+        $preview = fn (Entry $post): string => route('admin.entries.preview', ['ulid' => $post->ulid]);
+
+        $list('posts')->assertSeeHtml($preview($live));
+        $list('services')->assertDontSeeHtml($preview($shown));
+        $form($live)->assertViewHas('publicUrl', null)->assertDontSee(__('entries.ed.pub_link'));
+        $form($shown)->assertViewHas('publicUrl', fn (?string $url): bool => $url !== null)->assertSee(__('entries.ed.pub_link'));
+
+        config(['tenancy.writes_by_plan' => false]);
+        $list('posts')->assertDontSeeHtml($preview($live));
+        $form($live)->assertViewHas('publicUrl', fn (?string $url): bool => $url !== null);
     });
 
     it('bring back from the Trash only what went there a moment ago', function (): void {

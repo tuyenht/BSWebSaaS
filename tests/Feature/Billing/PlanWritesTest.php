@@ -398,8 +398,8 @@ describe('products in a plan without them', function (): void {
 
         plwIn(1, function () use ($member, $product): void {
             Livewire::actingAs($member)->test(ProductIndex::class)
-                ->assertDontSeeHtml('data-row-held')
-                ->assertSeeHtml('aria-label="'.e(__('catalog.view_named', ['name' => 'Đồ gá đang mở'])).'"')
+                ->assertDontSeeHtml('data-guide="row-lock"')
+                ->assertSeeHtml('aria-label="'.e(__('catalog.ro_open_named', ['name' => 'Đồ gá đang mở'])).'"')
                 ->call('trash', $product->ulid);
             expect(Product::onlyTrashed()->pluck('id')->all())->toBe([$product->id]);
         });
@@ -610,6 +610,21 @@ describe('products in a plan without them', function (): void {
                 ->call('bulkTrash')
                 ->assertSet('toastMsg', __('catalog.toast_trashed', ['name' => 'Đồ gá']).' '.__('catalog.ro_trashed_late'));
         });
+    });
+
+    it('leads to the preview of a published product, not to its page the plan took off the website', function (): void {
+        $member = plwMember();
+        $product = plwProduct('Đồ gá đã đăng', 'published');
+        $list = fn () => plwIn(1, fn () => Livewire::actingAs($member)->test(ProductIndex::class));
+        $form = fn () => plwIn(1, fn () => Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $product->ulid]));
+        $preview = route('admin.catalog.preview', ['ulid' => $product->ulid]);
+
+        $list()->assertSeeHtml($preview)->assertDontSee(__('catalog.view_on_site'));
+        $form()->assertViewHas('publicUrl', null)->assertDontSee(__('catalog.view_on_site'));
+
+        config(['tenancy.writes_by_plan' => false]);
+        $list()->assertDontSeeHtml($preview)->assertSee(__('catalog.view_on_site'));
+        $form()->assertViewHas('publicUrl', fn (?string $url): bool => $url !== null)->assertSee(__('catalog.view_on_site'));
     });
 
     it('says in an empty list that the plan takes no new product', function (): void {

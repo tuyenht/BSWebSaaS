@@ -9163,6 +9163,7 @@
     "catalog.ro_menu_trash_hint": "元に戻すは10秒間。10分を過ぎると復元できません",
     "catalog.ro_lang_why": "現在のプランには「商品」が含まれていません — 閲覧のみ",
     "catalog.ro_restored": ":count件の商品を元の状態に復元しました。",
+    "catalog.ro_open_named": "「:name」を表示",
     "catalog.err_cap_full": "現在のプランでは商品は最大 :max 件まで（ゴミ箱を含む）で、上限に達しています。ゴミ箱から完全に削除するか、プランをアップグレードしてください。",
     "catalog.slug_owner_product": "アドレス「:slug」は商品「:name」で使われています。少し言葉を足して変えてください。",
     "catalog.slug_owner_product_trash": "アドレス「:slug」はごみ箱の商品「:name」で使われています。少し言葉を足して変えてください。",

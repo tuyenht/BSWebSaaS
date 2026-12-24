@@ -9163,6 +9163,7 @@
     "catalog.ro_menu_trash_hint": "撤销保留 10 秒；超过 10 分钟无法恢复",
     "catalog.ro_lang_why": "当前套餐不含“产品” — 仅可查看",
     "catalog.ro_restored": "已将 :count 个产品恢复到原状态。",
+    "catalog.ro_open_named": "查看“:name”",
     "catalog.err_cap_full": "当前套餐最多可有 :max 个商品（含回收站），已用完。请从回收站永久删除一些，或升级套餐以添加更多。",
     "catalog.slug_owner_product": "地址“:slug”已被产品“:name”使用，请再加几个字以示区别。",
     "catalog.slug_owner_product_trash": "地址“:slug”已被回收站中的产品“:name”使用，请再加几个字以示区别。",

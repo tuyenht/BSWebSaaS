@@ -3715,8 +3715,9 @@ final class Index extends Component
                 // «Thêm trang con»: the editor's address with this page as the parent, or the reason it is locked
                 'child' => null,
                 'childWhy' => null,
-                // «Xem trước» of a row visitors cannot see yet (admin.entries.preview), for who may open it
-                'preview' => ! $entry->trashed() && $entry->status !== EntryStatus::Published->value && $user->can('preview', $entry)
+                // «Xem trước» of a row visitors cannot see (not published yet, or in a section the plan takes off
+                // the website: admin.entries.preview), for who may open it
+                'preview' => ! $entry->trashed() && ($closed !== null || $entry->status !== EntryStatus::Published->value) && $user->can('preview', $entry)
                     ? route('admin.entries.preview', ['ulid' => $ulid]) : null,
             ];
             if ($type === 'page' && $canCreate && $pagesFull === null && ! $entry->trashed() && ! $rowCan[$ulid]['home'] && ($levels[$ulid] ?? 1) < PageRules::MAX_DEPTH) {

@@ -9163,6 +9163,7 @@
     "catalog.ro_menu_trash_hint": "Có Hoàn tác 10 giây; quá 10 phút không khôi phục được",
     "catalog.ro_lang_why": "Gói hiện tại không có Sản phẩm — chỉ xem",
     "catalog.ro_restored": "Đã khôi phục :count sản phẩm về trạng thái cũ.",
+    "catalog.ro_open_named": "Xem “:name”",
     "catalog.err_cap_full": "Gói hiện tại cho tối đa :max sản phẩm, tính cả Thùng rác — đã dùng hết. Xóa vĩnh viễn bớt trong Thùng rác, hoặc nâng gói để thêm sản phẩm.",
     "catalog.slug_owner_product": "Đường dẫn “:slug” đã dùng cho sản phẩm “:name”. Thêm vài chữ cho khác.",
     "catalog.slug_owner_product_trash": "Đường dẫn “:slug” đã dùng cho sản phẩm “:name” trong Thùng rác. Thêm vài chữ cho khác.",

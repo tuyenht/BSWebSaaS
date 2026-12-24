@@ -5173,14 +5173,15 @@ final class Editor extends Component
 
     /**
      * The live address visitors can open (no scheme): the live one, unless the language is switched on
-     * for editors only, where it answers 404 to everyone («Xem trước» shows it). The address field and
+     * for editors only or the plan takes the post's section off the website, where it answers 404 to
+     * everyone («Xem trước» shows it). The address field and
      * the band keep the live one: the version is published and routed (a slug change still leaves a 301).
      */
     private function publicUrl(): ?string
     {
         $live = $this->liveUrl();
 
-        return $live !== null && app(SiteLocale::class)->isPublic($this->locale) ? $live : null;
+        return $live !== null && $this->sectionShut === null && app(SiteLocale::class)->isPublic($this->locale) ? $live : null;
     }
 
     /**
