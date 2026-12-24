@@ -518,6 +518,8 @@ function holdTimers(window) {
             onTheWay++;
             setImmediate(() => setImmediate(() => onTheWay--));
         },
+        // a timer of the test's own, which waits for nothing
+        later: (f, ms) => set.call(window, f, ms),
     };
 }
 
@@ -526,8 +528,8 @@ function holdTimers(window) {
 // - 'visitor, ours': ours is asked for as the visitor's ends, and counted from there;
 // - 'both': the two are asked for at once, the visitor's first, both counted from the same entry;
 // - 'ours, visitor': the visitor's comes as ours ends.
-// The second step follows the first one's popstate, not a clock, and the page's own timers wait for a step that
-// has been asked for: on a busy machine jsdom can take longer over it than the pause after which the way back is
+// The second step is asked for 30 ms after the first one's popstate: within the 50 ms the page waits for it, and
+// ahead of that timer however late both run. The page's own timers wait for a step that has been asked for: on a busy machine jsdom can take longer over it than the pause after which the way back is
 // over, and that step would then be a new one, not of this moment.
 async function stepsOfOneMoment(failing, own, ahead, order) {
     const page = await open();
@@ -574,7 +576,7 @@ async function stepsOfOneMoment(failing, own, ahead, order) {
         }
         page.arrived = () => {
             page.arrived = null;
-            go(second);
+            timers.later(() => go(second), 30);
         };
         go(first);
     };
