@@ -190,7 +190,7 @@ release_smoke() { # after the engine asked every address of PAGES again
     s=$(rel_config session.cookie) || die "không đọc được tên cookie phiên"
     if [ "$s" != "$REL_COOKIE" ] || [ "$n" != "env= dotenv-lines=0" ]; then
         RESUME=7   # step 7 stores the configuration again
-        die "cookie phiên tên '$s', cần '$REL_COOKIE' (SESSION_COOKIE đặt riêng trên prod: $n). Website và đăng nhập vẫn chạy, chỉ thiếu lớp giữ phiên theo tên miền. Nhắn AI; bỏ SESSION_COOKIE khỏi .env của prod và tạo lại container rồi mới chạy tiếp"
+        die "cookie phiên tên '$s', cần '$REL_COOKIE' (SESSION_COOKIE đặt riêng trên prod: $n). Website và đăng nhập vẫn chạy, chỉ thiếu lớp giữ phiên theo tên miền. Nhắn AI; nếu prod có đặt riêng SESSION_COOKIE hay đã đổi SESSION_SECURE_COOKIE, SESSION_PATH, SESSION_DOMAIN thì trả về như lúc bước 0 kiểm, tạo lại container rồi mới chạy tiếp"
     fi
     echo "OK   cấu hình đang chạy: cookie phiên tên $REL_COOKIE, prod không đặt riêng SESSION_COOKIE"
     RESUME=7   # a worker that still holds the old configuration or the old build's list is cured by step 7's reload only
@@ -267,7 +267,7 @@ release_smoke() { # after the engine asked every address of PAGES again
     echo "       4. gửi biểu mẫu liên hệ có kèm tệp"
     echo "       5. một thư gửi tới người có tên tiếng Việt: tên hiện đúng dấu"
     echo "       6. thanh hỏi cookie trên điện thoại và máy tính"
-    echo "       7. mời thử một thành viên vào một website: thư mời tới nơi, người gửi là hộp thư của nền tảng"
+    echo "       7. mời thử một thành viên vào một website: thư mời tới nơi, địa chỉ gửi là của nền tảng (tên hiện ra vẫn là tên website)"
     echo "     AI xem sau phút 45 của giờ tới (cần dòng DONE, không có FAIL):"
     echo "       docker logs --since 1h ${PREFIX}scheduler 2>&1 | grep -aF media:sweep-staged"
     n=$(grep -acF -- "$REL_GUARD_MSG" "$PROD/storage/logs/laravel.log" || true)
@@ -281,7 +281,8 @@ release_smoke() { # after the engine asked every address of PAGES again
 release_rollback() { # after the engine has put bf2df41e back
     local forward='"dump", rồi với "5"'
     [ -s "$STATE/s4-ok" ] || forward='"0"'   # step 5 asks for a finished step 4
-    # the old rbac:sync took activity.view from super_admin: the next step 7 must sync again
+    # the engine's sync with the old list took activity.view from super_admin (left out when step 8 stopped on that
+    # grant: the mark is gone by then, and the old code reads no such permission): the next step 7 must sync again
     rm -f "$STATE/rbac-ok"
     note "Mọi người đăng nhập lại (phiên có từ trước bước 7 và chưa hết hạn thì dùng tiếp được). Màn hình «Nhật ký hoạt động» của website không còn; dữ liệu của nó vẫn giữ."
     note "Dừng ở đây; KHÔNG lùi quá da4a5c36: băng chuyển ảnh sẽ mất nút."
