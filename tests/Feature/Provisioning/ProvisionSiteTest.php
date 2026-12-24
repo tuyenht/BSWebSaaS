@@ -16,6 +16,7 @@ use App\Modules\Provisioning\Exceptions\OwnerIsPlatformStaffException;
 use App\Modules\Rbac\Support\MembershipLock;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\PlatformStaffRoster;
+use App\Modules\Tenancy\Context\SiteLocale as CurrentLocales;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
 use App\Modules\Tenancy\Models\ContentSection;
@@ -239,6 +240,23 @@ it('is idempotent — re-running provisions nothing new', function (): void {
         ->and(Site::query()->count())->toBe(1)
         ->and(Domain::query()->where('hostname', 'anvinh.platform.test')->count())->toBe(1)
         ->and(User::query()->where('email', 'owner@anvinh.test')->count())->toBe(1);
+});
+
+it('shows a language a re-run adds to whatever reads the list afterwards, though it was read before', function (): void {
+    $site = provisionAnVinh();
+    DB::connection('pgsql_admin')->table('site_locales')->where('site_id', $site->id)->where('locale', 'ja')->delete();
+    $read = fn (bool $afresh = false): array => app(Tenancy::class)->enter($site->id, function () use ($afresh): array {
+        if ($afresh) {
+            app(CurrentLocales::class)->forget();
+        }
+
+        return app(CurrentLocales::class)->enabled();
+    });
+    expect($read(afresh: true))->not->toContain('ja');
+
+    provisionAnVinh();
+
+    expect($read())->toContain('ja');
 });
 
 it('seeds a "posts" nav section bound to a tin-tuc post category', function (): void {
