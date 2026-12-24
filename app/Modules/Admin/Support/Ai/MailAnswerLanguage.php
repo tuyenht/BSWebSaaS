@@ -10,27 +10,31 @@ use Normalizer;
 /**
  * Whether the AI's answer for an automatic mail is still in the source language. Read on the texts it was
  * sent, without what both languages rightly share: the tags, the variables, the web and e-mail addresses
- * and the website's own names and address. Such an answer
+ * and the website's own names, slogan and address. Such an answer
  *
+ *  - has a field that lost all its words; or
  *  - is written in the wrong letters: no Han character or kana where the language is written with them,
  *    or mostly those where it is not; or
- *  - says the source's words again, nearly all of them in the same order. Only the words written in small
+ *  - from Vietnamese, still holds SENTENCE_LEAST or more of the words Vietnamese sentences are made with
+ *    (SENTENCE_WORDS), and more than SENTENCE_PERCENT of its length: about half of the mail was left; or
+ *  - says the source's words again, SAME_PERCENT of them in the same order. Only the words written in small
  *    letters are compared, and only where they are most of the text: «CNC Vertical Machining Center VMC
- *    850 Pro» is the same in every language; or
- *  - from Vietnamese, still holds many of the words Vietnamese sentences are made with (SENTENCE_WORDS):
- *    about half of the mail was left. A name or a street address has none of them, whatever its length;
- *    so an answer that lost them all is translated, whatever else it says again.
+ *    850 Pro» is the same in every language. From Vietnamese this is not asked of an answer without any of
+ *    SENTENCE_WORDS where the source had some: it is taken as translated.
  *
- * The longest text is judged on its own: a translated subject does not make up for a body left as it was.
- * With no text long enough to tell, or several, the message is judged as a whole too.
+ * The letters are judged on the whole message. The last two are judged on the longest text alone when it is
+ * long enough to compare, so that a translated subject does not make up for a body left as it was; and on
+ * the whole message when it is not, or when another text is long enough too. So a short subject left as it
+ * was is kept beside one long body, and counts with a short one.
  *
  * Nobody reads the copy before it is used: the run keeps it, and the next mail in that language goes out
- * with it; the member can read and reword it in the editor afterwards. Still, a doubtful answer is kept
- * rather than refused, because asking again gives the same answer and refusals pause the website's AI. So
- * these are kept: a message too short to tell; a short text left as it was in a translated message (it may
- * be a name or a word both languages use); a message that is mostly names; from a language other than
- * Vietnamese, one with a part of its sentences left. The only thing read field by field is a field that
- * lost all its words. Pure functions; no state.
+ * with it; the member can read and reword it in the editor afterwards. Still, most doubtful answers are kept
+ * rather than refused, because asking again gives the same answer and refusals pause the website's AI. Kept
+ * though not translated, if its letters are right: a message with too few words to compare and fewer than
+ * SENTENCE_LEAST of SENTENCE_WORDS; one that is mostly names, with as few; a part of the sentences left,
+ * when it holds few of those words or the source is not Vietnamese. Refused though translated: a short mail that rightly keeps
+ * SENTENCE_LEAST of those words, in two quoted buttons or in names that hold them; one that is mostly a list
+ * in small letters both languages share. Pure functions; no state.
  */
 final class MailAnswerLanguage
 {
@@ -59,15 +63,16 @@ final class MailAnswerLanguage
     private const int SMALL_PERCENT = 60;
 
     /**
-     * Words a Vietnamese sentence is made with and the name of a person, a company, a product or a place
-     * hardly ever holds (left out for that reason: và, các, quý, cần).
+     * Words a Vietnamese sentence is made with and names seldom hold. Left out because names of companies
+     * and products do: và, các, quý, cần, không («thép không gỉ»), cảm («cảm biến»). The last four are
+     * those of a formal mail, which may have no other after its greeting.
      */
     private const array SENTENCE_WORDS = [
         'chúng', 'tôi', 'bạn', 'đã', 'được', 'sẽ', 'đang', 'vừa', 'của', 'cho', 'với', 'là', 'này', 'để', 'khi',
-        'nếu', 'không', 'hãy', 'xin', 'vui', 'lòng', 'cảm', 'ơn', 'những',
+        'nếu', 'hãy', 'xin', 'vui', 'lòng', 'ơn', 'những', 'mời', 'trong', 'theo', 'giúp',
     ];
 
-    /** The least of them that is more than a quoted button or slogan, and their percent of an answer that is about half a mail left. */
+    /** The least of them that is more than one quoted button, and the percent of an answer's words they pass when about half of the mail was left. */
     private const int SENTENCE_LEAST = 4;
 
     private const int SENTENCE_PERCENT = 10;
@@ -75,7 +80,7 @@ final class MailAnswerLanguage
     /**
      * @param  array<string, string>  $source  the texts sent, by field
      * @param  array<string, string>  $answer  their translations, by the same fields
-     * @param  list<string>  $names  the website's names and the parts of its address, in both languages
+     * @param  list<string>  $names  the website's names, its slogan and the parts of its address, in both languages
      */
     public static function untranslated(array $source, array $answer, string $from, string $to, array $names = []): bool
     {
@@ -120,7 +125,7 @@ final class MailAnswerLanguage
             : $characters * 2 > $letters;
     }
 
-    /** Whether the answer says the source again, or still holds about half of its Vietnamese sentences. */
+    /** Whether the answer still holds about half of its Vietnamese sentences, or says the source again. */
     private static function left(string $was, string $is, string $from, string $to): bool
     {
         if (TranslationRules::isVietnamese($from) && ! TranslationRules::isVietnamese($to)) {

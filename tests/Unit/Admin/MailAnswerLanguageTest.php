@@ -116,6 +116,43 @@ it('keeps a short mail with addresses, bank details or product names left as the
     'en > zh' => ['en', 'zh', 'Thank you. Your order: ', '感谢您。订单：'],
 ]);
 
+it('keeps a short mail whose company or product names hold words like «không» and «cảm»', function (string $to, string $answer): void {
+    foreach ([
+        'Bu lông thép không gỉ M8, Đai ốc thép không gỉ M8, Cảm biến tiệm cận, Cảm biến nhiệt độ',
+        'Công ty Thép Không Gỉ Minh Phát, đại lý máy nén khí không dầu, cảm biến không dây',
+    ] as $same) {
+        expect(malUntranslated('vi', $to,
+            ['{order_code}', "Chào {customer_name}, đơn hàng {order_code} đã được gửi đi. {$same}."],
+            ['{order_code}', "{$answer}{$same}."],
+        ))->toBeFalse();
+    }
+})->with([
+    'vi > en' => ['en', 'Hello {customer_name}, your order {order_code} has been shipped. '],
+    'vi > ja' => ['ja', '{customer_name}様、ご注文{order_code}を発送いたしました。'],
+    'vi > zh' => ['zh', '{customer_name}，您的订单{order_code}已发货。'],
+]);
+
+it('refuses a formal mail of which only the greeting was translated', function (string $to, string $greeting): void {
+    $rest = 'Đơn hàng {order_code} giao thành công ngày hôm nay, mời quý khách kiểm tra hàng và xác nhận giúp trong hai ngày làm việc. Trân trọng kính chào quý khách.';
+
+    expect(malUntranslated('vi', $to, ['Cảm ơn bạn', "Cảm ơn bạn. {$rest}"], [$greeting, "{$greeting} {$rest}"]))->toBeTrue();
+})->with([
+    'vi > en' => ['en', 'Thank you.'],
+    'vi > ja' => ['ja', 'ありがとうございます。'],
+    'vi > zh' => ['zh', '谢谢您。'],
+]);
+
+it('keeps a short mail signed with the website\'s own slogan, and refuses it when the slogan is not known', function (): void {
+    $slogan = 'Chúng tôi không bán hàng, chúng tôi bán niềm tin';
+    $untranslated = static fn (array $names): bool => MailAnswerLanguage::untranslated(
+        ['body' => "Chào {customer_name}, đơn hàng {order_code} đã được gửi đi. Trân trọng, Cơ khí Minh Phát. {$slogan}."],
+        ['body' => "Hello {customer_name}, your order {order_code} has been shipped. Regards, Cơ khí Minh Phát. {$slogan}."],
+        'vi', 'en', $names,
+    );
+
+    expect($untranslated([$slogan]))->toBeFalse()->and($untranslated([]))->toBeTrue();
+});
+
 it('keeps what is rightly the same in both languages, and what is too short to tell', function (string $from, string $to, string $source, string $answer): void {
     expect(malUntranslated($from, $to, ['', $source], ['', $answer]))->toBeFalse();
 })->with([

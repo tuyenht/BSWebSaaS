@@ -340,6 +340,18 @@ it('keeps the website\'s own address in a translated mail as it is', function (s
     'in part, otherwise put' => ['Phường Bến Nghé – đường dẫn vào khu công nghiệp phía bắc'],
 ]);
 
+it('keeps the website\'s own slogan in a translated mail as it is', function (): void {
+    $slogan = 'Chúng tôi không bán hàng, chúng tôi bán niềm tin';
+    mtAiOn(answer: fn (array $t): array => [mtAiAnswer($t[0]), "<p>We received your message. Regards, {$slogan}.</p>"]);
+    mtAiOpen(function (Testable $c) use ($slogan): void {
+        $profile = SiteProfile::query()->create(['brand_name' => 'Bảo Sơn']);
+        $profile->translations()->create(['site_id' => $profile->site_id, 'locale' => 'vi', 'tagline' => $slogan]);
+        mtAiPut(body: "<p>Chúng tôi đã nhận lời nhắn. Trân trọng, {$slogan}.</p>");
+        expect(mtAiReturned($c->call('aiPart', 'contact', 'en')))->toMatchArray(['ok' => true, 'message' => ''])
+            ->and(mtAiCopy('contact', 'en')->body)->toContain($slogan);
+    });
+});
+
 it('gives a link its own address back when the translation points two at one', function (): void {
     mtAiOn(answer: fn (array $t): array => [mtAiAnswer($t[0]), '<p>Visit <a href="https://example.com/a">your account</a> or <a href="https://example.com/a">the website</a></p>']);
     mtAiOpen(function (Testable $c): void {

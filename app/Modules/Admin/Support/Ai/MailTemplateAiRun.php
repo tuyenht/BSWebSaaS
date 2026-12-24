@@ -299,8 +299,9 @@ final readonly class MailTemplateAiRun
     }
 
     /**
-     * The website's brand, legal name and address in these languages: a translation rightly keeps them as
-     * they are. The address part by part, as a mail may hold some of them or put them otherwise.
+     * The website's brand, legal name, slogan and address in these languages, for the comparison of an answer
+     * with its source only: a translation rightly keeps them as they are. The address part by part, as a mail
+     * may hold some of them or put them otherwise; the others whole.
      *
      * @return list<string>
      */
@@ -309,7 +310,7 @@ final readonly class MailTemplateAiRun
         $names = [];
         foreach ($languages as $language) {
             $identity = $this->identity->for($language) ?? [];
-            foreach (['name', 'legal_name'] as $field) {
+            foreach (['name', 'legal_name', 'tagline'] as $field) {
                 $names[] = Cast::string($identity[$field] ?? null);
             }
             foreach (['address', 'address_line', 'ward', 'province'] as $field) {
