@@ -621,7 +621,6 @@ html.pb-lock body {
     cursor: pointer;
 
     & .pb-libgrp__n {
-        margin-inline-start: auto;
         font-weight: 600;
         letter-spacing: 0;
     }

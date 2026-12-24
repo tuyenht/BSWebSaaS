@@ -319,8 +319,8 @@ try {
     await axe('builder 1366 light', '.pb-ov');
     await shot('builder-1366');
     // a group's head in «Thêm Khối» is one line: chevron, name, how many at the right end
-    const heads = await evaluate(`(()=>[...document.querySelectorAll('#pb-pane-lib [aria-controls^="pb-grp-"]')].filter(${shown}).map(b=>{const r=b.getBoundingClientRect();const [c,n,k]=[...b.children].map(e=>e.getBoundingClientRect());const mid=e=>e.y+e.height/2;return {line:Math.abs(mid(c)-mid(n))<=3&&Math.abs(mid(k)-mid(n))<=3,start:Math.round(n.x-c.right),end:Math.round(r.right-k.right)}}))()`);
-    check('the group heads of «Thêm Khối» are one line each', heads.length > 0 && heads.every((h) => h.line && h.start <= 10 && h.end <= 10), heads);
+    const heads = await evaluate(`(()=>[...document.querySelectorAll('#pb-pane-lib [aria-controls^="pb-grp-"]')].filter(${shown}).map(b=>{const r=b.getBoundingClientRect();const [n,k,c]=[...b.children].map(e=>e.getBoundingClientRect());const mid=e=>e.y+e.height/2;return {line:Math.abs(mid(c)-mid(n))<=3&&Math.abs(mid(k)-mid(n))<=3,start:Math.round(n.x-r.x),count:Math.round(k.x-n.right),end:Math.round(r.right-c.right)}}))()`);
+    check('the group heads of «Thêm Khối» are one line each', heads.length > 0 && heads.every((h) => h.line && h.start <= 10 && h.count >= 0 && h.count <= 10 && h.end <= 10), heads);
     await open(1366, 900, { theme: 'dark' });
     await noScroll('at 1366 dark');
     await axe('builder 1366 dark', '.pb-ov');
@@ -820,6 +820,8 @@ try {
     stage = 'sort-copy';
     await open(1366, 900, { screen: 'editor-clip' });
     // a field group's head in the panel: its name beside its icon, the summary under the name
+    await clickBlock(0);
+    await until(`(()=>{const b=document.querySelector('.pb-grp__h');return !!b&&(${shown})(b)})()`, 'the panel of the chosen block', 40).catch(() => false);
     const names = await evaluate(`(()=>[...document.querySelectorAll('.pb-grp__h')].filter(${shown}).map(b=>{const i=b.querySelector('.pb-grp__ic').getBoundingClientRect();const text=(e)=>{const g=document.createRange();g.selectNodeContents(e);return g.getBoundingClientRect()};const n=text(b.querySelector('.pb-grp__n'));const t=b.querySelector('.pb-grp__s');const s=t&&t.textContent.trim()!==''&&(${shown})(t)?text(t):null;return {gap:Math.round(n.x-i.right),under:s?Math.round(s.x-n.x):0}}))()`);
     check('the field groups of the panel start at their icon', names.length > 0 && names.every((n) => n.gap >= 4 && n.gap <= 14 && Math.abs(n.under) <= 2), names);
     await evaluate(watchCalls);
