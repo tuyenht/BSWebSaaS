@@ -102,13 +102,17 @@ function prsBack(array $with = []): array
     ];
 }
 
-/** An open order of customer 1 (website A), 110 000 ₫ for a service, unless $with says otherwise. */
-function prsCheckout(array $with = []): int
+/**
+ * An open order of customer 1 (website A), 110 000 ₫ for a service, unless $with says otherwise. With
+ * $promotion it is what is left after that promotion took 10 000 ₫ off, its use recorded with it.
+ */
+function prsCheckout(array $with = [], ?int $promotion = null): int
 {
     $item = prsItem();
-    $price = (int) DB::table('billing_item_prices')->insertGetId(['item_id' => $item, 'effective_from' => now(), 'price_vnd' => 100_000]);
+    $off = $promotion === null ? 0 : 10_000;
+    $price = (int) DB::table('billing_item_prices')->insertGetId(['item_id' => $item, 'effective_from' => now(), 'price_vnd' => 100_000 + $off]);
 
-    return DB::transaction(function () use ($item, $price, $with): int {
+    return DB::transaction(function () use ($item, $price, $with, $promotion, $off): int {
         $id = (int) DB::table('billing_checkouts')->insertGetId([
             'ulid' => (string) Str::ulid(), 'code' => Str::upper(Str::random(10)), 'tenant_id' => 1, 'site_id' => 1, 'purpose' => 'service',
             'net_vnd' => 100_000, 'vat_vnd' => 10_000, 'amount_vnd' => 110_000, 'pricing_version' => 1, 'status' => 'open', 'gateway' => 'self',
@@ -116,8 +120,11 @@ function prsCheckout(array $with = []): int
         ]);
         DB::table('billing_checkout_lines')->insert([
             'checkout_id' => $id, 'item_id' => $item, 'price_id' => $price, 'label' => 'Dịch vụ tháng', 'quantity' => 1,
-            'unit_price_vnd' => 100_000, 'discount_vnd' => 0, 'net_vnd' => 100_000, 'tax_code' => 'vat', 'vat_rate_bp' => 1000,
+            'unit_price_vnd' => 100_000 + $off, 'discount_vnd' => $off, 'promotion_discount_vnd' => $off, 'net_vnd' => 100_000, 'tax_code' => 'vat', 'vat_rate_bp' => 1000,
         ]);
+        if ($promotion !== null) {
+            prsUse($promotion, $id)();
+        }
 
         return $id;
     });
@@ -136,6 +143,12 @@ function prsUse(int $id, int $checkout, array $with = []): Closure
         'ulid' => (string) Str::ulid(), 'promotion_id' => $id, 'code_id' => DB::table('billing_promotion_codes')->where('promotion_id', $id)->value('id'),
         'tenant_id' => 1, 'checkout_id' => $checkout, 'discount_vnd' => 10_000, 'offer' => '{"name":"Chào hè"}', ...$with,
     ]);
+}
+
+/** The use order $checkout recorded. */
+function prsUseOf(int $checkout): int
+{
+    return (int) DB::table('billing_promotion_redemptions')->where('checkout_id', $checkout)->value('id');
 }
 
 function prsReverse(int $use, string $kind, int $vnd, array $with = []): Closure
@@ -398,11 +411,11 @@ it('records a use only of an approved promotion, by its code, for an open order 
         ->and(prsFailure(prsUse($live, $order, ['discount_vnd' => 0])))->toBe('billing_promotion_redemptions_discount_check')
         ->and(prsFailure(prsUse($live, $order, ['offer' => '[]'])))->toBe('billing_promotion_redemptions_offer_check')
         ->and(prsFailure(prsUse($live, $order, ['offer' => json_encode(['name' => str_repeat('a', 8_200)])])))->toBe('billing_promotion_redemptions_offer_check')
-        ->and(prsFailure(prsUse($live, $order)))->toBeNull()
-        ->and(prsFailure(prsUse($live, $order)))->toBe('billing_promotion_redemptions_checkout_unique');
+        ->and(prsFailure(prsUse($live, $order)))->toContain('take 0 off for a promotion')                   // the order was written without it
+        ->and(prsFailure(prsUse($live, prsCheckout([], $live))))->toBe('billing_promotion_redemptions_checkout_unique');
 
     DB::table('billing_promotion_accounts')->insert(['promotion_id' => $listed, 'tenant_id' => 1, 'added_by' => $by]);
-    expect(prsFailure(prsUse($listed, prsCheckout())))->toBeNull();
+    expect(prsFailure(fn () => prsCheckout([], $listed)))->toBeNull();
     prsSet($live, ['status' => 'stopped', 'stopped_by' => $by, 'stopped_at' => now()])();
     expect(prsFailure(prsUse($live, prsCheckout())))->toContain('is not running for customer');
 });
@@ -411,8 +424,8 @@ it('gives a use back whole once its order is cancelled, or in parts once it is p
     $by = prsUser();
     $id = prsDraft($by);
     prsSet($id, prsSubmission($by))();
-    [$first, $second] = [prsCheckout(), prsCheckout()];
-    [$released, $refunded] = [prsUse($id, $first)(), prsUse($id, $second)()];
+    [$first, $second] = [prsCheckout([], $id), prsCheckout([], $id)];
+    [$released, $refunded] = [prsUseOf($first), prsUseOf($second)];
 
     expect(prsFailure(prsReverse($released, 'released', 10_000)))->toContain('once its checkout is cancelled')
         ->and(prsFailure(prsReverse($released, 'taken_back', 1)))->toContain('only from a paid checkout');
@@ -436,8 +449,8 @@ it('never changes or removes a use or what was given back, the owner of the tabl
     $by = prsUser();
     $id = prsDraft($by);
     prsSet($id, prsSubmission($by))();
-    $order = prsCheckout();
-    $use = prsUse($id, $order)();
+    $order = prsCheckout([], $id);
+    $use = prsUseOf($order);
     DB::table('billing_checkouts')->where('id', $order)->update(['status' => 'cancelled']);
     prsReverse($use, 'released', 10_000, ['created_by' => $by])();
 
@@ -486,8 +499,8 @@ it('lists customers only while a draft or approved, and keeps one whose use stan
     prsSet($live, prsSubmission($by))();
     expect(prsFailure($remove($live)))->toBeNull()
         ->and(prsFailure($add($live)))->toBeNull();
-    $order = prsCheckout();
-    $use = prsUse($live, $order)();
+    $order = prsCheckout([], $live);
+    $use = prsUseOf($order);
     expect(prsFailure($remove($live)))->toContain('they stay on its list');
     DB::table('billing_checkouts')->where('id', $order)->update(['status' => 'cancelled']);
     prsReverse($use, 'released', 10_000)();
@@ -584,7 +597,7 @@ it('is not taken back once a promotion was approved, stopped or used, and loses 
         prsSet($id, ['status' => 'stopped', 'stopped_by' => $by, 'stopped_at' => now()])();
     }
     if ($state === 'used') {
-        prsUse($id, prsCheckout())();
+        prsCheckout([], $id);
     }
     $rows = fn (): array => array_map(fn (string $table): int => DB::table($table)->count(), [
         'billing_promotions', 'billing_promotion_codes', 'billing_promotion_benefits', 'billing_promotion_redemptions',
@@ -599,7 +612,7 @@ it('is not taken back once a promotion was approved, stopped or used, and loses 
         }
     }
 
-    expect($refused[0])->toContain('the promotions are not rolled back')
+    expect($refused[0])->toContain($state === 'used' ? 'its lines are not rolled back' : 'the promotions are not rolled back')
         ->and($refused[1])->toBe($refused[0])                                                          // refused first: the later files keep theirs too
         ->and(Schema::connection('pgsql_admin')->hasTable('ai_credit_lots'))->toBeTrue()
         ->and($before)->toBe([1, 1, 1, $state === 'used' ? 1 : 0])
