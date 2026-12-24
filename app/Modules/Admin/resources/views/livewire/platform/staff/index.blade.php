@@ -137,6 +137,7 @@
                                     $whyRemove = Words::lock('remove', $e->name, $e->isMe, $sole === $e->ulid, $isAbove);
                                     [$pill, $pillText] = $statuses[$e->status];
                                     $step2 = $e->isInvitation() ? 'first' : ($e->hasApp ? 'app' : 'email');
+                                    $takeOff = __($e->isInvitation() ? 'staff.revoke_menu' : 'staff.remove_menu');
                                 @endphp
                                 <x-bs-admin::list.row wire:key="staff-{{ $e->ulid }}">
                                     <x-bs-admin::list.cell col="main">
@@ -174,9 +175,9 @@
                                                     <x-bs-admin::list.menu-sep />
                                                 @endif
                                                 @if ($whyRemove === '')
-                                                    <x-bs-admin::list.menu-item icon="ri-user-unfollow" danger aria-haspopup="dialog" wire:click="openRemove({{ Js::from($e->ulid) }})">{{ __('staff.remove_menu') }}</x-bs-admin::list.menu-item>
+                                                    <x-bs-admin::list.menu-item icon="ri-user-unfollow" danger aria-haspopup="dialog" wire:click="openRemove({{ Js::from($e->ulid) }})">{{ $takeOff }}</x-bs-admin::list.menu-item>
                                                 @else
-                                                    <x-bs-admin::list.menu-item icon="ri-lock" :why="$whyRemove">{{ __('staff.remove_menu') }}</x-bs-admin::list.menu-item>
+                                                    <x-bs-admin::list.menu-item icon="ri-lock" :why="$whyRemove">{{ $takeOff }}</x-bs-admin::list.menu-item>
                                                 @endif
                                             </x-slot:menu>
                                         </x-bs-admin::list.actions>
@@ -199,7 +200,7 @@
         </div>
 
         <x-bs-admin::modal model="groupOpen" size="form" :title="__('staff.group_title', ['name' => $targetName])"
-            :subtitle="$targetRole !== '' ? __('staff.group_sub', ['group' => Words::group($targetRole)]) : null" :close-label="__('staff.group_close')">
+            :subtitle="$targetRole !== '' ? __($targetEmail === '' ? 'staff.group_sub' : 'staff.group_sub_invite', ['group' => Words::group($targetRole)]) : null" :close-label="__('staff.group_close')">
             <div class="flex flex-col gap-2" role="radiogroup" aria-label="{{ __('staff.new_group') }}">
                 @foreach (array_diff(array_keys(Words::ICONS), $above) as $key)
                     <x-bs-admin::option-row wire:key="staff-new-{{ $key }}">
@@ -254,9 +255,9 @@
             </x-slot:footer>
         </x-bs-admin::modal>
 
-        <x-bs-admin::confirm-dialog model="removeOpen" :title="__('staff.remove_title', ['name' => $targetName])" icon="ri-user-unfollow" danger ok-icon="ri-user-unfollow"
-            :ok="__('staff.remove_ok')" confirm="remove" cancel="cancelRemove">
-            <p class="m-0 [overflow-wrap:anywhere]">{{ __('staff.remove_text', ['name' => $targetName]) }}</p>
+        <x-bs-admin::confirm-dialog model="removeOpen" :title="$targetEmail === '' ? __('staff.remove_title', ['name' => $targetName]) : __('staff.revoke_title', ['email' => $targetEmail])" icon="ri-user-unfollow" danger ok-icon="ri-user-unfollow"
+            :ok="__($targetEmail === '' ? 'staff.remove_ok' : 'staff.revoke_ok')" confirm="remove" cancel="cancelRemove">
+            <p class="m-0 [overflow-wrap:anywhere]">{{ $targetEmail === '' ? __('staff.remove_text', ['name' => $targetName]) : __('staff.revoke_text', ['email' => $targetEmail]) }}</p>
         </x-bs-admin::confirm-dialog>
     @endif
 

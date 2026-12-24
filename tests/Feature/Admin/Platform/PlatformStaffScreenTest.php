@@ -4,6 +4,7 @@ use App\Modules\Admin\Livewire\Platform\Staff\Index;
 use App\Modules\Admin\Notifications\PlatformStaffInvitationNotification;
 use App\Modules\Admin\Support\Staff\PlatformStaffWords;
 use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Actions\AcceptPlatformInvitation;
 use App\Modules\Rbac\Actions\InvitePlatformStaff;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Models\PlatformInvitation;
@@ -342,9 +343,74 @@ it('takes a person off the staff, and withdraws an invitation', function (): voi
 
     staffScreen()->call('openRemove', $this->nhung->ulid)->call('remove')
         ->assertSet('toast', __('staff.removed_toast', ['name' => 'Võ Thị Hồng Nhung']))->assertDontSee('nhung.vo@example.test');
-    staffScreen()->call('openRemove', $invitation->ulid)->call('remove')->assertDontSee('moi@example.test');
+    staffScreen()->call('openRemove', $invitation->ulid)->call('remove')
+        ->assertSet('toast', __('staff.revoked_toast', ['email' => 'moi@example.test']))->assertSet('toastTone', 'success')
+        ->assertDontSee(__('staff.status_pending'));
 
     expect(staffRoleNow($this->nhung))->toBeNull()->and($invitation->fresh()?->isOpen())->toBeFalse();
+});
+
+/** The text of one row of the list, its menu included. */
+function staffScreenRow(Testable $screen, string $ulid): string
+{
+    $page = HTMLDocument::createFromString($screen->html(), LIBXML_NOERROR);
+    foreach ($page->querySelectorAll('*') as $element) {
+        if ($element->getAttribute('wire:key') === 'staff-'.$ulid) {
+            return (string) $element->textContent;
+        }
+    }
+
+    return '';
+}
+
+it('offers to withdraw an invitation, waiting or run out, and to remove the access of a member', function (): void {
+    $waiting = staffScreenInvite('cho@example.test');
+    $expired = staffScreenInvite('het@example.test');
+    DB::connection('pgsql_admin')->table('platform_invitations')->where('id', $expired->id)->update(['expires_at' => now()->subMinute()]);
+    $screen = staffScreen();
+
+    foreach ([$waiting->ulid, $expired->ulid] as $ulid) {
+        expect(staffScreenRow($screen, $ulid))->toContain(__('staff.revoke_menu'))->not->toContain(__('staff.remove_menu'));
+    }
+    expect(staffScreenRow($screen, $this->nhung->ulid))->toContain(__('staff.remove_menu'))->not->toContain(__('staff.revoke_menu'));
+});
+
+it('words the two dialogs for an invitation, and keeps a member\'s words for a member', function (): void {
+    $invitation = staffScreenInvite('moi@example.test', 'billing');
+    $email = ['email' => 'moi@example.test'];
+    $name = ['name' => 'Võ Thị Hồng Nhung'];
+    $invited = [__('staff.revoke_title', $email), __('staff.revoke_text', $email), __('staff.revoke_ok')];
+    $moveInvited = __('staff.group_sub_invite', ['group' => PlatformStaffWords::group('billing')]);
+    $member = [__('staff.remove_title', $name), __('staff.remove_text', $name), __('staff.remove_ok')];
+
+    $asked = function (string $ulid): string {
+        $html = staffScreen()->call('openRemove', $ulid)->html();
+
+        return (string) HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelector('[role="alertdialog"]')?->textContent;
+    };
+
+    expect($asked($invitation->ulid))->toContain(...$invited)->not->toContain(__('staff.remove_ok'))
+        ->and($asked($this->nhung->ulid))->toContain(...$member)->not->toContain(__('staff.revoke_ok'));
+    staffScreen()->call('openGroup', $invitation->ulid)->assertSee($moveInvited);
+    staffScreen()->call('openGroup', $this->nhung->ulid)
+        ->assertSee(__('staff.group_sub', ['group' => PlatformStaffWords::group('support')]))
+        ->assertDontSee(__('staff.group_sub_invite', ['group' => PlatformStaffWords::group('support')]));
+    // the invitation's words do not stay behind for the next row
+    staffScreen()->call('openRemove', $invitation->ulid)->call('cancelRemove')->call('openRemove', $this->nhung->ulid)
+        ->assertSet('targetEmail', '')->assertSee($member[0])->assertDontSee($invited[0]);
+});
+
+it('says the invitation was already accepted when that happened while a dialog was open', function (): void {
+    $issued = app(InvitePlatformStaff::class)->handle($this->ha, 'moi@example.test', 'support', null);
+    $ulid = $issued->invitation->ulid;
+    $removal = staffScreen()->call('openRemove', $ulid);
+    $move = staffScreen()->call('openGroup', $ulid)->set('newRole', 'billing');
+    app(AcceptPlatformInvitation::class)->withNewAccount($issued->token, 'Lý Mới', 'mat-khau-rat-dai-1');
+    app(PlatformAccess::class)->forgetMemo();
+
+    $removal->call('remove')->assertSet('toast', PlatformStaffWords::refused('used'))->assertSet('toastTone', 'error');
+    $move->call('changeGroup')->assertSet('groupOpen', true)->assertSet('groupError', PlatformStaffWords::refused('used'))->assertSet('undoTarget', '');
+    expect(staffRoleNow(User::query()->where('email', 'moi@example.test')->sole()))->toBe('support');
 });
 
 it('shows a link whose sender may no longer invite as run out', function (): void {

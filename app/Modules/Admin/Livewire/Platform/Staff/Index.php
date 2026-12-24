@@ -86,6 +86,10 @@ final class Index extends Component
     #[Locked]
     public string $targetRole = '';
 
+    /** The address, when that row is an invitation nobody has answered; '' for one of the staff. */
+    #[Locked]
+    public string $targetEmail = '';
+
     /** Why the change in the open group dialog was refused. */
     #[Locked]
     public string $groupError = '';
@@ -289,11 +293,11 @@ final class Index extends Component
         $this->closeDialogs();
     }
 
-    /** «Gỡ quyền»: a person leaves the staff; an invitation is withdrawn. */
+    /** «Gỡ quyền»: a person leaves the staff. «Rút lời mời»: an invitation is withdrawn. */
     public function remove(): void
     {
         $user = $this->authorized();
-        [$ulid, $name, $from] = [$this->target, $this->targetName, $this->targetRole];
+        [$ulid, $name, $from, $email] = [$this->target, $this->targetName, $this->targetRole, $this->targetEmail];
         $this->closeDialogs();
         if ($ulid === '') {
             return;
@@ -305,7 +309,7 @@ final class Index extends Component
                 ? app(InvitePlatformStaff::class)->revoke($user, $ulid)
                 : app(ManagePlatformStaff::class)->remove($user, $person, $from);
         })) {
-            $this->notify(__('staff.removed_toast', ['name' => $name]));
+            $this->notify($email === '' ? __('staff.removed_toast', ['name' => $name]) : __('staff.revoked_toast', ['email' => $email]));
         }
     }
 
@@ -389,13 +393,14 @@ final class Index extends Component
         $this->target = $ulid;
         $this->targetName = $row['name'];
         $this->targetRole = $this->newRole = $row['role'];
+        $this->targetEmail = $row['invitedEmail'];
         $kind === 'change' ? $this->groupOpen = true : $this->removeOpen = true;
     }
 
     /**
      * Who or what a row's ulid names now: one of the staff, or an open invitation.
      *
-     * @return array{name: string, role: string}|null
+     * @return array{name: string, role: string, invitedEmail: string}|null
      */
     private function target(string $ulid): ?array
     {
@@ -403,12 +408,12 @@ final class Index extends Component
         if ($person !== null) {
             $role = app(PlatformStaffRoster::class)->roleOf($person);
 
-            return $role === null ? null : ['name' => $person->name, 'role' => $role];
+            return $role === null ? null : ['name' => $person->name, 'role' => $role, 'invitedEmail' => ''];
         }
         $invitation = Str::isUlid($ulid) ? PlatformInvitation::query()->where('ulid', $ulid)->first() : null;
 
         return $invitation === null || ! $invitation->isOpen() ? null
-            : ['name' => $invitation->name ?? Str::before($invitation->email, '@'), 'role' => $invitation->role];
+            : ['name' => $invitation->name ?? Str::before($invitation->email, '@'), 'role' => $invitation->role, 'invitedEmail' => $invitation->email];
     }
 
     private function person(string $ulid): ?User
@@ -479,7 +484,7 @@ final class Index extends Component
     private function closeDialogs(): void
     {
         $this->inviteOpen = $this->groupOpen = $this->removeOpen = false;
-        $this->target = $this->targetName = $this->targetRole = $this->newRole = $this->groupError = '';
+        $this->target = $this->targetName = $this->targetRole = $this->targetEmail = $this->newRole = $this->groupError = '';
     }
 
     private function clearToast(): void
