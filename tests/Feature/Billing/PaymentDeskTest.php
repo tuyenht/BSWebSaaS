@@ -138,7 +138,8 @@ it('takes late money for a first plan no longer than its plan may still wait', f
 
     $row = app(PaymentDesk::class)->order(pdkStaff(), $ulid);
     expect($row['pay_until'])->toEqual($made->addDays($payDay))
-        ->and($row['late_until'])->toEqual($made->addDays($lateDay))
+        // to the end of that day in Vietnam, or to the moment the plan is given up
+        ->and($row['late_until'])->toEqual($lateDay === ExpireBilling::PENDING_MAX_DAYS ? $made->addDays($lateDay) : $made->addDays($lateDay)->setTimezone('Asia/Ho_Chi_Minh')->endOfDay()->utc())
         ->and($row['late_until']->lessThanOrEqualTo($made->addDays(ExpireBilling::PENDING_MAX_DAYS)))->toBeTrue();
 })->with([
     'its first order: all 7 days' => [10, 3, 7, 14],

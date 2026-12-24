@@ -25,6 +25,7 @@ final readonly class ConfirmedPayment
      * @param  bool  $invoiceRequested  applied: the original invoice was requested (false: the customer's
      *                                  invoice details could not be read, and staff are told)
      * @param  list<string>  $kept  applied: the website's feature keys a value given by hand kept from what the plan gives
+     * @param  string|null  $why  recorded: why it pays nothing here: the order is `paid` or `cancelled`, its plan `ended` or `changed`, or the money came `late`
      * @param  bool  $mailed  applied: the «đã nhận tiền» mail to the customer was handed over (false: no usable address, or sending it failed)
      */
     public function __construct(
@@ -34,5 +35,6 @@ final readonly class ConfirmedPayment
         public bool $invoiceRequested = false,
         public array $kept = [],
         public bool $mailed = false,
+        public ?string $why = null,
     ) {}
 }

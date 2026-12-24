@@ -10,6 +10,7 @@ use App\Modules\Billing\Support\CheckoutCancellation;
 use App\Modules\Billing\Support\TrialSiteGuard;
 use App\Modules\Shared\Contracts\BillingGateway;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\SiteTime;
 use Closure;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
@@ -38,8 +39,8 @@ use Throwable;
  *  - pendingSubscriptions(): a website's first plan never paid: a `pending` subscription made PENDING_DAYS
  *    days ago or more, none of whose checkouts (open or expired) had its time to pay end less than
  *    LATE_DAYS days ago, becomes `expired`: a transfer sent on the last day and confirmed a few days later
- *    still starts the plan (a first plan's payment has no time to pay of its own: an expired checkout is
- *    still paid while its subscription is pending). Whatever its checkouts, one made PENDING_MAX_DAYS days
+ *    still starts the plan, received to the end of the last of those days in Vietnam, the day everyone is told
+ *    (PaymentDesk::lateUntil). Whatever its checkouts, one made PENDING_MAX_DAYS days
  *    ago or more expires too: ordering again points the same subscription at a new checkout, and a website
  *    waiting for its first payment is not counted toward the customer's website limit (SiteLimit), so
  *    without this bound an order renewed every few days would keep it out of the limit for good. In the
@@ -307,8 +308,8 @@ final readonly class ExpireBilling
     }
 
     /**
-     * Pending for PENDING_DAYS days or more, with no checkout (open or expired) whose time to pay ended less
-     * than LATE_DAYS days ago, or has not ended; or pending for PENDING_MAX_DAYS days or more, whatever its
+     * Pending for PENDING_DAYS days or more, with no checkout (open or expired) whose late days still run, to
+     * the end of the last one in Vietnam (PaymentDesk::lateUntil), or whose time to pay has not ended; or pending for PENDING_MAX_DAYS days or more, whatever its
      * checkouts ($q reads `subscriptions as s`).
      */
     private static function stale(Builder $q): void
@@ -318,6 +319,6 @@ final readonly class ExpireBilling
             ->where(static fn (Builder $due) => $due
                 ->whereRaw('s.created_at <= now() - make_interval(days => ?)', [self::PENDING_MAX_DAYS])
                 ->orWhereNotExists(static fn (Builder $c) => $c->from('billing_checkouts as c')->whereColumn('c.subscription_id', 's.id')
-                    ->whereIn('c.status', ['open', 'expired'])->whereRaw('c.expires_at > now() - make_interval(days => ?)', [self::LATE_DAYS])));
+                    ->whereIn('c.status', ['open', 'expired'])->whereRaw('c.expires_at >= (date_trunc(\'day\', now() at time zone ?) - make_interval(days => ?)) at time zone ?', [SiteTime::DEFAULT_ZONE, self::LATE_DAYS, SiteTime::DEFAULT_ZONE])));
     }
 }

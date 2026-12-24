@@ -234,7 +234,8 @@ final readonly class CustomerBilling
         $subscriptionId = Cast::int($row->subscription_id);
 
         return match ($row->purpose ?? null) {
-            'new' => ($row->plan_status ?? null) === 'pending',
+            'new' => ($row->plan_status ?? null) === 'pending'
+                && CarbonImmutable::now()->lessThanOrEqualTo(FirstPayment::lateUntil($row->expires_at ?? null, $row->plan_made ?? null)),
             'renew' => RenewalCheckouts::stillFits($checkoutId, $subscriptionId),
             default => ApplyPaidCheckout::changeStillFits($checkoutId, $subscriptionId, CarbonImmutable::now()) && ! RenewalCheckouts::nextPaid($subscriptionId),
         };

@@ -434,16 +434,22 @@ function cpOldServices(User $staff): array
     return [$opened, $due];
 }
 
-it('applies an order of services with money the bank received by the end of its late days, however long after staff confirm it', function (int $daysAfterDue): void {
+/** The last minute, on Vietnam's clock, of the last day an order due at $due takes late money. */
+function cpLastLate(CarbonImmutable $due): CarbonImmutable
+{
+    return $due->setTimezone('Asia/Ho_Chi_Minh')->addDays(ExpireBilling::LATE_DAYS)->setTime(23, 59);
+}
+
+it('applies an order of services with money the bank received by the end of its late days, however long after staff confirm it', function (Closure $received): void {
     $staff = cfpStaff();
     [$opened, $due] = cpOldServices($staff);
 
-    $done = app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FTSERVICE', $due->addDays($daysAfterDue));
+    $done = app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FTSERVICE', $received($due));
 
     expect($done->result)->toBe(ConfirmedPayment::APPLIED)
         ->and(cpCheckout($opened)->status)->toBe('paid')
         ->and(cpTransfers())->toBe([]);
-})->with(['in its time to pay' => [-1], 'at the very end of its late days' => [ExpireBilling::LATE_DAYS]]);
+})->with(['in its time to pay' => [fn () => fn (CarbonImmutable $due) => $due->subDay()], 'the last minute of its last late day' => [fn () => cpLastLate(...)]]);
 
 it('keeps for staff the money of an order of services received a minute after its late days: nothing applied, invoiced or mailed, then refunded', function (): void {
     Event::fake([CheckoutPaid::class]);
@@ -451,10 +457,11 @@ it('keeps for staff the money of an order of services received a minute after it
     $staff = cfpStaff();
     [$opened, $due] = cpOldServices($staff);
 
-    $done = app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FTSERVICE', $due->addDays(ExpireBilling::LATE_DAYS)->addMinute());
+    $done = app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FTSERVICE', cpLastLate($due)->addMinute());
 
     $rows = app(PaymentDesk::class)->review($staff)['rows'];
     expect($done->result)->toBe(ConfirmedPayment::RECORDED)
+        ->and($done->why)->toBe('late')
         ->and($done->mailed)->toBeFalse()
         ->and(cpCheckout($opened))->toEqual((object) ['status' => 'open', 'gateway_ref' => null, 'received_vnd' => null, 'attention' => null, 'applied' => false])
         ->and(DB::table('einvoices')->count())->toBe(0)
@@ -470,13 +477,49 @@ it('keeps for staff the money of an order of services received a minute after it
         ->and(cpCheckout($opened)->status)->toBe('open');
 });
 
+/** A first plan never paid, made 20 days ago, its order due at $due. */
+function cpOldFirstPlan(CarbonImmutable $due): string
+{
+    $made = CarbonImmutable::now()->subDays(20);
+    $plan = cpSubscription('pending');
+    $ulid = cpCheckoutOf($plan, 'new');
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($plan, $made): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->table('subscriptions')->where('id', $plan)->update(['created_at' => $made]);
+    });
+    backdateCheckout($ulid, $made, $due);
+
+    return $ulid;
+}
+
+it('holds a first plan to its late days by the bank\'s time, though the pass that ends it is still to come', function (int $minutes, string $result, ?string $why, string $plan): void {
+    $staff = cfpStaff();
+    $due = CarbonImmutable::now()->startOfMinute()->subDays(10);
+    $ulid = cpOldFirstPlan($due);
+
+    $done = app(ConfirmPayment::class)->handle($staff, $ulid, 328_900, 'FTFIRST', cpLastLate($due)->addMinutes($minutes));
+
+    expect($done->result)->toBe($result)
+        ->and($done->why)->toBe($why)
+        ->and(DB::table('subscriptions')->value('status'))->toBe($plan);
+})->with([
+    'the last minute of its last late day' => [0, ConfirmedPayment::APPLIED, null, 'active'],
+    'a minute later' => [1, ConfirmedPayment::RECORDED, 'late', 'pending'],
+]);
+
+it('ends a first plan never paid once the last day of its late days is over in Vietnam, and not during it', function (int $minutes, int $ended): void {
+    cpOldFirstPlan(CarbonImmutable::now('Asia/Ho_Chi_Minh')->startOfDay()->subDays(ExpireBilling::LATE_DAYS)->subMinutes($minutes)->utc());
+
+    expect(app(ExpireBilling::class)->pendingSubscriptions())->toBe($ended);
+})->with(['due as that day began' => [0, 0], 'due the day before' => [1, 1]]);
+
 it('moves a transfer to an order of services by the same rule: refused after its late days, naming the order it waits on, applied when it came in time', function (): void {
     $staff = cfpStaff();
     [$gone] = cpOldServices($staff);
     app(CancelCheckout::class)->handle($staff, $gone->ulid);
     cpConfirm($staff, $gone, $gone->amountVnd, 'FTMOVE');
     [$opened, $due] = cpOldServices($staff);
-    $limit = $due->addDays(ExpireBilling::LATE_DAYS);
+    $limit = cpLastLate($due);
     $item = (string) DB::table('billing_attention_items')->value('ulid');
 
     $refused = cpRefusal(fn () => app(ConfirmPayment::class)->move($staff, $item, $opened->ulid, $limit->addMinute()));

@@ -88,13 +88,22 @@ final readonly class FirstPayment
     /**
      * Until when a first plan's order is to be paid: its own time to pay ($expiresAt), and never past the
      * moment ExpireBilling may end its subscription ($planMade, when that was made) and cancel the order with
-     * it, however late the plan was ordered again. Both as the database writes them. With $lateDays: until when a
-     * late transfer still pays it, the same moment being the last.
+     * it, however late the plan was ordered again. Both as the database writes them.
      */
-    public static function deadline(mixed $expiresAt, mixed $planMade, int $lateDays = 0): CarbonImmutable
+    public static function deadline(mixed $expiresAt, mixed $planMade): CarbonImmutable
     {
-        return CarbonImmutable::parse(Cast::string($expiresAt))->addDays($lateDays)
-            ->min(CarbonImmutable::parse(Cast::string($planMade))->addDays(ExpireBilling::PENDING_MAX_DAYS));
+        return CarbonImmutable::parse(Cast::string($expiresAt))->min(self::givenUp($planMade));
+    }
+
+    /** Until when, by the bank's time, a late transfer still pays a first plan's order: its late days, and never past that same moment. */
+    public static function lateUntil(mixed $expiresAt, mixed $planMade): CarbonImmutable
+    {
+        return PaymentDesk::lateUntil($expiresAt)->min(self::givenUp($planMade));
+    }
+
+    private static function givenUp(mixed $planMade): CarbonImmutable
+    {
+        return CarbonImmutable::parse(Cast::string($planMade))->addDays(ExpireBilling::PENDING_MAX_DAYS);
     }
 
     private function newest(): ?stdClass

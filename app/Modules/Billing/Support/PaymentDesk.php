@@ -9,6 +9,7 @@ use App\Modules\Billing\Actions\ExpireBilling;
 use App\Modules\Billing\Gateways\SelfGateway;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\SiteTime;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Database\Query\Expression;
@@ -27,10 +28,10 @@ use stdClass;
  *    OpenRenewal, CancelSubscription, a change of the plan). CLOSED: cancelled, or, but for a renewal, past its
  *    time by longer. PAID;
  *  - `late_until`: until when money received after the time to pay counts as late money (lateUntil()), the last an
- *    order of services takes (ConfirmPayment). None for a change of a running plan (`late_until` = `pay_until`):
+ *    order of services or a first plan takes (ConfirmPayment). None for a change of a running plan (`late_until` = `pay_until`):
  *    only money the bank received in time pays it (ApplyPaidCheckout::changeStillFits), and it waits as long for
  *    staff to confirm such money. For a first plan never past the moment ExpireBilling may end it
- *    (FirstPayment::deadline). None either for a renewal: it is paid as long as its plan waits, with no date to
+ *    (FirstPayment::lateUntil). None either for a renewal: it is paid as long as its plan waits, with no date to
  *    promise;
  *  - each list goes newest first and grows by PAGE rows at a time, to PAGES_MAX pages, never by an offset; what
  *    an order buys, the customer and the website's address come with a fixed number of queries;
@@ -196,11 +197,13 @@ final readonly class PaymentDesk
 
     /**
      * Until when, by the bank's time, money received after an order's time to pay ($expiresAt, as the database
-     * writes it) is still money for that order: ExpireBilling::LATE_DAYS days more, the last moment included.
+     * writes it) is still money for that order: to the end, in Vietnam, of the ExpireBilling::LATE_DAYS-th day
+     * after it. Staff and customers are told that day, so all of it counts. A first plan's: FirstPayment::lateUntil().
      */
     public static function lateUntil(mixed $expiresAt): CarbonImmutable
     {
-        return CarbonImmutable::parse(Cast::string($expiresAt))->addDays(ExpireBilling::LATE_DAYS);
+        return CarbonImmutable::parse(Cast::string($expiresAt))->setTimezone(SiteTime::DEFAULT_ZONE)
+            ->addDays(ExpireBilling::LATE_DAYS)->endOfDay()->utc();
     }
 
     private static function size(int $pages): int
@@ -264,15 +267,15 @@ final readonly class PaymentDesk
 
     private static function in(string $list): Builder
     {
-        // an order whose time to pay ended by then is past its late days; a renewal waits on all the same
-        $taken = CarbonImmutable::now()->subDays(ExpireBilling::LATE_DAYS);
+        // an order whose time to pay ended before then is past its late days (lateUntil()); a renewal waits on all the same
+        $taken = CarbonImmutable::now(SiteTime::DEFAULT_ZONE)->startOfDay()->subDays(ExpireBilling::LATE_DAYS)->utc();
 
         return match ($list) {
             self::PAID => self::checkouts()->where('c.status', 'paid'),
             self::CLOSED => self::checkouts()->where(static fn (Builder $q): Builder => $q->where('c.status', 'cancelled')
-                ->orWhere(static fn (Builder $q): Builder => $q->whereIn('c.status', ['open', 'expired'])->where('c.expires_at', '<=', $taken)->where('c.purpose', '<>', 'renew'))),
+                ->orWhere(static fn (Builder $q): Builder => $q->whereIn('c.status', ['open', 'expired'])->where('c.expires_at', '<', $taken)->where('c.purpose', '<>', 'renew'))),
             default => self::checkouts()->whereIn('c.status', ['open', 'expired'])
-                ->where(static fn (Builder $q): Builder => $q->where('c.expires_at', '>', $taken)->orWhere('c.purpose', 'renew')),
+                ->where(static fn (Builder $q): Builder => $q->where('c.expires_at', '>=', $taken)->orWhere('c.purpose', 'renew')),
         };
     }
 
@@ -332,7 +335,7 @@ final readonly class PaymentDesk
                 'reference' => Cast::stringOrNull($r->gateway_ref), 'pay_until' => $until,
                 'late_until' => match (true) {
                     $r->purpose === 'renew', in_array($r->purpose, ApplyPaidCheckout::CHANGES, true) => $until,
-                    $first => FirstPayment::deadline($r->expires_at, $r->plan_made, ExpireBilling::LATE_DAYS),
+                    $first => FirstPayment::lateUntil($r->expires_at, $r->plan_made),
                     default => self::lateUntil($r->expires_at),
                 },
                 'paid_at' => $r->paid_at === null ? null : CarbonImmutable::parse(Cast::string($r->paid_at)),

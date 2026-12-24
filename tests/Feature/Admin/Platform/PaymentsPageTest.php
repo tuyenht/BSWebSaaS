@@ -489,22 +489,22 @@ it('says what an excess and a late transfer did', function (): void {
         ->assertSee(__('admin.payments.result_late', ['code' => 'P9ZD3KEV', 'due' => '20/12', 'received' => '24/12']));
 });
 
-it('takes a late transfer up to the last minute of an order\'s late days, and sends a later one to «Cần xem lại»', function (string $at, bool $taken): void {
-    // made 14 days and an hour ago, to be paid by 17/12 09:00 in Vietnam, still taken until 24/12 09:00
-    $ulid = payOrder('K7M2QX9P', 14);
+it('takes a late transfer up to the last minute of the last day it names, and sends a later one to «Cần xem lại»', function (string $at, bool $taken): void {
+    // made 15 days and an hour ago, to be paid by 16/12 09:00 in Vietnam, still taken all of 23/12
+    $ulid = payOrder('K7M2QX9P', 15);
     $page = payTyped(payStaff(), $ulid, at: $at)->call('record')->assertSet('recording', false);
     if ($taken) {
-        $page->assertSee(__('admin.payments.result_late', ['code' => 'K7M2QX9P', 'due' => '17/12', 'received' => '24/12']));
+        $page->assertSee(__('admin.payments.result_late', ['code' => 'K7M2QX9P', 'due' => '16/12', 'received' => '23/12']));
     } else {
         $page->assertSee([__('admin.payments.result_review_lead'), __('admin.payments.result_review')])
             ->call('setTab', Index::REVIEW)->assertSee([__('admin.payments.kind_transfer_other'), 'FT26358K2Q9X']);
     }
     expect(payStatus($ulid))->toBe($taken ? 'paid' : 'open');
-})->with(['the last minute' => ['2026-12-24T09:00', true], 'a minute later' => ['2026-12-24T09:01', false]]);
+})->with(['the last minute' => ['2026-12-23T23:59', true], 'a minute later' => ['2026-12-24T00:00', false]]);
 
 it('names no wrong reason for a second transfer on a paid order, however late it came', function (): void {
     $staff = payStaff();
-    $ulid = payOrder('K7M2QX9P', 14);
+    $ulid = payOrder('K7M2QX9P', 15);
     app(ConfirmPayment::class)->handle($staff, $ulid, 110_000, 'FTFIRST', now()->subDays(3));
     payTyped($staff, $ulid)->call('record')->assertSet('recording', false)
         ->assertSee(__('admin.payments.result_review'))->assertDontSee(__('admin.payments.result_review_lead'));
@@ -649,6 +649,7 @@ it('reads the time to pay by the calendar day in Vietnam', function (int $daysOl
 })->with([
     'today' => [7, 'badge_today', fn (): string => __('admin.payments.due_today')],
     'past, still taken' => [11, 'badge_late', fn (): string => __('admin.payments.due_late', ['date' => '27/12'])],
+    'its last day, past the hour it was due' => [14, 'badge_late', fn (): string => __('admin.payments.due_late', ['date' => '24/12'])],
 ]);
 
 it('finds nothing in plain words, and prints what was typed and what a customer is called as text', function (): void {

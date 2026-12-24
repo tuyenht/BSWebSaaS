@@ -51,7 +51,7 @@
                 <dt>{{ __('admin.payments.customer') }}</dt><dd>{{ $open['customer'] }}</dd>
                 <dt>{{ __('admin.payments.to_pay') }}</dt><dd class="font-semibold tabular-nums">{{ PaymentReceived::vnd($open['amount_vnd']) }}</dd>
                 @if ($open['content'] !== null)<dt>{{ __('admin.payments.content') }}</dt><dd class="font-mono">{{ $open['content'] }}</dd>@endif
-                <dt>{{ __('admin.payments.col_due') }}</dt><dd>{{-- to the minute where no late money counts --}}{{ $open['pay_until']->setTimezone(Index::ZONE)->format($open['late_until']->greaterThan($open['pay_until']) ? 'd/m/Y' : 'H:i d/m/Y') }}</dd>
+                <dt>{{ __('admin.payments.col_due') }}</dt><dd>{{-- to the minute where no last day of late money is named --}}{{ $open['pay_until']->setTimezone(Index::ZONE)->format($open['late_until']->greaterThan($open['pay_until']) ? 'd/m/Y' : 'H:i d/m/Y') }}</dd>
             </dl>
 
             <div class="grid items-start gap-4 min-[600px]:grid-cols-2">

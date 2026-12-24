@@ -328,6 +328,8 @@ final class Index extends Component
      */
     public static function due(array $order, string $list, CarbonImmutable $now): array
     {
+        // the last day of late money, all of it; with the hour where a first plan is given up during that day
+        $last = $order['late_until']->setTimezone(self::ZONE);
         $day = $order['pay_until']->setTimezone(self::ZONE);
         $left = (int) $now->setTimezone(self::ZONE)->startOfDay()->diffInDays($day->startOfDay());
         [$color, $badge, $note] = match (true) {
@@ -337,7 +339,7 @@ final class Index extends Component
             $now->greaterThan($order['late_until']) => ['warning', __('admin.payments.badge_overdue'), __('admin.payments.due_over')],
             $left > 0 => ['info', __('admin.payments.tab_waiting'), __('admin.payments.due_left', ['n' => $left])],
             $left === 0 => ['warning', __('admin.payments.badge_today'), __('admin.payments.due_today')],
-            default => ['warning', __('admin.payments.badge_late'), __('admin.payments.due_late', ['date' => $order['late_until']->setTimezone(self::ZONE)->format('d/m')])],
+            default => ['warning', __('admin.payments.badge_late'), __('admin.payments.due_late', ['date' => $last->format($last->equalTo($last->endOfDay()) ? 'd/m' : 'H:i d/m')])],
         };
 
         return ['color' => $color, 'badge' => $badge, 'date' => $day->format('d/m/Y'), 'note' => $note];
@@ -361,11 +363,9 @@ final class Index extends Component
         if ($done->result === ConfirmedPayment::RECORDED) {
             $kept = self::line('warning', 'ri-close-circle', 'review');
 
-            // the money of an order paid already (however late it came), whose plan changed since, or that takes no
-            // late money waits for staff too: the lead names none of these, so it is left out
-            $tooLate = $order['status'] !== 'paid' && $order['late_until']->greaterThan($order['pay_until']) && $received->greaterThan($order['late_until']);
-
-            return [$order['status'] === 'cancelled' || $tooLate ? $kept : ['lead' => ''] + $kept];
+            // the money of an order paid already or whose plan ended or changed since waits for staff too: the lead
+            // names none of these, so it is left out
+            return [in_array($done->why, ['cancelled', 'late'], true) ? $kept : ['lead' => ''] + $kept];
         }
 
         $with = ['code' => $done->code, 'amount' => PaymentReceived::vnd($amount)];
