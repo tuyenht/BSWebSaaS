@@ -148,6 +148,9 @@ it('refuses each field in plain words', function (array $with, string $field, st
     'an e-mail with an accent' => [['invoice_email' => 'kếtoán@anvinh.test'], 'invoice_email', 'billing.account.email_shape'],
     'an e-mail with a zero-width space' => [['invoice_email' => "ketoan\u{200B}@anvinh.test"], 'invoice_email', 'billing.account.email_shape'],
     'two e-mails' => [['invoice_email' => 'a@anvinh.test,b@anvinh.test'], 'invoice_email', 'billing.account.email_shape'],
+    'an e-mail with two dots in a row' => [['invoice_email' => 'ke..toan@anvinh.test'], 'invoice_email', 'billing.account.email_shape'],
+    'an e-mail starting with a dot' => [['invoice_email' => '.ketoan@anvinh.test'], 'invoice_email', 'billing.account.email_shape'],
+    'an e-mail whose name is over 64 characters' => [['invoice_email' => str_repeat('a', 65).'@anvinh.test'], 'invoice_email', 'billing.account.email_shape'],
     'an e-mail too long' => [['invoice_email' => str_repeat('a', 64).'@'.str_repeat('b', 63).'.'.str_repeat('c', 63).'.'.str_repeat('d', 63).'.test'], 'invoice_email', 'billing.account.email_too_long'],
 ]);
 

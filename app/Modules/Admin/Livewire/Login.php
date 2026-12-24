@@ -219,7 +219,8 @@ final class Login extends Component
         // A member with a passkey for this host gets no mail yet: the next screen offers the
         // passkey first and sends the code when they ask for it (or their browser has no passkeys).
         if (! app(PasskeySignIn::class)->available($user) && app(EmailOtp::class)->canResend($user)) {
-            app(EmailOtp::class)->send($user);
+            $otp = app(EmailOtp::class);
+            PassedFirstStep::holdCode($otp->send($user) ? 0 : $otp->opensAt($user));
         }
 
         return $this->redirectRoute(AdminPlane::prefix().'.otp.challenge', navigate: false);

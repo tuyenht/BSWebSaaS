@@ -4,6 +4,7 @@ namespace App\Modules\Cms\Actions;
 
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Exceptions\WorkflowGovernedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\RouteSync;
@@ -11,6 +12,7 @@ use App\Modules\Cms\Support\CategoryPublicCounts;
 use App\Modules\Cms\Support\EntryStatusAudit;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\LegalDocumentPublication;
+use App\Modules\Cms\Support\SectionWrites;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -46,6 +48,7 @@ final readonly class PublishScheduledEntry
      *              nothing was written
      *
      * @throws WorkflowGovernedException an active workflow governs this entry — only a transition may publish it
+     * @throws SectionReadOnlyException the plan no longer gives the post's section (nothing was written)
      * @throws IncompleteLegalDocumentException an official document that lacks something it needs on the website (nothing was written)
      */
     public function handle(Entry $entry): bool
@@ -88,6 +91,7 @@ final readonly class PublishScheduledEntry
         }
 
         $entry->loadMissing('taxonomies');   // read once for the checks and addresses below
+        app(SectionWrites::class)->guard($entry);
 
         // Asked of the locked row: the post may have been re-filed into a governed section since.
         if ($this->workflows->forEntry($entry) !== null) {
