@@ -28,14 +28,16 @@ use Illuminate\Support\Str;
  * - on the console, whoever is not platform staff is refused like a wrong passkey, on record as there;
  * - on a website, platform staff are refused like a wrong passkey;
  * - platform staff with a passkey that may be copied to another device are told so;
- * - the ceilings are cleared only after those three;
- * - an email not verified yet signs nobody in and gets a fresh link;
- * - a second step paused by too many wrong codes pauses this way too (a passkey at step two waits
- *   there as well).
+ * - a passkey that has not passed step two under the account's current password is told to use the
+ *   password first (PasskeyService::requirePasswordFirst());
+ * - the ceilings are cleared only after those four;
+ * - an email not verified yet signs nobody in (PasskeyFirstResult::EmailUnverified).
+ * Wrong codes at step two (SecondFactorGuesses) neither pause this way, as a passkey cannot be guessed,
+ * nor are forgotten by it.
  * Whether the person may enter this website is asked where it is after a password (EnsureTenantMember).
  *
  * Whether a passkey may be copied is told by a flag in the signed answer, which must equal the one kept
- * since the passkey was made.
+ * since the passkey was made, if one is kept.
  */
 final readonly class PasskeyFirstSignIn
 {
@@ -99,6 +101,11 @@ final readonly class PasskeyFirstSignIn
 
             return new PasskeyFirstOutcome(PasskeyFirstResult::SyncedKey);
         }
+        if (! $proof->firstFactor) {
+            $this->failed($user->email, 'passkey_needs_password');
+
+            return new PasskeyFirstOutcome(PasskeyFirstResult::NeedsPassword);
+        }
 
         $ceilings->passed();
 
@@ -107,11 +114,6 @@ final readonly class PasskeyFirstSignIn
             SignInVerificationMail::send($user);
 
             return new PasskeyFirstOutcome(PasskeyFirstResult::EmailUnverified);
-        }
-        if (! SecondFactorGuesses::take($user)) {
-            SecondFactorGuesses::recordLocked($user, self::FACTOR);
-
-            return new PasskeyFirstOutcome(PasskeyFirstResult::TooManyTries, seconds: SecondFactorGuesses::retryIn($user));
         }
 
         // A step begun earlier in this session (a password, Google or Facebook) had no part in this one.

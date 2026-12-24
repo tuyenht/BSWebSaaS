@@ -296,7 +296,8 @@ it('signs a member in on a website with a passkey alone', function (bool $typed)
         ->and(session()->has(AccountPasskeys::FRESH_GRANT))->toBeFalse()
         ->and($passkey->last_used_at)->not->toBeNull()
         ->and($passkey->credential['counter'])->toBe(1)
-        ->and(RateLimiter::attempts(SecondFactorGuesses::key($user)))->toBe(0)
+        // the count of wrong codes at step two is not this way's to clear
+        ->and(RateLimiter::attempts(SecondFactorGuesses::key($user)))->toBe(1)
         ->and(pfAudit())->toBe([['action' => 'auth.login.succeeded', 'label' => $user->email, 'meta' => ['factor' => 'passkey_primary']]]);
 })->with(['no email typed' => false, 'email typed first' => true]);
 
@@ -627,7 +628,7 @@ it('asks the bot check before the passkey, and a fresh one after any refusal', f
         ->and(array_column(array_column(pfAudit(), 'meta'), 'token'))->toBe(['missing', 'refused']);
 });
 
-it('waits with a second step that too many wrong codes paused', function (): void {
+it('signs in while too many wrong codes pause step two, and leaves step two paused', function (): void {
     pfSwitchOn();
     $user = User::factory()->create();
     $key = pfKey($user);
@@ -635,12 +636,11 @@ it('waits with a second step that too many wrong codes paused', function (): voi
         SecondFactorGuesses::take($user);
     }
 
-    pfOn(PF_SITE, function () use ($key): void {
-        $answer = pfReturned(pfVerify($key->get(pfOptions())));
-        expect($answer['result'])->toBe('too_many_tries')->and($answer['seconds'])->toBeGreaterThan(60);
-    });
-    $this->assertGuest();
-    expect(pfAudit())->toBe([['action' => 'auth.2fa.locked', 'label' => $user->email, 'meta' => ['factor' => 'passkey_primary']]]);
+    expect(pfTry($key))->toBe('signed_in')
+        ->and(Auth::id())->toBe($user->id)
+        ->and(RateLimiter::attempts(SecondFactorGuesses::key($user)))->toBe(SecondFactorGuesses::ATTEMPTS)
+        ->and(pfActions())->toBe(['auth.login.succeeded'])
+        ->and(SecondFactorGuesses::take($user))->toBeFalse();
 });
 
 // ── console and website ───────────────────────────────────────────────────────────────
@@ -692,12 +692,12 @@ it('goes by the signed copy flag when the record has none, the same at every try
     expect(pfTry($key, host: PF_CONSOLE))->toBe($result);
 })->with(['kept on one device' => [false, 'signed_in'], 'synced' => [true, 'synced_key']]);
 
-it('refuses an answer whose copy flag is not the one kept', function (): void {
+it('refuses an answer whose copy flag is not the one kept', function (bool $kept): void {
     pfSwitchOn(PF_CONSOLE);
-    $key = pfKey(pfStaff(), PF_CONSOLE);
+    $key = pfKey(pfStaff(), PF_CONSOLE, synced: $kept);
 
-    pfOn(PF_CONSOLE, function () use ($key): void {
-        pfVerify($key->get(pfOptions(), backupEligible: true))->assertReturned(['result' => 'refused']);
+    pfOn(PF_CONSOLE, function () use ($kept, $key): void {
+        pfVerify($key->get(pfOptions(), backupEligible: ! $kept))->assertReturned(['result' => 'refused']);
     });
     $this->assertGuest();
-});
+})->with(['kept on one device' => false, 'synced' => true]);

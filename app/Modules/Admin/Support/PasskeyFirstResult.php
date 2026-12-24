@@ -41,8 +41,14 @@ enum PasskeyFirstResult: string
     case SyncedKey = 'synced_key';
 
     /**
+     * The passkey was right, but has not passed step two since the account got its password: the person
+     * signs in with the password and this passkey at step two once, and it works alone again after that.
+     */
+    case NeedsPassword = 'needs_password';
+
+    /**
      * The passkey was right, the account's email is not verified yet. A fresh link is sent, unless the
-     * address cannot be reached or had its share of links this hour.
+     * address cannot be reached, had its share of links this hour, or no link can be built.
      */
     case EmailUnverified = 'email_unverified';
 }
