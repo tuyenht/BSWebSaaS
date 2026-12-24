@@ -233,16 +233,16 @@
                                     </span>
 
                                     <span class="wf-c3">
-                                        <button wire:ignore.self type="button" role="switch" class="switch-row" data-guide="row-switch"
-                                                x-show="row({{ $k }}).template" {!! $hidden(! $has) !!}
-                                                aria-checked="{{ $row['active'] ? 'true' : 'false' }}" x-bind:aria-checked="row({{ $k }}).active ? 'true' : 'false'"
-                                                aria-label="{{ __('admin.wf.switch_label', ['name' => $row['label'], 'state' => $stateWord]) }}" x-bind:aria-label="switchLabel({{ $k }})"
-                                                title="{{ __($row['active'] ? 'admin.wf.toggle_off_title' : 'admin.wf.toggle_on_title', ['name' => $row['label']]) }}" x-bind:title="toggleTitle({{ $k }})"
-                                                x-on:click="toggle({{ $k }})">
+                                        <x-bs-admin::switch row wire:ignore.self data-guide="row-switch"
+                                            x-show="row({{ $k }}).template" :style="$has ? null : 'display: none'"
+                                            :checked="$row['active']" x-bind:aria-checked="row({{ $k }}).active ? 'true' : 'false'"
+                                            aria-label="{{ __('admin.wf.switch_label', ['name' => $row['label'], 'state' => $stateWord]) }}" x-bind:aria-label="switchLabel({{ $k }})"
+                                            title="{{ __($row['active'] ? 'admin.wf.toggle_off_title' : 'admin.wf.toggle_on_title', ['name' => $row['label']]) }}" x-bind:title="toggleTitle({{ $k }})"
+                                            x-on:click="toggle({{ $k }})">
                                             <span wire:ignore class="text-[calc(0.78125rem+var(--user-text-boost))] font-semibold whitespace-nowrap"
                                                   x-bind:class="row({{ $k }}).active ? 'text-primary-text' : 'text-text-muted'"
                                                   x-text="row({{ $k }}).active ? @js(__('admin.wf.enabled')) : @js(__('admin.wf.disabled'))">{{ $stateWord }}</span>
-                                        </button>
+                                        </x-bs-admin::switch>
                                         <span wire:ignore.self class="flex min-h-hit items-center text-caption text-text-muted" x-show="! row({{ $k }}).template" {!! $hidden($has) !!}>{{ __('admin.wf.not_on') }}</span>
                                     </span>
 

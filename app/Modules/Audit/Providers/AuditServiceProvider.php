@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Audit\Providers;
 
 use App\Modules\Audit\Console\EnsureAuditMonths;
+use App\Modules\Audit\Console\MarkStaffRows;
 use App\Modules\Audit\Console\PruneAuditMonths;
 use App\Modules\Audit\Support\DateChangeAudit;
 use Illuminate\Support\ServiceProvider;
@@ -23,7 +24,7 @@ final class AuditServiceProvider extends ServiceProvider
     {
         // Module commands aren't auto-discovered like app/Console/Commands.
         if ($this->app->runningInConsole()) {
-            $this->commands([EnsureAuditMonths::class, PruneAuditMonths::class]);
+            $this->commands([EnsureAuditMonths::class, PruneAuditMonths::class, MarkStaffRows::class]);
         }
     }
 }

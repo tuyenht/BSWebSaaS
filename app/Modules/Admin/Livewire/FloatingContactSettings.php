@@ -142,6 +142,10 @@ final class FloatingContactSettings extends Component
     #[Locked]
     public array $sendsTo = [];
 
+    /** @var list<string> the measuring tools saved on the website that its pages do not tell, read with $sendsTo */
+    #[Locked]
+    public array $heldTools = [];
+
     /** The language whose hover labels are being edited. */
     public string $lang = '';
 
@@ -162,7 +166,7 @@ final class FloatingContactSettings extends Component
         $this->rememberSaved();
         $taps = app(ContactClickStats::class)->lastDays(30);
         $this->stats = ['total' => $taps['total'], 'channels' => $taps['channels']];
-        $this->sendsTo = app(ContactEvents::class)->toolNames();
+        ['runs' => $this->sendsTo, 'held' => $this->heldTools] = app(ContactEvents::class)->tools();
     }
 
     public function toggleEnabled(): void
