@@ -39,9 +39,9 @@
                         <td class="[overflow-wrap:anywhere]">{{ $r['what'] }}</td>
                         <td class="font-semibold whitespace-nowrap text-text-strong tabular-nums">{{ $r['amount'] }}</td>
                         <td>{{ $r['due']['date'] }}@if ($r['due']['note'] !== '')<br><span class="text-small text-text-muted">{{ $r['due']['note'] }}</span>@endif</td>
-                        <td><x-bs-admin::badge soft :color="$r['due']['color']">{{ $r['due']['badge'] }}</x-bs-admin::badge></td>
+                        <td class="whitespace-nowrap"><x-bs-admin::badge soft :color="$r['due']['color']">{{ $r['due']['badge'] }}</x-bs-admin::badge></td>
                         @if ($record)
-                            <td class="text-right">
+                            <td class="w-px text-right whitespace-nowrap">
                                 <x-bs-admin::button color="primary" wire:click="openRecord('{{ $r['ulid'] }}')" :aria-label="__('admin.payments.record_for', ['code' => $r['code']])" data-guide="row-record">
                                     <x-bs-admin::icon name="ri-bank-card" class="size-4" />{{ __('admin.payments.record') }}
                                 </x-bs-admin::button>

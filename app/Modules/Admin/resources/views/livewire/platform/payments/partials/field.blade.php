@@ -11,7 +11,7 @@
 @endphp
 <div class="min-w-0">
     <label for="{{ $id }}" class="mb-1.5 block text-body font-medium text-text-strong">
-        {{ $label }}@if ($must) <span class="text-danger-text" aria-hidden="true">*</span>@endif
+        {{ $label }}@if ($must)&nbsp;<span class="text-danger-text" aria-hidden="true">*</span>@endif
     </label>
     @if ($type === 'textarea')
         <textarea id="{{ $id }}" wire:model="{{ $model }}" rows="3" maxlength="{{ \App\Modules\Billing\Actions\ConfirmPayment::NOTE_MAX }}" @if ($must) aria-required="true" @endif

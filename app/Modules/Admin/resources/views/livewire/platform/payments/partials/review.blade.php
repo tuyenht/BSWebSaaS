@@ -38,7 +38,7 @@
                         <td class="[overflow-wrap:anywhere] tabular-nums">@include('admin::livewire.platform.payments.partials.sum')</td>
                         <td class="whitespace-nowrap tabular-nums">{{ $r['when'] }}</td>
                         @if ($mayRecord)
-                            <td class="text-right">
+                            <td class="w-px text-right whitespace-nowrap">
                                 @if ($r['kind'] !== 'buyer_details')
                                     <x-bs-admin::button variant="outline" color="secondary" wire:click="openSettle('{{ $r['key'] }}')" :aria-label="__('admin.payments.settle_for', ['code' => $r['code']])">
                                         <x-bs-admin::icon name="ri-arrow-right" class="size-4" />{{ __('admin.payments.settle') }}
