@@ -24,6 +24,7 @@ const PARTS = {
     bsCategories: () => import('./admin-categories.js'),
     bsMenus: () => import('./admin-menus.js'),
     bsEditorSave: () => import('./admin-editor.js'),
+    bsEditPresence: () => import('./admin-edit-presence-strip.js'),
     bsUnsaved: () => import('./admin-unsaved.js'),
     bsSitePreview: () => import('./admin-site-preview.js'),
     bsLangBar: () => import('./admin-lang-bar.js'),

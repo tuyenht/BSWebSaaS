@@ -823,3 +823,15 @@ it('keeps the categories of the section as they are: none added, changed or take
     config(['tenancy.writes_by_plan' => false]);
     expect($refused(fn () => app(CreateTaxonomy::class)->handle('post_cat', $this->news, $named('Mới nữa'))))->toBeNull();
 });
+
+it('counts no one as editing a post whose section the plan does not give: its form cannot be saved', function (): void {
+    [$closed, $open] = [pscPost($this->news), pscPost($this->services)];
+    pscIn(function () use ($closed, $open): void {
+        $form = Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $closed->ulid])->assertDontSeeHtml('data-edit-presence');
+        Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $open->ulid])->assertSeeHtml('data-edit-presence');
+
+        // another write since: the save is refused with the plan's words, never with the overwrite question
+        $closed->translations()->update(['title' => 'Tên khác']);
+        $form->call('savedByAnother')->assertReturned(null);
+    });
+});

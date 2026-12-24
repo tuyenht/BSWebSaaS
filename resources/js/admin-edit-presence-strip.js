@@ -1,0 +1,138 @@
+// The strip above the page and post editor's form (Alpine.data 'bsEditPresence', started by the shared
+// lazy loader): «… đang sửa bài này» while somebody else has the entry open, «… vừa lưu bài này» once a
+// save here would stop at the question «… vừa được … lưu lúc …». The second one wins.
+//
+// - Who is there comes with every beat (admin-edit-presence.js). Of several, the first who came is named.
+// - Who saved: a beat also answers a mark of what is stored. When it is not the mark this form was loaded
+//   with ($wire.storedMark), the form's own comparison is asked, once per mark: a status change moves the
+//   mark too, and is no reason for the words. Not while a request of this form is on its way (it may be its
+//   own save, which changes both marks): the next beat looks again.
+// - This form's save, and «Lấy bản mới», bring a new storedMark: what was said about the older one goes.
+// - The words are kept as two strings, so a beat that changes nothing writes nothing and nothing is read
+//   out again. Names go in as text (x-text).
+
+import { editPresence } from './admin-edit-presence.js';
+
+/** `:name` and `:time` filled in one pass, so a name that holds either is left as it is. */
+export function fill(words, values) {
+    return words.replace(/:(name|time)/g, (_, key) => values[key]);
+}
+
+/** «10:42» of an ISO time that is already in the website's own zone. */
+export function clock(iso) {
+    return String(iso).slice(11, 16);
+}
+
+/**
+ * @param {{ name: string, since: string }[]} others
+ * @param {{ name: string|null, time: string }|null} saved
+ * @param {Record<string, string>} words
+ * @returns {{ head: string, sub: string }} two empty strings when there is nothing to say
+ */
+export function stripWords(others, saved, words) {
+    if (saved) {
+        return saved.name
+            ? { head: fill(words.saved, saved), sub: fill(words.savedSub, saved) }
+            : { head: fill(words.savedAnon, saved), sub: words.savedAnonSub };
+    }
+    if (others.length) {
+        const first = { name: others[0].name, time: clock(others[0].since) };
+
+        return { head: fill(words.here, first), sub: fill(words.hereSub, first) };
+    }
+
+    return { head: '', sub: '' };
+}
+
+/** @param {{ beatUrl: string, leaveUrl: string, ulid: string, words: Record<string, string> }} cfg */
+export function editPresenceStrip(cfg) {
+    const running = new Set(); // this form's requests on their way
+    let editor = null;
+    let offIntercept = null;
+    let others = [];
+    let saved = null;
+    let asked = null; // the mark last asked about
+    let gone = false;
+
+    return {
+        head: '',
+        sub: '',
+
+        init() {
+            const id = this.$wire.$id;
+            offIntercept = window.Livewire?.interceptMessage?.(({ message, onFinish }) => {
+                if (message?.component?.id !== id) {
+                    return;
+                }
+                running.add(message);
+                onFinish(() => running.delete(message));
+            });
+            this.$watch('$wire.storedMark', () => {
+                saved = null;
+                asked = null;
+                this.say();
+            });
+            editor = editPresence({
+                beatUrl: cfg.beatUrl,
+                leaveUrl: cfg.leaveUrl,
+                kind: 'entry',
+                ulid: cfg.ulid,
+                onOthers: (list, mark) => this.hear(list, mark),
+            });
+        },
+
+        // the editor goes without the page going (wire:navigate), or can no longer save
+        destroy() {
+            gone = true;
+            editor?.stop();
+            offIntercept?.();
+        },
+
+        hear(list, mark) {
+            if (gone) {
+                return;
+            }
+            others = list;
+            if (mark === null) { // refused: nothing about this entry is the member's to see any more
+                saved = null;
+                asked = null;
+            } else if (running.size === 0) {
+                if (mark === this.$wire.storedMark) {
+                    saved = null;
+                    asked = null;
+                } else if (mark !== asked) {
+                    asked = mark;
+                    this.ask(mark);
+                }
+            }
+            this.say();
+        },
+
+        async ask(mark) {
+            // an answer counts while its mark is still the last one asked about, and this form has not saved since
+            const current = () => !gone && asked === mark;
+            try {
+                const answer = await this.$wire.savedByAnother();
+                if (current()) {
+                    saved = answer ?? null;
+                    this.say();
+                }
+            } catch (error) {
+                // never reached the server: the next beat asks again. Refused or failed there: not again for this mark.
+                if (current() && (error?.status ?? null) === null) {
+                    asked = null;
+                }
+            }
+        },
+
+        say() {
+            const { head, sub } = stripWords(others, saved, cfg.words);
+            this.head = head;
+            this.sub = sub;
+        },
+    };
+}
+
+if (typeof window !== 'undefined' && window.Alpine) {
+    window.Alpine.data('bsEditPresence', editPresenceStrip);
+}
