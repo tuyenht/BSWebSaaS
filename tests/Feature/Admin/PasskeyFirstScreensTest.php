@@ -49,6 +49,9 @@ beforeEach(function (): void {
     app()->setLocale('vi');
 });
 
+// later files of the lane must not find the platform's settings changed
+afterEach(fn () => DB::connection('pgsql_admin')->statement('truncate platform_settings restart identity cascade'));
+
 function pfsOn(string $host, Closure $work): mixed
 {
     URL::forceRootUrl('https://'.$host);
