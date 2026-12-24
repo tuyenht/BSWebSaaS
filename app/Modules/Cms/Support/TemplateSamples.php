@@ -22,8 +22,9 @@ use RuntimeException;
  *   - the templates' own texts of 8 characters or more (the pack is written in Vietnamese): one of them in
  *     another language's version is text nobody translated.
  *
- * The files are read once per worker and never change while it runs; nothing here depends on the site
- * (the brand is the platform's), so it is safe under Octane.
+ * The files are read once per worker and platform name, and only the latest name's copy is kept; nothing here
+ * depends on the site (the brand is the platform's), so it is safe under Octane. A text that names the brand
+ * counts as a sample under the platform's present name only.
  */
 final class TemplateSamples
 {
@@ -122,13 +123,13 @@ final class TemplateSamples
                     }
                 }
             }
-            self::$read[$key] = [
+            self::$read = [$key => [
                 'err' => $set('err', true),
                 'warn' => $set('warn', true),
                 'sig' => $set('sig', true),
                 'placeholders' => array_diff_key($set('placeholders'), ['' => true]),
                 'texts' => $texts,
-            ];
+            ]];
         }
 
         return self::$read[$key];
