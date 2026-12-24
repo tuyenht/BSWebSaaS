@@ -11,12 +11,14 @@ use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\RevisionRestoreRejectedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Support\EntryContentWriter;
 use App\Modules\Cms\Support\JobFacts;
 use App\Modules\Cms\Support\PageCap;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Support\MediaRefs;
@@ -65,6 +67,7 @@ final readonly class RestoreEntryRevision
      * @return int how many media references were dropped because the media no longer exists
      *
      * @throws AuthorizationException the actor may not edit this entry
+     * @throws SectionReadOnlyException the plan does not give the entry's section
      * @throws EntryCapReachedException the version would make one page more than the plan holds
      * @throws RevisionRestoreRejectedException one of its REASONS
      */
@@ -106,6 +109,7 @@ final readonly class RestoreEntryRevision
                     throw new RevisionRestoreRejectedException('approved_later');
                 }
                 $entry->setRawAttributes($locked->getAttributes(), true);
+                app(SectionWrites::class)->guard($entry);
                 // Only the default language's version brings a share picture back.
                 if ($revision->locale !== $this->locales->default()) {
                     $content['og_image_id'] = null;
