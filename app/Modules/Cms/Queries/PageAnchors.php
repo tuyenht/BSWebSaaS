@@ -25,9 +25,8 @@ use Illuminate\Support\Facades\DB;
  * «Kiểm tra trước khi đăng» and of the button's own panel. A place is an anchor of the page's blocks, of a
  * published shared block in it (this language, else the default one: ReusableBlockExpander), of the
  * blocks a post's layout puts beside and below it, an id the layout prints, or a heading of the table of
- * contents (known by its prefix: the headings get their ids when the page is drawn). `#top` is the top of
- * any page. Any other address counts only when the whole of it is a valid place name
- * (StyleProps::ANCHOR_PATTERN), whatever it starts with.
+ * contents (known by its shape: the headings get their ids when the page is drawn). `#top` is the top of
+ * any page.
  *
  * The page's own blocks answer without a query; the shared blocks, then the layout's slots, are read only
  * when a link is still without a place. So are the ids two blocks print from what they show, one query
@@ -51,9 +50,8 @@ final readonly class PageAnchors
         $blocks = array_values(array_filter($blocks, is_array(...)));
         $printed = [...StyleProps::LAYOUT_IDS, ...($host->post ? ArticleToc::LAYOUT_IDS : [])];
         $wanted = array_filter(array_unique($wanted), static fn (string $anchor): bool => strtolower($anchor) !== 'top');
-        $names = array_filter($wanted, static fn (string $anchor): bool => preg_match(StyleProps::ANCHOR_PATTERN, $anchor) === 1);
-        $left = array_filter($names, static fn (string $anchor): bool => ! in_array($anchor, $printed, true)
-            && ! ($host->contents && str_starts_with($anchor, ArticleToc::PREFIX)));
+        $left = array_filter($wanted, static fn (string $anchor): bool => ! in_array($anchor, $printed, true)
+            && ! ($host->contents && preg_match('/\A'.ArticleToc::PREFIX.'[a-z0-9-]+\z/', $anchor) === 1));
         $left = array_diff($left, self::of($blocks));
 
         $drawn = $blocks;
@@ -75,7 +73,7 @@ final readonly class PageAnchors
             $left = array_diff($left, self::postSlugs(array_values($left), $locale));
         }
 
-        return array_values(array_diff($wanted, array_diff($names, $left)));
+        return array_values($left);
     }
 
     /**
@@ -114,7 +112,7 @@ final readonly class PageAnchors
     /**
      * The ids the form blocks print (sections/form): the form's own, a number after it from the second copy.
      * A form that is switched off or gone is not drawn: no id, and no number taken. One query for the forms.
-     * (The id of a key with a dash holds «_», which no place name does: missing() never asks for it.)
+     * (The id of a key with a dash holds «_»: a place an older link may name, though the panel offers none.)
      *
      * @param  list<array<array-key, mixed>>  $blocks
      * @return list<string>

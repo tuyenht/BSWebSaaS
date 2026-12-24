@@ -566,6 +566,7 @@ it('has no reminder for the id a form block prints, or a row of the alternating 
 it('reminds about a link to the id of a form that is switched off, which the page does not draw', function (): void {
     $siteId = StorefrontCards::site();
     app(Tenancy::class)->enter($siteId, function (): void {
+        Form::query()->create(['key' => 'bao-gia', 'name' => ['vi' => 'Báo giá'], 'status' => 'active']);
         // two keys with one id: the page numbers only the forms it draws
         Form::query()->create(['key' => 'mau', 'name' => ['vi' => 'Mẫu cũ'], 'status' => 'disabled']);
         Form::query()->create(['key' => 'Mau', 'name' => ['vi' => 'Mẫu mới'], 'status' => 'active']);
@@ -576,7 +577,9 @@ it('reminds about a link to the id of a form that is switched off, which the pag
 
         expect($lost([$form('mau'), $to('lf-mau')]))->toBe(['lf-mau'])
             ->and($lost([$form('mau'), $form('Mau'), $to('lf-mau'), $to('lf-mau--2')]))->toBe(['lf-mau--2'])
-            ->and($lost([$form('Mau'), $form('khong-co'), $to('lf-mau')]))->toBe([]);
+            ->and($lost([$form('Mau'), $form('khong-co'), $to('lf-mau')]))->toBe([])
+            // the id of a key with a dash is a place too
+            ->and($lost([$form('bao-gia'), $to('lf-bao_gia')]))->toBe([]);
     });
 });
 
