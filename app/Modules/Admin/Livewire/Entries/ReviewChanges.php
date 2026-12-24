@@ -12,6 +12,7 @@ use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryTranslation;
@@ -633,9 +634,9 @@ final class ReviewChanges extends Component
             $said = $refused->getMessage();   // names what the document still lacks
         } catch (InvalidTransitionException) {
             $error = 'admin.wfb.err_stale';
-        } catch (EntryCapReachedException $full) {
+        } catch (EntryCapReachedException|SectionReadOnlyException $full) {
             $error = 'entries.err_pages_full';
-            $said = $full->getMessage();   // the number the plan holds, or «try again»
+            $said = $full->getMessage();   // the number the plan holds, «try again», or the section it does not give
         } catch (AuthorizationException) {
             $error = 'admin.wfb.err_forbidden';
         } catch (EntryNotGovernedException) {
