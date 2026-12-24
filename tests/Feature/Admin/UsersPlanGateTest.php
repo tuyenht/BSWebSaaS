@@ -283,6 +283,22 @@ it('tells a member without the permission about the permission first, then the p
         ->assertDontSee('data-state="plan"', false)->assertDontSee(__('admin.members.plan_up_title'));
 });
 
+it('answers an update sent to the website’s own address in the same order: the permission, then the plan', function (string $role, string $page): void {
+    config(['app.debug' => false]);
+    $member = planGateMember($role);
+    $snapshot = screenSnapshot((string) $this->actingAs($member)->withSession(['locale' => 'vi'])->get('http://a.test/admin/users')->assertOk()->getContent(), 'admin.users.index');
+
+    $body = (string) postLivewire('http://a.test/livewire/update', $snapshot, 'openInvite')->assertForbidden()->getContent();
+
+    expect($body)->toContain('data-te-page="'.$page.'"');
+    $page === 'lock'
+        ? expect($body)->toContain(__('errors.lock.title', ['module' => 'Thành viên']))
+        : expect($body)->not->toContain(__('errors.lock.line'));
+})->with([
+    'the owner' => ['owner', 'lock'],
+    'a member who may not manage members' => ['viewer', 'noperm'],
+]);
+
 it('shows platform staff the card too, and refuses their later requests', function (): void {
     $member = planGateMember('viewer', ['name' => 'Đỗ Thu Hà']);
     $staff = User::factory()->create();
@@ -296,13 +312,12 @@ it('shows platform staff the card too, and refuses their later requests', functi
     });
 });
 
-it('names the screen on the refusal page as the menu does', function (): void {
-    $labels = array_column(ModuleCatalog::all(), 'label', 'key')['users'];
+it('names the members and roles screens on the refusal page as the menu does, in every admin language', function (string $locale): void {
+    $labels = array_column(ModuleCatalog::all(), 'label', 'key');
 
-    foreach (['vi', 'en', 'ja'] as $locale) {
-        expect($labels[$locale])->toBe(__('admin.members.title', [], $locale));
-    }
-});
+    expect($labels['users'][$locale])->toBe(__('admin.members.title', [], $locale))
+        ->and($labels['roles'][$locale])->toBe(__('admin.roles.title', [], $locale));
+})->with(['vi', 'en', 'ja', 'zh']);
 
 it('takes nobody’s place on the website away: members keep working and an invitation sent is still accepted', function (): void {
     $owner = planGateMember('owner');

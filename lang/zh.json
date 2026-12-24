@@ -2079,6 +2079,7 @@
     "admin.roles.plan_off_title": "此网站尚未开启自定义权限组",
     "admin.roles.plan_off_text": "——请联系支持人员。",
     "admin.roles.plan_kept": "已有的权限组仍可修改和删除。",
+    "admin.roles.screen_plan_up_title": "当前套餐不包含“权限组”",
     "admin.state.back": "返回概览",
     "admin.state.entries_h1": "内容",
     "admin.state.entries_title": "您还没有查看内容的权限",

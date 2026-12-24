@@ -2079,6 +2079,7 @@
     "admin.roles.plan_off_title": "Custom roles are not turned on for this website",
     "admin.roles.plan_off_text": "— contact support.",
     "admin.roles.plan_kept": "Existing roles can still be edited and deleted.",
+    "admin.roles.screen_plan_up_title": "The current plan does not include Roles",
     "admin.state.back": "Back to the overview",
     "admin.state.entries_h1": "Content",
     "admin.state.entries_title": "You cannot view content yet",
