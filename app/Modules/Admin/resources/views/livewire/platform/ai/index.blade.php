@@ -33,7 +33,9 @@
 
         return $parts === [] ? '—' : implode(' · ', $parts);
     };
-    $empty = $catalog !== null && $manages && $catalog->providers->isEmpty();
+    // the AI may already run on the connection of the server's own settings, with no provider entered here:
+    // what it has cost is shown before the first steps are
+    $empty = $catalog !== null && $manages && $catalog->providers->isEmpty() && ($tab !== Access::OVERVIEW || $cost === 0);
 @endphp
 <div class="@container/ai flex flex-col gap-4" x-data
      x-on:aic-focus.window="$nextTick(() => requestAnimationFrame(() => { const at = document.activeElement; if (! at || at === document.body) document.getElementById($event.detail.id)?.focus(); }))">

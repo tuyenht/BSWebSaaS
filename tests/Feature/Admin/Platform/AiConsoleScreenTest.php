@@ -144,6 +144,15 @@ it('shows the first three steps while there is no provider, on every tab', funct
     aicScreen($this->admin, $tab)->assertSee(__('admin.aic.empty_title'))->assertSee(__('admin.aic.step3'))->assertDontSee(__('admin.aic.split_title'));
 })->with(['overview', 'providers', 'models', 'routes']);
 
+it('shows the administrators what the AI has cost, provider entered or not', function (): void {
+    $this->travelTo('2026-12-10 05:00:00');
+    aicMonthly(1, '2026-12-01', 7_770_000);
+    aicDaily(AiQuotaBook::ENV_CHANNEL, 'translate', '2026-12-05', 7_770_000);
+
+    aicScreen($this->admin)->assertSee('7,77 USD')->assertSee(__('admin.aic.split_title'))->assertDontSee(__('admin.aic.empty_title'));
+    aicScreen($this->admin, 'providers')->assertSee(__('admin.aic.empty_title'));
+});
+
 it('adds up the month every customer is metered by, in Vietnam time', function (): void {
     $this->travelTo('2026-12-31 18:30:00'); // 01:30 on 1 January in Vietnam
     $this->seed(AiCatalogSeeder::class);
