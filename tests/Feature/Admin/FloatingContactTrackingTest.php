@@ -76,7 +76,7 @@ function fctRow(object $test, User $admin): array
     return [html_entity_decode($m[1]), $m[3]];
 }
 
-it('names only the tools the website’s pages really tell of a tap', function (array $tools, string $mode, ?Closure $change, string $says, string $button): void {
+it('names the tools the website’s pages tell of a tap, and those saved that they do not', function (array $tools, string $mode, ?Closure $change, string $says, string $button): void {
     $admin = fctAdmin();
     fctSeed(true);
     fctTools($tools, $mode);
@@ -89,9 +89,10 @@ it('names only the tools the website’s pages really tell of a tap', function (
     'all three' => [['ga4', 'meta', 'tiktok'], 'mode', null, 'Gửi kèm tới GA4, Meta Pixel, TikTok Pixel.', 'Quản lý'],
     'a pixel alone' => [['meta'], 'mode', null, 'Gửi kèm tới Meta Pixel.', 'Quản lý'],
     'tools no page tells of a tap' => [['gads', 'gtm'], 'mode', null, FCT_NONE, 'Kết nối'],
-    'consent never asked: the pixels never run' => [['ga4', 'meta', 'tiktok'], 'off', null, 'Gửi kèm tới GA4.', 'Quản lý'],
-    'no domain of its own: the pixels never run' => [['ga4', 'meta', 'tiktok'], 'mode', fn () => DB::connection('pgsql_admin')->table('domains')->where('hostname', 'a.test')->update(['kind' => 'subdomain']), 'Gửi kèm tới GA4.', 'Quản lý'],
-    'a plan without the tools' => [['ga4', 'meta'], 'mode', fn () => DB::connection('pgsql_admin')->table('site_features')->where('site_id', 1)->where('feature_key', SiteIntegrations::FEATURE_INTEGRATIONS)->update(['value' => 'false']), FCT_NONE, 'Kết nối'],
+    'consent never asked: the pixels never run' => [['ga4', 'meta', 'tiktok'], 'off', null, 'Gửi kèm tới GA4. Đã lưu Meta Pixel, TikTok Pixel nhưng chưa chạy trên website.', 'Quản lý'],
+    'no domain of its own: the pixels never run' => [['ga4', 'meta', 'tiktok'], 'mode', fn () => DB::connection('pgsql_admin')->table('domains')->where('hostname', 'a.test')->update(['kind' => 'subdomain']), 'Gửi kèm tới GA4. Đã lưu Meta Pixel, TikTok Pixel nhưng chưa chạy trên website.', 'Quản lý'],
+    'only a pixel, no domain of its own' => [['meta'], 'mode', fn () => DB::connection('pgsql_admin')->table('domains')->where('hostname', 'a.test')->update(['kind' => 'subdomain']), 'Đã lưu Meta Pixel nhưng chưa chạy trên website; lượt bấm vẫn được đếm tại đây.', 'Xem lý do'],
+    'a plan without the tools' => [['ga4', 'meta'], 'mode', fn () => DB::connection('pgsql_admin')->table('site_features')->where('site_id', 1)->where('feature_key', SiteIntegrations::FEATURE_INTEGRATIONS)->update(['value' => 'false']), 'Đã lưu GA4, Meta Pixel nhưng chưa chạy trên website; lượt bấm vẫn được đếm tại đây.', 'Xem lý do'],
     'an id no page would print' => [['ga4'], 'mode', fn () => DB::connection('pgsql_admin')->table('site_integrations')->where('site_id', 1)->update(['public_id' => 'UA-1']), FCT_NONE, 'Kết nối'],
     'a tool switched off' => [['ga4'], 'mode', fn () => DB::connection('pgsql_admin')->table('site_integrations')->where('site_id', 1)->update(['enabled' => false]), FCT_NONE, 'Kết nối'],
     'a tracking setting never saved: no page carries a tag' => [['ga4'], 'mode', fn () => DB::connection('pgsql_admin')->table('site_settings')->where('site_id', 1)->where('group_name', 'tracking')->delete(), FCT_NONE, 'Kết nối'],

@@ -49,6 +49,11 @@ beforeEach(function (): void {
     app()->setLocale('vi');
 });
 
+// The platform's sender would stay for the next file, whose mails then try to leave through it.
+afterEach(function (): void {
+    DB::connection('pgsql_admin')->statement('truncate platform_settings restart identity cascade');
+});
+
 /** @param list<string> $permissions */
 function mailTplAdmin(array $permissions = ['settings.manage'], int $siteId = 1): User
 {
