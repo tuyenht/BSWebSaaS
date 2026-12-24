@@ -7,6 +7,8 @@ use App\Modules\Admin\Livewire\Activity\Index;
 use App\Modules\Admin\Livewire\Platform\Audit\Index as ConsoleIndex;
 use App\Modules\Admin\Support\AuditCsvExport;
 use App\Modules\Admin\Support\SiteDomains;
+use App\Modules\Audit\AuditService;
+use App\Modules\Audit\Facades\Audit;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -18,6 +20,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\OwnershipProof;
 use App\Modules\Tenancy\Jobs\ProbeDomain;
 use App\Modules\Tenancy\Models\Site;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -464,7 +467,7 @@ function actAs(User $user, string $ip, ?int $site, Closure $act): mixed
 {
     $before = request();
     auth()->login($user);
-    app()->instance('request', Request::create('http://a.test/admin', server: ['REMOTE_ADDR' => $ip, 'HTTP_USER_AGENT' => ACT_FIREFOX]));
+    app()->instance('request', Request::create($site === null ? 'http://'.config('tenancy.platform_host').'/' : 'http://a.test/admin', server: ['REMOTE_ADDR' => $ip, 'HTTP_USER_AGENT' => ACT_FIREFOX]));
     try {
         return $site === null ? $act() : app(Tenancy::class)->enter($site, $act);
     } finally {
@@ -609,12 +612,134 @@ it('names the platform, not the person, for what its staff did on the website fr
     expect(actText(actCsv($reader)))->toContain('"Nền Tảng Thử"');
 });
 
+it('still names the platform after the person has left its staff', function (): void {
+    config(['admin.brand.name' => 'Nền Tảng Thử']);
+    $reader = actMember(1, 'Ngọc Anh');
+    $bob = actMember(1, 'Bùi Văn Bờ');
+    $staff = actStaff('Phan Kỹ Thuật');
+    $record = fn () => Audit::record('cms.menu.saved', ['site_id' => 1, 'meta' => ['name' => 'Menu chính']]);
+    actAs($staff, '10.77.7.7', null, $record);
+    actAs($bob, '10.1.1.1', 1, $record);
+    [$byStaff, $byBob] = AuditLog::query()->orderBy('id')->get()->all();
+    expect($byStaff->meta)->toBe(['name' => 'Menu chính', AuditService::BY_PLATFORM => true])
+        ->and($byBob->meta)->toBe(['name' => 'Menu chính']);
+
+    app(PlatformAccess::class)->onPlatform(fn () => $staff->removeRole('super_admin'));
+    app(PlatformAccess::class)->forgetMemo();
+
+    actHoldsWithout($reader, [$byBob->ulid, $byStaff->ulid], ['Phan Kỹ Thuật', $staff->email, '10.77.7.7', AuditService::BY_PLATFORM]);
+    actScreen($reader, function (Testable $page) use ($byStaff): void {
+        $page->assertSee('Nền Tảng Thử')->assertSee('Bùi Văn Bờ');
+        expect($page->set('q', 'nen tang thu')->viewData('rows')->pluck('ulid')->all())->toBe([$byStaff->ulid]);
+    });
+});
+
+it('still names a member for their own work after they joined the platform’s staff', function (): void {
+    config(['admin.brand.name' => 'Nền Tảng Thử']);
+    $reader = actMember(1, 'Ngọc Anh');
+    $former = User::factory()->create(['name' => 'Bùi Văn Bờ']);
+    $row = actRow('cms.menu.saved', 1, ['actor_id' => $former->id, 'actor_label' => $former->email]);
+    app(PlatformAccess::class)->onPlatform(fn () => $former->assignRole('support'));
+    app(PlatformAccess::class)->forgetMemo();
+
+    actScreen($reader, function (Testable $page) use ($row): void {
+        $page->assertDontSee('Nền Tảng Thử')->assertSee('Bùi Văn Bờ');
+        expect($page->set('q', 'nen tang thu')->viewData('rows')->count())->toBe(0)
+            ->and($page->set('q', 'bui van bo')->viewData('rows')->pluck('ulid')->all())->toBe([$row->ulid]);
+    });
+});
+
+it('names the platform on rows from before the mark too, once they are marked', function (): void {
+    config(['admin.brand.name' => 'Nền Tảng Thử']);
+    $reader = actMember(1, 'Ngọc Anh');
+    $staff = actStaff('Phan Kỹ Thuật');
+    $by = ['actor_id' => $staff->id, 'actor_label' => $staff->email, 'ip_address' => '10.77.7.7', 'user_agent' => ACT_FIREFOX];
+    $empty = actRow('cms.menu.saved', 1, $by);
+    $named = actRow('cms.menu.saved', 1, ['meta' => ['name' => 'Menu chính']] + $by);
+    $issued = actRow('support.session.issued', 1, ['meta' => ['minutes' => 30]] + $by);
+    $platform = actRow('cms.menu.deleted', null, ['meta' => ['name' => 'nền tảng']] + $by);
+    $own = actRow('cms.menu.saved', 1, ['actor_id' => $reader->id, 'meta' => ['name' => 'của họ']]);
+    $inSession = actRow('cms.menu.saved', 1, ['impersonator_id' => $reader->id, 'impersonator_label' => $reader->email] + $by);
+    $colleagues = array_map(function (string $role): AuditLog {
+        $colleague = User::factory()->create();
+        app(PlatformAccess::class)->onPlatform(fn () => $colleague->assignRole($role));
+
+        return actRow('cms.menu.saved', 1, ['actor_id' => $colleague->id]);
+    }, ['support', 'billing']);
+
+    $migration = require database_path('migrations/2172_01_01_000000_mark_what_the_platforms_staff_did_on_websites.php');
+    $sent = [];
+    DB::connection('pgsql_admin')->listen(function (QueryExecuted $query) use (&$sent): void {
+        $sent[] = $query->sql;
+    });
+    $migration->up();
+    expect($sent[0] ?? null)->toBe("SET LOCAL lock_timeout = '5s'");   // no month of the log is held up by a wait
+    $migration->up();   // repeating it changes nothing
+
+    foreach ($colleagues as $row) {
+        expect($row->fresh()?->meta)->toBe([AuditService::BY_PLATFORM => true]);
+        AuditLog::on('pgsql_admin')->whereKey($row->id)->delete();
+    }
+
+    expect($empty->fresh()?->meta)->toBe([AuditService::BY_PLATFORM => true])
+        ->and($named->fresh()?->meta)->toEqual(['name' => 'Menu chính', AuditService::BY_PLATFORM => true])
+        ->and($issued->fresh()?->meta)->toBe(['minutes' => 30])
+        ->and($platform->fresh()?->meta)->toBe(['name' => 'nền tảng'])
+        ->and($own->fresh()?->meta)->toBe(['name' => 'của họ'])
+        ->and($inSession->fresh()?->meta)->toBe([]);
+
+    AuditLog::on('pgsql_admin')->whereKey([$issued->id, $own->id, $inSession->id])->delete();
+    app(PlatformAccess::class)->onPlatform(fn () => $staff->removeRole('super_admin'));
+    app(PlatformAccess::class)->forgetMemo();
+    actHoldsWithout($reader, [$named->ulid, $empty->ulid], ['Phan Kỹ Thuật', $staff->email, '10.77.7.7', AuditService::BY_PLATFORM]);
+});
+
+it('marks what the staff did while a release was under way, from the time given on', function (): void {
+    $reader = actMember(1, 'Ngọc Anh');
+    $staff = actStaff('Phan Kỹ Thuật');
+    $by = ['actor_id' => $staff->id, 'actor_label' => $staff->email];
+    $before = actRow('cms.menu.saved', 1, ['created_at' => now()->subHours(3)] + $by);
+    $during = actRow('cms.menu.saved', 1, ['created_at' => now()->subHour()] + $by);
+    $named = actRow('cms.menu.saved', 1, ['created_at' => now()->subHour(), 'meta' => ['name' => 'Menu chính']] + $by);
+    $support = actRow('support.session.issued', 1, ['created_at' => now()->subHour(), 'meta' => ['minutes' => 30]] + $by);
+    $platform = actRow('cms.menu.saved', null, ['created_at' => now()->subHour()] + $by);
+    $member = actRow('cms.menu.saved', 1, ['created_at' => now()->subHour(), 'actor_id' => $reader->id]);
+    $since = ['--since' => now()->subHours(2)->setTimezone('Asia/Ho_Chi_Minh')->toIso8601String()];
+
+    $this->artisan('audit:mark-staff-rows', $since + ['--dry-run' => true])->expectsOutput('2')->assertSuccessful();
+    expect($during->fresh()?->meta)->toBe([]);
+    $this->artisan('audit:mark-staff-rows', $since)->expectsOutput('Marked 2 row(s).')->assertSuccessful();
+    $this->artisan('audit:mark-staff-rows', $since + ['--dry-run' => true])->expectsOutput('0')->assertSuccessful();
+
+    expect($during->fresh()?->meta)->toBe([AuditService::BY_PLATFORM => true])
+        ->and($named->fresh()?->meta)->toEqual(['name' => 'Menu chính', AuditService::BY_PLATFORM => true])
+        ->and($support->fresh()?->meta)->toBe(['minutes' => 30]);
+    foreach ([$before, $platform, $member] as $row) {
+        expect($row->fresh()?->meta)->toBe([]);
+    }
+});
+
+it('refuses to mark rows from a time that is missing, unclear, long ago or still to come', function (Closure $since): void {
+    $staff = actStaff('Phan Kỹ Thuật');
+    $row = actRow('cms.menu.saved', 1, ['actor_id' => $staff->id, 'created_at' => now()->subHour()]);
+
+    $this->artisan('audit:mark-staff-rows', ['--since' => $since()])->assertFailed();
+    expect($row->fresh()?->meta)->toBe([]);
+})->with([
+    'missing' => [fn () => null],
+    'no zone' => [fn () => now()->subHours(2)->format('Y-m-d\TH:i:s')],
+    'no such date' => [fn () => '2026-13-44T09:00:00Z'],
+    'words' => [fn () => 'yesterday'],
+    'long ago' => [fn () => now()->subDays(8)->toIso8601String()],
+    'still to come' => [fn () => now()->addMinutes(5)->toIso8601String()],
+]);
+
 it('still says who from the platform worked on the website in a support session, on its own rows only', function (): void {
     $reader = actMember(1, 'Ngọc Anh');
     $staff = actStaff('Phan Hỗ Trợ');
     $session = (string) Str::ulid();
     $by = ['impersonator_id' => $staff->id, 'impersonator_label' => $staff->email, 'support_session_ulid' => $session, 'ip_address' => '10.88.8.8', 'user_agent' => ACT_FIREFOX];
-    actRow('cms.menu.deleted', 1, ['actor_id' => $staff->id, 'ip_address' => '10.77.7.7', 'meta' => ['name' => 'từ bảng điều khiển']]);
+    actRow('cms.menu.deleted', 1, ['actor_id' => $staff->id, 'ip_address' => '10.77.7.7', 'meta' => ['name' => 'từ bảng điều khiển', AuditService::BY_PLATFORM => true]]);
     $issued = actRow('support.session.issued', 1, ['actor_id' => $staff->id, 'support_session_ulid' => $session, 'ip_address' => '10.88.8.8',
         'meta' => ['reason' => 'Sửa trình đơn', 'minutes' => 30, 'member' => 'ngoc.anh@a.example']]);
     $saved = actRow('cms.menu.saved', 1, ['actor_id' => $reader->id, 'meta' => ['name' => 'đầu trang']] + $by);

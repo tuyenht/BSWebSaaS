@@ -100,8 +100,11 @@
                 class="flex min-h-menu-row w-full items-center gap-2.5 px-4 py-2 text-body text-text transition-colors hover:bg-surface-hover any-pointer-coarse:min-h-menu-row-touch">
             <x-bs-admin::icon name="ri-palette" class="size-4 text-text-muted" />
             {{ __('admin.appearance') }}
-            <span class="ms-auto text-caption text-text-muted"
-                  x-text="$store.adminTheme.state.scheme === 'dark' ? @js(__('admin.theme_dark')) : @js(__('admin.theme_light'))">{{ __('admin.theme_light') }}</span>
+            {{-- the scheme, a larger text size by name, and whether that size is the website's --}}
+            <span class="ms-auto text-end text-caption text-text-muted" data-look-meta
+                  x-text="($store.adminTheme.schemeAuto ? @js(__('admin.account.scheme_auto')) : ($store.adminTheme.state.scheme === 'dark' ? @js(__('admin.theme_dark')) : @js(__('admin.theme_light'))))
+                      + ({ lg: @js(' · '.__('admin.look_meta_lg')), xl: @js(' · '.__('admin.look_meta_xl')), xxl: @js(' · '.__('admin.look_meta_xxl')) }[$store.adminTheme.state.text_size] ?? '')
+                      + ($store.adminTheme.ownTextSize ? '' : @js(' '.__('admin.account.fs_site')))">{{ __('admin.theme_light') }}</span>
         </button>
 
         {{-- The admin's own language: opens the list in place (the current one is ticked). --}}

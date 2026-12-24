@@ -23,7 +23,39 @@
     $chip = fn (bool $done): string => 'inline-flex min-w-[30px] items-center justify-center rounded px-1.5 py-0.5 text-[calc(0.75rem+var(--user-text-boost))] font-bold '
         .($done ? 'border border-success-text/35 bg-success-soft text-success-text' : 'border border-dashed border-text-faint bg-surface text-text-muted');
 @endphp
-<div class="flex flex-col gap-3.5">
+{{-- The AI run (Concerns\TranslatesMailTemplates) lives on the root, so it goes on when the editor opens or
+     closes: the plan, then one part after another (a template in one language each), then the stored text drawn.
+     A part whose answer never came may have been written and charged: it is told so, and the run ends. --}}
+<div class="flex flex-col gap-3.5" x-data="{
+    aiBusy: false,
+    aiTexts: {{ \Illuminate\Support\Js::from(['failed' => __('entries.ai.err_failed'), 'lost' => __('admin.mt_ai_no_reply'), 'done' => __('admin.mt_ai_done'), 'unsaved' => __('entries.ai.err_unsaved')]) }},
+    {{-- the result stays until closed too: it says the mails use the translation at once, and a phone shows that nowhere else --}}
+    aiToast(text, error) { $dispatch('bs-toast', { text, icon: error ? 'error' : undefined, stay: true, close: {{ \Illuminate\Support\Js::from(__('admin.close')) }} }) },
+    aiNum(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.') },
+    aiDirty() { const el = $root.querySelector('[data-mt-editor]'); return el ? !! window.Alpine.$data(el).dirty : false },
+    async aiRun(key, lang) {
+        if (this.aiBusy) return;
+        if (this.aiDirty()) { this.aiToast(this.aiTexts.unsaved, true); return }
+        this.aiBusy = true;
+        const at = $wire.lang, filled = [], keys = new Set(), said = new Set();
+        let words = 0, left = 0, plan = null;
+        try { plan = await $wire.aiPlan(key, lang) } catch (e) {}
+        if (! plan || ! plan.ok) { said.add(plan ? plan.message : this.aiTexts.failed) }
+        for (const job of plan && plan.ok ? plan.jobs : []) {
+            let part = null;
+            try { part = await $wire.aiPart(job.key, job.lang) } catch (e) {}
+            if (part && part.ok) { filled.push(job.lang); keys.add(job.key); words += part.words; left = part.left ?? 0; continue }
+            said.add(part ? part.message : this.aiTexts.lost);
+            if (! part || part.stop) break;
+        }
+        const show = key !== null && $wire.editing === key && $wire.lang === at && filled.length && ! filled.includes(at) ? filled[0] : null;
+        try { await (this.aiDirty() ? $wire.$refresh() : $wire.aiShow(show)) } catch (e) {}
+        this.aiBusy = false;
+        $nextTick(() => { if (document.activeElement === document.body) $root.querySelector('[data-mt-ai]')?.focus() });
+        const done = keys.size ? this.aiTexts.done.replace(':count', keys.size).replace(':words', this.aiNum(words)).replace(':left', this.aiNum(left)) : '';
+        this.aiToast([done, ...said].filter(Boolean).join(' '), said.size > 0);
+    },
+}">
     @if ($editor === null)
         {{-- The list --}}
         <section class="{{ $card }} overflow-hidden" aria-label="{{ __('admin.em_tab_tpl') }}" x-data="{
@@ -32,7 +64,7 @@
             hit(el) { const q = this.fold(this.q); return q === '' || this.fold(el.dataset.hay).includes(q); },
             asked() { return this.fold(this.q) !== ''; },
             {{-- the filter changes on the server, after this data was set: read which empty state is drawn --}}
-            emptyLine() { const line = this.$root.querySelector('[data-empty=both]') ? @js(__('admin.mt_empty_both', ['q' => ':q'])) : @js(__('admin.mt_empty_q', ['q' => ':q'])); return line.replace(':q', () => this.q.trim()); },
+            emptyLine() { const line = $root.querySelector('[data-empty=both]') ? @js(__('admin.mt_empty_both', ['q' => ':q'])) : @js(__('admin.mt_empty_q', ['q' => ':q'])); return line.replace(':q', () => this.q.trim()); },
             none() { return this.asked() && ! Array.from($el.querySelectorAll('[data-hay]')).some((r) => this.hit(r)); },
             anyIn(g) { return Array.from(g.querySelectorAll('[data-hay]')).some((r) => this.hit(r)); },
         }">
@@ -53,6 +85,17 @@
                         </button>
                     @endforeach
                 </div>
+                @if ($ai !== null)
+                    <span class="w-px shrink-0 self-stretch bg-border-strong @max-[58.125rem]:hidden" aria-hidden="true"></span>
+                    <div class="flex max-w-full min-w-0 flex-wrap items-center gap-[9px]">
+                        @if ($ai['quota'] !== null)
+                            <span title="{{ $ai['quotaTip'] }}" @class(['inline-flex max-w-full items-center gap-[5px] text-[calc(0.75rem+var(--user-text-boost))] leading-[1.4] font-medium', 'text-danger-text' => $ai['out'], 'text-warning-text' => $ai['low'] && ! $ai['out'], 'text-text-muted' => ! $ai['low'] && ! $ai['out']])>
+                                <x-bs-admin::icon name="ri-sparkling-2" class="{{ $xs }}" />{{ $ai['quota'] }}
+                            </span>
+                        @endif
+                        @include('admin::livewire.partials.mail-ai-button', ['ai' => $ai, 'run' => 'aiRun(null, null)'])
+                    </div>
+                @endif
             </div>
 
             @if ($groups !== [])
@@ -195,7 +238,7 @@
                 ],
             ];
         @endphp
-        <div wire:key="tpl-ed-{{ $editor['key'] }}-{{ $lang }}-{{ $version }}" x-ignore wire:ignore.self data-bs-lazy="bsEmailTpl" data-bs-lazy-keep
+        <div wire:key="tpl-ed-{{ $editor['key'] }}-{{ $lang }}-{{ $version }}" data-mt-editor x-ignore wire:ignore.self data-bs-lazy="bsEmailTpl" data-bs-lazy-keep
              x-data="bsEmailTpl({{ \Illuminate\Support\Js::from($cfg) }})" class="flex flex-col gap-3.5">
             <p data-bs-lazy-wait x-show="false" class="m-0 text-caption text-text-muted">{{ __('admin.mt_loading') }}</p>
             <x-bs-admin::alert color="danger" icon="ri-wifi-off" data-bs-lazy-error x-show="false">
@@ -254,18 +297,23 @@
                     <x-bs-admin::icon name="ri-user-received-2" class="{{ $sm }}" /><span>{{ __('admin.mt_no_i18n') }}</span>
                 </p>
             @elseif (count($editor['languages']) > 1)
+                <div class="flex flex-wrap items-center gap-3.5">
                 <div role="group" aria-label="{{ __('admin.mt_langs_aria') }}" class="flex flex-wrap items-center gap-1.5">
                     @foreach ($editor['languages'] as $lg)
                         <button type="button" wire:key="tl-{{ $lg['code'] }}" x-on:click="pickLang(@js($lg['code']))" aria-pressed="{{ $lg['code'] === $lang ? 'true' : 'false' }}"
-                                title="{{ __($lg['done'] ? 'admin.mt_lang_done' : 'admin.mt_lang_missing', ['code' => $lg['name']]) }}"
+                                title="{{ $lg['title'] }}"
                                 class="hit-area inline-flex min-h-control cursor-pointer items-center gap-1.5 rounded-md border border-border-strong bg-surface-muted px-3.5 text-[calc(0.8125rem+var(--user-text-boost))] font-medium whitespace-nowrap text-text-muted hover:bg-surface-hover aria-pressed:border-primary-text aria-pressed:bg-surface aria-pressed:font-semibold aria-pressed:text-text-strong any-pointer-coarse:min-h-hit {{ $focus }}">
-                            <span @class(['size-2 shrink-0 rounded-full', 'bg-success-base' => $lg['done'], 'border border-dashed border-text-faint' => ! $lg['done']]) aria-hidden="true"></span>
+                            <span @class(['size-2 shrink-0 rounded-full', 'bg-success-base' => in_array($lg['kind'], ['src', 'ok'], true), 'bg-warning-base' => $lg['kind'] === 'partial', 'border border-dashed border-text-faint' => $lg['kind'] === 'empty']) aria-hidden="true"></span>
                             {{ $lg['name'] }}
                             @if ($lg['source'])
                                 <x-bs-admin::icon name="ri-star-fill" class="{{ $xs }} text-warning-text" /><span class="sr-only">({{ __('admin.mt_src_lang') }})</span>
                             @endif
                         </button>
                     @endforeach
+                </div>
+                @if ($editor['ai'] !== null)
+                    @include('admin::livewire.partials.mail-ai-button', ['ai' => $editor['ai'], 'run' => 'aiRun('.\Illuminate\Support\Js::from($editor['key']).', '.\Illuminate\Support\Js::from($editor['ai']['target']).')'])
+                @endif
                 </div>
             @endif
             @if ($editor['fromDefault'])

@@ -18,15 +18,18 @@ use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Actions\AssignRole;
 use App\Modules\Rbac\Actions\RevokeRole;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Events\SiteMembershipChanged;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Rbac\Support\PlatformStaffRoster;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\SiteFeature;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Livewire\Livewire;
 
 /*
@@ -583,17 +586,17 @@ it('leaves limits alone for a role granted or revoked on another site', function
 });
 
 it('grants and revokes a platform role without announcing a site membership', function (): void {
-    $staff = User::factory()->create();
-    app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('super_admin'));
     $helper = User::factory()->create();
-    $support = app(PlatformAccess::class)->onPlatform(fn () => Role::query()->withoutGlobalScopes()->where('site_id', 0)->where('name', 'support')->firstOrFail());
+    $roster = app(PlatformStaffRoster::class);
+    Event::fake([SiteMembershipChanged::class]);
 
-    app(PlatformAccess::class)->onPlatform(fn () => app(AssignRole::class)->handle($staff, $helper, $support));
-    $held = app(PlatformAccess::class)->onPlatform(fn () => $helper->fresh()?->roles()->pluck('name')->all());
-    app(PlatformAccess::class)->onPlatform(fn () => app(RevokeRole::class)->handle($staff, $helper, $support));
+    $roster->setRole($helper, 'support');
+    $held = $roster->roleOf($helper);
+    $roster->setRole($helper, null);
 
-    expect($held)->toBe(['support'])
-        ->and(app(PlatformAccess::class)->onPlatform(fn () => $helper->fresh()?->roles()->count()))->toBe(0);
+    expect($held)->toBe('support')
+        ->and($roster->roleOf($helper))->toBeNull();
+    Event::assertNotDispatched(SiteMembershipChanged::class);
 });
 
 it('refuses to set limits during a support session', function (): void {

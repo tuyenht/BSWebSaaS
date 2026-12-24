@@ -14,6 +14,7 @@ use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
@@ -459,6 +460,10 @@ trait EditsPendingChange
                 $this->addError('workflow', $full->getMessage());
 
                 return;
+            } catch (PublishBlockedException $blocked) {
+                $this->blocked($blocked);   // the change still holds an error of «Kiểm tra trước khi đăng»
+
+                return;
             } catch (AuthorizationException $refused) {
                 $this->addError('workflow', SectionReadOnlyException::said($refused) ?? Cast::string(__('admin.wfb.err_forbidden')));
 
@@ -604,6 +609,10 @@ trait EditsPendingChange
             return false;
         } catch (EntryCapReachedException $full) {
             $this->addError('workflow', $full->getMessage());
+
+            return false;
+        } catch (PublishBlockedException $blocked) {
+            $this->blocked($blocked);
 
             return false;
         } catch (AuthorizationException $refused) {

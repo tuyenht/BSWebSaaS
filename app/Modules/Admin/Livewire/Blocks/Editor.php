@@ -13,6 +13,7 @@ use App\Modules\Cms\Actions\ContentBlocks\PublishContentBlock;
 use App\Modules\Cms\Actions\ContentBlocks\SaveContentBlockBody;
 use App\Modules\Cms\ContentBlocks\ContentBlockVersion;
 use App\Modules\Cms\Exceptions\ContentBlockChangeRejectedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\ContentBlockTranslation;
 use App\Modules\Cms\Queries\ContentBlockUsages;
@@ -193,6 +194,11 @@ final class Editor extends Component
             $this->toast(__(self::refusalKey($e->reason)), 'error');
 
             return false;
+        } catch (PublishBlockedException $blocked) {
+            $this->addError('blocks', $blocked->summary());
+            $this->toast(__('blocks.err_body'), 'error');
+
+            return false;
         } catch (AuthorizationException) {
             $this->toast(__('blocks.toast_cannot'), 'error');
 
@@ -215,6 +221,10 @@ final class Editor extends Component
             app(PublishContentBlock::class)->handle($this->actingUser(), $this->block(), true);
         } catch (ContentBlockChangeRejectedException $e) {
             $this->toast(__(self::refusalKey($e->reason)), 'error');
+
+            return;
+        } catch (PublishBlockedException $blocked) {
+            $this->addError('blocks', $blocked->summary());   // saved, still a draft
 
             return;
         } catch (AuthorizationException) {
