@@ -6,7 +6,6 @@ use App\Modules\Admin\Errors\SupportChannels;
 use App\Modules\Admin\Livewire\Concerns\ManagesGoogleSteps;
 use App\Modules\Admin\Support\Dashboard\DashboardReader;
 use App\Modules\Admin\Support\Dashboard\StatCards;
-use App\Modules\Admin\Support\Dashboard\StorageCard;
 use App\Modules\Admin\Support\Dashboard\TrialRoom;
 use App\Modules\Admin\Support\GoogleSteps;
 use App\Modules\Admin\Support\SiteReopenedNotice;
@@ -180,7 +179,7 @@ final class Dashboard extends Component
         // showing (a brand-new website finds «Gắn tên miền riêng» there first): two reads, none before.
         $google = $user->can('settings.manage') && ! $startShow ? ['data' => app(GoogleSteps::class)->read(), 'domains' => GoogleSteps::domainsLink()] : null;
 
-        // Dung lượng thư viện — for whoever runs the website's settings, locked while the website has
+        // Dung lượng đã dùng — for whoever runs the website's settings, locked while the website has
         // no media library; one statement (the library meter's running totals and the plan's limit).
         // A link to the library only for those who may open it.
         $storage = $user->can('settings.manage') ? $this->storage(in_array('media', $modules, true), $user->can('media.view')) : null;
@@ -287,11 +286,12 @@ final class Dashboard extends Component
     }
 
     /**
-     * The «Dung lượng thư viện» card: its figures (StorageCard) when the media module is on, read in
-     * a savepoint like every card; else locked, with the plans offered only while the platform
-     * invites upgrades (read in a savepoint too: when it cannot be read the lock offers nothing).
+     * The «Dung lượng đã dùng» card: the library meter's own figures (MediaStorage::figures()) when the
+     * media module is on, read in a savepoint like every card; else locked, with the plans offered only
+     * while the platform invites upgrades (read in a savepoint too: when it cannot be read the lock
+     * offers nothing).
      *
-     * @return array{locked: bool, upsell: bool, link: bool, read: array{ok: bool, data: array{pct: int, warn: bool, used: string, limit: string}|null}|null}
+     * @return array{locked: bool, upsell: bool, link: bool, read: array{ok: bool, data: array{pct: int, over: bool, warn: bool, used: string, limit: string, left: string}|null}|null}
      */
     private function storage(bool $mediaOn, bool $link): array
     {
@@ -303,7 +303,7 @@ final class Dashboard extends Component
         return ['locked' => false, 'upsell' => false, 'link' => $link, 'read' => $this->read(function () use ($locale): array {
             $usage = app(MediaStorage::class)->usage();
 
-            return StorageCard::figures($usage['used'], $usage['limit'], $locale);
+            return MediaStorage::figures($usage['used'], $usage['limit'], $locale);
         })];
     }
 

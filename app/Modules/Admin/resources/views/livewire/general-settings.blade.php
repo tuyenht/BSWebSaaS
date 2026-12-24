@@ -118,8 +118,8 @@
                                                  class="rounded-lg border border-border bg-surface px-3 py-2.5 text-caption leading-relaxed text-text [overflow-wrap:break-word]">{{ $hint }}</div>
                                         @endif
                                     </div>
-                                    <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $form[$key] === true ? 'true' : 'false' }}" aria-labelledby="{{ $fid }}-l"
-                                            @if ($locked) aria-disabled="true" disabled @else wire:click="toggleMoit" @endif></button>
+                                    <x-bs-admin::switch :checked="$form[$key] === true" aria-labelledby="{{ $fid }}-l"
+                                        :disabled="$locked" wire:click="toggleMoit" />
                                 </div>
                                 @continue
                             @endif
@@ -128,7 +128,7 @@
                                 <span class="flex min-h-control flex-wrap items-center gap-x-[7px] max-md:min-h-7 gap-y-1 text-[calc(0.8125rem+var(--user-text-boost))] font-medium text-text-strong">
                                     <label for="{{ $fid }}" class="cursor-pointer">{{ $label }}</label>
                                     @if ($perLang && $multi)
-                                        <span class="inline-flex shrink-0 items-center rounded-sm bg-primary-soft px-1.5 py-px text-caption font-bold text-primary-text uppercase">{{ $lang }}</span>
+                                        <span class="inline-flex shrink-0 items-center rounded-sm bg-primary-soft px-1.5 py-px text-caption font-bold text-primary-text">{{ \App\Modules\Admin\Support\LangName::short($lang) }}</span>
                                     @endif
                                     @if ($locked)
                                         <span class="inline-flex shrink-0 items-center gap-1 rounded-sm bg-surface-muted px-1.5 py-px text-caption font-bold text-text-muted" title="{{ __('admin.gs.shared_title') }}">

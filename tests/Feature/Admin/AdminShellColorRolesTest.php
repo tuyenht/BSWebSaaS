@@ -38,7 +38,7 @@ it('titles every Customizer group in the muted role', function (): void {
     preg_match_all('/<legend class="([^"]*)"/', (string) $html, $legends);
 
     expect($legends[1])->not->toBeEmpty()
-        ->each->toContain('text-body-muted');
+        ->each->toContain('text-text-muted');
 });
 
 it('rings focus in the white ink of the navy Customizer header, not the navy accent', function (): void {

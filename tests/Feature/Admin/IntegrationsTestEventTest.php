@@ -4,11 +4,13 @@ use App\Modules\Admin\Livewire\IntegrationsSettings;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Contracts\SecretBox;
+use App\Modules\Storefront\Tracking\AdPixels;
 use App\Modules\Storefront\Tracking\GoogleTag;
 use App\Modules\Storefront\Tracking\Leads\LeadDestinations;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Storefront\Tracking\TestEvent;
 use App\Modules\Storefront\Tracking\TestEventOutcome;
+use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteSetting;
@@ -168,6 +170,7 @@ it('asks to save first when the tool, its token or the server switch changed in 
 
 it('allows five tests a minute per member and website', function (): void {
     iteTool('meta', ITE_META, ITE_TOKEN);
+    iteAsks('mode');
     Http::fake([ITE_PIXEL.'*' => Http::response(['id' => ITE_META])]);
     $admin = iteAdmin();
 
@@ -253,6 +256,7 @@ it('says GA4 refused the test on a client error, and to try later when it is too
 
 it('checks a Meta token by reading its pixel, with the token in the header only', function (): void {
     iteTool('meta', ITE_META, ITE_TOKEN);
+    iteAsks('mode');
     Http::fake([ITE_PIXEL.'*' => Http::response(['id' => ITE_META])]);
 
     expect(iteTest('meta'))->toBe([ITE_META_OK, 'success']);
@@ -294,21 +298,148 @@ it('asks to try later when Meta is throttling, never to check the id and key', f
     'HTTP 429, whatever the code' => [429, 190],
 ]);
 
-it('sends nothing to TikTok and says its tag is not on the website yet', function (): void {
+/** Saves website 1's consent mode and server switch, and puts it on its own domain or on its platform subdomain. */
+function iteAsks(string $mode, bool $ownDomain = true, bool $server = false): void
+{
+    DB::connection('pgsql_admin')->table('domains')->where('site_id', 1)->update(['kind' => $ownDomain ? 'custom' : 'subdomain']);
+    app(SiteResolver::class)->forgetSite(1);   // as a change of its domains does
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('group_name', 'tracking')->update(['value' => json_encode(['consent_mode' => $mode, 'server_side' => $server, 'consent_off_at' => null])]));
+}
+
+it('sends nothing to TikTok and says its tag runs only on the website’s own domain', function (): void {
     iteTool('tiktok', ITE_TIKTOK, ITE_TIKTOK_TOKEN);
     iteServer(true, true);
 
-    expect(iteTest('tiktok'))->toBe(['TikTok Pixel đã lưu đúng, nhưng website chưa gắn mã của công cụ này lên trang. Mã sẽ được gắn ở bản cập nhật sau; bạn không cần làm gì thêm.', 'info']);
+    $html = itePage(fn (Testable $page): string => $page->call('sendTest', 'tiktok')->assertSet('toast', '')->html());
+
+    expect($html)->toContain('data-int-needs-domain')
+        ->toContain('Mã TikTok Pixel chỉ chạy khi địa chỉ chính của website là tên miền riêng. Kết nối tên miền riêng và đặt làm địa chỉ chính để dùng công cụ này.');
     Http::assertNothingSent();
 });
 
-it('checks the tag a visitor who never consented gets: printed, waiting for a consent notice, or missing', function (): void {
+it('says the own domain is missing though Meta takes the key, and a refused key first', function (): void {
+    iteTool('meta', ITE_META, ITE_TOKEN);
+    iteAsks('mode', ownDomain: false);
+    Http::fakeSequence(ITE_PIXEL.'*')->push(['id' => ITE_META])->push(['error' => ['code' => 190, 'message' => 'Invalid OAuth access token']], 400);
+
+    $html = itePage(fn (Testable $page): string => $page->call('sendTest', 'meta')->assertSet('toast', '')->html());
+    expect($html)->toContain('data-int-needs-domain')
+        ->and(iteTest('meta')[1])->toBe('error');
+});
+
+it('says asking for consent is off though Meta takes the key', function (): void {
+    iteTool('meta', ITE_META, ITE_TOKEN);
+    iteAsks('off');
+    Http::fake([ITE_PIXEL.'*' => Http::response(['id' => ITE_META])]);
+
+    expect(iteTest('meta'))->toBe(['Website đang tắt hỏi đồng ý cookie nên mã Meta Pixel (Facebook) không chạy với khách nào. Bật hỏi đồng ý để dùng công cụ này.', 'info']);
+});
+
+it('says what a tag that needs the visitor’s consent is waiting for, as it is on that website', function (string $tool, string $id, string $mode, bool $ownDomain, TestEventOutcome $outcome, string $says): void {
+    iteTool($tool, $id);
+    iteAsks($mode, $ownDomain);
+
+    // a missing own domain is said under the tool and stays there; the other two are passing notices
+    if ($outcome === TestEventOutcome::NeedsOwnDomain) {
+        $html = itePage(fn (Testable $page): string => $page->call('sendTest', $tool)->assertSet('toast', '')->html());
+        expect($html)->toContain('data-int-needs-domain')->toContain($says);
+    } else {
+        expect(iteTest($tool))->toBe([$says, 'info']);
+    }
+    expect(app(Tenancy::class)->enter(1, fn () => app(TestEvent::class)->run($tool)['outcome']))->toBe($outcome);
+    Http::assertNothingSent();
+})->with([
+    'Meta, asked' => ['meta', ITE_META, 'mode', true, TestEventOutcome::WaitingConsent, 'Mã Meta Pixel (Facebook) đã có trên website và chỉ chạy khi khách đồng ý cookie quảng cáo. Vì vậy bài thử này không gửi được sự kiện.'],
+    'TikTok, asked strictly' => ['tiktok', ITE_TIKTOK, 'strict', true, TestEventOutcome::WaitingConsent, 'Mã TikTok Pixel đã có trên website và chỉ chạy khi khách đồng ý cookie quảng cáo. Vì vậy bài thử này không gửi được sự kiện.'],
+    'Google Ads, asked, a platform subdomain too' => ['gads', ITE_GADS, 'mode', false, TestEventOutcome::WaitingConsent, 'Mã Google Ads đã có trên website và chỉ chạy khi khách đồng ý cookie quảng cáo. Vì vậy bài thử này không gửi được sự kiện.'],
+    'Meta, never asked' => ['meta', ITE_META, 'off', true, TestEventOutcome::ConsentOff, 'Website đang tắt hỏi đồng ý cookie nên mã Meta Pixel (Facebook) không chạy với khách nào. Bật hỏi đồng ý để dùng công cụ này.'],
+    'Google Ads, never asked' => ['gads', ITE_GADS, 'off', false, TestEventOutcome::ConsentOff, 'Website đang tắt hỏi đồng ý cookie nên mã Google Ads không chạy với khách nào. Bật hỏi đồng ý để dùng công cụ này.'],
+    'Meta, a platform subdomain' => ['meta', ITE_META, 'mode', false, TestEventOutcome::NeedsOwnDomain, 'Mã Meta Pixel (Facebook) chỉ chạy khi địa chỉ chính của website là tên miền riêng. Kết nối tên miền riêng và đặt làm địa chỉ chính để dùng công cụ này.'],
+]);
+
+it('finds on the public page what each sentence says: the pixel’s id beside a notice that asks, or no id at all', function (string $mode, bool $ownDomain, bool $dialog, bool $pixel): void {
+    iteTool('meta', ITE_META);
+    iteAsks($mode, $ownDomain);
+    seedHomepage(1, 'Trang chủ');
+    app()->forgetScopedInstances();
+
+    $html = (string) $this->get('http://a.test/')->assertOk()->getContent();
+    expect([str_contains($html, 'data-sf-consent-bar'), str_contains($html, ITE_META)])->toBe([$dialog, $pixel]);
+})->with([
+    'asked on its own domain' => ['mode', true, true, true],
+    'never asked' => ['off', true, false, false],
+    'a platform subdomain' => ['mode', false, true, false],
+]);
+
+it('says the three sentences in each of the admin’s languages, none the same as another', function (): void {
+    foreach (['vi', 'en', 'ja', 'zh'] as $locale) {
+        $said = array_map(
+            fn (TestEventOutcome $outcome): string => (string) __('admin.int.test_'.$outcome->value, ['name' => 'Meta Pixel'], $locale),
+            [TestEventOutcome::WaitingConsent, TestEventOutcome::ConsentOff, TestEventOutcome::NeedsOwnDomain, TestEventOutcome::NotPrinted],
+        );
+        expect(array_unique($said))->toHaveCount(4);
+        foreach ($said as $sentence) {
+            expect($sentence)->toContain('Meta Pixel')->not->toContain('admin.int');
+        }
+    }
+});
+
+it('tells what a pixel gets from the website’s settings and address, and asks for the address only for a pixel', function (): void {
+    iteTool('meta', ITE_META);
+    iteTool('zalo', '1234567890');
+    $on = fn (bool $runs): ?string => AdPixels::visitorStatus('meta', app(StorefrontSettings::class), fn (): bool => $runs);
+
+    app(Tenancy::class)->enter(1, function () use ($on): void {
+        expect(app(TestEvent::class)->run('zalo')['outcome'])->toBe(TestEventOutcome::NotPrinted)
+            ->and($on(false))->toBe(AdPixels::NEEDS_OWN_DOMAIN)
+            ->and($on(true))->toBe('held')
+            ->and(AdPixels::visitorStatus('zalo', app(StorefrontSettings::class), fn (): bool => throw new RuntimeException('the address is not asked for')))->toBeNull();
+        SiteSetting::query()->where('group_name', 'tracking')->delete();
+        app(StorefrontSettings::class)->forget();
+        expect($on(true))->toBe('absent');
+    });
+});
+
+it('counts no data collected for a pixel without its id on a platform subdomain', function (): void {
+    iteAsks('mode', ownDomain: false);
+
+    $cats = fn (): array => itePage(fn (Testable $page): array => $page->call('toggle', 'meta')->viewData('board')['cats']);
+    expect($cats())->toBe([]);
+    iteAsks('mode');
+    app()->forgetScopedInstances();
+    expect($cats())->toBe(['marketing']);
+});
+
+it('counts a pixel the pages carry in the browser’s total, the server switch on or off, and one they do not carry never', function (): void {
+    iteTool('meta', ITE_META);
+    iteTool('tiktok', ITE_TIKTOK);
+    iteTool('ga4', ITE_GA4);
+    $board = function (bool $server, string $mode = 'mode', bool $ownDomain = true): array {
+        iteAsks($mode, $ownDomain, $server);
+        app()->forgetScopedInstances();
+
+        return itePage(fn (Testable $page): array => $page->viewData('board'));
+    };
+    iteServer(true, true);   // the plan has the server switch
+    $pixels = 41 + 38;   // 116 and 109 KB, at the share counted for a tag that waits until the page is idle
+
+    expect($board(true)['kb'])->toBe($pixels + 8)   // + the server switch's own small script; Google Analytics is off the browser
+        ->and($board(true)['origins'])->toBe(['connect.facebook.net', 'analytics.tiktok.com'])
+        ->and($board(false)['kb'])->toBe($pixels + 10)   // + Google Analytics
+        // the pixels alone take it over budget: said as such, with no promise the server switch would fix it
+        ->and($board(false)['hint'])->toBe(__('admin.int.cwv_over_ads'))
+        ->and($board(true, 'off')['kb'])->toBe(8)
+        ->and($board(true, ownDomain: false)['kb'])->toBe(8)
+        ->and($board(false, ownDomain: false)['kb'])->toBe(10);
+});
+
+it('checks the tag a visitor who never consented gets: printed, waiting for their consent, or missing', function (): void {
     iteTool('ga4', ITE_GA4);
     iteTool('gads', ITE_GADS);
 
     expect(iteTest('ga4'))->toBe(['Mã Google Analytics 4 đã có trên website. Số liệu sẽ về khi có khách vào trang.', 'success'])
-        // no consent notice is shown yet, so nothing can grant ads: an info, not a success
-        ->and(iteTest('gads'))->toBe(['Mã Google Ads đã có trên website nhưng đang chờ khách đồng ý qua thông báo xin phép. Website chưa hiển thị thông báo này, nên hiện mã chưa chạy.', 'info']);
+        // nothing runs before the visitor allows ads: an info, not a success
+        ->and(iteTest('gads'))->toBe(['Mã Google Ads đã có trên website và chỉ chạy khi khách đồng ý cookie quảng cáo. Vì vậy bài thử này không gửi được sự kiện.', 'info']);
 
     // the tracking setting is what the page's printer reads first: without it no tag is printed
     app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('group_name', 'tracking')->delete());
@@ -334,6 +465,7 @@ it('runs the server check of a server-only token only with the server switch and
 
 it('checks a Meta token without the server switch, as a lead is sent', function (): void {
     iteTool('meta', ITE_META, ITE_TOKEN);
+    iteAsks('mode');
     iteServer(false, false);
     Http::fake([ITE_PIXEL.'*' => Http::response(['id' => ITE_META])]);
 
@@ -397,6 +529,7 @@ it('leaves the request\'s own tag printer untouched: it still prints nothing', f
 
 it('reads the database only before it calls the platform, never while or after', function (string $tool, string $url, array $body): void {
     iteTool($tool, $tool === 'ga4' ? ITE_GA4 : ITE_META, $tool === 'ga4' ? ITE_SECRET : ITE_TOKEN);
+    iteAsks('mode');
     iteServer(true, true);
     $running = false;
     $called = false;

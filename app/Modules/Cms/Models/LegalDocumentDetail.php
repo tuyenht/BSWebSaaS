@@ -9,6 +9,7 @@ use App\Modules\Cms\Support\EntrySearchWords;
 use App\Modules\Tenancy\Concerns\BelongsToSite;
 use App\Modules\Tenancy\Context\SiteTime;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -90,12 +91,39 @@ class LegalDocumentDetail extends Model
     }
 
     /**
-     * «Chưa có hiệu lực»: the day the document takes effect is still to come, in the website's time zone.
-     * Worked out when it is read, never stored, so it ends by itself at midnight there.
+     * «Chưa có hiệu lực»: a document marked in force whose day it takes effect (inForceFrom()) is still to
+     * come, in the website's time zone. Worked out when it is read, never stored, so it ends by itself at
+     * midnight there. whereState() is the same rule as a query.
      */
     public function notYetInForce(): bool
     {
-        return $this->effective_on !== null && $this->effective_on->toDateString() > app(SiteTime::class)->now()->toDateString();
+        $from = $this->inForceFrom();
+
+        return $this->validity === LegalDocumentValidity::InForce && $from !== null && $from->toDateString() > self::today();
+    }
+
+    /**
+     * Narrows a query to the documents in one state: `not_yet` (notYetInForce()), `in_force` (marked in
+     * force and not `not_yet`, one with neither day included), `partial` or `expired`. Any other value
+     * matches nothing.
+     *
+     * @param  Builder<self>  $query
+     */
+    public static function whereState(Builder $query, string $state): void
+    {
+        $from = 'coalesce(effective_on, issued_on)';
+        match ($state) {
+            'not_yet' => $query->where('validity', LegalDocumentValidity::InForce->value)->whereRaw("{$from} > ?", [self::today()]),
+            'in_force' => $query->where('validity', LegalDocumentValidity::InForce->value)
+                ->where(static fn (Builder $q) => $q->whereRaw("{$from} is null")->orWhereRaw("{$from} <= ?", [self::today()])),
+            LegalDocumentValidity::Partial->value, LegalDocumentValidity::Expired->value => $query->where('validity', $state),
+            default => $query->whereRaw('false'),
+        };
+    }
+
+    private static function today(): string
+    {
+        return app(SiteTime::class)->now()->toDateString();
     }
 
     /** The day the document takes effect: the one set, else the day it was issued (null: neither is set). */

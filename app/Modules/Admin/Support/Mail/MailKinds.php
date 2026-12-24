@@ -13,8 +13,11 @@ use App\Modules\Admin\Notifications\LeadAcknowledgementNotification;
 use App\Modules\Admin\Notifications\MemberInvitationNotification;
 use App\Modules\Admin\Notifications\OwnerRecoveredNotification;
 use App\Modules\Admin\Notifications\PausedSiteNotification;
+use App\Modules\Admin\Notifications\PlatformStaffInvitationNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
 use App\Modules\Admin\Notifications\SiteOwnerInvitationNotification;
+use App\Modules\Admin\Notifications\SocialLinkedNotification;
+use App\Modules\Admin\Notifications\StorageNearLimitNotification;
 use App\Modules\Admin\Notifications\SupportSignInNotification;
 use App\Modules\Admin\Notifications\TrackingHelpRequestNotification;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
@@ -43,17 +46,22 @@ final class MailKinds
         SupportSignInNotification::class => 'support_sign_in',
         OwnerRecoveredNotification::class => 'owner_recovered',
         TwoFactorDisabledNotification::class => 'two_factor_disabled',
+        // a new way to sign in, under the kind of the other changes to how the account signs in
+        SocialLinkedNotification::class => 'two_factor_disabled',
         VerifyEmail::class => 'email_verification',
         NewLeadNotification::class => 'lead',
         // the hour's one digest once a website's lead ceilings are reached: a lead notice too
         LeadsHeldNotification::class => 'lead',
         LeadAcknowledgementNotification::class => 'lead_ack',
         MemberInvitationNotification::class => 'invitation',
+        PlatformStaffInvitationNotification::class => 'invitation',
         DomainNoticeNotification::class => 'domain_notice',
         DomainHelpRequestNotification::class => 'domain_help',
         TrackingHelpRequestNotification::class => 'tracking_help',
         // about the website's trial, to its customer's owner: no code of its own in the column's CHECK
         PausedSiteNotification::class => self::OTHER,
+        // no kind of its own: `mail_logs.kind` has no code for it, so it reads «Thư khác» and is never held
+        StorageNearLimitNotification::class => self::OTHER,
     ];
 
     /** The kinds the daily limit may hold back to the next day. */
@@ -72,7 +80,7 @@ final class MailKinds
     /** @return list<string> every code `mail_logs.kind` accepts */
     public static function all(): array
     {
-        return [...array_values(self::KINDS), self::OTHER];
+        return array_values(array_unique([...array_values(self::KINDS), self::OTHER]));
     }
 
     public static function of(string $notificationClass): string

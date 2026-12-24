@@ -9,6 +9,7 @@ use App\Modules\Admin\Notifications\MemberInvitationNotification;
 use App\Modules\Admin\Notifications\OwnerRecoveredNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
 use App\Modules\Admin\Notifications\SiteOwnerInvitationNotification;
+use App\Modules\Admin\Notifications\SocialLinkedNotification;
 use App\Modules\Admin\Notifications\SupportSignInNotification;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
 use App\Modules\Admin\Support\Mail\PlatformOutboxNotReady;
@@ -19,6 +20,7 @@ use App\Modules\Monitoring\Jobs\SendErrorNotice;
 use App\Modules\Monitoring\Support\DayWindow;
 use App\Modules\Monitoring\Support\ErrorCounter;
 use App\Modules\Signup\Notifications\SignupCodeNotification;
+use App\Modules\Signup\Notifications\SignupWelcomeNotification;
 use App\Modules\Signup\Notifications\WebsiteReadyNotification;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\Client\RequestException;
@@ -163,6 +165,7 @@ dataset('account mails', [
     'member invitation' => [fn () => new MemberInvitationNotification('https://a.test/moi/abc', 'Shop A', 'Lan', [['name' => 'viewer', 'system' => true]], null, '30/12/2026')],
     'sign-in email changed' => [fn () => new EmailChangedNotification('10:30 17/12/2026', 'l***@moi.test')],
     'second step switched off' => [fn () => new TwoFactorDisabledNotification('10:31 17/12/2026')],
+    'sign-in account linked' => [fn () => new SocialLinkedNotification('Google', '10:31 17/12/2026')],
     'website owner restored' => [fn () => new OwnerRecoveredNotification('Shop A', 'chu-moi@example.test', 'Lý do', '10:31 17/12/2026')],
     'support staff signed in' => [fn () => new SupportSignInNotification('Nhân viên', 'Lan', 'Lý do', '10:31 17/12/2026')],
 ]);
@@ -297,6 +300,7 @@ it('takes no place on the website\'s day for a try that sent nothing', function 
 dataset('mails of the platform outbox', [
     'a website\'s account mail' => [fn () => new TwoFactorDisabledNotification('10:31 17/12/2026'), 1],
     'sign-up code' => [fn () => new SignupCodeNotification('An', '739154', 10), null],
+    'sign-up welcome' => [fn () => new SignupWelcomeNotification('An'), null],
     'website ready' => [fn () => new WebsiteReadyNotification('An', 'Shop A', 'a.test'), null],
 ]);
 

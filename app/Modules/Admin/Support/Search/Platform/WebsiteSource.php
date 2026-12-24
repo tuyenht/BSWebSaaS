@@ -25,12 +25,12 @@ final readonly class WebsiteSource implements PlatformSource
 {
     public const string KEY = 'sites';
 
-    /** The word of each website status; the board names the first four, `paused` reads as on the websites screen. Read by the results page and the top bar. */
+    /** The word of each website status; the board names the first three, the others read as on the websites screen. Read by the results page and the top bar. */
     public const array STATUS_WORDS = [
         'active' => 'admin.search_page.site_active',
         'provisioning' => 'admin.search_page.site_provisioning',
         'suspended' => 'admin.search_page.site_suspended',
-        'archived' => 'admin.search_page.site_archived',
+        'archived' => 'admin.psites.status_archived',
         'paused' => 'admin.psites.status_paused',
     ];
 

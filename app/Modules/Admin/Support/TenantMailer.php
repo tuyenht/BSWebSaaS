@@ -93,31 +93,38 @@ final readonly class TenantMailer implements TenantMailConfigurator
      * no longer decrypts), mail leaves through the platform's shared outbox instead of being lost,
      * and the «Email» page is told the own outbox is failing. A test send passes $fallback = false:
      * it must report the outbox the site picked, not whichever one happened to work.
+     *
+     * $checked is what MailHostGuard just answered for a server name in this same request (a save
+     * followed by its test send): that server is not looked up a second time, and the connection goes
+     * to the address checked then. For any other server name it is ignored.
+     *
+     * @param  array{host: string, refusal: string|null, address: string|null}|null  $checked
      */
-    public function apply(bool $fallback = true): bool
+    public function apply(bool $fallback = true, ?array $checked = null): bool
     {
-        return $this->configure($fallback, platformOnly: false);
+        return $this->configure($fallback, platformOnly: false, checked: $checked);
     }
 
     /**
      * For an account mail, one about who can sign in. Either about the person's account, which opens
      * every website they belong to (a password-reset or email-verification link, a sign-in code, a code
      * that changes the sign-in email, an invitation, the notice that the sign-in email, the second step
-     * or a passkey changed), or about access the platform gave to a website (an owner restored, support
-     * staff signed in). It leaves only through the platform's shared outbox, never the website's own: a
-     * website's mail server never sees it, nor can stop it. The website's sender name stays; the address
-     * and the server are the platform's. No platform outbox → the log mailer (sent nowhere), never the
-     * website's own. Nor does it carry the website's Reply-To (MailSendContext::$accountMail, read by
-     * SetTenantReplyTo). False with MailSendContext::$setUpFailed: an outbox is stored, but could not be
-     * used just now, for the reason in $setUpFault. That fault is reported here, unless the caller throws
-     * it on ($faultCarried).
+     * or a passkey changed, or that a sign-in account was linked), or about access the platform gave to a
+     * website (an owner restored, support staff signed in). It leaves only through the platform's shared
+     * outbox, never the website's own: a website's mail server never sees it, nor can stop it. The
+     * website's sender name stays; the address and the server are the platform's. No platform outbox → the
+     * log mailer (sent nowhere), never the website's own. Nor does it carry the website's Reply-To
+     * (MailSendContext::$accountMail, read by SetTenantReplyTo). False with MailSendContext::$setUpFailed:
+     * an outbox is stored, but could not be used just now, for the reason in $setUpFault. That fault is
+     * reported here, unless the caller throws it on ($faultCarried).
      */
     public function applyPlatform(): bool
     {
         return $this->configure(false, platformOnly: true);
     }
 
-    private function configure(bool $fallback, bool $platformOnly): bool
+    /** @param  array{host: string, refusal: string|null, address: string|null}|null  $checked  see apply() */
+    private function configure(bool $fallback, bool $platformOnly, ?array $checked = null): bool
     {
         // Purge cached transports FIRST so a warmed Octane worker cannot reuse the previous
         // request/tenant's live transport object regardless of what we configure below.
@@ -140,7 +147,7 @@ final readonly class TenantMailer implements TenantMailConfigurator
             return false;
         }
 
-        $applied = $this->applyConfig($cfg, $siteOwn);
+        $applied = $this->applyConfig($cfg, $siteOwn, $checked);
         $via = $siteOwn ? 'own' : 'platform';
 
         if ($siteOwn) {
@@ -180,11 +187,14 @@ final readonly class TenantMailer implements TenantMailConfigurator
         return $this->pick()[1] && ! $this->ownOutboxFailing() ? 'own' : 'platform';
     }
 
-    /** @param array<string, mixed> $cfg */
-    private function applyConfig(array $cfg, bool $siteOwn): bool
+    /**
+     * @param  array<string, mixed>  $cfg
+     * @param  array{host: string, refusal: string|null, address: string|null}|null  $checked  see apply()
+     */
+    private function applyConfig(array $cfg, bool $siteOwn, ?array $checked = null): bool
     {
         return match ($cfg['method'] ?? 'smtp_password') {
-            'smtp_password' => $this->applySmtpPassword($cfg, $siteOwn),
+            'smtp_password' => $this->applySmtpPassword($cfg, $siteOwn, $checked),
             'oauth2' => $this->applyOAuth2($cfg),
             default => false,
         };
@@ -277,8 +287,9 @@ final readonly class TenantMailer implements TenantMailConfigurator
 
     /**
      * @param  array<string, mixed>  $cfg
+     * @param  array{host: string, refusal: string|null, address: string|null}|null  $checked  see apply()
      */
-    private function applySmtpPassword(array $cfg, bool $siteOwn): bool
+    private function applySmtpPassword(array $cfg, bool $siteOwn, ?array $checked): bool
     {
         // A mail service sends through its own relay, its server taken from the relay table, never
         // from what is stored; «Email khác» through the server the website typed in.
@@ -295,7 +306,11 @@ final readonly class TenantMailer implements TenantMailConfigurator
         if ($siteOwn) {
             $guard = app(MailHostGuard::class);
             $host = Cast::string($smtp['host'] ?? null);
-            ['refusal' => $refusal, 'address' => $address] = $guard->allowsPort($port) ? $guard->check($host) : ['refusal' => 'port', 'address' => null];
+            ['refusal' => $refusal, 'address' => $address] = match (true) {
+                ! $guard->allowsPort($port) => ['refusal' => 'port', 'address' => null],
+                $checked !== null && $checked['host'] === $host => $checked,
+                default => $guard->check($host),
+            };
             // A name that does not resolve right now (a passing DNS fault) is left to the send: it
             // fails there and the queued mail is tried again, instead of going to the log for good.
             if ($refusal !== null && $refusal !== MailHostGuard::UNRESOLVABLE) {

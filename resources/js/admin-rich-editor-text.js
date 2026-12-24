@@ -81,3 +81,55 @@ export function showBarOnAutoplay(html, doc = globalThis.document) {
 
     return changed ? tpl.innerHTML : html;
 }
+
+// The quote around a place in the writing area (`body`), or null.
+export function quoteOf(node, body) {
+    const el = node && node.nodeType === 3 ? node.parentNode : node;
+    const at = el && el.closest ? el.closest('blockquote') : null;
+
+    return at && at !== body && body.contains(at) ? at : null;
+}
+
+const BLOCK = /^(ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|DETAILS|DIV|DL|FIGURE|H[1-6]|HR|IFRAME|OL|P|PRE|SECTION|TABLE|UL|VIDEO)$/;
+
+// Take the quote away and keep what it held: its paragraphs, lists and tables stay as they are, text that
+// stood in it bare becomes a paragraph. The text nodes are moved, never copied, so a caret in them holds. Returns the first piece.
+export function unquote(quote) {
+    const doc = quote.ownerDocument;
+    const out = [];
+    let run = null;
+    for (const n of [...quote.childNodes]) {
+        if (BLOCK.test(n.nodeName)) {
+            run = null;
+            out.push(n);
+        } else if (run || n.nodeType !== 3 || n.textContent.trim() !== '') {
+            if (!run) {
+                run = doc.createElement('p');
+                out.push(run);
+            }
+            run.append(n);
+        }
+    }
+    if (out.length === 0) {
+        out.push(doc.createElement('p'));
+        out[0].append(doc.createElement('br'));
+    }
+    quote.replaceWith(...out);
+
+    return out[0];
+}
+
+// The same place as [node, offset], told from a node inside the quote when it is told from the quote itself
+// (where the editor leaves the caret after making one), so it still stands once the quote is gone.
+export function pointInside(quote, node, offset) {
+    if (node !== quote || !quote.firstChild) {
+        return [node, offset];
+    }
+    const child = quote.childNodes[offset];
+    if (child) {
+        return [child, 0];
+    }
+    const last = quote.lastChild;
+
+    return [last, last.nodeType === 3 ? last.length : last.childNodes.length];
+}

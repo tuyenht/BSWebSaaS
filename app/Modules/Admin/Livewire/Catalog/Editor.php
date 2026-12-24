@@ -11,6 +11,7 @@ use App\Modules\Admin\Support\Catalog\ProductLangStates;
 use App\Modules\Admin\Support\CategoryTree;
 use App\Modules\Admin\Support\Guide\EditorGuide;
 use App\Modules\Admin\Support\LangBar;
+use App\Modules\Admin\Support\PlanOffer;
 use App\Modules\Admin\Support\SeoFields;
 use App\Modules\Catalog\Actions\ChangeProductExpiry;
 use App\Modules\Catalog\Actions\ChangeProductSlug;
@@ -572,11 +573,13 @@ final class Editor extends Component
         }
     }
 
+    /** $asDraft: «Khôi phục»; with no products in the plan nobody could publish it again, so a slip comes back as it was. */
     private function bringBack(bool $asDraft): void
     {
         abort_if($this->ulid === null, 404);
         abort_unless($this->entitled(), 403);
-        ProductsReadOnlyException::guard();
+        $said = $asDraft;
+        $asDraft = $asDraft && app(PlanWrites::class)->productsWritable();
 
         $back = DB::transaction(function () use ($asDraft): ?Product {
             $product = Product::onlyTrashed()->where('ulid', $this->ulid)->lockForUpdate()->first();
@@ -585,6 +588,7 @@ final class Editor extends Component
                 return Product::query()->where('ulid', $this->ulid)->first();
             }
             $this->authorize('restore', $product);
+            ProductsReadOnlyException::guardRestore($product);
             $product->restore();
             if ($asDraft) {
                 $product->forceFill(['status' => 'draft'])->save();
@@ -607,8 +611,8 @@ final class Editor extends Component
         $this->canEdit = Gate::allows('update', $back);
         $this->mayTrash = $this->canEdit && $this->mayDelete($back);
         $this->readLangBar($back);
-        if ($asDraft) {
-            $this->dispatch('bs-toast', text: Cast::string(__('catalog.ed.toast_restored')));
+        if ($said) {
+            $this->dispatch('bs-toast', text: Cast::string(__($asDraft ? 'catalog.ed.toast_restored' : 'catalog.toast_undone')));
         }
     }
 
@@ -711,7 +715,7 @@ final class Editor extends Component
         $this->screen = 'trash';
         $this->mayRestore = Gate::allows('restore', $product);
         $this->checked = null;
-        $this->say(Cast::string(__('catalog.toast_trashed', ['name' => $name !== '' ? $name : ($this->name !== '' ? $this->name : __('catalog.untitled'))])), app(PlanWrites::class)->productsWritable() ? 'trash' : null);
+        $this->say(Cast::string(__('catalog.toast_trashed', ['name' => $name !== '' ? $name : ($this->name !== '' ? $this->name : __('catalog.untitled'))])), 'trash');
     }
 
     /**
@@ -1599,6 +1603,7 @@ final class Editor extends Component
             'role' => $user !== null && $this->screen === 'noperm' ? RoleLabel::topOf($user) : null,
             'mayList' => $user !== null && $this->screen === 'noperm' && $user->can('viewAny', Product::class),
             'supportMail' => $this->screen === 'plan' ? (Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address'))) : '',
+            'offer' => $this->screen === 'plan' ? app(PlanOffer::class)->for('catalog', __('catalog.title')) : null,
         ]);
     }
 
