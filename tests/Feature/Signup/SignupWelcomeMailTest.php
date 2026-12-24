@@ -8,10 +8,15 @@ use App\Modules\Signup\Notifications\SignupWelcomeNotification;
 use App\Modules\Signup\Notifications\WebsiteReadyNotification;
 use App\Modules\Signup\Support\PendingSignups;
 use App\Modules\Signup\Support\SignupProgress;
-use App\Modules\Tenancy\Models\Tenant;
+use Illuminate\Cache\Events\KeyWritten;
+use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Notifications\AnonymousNotifiable;
+use Illuminate\Notifications\ChannelManager;
+use Illuminate\Notifications\SendQueuedNotifications;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 
@@ -81,16 +86,48 @@ it('mails the address the account was made with when the email was changed befor
     Notification::assertSentTimes(SignupWelcomeNotification::class, 1);
 });
 
-it('mails no welcome for an account that was rolled back', function (): void {
+it('mails no welcome for an account that was rolled back, however late in its transaction', function (): void {
     Queue::fake();
     $token = spProved();
-    Tenant::creating(function (): void {
-        throw new RuntimeException('database hiccup');
+    // the progress record is the last thing the transaction writes
+    Event::listen(KeyWritten::class, function (KeyWritten $event): void {
+        if (str_starts_with($event->key, 'signup:progress:')) {
+            throw new RuntimeException('store hiccup');
+        }
     });
 
-    expect(fn () => spComplete($token))->toThrow(RuntimeException::class, 'database hiccup');
+    expect(fn () => spComplete($token))->toThrow(RuntimeException::class, 'store hiccup');
+    expect(User::query()->count())->toBe(0);
 
     Notification::assertSentTimes(SignupWelcomeNotification::class, 0);
+});
+
+it('queues the welcome encrypted, so the name is never kept readable in the queue', function (): void {
+    $token = spProved();
+    // the real sender from here on, into a faked queue
+    Notification::swap(new ChannelManager(app()));
+    Queue::fake();
+
+    expect(spComplete($token)->ok())->toBeTrue();
+
+    Queue::assertPushed(SendQueuedNotifications::class, fn (SendQueuedNotifications $job): bool => $job->notification instanceof SignupWelcomeNotification
+        && $job->shouldBeEncrypted === true);
+});
+
+it('fails when the platform has no outbox: not taken as sent, never sent through any other server', function (): void {
+    DB::connection('pgsql_admin')->statement('truncate platform_settings restart identity cascade');
+    Notification::swap(new ChannelManager(app()));
+    $transport = new ArrayTransport;
+    Mail::extend('smtp', fn (): ArrayTransport => $transport);
+    $fallback = Mail::mailer('array')->getSymfonyTransport();
+    assert($fallback instanceof ArrayTransport);
+
+    // the sync queue runs the job at once: its failure surfaces here
+    expect(fn () => (new AnonymousNotifiable)->route('mail', 'an@example.vn')->notify(new SignupWelcomeNotification('Lan')))
+        ->toThrow(RuntimeException::class, 'no outbox set up');
+
+    expect($transport->messages())->toHaveCount(0)
+        ->and($fallback->messages())->toHaveCount(0);
 });
 
 it('finishes the sign-up and queues the website when the welcome mail cannot be queued', function (): void {
