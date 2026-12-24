@@ -130,23 +130,6 @@ final readonly class ProductGridComponent implements Component
     }
 
     /**
-     * The picked keys that name no published product of this site (gone, in the trash, a draft, or
-     * another site's), upper case. One query; the editor marks them.
-     *
-     * @return list<string>
-     */
-    public static function goneKeys(mixed $keys): array
-    {
-        $keys = self::keys($keys);
-        if ($keys === []) {
-            return [];
-        }
-        $found = Product::query()->where('status', 'published')->whereIn('ulid', $keys)->pluck('ulid')->all();
-
-        return array_values(array_diff($keys, Cast::strings($found)));
-    }
-
-    /**
      * The picked keys that name a product of this site, published or not and not in the trash, upper case,
      * in the list's order: what a block copied from elsewhere keeps when it is pasted. One query.
      *

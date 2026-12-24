@@ -7,7 +7,7 @@
      block's form is drawn while the builder is open ($builderOpen: never for an editor that does not
      open it) and only the chosen one shown, so choosing needs no round trip. A drawer at 1023px and
      below. Takes $builder, $builderOpen, $blocks, $kinds, $schemas, $looks, $blockImageUrls,
-     $goneProducts, $refs, $prose and $localeLabel. --}}
+     $refs, $prose and $localeLabel. --}}
 @php
     $idp = 'pb-';
     $moves = false;

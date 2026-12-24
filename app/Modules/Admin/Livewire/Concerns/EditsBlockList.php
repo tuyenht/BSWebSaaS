@@ -9,7 +9,6 @@ use App\Modules\Admin\Support\Builder\BuilderClipboard;
 use App\Modules\Admin\Support\Builder\LayoutForStorage;
 use App\Modules\Admin\Support\Builder\LookRows;
 use App\Modules\Admin\Support\EntryProseBody;
-use App\Modules\Catalog\Components\ProductGridComponent;
 use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Support\BlockIds;
@@ -47,6 +46,8 @@ use Livewire\Attributes\Locked;
  */
 trait EditsBlockList
 {
+    use PicksBlockContent;
+
     /** Block image picker: the target prop path inside $blocks (e.g. "0.props.image_url" or
      *  "0.props.logos.1.image_url"), held while the shared «Chọn ảnh» dialog is open for a block
      *  image field (the host uses WithMediaLibraryPicker; its single pick lands in placeBlockImage).
@@ -97,6 +98,9 @@ trait EditsBlockList
             $blocks = BlockLists::blocks($this->blocks);
             $this->blocks = $blocks;
         }
+        if ($name === 'blocks') {
+            $this->closeProductSearch();
+        }
     }
 
     /** The blocks, and a written body where the screen has one: what one step of the history holds. */
@@ -121,6 +125,7 @@ trait EditsBlockList
     {
         $this->authorizeEditing();
         $this->openBlock = $this->openBlock === $index || ! array_key_exists($index, $this->blocks) ? null : $index;
+        $this->closeProductSearch();
     }
 
     public function moveUp(int $index): void
@@ -134,6 +139,7 @@ trait EditsBlockList
         [$blocks[$index - 1], $blocks[$index]] = [$blocks[$index], $blocks[$index - 1]];
         $this->blocks = $blocks;
         $this->lookSplit = [];
+        $this->closeProductSearch();
         $this->resetErrorBag('blocks');
         $this->followMove($index, $index - 1);
     }
@@ -149,6 +155,7 @@ trait EditsBlockList
         [$blocks[$index], $blocks[$index + 1]] = [$blocks[$index + 1], $blocks[$index]];
         $this->blocks = $blocks;
         $this->lookSplit = [];
+        $this->closeProductSearch();
         $this->resetErrorBag('blocks');
         $this->followMove($index, $index + 1);
     }
@@ -179,6 +186,7 @@ trait EditsBlockList
         array_splice($blocks, $position, 0, $moved);
         $this->blocks = $blocks;
         $this->lookSplit = [];
+        $this->closeProductSearch();
         $this->resetErrorBag('blocks');
         if ($this->openBlock !== null) {
             $open = $this->openBlock;
@@ -888,25 +896,6 @@ trait EditsBlockList
         }
 
         return $colours;
-    }
-
-    /**
-     * The hand-picked product keys of the product grids in the body that name no published product of
-     * this site (deleted, unpublished or another site's), upper case: the list shows them as gone. One query.
-     *
-     * @return list<string>
-     */
-    private function goneProductKeys(): array
-    {
-        $keys = [];
-        foreach ($this->blocks as $block) {
-            $props = Cast::arr($block['props'] ?? null);
-            if (($block['type'] ?? null) === 'product_grid' && ($props['source'] ?? null) === 'picked') {
-                $keys = array_merge($keys, Cast::arr($props['product_keys'] ?? null));
-            }
-        }
-
-        return ProductGridComponent::goneKeys($keys);
     }
 
     /**

@@ -2,7 +2,7 @@
      builder moves blocks from «Bố cục»), its typed fields and «Trình bày». Drawn under the block's row
      (block-rows) and in the full-screen builder's properties panel: both edit the same blocks.{i}, so a
      host drawing it a second time gives $idp, a prefix that keeps every id on the page unique. Takes $i,
-     $block, $blocks, $schemas, $looks, $blockImageUrls and $goneProducts from the host.
+     $block, $blocks, $schemas, $looks and $blockImageUrls from the host.
      Every field reads its label (PropLabel: never the prop's own name, board 27); a list's items are
      cards headed by their own name («Mục N» while empty) with ↑ ↓ ✕ in the head (each card names its
      place, data-pb-item: a slider's card chosen here shows that slide in the builder's page); a full list says so
@@ -87,7 +87,15 @@
     @endif
     @foreach ($fg['key'] === 'show' ? [] : $fg['props'] as $prop)
         @php $spec = is_array($fgSchema[$prop] ?? null) ? $fgSchema[$prop] : []; @endphp
-        @if (($spec['type'] ?? 'text') === 'list')
+        {{-- an @if, not @continue: Livewire then keeps each field's place, so a field that comes or goes with
+             the source never hands its input to the next one --}}
+        @if (! \App\Modules\Admin\Support\Builder\ProductPicker::idle($block['type'], $prop, is_array($block['props'] ?? null) ? $block['props'] : []))
+        @if (\App\Modules\Admin\Support\Builder\ProductPicker::picks($block['type'], $prop))
+            {{-- only a hand-picked grid shows its list (board 27); the saved keys stay under any other source --}}
+            @if (\App\Modules\Theme\Components\SectionProps::choice($block['props'] ?? [], 'source', \App\Modules\Theme\Components\SectionProps::PRODUCT_SOURCES) === 'picked')
+                @include('admin::livewire.entries.partials.builder.product-picker')
+            @endif
+        @elseif (($spec['type'] ?? 'text') === 'list')
             @php
                 $listItems = is_array($block['props'][$prop] ?? null) ? $block['props'][$prop] : [];
                 $listMax = is_int($spec['max'] ?? null) ? $spec['max'] : null;
@@ -165,11 +173,15 @@
                         </div>
                       @endif
                         @if (isset($spec['of']['type']))
-                            @include('admin::livewire.entries.partials.prop-input', ['fieldType' => $spec['of']['type'], 'model' => "blocks.$i.props.$prop.$j", 'fieldLabel' => \App\Modules\Admin\Support\Builder\PropLabel::for($prop), 'fieldKey' => $prop, 'value' => $item, 'imageUrls' => $blockImageUrls, 'options' => $spec['of']['options'] ?? [], 'describedBy' => $prop === 'product_keys' && is_string($item) && in_array(strtoupper($item), $goneProducts, true) ? ($idp ?? '')."gone-$i-$j" : null])
+                            @include('admin::livewire.entries.partials.prop-input', ['fieldType' => $spec['of']['type'], 'model' => "blocks.$i.props.$prop.$j", 'fieldLabel' => \App\Modules\Admin\Support\Builder\PropLabel::for($prop), 'fieldKey' => $prop, 'value' => $item, 'imageUrls' => $blockImageUrls, 'options' => $spec['of']['options'] ?? []])
                         @else
                             @foreach (($spec['of'] ?? []) as $field => $fieldSpec)
                                 {{-- a year kind prints no unit: its unit field is hidden, its value kept --}}
                                 @continue($stat !== null && $field === 'suffix' && ! $stat['suffix'])
+                                @if ($field === 'icon' && ($iconSet = \App\Modules\Theme\Components\BlockIcons::setFor($block['type'], $prop)) !== null)
+                                    @include('admin::livewire.entries.partials.builder.icon-field')
+                                    @continue
+                                @endif
                                 @include('admin::livewire.entries.partials.prop-input', [
                                     'fieldType' => $fieldSpec['type'] ?? 'text',
                                     'model' => "blocks.$i.props.$prop.$j.$field",
@@ -187,9 +199,6 @@
                                     'max' => $fieldSpec['max'] ?? null,
                                 ])
                             @endforeach
-                        @endif
-                        @if ($prop === 'product_keys' && is_string($item) && in_array(strtoupper($item), $goneProducts, true))
-                            <span class="error" id="{{ $idp ?? '' }}gone-{{ $i }}-{{ $j }}">{{ __('entries.product_pick_gone') }}</span>
                         @endif
                       @if ($rows)
                         </div>
@@ -214,6 +223,8 @@
             </fieldset>
         @elseif (\App\Modules\Admin\Support\Builder\CategoryPicker::picks($block['type'], $prop))
             @include('admin::livewire.entries.partials.builder.category-picker')
+        @elseif (\App\Modules\Admin\Support\Builder\FormPicker::picks($block['type'], $prop))
+            @include('admin::livewire.entries.partials.builder.form-picker')
         @elseif (($spec['type'] ?? 'text') === 'html' && ($grouped ?? false))
             {{-- formatted text is never shown as code in the builder's panel (board 27 f.isHtml): one button
                  opens «Soạn thảo» (builder/prose) at this block --}}
@@ -226,7 +237,8 @@
                 </div>
             </div>
         @else
-            @include('admin::livewire.entries.partials.prop-input', ['fieldType' => ($spec['type'] ?? 'text') === 'html' ? 'textarea' : ($spec['type'] ?? 'text'), 'model' => "blocks.$i.props.$prop", 'fieldLabel' => \App\Modules\Admin\Support\Builder\PropLabel::for($prop), 'fieldKey' => $prop, 'value' => $block['props'][$prop] ?? null, 'imageUrls' => $blockImageUrls, 'options' => $spec['options'] ?? [], 'min' => $spec['min'] ?? null, 'max' => $spec['max'] ?? null])
+            @include('admin::livewire.entries.partials.prop-input', ['fieldType' => ($spec['type'] ?? 'text') === 'html' ? 'textarea' : ($spec['type'] ?? 'text'), 'model' => "blocks.$i.props.$prop", 'fieldLabel' => \App\Modules\Admin\Support\Builder\PropLabel::for($prop), 'fieldKey' => $prop, 'value' => $block['props'][$prop] ?? null, 'imageUrls' => $blockImageUrls, 'options' => $spec['options'] ?? [], 'min' => $spec['min'] ?? null, 'max' => $spec['max'] ?? null, 'live' => $block['type'] === 'product_grid' && $prop === 'source'])
+        @endif
         @endif
     @endforeach
     @if ($fgChrome)
