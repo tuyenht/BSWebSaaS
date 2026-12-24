@@ -148,10 +148,10 @@ final readonly class EmailChangeReversals
      *    one the account was moved to after this change, and must not take it back again. Requests of
      *    earlier changes keep working until they expire.
      *
-     * Platform staff whose app goes this way do not get the address back: with the app gone, whoever
-     * reads that mailbox would hold an account that opens every website. No reset token is made, the
-     * account gets an address no mail can reach, its other requests end too (one of them would find an
-     * account without an app and hand it over), and support gives it an address again.
+     * Platform staff left without an app of their own (it goes this way, or was off already) do not get
+     * the address back: whoever reads that mailbox would hold an account that opens every website. No
+     * reset token is made, the account gets an address no mail can reach, its other requests end too,
+     * and support gives it an address again.
      *
      * The address goes back unless another account holds it now (the unique users.email decides, so an
      * account taking it at this very moment is caught too). Then the account does not keep the changed
@@ -180,11 +180,11 @@ final readonly class EmailChangeReversals
             $previousEmail = $user->email;
             $hadApp = $user->two_factor_confirmed_at !== null;
             $keepsApp = $this->sameAuthenticator($user, $request);
-            $staffLosesApp = $hadApp && ! $keepsApp && $this->platform->isOperator($user);
+            $staffWithoutApp = ! $keepsApp && $this->platform->isOperator($user);
 
             EmailChangeReversal::query()
                 ->where('user_id', $user->id)
-                ->when(! $staffLosesApp, static fn (Builder $later): Builder => $later->where('id', '>=', $request->id))
+                ->when(! $staffWithoutApp, static fn (Builder $later): Builder => $later->where('id', '>=', $request->id))
                 ->whereNull('used_at')
                 ->update(['used_at' => now()]);
 
@@ -204,11 +204,11 @@ final readonly class EmailChangeReversals
             $passkeys = $this->passkeys->removeAddedSince($user, $since);
             $links = $this->removeLinkedSince($user, $since);
 
-            if ($staffLosesApp) {
+            if ($staffWithoutApp) {
                 $this->withholdAddress($user);
             }
             $outcome = match (true) {
-                $staffLosesApp => EmailReversalOutcome::StaffAppRemoved,
+                $staffWithoutApp => EmailReversalOutcome::StaffWithoutApp,
                 $this->giveBack($user, $request->old_email) => EmailReversalOutcome::Restored,
                 default => EmailReversalOutcome::AddressTaken,
             };

@@ -14,9 +14,9 @@ enum EmailReversalOutcome: string
     case AddressTaken = 'address_taken';
 
     /**
-     * Platform staff whose authenticator app was removed: everything else was done, the address was
-     * not given back and no mail reaches the account's address. Support gives the account one again,
+     * Platform staff left without an authenticator app of their own: everything else was done, the address
+     * was not given back and no mail reaches the account's address. Support gives the account one again,
      * once it knows who asks.
      */
-    case StaffAppRemoved = 'staff_app_removed';
+    case StaffWithoutApp = 'staff_without_app';
 }

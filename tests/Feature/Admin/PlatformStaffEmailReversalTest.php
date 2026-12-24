@@ -21,7 +21,7 @@ use Illuminate\Support\Str;
 /*
  * Taking back the account of a platform staff member after its sign-in email was changed: the support
  * sessions it started as other people end with it, a support link it issued before opens nothing, and
- * when the authenticator app goes the account is not handed to whoever reads the earlier mailbox.
+ * without an authenticator app of its own the account is not handed to whoever reads the earlier mailbox.
  */
 
 const PSER_UA = 'Mozilla/5.0 (support desk)';
@@ -170,8 +170,8 @@ it('refuses a support link that names no state of the account that issued it, an
 
 // ── the authenticator app ────────────────────────────────────────────────────
 
-it('gives a staff account whose app is removed no address and no reset token', function (string $role, bool $onWebsite): void {
-    $staff = pserPerson($role, appDays: 1);
+it('gives a staff account without an app of its own no address and no reset token', function (string $role, bool $onWebsite, ?int $appDays): void {
+    $staff = pserPerson($role, $appDays);
     $old = $staff->email;
     $new = pserAddress();
     $token = (string) pserMove($staff, $new);
@@ -181,7 +181,7 @@ it('gives a staff account whose app is removed no address and no reset token', f
 
     $fresh = $staff->fresh();
     $row = DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'identity.email.reversed')->where('actor_id', $staff->id)->sole();
-    expect($result?->outcome)->toBe(EmailReversalOutcome::StaffAppRemoved)
+    expect($result?->outcome)->toBe(EmailReversalOutcome::StaffWithoutApp)
         ->and($result->resetToken)->toBeNull()
         ->and($result->previousEmail)->toBe($new)
         ->and($fresh->email)->toEndWith('@account.invalid')
@@ -191,10 +191,11 @@ it('gives a staff account whose app is removed no address and no reset token', f
         ->and(Hash::check('old-password-123', $fresh->password))->toBeFalse()
         ->and(DB::table('password_reset_tokens')->whereIn('email', [$old, $new, $fresh->email])->exists())->toBeFalse()
         ->and($row->actor_label)->toBe($new)
-        ->and(json_decode((string) $row->meta, true))->toMatchArray(['outcome' => 'staff_app_removed', 'authenticator_removed' => true]);
-})->with(PermissionRegistry::platformRoleNames())->with(['with no website' => [false], 'on a website' => [true]]);
+        ->and(json_decode((string) $row->meta, true))->toMatchArray(['outcome' => 'staff_without_app', 'authenticator_removed' => $appDays !== null]);
+})->with(PermissionRegistry::platformRoleNames())->with(['with no website' => [false], 'on a website' => [true]])
+    ->with(['its app is removed' => [1], 'it had none' => [null]]);
 
-it('gives the address back as to anyone when no app of platform staff is removed', function (?string $role, ?int $appDays, bool $keepsApp): void {
+it('gives the address back to staff whose app stays, and to a member with or without one', function (?string $role, ?int $appDays, bool $keepsApp): void {
     $user = pserPerson($role, $appDays);
     if ($role === null) {
         app(Tenancy::class)->enter(1, fn () => grantRole($user, 'editor', ['entries.view']));
@@ -210,7 +211,7 @@ it('gives the address back as to anyone when no app of platform staff is removed
         ->and($user->fresh()->two_factor_confirmed_at !== null)->toBe($keepsApp);
 })->with([
     'staff whose app stays' => ['super_admin', 100, true],
-    'staff without an app' => ['super_admin', null, false],
+    'a member without an app' => [null, null, false],
     'a member whose app is removed' => [null, 1, false],
 ]);
 
@@ -225,7 +226,7 @@ it('lets no other request of a staff account hand over what was withheld', funct
     $reversals = app(EmailChangeReversals::class);
     expect($reversals->find($earlier)?->old_email)->toBe($first);
 
-    expect($reversals->use($token)?->outcome)->toBe(EmailReversalOutcome::StaffAppRemoved)
+    expect($reversals->use($token)?->outcome)->toBe(EmailReversalOutcome::StaffWithoutApp)
         ->and($reversals->use($earlier))->toBeNull()
         ->and($reversals->use($later))->toBeNull()
         ->and($staff->fresh()->email)->toEndWith('@account.invalid')
