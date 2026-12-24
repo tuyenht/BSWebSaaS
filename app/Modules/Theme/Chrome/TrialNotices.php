@@ -44,7 +44,7 @@ final readonly class TrialNotices
         }
 
         $line = (bool) $this->entitlement->valueFrom($this->settings->plan(TrialRules::FOOTER_NOTICE), TrialRules::FOOTER_NOTICE)
-            ? ['name' => $name, 'url' => self::webAddress(config('admin.brand.url'))]
+            ? ['name' => $name, 'url' => SafeLink::web(config('admin.brand.company_url'))]
             : null;
 
         $url = self::adAddress();
@@ -66,18 +66,10 @@ final readonly class TrialNotices
         }
         $configured = config('signup.trial_ad.url');
         if ($configured !== null && $configured !== '') {
-            return self::webAddress($configured);
+            return SafeLink::web($configured);
         }
         $host = SignupHost::host();
 
         return config('signup.enabled') && $host !== null ? 'https://'.$host.'/dang-ky' : null;
-    }
-
-    /** $url when it is a full http(s) address, else null. */
-    private static function webAddress(mixed $url): ?string
-    {
-        $href = SafeLink::href($url);
-
-        return $href !== null && preg_match('~\Ahttps?://~i', $href) === 1 ? $href : null;
     }
 }

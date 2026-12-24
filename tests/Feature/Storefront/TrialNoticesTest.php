@@ -29,7 +29,7 @@ beforeEach(function (): void {
     Cache::flush();
     config([
         'admin.brand.name' => 'Nền Tảng Thử',
-        'admin.brand.url' => 'https://platform.example',
+        'admin.brand.company_url' => 'https://platform.example',
         'signup.enabled' => true,
         'signup.trial_ad.enabled' => true,
         'signup.trial_ad.url' => null,
@@ -103,9 +103,13 @@ describe('the footer line', function (): void {
             ->toBeLessThan(strpos($html, '</footer>'));
     });
 
+    it('reads the platform’s name and address where the installation keeps them', function (): void {
+        expect((require config_path('admin.php'))['brand'])->toHaveKeys(['name', 'company_url']);
+    });
+
     it('prints the name as plain text when no address is configured', function (mixed $url): void {
         tnOn(tnPlan(true));
-        config(['admin.brand.url' => $url]);
+        config(['admin.brand.company_url' => $url]);
 
         expect(tnGet($this)->getContent())->toContain('<span class="sf-trl__name">Nền Tảng Thử</span>')->not->toContain('sf-trl__link');
     })->with(['', null, 'javascript:alert(1)']);
