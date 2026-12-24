@@ -487,6 +487,19 @@
     font-weight: 600;
 }
 
+.lead-form__field-error--lost {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+}
+
+.lead-form__field-error--lost svg {
+    flex: none;
+    width: 1.15em;
+    height: 1.15em;
+    margin-top: 0.175em;
+}
+
 .lead-form__alert {
     padding: 0.75rem;
     border: 1px solid color-mix(in srgb, var(--lf-bad) 30%, white);
@@ -613,6 +626,21 @@
 
 .lead-form__fail svg {
     flex: none;
+}
+
+/* The send carried a file, which the browser does not keep: choose it again. */
+.lead-form__fail .lead-form__fail-files {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    font-weight: 600;
+}
+
+.lead-form__fail .lead-form__fail-files svg {
+    width: 1.15em;
+    height: 1.15em;
+    margin-top: 0.175em;
+    color: var(--lf-bad);
 }
 
 .lead-form__fail-retry {
