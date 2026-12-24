@@ -324,11 +324,14 @@ it('keeps the embed code’s loosened policy as it is, with no hash and no Repor
 
 it('keeps the strict policy, and no Report-Only, on an error answered after a tag was printed', function (int $status): void {
     $tag = app(GoogleTag::class);
-    (fn () => $this->printed = true)->call($tag);
+    (function (): void {
+        $this->printed = true;
+        $this->tools = ['ga4'];
+    })->call($tag);
 
     $answer = app(AddSecurityHeaders::class)->handle(Request::create('http://a.test/'), fn () => new Response('x', $status));
 
-    $widened = StorefrontCsp::header(['script-src' => [GoogleTag::initHash()], 'img-src' => ['https:'], 'connect-src' => ['https:'], 'frame-src' => ['https:']]);
+    $widened = StorefrontCsp::header(['script-src' => [GoogleTag::initHash(), 'https://www.googletagmanager.com'], 'img-src' => ['https:'], 'connect-src' => ['https:'], 'frame-src' => ['https:']]);
     expect((string) $answer->headers->get('Content-Security-Policy'))->toBe($status === 200 ? $widened : StorefrontCsp::header())
         ->and($answer->headers->has(PageCsp::REPORT_ONLY_HEADER))->toBe($status === 200);
 })->with([200, 404, 500, 503]);
