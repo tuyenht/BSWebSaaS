@@ -219,7 +219,7 @@ it('opens the website again with the reason and who gave it on record, and start
         ->and($rows[0]->actor_id)->toBe($staff->id)
         ->and($rows[0]->actor_label)->toBe($staff->email)
         ->and($rows[0]->site_id)->toBe(1)
-        ->and($rows[0]->meta)->toEqual(['from' => 'paused', 'reason' => 'Khách gọi nhờ mở lại để sửa tiếp'])
+        ->and($rows[0]->meta)->toEqual(['from' => 'paused', 'reason' => 'Khách gọi nhờ mở lại để sửa tiếp', 'by_platform' => true])
         ->and($told)->toBe([[1, 0]]);                                            // once, after the commit
 });
 
@@ -489,7 +489,8 @@ it('says so when the owner opened it meanwhile, and leaves one record of it', fu
     $dialog->call('submit')->assertSet('isOpen', false)
         ->assertDispatched('bs-toast', text: '“Tiệm bánh An” đã được mở lại trước đó.');
 
-    expect(rpResumed())->toHaveCount(1)->and(rpResumed()[0]->meta)->toBe(['from' => 'paused']);
+    // the owner's record: no reason of the staff member's (who is the signed-in user of this test, hence by_platform)
+    expect(rpResumed())->toHaveCount(1)->and(rpResumed()[0]->meta)->toEqual(['from' => 'paused', 'by_platform' => true]);
 });
 
 it('finds no website by its number, nor one that is gone', function (string $case): void {
