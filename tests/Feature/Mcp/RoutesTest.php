@@ -30,7 +30,7 @@ function mcpRoutes(): array
 it('opens its addresses on the platform host only', function (): void {
     $routes = mcpRoutes();
 
-    expect(array_keys($routes))->toEqualCanonicalizing(['mcp.metadata.resource', 'mcp.metadata.server', 'mcp.oauth.register']);
+    expect(array_keys($routes))->toEqualCanonicalizing(['mcp.metadata.resource', 'mcp.metadata.server', 'mcp.oauth.register', 'mcp.oauth.authorize', 'mcp.oauth.decide']);
     foreach ($routes as $name => $route) {
         expect($route->getDomain())->toBe(config('tenancy.platform_host'), $name);
     }
@@ -40,6 +40,8 @@ it('opens its addresses on the platform host only', function (): void {
         $this->get('http://a.test'.$path)->assertNotFound();
     }
     expect($this->postJson('http://a.test/mcp/oauth/register', [])->getStatusCode())->toBeIn([404, 405]);
+    $this->get('http://a.test/mcp/oauth/authorize')->assertNotFound();
+    expect($this->post('http://a.test/mcp/oauth/authorize')->getStatusCode())->toBeIn([404, 405]);
 });
 
 it('starts no session for an application', function (): void {

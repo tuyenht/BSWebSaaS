@@ -24,7 +24,7 @@ final class RegisterController
         return new JsonResponse([
             'client_id' => $client->id,
             'client_id_issued_at' => now()->getTimestamp(),
-            'client_name' => $client->name,
+            'client_name' => RegisterApplication::NAME,
             'redirect_uris' => $client->redirect_uris,
             'grant_types' => $client->grant_types,
             'response_types' => ['code'],

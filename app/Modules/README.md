@@ -58,7 +58,7 @@ Shared            (interface + tiện ích thuần — không phụ thuộc modu
        └─ Monitoring   (thư báo lỗi production cho người vận hành; chỉ dùng Shared + Tenancy\Context,
                         KHÔNG module nào phụ thuộc nó — nối từ bootstrap/app.php)
        └─ Mcp          (kết nối MCP của website: mcp_grants, cùng bảng oauth_* của Laravel Passport; được dùng
-                        Import, Cms, Rbac, Identity, Tenancy, Shared; KHÔNG module nào phụ thuộc nó)
+                        Import, Cms, Rbac, Identity, Audit, Tenancy, Shared; KHÔNG module nào phụ thuộc nó)
 ```
 
 Nợ khái niệm (không phải chu trình code, ghi để không tăng thêm): bảng `workflow_log.entry_id` có FK

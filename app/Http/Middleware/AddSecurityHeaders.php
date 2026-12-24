@@ -49,7 +49,10 @@ final readonly class AddSecurityHeaders
         // ── Five baseline headers (every web response, both planes) ─────────
         $response->headers->set('Strict-Transport-Security', $this->hsts($request));
         $response->headers->set('X-Content-Type-Options', 'nosniff');
-        $response->headers->set('X-Frame-Options', 'SAMEORIGIN');
+        // A page that asked never to be framed, not even by us (the MCP consent page), keeps that.
+        if ($response->headers->get('X-Frame-Options') !== 'DENY') {
+            $response->headers->set('X-Frame-Options', 'SAMEORIGIN');
+        }
         // A page that asked to send no referrer at all (the admin's product preview) keeps that
         // stricter value; every other response gets the baseline.
         if ($response->headers->get('Referrer-Policy') !== 'no-referrer') {

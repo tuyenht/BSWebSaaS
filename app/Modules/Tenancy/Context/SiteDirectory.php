@@ -18,7 +18,8 @@ use Illuminate\Support\Facades\DB;
  * callers that run outside a tenant context and so cannot lean on CurrentSite — e.g. an error
  * page, rendered after Tenancy::enter has already cleared the context — and for the current site
  * inside one. Feature modules use this instead of reaching into Tenancy\Models
- * (app/Modules/README.md). Read-only, and it hands back names, never ids.
+ * (app/Modules/README.md). Read-only, and it hands back names, never ids
+ * (connectable() alone adds the id its caller enters the website with).
  */
 final readonly class SiteDirectory
 {
@@ -38,6 +39,28 @@ final readonly class SiteDirectory
         $name = Site::query()->whereKey($resolved->siteId)->value('name');
 
         return is_string($name) && trim($name) !== '' ? $name : null;
+    }
+
+    /**
+     * The website an outside application names by its ulid (its MCP address), whatever its status:
+     * the caller decides which may connect. Null when there is none or it was removed. host is its
+     * primary name, '' while it has none. The id is for the caller's own Tenancy::enter, never shown.
+     *
+     * @return array{id: int, name: string, status: string, host: string}|null
+     */
+    public function connectable(string $ulid): ?array
+    {
+        $site = Site::query()->where('ulid', $ulid)
+            ->addSelect(['id', 'name', 'status', 'host' => Domain::query()->select('hostname')
+                ->whereColumn('domains.site_id', 'sites.id')->where('is_primary', true)->limit(1)])
+            ->first();
+
+        return $site === null ? null : [
+            'id' => $site->id,
+            'name' => $site->name,
+            'status' => $site->status,
+            'host' => Cast::string($site->getAttribute('host')),
+        ];
     }
 
     /**

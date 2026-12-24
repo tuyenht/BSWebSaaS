@@ -4,13 +4,25 @@ declare(strict_types=1);
 
 namespace App\Modules\Mcp\Providers;
 
+use App\Modules\Mcp\OAuth\ClientRepository;
+use App\Modules\Mcp\OAuth\S256AuthCodeGrant;
 use App\Modules\Shared\Support\ClientAddress;
+use DateInterval;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Contracts\Encryption\Encrypter;
+use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
+use Laravel\Passport\Bridge\AccessTokenRepository;
+use Laravel\Passport\Bridge\AuthCodeRepository;
+use Laravel\Passport\Bridge\RefreshTokenRepository;
+use Laravel\Passport\Bridge\ScopeRepository;
 use Laravel\Passport\Console\KeysCommand;
 use Laravel\Passport\Console\PurgeCommand;
 use Laravel\Passport\Passport;
+use League\OAuth2\Server\AuthorizationServer;
+use League\OAuth2\Server\CryptKey;
 
 /**
  * Outside applications (Claude MCP clients) connected to one website. Laravel Passport stores their
@@ -24,6 +36,33 @@ final class McpServiceProvider extends ServiceProvider
 
     public const string REGISTER_LIMITER = 'mcp-register';
 
+    /** How long a one-time code, a token and its renewal last; the renewal's year counts from its last use. */
+    private const string CODE_LIFE = 'PT5M';
+
+    private const string TOKEN_LIFE = 'PT1H';
+
+    private const string REFRESH_LIFE = 'P365D';
+
+    /** Made per request and only when used: its parts read the current website, and it reads the signing key. */
+    public function register(): void
+    {
+        $this->app->scoped(AuthorizationServer::class, static function (Application $app): AuthorizationServer {
+            $server = new AuthorizationServer(
+                $app->make(ClientRepository::class),
+                $app->make(AccessTokenRepository::class),
+                $app->make(ScopeRepository::class),
+                new CryptKey('file://'.Passport::keyPath('oauth-private.key'), null, false),
+                Passport::tokenEncryptionKey($app->make(Encrypter::class)),
+            );
+
+            $code = new S256AuthCodeGrant($app->make(AuthCodeRepository::class), $app->make(RefreshTokenRepository::class), new DateInterval(self::CODE_LIFE));
+            $code->setRefreshTokenTTL(new DateInterval(self::REFRESH_LIFE));
+            $server->enableGrantType($code, new DateInterval(self::TOKEN_LIFE));
+
+            return $server;
+        });
+    }
+
     public function boot(): void
     {
         // There is no table of device codes; the purge would look for it.
@@ -31,6 +70,7 @@ final class McpServiceProvider extends ServiceProvider
 
         $this->registerLimiters();
         $this->loadRoutesFrom(__DIR__.'/../routes.php');
+        View::addNamespace('mcp', __DIR__.'/../resources/views');
 
         if ($this->app->runningInConsole()) {
             $this->commands([KeysCommand::class, PurgeCommand::class]);

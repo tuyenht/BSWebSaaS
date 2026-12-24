@@ -6,6 +6,7 @@ use App\Modules\Admin\Errors\AdminErrorPages;
 use App\Modules\Admin\Errors\ErrorReference;
 use App\Modules\Admin\Http\Middleware\HoldSessionToHost;
 use App\Modules\Admin\Livewire\TwoFactorChallenge;
+use App\Modules\Mcp\Http\Middleware\RequireConnectionsOn;
 use App\Modules\Mcp\Support\McpConnections;
 use App\Modules\Monitoring\ErrorReporter;
 use App\Modules\Rbac\Http\Middleware\EnsurePlatformAccess;
@@ -62,6 +63,9 @@ return Application::configure(basePath: dirname(__DIR__))
         // starts, before any middleware that asks who is signed in (`auth`, the limiters, `auth.session`).
         $middleware->web(append: [HoldSessionToHost::class]);
         $middleware->prependToPriorityList(before: AuthenticatesRequests::class, prepend: HoldSessionToHost::class);
+
+        // While connections are off, the consent address is "not found" for a guest too, not a way to sign in.
+        $middleware->prependToPriorityList(before: AuthenticatesRequests::class, prepend: RequireConnectionsOn::class);
 
         // The customer sign-up host only: closed while sign-up is off, sign-up routes only, __Host-
         // session and XSRF cookies. First in the group, so it decides before any session starts.

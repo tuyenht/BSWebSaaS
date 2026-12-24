@@ -1,6 +1,11 @@
 <?php
 
+use App\Modules\Identity\Models\User;
 use App\Modules\Mcp\Actions\RegisterApplication;
+use App\Modules\Mcp\Models\McpGrant;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -16,6 +21,8 @@ use Laravel\Passport\Passport;
 const MCP_SITE_A = '01JZZZZZZZZZZZZZZZZZZZZZZA';
 const MCP_SITE_B = '01JZZZZZZZZZZZZZZZZZZZZZZB';
 const MCP_CALLBACK = 'http://localhost:3118/callback';
+/** The secret an application keeps, and the proof of it (S256) it shows first. */
+const MCP_VERIFIER = 'mcp-verifier-mcp-verifier-mcp-verifier-0123456789';
 
 /** Turns connections on with signing keys made now, in a directory of this process, and an empty store. */
 function mcpOn(): void
@@ -49,7 +56,11 @@ function mcpOff(): void
 /** Websites A and B with ulids an address can carry, no application registered, no limiter counted. */
 function mcpWebsites(): void
 {
+    truncateRbac();
     seedTenancy();
+    test()->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app(PlatformAccess::class)->forgetMemo();
     $admin = DB::connection('pgsql_admin');
     $admin->table('oauth_clients')->delete();
     $admin->table('sites')->where('id', 1)->update(['ulid' => MCP_SITE_A]);
@@ -75,4 +86,108 @@ function mcpRegister(array $change = []): TestResponse
     ], ...$change], static fn (mixed $value): bool => $value !== null);
 
     return test()->postJson(mcpUrl('/mcp/oauth/register'), $metadata);
+}
+
+/** A member of the platform's staff with the authenticator app on, holding a role on each of $sites. */
+function mcpStaff(int ...$sites): User
+{
+    $user = User::factory()->create(['name' => 'Nguyễn Thu Hà', 'two_factor_confirmed_at' => now()]);
+    app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole('support'));
+    app(PlatformAccess::class)->forgetMemo();
+    foreach ($sites as $site) {
+        app(Tenancy::class)->enter($site, fn () => grantRole($user, 'editor', []));
+    }
+
+    return $user->fresh();
+}
+
+function mcpRegistered(): string
+{
+    return mcpRegister()->assertCreated()->json('client_id');
+}
+
+function mcpChallenge(): string
+{
+    return rtrim(strtr(base64_encode(hash('sha256', MCP_VERIFIER, true)), '+/', '-_'), '=');
+}
+
+/**
+ * The address an application opens in the person's browser.
+ *
+ * @param  array<string, string|null>  $change  null takes a parameter out
+ */
+function mcpConsentUrl(string $client, array $change = []): string
+{
+    return mcpUrl('/mcp/oauth/authorize').'?'.http_build_query(array_filter([...[
+        'response_type' => 'code',
+        'client_id' => $client,
+        'redirect_uri' => MCP_CALLBACK,
+        'code_challenge' => mcpChallenge(),
+        'code_challenge_method' => 'S256',
+        'state' => 'state-1',
+        'resource' => mcpUrl('/mcp/sites/'.MCP_SITE_A),
+    ], ...$change], static fn (?string $value): bool => $value !== null));
+}
+
+/** The one-time key a consent screen carries. */
+function mcpKeyOn(TestResponse $screen): string
+{
+    preg_match('/name="request" value="([A-Za-z0-9]{40})"/', (string) $screen->getContent(), $found);
+
+    return $found[1] ?? '';
+}
+
+function mcpDecide(string $key, string $decision = 'allow'): TestResponse
+{
+    return test()->post(mcpUrl('/mcp/oauth/authorize'), ['request' => $key, 'decision' => $decision]);
+}
+
+/** Where the finished screen sends the browser. */
+function mcpNext(TestResponse $done): string
+{
+    preg_match('/data-next="([^"]+)"/', (string) $done->getContent(), $found);
+
+    return html_entity_decode($found[1] ?? '', ENT_QUOTES);
+}
+
+/**
+ * $user allows $client; returns the one-time code.
+ *
+ * @param  array<string, string|null>  $change
+ */
+function mcpCode(User $user, string $client, array $change = []): string
+{
+    $done = mcpDecide(mcpKeyOn(test()->actingAs($user)->get(mcpConsentUrl($client, $change))))->assertOk();
+    parse_str((string) parse_url(mcpNext($done), PHP_URL_QUERY), $answer);
+
+    return $answer['code'] ?? '';
+}
+
+function mcpGrant(string $client, int $site = 1): ?McpGrant
+{
+    return app(Tenancy::class)->enter($site, fn (): ?McpGrant => McpGrant::query()->where('oauth_client_id', $client)->first());
+}
+
+/**
+ * The exchange an application makes by itself, as a form body.
+ *
+ * @param  array<string, string|null>  $form
+ */
+function mcpExchange(array $form, string $extra = ''): TestResponse
+{
+    return test()->call('POST', mcpUrl('/mcp/oauth/token'), [], [], [], ['CONTENT_TYPE' => 'application/x-www-form-urlencoded', 'HTTP_ACCEPT' => 'application/json'],
+        http_build_query(array_filter($form, static fn (?string $value): bool => $value !== null)).$extra);
+}
+
+/** @return array<string, string> */
+function mcpCodeForm(string $client, string $code): array
+{
+    return ['grant_type' => 'authorization_code', 'client_id' => $client, 'code' => $code, 'redirect_uri' => MCP_CALLBACK,
+        'code_verifier' => MCP_VERIFIER, 'resource' => mcpUrl('/mcp/sites/'.MCP_SITE_A)];
+}
+
+/** @return array<string, string> */
+function mcpRefreshForm(string $client, string $refresh): array
+{
+    return ['grant_type' => 'refresh_token', 'client_id' => $client, 'refresh_token' => $refresh, 'resource' => mcpUrl('/mcp/sites/'.MCP_SITE_A)];
 }
