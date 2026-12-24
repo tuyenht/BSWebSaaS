@@ -16,10 +16,12 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
+use Illuminate\Notifications\SendQueuedNotifications;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Lang;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
 
 /*
@@ -91,10 +93,10 @@ function atuKept(): int
     return AuditLog::query()->where('action', ATU_CODE)->count();
 }
 
-/** @return list<string> features a plan can open that a website without a plan does not have */
+/** @return list<string> features a plan can switch on that a website without a plan does not have */
 function atuFeatures(int $count): array
 {
-    $keys = array_keys(array_filter(FeatureRegistry::onPlans(), fn (array $feature): bool => ! (bool) $feature['default'] && ! ($feature['restricts'] ?? false)));
+    $keys = array_keys(array_filter(FeatureRegistry::onPlans(), fn (array $feature): bool => $feature['kind'] === 'boolean' && ! (bool) $feature['default'] && ! ($feature['restricts'] ?? false)));
     expect(count($keys))->toBeGreaterThanOrEqual($count);
 
     return array_slice($keys, 0, $count);
@@ -223,6 +225,15 @@ it('refuses a feature the website has, one no plan opens, one that takes from th
     expect(atuTold())->toBe([])->and(atuKept())->toBe(0);
 });
 
+it('takes no asking for more of a limit, whether the website has some of it or none', function (string $limit): void {
+    atuOwner();
+
+    expect(FeatureRegistry::onPlans())->toHaveKey($limit)
+        ->and(atuAsk(atuWriter(), $limit))->toBe(['sent' => false, 'say' => __('admin.ask_upgrade.unknown')])
+        ->and(atuTold())->toBe([])
+        ->and(atuKept())->toBe(0);
+})->with(['users.max', 'ai.images_monthly']);
+
 it('says so, sends nothing and keeps nothing when nobody would be told', function (): void {
     $asker = atuWriter();
     $nobody = ['sent' => false, 'say' => __('admin.ask_upgrade.nobody')];
@@ -248,10 +259,11 @@ it('is not for the people who handle the plan themselves, nor for anyone who is 
     app(PlatformAccess::class)->forgetMemo();
     $outside = ['sent' => false, 'say' => __('admin.ask_upgrade.not_member')];
 
-    foreach ([$owner, $payer] as $buyer) {
-        expect(atuAsk($buyer))->toBe(['sent' => false, 'say' => __('admin.ask_upgrade.own', ['page' => __('admin.pu.title')])]);
-    }
-    expect(atuAsk($stranger))->toBe($outside)
+    // the plan page is named only to the one of them who can open it
+    expect(atuAsk($owner))->toBe(['sent' => false, 'say' => __('admin.ask_upgrade.own', ['page' => __('admin.pu.title')])])
+        ->and(atuAsk($payer))->toBe(['sent' => false, 'say' => __('admin.ask_upgrade.own_no_page')])
+        ->and(__('admin.ask_upgrade.own_no_page'))->not->toContain(__('admin.pu.title'))
+        ->and(atuAsk($stranger))->toBe($outside)
         ->and(atuAsk($staff))->toBe($outside)
         // no website, and roles read for another website than the current one
         ->and(app(AskToUpgrade::class)->ask(atuWriter(), ATU_FEATURE))->toBe($outside)
@@ -295,6 +307,31 @@ it('mails only the people who chose to hear of it by mail', function (): void {
     expect(MailKinds::of(UpgradeRequestedNotification::class))->toBe(MailKinds::OTHER);
 });
 
+it('names the plan page in the mail only to those who can open it, at one cost however many are told', function (): void {
+    Notification::fake();
+    $byMail = ['notifications' => [ATU_KIND => ['in_app' => false, 'mail' => true]]];
+    $opens = atuOwner(preferences: $byMail);
+    $cannot = atuMember('payer', ['billing.manage'], 'Kế toán', preferences: $byMail);
+    $askers = array_map(fn (int $n): User => atuWriter('Người nhờ '.$n), range(1, 4));
+    $cost = function () use (&$askers): int {
+        $asker = array_shift($askers);
+
+        return countQueries(fn () => expect(atuAsk($asker)['sent'])->toBeTrue());
+    };
+    $page = __('notifications.mail.upgrade_requested_action', ['page' => __('admin.pu.title')]);
+    $names = fn (User $reader): array => Notification::sent($reader, UpgradeRequestedNotification::class)
+        ->map(fn (UpgradeRequestedNotification $mail): bool => in_array($page, app(Tenancy::class)->enter(1, fn (): array => $mail->toMail($reader)->introLines), true))->all();
+
+    $cost(); // a change of roles clears the permission caches: one asking fills them before each measure
+    $two = $cost();
+    expect($names($opens))->toBe([true, true])->and($names($cannot))->toBe([false, false]);
+
+    atuOwner('Chủ thứ hai', preferences: $byMail);
+    atuMember('payer', ['billing.manage'], 'Kế toán 2', preferences: $byMail);
+    $cost();
+    expect($cost())->toBe($two);
+});
+
 it('counts as told somebody who hears of it by mail alone', function (): void {
     Notification::fake();
     atuOwner(preferences: ['notifications' => [ATU_KIND => ['in_app' => false, 'mail' => true]]]);
@@ -317,26 +354,51 @@ it('keeps the bell and the asking when the mail cannot be sent', function (): vo
 it('takes the notices and the asking back together when the page\'s own work fails', function (): void {
     atuOwner(preferences: ['notifications' => [ATU_KIND => ['mail' => true]]]);
     $asker = atuWriter();
-    Notification::fake();
+    Queue::fake();
 
     expect(fn () => app(Tenancy::class)->enter(1, function () use ($asker): void {
-        expect(app(AskToUpgrade::class)->ask($asker, ATU_FEATURE)['sent'])->toBeTrue();
+        expect(app(AskToUpgrade::class)->ask($asker, ATU_FEATURE)['sent'])->toBeTrue()
+            ->and(SiteNotification::query()->where('kind', ATU_KIND)->count())->toBe(1);
         throw new RuntimeException('the page failed');
     }))->toThrow(RuntimeException::class, 'the page failed');
 
-    Notification::assertNotSentTo(User::query()->get(), UpgradeRequestedNotification::class);
-    expect(atuKept())->toBe(0)->and(atuAskedOn($asker))->toBeNull();
+    expect(atuTold())->toBe([])->and(atuKept())->toBe(0)->and(atuAskedOn($asker))->toBeNull();
+    Queue::assertNothingPushed();
+
+    // the same asking, on a page that ends well, leaves all three
+    expect(atuAsk($asker)['sent'])->toBeTrue()->and(atuTold())->toHaveCount(1)->and(atuKept())->toBe(1);
+    Queue::assertPushed(SendQueuedNotifications::class, 1);
 });
 
-it('reads the member and the feature by name, in every language, and leads to the plan page', function (string $locale): void {
+it('leaves no notice and no mail when the asking cannot be put on record, though the page goes on', function (): void {
+    atuOwner(preferences: ['notifications' => [ATU_KIND => ['mail' => true]]]);
+    $asker = atuWriter();
+    Queue::fake();
+    $toldBefore = null;
+    AuditLog::creating(function (AuditLog $row) use (&$toldBefore): void {
+        if ($row->action === ATU_CODE) {
+            $toldBefore = SiteNotification::query()->where('kind', ATU_KIND)->count();
+            throw new RuntimeException('no room on record');
+        }
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($asker): void {
+        expect(fn () => app(AskToUpgrade::class)->ask($asker, ATU_FEATURE))->toThrow(RuntimeException::class, 'no room on record');
+    });
+
+    expect($toldBefore)->toBe(1)->and(atuTold())->toBe([])->and(atuKept())->toBe(0);
+    Queue::assertNothingPushed();
+});
+
+it('reads the member and the feature by name, in every language, and leads to the plan page', function (string $locale, string $name): void {
     $owner = atuOwner();
-    atuAsk(atuWriter());
+    $asker = atuWriter();
+    atuAsk($asker);
     app()->setLocale($locale);
-    $name = FeatureRegistry::all()[ATU_FEATURE]['name'];
 
     foreach (['notifications.member.upgrade_requested', 'notifications.mail.upgrade_requested_subject', 'notifications.mail.upgrade_requested_action',
         'admin.bell.act.plan', 'admin.audit.act.'.ATU_CODE, 'admin.account.ntf_k_member_upgrade_requested', 'admin.account.ntf_d_member_upgrade_requested',
-        ...array_map(fn (string $say): string => 'admin.ask_upgrade.'.$say, ['sent', 'already', 'too_many', 'nobody', 'own', 'has', 'unknown', 'not_member'])] as $key) {
+        ...array_map(fn (string $say): string => 'admin.ask_upgrade.'.$say, ['sent', 'already', 'too_many', 'nobody', 'own', 'own_no_page', 'has', 'unknown', 'not_member'])] as $key) {
         expect(Lang::has($key, $locale, false))->toBeTrue("{$key} missing in {$locale}");
     }
 
@@ -348,8 +410,9 @@ it('reads the member and the feature by name, in every language, and leads to th
     });
     expect($summary)->toBe(__('notifications.member.upgrade_requested', ['actor' => 'Chị Lan', 'feature' => $name]))
         ->and($summary)->toContain('Chị Lan')->toContain($name)->not->toContain(ATU_FEATURE)
+        ->and(atuAsk($asker)['say'])->toContain($name)
         ->and($link)->toBe(['url' => '/admin/settings/plan-usage', 'act' => __('admin.bell.act.plan')]);
-})->with(['vi', 'en', 'zh', 'ja']);
+})->with([['vi', 'Trợ lý viết bài'], ['en', 'Writing assistant'], ['zh', '写作助手'], ['ja', 'ライティングアシスタント']]);
 
 it('gives no link to somebody whose roles do not open the plan page', function (): void {
     $payer = atuMember('payer', ['billing.manage']);
@@ -381,7 +444,7 @@ it('shows a typed name as text, on the page and in the mail', function (): void 
     atuAsk(atuWriter('<b>Lan</b> [bấm](https://khac.test)'));
 
     $page = $this->actingAs($owner)->withSession(['locale' => 'vi'])->get('http://a.test/admin/notifications')->assertOk()->getContent();
-    $mail = app(Tenancy::class)->enter(1, fn (): string => (string) (new UpgradeRequestedNotification('<b>Lan</b> [bấm](https://khac.test)', ATU_FEATURE))->toMail($owner)->render());
+    $mail = app(Tenancy::class)->enter(1, fn (): string => (string) (new UpgradeRequestedNotification('<b>Lan</b> [bấm](https://khac.test)', ATU_FEATURE, true))->toMail($owner)->render());
 
     expect($page)->toContain('&lt;b&gt;Lan&lt;/b&gt;')->not->toContain('<b>Lan</b>')
         ->and($mail)->toContain('&lt;b&gt;Lan&lt;/b&gt; [bấm](https://khac.test)')->not->toContain('<b>Lan</b>')->not->toContain('href="https://khac.test')

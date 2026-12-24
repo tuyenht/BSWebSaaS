@@ -33,6 +33,9 @@ use Spatie\Permission\PermissionRegistrar;
  * handle its plan and billing to open it. Any screen calls ask() on the press and askedOn() to draw
  * «Đã nhờ ngày …».
  *
+ * Only a feature that is on or off is asked for. Limits (members, storage, AI words…) are not asked for
+ * here yet and are refused as unknown: a website may have some already, and no sentence says «more of it».
+ *
  * Told are the members of this website, by their roles here, who may read its billing
  * (CustomerBillingPolicy): each through the bell and by mail as they chose (NotificationPreferences).
  * Never the asker, platform staff without a role here, or anyone of another website.
@@ -53,6 +56,9 @@ final readonly class AskToUpgrade
     public const int EVERY_DAYS = 7;
 
     public const int PER_DAY = 5;
+
+    /** What the plan page «Gói & mức dùng» asks for; the right to handle the billing does not bring it. */
+    private const string PLAN_PAGE = 'settings.manage';
 
     public function __construct(
         private CurrentSite $site,
@@ -104,8 +110,9 @@ final readonly class AskToUpgrade
                 'auditable_id' => $asker->getKey(),
                 'meta' => ['feature' => $featureKey],
             ]);
+            $readers = $this->openingPlanPage($mail);
             foreach ($mail as $user) {
-                (new UpgradeRequestedNotification($facts['actor'], $featureKey))->forCurrentSite()->tellAfterCommit($user);
+                (new UpgradeRequestedNotification($facts['actor'], $featureKey, $readers->contains($user)))->forCurrentSite()->tellAfterCommit($user);
             }
 
             return ['sent' => true, 'say' => self::words('sent')];
@@ -135,17 +142,23 @@ final readonly class AskToUpgrade
         if ($this->lock->outsideStaff($asker, $this->site->id()) || ! $asker->roles()->exists()) {
             return self::words('not_member');
         }
-        // a switch that takes from the customer is nothing to ask for
-        if (! array_key_exists($featureKey, FeatureRegistry::onPlans()) || FeatureRegistry::restricts($featureKey)) {
+        // a switch that takes from the customer is nothing to ask for, and a limit is not asked for here yet
+        if (! array_key_exists($featureKey, FeatureRegistry::onPlans()) || FeatureRegistry::restricts($featureKey) || PlanFeatureText::isLimit($featureKey)) {
             return self::words('unknown');
         }
         if ($this->entitlement->featureEnabled($featureKey)) {
             return self::words('has', ['feature' => PlanFeatureText::name($featureKey)]);
         }
 
-        return Gate::forUser($asker)->allows('view', CustomerBilling::class)
+        $gate = Gate::forUser($asker);
+        if (! $gate->allows('view', CustomerBilling::class)) {
+            return null;
+        }
+
+        // the page is named only to somebody who can open it
+        return $gate->allows(self::PLAN_PAGE)
             ? self::words('own', ['page' => Cast::string(__('admin.pu.title'))])
-            : null;
+            : self::words('own_no_page');
     }
 
     /** @param  list<array{feature: string, at: CarbonImmutable}>  $asked */
@@ -220,6 +233,17 @@ final readonly class AskToUpgrade
             ->whereKeyNot($asker->getKey())
             ->orderBy('id')
             ->get();
+    }
+
+    /**
+     * Those of $people who can open the plan page here, in one query however many they are; none for nobody.
+     *
+     * @param  Collection<int, User>  $people
+     * @return Collection<int, User>
+     */
+    private function openingPlanPage(Collection $people): Collection
+    {
+        return $people->isEmpty() ? $people : User::query()->whereKey($people->modelKeys())->holdingPermission(self::PLAN_PAGE)->get(['id']);
     }
 
     /**

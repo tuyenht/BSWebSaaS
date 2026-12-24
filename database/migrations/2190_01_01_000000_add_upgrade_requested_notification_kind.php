@@ -7,11 +7,12 @@ use Illuminate\Support\Facades\DB;
  * `member.upgrade_requested`, listed in NotificationKinds: a member asks the people who handle the
  * website's plan for a feature the plan does not have.
  *
- * The kind CHECK (D13) is swapped for one listing the new kind: dropped and re-added NOT VALID,
- * then validated — the house pattern for a CHECK on an existing table. Both run in the migration's
- * one transaction, so the table stays locked through the validating scan; site_notifications keeps
- * 90 days of rows, so that scan is short, and taking the lock gives up after 5s rather than queue
- * the bell behind it. Re-runnable after a mid-run failure (DROP IF EXISTS). No row is rewritten.
+ * The kind CHECK (D13) is dropped and added again with the new kind in the list. It all runs in the
+ * migration's one transaction, so the table stays locked until the scan that validates the CHECK is
+ * over: adding it NOT VALID first shortens nothing here, it only keeps the steps of the earlier
+ * kinds' migrations. The scan reads the 90 days of rows site_notifications keeps. The 5s limit is on
+ * the wait for the lock, not on the scan. Re-runnable after a mid-run failure (DROP IF EXISTS). No
+ * row is rewritten.
  *
  * down() refuses while notices of this kind exist (it says how many): they would break the old
  * CHECK, and they are deleted on purpose before a rollback, never by the rollback itself.

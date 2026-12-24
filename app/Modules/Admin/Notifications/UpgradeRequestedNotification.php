@@ -19,7 +19,8 @@ use Throwable;
 /**
  * A member asks for a feature the website's plan does not have: the mail to a person who handles the
  * plan and chose to hear of it by mail, with the bell's own sentence (AskToUpgrade writes the bell
- * itself). It names who asks and the feature, never an address.
+ * itself). It names who asks and the feature, never an address, and the plan page only to a reader who
+ * can open it.
  */
 final class UpgradeRequestedNotification extends Notification implements ShouldQueue
 {
@@ -31,6 +32,8 @@ final class UpgradeRequestedNotification extends Notification implements ShouldQ
     public function __construct(
         public readonly string $actor,
         public readonly string $featureKey,
+        /** Whether the reader could open the plan page when the member asked. */
+        public readonly bool $opensPlanPage,
     ) {}
 
     /**
@@ -63,10 +66,13 @@ final class UpgradeRequestedNotification extends Notification implements ShouldQ
             'actor' => MailText::plain($this->actor), 'feature_key' => $this->featureKey,
         ]]);
 
-        return (new MailMessage)
+        $mail = (new MailMessage)
             ->subject(__('notifications.mail.upgrade_requested_subject'))
             ->greeting(__('rbac.invitation.mail_greeting'))
-            ->line($notice->summary())
-            ->line(__('notifications.mail.upgrade_requested_action', ['page' => __('admin.pu.title')]));
+            ->line($notice->summary());
+
+        return $this->opensPlanPage
+            ? $mail->line(__('notifications.mail.upgrade_requested_action', ['page' => __('admin.pu.title')]))
+            : $mail;
     }
 }

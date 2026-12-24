@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support;
 
+use App\Modules\Admin\Support\Plans\PlanFeatureText;
 use App\Modules\Audit\AuditService;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Audit\Models\SiteActivity;
@@ -282,8 +283,7 @@ final readonly class AuditLogFilter
         } elseif ($needle !== '') {
             $like = VietnameseFold::like($needle);
             $codes = $catalog->codesMatching($needle);
-            // plan features are stored by key and shown by name: search the name (of those staff may see)
-            $features = array_keys(array_filter(FeatureRegistry::listed(), fn (array $f): bool => str_contains(VietnameseFold::text($f['name']), $needle)));
+            $features = self::featuresNamed($needle);
             // every matching person and website, as subqueries: a common name ("nguyễn") may match many;
             // trigram indexes on these exact expressions serve them (2039_01_01_000100), so keep them as written
             $users = fn () => User::query()->select('id')
@@ -325,8 +325,9 @@ final readonly class AuditLogFilter
         $named = fn () => User::query()->select('id')->whereRaw(VietnameseFold::sql('name').' LIKE ?', [$like]);
         $address = addcslashes(trim($this->q), '\\%_').'%';
         $codes = array_values(array_intersect($catalog->codesMatching($needle, onSite: true), array_keys(AuditCatalog::SITE_VISIBLE)));
+        $features = self::featuresNamed($needle);
 
-        $query->where(function (Builder $w) use ($like, $named, $address, $codes): void {
+        $query->where(function (Builder $w) use ($like, $named, $address, $codes, $features): void {
             $w->whereIn('actor_id', $named())->orWhereIn('impersonator_id', $named())
                 ->orWhereRaw("ip_address LIKE ? ESCAPE '\\'", [$address])
                 ->orWhereIn('action', $codes);
@@ -340,7 +341,23 @@ final readonly class AuditLogFilter
                 $w->orWhere(fn (Builder $o) => $o->whereIn('action', AuditCatalog::siteCodesShowing($key))
                     ->whereRaw(VietnameseFold::sql('coalesce('.$value.", '')").' LIKE ?', [$like]));
             }
+            if ($features !== []) {
+                $w->orWhere(fn (Builder $o) => $o->whereIn('action', AuditCatalog::siteCodesShowing('feature'))
+                    ->whereIn(DB::raw("meta->>'feature'"), $features));
+            }
         });
+    }
+
+    /**
+     * The keys of the plan features whose name holds $needle: a row keeps the key and shows the name
+     * (AuditEntryView::target()), in the reader's language, and never names an internal plan value.
+     *
+     * @return list<string>
+     */
+    private static function featuresNamed(string $needle): array
+    {
+        return array_values(array_filter(array_keys(FeatureRegistry::listed()),
+            static fn (string $key): bool => str_contains(VietnameseFold::text(PlanFeatureText::name($key)), $needle)));
     }
 
     /**

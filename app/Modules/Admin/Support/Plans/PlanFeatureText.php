@@ -29,6 +29,7 @@ final class PlanFeatureText
         'users.max' => 'users',
         'mail.platform_daily' => 'mail',
         'permalinks.custom' => 'permalinks',
+        'ai.write_post' => 'write_post',
     ];
 
     /**

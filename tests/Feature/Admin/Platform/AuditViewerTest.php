@@ -395,7 +395,8 @@ it('names a plan feature by its name, never its key, and keeps at most 50 choice
     $row = auditRow('tenancy.site.feature_overridden', ['site_id' => 1, 'meta' => ['feature' => 'gone.feature', 'value' => true]]);
 
     $page = Livewire::actingAs(auditOperator('support'))->test(Index::class)
-        ->assertSee('Số ngôn ngữ tối đa')
+        ->assertSee('Số ngôn ngữ')
+        ->assertDontSee('Số ngôn ngữ tối đa') // the plan screens' own word for it
         ->assertDontSee('locales.max')
         ->call('openDetail', $row->ulid)
         ->assertDontSee('gone.feature');
@@ -405,7 +406,7 @@ it('names a plan feature by its name, never its key, and keeps at most 50 choice
 
     // the name shown is what search finds
     $page->set('people', [])->call('closeDetail')->set('q', 'so ngon ngu')
-        ->assertSee('Số ngôn ngữ tối đa');
+        ->assertSee('Số ngôn ngữ');
     expect($page->viewData('rows'))->toHaveCount(1);
 });
 

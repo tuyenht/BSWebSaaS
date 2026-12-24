@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support;
 
+use App\Modules\Admin\Support\Plans\PlanFeatureText;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Audit\Support\AuditMonths;
 use App\Modules\Shared\Support\Cast;
@@ -108,10 +109,11 @@ final readonly class AuditEntryView
     public function target(AuditLog $row): string
     {
         // a plan feature is stored by its key; only a known one staff may see is named (an internal plan
-        // value never is: FeatureRegistry::listed()), the key itself is never shown
+        // value never is: FeatureRegistry::listed()), in the reader's language; the key itself is never
+        // shown. AuditLogFilter searches by this same name.
         $feature = $row->meta['feature'] ?? null;
         if (is_string($feature) && isset(FeatureRegistry::listed()[$feature])) {
-            return FeatureRegistry::listed()[$feature]['name'];
+            return PlanFeatureText::name($feature);
         }
         // a month of the log removed ('YYYY-MM'), named as the screen writes months
         $month = self::month($row);
