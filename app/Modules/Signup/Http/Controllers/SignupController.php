@@ -5,13 +5,16 @@ declare(strict_types=1);
 namespace App\Modules\Signup\Http\Controllers;
 
 use App\Modules\Admin\Support\Sites\SiteWizard;
+use App\Modules\Admin\Support\SocialSignup;
 use App\Modules\Admin\Theme\AdminBrandColor;
 use App\Modules\Billing\Support\TrialClaimKind;
 use App\Modules\Billing\Support\TrialClaims;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SafeLink;
+use App\Modules\Signup\Http\Middleware\GuardSignupHost;
 use App\Modules\Signup\Support\DisposableEmail;
+use App\Modules\Signup\Support\GoogleCards;
 use App\Modules\Signup\Support\PendingSignup;
 use App\Modules\Signup\Support\PendingSignups;
 use App\Modules\Signup\Support\SignupMade;
@@ -41,13 +44,18 @@ use Throwable;
  * sign-up by the step that follows (SignupWebsiteController::complete, CompleteSignup), which also
  * refuses an address that got an account in the meantime.
  *
+ * «Tiếp tục với Google» is GoogleSignupController's; its card, and why there is none
+ * (GOOGLE_STOPPED), are drawn here.
+ *
  * What a new and an already-used email are answered at step 1 is the same (a code is mailed either
  * way), so the form tells nobody whether an address has an account. Only whoever proves the code —
  * the owner of the mailbox — learns it, at step 2.
  *
- * Every step that mails a code (step 1, «Gửi lại mã» and «Gửi mã tới email mới») passes the bot check
- * first, failing closed (SignupTurnstile), and is counted per network address (PendingSignups); every
- * form post is also throttled per network address (ThrottleSignupPosts) before any of that runs.
+ * Every step here that mails a code (step 1, «Gửi lại mã» and «Gửi mã tới email mới») passes the bot check
+ * first, failing closed (SignupTurnstile); Google's card mails its first code without one
+ * (GoogleSignupController says why). Each code, the card's included, is counted per network address
+ * (PendingSignups), and every form post is throttled per network address (ThrottleSignupPosts) before any
+ * of that runs.
  *
  * Pressing «Tiếp tục» twice, or going Back and sending the form again, within the resend wait goes on
  * with the sign-up whose code was mailed (the first form's details are kept, and step 2 says so),
@@ -65,7 +73,32 @@ final readonly class SignupController
     /** A sign-up whose code was proved: the step that makes the account starts from it. */
     public const string VERIFIED = 'signup.verified';
 
-    private const string TRIAL_USED = 'signup.trial_used';
+    /** Flashed (the email, masked) when the proved email already had a website on the free trial. */
+    public const string TRIAL_USED = 'signup.trial_used';
+
+    /**
+     * Flashed when the way through Google opened no card: why (a GOOGLE_* below) and, for the two that name
+     * it, the email Google gave (array{why: string, email?: string}).
+     */
+    public const string GOOGLE_STOPPED = 'signup.google_stopped';
+
+    /** The window was closed, or Google named no verified email (board 1k). */
+    public const string GOOGLE_FAILED = 'failed';
+
+    /** That Google account signs in to an account under another email (1l). Said on the way back from Google only. */
+    public const string GOOGLE_LINKED = 'linked';
+
+    /** The email has an account (1m). */
+    public const string GOOGLE_TAKEN = 'taken';
+
+    /** The platform's Google app is off, or Google did not answer (1o). */
+    public const string GOOGLE_UNREADY = 'unready';
+
+    /** The card's hour ran out (1p). */
+    public const string GOOGLE_EXPIRED = 'expired';
+
+    /** The email had its free trial (1q). */
+    public const string GOOGLE_TRIAL = 'trial';
 
     /** Flashed when the proved email got an account meanwhile: step 1 says so (step 3 sets it too). */
     public const string EMAIL_TAKEN = 'signup.email_taken';
@@ -76,7 +109,7 @@ final readonly class SignupController
     private const string KEPT = 'signup.kept';
 
     /** The sign-up (its token) that was started without a code: a limit refused one. */
-    private const string UNSENT = 'signup.unsent';
+    public const string UNSENT = 'signup.unsent';
 
     /** The field on step 2's forms naming the sign-up they were drawn for (formKey()). */
     public const string FORM_KEY = 'pending';
@@ -84,7 +117,7 @@ final readonly class SignupController
     /** On step 2's address: draw the «Đổi email» card in place of the code form. */
     public const string CHANGING = 'doi-email';
 
-    private const int MAX_NAME = 100;
+    public const int MAX_NAME = 100;
 
     private const int MIN_PASSWORD = 10;
 
@@ -96,11 +129,14 @@ final readonly class SignupController
         private DisposableEmail $disposable,
         private TrialClaims $claims,
         private SiteWizard $wizard,
+        private GoogleCards $cards,
+        private SocialSignup $google,
     ) {}
 
     public function show(Request $request): Response|RedirectResponse
     {
         $session = $request->session();
+        $this->cards->resume($session);
 
         $verified = $session->get(self::VERIFIED);
         $proved = is_string($verified) ? $this->signups->find($verified) : null;
@@ -116,6 +152,16 @@ final readonly class SignupController
                 return redirect()->route('signup.progress', status: 303);
             }
             $session->forget(SignupMade::KEY);
+        }
+
+        $stopped = $session->get(self::GOOGLE_STOPPED);
+        if (is_array($stopped)) {
+            return $this->googleStopped($request, Cast::string($stopped['why'] ?? null), Cast::string($stopped['email'] ?? null));
+        }
+
+        $card = $this->cards->current($session);
+        if ($card !== null) {
+            return $this->page('google', ['account' => $card]);
         }
 
         $trialUsed = $session->get(self::TRIAL_USED);
@@ -154,32 +200,86 @@ final readonly class SignupController
         if ($gone) {
             $session->forget(self::TOKEN);
         }
+        if ($this->cards->ranOut($session) && ! $gone) {
+            return $this->googleStopped($request, self::GOOGLE_EXPIRED);
+        }
 
         return $this->page('account', [
             'gone' => $gone,
             'emailTaken' => $session->get(self::EMAIL_TAKEN) === true,
-        ]);
+        ] + $this->googleButton($request));
+    }
+
+    /** The page that says why the way through Google opened no card, and what to do instead. */
+    private function googleStopped(Request $request, string $why, string $email = ''): Response
+    {
+        $button = in_array($why, [self::GOOGLE_FAILED, self::GOOGLE_EXPIRED], true) ? $this->googleButton($request) : ['googleReady' => false];
+        // «Hãy tiếp tục với Google lần nữa» only while the page can offer it
+        if ($why === self::GOOGLE_EXPIRED && ! $button['googleReady']) {
+            $why = self::GOOGLE_UNREADY;
+        }
+
+        return $this->page('google-stopped', ['why' => $why, 'email' => $email] + $button);
+    }
+
+    /**
+     * Whether the page may offer Google. When it does, the page's content policy lets its form lead there
+     * (GuardSignupHost); every other page of the host keeps the strict one.
+     *
+     * @return array{googleReady: bool}
+     */
+    private function googleButton(Request $request): array
+    {
+        $ready = $this->google->ready();
+        if ($ready) {
+            $request->attributes->set(GuardSignupHost::FORM_TARGETS, SocialSignup::formTargets());
+        }
+
+        return ['googleReady' => $ready];
+    }
+
+    /**
+     * What every way to sign up asks of the person: a name, a phone and the terms.
+     *
+     * @return array<string, list<mixed>>
+     */
+    public static function personRules(): array
+    {
+        return [
+            'name' => ['bail', 'required', 'string', 'max:'.self::MAX_NAME, self::name()],
+            'phone' => ['bail', 'required', 'string', 'max:40', self::phone()],
+            'terms' => ['accepted'],
+        ];
+    }
+
+    /** @return array<string, string> */
+    public static function personMessages(): array
+    {
+        return [
+            'name.required' => __('signup.page.error.name'),
+            'name.string' => __('signup.page.error.name'),
+            'name.max' => __('signup.page.error.name_long', ['max' => self::MAX_NAME]),
+            'phone.required' => __('signup.page.error.phone'),
+            'phone.string' => __('signup.page.error.phone'),
+            'phone.max' => __('signup.page.error.phone'),
+            'terms.accepted' => __('signup.page.error.terms'),
+        ];
     }
 
     public function start(Request $request): RedirectResponse
     {
-        $validator = Validator::make($request->all(), [
-            'name' => ['bail', 'required', 'string', 'max:'.self::MAX_NAME, $this->name()],
+        // the form of step 1 was chosen over a card left open in another tab
+        $this->cards->drop($request->session());
+
+        $validator = Validator::make($request->all(), self::personRules() + [
             'email' => ['bail', 'required', 'string', 'max:254', $this->email()],
-            'phone' => ['bail', 'required', 'string', 'max:40', $this->phone()],
             'password' => ['bail', 'required', 'string', 'min:'.self::MIN_PASSWORD, 'max:'.self::MAX_PASSWORD],
-            'terms' => ['accepted'],
-        ], [
-            'name.required' => __('signup.page.error.name'),
-            'name.max' => __('signup.page.error.name_long', ['max' => self::MAX_NAME]),
+        ], self::personMessages() + [
             'email.required' => __('signup.page.error.email'),
             'email.max' => __('signup.page.error.email'),
-            'phone.required' => __('signup.page.error.phone'),
-            'phone.max' => __('signup.page.error.phone'),
             'password.required' => __('signup.page.error.password', ['min' => self::MIN_PASSWORD]),
             'password.min' => __('signup.page.error.password', ['min' => self::MIN_PASSWORD]),
             'password.max' => __('signup.page.error.password_long', ['max' => self::MAX_PASSWORD]),
-            'terms.accepted' => __('signup.page.error.terms'),
         ]);
         if ($validator->fails()) {
             return self::backToForm($request)->withErrors($validator);
@@ -448,6 +548,45 @@ final readonly class SignupController
     }
 
     /**
+     * «Đăng ký lại từ đầu»: the session's sign-up is dropped, its code and Google's card with it, and step 1
+     * opens empty. Only what this session holds: another browser's sign-up for the same email goes on. No
+     * account exists yet, so nothing is asked first; the limits (network, codes of the day, the lock) stay
+     * as counted. A second press finds nothing left and lands on step 1 too.
+     *
+     * As with the other forms of step 2, one drawn for another sign-up drops nothing, and a proved sign-up is
+     * dropped only by the session its proof was handed to: a copy of the session from before the renewal just
+     * lets go of it. One that is at step 3 already goes on there.
+     */
+    public function restart(Request $request): RedirectResponse
+    {
+        $session = $request->session();
+        $start = redirect()->route('signup.start', status: 303);
+        // a card another press finished names a sign-up of this session too
+        $this->cards->resume($session);
+        $verified = $session->get(self::VERIFIED);
+        if (is_string($verified) && $this->signups->find($verified) !== null) {
+            return $start;
+        }
+
+        $token = $this->current($session);
+        if ($token !== null && $this->signups->find($token) !== null) {
+            if (! self::drawnFor($request, $token)) {
+                return $this->stale();
+            }
+            if ($this->signups->proved($token) === null || $this->signups->holdsProof($token, $session->getId())) {
+                $this->signups->forget($token);
+            }
+        } elseif (self::text($request, self::FORM_KEY) !== '' && $this->cards->current($session) !== null) {
+            // the sign-up this form was drawn for is over, and Google has answered for a new one since
+            return $start;
+        }
+        $this->cards->drop($session);
+        $this->drop($session);
+
+        return $start;
+    }
+
+    /**
      * The answer to a change of email that found the sign-up $token already changed by another request of
      * this browser: step 2 when it was changed to $typed, else the page drawn again. Null when it was not.
      */
@@ -603,7 +742,7 @@ final readonly class SignupController
      * A page of steps 1 to 3. It may show what was typed (the email, after an error) or the email masked,
      * so no browser or cache keeps it.
      *
-     * @param  'account'|'verify'|'change-email'|'website'  $step
+     * @param  'account'|'google'|'google-stopped'|'verify'|'change-email'|'website'  $step
      * @param  array<string, mixed>  $values
      */
     private function page(string $step, array $values): Response
@@ -641,7 +780,7 @@ final readonly class SignupController
      * control or invisible characters, and nothing shaped like a web or email address ("an.vn",
      * "a@b"), which mail apps turn into links.
      */
-    private function name(): Closure
+    private static function name(): Closure
     {
         return static function (string $attribute, mixed $value, Closure $fail): void {
             // A word starts with a letter and its last letter may carry marks (Vietnamese typed as base
@@ -660,7 +799,7 @@ final readonly class SignupController
         };
     }
 
-    private function phone(): Closure
+    private static function phone(): Closure
     {
         return static function (string $attribute, mixed $value, Closure $fail): void {
             if (ContactPhone::normalize(Cast::string($value)) === null) {

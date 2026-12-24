@@ -9,6 +9,9 @@
     past (SignupProgress::RETRYABLE): with what step 3 asked for, and the address field when the
     address was taken meanwhile. «Gọi hỗ trợ» and «Gửi yêu cầu hỗ trợ» show when their settings are set.
 
+    4k: «Mở trang quản trị» was refused for an account made with Google ($unopened), which has no password: its
+    way in is «Đăng nhập bằng Google» on the website's own sign-in page. Any other account gets the message on 4b.
+
     Two failures have a card of their own, with the account's email in the header: 4d, the email had a
     trial website elsewhere meanwhile, and 4h, the account no longer manages the website.
 
@@ -20,7 +23,7 @@
     $retryable ??= false;
     $title = match ($state) {
         'queued', 'running' => isset($input['name']) ? __('signup.page.progress.making', ['name' => $input['name']]) : __('signup.page.progress.making_plain'),
-        'ready' => __('signup.page.progress.ready'),
+        'ready' => __($unopened ? 'signup.page.progress.unopened' : 'signup.page.progress.ready'),
         'failed' => match ($reason) {
             'trial_used' => __('signup.page.progress.failed_trial'),
             'account_gone' => __('signup.page.progress.failed_access'),
@@ -43,6 +46,10 @@
         <p class="su-hint" role="status" data-su-offline data-text="{{ __('signup.page.progress.offline') }}"></p>
         <noscript><p class="su-hint"><a class="su-lk" href="{{ route('signup.progress') }}">{{ __('signup.page.progress.reload') }}</a></p></noscript>
     </div>
+@elseif ($unopened)
+    <h1 class="su-h">{{ $title }}</h1>
+    <div class="su-al su-al--warn" id="su-g-why" role="status">@include('signup::partials.icon', ['name' => 'info'])<span>{{ __('signup.handoff.google') }}</span></div>
+    <a class="su-btn su-btn--f" href="{{ $signInAt }}" autofocus aria-describedby="su-g-why">@include('signup::partials.google-mark', ['plain' => true])<span>{{ __('signup.page.google.sign_in') }}</span></a>
 @elseif ($state === 'ready')
     @php
         $host = '<a class="su-lk" href="https://'.e($hostname).'" target="_blank" rel="noopener">'.e($hostname).'</a>';
