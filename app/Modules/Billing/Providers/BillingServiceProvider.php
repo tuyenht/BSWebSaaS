@@ -14,6 +14,7 @@ use App\Modules\Billing\Console\KeepExistingFeatures;
 use App\Modules\Billing\Console\MoveGiftLanguages;
 use App\Modules\Billing\Console\PauseIdleTrials;
 use App\Modules\Billing\Console\ReconcileItemCounters;
+use App\Modules\Billing\Console\ReconcilePromotions;
 use App\Modules\Billing\Console\RederivePlans;
 use App\Modules\Billing\Console\RenewSubscriptions;
 use App\Modules\Billing\Console\RollPeriods;
@@ -76,7 +77,7 @@ final class BillingServiceProvider extends ServiceProvider
             $this->commands([PauseIdleTrials::class]);
             $this->commands([ReconcileItemCounters::class, KeepExistingFeatures::class, RederivePlans::class, SetTransferAccount::class,
                 SetAiCosting::class, FillCatalogDefaults::class, FillPriceTiers::class, MoveGiftLanguages::class, IssueRequestedInvoices::class]);
-            $this->commands([RenewSubscriptions::class, RollPeriods::class, ExpireBillingCommand::class, CheckTrialClaimKeys::class]);
+            $this->commands([RenewSubscriptions::class, RollPeriods::class, ExpireBillingCommand::class, CheckTrialClaimKeys::class, ReconcilePromotions::class]);
         }
     }
 }

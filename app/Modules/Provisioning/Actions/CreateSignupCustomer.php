@@ -24,7 +24,9 @@ use SensitiveParameter;
  * Writes, in the caller's transaction:
  *  - the account: the password hashed here, the one place it is hashed (the website job reuses the
  *    account), or none for a sign-up made with a provider's account (kept as an empty string, which no
- *    sign-in accepts); the email verified (its code was proved, or its provider vouched for it); the terms version and when they were accepted;
+ *    sign-in accepts); the email verified, as of when it was proved (by its code, or by
+ *    its provider vouching for it), which may be some time before this; the terms version and when they were
+ *    accepted;
  *    when news by email was asked for;
  *  - the link to that provider's account, when there is one: how such a member signs in;
  *  - the customer: named after the person (person names repeat, so a namesake is no reason to refuse),
@@ -39,6 +41,8 @@ use SensitiveParameter;
 final readonly class CreateSignupCustomer
 {
     /**
+     * @param  CarbonImmutable  $at  when the account is made: the terms and the news count from it
+     * @param  CarbonImmutable  $provedAt  when the email was proved
      * @param  array{provider: string, sub: string, email: string}|null  $social  the provider's account the
      *                                                                            sign-up was made with
      * @return array{user: User, customer: string}|null the account and the customer's ulid
@@ -51,6 +55,7 @@ final readonly class CreateSignupCustomer
         string $termsVersion,
         bool $marketingOptIn,
         CarbonImmutable $at,
+        CarbonImmutable $provedAt,
         ?array $social = null,
     ): ?array {
         if (DB::transactionLevel() === 0) {
@@ -79,7 +84,7 @@ final readonly class CreateSignupCustomer
             $user->setRawAttributes(['password' => ''] + $user->getAttributes());
         }
         $user->forceFill([
-            'email_verified_at' => $at,
+            'email_verified_at' => $provedAt,
             'terms_version' => $termsVersion,
             'terms_accepted_at' => $at,
             'marketing_opt_in_at' => $marketingOptIn ? $at : null,

@@ -93,7 +93,7 @@ final readonly class ResumePausedSite
     /** Opens the website for its owner or an admin: null once it is open, else why not (false: no reason to say). */
     private function open(Request $request, User $user, int $siteId): PausedRefusal|false|null
     {
-        if (! $this->ownerOrAdmin($user, $siteId)) {
+        if (! self::mayReopen($user, $siteId)) {
             return $this->platform->isOperator($user) ? false : PausedRefusal::Member;
         }
 
@@ -133,8 +133,8 @@ final readonly class ResumePausedSite
             ->exists();
     }
 
-    /** Whether the user holds one of ROLES on the website. */
-    private function ownerOrAdmin(User $user, int $siteId): bool
+    /** Whether the user's sign-in may reopen the website: they hold one of ROLES on it. */
+    public static function mayReopen(User $user, int $siteId): bool
     {
         return DB::table('model_has_roles as m')
             ->join('roles as r', 'r.id', '=', 'm.role_id')

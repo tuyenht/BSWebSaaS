@@ -6,8 +6,8 @@ namespace App\Modules\Signup\Notifications;
 
 use App\Modules\Admin\Errors\SupportChannels;
 use App\Modules\Admin\Notifications\Concerns\PlatformOutboxMail;
+use App\Modules\Shared\Support\MailSafeText;
 use App\Modules\Shared\Support\PlatformBrand;
-use App\Modules\Signup\Support\MailSafeText;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;

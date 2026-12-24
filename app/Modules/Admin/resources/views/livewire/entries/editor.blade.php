@@ -133,17 +133,7 @@
         @endif
         @error('workflow') <p class="{{ $error }} m-0">{{ $message }}</p> @enderror
         @if ($presence !== null)
-            {{-- Somebody else has this entry open, or saved it after this form was loaded (board 07): said by the
-                 browser from its beats (resources/js/admin-edit-presence-strip.js). The polite line is always on
-                 the page, empty and out of the layout, so what is put in it is read out once. --}}
-            <x-bs-admin::alert role="status" color="warning" icon="ri-user-shared" class="sr-only" x-ignore wire:ignore
-                               data-bs-lazy="bsEditPresence" data-edit-presence
-                               x-data="bsEditPresence({{ Js::from($presence) }})" x-bind:class="{ 'sr-only': head === '' }">
-                <div class="flex min-w-0 flex-col gap-0.5 [overflow-wrap:anywhere]">
-                    <b class="font-semibold text-text-strong" x-text="head"></b>
-                    <span x-text="sub"></span>
-                </div>
-            </x-bs-admin::alert>
+            @include('admin::partials.edit-presence-strip')
         @endif
         @if ($ulid !== null)
             {{-- Text kept on this device by «Lấy bản mới» (the stale question below): «Khôi phục» puts it
@@ -899,6 +889,8 @@
         @if ($builderOpen)
             @include('admin::livewire.entries.partials.builder.templates')
             @include('admin::livewire.entries.partials.builder.insert')
+            {{-- with the blocks' forms, the only ones that open it: every icon in it is a drawing the closed page would carry --}}
+            @include('admin::livewire.entries.partials.builder.icon-picker')
         @endif
     @endif
     <x-bs-admin::unsaved-dialog :count="$changes" :label="$frame['title']" :save="$leave['method'] ?? 'save'" :saveable="$leave['method'] !== null" discard="discardChanges" :body="$leave['body']" :save-label="$leave['save']" :discard-label="$leave['discard']" />

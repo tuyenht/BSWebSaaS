@@ -154,7 +154,7 @@ it('warns an account with no second step, and locks adding until a password is s
 
     apkOnSite(fn () => apkPage($user)
         ->assertSee('Tài khoản này chưa có bước 2 nên khóa truy cập chưa được dùng tới.')
-        ->assertSee('Tài khoản chưa có mật khẩu (đăng nhập bằng Google/Facebook). Đặt mật khẩu ở thẻ «Đổi mật khẩu» trước.')
+        ->assertSee('Tài khoản này chưa có mật khẩu (đăng nhập bằng Google/Facebook) nên chưa làm được việc này. Đăng xuất, bấm "Quên mật khẩu" ở trang đăng nhập để đặt mật khẩu, rồi quay lại đây.')
         ->call('openPasskeyAdd')->assertSet('dialogOpen', false));
 });
 

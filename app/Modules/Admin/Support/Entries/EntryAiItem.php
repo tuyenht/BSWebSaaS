@@ -29,6 +29,7 @@ use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Ai\TranslationContext;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Theme\Components\HiddenBlocks;
 use Illuminate\Auth\Access\AuthorizationException;
 use LogicException;
 
@@ -145,7 +146,7 @@ final readonly class EntryAiItem implements AiTranslatable
             $below = app(ScheduledSubPages::class)->heldBy($entry, $this->actor, [$code => null]);
             if ($below !== null) {
                 // of several languages asked for at once, the one that is held is named: the others can be made alone
-                return (count($codes) > 1 ? LangBar::name($code).': ' : '').ScheduledSubPages::sentence($below);
+                return (count($codes) > 1 ? LangBar::name($code).': ' : '').$below;
             }
         }
 
@@ -196,7 +197,7 @@ final readonly class EntryAiItem implements AiTranslatable
         $built = $this->layout->applyTranslations($saved['body'], $byId, $from, $to);
         $blocks = $built['body']['blocks'];
         $report = $built['report'];
-        $prose = count($blocks) === 1 && ($blocks[0]['type'] ?? null) === EntryProseBody::TYPE;
+        $prose = count($blocks) === 1 && ($blocks[0]['type'] ?? null) === EntryProseBody::TYPE && ! HiddenBlocks::is($blocks[0]);
         if ($prose) {
             // a written body is stored without a source id (TranslatesPageCode does the same)
             unset($blocks[0]['src']);

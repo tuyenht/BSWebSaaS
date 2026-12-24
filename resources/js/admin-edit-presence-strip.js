@@ -1,6 +1,7 @@
-// The strip above the page and post editor's form (Alpine.data 'bsEditPresence', started by the shared
-// lazy loader): «… đang sửa bài này» while somebody else has the entry open, «… vừa lưu bài này» once a
-// save here would stop at the question «… vừa được … lưu lúc …». The second one wins.
+// The strip above the page, post and product editors' forms (Alpine.data 'bsEditPresence', started by the
+// shared lazy loader): «… đang sửa bài này» while somebody else has the item open, «… vừa lưu bài này» once
+// a save here would stop at the question «… vừa được … lưu lúc …». The second one wins. A product's beat
+// answers no mark, so its strip only says who is there.
 //
 // - Who is there comes with every beat (admin-edit-presence.js). Of several, the first who came is named
 //   and the others are counted.
@@ -55,8 +56,9 @@ function onlyAsks(message) {
     return actions.length > 0 && actions.every((action) => action.name === 'savedByAnother');
 }
 
-/** @param {{ beatUrl: string, leaveUrl: string, ulid: string, words: Record<string, string> }} cfg */
+/** @param {{ kind?: 'entry'|'product', beatUrl: string, leaveUrl: string, ulid: string, words: Record<string, string> }} cfg */
 export function editPresenceStrip(cfg) {
+    const kind = cfg.kind ?? 'entry';
     const running = new Set(); // this form's requests on their way
     let editor = null;
     let offIntercept = null;
@@ -83,15 +85,18 @@ export function editPresenceStrip(cfg) {
                     }
                 });
             });
-            this.$watch('$wire.storedMark', () => {
-                saved = null;
-                asked = null;
-                this.say();
-            });
+            // only an entry's form has a mark: asking $wire for one it has not would call the server
+            if (kind === 'entry') {
+                this.$watch('$wire.storedMark', () => {
+                    saved = null;
+                    asked = null;
+                    this.say();
+                });
+            }
             editor = editPresence({
                 beatUrl: cfg.beatUrl,
                 leaveUrl: cfg.leaveUrl,
-                kind: 'entry',
+                kind,
                 ulid: cfg.ulid,
                 onOthers: (list, mark) => this.hear(list, mark),
             });

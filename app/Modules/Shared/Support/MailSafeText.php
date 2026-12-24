@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-namespace App\Modules\Signup\Support;
+namespace App\Modules\Shared\Support;
 
 /**
- * Text typed on the sign-up form (a person's name, a website's name) as a sign-up mail may show it: null
+ * A name a customer typed (a person's, a website's) as a mail about their account may show it: null
  * when it could carry a link or markup into the mail — Markdown or HTML characters, a web address, or
  * anything shaped like a domain (mail apps turn "example.com" into a link by themselves) — or is blank or
  * longer than $max characters. Spaces are folded.

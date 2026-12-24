@@ -57,7 +57,7 @@ const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 
     '.webp': 'image/webp', '.jpg': 'image/jpeg', '.png': 'image/png', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
 const server = createServer((req, res) => {
     const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname));
-    if (path.startsWith('/_view/')) { // the page-view beacon: answered as the app does, with no body
+    if (path === '/_view' || path.startsWith('/_view/')) { // the page-view beacons: answered as the app does, with no body
         res.writeHead(204);
         res.end();
         return;

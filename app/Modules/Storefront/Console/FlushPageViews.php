@@ -20,9 +20,15 @@ use Illuminate\Support\Facades\DB;
  * the website (its own timezone), then added to its rows with ONE upsert inside its tenant context
  * (RLS) — views add up, never overwrite. Scheduled every five minutes (routes/console.php).
  *
- * One run at a time: «nothing lost or written twice» holds for a run alone. The schedule keeps to that;
- * do not start one by hand beside it. A connection lost while a website's rows are being committed
- * leaves the outcome unknown: its views go back to the buffer and may then be counted twice.
+ * One run at a time: «nothing lost or written twice» holds for a run alone that comes to its end. The
+ * schedule keeps to that for 30 minutes, when its overlap lock lapses: a run longer than that can be
+ * joined by a second one. Do not start one by hand beside it. Exceptions within one run: killed
+ * between the moment it starts to write a website's views and the moment it clears them, it loses that
+ * website's views of those minutes unless they were already committed (the next run drops them); a write that
+ * fails while Valkey is down as well cannot put its views back, and they are lost; Valkey failing as it
+ * hands over or takes back a website's views can lose them the same way; and a
+ * connection lost while a website's rows are being committed leaves the outcome unknown: its views go
+ * back to the buffer and may then be counted twice.
  */
 final class FlushPageViews extends Command
 {

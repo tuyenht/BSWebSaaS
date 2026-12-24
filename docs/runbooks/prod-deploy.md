@@ -178,11 +178,34 @@ Rollback: the old code ignores the table; `down()` drops it and no source data i
 - PgBouncer is pinned by digest (1.26.1), not `:latest`. Changing that line changes the service's config, so the next `docker compose up -d` recreates the pgbouncer container once — a few seconds without database connections.
 - Scripts that read `.env` themselves (the backup and the restore drill) see an edit at their next run.
 - **Adding a base domain to `BASE_DOMAINS` (or changing `PRIMARY_BASE`) needs an owner step first:** add the new domain to the hostnames of the Turnstile widget in the Cloudflare dashboard (Turnstile › the widget › Hostname management), and the Caddyfile matcher `*.baoson.net`. The app asks for a Turnstile check on every base domain and every name under it (`App\Modules\Shared\Support\TurnstileHosts`), and a widget that does not list the domain answers every check there with error 110200: every sign-in on that base is refused and every lead is filed as spam. After the recreate, open the sign-in page of one site on the new base and check that the check box appears and turns green. Customer domains never go on the widget: the app asks them for no Turnstile check.
-- Rotating `APP_KEY` ends every device listed under "Tài khoản của tôi › Phiên đăng nhập" (each member signs in again) and voids the marks of devices signed out from there: the device keys and password fingerprints are keyed with it. Rotate at a quiet hour and expect every member to sign in again.
+- Rotating `APP_KEY` ends every device listed under "Tài khoản của tôi › Phiên đăng nhập" (each member signs in again) and voids the marks of devices signed out from there: the device keys and password fingerprints are keyed with it. Rotate at a quiet hour and expect every member to sign in again. It also ends every MCP connection (below): renewals are encrypted with it.
 - The superuser password is **not** in `.env`. It lives in `/opt/bswebsaas/secrets/db-admin.env` (`DB_ADMIN_PASSWORD` and `POSTGRES_PASSWORD`, the same value; root only), read by the `postgres` and `migrate` services alone.
   - `DB_ADMIN_USERNAME` stays in `.env`: the postgres service, its healthcheck and every `psql -U "$POSTGRES_USER"` in the backup scripts need it.
   - A production app process that loads the password anyway logs a critical line on boot: `grep -a 'superuser database password' /opt/bswebsaas/prod/storage/logs/laravel.log | tail -1` should show nothing newer than the last reload (the file's times are UTC).
   - Postgres reads the file only to initialise an empty data directory, so a host without it keeps running; only `migrate` fails (it cannot sign in).
+
+### MCP connections: on, off, withdraw, clear up
+
+Claude Code reads a website's content through `/mcp/sites/{ulid}` on the console host, for platform staff who may manage websites (`platform.sites.manage`; among the shipped groups only super admin), while the website's owner leaves «Cho nhân viên hỗ trợ đăng nhập» on. A role on the website itself plays no part. Off unless `MCP_CONNECTIONS_ENABLED=true` **and** the two signing keys exist (`storage/oauth-private.key`, `storage/oauth-public.key`); otherwise every address of it answers 404.
+
+- **Turn on** (owner's step, once the whole path, from adding the address in Claude Code to a call, was tried on dev with the same commands). `passport:keys` refuses to overwrite keys that exist, and the rest of the line then does not run:
+  ```bash
+  docker exec bsweb_prod_app php artisan passport:keys && printf '\nMCP_CONNECTIONS_ENABLED=true\n' >> /opt/bswebsaas/prod/.env && docker compose --project-directory /opt/bswebsaas/prod -f /opt/bswebsaas/prod/docker-compose.prod.yml up -d app horizon scheduler && docker exec bsweb_prod_app php artisan optimize --except=views && docker exec bsweb_prod_app php artisan octane:reload
+  ```
+- **Turn off:** set that line of `.env` to `false`, then the last three commands of the line above. Connections are kept and work again once it is back on, unless their renewals ran out meanwhile.
+- **Withdraw** a connection (`<site>` is a website's code or one of its addresses):
+  ```bash
+  docker exec bsweb_prod_app php artisan mcp:revoke <site>                       # the 50 newest open ones, changes nothing
+  docker exec -it bsweb_prod_app php artisan mcp:revoke <site> <connection>      # one, asks first
+  docker exec -it bsweb_prod_app php artisan mcp:revoke <site> --user=<email>    # all of one person on that website
+  ```
+  A new password on their account (their own change, a reset link, the account taken back, an address given again with `account:give-address`), or being taken off the platform's staff, ends all connections of a person on every website at once; invited back, they allow the application again. Three things only refuse each call and renewal and end nothing, so the connection works again once they are undone: the person is moved to a group that may not manage websites, the website's owner switches the support access off, the person's authenticator app is off. Should ending the connections of someone taken off the staff fail, the error is in the app log and their calls are still refused; joining the staff again, by an invitation or `rbac:bootstrap-super-admin`, ends what was left. Look in the app log then: if ending them fails again, whatever the error, withdraw their connections with `--user` on each website.
+- **Clear up** applications that registered and were never allowed anywhere. By hand, on the admin database role (the app's own role may not delete them and could not tell which are in use), so never from the scheduler:
+  ```bash
+  docker compose --profile ops run --rm --no-deps migrate php artisan mcp:prune-applications --dry-run   # then without --dry-run
+  ```
+  Ended tokens go by themselves every day (`passport:purge --expired`). Never run that with `--revoked`: the row of a used renewal is how a second use is noticed.
+- **Keys:** new signing keys end the access tokens only, and Claude Code renews by itself. A changed `APP_KEY` ends every connection; people connect again.
 
 ### Moving the superuser password out of the app (once per host)
 
@@ -220,7 +243,7 @@ Rollback (any step): `sed -i '/^DB_ADMIN_PASSWORD=/d' /opt/bswebsaas/prod/.env &
     docker exec "$c" php -r '$c = @include "/app/bootstrap/cache/config.php"; echo "config-cache=", empty($c["database"]["connections"]["pgsql_admin"]["password"]) ? "unset" : "SET", PHP_EOL;'
   done
   ```
-- Rollback with the engine: the release's own line with `rollback` at the end. Finish a rollback before going forward again: one that stopped half-way is run once more until it prints `XONG`, and only then the line runs with `5` (or the step the log names). In between, the files are one version and the workers in service may be the other. After a stop in step 7 or in a rollback, do not reload by hand: run the line again, so that the engine knows which code is in service.
+- Rollback with the engine: the release's own line with `rollback` at the end. Finish a rollback before going forward again: one that stopped half-way is run once more until it prints `XONG`, and only then the line runs with `5` (or the step the log names). In between, the files are one version and the workers in service may be the other. After a stop in step 7 or in a rollback, do not reload by hand: run the line again, so that the engine knows which code is in service. A run that was killed inside step 7 (a closed terminal, a restart of the machine) goes on with `7`, not with a rollback: the database and the files are the new ones already.
 - Rollback by hand:
   1. `git -C /opt/bswebsaas/prod reset --hard <previous-sha>`.
   2. `pnpm run build` → `optimize --except=views` → `octane:reload` → `view:clear` → restart horizon.

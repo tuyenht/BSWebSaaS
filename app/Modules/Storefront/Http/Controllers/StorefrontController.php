@@ -656,7 +656,8 @@ final readonly class StorefrontController
 
     /**
      * Render a list page: self canonical (with its page or anchor), breadcrumb, the paging links,
-     * and `noindex,follow` on keyset pages (the sitemap lists every item).
+     * and `noindex,follow` on keyset pages (the sitemap lists every item). Every page of the list names
+     * where its view is counted (sf-view.js → RecordPageView); a search's results do not.
      *
      * @param  array{page: int, after: string|null}  $position
      * @param  list<array{title: string, url: string}>  $titles
@@ -680,6 +681,9 @@ final readonly class StorefrontController
             $extra['robots'] = 'noindex,follow';
         } elseif ($position['page'] > 1) {
             $canonical .= '?page='.$position['page'];
+        }
+        if (! $searching) {
+            $extra['viewBeacon'] = RecordPageView::PATH;
         }
         $extra['canonical'] = $canonical;
         $extra['ogType'] = 'website';

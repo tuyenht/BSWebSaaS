@@ -5,14 +5,19 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Actions;
 
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Billing\Support\PaidSitePlans;
 use App\Modules\Billing\Support\ResumeOutcome;
 use App\Modules\Billing\Support\TrialSiteGuard;
 use App\Modules\Identity\Models\User;
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Entitlement\SiteLimit;
+use App\Modules\Tenancy\Entitlement\TrialRules;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use LogicException;
+use stdClass;
 
 /**
  * Opens again a website paused as an idle free trial (PauseIdleTrialSites): its status goes back from
@@ -43,7 +48,7 @@ final readonly class ResumeIdleSite
     /** The longest reason a staff member may give. */
     public const int REASON_MAX = 500;
 
-    public function __construct(private TrialSiteGuard $guard) {}
+    public function __construct(private TrialSiteGuard $guard, private SiteLimit $limit) {}
 
     public function handle(int $siteId): bool
     {
@@ -84,6 +89,32 @@ final readonly class ResumeIdleSite
         } finally {
             DB::rollBack();
         }
+    }
+
+    /**
+     * Whether the owner's other paused free trials would still open once website $siteId has: refusal()
+     * judges one website beside the OPEN ones only, so websites paused together do not count against each
+     * other there. False when the customer's paused trials do not all fit under its limit, or the same owner
+     * has another customer with one paused (one trial per person). Reads only.
+     */
+    public function opensWithTheOthers(int $siteId): bool
+    {
+        $customer = DB::selectOne('select c.id, c.owner_user_id from tenants c where c.id = (select s.tenant_id from sites s where s.id = ?)', [$siteId]);
+        if (! $customer instanceof stdClass) {
+            return true;
+        }
+        $customerId = Cast::int($customer->id);
+        $pausedTrial = "s.status = 'paused' and s.deleted_at is null and ".TrialRules::ON_FREE_PLAN.' and not '.PaidSitePlans::held('s', PaidSitePlans::PAID);
+
+        $others = Cast::int(DB::scalar('select count(*) from sites s where s.tenant_id = ? and s.id <> ? and '.$pausedTrial, [$customerId, $siteId]));
+        if ($others > 0 && $this->limit->counted($customerId, $siteId, openOnly: true) + $others >= $this->limit->max($customerId)) {
+            return false;
+        }
+
+        return $customer->owner_user_id === null || DB::scalar(
+            'select exists (select 1 from sites s join tenants c on c.id = s.tenant_id where c.owner_user_id = ? and c.id <> ? and '.$pausedTrial.')',
+            [Cast::int($customer->owner_user_id), $customerId],
+        ) !== true;
     }
 
     /**

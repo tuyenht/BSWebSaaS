@@ -17,8 +17,8 @@ use Illuminate\Support\Facades\Log;
 
 /**
  * Turns the Valkey-buffered contact button taps (ContactClickCounter) into contact_click_daily rows.
- * SiteTallyFlush runs the buffer (--batch websites at a time, nothing lost or written twice, one
- * failing website never stopping the others); this command writes one website's taps: grouped by
+ * SiteTallyFlush runs the buffer (--batch websites at a time, one failing website never stopping the
+ * others; its own note says when counts can be lost or written twice); this command writes one website's taps: grouped by
  * the website's calendar day (its own timezone), then added to its rows with ONE upsert inside its
  * tenant context (RLS) — clicks add up, never overwrite. A website's own channel (`c1`, `c2`, …)
  * counts only while the website's floating contact setting still has it; the built-in channels and

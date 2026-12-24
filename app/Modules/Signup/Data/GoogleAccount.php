@@ -19,14 +19,16 @@ final readonly class GoogleAccount
         public string $email,
         /** Google runs that mailbox itself, so holding the account proves it (ProviderMailbox::runs). */
         public bool $vouched,
+        /** When Google said so (a timestamp): what this account proves, it proves as of then, however late it is used. */
+        public int $at,
         /** The person's name at Google, to fill the form in; may be empty. */
         public string $name = '',
     ) {}
 
-    /** @return array{sub: string, email: string, vouched: bool, name: string} */
+    /** @return array{sub: string, email: string, vouched: bool, at: int, name: string} */
     public function toArray(): array
     {
-        return ['sub' => $this->sub, 'email' => $this->email, 'vouched' => $this->vouched, 'name' => $this->name];
+        return ['sub' => $this->sub, 'email' => $this->email, 'vouched' => $this->vouched, 'at' => $this->at, 'name' => $this->name];
     }
 
     public static function fromArray(mixed $value): ?self
@@ -34,8 +36,9 @@ final readonly class GoogleAccount
         $row = Cast::arr($value);
         $sub = Cast::string($row['sub'] ?? null);
         $email = Cast::string($row['email'] ?? null);
+        $at = Cast::int($row['at'] ?? null);
 
-        return $sub === '' || $email === '' ? null
-            : new self($sub, $email, ($row['vouched'] ?? false) === true, Cast::string($row['name'] ?? null));
+        return $sub === '' || $email === '' || $at <= 0 ? null
+            : new self($sub, $email, ($row['vouched'] ?? false) === true, $at, Cast::string($row['name'] ?? null));
     }
 }

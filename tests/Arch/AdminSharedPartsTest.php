@@ -46,6 +46,9 @@ const ADMIN_HAND_BUILT_PARTS = [
     // the page builder (board 27): the frame's scale line «Đang xem khung … ở tỷ lệ …%», its loading veil
     // and the frame's error read out, all drawn on the frame as the board draws them
     'entries/partials/builder/frame.blade.php' => [0, 3, 0],
+    // «Nội dung lấy tự động» (board 27): a small box at the card clicked on the page, which stays usable
+    // around it: neither the shared modal (dims the page, holds the focus) nor the drawer draws it
+    'entries/partials/builder/bound-pop.blade.php' => [1, 0, 0],
     // «Mã trang» (board 27): a drawer over the full-screen builder, which the shared drawer (a layer under the
     // builder) cannot draw; its loading line, its error line and the paste report tinted as the board draws it
     'entries/partials/builder/code.blade.php' => [1, 3, 0],
@@ -78,6 +81,8 @@ const ADMIN_HAND_BUILT_PARTS = [
     'media/library-new-folder.blade.php' => [0, 1, 0],
     // + the screen's error state (heading, words, "Thử lại", as its board draws it, not a tinted alert)
     'menus/index.blade.php' => [0, 5, 0],
+    // the loading line and the error state, as the board draws them
+    'platform/ai/index.blade.php' => [0, 2, 0],
     'platform/audit/cleanup-dialog.blade.php' => [0, 2, 0],
     // + the list's error state
     'platform/audit/index.blade.php' => [0, 2, 0],

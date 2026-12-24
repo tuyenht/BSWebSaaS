@@ -61,16 +61,16 @@ use Throwable;
  * so two such writers never both hold it shared and wait to raise it.
  *
  * The platform's promotions (billing_promotions) are counted late, so an order holds one, which every order
- * with its code waits on, only from there to its commit: a writer names each use it recorded or gave back
- * (promotionUsed(), promotionReleased()), and promotions() writes the net change of each promotion, several in
- * ascending id, in one UPDATE that asks again for its state, dates and limits (PromotionUses::count()). As the
- * counters, run(), site() and invoice() call it. The use itself, written with the order, holds the promotion
+ * with its code waits on, only from there to its commit: a writer names each use it recorded, gave back or took
+ * back (promotionUsed(), promotionReleased(), promotionTakenBack()), and promotions() writes the net change of
+ * each promotion, several in ascending id, in one UPDATE that asks again for its state, dates and limits
+ * (PromotionUses::count()). As the counters, run(), site() and invoice() call it. The use itself, written with the order, holds the promotion
  * FOR KEY SHARE from then on, on which that UPDATE does not wait. The promotions' staff Actions take the
  * promotion FOR UPDATE first, and only while it is not yet approved (draft, waiting or rejected) then the items
  * it names FOR SHARE. The two directions make no circle while both of these hold: nothing locks an item, a
  * subscription or a checkout after an approved promotion, and an order asks only for an approved one (its
- * UPDATE and the guard of a use name the state; what an order gives back was approved once and never goes back
- * to a draft), so it never waits on one of those.
+ * UPDATE and the guard of a use name the state; what an order gives back, or a refund takes back, was approved
+ * once and never goes back to a draft), so it never waits on one of those.
  */
 final class BillingLocks
 {
@@ -392,6 +392,15 @@ final class BillingLocks
     public function promotionReleased(int $promotionId, int $discountVnd): void
     {
         $this->promotion($promotionId, -1, -$discountVnd, null);
+    }
+
+    /**
+     * Names $discountVnd of a use of promotion $promotionId this transaction took back, its paid order refunded:
+     * the money leaves what the promotion spent, the use stays counted. Before promotions().
+     */
+    public function promotionTakenBack(int $promotionId, int $discountVnd): void
+    {
+        $this->promotion($promotionId, 0, -$discountVnd, null);
     }
 
     /** @param array{tenant: int, checkout: int}|null $use */
