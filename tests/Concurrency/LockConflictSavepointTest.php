@@ -1,7 +1,7 @@
 <?php
 
 use App\Modules\Shared\Support\ConcurrencyError;
-use App\Modules\Tenancy\Services\Tenancy;
+use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Database\DeadlockException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
