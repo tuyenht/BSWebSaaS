@@ -1411,6 +1411,102 @@ try {
     }
     await setDevice('desktop');
 
+    // adding on the page itself (board 27, .pb3-addbtn and .pb3-bgchip): the second button, a plan's line, an empty
+    // picture's place, a banner's picture. The saved page is answered whatever is added, so what a press does is
+    // read off the updates and calls sent
+    // (several new fields of one block go as the block's props whole)
+    const wroteTo = async (i, name) => (await ups()).map((u) => u[`blocks.${i}.props`] ?? Object.fromEntries(Object.entries(u).filter(([k]) => k.startsWith(`blocks.${i}.props.`)).map(([k, v]) => [k.slice(`blocks.${i}.props.`.length), v]))).filter((p) => name in p);
+    const adds = () => evaluate(`(()=>{const f=${FRAME};const w=f.contentWindow;const d=f.contentDocument;const s=${HOST}.scale;const words=[];const t=d.createTreeWalker(d.body,4);while(t.nextNode()){const n=t.currentNode;if(!n.data.trim()||n.parentElement.closest('.pbx,script,style,.sr-only,.sf-member__photo,.sf-quote__avatar')||w.getComputedStyle(n.parentElement).visibility==='hidden')continue;const r=d.createRange();r.selectNodeContents(n);words.push(...[...r.getClientRects()].filter(q=>q.width>1&&q.height>1))}return [...d.querySelectorAll('.pbx-add')].filter(b=>!b.hidden).map(b=>{const r=b.getBoundingClientRect();const hit=words.find(q=>Math.min(q.right,r.right)-Math.max(q.left,r.left)>1&&Math.min(q.bottom,r.bottom)-Math.max(q.top,r.top)>1);const ink=w.getComputedStyle(b).color;return {path:b.dataset.path,ink,name:b.textContent||b.getAttribute('aria-label'),w:Math.round(r.width*s),h:Math.round(r.height*s),x:Math.round(r.left*s),y:Math.round(r.top*s),inside:r.left>=-1&&r.right<=d.documentElement.clientWidth+1,over:!!hit}})})()`);
+    const addAt = (path) => evaluate(`(()=>{const f=${FRAME};const b=f.contentDocument.querySelector('.pbx-add[data-path="${path}"]');b.scrollIntoView({block:'center',behavior:'instant'});const r=b.getBoundingClientRect();const o=f.getBoundingClientRect();const s=o.width/f.contentWindow.innerWidth;return {x:o.x+(r.x+r.width/2)*s,y:o.y+(r.y+r.height/2)*s}})()`);
+    const addOn = async (i) => {
+        await evaluate(`(()=>{const h=${HOST};if(h.sel!==${i})h.pick(${i});return true})()`);
+        await until(`${HOST}.sel===${i}`, `block ${i} chosen`);
+        await idle();
+        await sleep(500);
+
+        return adds();
+    };
+    const OFFERS = [
+        [0, 'a banner', { image_url: 'Thêm ảnh nền', cta2_label: 'Thêm nút phụ' }],
+        [1, 'a slider', { 'slides.0.image_url': 'Đổi ảnh 1', 'slides.0.cta_label': 'Thêm nút', 'slides.0.cta2_label': 'Thêm nút phụ' }],
+        [2, 'a page band', { image_url: 'Thêm ảnh nền' }],
+        [3, 'an empty picture’s place', { image_url: 'Bấm để sửa ảnh' }],
+        [4, 'people without a photo', { 'members.0.photo': 'Bấm để thêm ảnh', 'members.1.photo': 'Bấm để thêm ảnh' }],
+        [5, 'a quote without a portrait', { 'items.0.avatar': 'Bấm để thêm ảnh đại diện' }],
+        [6, 'plans', { 'plans.0.features': 'Thêm hạng mục', 'plans.1.features': 'Thêm hạng mục' }],
+        [7, 'a block hidden from visitors', {}],
+    ];
+    for (const [w, h] of [[1366, 900], [390, 844]]) {
+        await open(w, h, { screen: 'editor-add', blocks: 8 });
+        await evaluate(watchCalls);
+        await evaluate(watchUpdates);
+        stage = `add-${w}`;
+        for (const [i, what, want] of OFFERS) {
+            const got = await addOn(i);
+            check(`at ${w} ${what}: what can be added stands on the page, inside it, over none of its words`, JSON.stringify(Object.fromEntries(got.map((a) => [a.path, a.name]))) === JSON.stringify(want) && got.every((a) => a.inside && !a.over && a.w >= 24 && a.h >= 24)
+                && got.every((a, n) => got.every((b, m) => m <= n || Math.max(b.x - a.x - a.w, a.x - b.x - b.w, b.y - a.y - a.h, a.y - b.y - b.h) >= 5)), { got });
+            await shot(`add-${i}-${w}`);
+        }
+        const ink = await evaluate(`(()=>{const f=${FRAME};const h=f.contentDocument.querySelector('[data-pb-i="0"] h1, [data-pb-i="0"] h2');return f.contentWindow.getComputedStyle(h).color})()`);
+        check(`at ${w} the button on a banner is written in the ink of the banner’s words`, (await addOn(0)).find((a) => a.path === 'cta2_label')?.ink === ink, { ink });
+        await addOn(1);
+        await evaluate(`(${FRAME}).contentDocument.querySelector('.pbx-sl-next').click()`);
+        await sleep(300);
+        check(`at ${w} the next slide has its own`, (await adds()).map((a) => `${a.path}=${a.name}`).join() === 'slides.1.image_url=Đổi ảnh 2,slides.1.cta2_label=Thêm nút phụ', { got: await adds() });
+
+        // a picture: the library of that field, nothing written
+        for (const [i, path] of [[3, 'image_url'], [0, 'image_url']]) {
+            await addOn(i);
+            await evaluate('(()=>{window.__calls.length=0;return true})()');
+            await tapAt(await addAt(path));
+            await sleep(600);
+            const asked = (await calls()).filter(([m]) => m === 'openBlockImagePicker');
+            check(`at ${w} a press on block ${i}’s picture opens the library for that field, once`, asked.length === 1 && asked[0][1][0] === `${i}.props.${path}`, { asked });
+        }
+
+        // the first words of a button that was just added are chosen, so typing takes their place
+        await open(w, h, { screen: 'editor-add', blocks: 8 });
+        await addOn(0);
+        await evaluate(`(()=>{const h=${HOST};h.start={i:0,id:h.ids[0]??null,path:'cta_label'};h.addStart();return true})()`);
+        await until(`!!(${FRAME}).contentDocument.querySelector('.pbx-type')`, 'typing at the words added', 20);
+        const begun = await box();
+        const chosenWords = await evaluate(`String((${FRAME}).contentDocument.getSelection())`);
+        check(`at ${w} typing starts at the words just added, all of them chosen`, begun.text === 'Nhận báo giá' && begun.focus && chosenWords === 'Nhận báo giá', { begun, chosenWords });
+        await shot(`add-typing-${w}`);
+        await press('Escape');
+        await over();
+
+        // the keyboard: from the block's own button to each one, Escape back, Enter presses
+        await evaluate(watchUpdates);
+        await evaluate(`(()=>{const f=${FRAME};f.focus();f.contentDocument.querySelector('.pbx-pick[data-i="0"]').focus();return true})()`);
+        const at = () => evaluate(`(()=>{const e=(${FRAME}).contentDocument.activeElement;const s=(${FRAME}).contentWindow.getComputedStyle(e);return {path:e.dataset.path??e.className,ring:s.outlineStyle!=='none'&&parseFloat(s.outlineWidth)>=2}})()`);
+        await press('Tab');
+        const first = await at();
+        await press('Tab');
+        const second = await at();
+        await shot(`add-focus-${w}`);
+        await press('Escape');
+        const backAt = await at();
+        await press('Tab');
+        await press('Tab');
+        await press('Enter');
+        await press('Enter');
+        await sleep(700);
+        const wrote = await wroteTo(0, 'cta2_label');
+        check(`at ${w} the keyboard reaches each one after its block, with a ring; Escape goes back; two presses write once`, first.path === 'image_url' && first.ring && second.path === 'cta2_label' && second.ring && backAt.path === 'pbx-pick' && await evaluate(`${HOST}.sel===0`)
+            && wrote.length === 1 && wrote[0].cta2_label === 'Nút phụ' && wrote[0].cta2_url === '/lien-he', { first, second, backAt, wrote });
+
+        await open(w, h, { screen: 'editor-add', blocks: 8 });
+        await evaluate(watchUpdates);
+        await addOn(6);
+        const plan = await addAt('plans.0.features');
+        await tapAt(plan);
+        await tapAt(plan);
+        await sleep(700);
+        const lined = await wroteTo(6, 'plans.0.features');
+        check(`at ${w} two quick presses on a plan’s «Thêm hạng mục» add one line after the last`, lined.length === 1 && lined[0]['plans.0.features'] === 'Một chi tiết\nBáo giá trong ngày\nHạng mục mới', { lined });
+    }
+
     // «Bố cục»: the row below the chosen one moves up when it is chosen, and its buttons then lie under the pointer
     stage = 'double-click';
     await open(1366, 900, { screen: 'editor-builder-panel', blocks: 8 });
