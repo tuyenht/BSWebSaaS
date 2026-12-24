@@ -164,16 +164,16 @@ final readonly class SupportSignIn
      * a session whose entered row names this member; the end row goes on the session's own
      * website, whichever website the member is on, under the same lock as the console's end, so
      * either side ending it writes one row. Returns false when there was nothing to end (not the
-     * member's, unknown, or already over).
+     * member's, unknown, or already over). $why: what the end row says ended it.
      */
-    public function endAsMember(User $member, string $sessionUlid): bool
+    public function endAsMember(User $member, string $sessionUlid, string $why = 'member_ended'): bool
     {
         $entered = $this->sessions->entered($sessionUlid);
         if ($entered === null || Cast::int($entered->getAttribute('actor_id')) !== Cast::int($member->getKey())) {
             return false;
         }
 
-        return DB::transaction(function () use ($entered, $member, $sessionUlid): bool {
+        return DB::transaction(function () use ($entered, $member, $sessionUlid, $why): bool {
             DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['support-session-end:'.$sessionUlid]);
             if (! $this->sessions->isOpen($entered)) {
                 return false;
@@ -185,7 +185,7 @@ final readonly class SupportSignIn
                 'actor_id' => $member->getKey(),
                 'actor_label' => $member->getAttribute('email'),
                 'support_session_ulid' => $sessionUlid,
-                'meta' => ['why' => 'member_ended'],
+                'meta' => ['why' => $why],
             ]);
 
             return true;

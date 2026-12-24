@@ -100,7 +100,8 @@ final readonly class PostDetail
     public function siblings(Entry $post, Taxonomy $category, string $locale, bool $withDates, bool $withRecent = false): array
     {
         // One read for all three: the related posts, then (when the post has a publish time) the
-        // one just older and the one just newer, each part ordered and limited on its own.
+        // one just older and the one just newer, each part ordered and limited on its own, in the order
+        // of the posts list index walked backward (forward for the newer one).
         $query = $this->inCategory($post, $category, $locale, 'related')
             ->orderByRaw('entries.published_at DESC NULLS LAST, entries.id DESC')
             ->limit(self::RELATED);
@@ -110,11 +111,11 @@ final readonly class PostDetail
         if ($publishedAt !== null) {
             $query->unionAll($this->inCategory($post, $category, $locale, 'previous')
                 ->whereRaw('(entries.published_at, entries.id) < (?::timestamptz, ?)', [$publishedAt, $post->id])
-                ->orderByDesc('entries.published_at')->orderByDesc('entries.id')
+                ->orderByRaw('entries.published_at DESC NULLS LAST, entries.id DESC')
                 ->limit(1));
             $query->unionAll($this->inCategory($post, $category, $locale, 'next')
                 ->whereRaw('(entries.published_at, entries.id) > (?::timestamptz, ?)', [$publishedAt, $post->id])
-                ->orderBy('entries.published_at')->orderBy('entries.id')
+                ->orderByRaw('entries.published_at ASC NULLS FIRST, entries.id ASC')
                 ->limit(1));
         }
         if ($withRecent) {

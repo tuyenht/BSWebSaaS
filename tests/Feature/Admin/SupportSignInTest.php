@@ -129,6 +129,7 @@ it('signs the staff member in as the chosen member, on record, and tells the own
         ->assertRedirect(route('admin.dashboard'));
 
     $this->assertAuthenticatedAs($editor);
+    expect(session('signed_in_host'))->toBe('a.test');
 
     $entered = AuditLog::query()->where('action', 'support.session.entered')->sole();
     expect($entered->actor_id)->toBe($editor->getKey())
@@ -212,7 +213,7 @@ it('ends a session on a customer\'s own domain with the website\'s sign-in page,
         'site_id' => 1, 'hostname' => 'congty-a.test', 'kind' => 'custom', 'is_primary' => false, 'is_redirect' => false,
         'verified_at' => now(), 'ssl_status' => 'active', 'created_at' => now(), 'updated_at' => now(),
     ]);
-    enterSupport($this, supportToken(platformStaff('support'), $owner, 15))->assertStatus(303);
+    enterSupport($this, supportToken(platformStaff('support'), $owner, 15), host: 'congty-a.test')->assertStatus(303);
 
     $this->travel(16)->minutes();
 

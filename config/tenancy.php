@@ -63,8 +63,10 @@ return [
     | customer a name the platform needs. The defaults (DomainName::RESERVED_LABELS) ALWAYS apply,
 | even with a stale config cache; TENANCY_RESERVED_LABELS
     | (comma-separated) only adds to them, so a typo in an env file can never drop `admin`.
-    | Whole-label match: `admins` or `my-admin` stay free. Generic shop words (shop, store,
-    | blog) and environment words (demo, staging) are left to customers on purpose.
+    | The first label of each platform base (the brand) is kept as well.
+    | Hyphens are ignored in the comparison (`sign-in` is `signin`). Whole-label match: `admins` or
+    | `my-admin` stay free. Generic shop words (shop, store, blog) and environment words (demo,
+    | staging) are left to customers on purpose.
     */
 
     'reserved_labels' => array_values(array_unique(array_filter(
@@ -95,7 +97,10 @@ return [
     | Like the console host it has no tenant context: no site is resolved there and no tenant
     | table is read. Its session and XSRF cookies carry the __Host- prefix, so no other host of
     | the brand domain can set or read them. Blank = no sign-up host: its routes are not even
-    | registered. It must never be a customer website's address.
+    | registered. It must never be a customer website's address. Behind Cloudflare on another domain
+    | than the ones the web server's @platform_zone names (docker/caddy/Caddyfile), add that domain
+    | there first: otherwise visitors share the sign-up limits of the few Cloudflare addresses they
+    | come through.
     */
 
     'signup_host' => env('SIGNUP_HOST') ?: null,

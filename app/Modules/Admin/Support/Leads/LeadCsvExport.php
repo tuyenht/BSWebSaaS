@@ -29,9 +29,9 @@ use Illuminate\Support\Facades\DB;
  * read here enters the site again through Tenancy::enter (its own short transaction, SET LOCAL,
  * the same assertion as a request), CHUNK leads at a time by keyset on (created_at, ulid), newest
  * first, so a site with millions of leads holds one chunk in memory and never an OFFSET. A lead
- * without a time (none is written so today) comes first, by its code. A file takes MAX_SECONDS at
- * most, its first read included: past it no further lead is written, no read may run longer than the
- * time left (read()), and the file ends with its «unfinished» line.
+ * without a time (none is written so today) comes first, by its code. A file has MAX_SECONDS,
+ * its first read included: past it no further lead is written and the file ends with its «unfinished»
+ * line. Each statement may run for the time left when its read began, one second at least (read()).
  *
  * A cell that starts with = + - @, a tab or a carriage return gets a leading apostrophe, so a
  * spreadsheet shows what the visitor typed instead of running it as a formula.
