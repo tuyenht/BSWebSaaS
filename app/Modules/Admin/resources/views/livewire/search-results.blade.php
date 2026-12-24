@@ -95,7 +95,7 @@
                 </x-bs-admin::state-card>
             @elseif ($shown === [])
                 <x-bs-admin::state-card state="empty" icon="ri-search-eye" :title="__('admin.search_page.none_title', ['q' => $words])" data-ks-state="none">
-                    <p>{{ $filtered ? __('admin.search_page.none_filtered') : __('admin.search_page.none_text') }}</p>
+                    <p>{{ $hint ?? ($filtered ? __('admin.search_page.none_filtered') : __('admin.search_page.none_text')) }}</p>
                     @if ($filtered)
                         <x-slot:actions>
                             <x-bs-admin::button variant="outline" color="secondary" wire:click="clearFilters">
@@ -105,6 +105,11 @@
                     @endif
                 </x-bs-admin::state-card>
             @else
+                @if ($hint !== null)
+                    <p role="note" data-ks-hint class="m-0 flex items-start gap-1.5 rounded-md border border-border bg-surface px-3 py-2 text-text-muted [overflow-wrap:anywhere]">
+                        <x-bs-admin::icon name="ri-information" class="mt-0.5 size-ic shrink-0" /><span>{{ $hint }}</span>
+                    </p>
+                @endif
                 @foreach ($shown as $g)
                     <section class="overflow-hidden rounded-md border border-border bg-surface shadow-card" aria-labelledby="{{ $g['id'] }}" wire:key="{{ $g['id'] }}">
                         <div class="flex items-center gap-2 border-b border-border px-4 py-2.5 @max-[37.4375rem]/ks:px-3">

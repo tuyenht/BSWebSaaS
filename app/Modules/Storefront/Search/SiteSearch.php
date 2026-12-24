@@ -6,6 +6,7 @@ namespace App\Modules\Storefront\Search;
 
 use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Catalog\Support\ProductSearchWords;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Storefront\Support\ThankYouPages;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -74,6 +75,7 @@ final class SiteSearch
     public function __construct(
         private readonly CurrentSite $current,
         private readonly ThankYouPages $thankYou,
+        private readonly LegalDocumentSection $documents,
     ) {}
 
     /**
@@ -194,7 +196,7 @@ final class SiteSearch
      * SQL: the visible items of one kind that the first page would list (one row each, nothing read),
      * its bindings and whether it walks; null when none can match.
      *
-     * @param  array{entries: list<int>, products: list<int>, categories: list<int>}  $plan
+     * @param  array{entries: list<int>, products: list<int>, categories: list<int>, hidden: bool}  $plan
      * @param  'entries'|'products'  $kind
      * @return array{0: string, 1: list<int|string>, 2: bool}|null
      */
@@ -217,15 +219,17 @@ final class SiteSearch
             ? ['entry_search_words', 'entry_id', 'entry_taxonomies', 'e']
             : ['product_site_words', 'product_id', 'product_taxonomies', 'p'];
 
+        [$open, $openBindings] = $this->documents->openEntry('e.id');
         // the candidates: the rarest word's items and the matched categories' items, or the newest walked
         $sb = [];
         if ($walk) {
             if ($entries) {
                 $streams = [];
+                [$shown, $shownBindings] = $plan['hidden'] ? [' and '.$open, $openBindings] : ['', []];   // as entries() walks
                 foreach (['post', 'page'] as $type) {
                     $streams[] = "(select e.id, e.published_at from entries e where e.site_id = ? and e.type = '{$type}' and e.deleted_at is null and e.status = 'published'"
-                        .' and e.published_at <= now() order by e.published_at desc nulls last, e.id desc limit ?)';
-                    $sb = [...$sb, $site, self::EXAMINE];
+                        ." and e.published_at <= now(){$shown} order by e.published_at desc nulls last, e.id desc limit ?)";
+                    $sb = [...$sb, $site, ...$shownBindings, self::EXAMINE];
                 }
                 $source = 'select s.id from ('.implode(' union all ', $streams).') as s order by s.published_at desc nulls last, s.id desc limit ?';
             } else {
@@ -267,8 +271,8 @@ final class SiteSearch
         if ($entries) {
             $sql = "select 1 from entries e join entry_translations t on t.entry_id = e.id and t.site_id = ? and t.locale = ? and t.status = 'published'"
                 ." where e.site_id = ? and e.id = any (array({$source})) and e.deleted_at is null and e.status = 'published' and e.type in ('page', 'post')"
-                .' and (e.published_at is null or e.published_at <= now()) and e.ulid::text <> all (?::text[])';
-            $b = [$site, $locale, $site, ...$sb, self::pgTexts($this->thankYou->all())];
+                .' and (e.published_at is null or e.published_at <= now()) and e.ulid::text <> all (?::text[]) and '.$open;
+            $b = [$site, $locale, $site, ...$sb, self::pgTexts($this->thankYou->all()), ...$openBindings];
         } else {
             $sql = 'select 1 from products p join product_translations t on t.product_id = p.id and t.site_id = ? and t.locale = ?'
                 ." where p.site_id = ? and p.id = any (array({$source})) and p.deleted_at is null and p.status = 'published'"
@@ -281,9 +285,10 @@ final class SiteSearch
 
     /**
      * How many rows each word has in each table (up to GATHER + 1), and the categories (with their
-     * subcategories) whose own words hold every word typed, in one statement.
+     * subcategories) whose own words hold every word typed, in one statement; `hidden`: the website has a
+     * section of posts it may not show now (LegalDocumentSection).
      *
-     * @return array{entries: list<int>, products: list<int>, categories: list<int>}
+     * @return array{entries: list<int>, products: list<int>, categories: list<int>, hidden: bool}
      */
     private function plan(SearchText $q, string $locale): array
     {
@@ -314,13 +319,17 @@ final class SiteSearch
         }
         $matched .= ' group by w.taxonomy_id limit ?';
         $catBindings[] = self::CATEGORY_MAX;
-        // with every category under them (by the ltree path; one whose path was never written is still itself)
+        // with every category under them (by the ltree path; one whose path was never written is still itself), but none of a
+        // section the website may not show: its posts would take the places of the others among the ones gathered
+        [$open, $openBindings] = $this->documents->openCategory('s.id');
         $select[] = "array(with m as ({$matched}) select s.id from taxonomies s where s.site_id = ? and s.vocabulary in ('post_cat', 'product_cat')"
-            .' and (s.id in (select taxonomy_id from m) or s.path <@ any (array(select t.path from taxonomies t where t.site_id = ? and t.id in (select taxonomy_id from m) and t.path is not null)))) as categories';
-        $bindings = [...$bindings, ...$catBindings, $site, $site];
+            .' and (s.id in (select taxonomy_id from m) or s.path <@ any (array(select t.path from taxonomies t where t.site_id = ? and t.id in (select taxonomy_id from m) and t.path is not null))) and '.$open.') as categories';
+        [$hidden, $hiddenBindings] = $this->documents->hiddenNow();
+        $select[] = "{$hidden} as hidden";
+        $bindings = [...$bindings, ...$catBindings, $site, $site, ...$openBindings, ...$hiddenBindings];
 
         $row = (array) DB::selectOne('select '.implode(', ', $select), $bindings);
-        $plan = ['entries' => [], 'products' => [], 'categories' => self::intArray($row['categories'] ?? null)];
+        $plan = ['entries' => [], 'products' => [], 'categories' => self::intArray($row['categories'] ?? null), 'hidden' => (bool) ($row['hidden'] ?? false)];
         foreach (array_keys($q->words) as $i) {
             $plan['entries'][] = Cast::int($row["e{$i}"] ?? 0);
             $plan['products'][] = Cast::int($row["p{$i}"] ?? 0);
@@ -334,7 +343,7 @@ final class SiteSearch
      * rows of one group ($root: a level-1 post category's id, 0 = the rest), $page at a time; $within keeps
      * the rows whose main category is that category or one below it.
      *
-     * @param  array{entries: list<int>, products: list<int>, categories: list<int>}  $plan
+     * @param  array{entries: list<int>, products: list<int>, categories: list<int>, hidden: bool}  $plan
      * @param  positive-int  $page
      * @return list<SearchGroup>
      */
@@ -361,15 +370,21 @@ final class SiteSearch
             $keysetBindings = [$site, $after];
         }
 
+        // the posts of a section the website may not show are found by no word
+        [$open, $openBindings] = $this->documents->openEntry('e.id');
+
         // the candidates: the rarest word's items and the matched categories' items, or, walking, the newest
         // posts and pages as ONE stream in one order (a matched category's items are judged inside it too:
         // a candidate from outside the stream would move the cursor past items it never examined)
         if ($walk) {
             $streams = [];
+            // nor do those posts fill the window: stepped over here, and only while there are any to hide (on a large
+            // website the condition alone lifts the statement's estimated cost past the one JIT compiling starts at)
+            [$shown, $shownBindings] = $plan['hidden'] ? [' and '.$open, $openBindings] : ['', []];
             foreach (['post', 'page'] as $type) {
                 $streams[] = "(select e.id, e.published_at from entries e where e.site_id = ? and e.type = '{$type}' and e.deleted_at is null and e.status = 'published'"
-                    ." and e.published_at <= now(){$keyset} order by e.published_at desc nulls last, e.id desc limit ?)";   // nulls last: a backward walk of the posts list index
-                $b = [...$b, $site, ...$keysetBindings, self::EXAMINE];
+                    ." and e.published_at <= now(){$keyset}{$shown} order by e.published_at desc nulls last, e.id desc limit ?)";   // nulls last: a backward walk of the posts list index
+                $b = [...$b, $site, ...$keysetBindings, ...$shownBindings, self::EXAMINE];
             }
             // merged in order (a merge of the two ordered reads), the newest EXAMINE of both together
             $sql = 'with c as (select s.id, s.published_at from ('.implode(' union all ', $streams).') as s order by s.published_at desc nulls last, s.id desc limit ?)';
@@ -410,8 +425,8 @@ final class SiteSearch
         $sql .= ', (select p.taxonomy_id from entry_taxonomies p where p.site_id = ? and p.entry_id = e.id and p.position = 0 order by p.id limit 1) as primary_id'
             .' from entries e join entry_translations t on t.entry_id = e.id and t.site_id = ? and t.locale = ? and t.status = \'published\''
             ." where e.site_id = ? and e.id = any (array(select id from c)) and e.deleted_at is null and e.status = 'published' and e.type in ('page', 'post')"
-            .' and (e.published_at is null or e.published_at <= now()) and e.ulid::text <> all (?::text[])'.$keyset.')';
-        $b = [...$b, $site, $site, $locale, $site, self::pgTexts($this->thankYou->all()), ...$keysetBindings];
+            .' and (e.published_at is null or e.published_at <= now()) and e.ulid::text <> all (?::text[]) and '.$open.$keyset.')';
+        $b = [...$b, $site, $site, $locale, $site, self::pgTexts($this->thankYou->all()), ...$openBindings, ...$keysetBindings];
 
         // the rows that match, their weight, accents and group (the main category's level-1 post category)
         [$weight, $accent, $accentBindings] = $this->scores($q);
@@ -457,7 +472,7 @@ final class SiteSearch
     /**
      * The products (one group), as entries() does for posts.
      *
-     * @param  array{entries: list<int>, products: list<int>, categories: list<int>}  $plan
+     * @param  array{entries: list<int>, products: list<int>, categories: list<int>, hidden: bool}  $plan
      * @return list<SearchGroup>
      */
     private function products(SearchText $q, string $locale, array $plan, ?string $after, bool $overview): array

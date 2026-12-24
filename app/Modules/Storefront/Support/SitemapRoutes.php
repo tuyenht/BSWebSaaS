@@ -15,6 +15,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryShareImage;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -550,17 +551,22 @@ final readonly class SitemapRoutes
     {
         // A form's thank-you page is sent with noindex: one lookup of the cached set, never a query per row.
         $thankYou = $this->thankYou->all();
+        // A website whose plan leaves the «Văn bản» section out answers 404 on its pages: none is listed.
+        $section = app(LegalDocumentSection::class);
+        [$openPost, $openBindings] = $section->openEntry('e.id');
 
         return SiteRoute::query()
             ->whereIn('locale', $this->locales->public())
-            ->where(function (Builder $query) use ($thankYou): void {
+            ->where(function (Builder $query) use ($thankYou, $section, $openPost, $openBindings): void {
                 $query->whereHas('entry', fn (Builder $entry) => $entry
                     ->where('status', 'published')
                     ->whereNotIn('entries.ulid', $thankYou)
+                    ->whereRaw(...$section->openEntry('entries.id'))
                     ->whereHas('translations', fn (Builder $translation) => $translation
                         ->whereColumn('entry_translations.locale', 'routes.locale')
                         ->where('entry_translations.status', 'published')))
                     ->orWhereHas('taxonomy', fn (Builder $taxonomy) => $taxonomy
+                        ->whereRaw(...$section->openCategory('taxonomies.id'))
                         ->whereHas('translations', fn (Builder $translation) => $translation
                             ->whereColumn('taxonomy_translations.locale', 'routes.locale'))
                         // a tag page is listed once it holds two posts published in the route's language
@@ -569,10 +575,10 @@ final readonly class SitemapRoutes
                             ->orWhereRaw('cardinality(array(select 1 from entry_taxonomies et
                                 join entries e on e.site_id = et.site_id and e.id = et.entry_id
                                     and e.type = \'post\' and e.status = \'published\' and e.deleted_at is null
-                                where et.site_id = taxonomies.site_id and et.taxonomy_id = taxonomies.id and et.position >= ?
+                                where et.site_id = taxonomies.site_id and et.taxonomy_id = taxonomies.id and et.position >= ? and '.$openPost.'
                                     and exists (select 1 from entry_translations t where t.site_id = e.site_id and t.entry_id = e.id
                                         and t.locale = routes.locale and t.status = \'published\')
-                                limit 2)) = 2', [Entry::FACET_POSITION_BASE])))
+                                limit 2)) = 2', [Entry::FACET_POSITION_BASE, ...$openBindings])))
                     ->orWhereIn('product_id', app(CatalogMode::class)->listed(Product::query())
                         ->select('products.id')
                         ->where('status', 'published')

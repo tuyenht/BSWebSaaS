@@ -19,6 +19,7 @@ use App\Modules\Cms\Routing\ResolvedContent;
 use App\Modules\Cms\Routing\ResolvedProduct;
 use App\Modules\Cms\Routing\RouteResolver;
 use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\ReusableBlockExpander;
 use App\Modules\Cms\Taxonomy\CategoryTemplates;
 use App\Modules\Media\Models\Media;
@@ -26,6 +27,9 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Storefront\EdgeCache\PageEndTime;
+use App\Modules\Storefront\Legal\LegalDocumentFilters;
+use App\Modules\Storefront\Legal\LegalDocumentListPage;
+use App\Modules\Storefront\Legal\LegalDocumentPages;
 use App\Modules\Storefront\Markdown\PageFormat;
 use App\Modules\Storefront\Rendering\EntryPage;
 use App\Modules\Storefront\Rendering\EntryPreviewPage;
@@ -206,7 +210,8 @@ final readonly class StorefrontController
         $locale = $request->query('locale', $default);
         abort_unless(is_string($locale) && $this->locale->isEnabled($locale), 404);
 
-        $entry = Entry::query()->where('ulid', $ulid)->addSelect([EntryCover::KEY => EntryCover::keySubquery()])->first();
+        $entry = Entry::query()->where('ulid', $ulid)->addSelect([EntryCover::KEY => EntryCover::keySubquery()])
+            ->selectRaw(...app(LegalDocumentSection::class)->stateOfEntry('entries.id'))->first();
         // not allowed answers like a missing entry (as the product preview does): a ulid probe learns nothing
         abort_unless($entry !== null && Gate::allows('preview', $entry), 404);
         $translation = $entry->translationFor($locale);
@@ -394,6 +399,9 @@ final readonly class StorefrontController
         if ($taxonomy->vocabulary === Taxonomy::TAG) {
             return $this->renderTag($resolved, $locale, $path, $chrome);
         }
+        if (app(LegalDocumentPages::class)->holds($taxonomy)) {
+            return $this->renderLegalDocuments($resolved, $locale, $path, $chrome);
+        }
         // The real list layout, with "follow the parent" already turned into a layout name or null.
         $listTemplate = $this->categoryTemplates->list($taxonomy);
         // Asked through ProductIndexLink, which remembers both for the request: a page showing the
@@ -425,6 +433,7 @@ final readonly class StorefrontController
         }
         $query->where('entries.type', 'post')
             ->where('entries.status', 'published')
+            ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'))
             ->whereHas('translations', fn (Builder $query) => $query->where('locale', $locale)->where('status', 'published'))
             ->with(['translations', 'routes']);
         $news = $cards && TemplateCatalog::cards($listTemplate) === 'news';
@@ -487,6 +496,44 @@ final readonly class StorefrontController
     }
 
     /**
+     * The list of official documents (LegalDocumentListPage), on the list page every category has: the
+     * same canonical, breadcrumb and slots. A filter or a search makes it `noindex,follow` with the plain
+     * list as canonical; an address that goes on after no document of the list, or names no such filter
+     * value, shows the empty page with a 404. The pages follow each other by cursor alone: an address that
+     * asks for one by number is a missing page, as a number past the last is on the other lists.
+     *
+     * @param  array<string, mixed>  $chrome  page chrome (menu, lang, hreflang)
+     */
+    private function renderLegalDocuments(ResolvedCategory $resolved, string $locale, string $path, array $chrome): Response
+    {
+        $request = request();
+        $filters = LegalDocumentFilters::from($request);
+        abort_if($filters->numbered, 404);
+        // no cache keeps an address with a filter, nor a page not found: one count with the search page, as a news list's own search
+        $wait = fn (): int => VisitorLimit::wait($request, 'site-search:'.$resolved->taxonomy->site_id.'|', SearchController::MAX_PER_MINUTE);
+        $busy = fn (int $seconds): Response => app(SearchBusyPage::class)->respond($chrome, $this->paths->publicUrl($path, $locale), $seconds);
+        $counted = $filters->asked || $filters->invalid;
+        if ($counted && ($seconds = $wait()) > 0) {
+            return $busy($seconds);
+        }
+
+        // asked for at the call: it reads the request's site
+        $list = app(LegalDocumentListPage::class)->read($request, $resolved, $locale, $path);
+        // whether a document stands where the page goes on after is known only now
+        if (! $counted && ! $list['found'] && ($seconds = $wait()) > 0) {
+            return $busy($seconds);
+        }
+        $extra = $chrome;
+        $extra['legalDocuments'] = $list['view'] + ['lead' => trim((string) $resolved->translation->description)];
+        $extra['listSearch'] = ['on' => $list['filtered'] || ! $list['found']];
+        $extra['listLinks'] = $list['links'];
+
+        $response = $this->listResponse($resolved, $locale, $path, ['page' => 1, 'after' => $list['after']], false, null, [], $extra, null);
+
+        return $list['found'] ? $response : $response->setStatusCode(Response::HTTP_NOT_FOUND);
+    }
+
+    /**
      * The level-1 post category a category sits under (itself when it is one), as the site search groups
      * posts; null when it is not a post category. Pure: the path labels are ids, the first is the top.
      */
@@ -530,6 +577,7 @@ final readonly class StorefrontController
         $live = $tagged(Entry::query())
             ->where('entries.type', 'post')
             ->where('entries.status', 'published')
+            ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'))
             ->whereHas('translations', fn (Builder $query) => $query->where('locale', $locale)->where('status', 'published'));
         ['rows' => $rows, 'more' => $more] = $this->lists->window($live->select('entries.*')->addSelect([EntryCover::KEY => EntryCover::keySubquery()])->with(['translations', 'routes']), Entry::class, $position);
         $first = $position['after'] === null && $position['page'] === 1;
@@ -650,7 +698,11 @@ final readonly class StorefrontController
         $extra['slotBlocks'] = app(ReusableBlockExpander::class)->expand([], $this->slots->blocks(SlotContext::LIST_SLOTS, $locale, $resolved->taxonomy), $locale)['slots'];
         $extra['slotContext'] = $this->slots->context($extra['slotBlocks'], $resolved->taxonomy, $locale, is_array($extra['brand'] ?? null) ? $extra['brand'] : null);
 
-        if ($searching) {
+        if (is_array($extra['listLinks'] ?? null)) {
+            // a list that pages by a cursor of its own names both neighbours itself
+            $own = $extra['listLinks'];
+            $links = ['prevUrl' => Cast::stringOrNull($own['prevUrl'] ?? null), 'nextUrl' => Cast::stringOrNull($own['nextUrl'] ?? null)];
+        } elseif ($searching) {
             // the next results keep the words; a page after the first leads back to the first results
             $words = ['q' => Cast::string($listSearch['q'] ?? '')];
             $links = ['prevUrl' => null, 'nextUrl' => $more && $lastUlid !== null ? request()->url().'?'.http_build_query([...$words, 'sau' => $lastUlid]) : null];
