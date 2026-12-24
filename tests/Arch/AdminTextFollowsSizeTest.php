@@ -18,9 +18,11 @@ const ADMIN_FIXED_TEXT_SIZES = [
     'livewire/accept-invitation.blade.php' => 8,
     'livewire/forgot-password.blade.php' => 2,
     'livewire/reset-password.blade.php' => 1,
+    // the root size of a signed-out page, not of a text
     'layouts/auth.blade.php' => 1,
     'platform-intro.blade.php' => 1,
-    // one or two initials in a round of fixed size: a mark, not a text to read; the button or link around it carries the full name
+    // one or two initials in a round of fixed size: a mark, not a text to read; the full
+    // name is beside it or on the button or link around it (the logo in the loading ring has none)
     'components/avatar.blade.php' => 3,
     'components/brand-logo.blade.php' => 1,
     'partials/topbar-user.blade.php' => 1,
@@ -77,18 +79,35 @@ it('writes no fixed text size in an admin view beyond the listed ones', function
         ->and($found)->toBe($listed);
 });
 
+/**
+ * Class lists where text-heading (a colour) stands beside another ink or twice: one was meant as the 18px size.
+ *
+ * @return list<string>
+ */
+function adminHeadingInkAsSize(string $blade): array
+{
+    preg_match_all('/class="([^"]*)"/s', (string) preg_replace('/\{\{.*?\}\}/s', '', $blade), $classes);
+    $inks = '/(?<![\w:-])text-(?:heading|body-muted|body-text|primary-text|text-muted|text-strong|text|accent|white)(?![\w-])/';
+
+    return array_values(array_filter(
+        $classes[1],
+        static fn (string $class): bool => preg_match('/(?<![\w:-])text-heading(?![\w-])/', $class) === 1 && preg_match_all($inks, $class) > 1,
+    ));
+}
+
 it('never writes text-heading for a size: it is a colour', function (): void {
+    expect(adminHeadingInkAsSize('<h1 class="text-heading font-semibold text-heading">'))->toHaveCount(1)
+        ->and(adminHeadingInkAsSize("<i class=\"text-primary-text\n text-heading\">"))->toHaveCount(1)
+        ->and(adminHeadingInkAsSize('<h2 class="text-lead text-heading">'))->toBe([])
+        ->and(adminHeadingInkAsSize('<b class="{{ $on ? \'text-heading\' : \'text-body-muted\' }}">'))->toBe([]);
+
     $root = app_path('Modules/Admin/resources/views');
     $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS));
     $wrong = [];
 
     foreach ($files as $file) {
-        preg_match_all('/class="([^"]*)"/', (string) file_get_contents((string) $file), $classes);
-        foreach ($classes[1] as $class) {
-            // twice, or beside another ink: one of the two was meant as the 18px size
-            if (preg_match('/(?<![\w:-])text-heading(?![\w-]).*(?<![\w:-])text-(?:heading|body-muted|body-text|primary-text|text-muted|text-strong|accent|white)(?![\w-])/', $class) === 1) {
-                $wrong[] = str_replace($root.'/', '', (string) $file).': '.$class;
-            }
+        foreach (adminHeadingInkAsSize((string) file_get_contents((string) $file)) as $class) {
+            $wrong[] = str_replace($root.'/', '', (string) $file).': '.$class;
         }
     }
 
@@ -97,12 +116,12 @@ it('never writes text-heading for a size: it is a colour', function (): void {
 
 it('keeps the admin scripts and styles on sizes that follow the member', function (): void {
     $found = [];
-    $scripts = [...(array) glob(resource_path('js/admin-*.js')), resource_path('js/sweet-toast.js')];
+    $scripts = [...(array) glob(resource_path('js/admin-*.js')), ...(array) glob(resource_path('js/sweet-*.js'))];
     $styles = [...(array) glob(resource_path('css/admin-*.css')), resource_path('css/app.css')];
 
     foreach ([...$scripts, ...$styles] as $file) {
-        // a comment may name a size
-        $count = adminFixedTextSizes((string) preg_replace('~/\*.*?\*/~s', '', (string) file_get_contents((string) $file)));
+        // a comment may name a size; it follows a space, unlike a /* inside a path
+        $count = adminFixedTextSizes((string) preg_replace('~(?:^|\s)/\*.*?\*/~ms', '', (string) file_get_contents((string) $file)));
         if ($count > 0) {
             $found[basename((string) $file)] = $count;
         }

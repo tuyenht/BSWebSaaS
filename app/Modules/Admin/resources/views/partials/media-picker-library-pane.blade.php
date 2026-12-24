@@ -176,7 +176,7 @@
         @if ($pickerSelected !== [])
             <div class="flex shrink-0 flex-wrap items-center gap-2.5 border-b border-border {{ $pickerTrash ? 'bg-admin-danger/4' : 'bg-admin-primary/4' }} px-4 py-[9px]">
                 <span class="text-small font-semibold {{ $pickerTrash ? 'text-admin-danger-text' : 'text-accent' }}">{{ __('media.picker_selected_count', ['count' => count($pickerSelected)]) }}</span>
-                <div class="ml-auto flex flex-wrap justify-end gap-1.5">
+                <div class="relative ml-auto flex flex-wrap justify-end gap-1.5">
                     @if ($pickerTrash)
                         @canany(['media.delete.own', 'media.delete.any'])
                             <button type="button" wire:click="restorePickerSelection"
@@ -193,7 +193,8 @@
                         @endcan
                     @else
                         @can('media.upload')
-                            <div class="relative" x-data="{ open: false }" x-on:click.outside="open = false">
+                            {{-- on a phone the menu hangs from the whole group: from this button it would leave the dialog on the left --}}
+                            <div class="relative max-[639.98px]:static" x-data="{ open: false }" x-on:click.outside="open = false">
                                 <button type="button" x-on:click="open = !open"
                                         class="inline-flex items-center gap-1.5 rounded-[7px] border border-border-strong bg-surface px-[11px] py-1.5 text-caption text-body-text">
                                     <x-bs-admin::icon name="ri-folder-transfer" class="size-[13px]" />{{ __('media.picker_move') }}
