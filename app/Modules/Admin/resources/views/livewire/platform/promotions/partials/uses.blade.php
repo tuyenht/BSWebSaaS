@@ -11,7 +11,8 @@
         <div class="flex flex-col items-center gap-2 px-4 py-10 text-center text-body text-text-muted">
             <x-bs-admin::icon name="ri-coupon-3" class="size-8" />
             <b class="text-text-strong">{{ __('admin.promo_uses_empty') }}</b>
-            <span>{{ __('admin.promo_uses_empty_text') }}</span>
+            {{-- one that has ended takes no order with its code any more --}}
+            @unless (in_array($row['state'], ['stopped', 'over'], true)) <span>{{ __('admin.promo_uses_empty_text') }}</span> @endunless
         </div>
     @else
         <table class="hidden w-full border-collapse text-body @min-[44rem]/ku:table [&_td]:border-b [&_td]:border-border [&_td]:p-3 [&_td]:align-top [&_th]:border-b [&_th]:border-border [&_th]:px-3 [&_th]:py-2.5 [&_th]:text-start [&_th]:text-caption [&_th]:font-semibold [&_th]:text-text-muted">

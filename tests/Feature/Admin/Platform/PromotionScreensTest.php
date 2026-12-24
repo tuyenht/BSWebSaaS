@@ -692,7 +692,10 @@ it('sends a draft from its page, or runs it at once under the limits, and refuse
 it('lists the uses that stand, each with its customer, order, money and what became of the order', function (): void {
     $staff = psnStaff();
     $ulid = psnPromotion('LUOTDUNG', by: $staff, maxUses: 100, perAccountLimit: 10);
-    Livewire::actingAs($staff)->test(Show::class, ['promotion' => $ulid])->assertSee(__('admin.promo_uses_empty'))->assertDontSee(__('admin.promo_use_order'));
+    Livewire::actingAs($staff)->test(Show::class, ['promotion' => $ulid])->assertSee(__('admin.promo_uses_empty'))->assertSee(__('admin.promo_uses_empty_text'))->assertDontSee(__('admin.promo_use_order'));
+    $ended = psnPromotion('DADUNG', by: $staff);
+    app(StopPromotion::class)->handle($staff, $ended);
+    Livewire::actingAs($staff)->test(Show::class, ['promotion' => $ended])->assertSee(__('admin.promo_uses_empty'))->assertDontSee(__('admin.promo_uses_empty_text'));
     $open = psnOrder($staff, 'LUOTDUNG');
     psnOrder($staff, 'LUOTDUNG', paid: true);
     $part = psnOrder($staff, 'LUOTDUNG', paid: true);

@@ -206,8 +206,8 @@ final readonly class PromotionBoard
             join tenants t on t.id = r.tenant_id
             where r.promotion_id = (select p.id from billing_promotions p where p.ulid = ?) %s %s
             order by r.id desc limit ?
-            SQL, $standing ? "and not exists (select 1 from billing_promotion_reversals b where b.redemption_id = r.id and b.kind = 'released')" : '', $after === null ? '' : 'and r.id < (select a.id from billing_promotion_redemptions a where a.ulid = ? and a.promotion_id = r.promotion_id)'),
-            [$ulid, ...($after === null ? [] : [$after]), $limit + 1]);
+            SQL, $standing ? "and not exists (select 1 from billing_promotion_reversals b where b.redemption_id = r.id and b.kind = 'released')" : '', $after === null ? '' : 'and r.id < (select a.id from billing_promotion_redemptions a where a.ulid = ? and a.promotion_id = (select q.id from billing_promotions q where q.ulid = ?))'),
+            [$ulid, ...($after === null ? [] : [$after, $ulid]), $limit + 1]);
 
         return self::cut(array_map(static function (mixed $row): array {
             $row = (array) $row;
