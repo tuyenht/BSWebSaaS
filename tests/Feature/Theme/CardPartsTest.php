@@ -68,6 +68,23 @@ it('adds "view project" to a project card of a block only when ticked, inside th
         ->and(substr_count($html, '<a class="sf-card__link"'))->toBe(2);
 });
 
+it('prints the reduction beside the price as text and mark-up, never a directive', function (): void {
+    $offer = ['price' => '990.000 ₫', 'was' => '1.250.000 ₫', 'state' => null, 'stock' => ''];
+    $draw = fn (array $with): string => View::make('theme::partials.sf-offer', ['base' => 'sf-card__', 'offer' => $with + $offer])->render();
+
+    expect($draw(['off' => 21]))->toContain('<span class="sf-card__off">-21%</span></p>')->not->toContain('@')
+        ->and($draw([]))->not->toContain('__off')->not->toContain('@')
+        ->and($draw(['off' => 21, 'price' => '', 'was' => '']))->toContain('-21%');
+});
+
+it('writes a card\'s words on a dark ground in the tone made for it', function (): void {
+    $css = (string) file_get_contents(resource_path('css/sf-cards.css'));
+
+    foreach (['.sf-card--product-overlay .sf-card__label', '.sf-band--dark .sf-card--project .sf-card__more'] as $rule) {
+        expect($css)->toMatch('/'.preg_quote($rule, '/').' \{\s+color: var\(--color-primary-on-dark,/');
+    }
+});
+
 it('offers each look the parts its cards can draw, in the order of the panel', function (): void {
     $parts = static fn (string $type, string $variant): array => array_keys(ListDisplay::cardParts($type, ['variant' => $variant]));
 
