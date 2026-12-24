@@ -46,7 +46,7 @@ use RuntimeException;
  * length of time, a figure the material denies («không giảm 30%»), a count or year at the end of a line and a
  * price («Đã phục vụ: 10.000» holds «10.000 đồng»). Out of a text the customer changed, blanked() does not know
  * a figure of the AI again when its value reads otherwise there: «24 tháng» made «2 năm», «tháng 5/2024» made
- * «5/24», «SUS304» made «inox 304».
+ * «5/24», «12/24 tháng» made «12/24», «SUS304» made «SUS 304» or «inox 304».
  *
  * @phpstan-type Figure array{kind: FigureKind, start: int, length: int, parts: list<array{string, string}>, pattern: string|null, counted: bool, also: list<array{string, string}>}
  * @phpstan-type Known array{values: array<array-key, array<string, true>>, words: string, read: bool}
@@ -350,14 +350,15 @@ final class PostFigures
     }
 
     /**
-     * Whether what is known has a figure's name or a value of it, with any unit («20-30%» for «30%»).
+     * Whether what is known has a figure's name or a value of it, with any unit: «20-30%» for «30%», a whole
+     * date for its year.
      *
      * @param  Figure  $figure
      * @param  Known  $known
      */
     private static function hasValue(array $figure, array $known): bool
     {
-        foreach ($figure['parts'] as [$value]) {
+        foreach ([...$figure['parts'], ...$figure['also']] as [$value]) {
             if (isset($known['values'][$value])) {
                 return true;
             }
