@@ -181,13 +181,15 @@ it('changes or removes ticked members at a fixed cost per member, whatever the n
 
     // the same cost for each further member, whatever the number ticked: AssignRole / RevokeRole per
     // role (their grant checks, the role still out of the trash, the write, the audit row), the member's "roles changed" notice on a
-    // role change (one insert, to the member already loaded), and nothing that grows with the selection
+    // role change (one insert, to the member already loaded), and nothing that grows with the selection. Each role given or
+    // taken also holds the person's row and looks for a role left (StopConnectionsOfFormerMember); with none left it reads
+    // the connections to stop
     expect($five - $one)->toBe(4 * $each)
         ->and($ten - $five)->toBe(5 * $each)
         ->and($each)->toBe($perMember);
 })->with([
-    'new roles (one granted, one revoked)' => ['roles', 15],
-    'removal (one role revoked)' => ['remove', 7],
+    'new roles (one granted, one revoked)' => ['roles', 19],
+    'removal (one role revoked)' => ['remove', 10],
 ]);
 
 it('changes ticked members at a fixed cost per member for an actor limited to some categories', function (): void {
@@ -226,10 +228,11 @@ it('changes ticked members at a fixed cost per member for an actor limited to so
     $each = intdiv($five - $one, 4);
 
     // the lead's own limits are read once, not again for each member (re-reading them was 24 a member);
-    // one of the 23 is the member's "roles changed" notice, one the share lock proving the role is not in the trash
+    // one of the 27 is the member's "roles changed" notice, one the share lock proving the role is not in the trash, four
+    // whether the connections of a former member must stop (two for the role given, two for the one taken)
     expect($five - $one)->toBe(4 * $each)
         ->and($ten - $five)->toBe(5 * $each)
-        ->and($each)->toBe(23);
+        ->and($each)->toBe(27);
 });
 
 it('keeps at most 250 ticks on the server: a longer forged list is cut to its first 250', function (): void {
