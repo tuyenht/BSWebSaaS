@@ -6,6 +6,7 @@ use App\Modules\Admin\Livewire\Concerns\AppliesPageTemplates;
 use App\Modules\Admin\Livewire\Concerns\EditsBlockList;
 use App\Modules\Admin\Livewire\Concerns\EditsButtonActions;
 use App\Modules\Admin\Livewire\Concerns\EditsJobCard;
+use App\Modules\Admin\Livewire\Concerns\EditsLegalDocument;
 use App\Modules\Admin\Livewire\Concerns\EditsPageOrder;
 use App\Modules\Admin\Livewire\Concerns\EditsPendingChange;
 use App\Modules\Admin\Livewire\Concerns\MovesPostToSection;
@@ -178,6 +179,7 @@ final class Editor extends Component
     use EditsBlockList;
     use EditsButtonActions;
     use EditsJobCard;
+    use EditsLegalDocument;
     use EditsPageOrder;
     use EditsPendingChange;
     use MovesPostToSection;
@@ -207,7 +209,7 @@ final class Editor extends Component
      * The fields the save state and the leave dialog count against the saved entry. The block list
      * is counted apart (blocksChanged): the browser cannot write it the way the server does.
      */
-    public const array TRACKED = ['title', 'slug', 'excerpt', 'bodyHtml', 'seoTitle', 'seoDescription', 'focusKeyword', 'categoryIds', 'coverUlid', 'coverAlt', 'shareUlid', 'parentUlid', 'pageOrder', 'pageKind', 'scheduleAt', 'statusTo', 'templateKey', 'displayDate', 'tags', 'expiresAt', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge'];
+    public const array TRACKED = ['title', 'slug', 'excerpt', 'bodyHtml', 'seoTitle', 'seoDescription', 'focusKeyword', 'categoryIds', 'coverUlid', 'coverAlt', 'shareUlid', 'parentUlid', 'pageOrder', 'pageKind', 'scheduleAt', 'statusTo', 'templateKey', 'displayDate', 'tags', 'expiresAt', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'legalNumber', 'legalIssued', 'legalEffective', 'legalIssuer', 'legalValidity', 'legalFiles'];
 
     /** Which entry is being edited — server-resolved (mount/persist); never client-set. */
     #[Locked]
@@ -799,6 +801,7 @@ final class Editor extends Component
             }
             $this->slugFresh = true;
             $this->loadJobCard(null);
+            $this->loadLegal(null);
             $this->saved = $this->tracked();
             $this->guideDue = true;
 
@@ -895,6 +898,7 @@ final class Editor extends Component
         }
         $this->loadSchedule($entry);
         $this->loadDates($entry);
+        $this->loadLegal($entry);
         $this->saved = $this->tracked();
         $this->guideDue = true;
         $this->readLangBar($entry);
@@ -2374,6 +2378,9 @@ final class Editor extends Component
         if ($schedulable && $this->refuseSchedule()) {
             return;
         }
+        if ($to === EntryStatus::Scheduled->value && $this->legalUnready()) {
+            return;
+        }
         $entry = $this->persist('save');
         if (! $entry instanceof Entry) {
             return;
@@ -2461,6 +2468,9 @@ final class Editor extends Component
     {
         // on live content this is «Cập nhật» (or «Gửi duyệt» without the right to publish): a held save refused names that move
         $this->changeAct = $this->mayPublish ? 'apply' : 'submit';
+        if ($this->legalUnready()) {
+            return;
+        }
         $entry = $this->persist('publish');
         if (! $entry instanceof Entry || $this->saveFailed) {
             // nothing put on the website after a save refused in part (a new page's typed place)
@@ -2589,6 +2599,9 @@ final class Editor extends Component
         $closed = $this->sectionClosed();
         // a move a section the plan does not give still takes: the text stays in the form, unsaved, and no version is made
         $stored = $closed !== null ? $this->movableAsStored($key) : null;
+        if ($closed === null && $this->legalStepUnready($key)) {
+            return;
+        }
         $entry = $stored ?? $this->persist('transition', $key);
         if (! $entry instanceof Entry || ! $this->applyExpiry($entry)) {
             return;
@@ -3001,6 +3014,11 @@ final class Editor extends Component
 
             return;
         }
+        if ($this->legalPicking()) {
+            $this->pickedLegalFile($media);
+
+            return;
+        }
         if ($this->sharePick) {
             $this->pickedShareImage($media);
 
@@ -3029,6 +3047,10 @@ final class Editor extends Component
      */
     protected function singlePickWords(): ?array
     {
+        if ($this->blockImagePickerPath === '' && $this->legalPicking()) {
+            return ['insert' => Cast::string(__('legal_documents.ed.pick')), 'note' => Cast::string(__('legal_documents.ed.pick_note'))];
+        }
+
         return $this->blockImagePickerPath !== '' ? null : [
             'insert' => Cast::string(__('media.picker_insert_one')),
             'note' => Cast::string(__($this->sharePick ? 'media.picker_note_share' : 'media.picker_note_cover')),
@@ -3569,6 +3591,7 @@ final class Editor extends Component
             'schemas' => $schemas,
             'categoryCard' => $this->categoryCard(),
             'jobCard' => $this->jobCard(),
+            'legalCard' => $this->legalCard($locked, $liveRow !== null),
             'urls' => $urls,
             'cover' => $cover = $this->coverCard($urls),
             'share' => $this->shareCard($urls, $cover),
@@ -3756,6 +3779,7 @@ final class Editor extends Component
             $this->categoryId = self::idOrNull($kept['categoryId']);
             $this->updatedCategoryId();
         }
+        $this->restoreKeptLegal($kept);
         if ($this->prose && is_string($kept['bodyHtml'] ?? null)) {
             $this->bodyHtml = $kept['bodyHtml'];
             $this->dispatch('admin-editor-set-html', target: 'bodyHtml', html: $this->bodyHtml);
@@ -5394,7 +5418,6 @@ final class Editor extends Component
         return str_ends_with($path, 'x') ? substr($path, 0, -1) : '/';
     }
 
-    /** Validate + persist the entry and its translation (+ category for posts); returns it. */
     /**
      * Save the form. `$action` is the button that asked (save · publish · transition, with the
      * transition's key): when someone else saved this entry since the form was loaded, nothing is
@@ -5402,6 +5425,12 @@ final class Editor extends Component
      * null then.
      */
     private function persist(string $action = 'save', ?string $transition = null): ?Entry
+    {
+        return $this->savingLegal(fn (): ?Entry => $this->persistForm($action, $transition), $action === 'autosave');
+    }
+
+    /** persist() itself: validate, check what is stored now under the entry's lock, write, take the saved values. */
+    private function persistForm(string $action, ?string $transition): ?Entry
     {
         // No control character is stored (PostgreSQL refuses a NUL); Google shows its two fields on
         // one line, so a line break or an invisible direction mark never reaches the head either.
@@ -5453,7 +5482,6 @@ final class Editor extends Component
             }
         }
         $wasNew = $this->ulid === null;
-        $categoriesChanged = false;
         $current = null;
         $filing = $this->categoryIds;
         $orderRefused = false;
@@ -5633,6 +5661,8 @@ final class Editor extends Component
             }
             $this->shareWrite = $share;
             if ($held) {
+                $this->refuseHeldLegal();
+
                 return $this->persistHeld($entry, $stored['translation'], $proseBody ?? $layoutBody, $reparent, $filled);
             }
             // the page's link is part of the address the scheduled pages under it go live at: another link, or
@@ -5712,6 +5742,69 @@ final class Editor extends Component
         $this->overwrite = null;
         $this->stale = null;
 
+        [$translation, $categoriesChanged] = $this->writeWithLegal($entry, $wasNew, fn (): array => $this->writeForm($entry, $current, $cover, $share, $filing, $proseBody ?? $layoutBody));
+
+        $this->saveFailed = false;
+        $this->converted = false;
+        // saved by the member: the link no longer follows the title
+        $this->slugFresh = false;
+        // The browser forgets the copy it kept of this text on the device: it is stored now.
+        $this->dispatch('admin-editor-saved');
+        $this->savedAt = self::iso(CarbonImmutable::now());
+        $this->loadedAt = $this->savedAt;
+        // What this save stored is what the next one compares against (the written model holds it).
+        // The main category just written is the form's own value, so it needs no second read; nor does the share
+        // picture: the one written (the other versions dropped theirs), else the one stored before, under the lock.
+        $shareStored = array_key_exists('og_image_id', $share) ? $share['og_image_id'] : ($stored['share'] ?? null);
+        $this->storedPrint = self::printOf($translation, $this->coverPrint($entry->cover_media_id, $entry->meta), $entry->meta, $this->type === 'post' ? $this->categoryIds : [], $entry->template_override, $entry->page_kind, $shareStored);
+        $this->storedMark = EntryMark::now($entry);
+        $this->coverTouched = false;
+        $this->shareTouched = false;
+        $this->jobSaved($entry->meta);
+        $this->mayPublish = $this->user()->can('publish', $entry);
+        if ($wasNew || $categoriesChanged) {
+            $this->frameRights($entry);
+        }
+        $this->kindSaved();
+        $this->saved = $this->tracked();
+        // saved from the editor: a version AI made is no longer «AI vừa dịch — chưa kiểm»
+        EntryAiTranslation::forget($entry->ulid, $this->locale);
+        // what this save stored moves this language's state on the bar, and the others' when it is the source
+        $this->readLangBar($entry);
+        // the save stores the text; «Hẹn giờ đăng» is moved after it (save → moveSchedule), so until then it is still unsaved
+        $this->saved['scheduleAt'] = $this->scheduleLoaded;
+        // and so is «Gỡ khỏi website lúc»: ChangeEntryExpiry writes it after the save (applyExpiry)
+        $this->saved['expiresAt'] = $this->expiresLoaded;
+        // so is a status picked: only the move after the save takes it (an autosave never does), so it still counts
+        $this->saved['statusTo'] = '';
+        if ($orderRefused) {
+            $this->keepRefusedPageOrder($entry);
+        }
+
+        if ($wasNew) {
+            // The address becomes this entry's edit address, so a reload (or reopening it from the
+            // browser's history) keeps editing this entry instead of starting a second one. The
+            // form stays as it is: no new page, the focus and the scroll where they were.
+            $this->js('history.replaceState(history.state, "", '.json_encode($this->editUrl($entry)).')');
+        }
+
+        return $entry;
+    }
+
+    /**
+     * The save's writes once everything was checked: the entry's row, this language's version, the post's
+     * categories and tags, and the version kept of live content. Returns the version written, and whether
+     * the categories changed.
+     *
+     * @param  array{0: int|null, 1: array<string, mixed>}  $cover  the picture and the meta to store (coverToStore)
+     * @param  array<string, mixed>  $share  the share picture to store (shareToStore)
+     * @param  list<int>  $filing  the categories to file under, the main one first
+     * @param  list<array<string, mixed>>  $body  the blocks to store
+     * @return array{0: EntryTranslation, 1: bool}
+     */
+    private function writeForm(Entry $entry, ?EntryTranslation $current, array $cover, array $share, array $filing, array $body): array
+    {
+        $categoriesChanged = false;
         // Featured/OG image: the picked picture's row in cover_media_id (the storefront resolves it to
         // an absolute og:image + card thumbnail), meta.image_url dropped in the same save (coverToStore). Any other meta key survives.
         $coverBefore = [$entry->cover_media_id, $entry->meta];
@@ -5747,7 +5840,7 @@ final class Editor extends Component
         $translation->fill([
             'title' => $this->title,
             'slug' => $this->slug,
-            'body' => ['blocks' => $proseBody ?? $layoutBody],
+            'body' => ['blocks' => $body],
             'excerpt' => $this->excerpt !== '' ? $this->excerpt : null,
             'seo_title' => $this->seoTitle !== '' ? $this->seoTitle : null,
             'seo_description' => $this->seoDescription !== '' ? $this->seoDescription : null,
@@ -5798,51 +5891,7 @@ final class Editor extends Component
             }
         }
 
-        $this->saveFailed = false;
-        $this->converted = false;
-        // saved by the member: the link no longer follows the title
-        $this->slugFresh = false;
-        // The browser forgets the copy it kept of this text on the device: it is stored now.
-        $this->dispatch('admin-editor-saved');
-        $this->savedAt = self::iso(CarbonImmutable::now());
-        $this->loadedAt = $this->savedAt;
-        // What this save stored is what the next one compares against (the written model holds it).
-        // The main category just written is the form's own value, so it needs no second read; nor does the share
-        // picture: the one written (the other versions dropped theirs), else the one stored before, under the lock.
-        $shareStored = array_key_exists('og_image_id', $share) ? $share['og_image_id'] : ($stored['share'] ?? null);
-        $this->storedPrint = self::printOf($translation, $this->coverPrint($entry->cover_media_id, $entry->meta), $entry->meta, $this->type === 'post' ? $this->categoryIds : [], $entry->template_override, $entry->page_kind, $shareStored);
-        $this->storedMark = EntryMark::now($entry);
-        $this->coverTouched = false;
-        $this->shareTouched = false;
-        $this->jobSaved($entry->meta);
-        $this->mayPublish = $this->user()->can('publish', $entry);
-        if ($wasNew || $categoriesChanged) {
-            $this->frameRights($entry);
-        }
-        $this->kindSaved();
-        $this->saved = $this->tracked();
-        // saved from the editor: a version AI made is no longer «AI vừa dịch — chưa kiểm»
-        EntryAiTranslation::forget($entry->ulid, $this->locale);
-        // what this save stored moves this language's state on the bar, and the others' when it is the source
-        $this->readLangBar($entry);
-        // the save stores the text; «Hẹn giờ đăng» is moved after it (save → moveSchedule), so until then it is still unsaved
-        $this->saved['scheduleAt'] = $this->scheduleLoaded;
-        // and so is «Gỡ khỏi website lúc»: ChangeEntryExpiry writes it after the save (applyExpiry)
-        $this->saved['expiresAt'] = $this->expiresLoaded;
-        // so is a status picked: only the move after the save takes it (an autosave never does), so it still counts
-        $this->saved['statusTo'] = '';
-        if ($orderRefused) {
-            $this->keepRefusedPageOrder($entry);
-        }
-
-        if ($wasNew) {
-            // The address becomes this entry's edit address, so a reload (or reopening it from the
-            // browser's history) keeps editing this entry instead of starting a second one. The
-            // form stays as it is: no new page, the focus and the scroll where they were.
-            $this->js('history.replaceState(history.state, "", '.json_encode($this->editUrl($entry)).')');
-        }
-
-        return $entry;
+        return [$translation, $categoriesChanged];
     }
 
     /**

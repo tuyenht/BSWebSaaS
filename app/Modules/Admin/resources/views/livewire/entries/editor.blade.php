@@ -222,6 +222,10 @@
                         :hint="__('entries.ed.slug_hint')" :placeholder="__('entries.ed.slug_ph')" :held="$tagsHeld" />
                 </section>
 
+                @if ($legalCard !== null)
+                    @include('admin::livewire.entries.partials.legal-document-cards')
+                @endif
+
                 <x-bs-admin::seo-fields excerpt="excerpt" part="excerpt" :kind="$type" :address="$address" :locale="$locale" :multi-locale="$multiLocale" id="entry-seo" />
 
                 {{-- The content card (ADR-19, one body / two editors). «Soạn thảo»: the body as one
