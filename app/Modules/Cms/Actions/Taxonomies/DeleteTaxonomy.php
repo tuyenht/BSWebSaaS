@@ -304,6 +304,19 @@ final readonly class DeleteTaxonomy
     }
 
     /**
+     * Whether the signed-in person may have the limits limitedMembers() and limitedInvitations() name
+     * moved by a delete: for the dialog to say before a target is picked. handle() asks again.
+     *
+     * @throws AuthorizationException
+     */
+    public function mayMoveLimitsOf(Taxonomy $taxonomy, ?CategoryChildrenOnDelete $children = null): bool
+    {
+        $this->authorizeManage();
+
+        return $this->mayMoveLimits($children === CategoryChildrenOnDelete::Delete ? array_keys(TaxonomyTree::branchOf($taxonomy->id)) : [$taxonomy->id]);
+    }
+
+    /**
      * Moving a limit onto the target can widen it (a sub-category merged into its parent hands the
      * member the parent's whole branch), so only someone who could set those limits by hand may
      * cause it — the same rule as a move (CategoryLimitGuard::mayChangeLimitsOf).

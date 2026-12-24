@@ -13,6 +13,7 @@ use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
 use App\Modules\Cms\Data\TaxonomyData;
 use App\Modules\Cms\Enums\CategoryChildrenOnDelete;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\InvitationCategoryScope;
 use App\Modules\Cms\Models\MemberCategoryScope;
 use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Cms\Models\Taxonomy;
@@ -22,6 +23,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Models\Invitation;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Tenancy\Context\SiteLocale as SiteLocaleContext;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -631,6 +633,76 @@ it('counts in the delete preview exactly the menu links the delete moves', funct
 
     $deleted = cxCall($this->editor, 'delete', 'tin-tuc', $source->ulid, null, 'reassign', $target->ulid);
     expect($deleted)->toMatchArray(['ok' => true, 'menu_links' => 2]);
+});
+
+/**
+ * An empty category «Tin cũ» under «Tin công ty», with one menu link to it and the limit of a member and
+ * of an open invitation on it.
+ *
+ * @return array{0: Taxonomy, 1: Taxonomy, 2: User, 3: Invitation, 4: MenuItem}
+ */
+function cxEmptyLimited(Taxonomy $root): array
+{
+    $writer = cxUser(['entries.view', 'entries.create']);
+
+    return cxIn(1, function () use ($root, $writer): array {
+        $parent = cxCreate('Tin công ty', $root);
+        $source = cxCreate('Tin cũ', $parent);
+        $menu = app(SaveMenu::class)->handle(null, 'Menu chính');
+        $link = MenuItem::query()->create(['menu_id' => $menu->id, 'position' => 0, 'link_type' => 'taxonomy', 'routable_type' => 'taxonomy', 'routable_id' => $source->id]);
+        MemberCategoryScope::query()->create(['user_id' => $writer->id, 'taxonomy_id' => $source->id]);
+        $invitation = Invitation::query()->create(['email' => 'moi@a.test', 'token_hash' => hash('sha256', 'cx'), 'expires_at' => now()->addDay(), 'sent_at' => now()]);
+        InvitationCategoryScope::query()->create(['invitation_id' => $invitation->id, 'taxonomy_id' => $source->id]);
+        app(CategoryScopes::class)->forget();
+
+        return [$parent, $source, $writer, $invitation, $link];
+    });
+}
+
+/** @return array{link: int|null, member: list<int>, invitation: list<int>} what points where */
+function cxPointers(User $writer, Invitation $invitation, MenuItem $link): array
+{
+    return cxIn(1, fn (): array => [
+        'link' => $link->fresh()?->routable_id,
+        'member' => MemberCategoryScope::query()->where('user_id', $writer->id)->pluck('taxonomy_id')->all(),
+        'invitation' => InvitationCategoryScope::query()->where('invitation_id', $invitation->id)->pluck('taxonomy_id')->all(),
+    ]);
+}
+
+it('takes the menu link and the limits of an empty category to its parent, as the dialog says', function (): void {
+    [$parent, $source, $writer, $invitation, $link] = cxEmptyLimited($this->root);
+    $manager = cxUser(['taxonomies.manage', 'entries.view', 'users.manage']);
+    cxIn(1, fn () => Role::query()->where('name', 'cs-'.md5('taxonomies.manage,entries.view,users.manage'))->update(['level' => 60]));
+
+    expect(cxCall($manager, 'deletePreview', 'tin-tuc', $source->ulid, 'lift', $parent->ulid, false, 'reassign'))
+        ->toMatchArray(['ok' => true, 'items' => 0, 'held' => false, 'menuLinks' => 1, 'limitedMembers' => [$writer->name, 'moi@a.test'], 'mayMoveLimits' => true]);
+
+    // the call the dialog makes for it (tests/js/admin-categories.test.mjs holds the script to it)
+    expect(cxCall($manager, 'delete', 'tin-tuc', $source->ulid, null, 'reassign', $parent->ulid, false))->toMatchArray(['ok' => true, 'items' => 0, 'menu_links' => 1])
+        ->and(cxPointers($writer, $invitation, $link))->toBe(['link' => $parent->id, 'member' => [$parent->id], 'invitation' => [$parent->id]]);
+});
+
+it('says in the preview when the person may not move the limits on what goes, as the delete refuses it', function (): void {
+    [$parent, $source, $writer, $invitation, $link] = cxEmptyLimited($this->root);
+    $before = cxPointers($writer, $invitation, $link);
+
+    expect(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid))->toMatchArray(['ok' => true, 'mayMoveLimits' => false])
+        ->and(cxCall($this->editor, 'delete', 'tin-tuc', $source->ulid, null, 'reassign', $parent->ulid, false))->toMatchArray(['ok' => false, 'reason' => 'has_scoped_members'])
+        ->and(cxPointers($writer, $invitation, $link))->toBe($before);
+
+    // of the parent: only when its sub-categories go too
+    expect(cxCall($this->editor, 'deletePreview', 'tin-tuc', $parent->ulid, 'lift'))->toMatchArray(['limitedMembers' => [], 'mayMoveLimits' => true])
+        ->and(cxCall($this->editor, 'deletePreview', 'tin-tuc', $parent->ulid, 'delete'))->toMatchArray(['limitedMembers' => [$writer->name, 'moi@a.test'], 'mayMoveLimits' => false]);
+});
+
+it('draws the dialog\'s list, its legend and its notes from the rules of the screen\'s script', function (): void {
+    cxIn(1, fn () => cxCreate('Tin công ty', $this->root));
+
+    $this->actingAs($this->editor->fresh())->get('http://a.test/admin/taxonomies?section=tin-tuc')->assertOk()
+        ->assertSeeHtml('<template x-if="delAsksPlace">')
+        ->assertSeeHtml('x-text="delLegend"')
+        ->assertSeeHtml('x-text="delScopeLine"')
+        ->assertSeeHtml('x-show="delGovNote"');
 });
 
 it('keeps the templates a save leaves out, as it keeps the other fields', function (): void {

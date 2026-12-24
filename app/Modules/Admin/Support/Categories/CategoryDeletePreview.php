@@ -33,7 +33,8 @@ use Illuminate\Support\Facades\Gate;
  *  - menuLinks: the menu links (in the menu trash too) that follow the items onto $target —
  *    none without a target, as DeleteTaxonomy moves them only then;
  *  - limitedMembers: the names of the members whose limits name a category that goes, then the
- *    addresses of the open invitations whose limits do;
+ *    addresses of the open invitations whose limits do; mayMoveLimits: whether the delete may move
+ *    them (DeleteTaxonomy refuses it to someone who could not set those limits by hand);
  *  - locked: a section is built on one of them (never deleted); allowed: TaxonomyPolicy delete;
  *    governed: the section runs an approval workflow, so its posts may not leave it;
  *    kindRequired: documents go, and each must keep a type, so they are moved, never detached;
@@ -136,6 +137,7 @@ final readonly class CategoryDeletePreview
             // Exactly what the delete moves: only onto a target, and the links in the menu trash too.
             'menuLinks' => $target === null ? 0 : MenuItem::withTrashed()->where('routable_type', 'taxonomy')->whereIn('routable_id', $gone)->count(),
             'limitedMembers' => array_column($members, 'name'),
+            'mayMoveLimits' => $members === [] || $this->delete->mayMoveLimitsOf($taxonomy, $which),
             'locked' => $this->sections->boundAmong($gone) !== [],
             'allowed' => Gate::forUser($viewer)->allows('delete', $taxonomy),
             'governed' => $governed,

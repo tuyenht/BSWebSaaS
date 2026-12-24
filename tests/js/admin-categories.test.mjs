@@ -125,6 +125,8 @@ const CX = {
     cxLine: ':n bài: :from → :section', cxTrashLine: 'Thùng rác: :from → :section', cxLeaveLine: ':n bài rời :from', cxLeaveTrashNote: 'Rời loại này: Thùng rác rời :from',
     cxLeaveTrashLine: 'Thùng rác rời :from', cxLeaveTitle: 'Có :n bài sẽ rời', cxLeaveTrashTitle: 'Thùng rác sẽ rời', mvLock: 'Khóa: :why', cxOk: 'Chuyển :n bài sang :section', mvGoUnder: 'Chuyển ngay dưới :section',
     saveMove: 'Lưu và chuyển :n bài', save: 'Lưu', delOk: 'Xóa chuyên mục', delLead: 'Có :what.', inTrash: 'bài trong Thùng rác', delLeadNone: 'Không có :none', noPosts: 'Chưa có bài', pickTarget: 'Chọn nơi nhận',
+    netFail: 'Mất mạng', mergeInto: 'Gộp vào', attached: 'đang gắn', scopeLegend: 'Phạm vi làm việc', fxMenu: ':n liên kết theo ":name"', delOkMany: 'Xóa :n chuyên mục',
+    scopeAsk: 'Phạm vi của :n người, nhờ quản lý', scopePick: 'Phạm vi của :n người, chọn nơi nhận', scopeFollow: ':n người sẽ viết trong ":name"',
 };
 const words = new Proxy(CX, { get: (o, k) => (k in o ? o[k] : String(k)) });
 
@@ -193,6 +195,285 @@ test('the delete dialog says which section the posts go to, or that they leave, 
         await wait(5);
         assert.deepEqual(calls.find((x) => x[0] === 'delete').slice(3), [null, 'detach', null, true]);
     }
+});
+
+// A category's place in the delete dialog: under the section («01A») or under another category («01K»).
+const K = node('01K', '01A', 'Tin nội bộ');
+const PLACES = [
+    { section: 'posts', label: 'Tin tức', options: [{ key: '01A', name: 'Tin công ty', level: 2, ok: true }, { key: '01B', name: 'Kiến thức', level: 2, ok: true }] },
+    { section: 'services', label: 'Dịch vụ', options: [{ key: '01S', name: '', level: 1, root: true, ok: true }] },
+];
+const preview = (more = {}) => ({ ok: true, children: 0, categories: 1, items: 0, leavingItems: 0, sectionChange: false, held: false, inTrash: false, menuLinks: 0, limitedMembers: [], mayMoveLimits: true, governed: false, kindRequired: false, targets: PLACES, ...more });
+const removals = (calls) => calls.filter((x) => x[0] === 'delete' || x[0] === 'merge');
+const later = () => {
+    let done;
+    const wait = new Promise((r) => (done = r));
+    return { wait, done };
+};
+// The dialogs' screen: `answer(children, target, how, merge)` is the server's preview.
+const dialogs = (answer, more = {}) => screen([[R, 1], [A, 2], [K, 3], [B, 2]], {
+    deletePreview: (s, k, children, target, merge, how) => answer(children, how === 'detach' ? null : target, how, merge),
+    delete: () => ({ ok: true, items: 0, categories: 1 }), merge: () => ({ ok: true, items: 0, categories: 1 }), ...more,
+}, { texts: words });
+
+test('an empty category is deleted with the place the dialog names, so its menu links and limits go there', async () => {
+    const { c, calls } = dialogs((children, target) => preview({ menuLinks: target ? 2 : 0 }));
+    await c.openDel('01K');
+    assert.equal(c.delAsksPlace, false, 'nothing is filed there and nobody is limited to it');
+    assert.ok(c.delFx.includes('2 liên kết theo "Tin công ty"'));
+    await c.delGo();
+    assert.deepEqual(removals(calls), [['delete', 'posts', '01K', null, 'reassign', '01A', false]]);
+});
+
+test('an empty category right under its section names no place, promises no menu link and sends none', async () => {
+    const { c, calls } = dialogs((children, target) => preview({ menuLinks: target ? 2 : 0 }));
+    await c.openDel('01A');
+    assert.equal(c.delFx.some((x) => x.includes('liên kết')), false);
+    await c.delGo();
+    assert.deepEqual(removals(calls), [['delete', 'posts', '01A', null, null, null, false]]);
+});
+
+test('an empty category that is somebody\'s limit asks for a place, under a legend of its own', async () => {
+    const { c, calls } = dialogs(() => preview({ limitedMembers: ['Lan', 'moi@a.test'] }));
+    await c.openDel('01A');
+    assert.deepEqual([c.delAsksPlace, c.delLegend, c.delScopeLine], [true, 'Phạm vi làm việc', 'Phạm vi của 2 người, chọn nơi nhận']);
+    await c.delGo();
+    assert.deepEqual([c.del.err, removals(calls).length], ['Chọn nơi nhận', 0]);
+
+    c.del.target = '01B';
+    await c.delLoad();
+    assert.equal(c.delScopeLine, '2 người sẽ viết trong "Kiến thức"');
+    await c.delGo();
+    assert.deepEqual(removals(calls), [['delete', 'posts', '01A', null, 'reassign', '01B', false]]);
+});
+
+test('the legend counts what is filed, names the Trash, or says where a merge goes', async () => {
+    let now = preview({ items: 4, limitedMembers: ['Lan'] });
+    const { c } = dialogs(() => now);
+    await c.openDel('01A');
+    assert.equal(c.delLegend, '4 nounPosts đang gắn');
+    now = preview({ held: true, inTrash: true });
+    await c.openDel('01A');
+    assert.deepEqual([c.delAsksPlace, c.delLegend], [true, 'bài trong Thùng rác']);
+    now = preview();
+    await c.openDel('01A', true);
+    assert.deepEqual([c.delAsksPlace, c.delLegend], [true, 'Gộp vào']);
+});
+
+test('someone who may not move those limits is told before a place is picked, and nothing is sent', async () => {
+    for (const merge of [false, true]) {
+        const { c, calls } = dialogs(() => preview({ limitedMembers: ['Lan'], mayMoveLimits: false }));
+        await c.openDel('01A', merge);
+        assert.equal(c.delScopeLine, 'Phạm vi của 1 người, nhờ quản lý');
+        await c.delGo();
+        assert.equal(c.del.err, 'Phạm vi của 1 người, nhờ quản lý');
+        c.del.target = '01B';
+        await c.delLoad();
+        assert.equal(c.delScopeLine, 'Phạm vi của 1 người, nhờ quản lý');
+        await c.delGo();
+        assert.equal(removals(calls).length, 0);
+    }
+});
+
+test('"Bỏ gắn" does not stand where a limit goes too, nor where nothing is left to take out', async () => {
+    const { c, calls } = dialogs((children, target) => preview(children === 'delete'
+        ? { children: 1, categories: 2, items: 3, limitedMembers: ['Lan'], menuLinks: target ? 1 : 0 }
+        : { children: 1, items: 3, menuLinks: target ? 1 : 0 }));
+    await c.openDel('01K');
+    c.delPick('items', 'detach');
+    await wait(5);
+    assert.deepEqual([c.delMove, c.delFx.some((x) => x.includes('liên kết'))], [false, false]);
+    c.delPick('children', 'delete');
+    await wait(5);
+    assert.deepEqual([c.delMove, c.del.p.menuLinks], [true, 1], 'the figures are the ones of the choice that stands');
+    await c.delGo();
+    assert.deepEqual(removals(calls), [['delete', 'posts', '01K', 'delete', 'reassign', '01A', false]]);
+
+    const other = dialogs((children, target) => preview(children === 'delete' ? { children: 1, categories: 2, items: 3 } : { children: 1, menuLinks: target ? 1 : 0 }));
+    await other.c.openDel('01K');
+    other.c.delPick('children', 'delete');
+    await wait(5);
+    other.c.delPick('items', 'detach');
+    await wait(5);
+    assert.equal(other.c.delMove, false);
+    other.c.delPick('children', 'lift');
+    await wait(5);
+    assert.deepEqual([other.c.delAsksPlace, other.c.delMove, other.c.del.p.menuLinks], [false, true, 1]);
+});
+
+test('a place that goes with the category is dropped, and no sentence names it any more', async () => {
+    const { c } = dialogs((children, target) => preview({ children: 1, items: 3, menuLinks: target ? 2 : 0, targets: children === 'delete' ? PLACES.slice(1) : PLACES }));
+    await c.openDel('01K');
+    assert.ok(c.delFx.includes('2 liên kết theo "Tin công ty"'));
+    c.delPick('children', 'delete');
+    await wait(5);
+    assert.deepEqual([c.del.target, c.del.p.menuLinks, c.delFx.some((x) => x.includes('liên kết'))], ['', 0, false]);
+});
+
+test('pressed before the answer for the place picked, or after it was lost, the dialog asks the server again and then the question', async () => {
+    const goes = (children, target) => preview({ items: 4, leavingItems: target === '01S' ? 4 : 0, sectionChange: target === '01S' });
+    const slow = later();
+    let mode = 'ok';
+    const { c, calls } = dialogs(async (children, target) => {
+        if (mode === 'lost') {
+            throw new Error('lost');
+        }
+        if (mode === 'slow') {
+            mode = 'ok';
+            await slow.wait;
+        }
+        return goes(children, target);
+    });
+    await c.openDel('01K');
+    mode = 'slow';
+    c.del.target = '01S';
+    const first = c.delLoad();
+    await c.delGo();
+    assert.deepEqual(c.ask.lines, ['4 bài: Tin tức → Dịch vụ'], 'the question comes although the first answer is still out');
+    slow.done();
+    await first;
+    c.askClose();
+
+    await c.openDel('01K');
+    mode = 'lost';
+    c.del.target = '01S';
+    await c.delLoad();
+    assert.equal(c.del.err, 'Mất mạng');
+    await c.delGo();
+    assert.deepEqual([c.del.err, c.ask, removals(calls).length], ['Mất mạng', null, 0], 'still lost: nothing is asked and nothing goes');
+    mode = 'ok';
+    await c.delGo();
+    assert.deepEqual([c.ask.lines, removals(calls).length], [['4 bài: Tin tức → Dịch vụ'], 0]);
+    c.askOk();
+    await wait(5);
+    assert.deepEqual(removals(calls), [['delete', 'posts', '01K', null, 'reassign', '01S', true]]);
+});
+
+test('a press made before the figures were there, or of a button that says something else now, deletes nothing', async () => {
+    let lost = true;
+    const { c, calls } = dialogs((children) => {
+        if (lost) {
+            throw new Error('lost');
+        }
+        return preview(children === 'delete' ? { children: 1, categories: 2 } : { children: 1 });
+    });
+    await c.openDel('01K');
+    assert.equal(c.del.p, null);
+    lost = false;
+    await c.delGo();
+    assert.deepEqual([c.del.p.children, removals(calls).length], [1, 0], 'the figures come first');
+
+    c.del.children = 'delete';
+    await c.delGo();
+    assert.deepEqual([c.delBtn, removals(calls).length], ['Xóa 2 chuyên mục', 0]);
+    await c.delGo();
+    assert.deepEqual(removals(calls), [['delete', 'posts', '01K', 'delete', 'reassign', '01A', false]]);
+});
+
+test('two presses while the server is asked again delete once; a choice changed meanwhile deletes nothing', async () => {
+    const gate = later();
+    let slow = false;
+    const { c, calls } = dialogs(async () => {
+        if (slow) {
+            await gate.wait;
+        }
+        return preview({ items: 4 });
+    });
+    await c.openDel('01K');
+    slow = true;
+    c.del.target = '01B';
+    const presses = [c.delGo(), c.delGo()];
+    gate.done();
+    await Promise.all(presses);
+    assert.deepEqual(removals(calls), [['delete', 'posts', '01K', null, 'reassign', '01B', false]]);
+
+    const again = later();
+    let hold = false;
+    const two = dialogs(async () => {
+        if (hold) {
+            await again.wait;
+        }
+        return preview({ items: 4 });
+    });
+    await two.c.openDel('01K');
+    hold = true;
+    two.c.del.target = '01B';
+    const press = two.c.delGo();
+    two.c.delPick('target', '01S');
+    again.done();
+    await press;
+    await wait(5);
+    assert.deepEqual([removals(two.calls).length, two.c.del.busy], [0, false]);
+});
+
+test('an answer that comes late, or fails late, never replaces the one for the later choice', async () => {
+    for (const fails of [false, true]) {
+        const slow = later();
+        const { c, calls } = dialogs(async (children, target) => {
+            if (target === '01B') {
+                await slow.wait;
+                if (fails) {
+                    throw new Error('lost');
+                }
+            }
+            return preview({ items: 4, menuLinks: target === '01B' ? 9 : 1 });
+        });
+        await c.openDel('01K');
+        c.del.target = '01B';
+        const first = c.delLoad();
+        c.del.target = '01S';
+        await c.delLoad();
+        slow.done();
+        await first;
+        assert.deepEqual([c.del.p.menuLinks, c.del.err, calls.filter((x) => x[0] === 'deletePreview').length], [1, '', 3]);
+    }
+});
+
+test('no menu link is promised a place once the items are only taken out, whatever became of the answer', async () => {
+    let lost = false;
+    const { c } = dialogs((children, target) => {
+        if (lost) {
+            throw new Error('lost');
+        }
+        return preview({ items: 4, menuLinks: target ? 2 : 0 });
+    });
+    await c.openDel('01K');
+    assert.ok(c.delFx.includes('2 liên kết theo "Tin công ty"'));
+    lost = true;
+    c.delPick('items', 'detach');
+    await wait(5);
+    assert.deepEqual([c.del.err, c.delFx.some((x) => x.includes('liên kết'))], ['Mất mạng', false]);
+});
+
+test('the note on the approval workflow is for posts: a document type has its own reason on "Bỏ gắn"', async () => {
+    let now = preview({ items: 4, governed: true });
+    const { c } = dialogs(() => now);
+    assert.equal(c.delGovNote, false);
+    await c.openDel('01A');
+    assert.equal(c.delGovNote, true);
+    now = preview({ items: 4, governed: true, kindRequired: true });
+    await c.openDel('01A');
+    assert.equal(c.delGovNote, false);
+    now = preview({ items: 4 });
+    await c.openDel('01A');
+    assert.equal(c.delGovNote, false);
+});
+
+test('a merge into another section says so and asks before anything moves', async () => {
+    const { c, calls } = dialogs((children, target) => preview({ items: 4, leavingItems: target === '01S' ? 4 : 0, sectionChange: target === '01S' }));
+    await c.openDel('01K', true);
+    assert.equal(c.delSecLine, '');
+    c.del.target = '01B';
+    await c.delLoad();
+    assert.equal(c.delSecLine, '');
+    c.del.target = '01S';
+    await c.delLoad();
+    assert.equal(c.delSecLine, '4 bài: Tin tức → Dịch vụ');
+    await c.delGo();
+    assert.deepEqual([c.ask.lines, removals(calls).length], [['4 bài: Tin tức → Dịch vụ'], 0]);
+    c.askOk();
+    await wait(5);
+    assert.deepEqual(removals(calls), [['merge', 'posts', '01K', '01S', true]]);
 });
 
 test('the search and "Chuyển đến…" wait on their own timers', async () => {
