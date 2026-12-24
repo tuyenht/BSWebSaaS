@@ -387,7 +387,7 @@ it('writes no empty e-mail link anywhere once the support e-mail is hidden', fun
     foreach (['/admin', '/admin/media'] as $path) {
         $html = (string) $this->actingAs($owner)->get('http://a.test'.$path)->assertOk()->getContent();
         // one call per word: `not` with several passes as soon as one of them is absent
-        foreach (['mailto:', 'href="tel:', 'zalo.me/', 'data-guide-support', 'dash-help', e(__('dash.help_text'))] as $absent) {
+        foreach (['mailto:', 'href="tel:', 'zalo.me/', 'data-guide-support', 'dash-help', 'tq-h-help', e(__('dash.help_text'))] as $absent) {
             expect($html)->not->toContain($absent);
         }
     }
