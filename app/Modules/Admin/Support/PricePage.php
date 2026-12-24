@@ -13,8 +13,8 @@ use Illuminate\Support\Facades\Route;
 
 /**
  * The public price page of the platform: whether it is open, the one place its addresses are built, where
- * its buttons lead, and the platform's own name on it. Everything comes from configuration, never from the
- * request, so no Host header reaches a link, the canonical address or a stored page.
+ * its buttons lead, and the platform's own name on it. Everything comes from configuration and PlatformBrand,
+ * never from the request, so no Host header reaches a link, the canonical address or a stored page.
  */
 final class PricePage
 {

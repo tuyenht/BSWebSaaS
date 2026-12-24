@@ -63,8 +63,8 @@ return [
     | «Bảng giá đang được cập nhật». What the page shows is the sales catalog alone.
     |
     | Before it is switched on: the catalog's plans, prices and approved texts are the ones to sell; a
-    | support channel is set (config/support.php), since every button leads there while customers cannot pay
-    | by themselves; staff can take an order, confirm its payment and issue its invoice.
+    | support channel is set and not left blank on the console (Cài đặt › Thông tin, else config/support.php),
+    | since every button leads there while customers cannot pay by themselves, and a plan has none without it; staff can take an order, confirm its payment and issue its invoice.
     |
     | «Chọn gói», «upgrades apply at once» and the "in stock" told to search engines wait for the platform
     | switch billing.checkout_enabled (Billing\Support\CheckoutSwitch) and, for the button, for sign-up
