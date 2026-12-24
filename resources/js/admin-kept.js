@@ -72,6 +72,9 @@ export function prune(now = Date.now()) {
     });
 }
 
+/** The boxes of «Thông tin văn bản» (an official document's facts). */
+const LEGAL = ['legalNumber', 'legalIssued', 'legalEffective', 'legalIssuer', 'legalValidity'];
+
 /** What a save would send, read from the form's $wire (same fields «Khôi phục» puts back). */
 export function valuesOf(w) {
     const values = { title: w.title, slug: w.slug, excerpt: w.excerpt, seoTitle: w.seoTitle, seoDescription: w.seoDescription, focusKeyword: w.focusKeyword, coverUlid: w.coverUlid, coverAlt: w.coverAlt, shareUlid: w.shareUlid, categoryId: w.categoryId };
@@ -88,6 +91,11 @@ export function valuesOf(w) {
     if (Array.isArray(w.jobFacts)) {
         Object.assign(values, { jobFacts: JSON.parse(JSON.stringify(w.jobFacts)), jobDeadline: w.jobDeadline, jobDeadlineAccent: w.jobDeadlineAccent, jobBadge: w.jobBadge });
     }
+    // a document's facts have no overwrite question of their own on the way back: only a box this form changed
+    // is kept, so one it left alone is never put back over what is stored by then
+    LEGAL.filter((box) => typeof w[box] === 'string' && w[box] !== (saved[box] ?? '')).forEach((box) => {
+        values[box] = w[box];
+    });
     if (w.prose) {
         values.bodyHtml = w.bodyHtml;
     } else {

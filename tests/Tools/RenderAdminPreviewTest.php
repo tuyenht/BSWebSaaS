@@ -3088,6 +3088,12 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $documentForm = fn (): Testable => Livewire::actingAs($owner)->test(App\Modules\Admin\Livewire\Entries\Editor::class, ['ulid' => $unfinished->ulid]);
     foreach ([
         'legal-document-editor-missing' => ['id="entry-legal-miss"', fn () => $documentForm()->call('publish')],
+        'legal-document-editor-newer' => ['id="entry-legal-newer"', function () use ($documentForm, $unfinished, $owner) {
+            $form = $documentForm();
+            app(SaveLegalDocument::class)->handle($unfinished->fresh(), new LegalDocumentData('07/2026/TB', null, 'Phòng Hành chính', null, LegalDocumentValidity::InForce), $owner);
+
+            return $form->set('legalIssuer', 'Ban Giám đốc')->call('save');
+        }],
         'legal-document-editor-duplicate' => ['id="entry-legal-dup"', fn () => $documentForm()->set('legalNumber', '08/2026/QĐ-CT')->set('legalIssued', '2026-02-10')->call('save')],
     ] as $name => [$shown, $state]) {
         $part = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot($state()));

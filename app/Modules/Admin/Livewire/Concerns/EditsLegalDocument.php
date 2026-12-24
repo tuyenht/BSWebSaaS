@@ -27,7 +27,7 @@ use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Workflow\Models\WorkflowState;
 use Carbon\CarbonImmutable;
 use Closure;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
@@ -40,8 +40,10 @@ use Livewire\Attributes\Renderless;
  *
  * They are saved with the post, in one transaction (SaveLegalDocument, LegalDocumentFiles): refused, the
  * post is not written either, the form keeps what was typed and says why beside the box. They are written
- * only when this form changed them, so a save of the text never puts old facts over newer ones; facts
- * changed here and by somebody else since are refused with a sentence.
+ * only when this form changed them, so a save of the text never puts old facts over newer ones. Facts
+ * changed here and by somebody else since wait for the member's answer ($legalNewer): the card shows both
+ * versions, a save the member asked for is refused until one is chosen, and a draft saving itself stores the
+ * text without them.
  *
  * One value for every language: like the cover they are changed in the website's default language only. A
  * live post whose edits wait for approval keeps its facts and files as they are: a pending change does not
@@ -97,6 +99,23 @@ trait EditsLegalDocument
     #[Locked]
     public ?array $legalClash = null;
 
+    /**
+     * Somebody else changed the facts or files after this form read them, and they were changed here too: what
+     * was found stored, and what the member had typed once they took that version (null: not answered yet).
+     *
+     * @var array{theirs: array{number: string, issued: string, effective: string, issuer: string, validity: string, files: list<string>}, mine: array{number: string, issued: string, effective: string, issuer: string, validity: string, files: list<string>}|null}|null
+     */
+    #[Locked]
+    public ?array $legalNewer = null;
+
+    /**
+     * What the save under way found stored in the place of what this form read: the form is put back as it was
+     * when a save is refused, so it is noted beside it.
+     *
+     * @var array{number: string, issued: string, effective: string, issuer: string, validity: string, files: list<string>}|null
+     */
+    private ?array $legalFound = null;
+
     /** What the open picker is for: `add`, or the ulid of the file to replace. */
     #[Locked]
     public string $legalPick = '';
@@ -107,6 +126,9 @@ trait EditsLegalDocument
 
     /** The most issuers suggested. */
     private const int LEGAL_ISSUERS = 50;
+
+    /** The form's fields of the two cards and the fact each holds. */
+    private const array LEGAL_FIELDS = ['legalNumber' => 'number', 'legalIssued' => 'issued', 'legalEffective' => 'effective', 'legalIssuer' => 'issuer', 'legalValidity' => 'validity', 'legalFiles' => 'files'];
 
     /** Each box and the id of its field, in the order they are asked. */
     private const array LEGAL_BOXES = ['type' => 'entry-legal-type', 'number' => 'entry-legal-number', 'issued_on' => 'entry-legal-issued', 'issuer' => 'entry-legal-issuer', 'summary' => 'entry-title'];
@@ -216,7 +238,7 @@ trait EditsLegalDocument
         }
         $this->legalFiles = [$ulid, ...array_values(array_diff($this->legalFiles, [$ulid]))];
         $this->legalUndo = null;
-        $this->legalFocus('entry-legal-add');
+        $this->legalFocus($this->legalFilesSpot());
     }
 
     /** «Bỏ»: the file leaves the document (stored so with the next save; it stays in the library). */
@@ -247,7 +269,13 @@ trait EditsLegalDocument
             array_splice($files, min($undo['at'], count($files)), 0, [$undo['ulid']]);
             $this->legalFiles = $files;
         }
-        $this->legalFocus('entry-legal-add');
+        $this->legalFocus($this->legalFilesSpot());
+    }
+
+    /** Where the focus goes after a change of the files: the button that adds one, or the card's name while that button is locked or not drawn. */
+    private function legalFilesSpot(): string
+    {
+        return count($this->legalFiles) >= LegalDocumentFiles::MAX_FILES || ! Gate::allows('media.view') ? 'entry-legal-files-h' : 'entry-legal-add';
     }
 
     /** Whether the open picker was opened for a file of the document. */
@@ -275,7 +303,7 @@ trait EditsLegalDocument
         };
         if ($why !== null) {
             $this->addError('legalFiles', Cast::string(__('legal_documents.ed.file_'.$why, ['name' => $media->downloadName(), 'size' => Bytes::size($media->size)])));
-            $this->legalFocus('entry-legal-add');
+            $this->legalFocus($this->legalFilesSpot());
 
             return;
         }
@@ -288,7 +316,54 @@ trait EditsLegalDocument
         }
         $this->legalFiles = $files;
         $this->legalUndo = null;
-        $this->legalFocus('entry-legal-add');
+        $this->legalFocus($this->legalFilesSpot());
+    }
+
+    /**
+     * «Lấy bản mới»: the boxes and files take what is stored now. What was typed stays written in the card, and
+     * «Hoàn tác» puts it back (keepMyLegal). Nothing is stored, and the post's text is left as typed.
+     */
+    public function takeNewerLegal(): void
+    {
+        $this->authorizeEditing();
+        if ($this->legalNewer === null || $this->ulid === null || ! $this->legalShown() || $this->legalWhy() !== null) {
+            return;
+        }
+        $mine = $this->legalNewer['mine'] ?? $this->typedLegal();
+        $stored = $this->storedLegal($this->resolveOrFail($this->ulid));
+        $this->takeLegal($stored);
+        $this->legalNewer = ['theirs' => $stored, 'mine' => $mine];
+        $this->legalAnswered();
+    }
+
+    /**
+     * «Giữ bản của tôi», or «Hoàn tác» after «Lấy bản mới»: what the member typed is in the boxes, and the next
+     * save writes it over exactly the version the card showed; a newer one asks again.
+     */
+    public function keepMyLegal(): void
+    {
+        $this->authorizeEditing();
+        $newer = $this->legalNewer;
+        if ($newer === null || ! $this->legalShown() || $this->legalWhy() !== null) {
+            return;
+        }
+        $mine = $newer['mine'] ?? $this->typedLegal();
+        if ($newer['mine'] === null) {
+            $this->takeLegal($newer['theirs']);   // taken already: the form knows what is stored, its own saves since included
+        }
+        $this->fillLegal($mine);
+        $this->legalNewer = null;
+        $this->legalAnswered();
+    }
+
+    /** The question answered: its refusal goes, and the focus leaves the button that is no longer there. */
+    private function legalAnswered(): void
+    {
+        $this->resetErrorBag(['workflow', 'legalFiles', 'legalNumber', 'legalIssued', 'legalEffective', 'legalIssuer', 'legalValidity']);
+        $this->saveFailed = false;
+        $this->legalClash = null;
+        $this->legalUndo = null;
+        $this->legalFocus('entry-legal-h');
     }
 
     /** Read the facts and files of the post the form opens; a post outside the section reads nothing. */
@@ -298,11 +373,24 @@ trait EditsLegalDocument
         $this->legalClash = null;
         $this->legalTried = false;
         $this->legalPick = '';
+        $this->legalNewer = null;
         $this->takeLegal($entry !== null && $this->legalShown() ? $this->storedLegal($entry) : self::blankLegal());
     }
 
-    /** @param  array{number: string, issued: string, effective: string, issuer: string, validity: string, files: list<string>}  $facts */
+    /**
+     * The form holds $facts as stored: nothing of them counts as unsaved.
+     *
+     * @param  array{number: string, issued: string, effective: string, issuer: string, validity: string, files: list<string>}  $facts
+     */
     private function takeLegal(array $facts): void
+    {
+        $this->fillLegal($facts);
+        $this->legalLoaded = $facts;
+        $this->countLegalFrom($facts);
+    }
+
+    /** @param  array{number: string, issued: string, effective: string, issuer: string, validity: string, files: list<string>}  $facts */
+    private function fillLegal(array $facts): void
     {
         $this->legalNumber = $facts['number'];
         $this->legalIssued = $facts['issued'];
@@ -310,7 +398,54 @@ trait EditsLegalDocument
         $this->legalIssuer = $facts['issuer'];
         $this->legalValidity = $facts['validity'];
         $this->legalFiles = $facts['files'];
-        $this->legalLoaded = $facts;
+    }
+
+    /**
+     * Unsaved changes of the cards are counted against $facts, written as Editor::tracked() writes them.
+     *
+     * @param  array<string, string|list<string>>  $facts
+     */
+    private function countLegalFrom(array $facts): void
+    {
+        foreach (self::LEGAL_FIELDS as $field => $fact) {
+            $value = $facts[$fact] ?? '';
+            $this->saved[$field] = is_array($value) ? (string) json_encode($value) : $value;
+        }
+    }
+
+    /** Whether the card asks which version to use. */
+    private function legalAsked(): bool
+    {
+        return $this->legalNewer !== null && $this->legalNewer['mine'] === null;
+    }
+
+    /** After a save that stored the text alone: the facts waiting for the member's answer still count as unsaved. */
+    private function countLegalWaiting(): void
+    {
+        if ($this->legalAsked()) {
+            $this->countLegalFrom($this->legalLoaded === [] ? self::blankLegal() : $this->legalLoaded);
+        }
+    }
+
+    /** How many unsaved changes wait for the member's answer: a save by itself cannot store them, so they start none. */
+    private function legalWaiting(): int
+    {
+        if (! $this->legalAsked()) {
+            return 0;
+        }
+        $now = $this->tracked();
+
+        return count(array_filter(array_keys(self::LEGAL_FIELDS), fn (string $field): bool => ($this->saved[$field] ?? '') !== $now[$field]));
+    }
+
+    /** A save by itself puts back the messages shown before it; the files are judged by the save alone, so what it refuses of them is said. */
+    private function sayLegalFiles(ValidationException $refused): void
+    {
+        $why = $refused->validator->errors()->first('legalFiles');
+        if ($why !== '') {
+            $this->resetErrorBag('legalFiles');
+            $this->addError('legalFiles', $why);
+        }
     }
 
     /** @return array{number: string, issued: string, effective: string, issuer: string, validity: string, files: list<string>} */
@@ -508,9 +643,9 @@ trait EditsLegalDocument
     }
 
     /**
-     * Runs a save whose facts or files this form changed as one: refused half way, the post, its text and its
-     * document are all as they were, and so is the form, with the reason beside the box. $quiet: a save by
-     * itself takes no focus.
+     * Runs a save ($save stores all of it or nothing: Editor::savedWhole) of a post whose cards are drawn: what
+     * the cards cannot store is refused before it, and what refuses it on the way is said beside its box. $quiet:
+     * a save by itself takes no focus.
      *
      * @param  Closure(): ?Entry  $save
      *
@@ -522,26 +657,21 @@ trait EditsLegalDocument
             return $save();
         }
         $this->tidyLegal();
-        if (! $this->legalChanged()) {
-            return $save();
-        }
-        $why = $this->legalWhy();
-        $errors = $why !== null ? ['workflow' => $why] : $this->legalErrors();
-        if ($errors !== []) {
-            $this->refuseLegal($errors, $quiet);
+        if ($this->legalChanged()) {
+            $why = $this->legalWhy();
+            $errors = $why !== null ? ['workflow' => $why] : $this->legalErrors();
+            if ($errors !== []) {
+                $this->refuseLegal($errors, $quiet);
+            }
         }
 
-        /** @var array<string, mixed> $typed the form as it is, to put back when the save is refused */
-        $typed = $this->all();
         try {
-            return DB::transaction($save);
+            $entry = $save();
         } catch (DuplicateLegalDocumentException|LegalDocumentRejectedException|ValidationException $refused) {
-            foreach ($typed as $name => $value) {
-                $this->{$name} = $value;
-            }
-            $this->choicesMemo = null;
-            $this->changeMemo = false;
             $this->saveFailed = true;
+            if ($this->legalFound !== null) {
+                $this->legalNewer = ['theirs' => $this->legalFound, 'mine' => null];
+            }
             if ($refused instanceof DuplicateLegalDocumentException) {
                 $this->legalClash = $this->clashShown($refused);
                 $this->refuseLegal(['legalNumber' => $refused->userMessage()], $quiet);
@@ -561,7 +691,14 @@ trait EditsLegalDocument
             }
 
             throw $refused;
+        } finally {
+            $this->legalFound = null;
         }
+        if ($entry !== null && ! $quiet && ! $this->legalAsked()) {
+            $this->legalNewer = null;   // the member saved with the version they took: what they typed before is let go
+        }
+
+        return $entry;
     }
 
     /**
@@ -579,7 +716,7 @@ trait EditsLegalDocument
                 'legalEffective' => 'entry-legal-effective',
                 'legalIssuer' => 'entry-legal-issuer',
                 'legalValidity' => 'entry-legal-validity',
-                'legalFiles' => 'entry-legal-add',
+                'legalFiles' => $this->legalFilesSpot(),
                 default => 'entry-legal-h',
             });
         }
@@ -589,14 +726,14 @@ trait EditsLegalDocument
 
     /**
      * The facts and files changed here are refused when the save goes into a pending change, which does not
-     * hold them.
+     * hold them. $quiet: a save by itself takes no focus.
      *
      * @throws ValidationException
      */
-    private function refuseHeldLegal(): void
+    private function refuseHeldLegal(bool $quiet): void
     {
         if ($this->legalShown() && $this->legalChanged()) {
-            $this->refuseLegal(['workflow' => Cast::string(__('legal_documents.ed.held'))], false);
+            $this->refuseLegal(['workflow' => Cast::string(__('legal_documents.ed.held'))], $quiet);
         }
     }
 
@@ -604,19 +741,37 @@ trait EditsLegalDocument
      * Writes the post through $write together with its document, when this form changed the document: the facts
      * first (a live post is judged with them), the files once its category stands. A post made by this very
      * save ($new) is written first: it has no category yet for the member's limits to be judged by.
+     * Facts somebody else changed since are never written over unseen: a save the member asked for is
+     * refused, and one by itself ($quiet) stores the post without them; either way the card asks.
      *
      * @template T
      *
      * @param  Closure(): T  $write
      * @return T
+     *
+     * @throws ValidationException
      */
-    private function writeWithLegal(Entry $entry, bool $new, Closure $write): mixed
+    private function writeWithLegal(Entry $entry, bool $new, bool $quiet, Closure $write): mixed
     {
         if (! $this->legalShown() || ! $this->legalChanged()) {
             return $write();
         }
-        if (! $new && $this->storedLegal($entry) !== $this->legalLoaded) {
-            $this->refuseLegal(['workflow' => Cast::string(__('legal_documents.ed.changed_since'))], false);
+        $stored = $new ? null : $this->storedLegal($entry);
+        if ($stored !== null && $stored === $this->typedLegal()) {
+            // somebody else stored just what is typed here: nothing to write, nothing to ask
+            $this->takeLegal($stored);
+            $this->legalNewer = null;
+
+            return $write();
+        }
+        if ($stored !== null && $stored !== $this->legalLoaded) {
+            $this->legalFound = $stored;
+            if (! $quiet) {
+                $this->refuseLegal(['workflow' => Cast::string(__('legal_documents.ed.changed_since'))], false);
+            }
+            $this->legalNewer = ['theirs' => $stored, 'mine' => null];
+
+            return $write();
         }
         $files = $this->legalFiles;
         $data = $this->legalData();
@@ -636,13 +791,17 @@ trait EditsLegalDocument
         $this->legalUndo = null;
         $this->legalClash = null;
         $this->legalTried = false;
+        if (! $quiet || $this->legalAsked()) {
+            $this->legalNewer = null;   // a save by itself leaves what the member typed before in sight
+        }
 
         /** @var T $written */
         return $written;
     }
 
     /**
-     * The boxes kept on this device put back; the files are not among them.
+     * The boxes kept on this device put back: only those the kept form had changed are in the copy
+     * (admin-kept.js), so the others stay as stored now. The files are not among them.
      *
      * @param  array<array-key, mixed>  $kept
      */
@@ -678,6 +837,18 @@ trait EditsLegalDocument
         return Media::query()->where('ulid', $ulid)->first();
     }
 
+    /**
+     * Those of the files still in this website's library, by ulid.
+     *
+     * @param  list<string>  $ulids
+     * @return Collection<array-key, Media>
+     */
+    private function legalMedia(array $ulids): Collection
+    {
+        return $ulids === [] ? new Collection : Media::query()->whereIn('ulid', $ulids)
+            ->get(['id', 'site_id', 'ulid', 'slug', 'original_filename', 'mime', 'size', 'storage_key'])->keyBy('ulid');
+    }
+
     /** Focus once the browser drew the answer. $id is one of this card's fixed ids. */
     private function legalFocus(string $id): void
     {
@@ -688,7 +859,7 @@ trait EditsLegalDocument
      * What the two cards draw, or null when they are not. $locked: the schedule locks the post for this member
      * (its band says why); $held: this member's edits go into a pending change.
      *
-     * @return array{types: list<array{ulid: string, label: string}>, type: string, typeRead: bool, read: bool, why: string|null, today: string, missing: list<string>, missingText: string, effHint: string, validityHint: string, warn: string|null, files: list<array{ulid: string, name: string, kind: string, size: string}>, mayPick: bool}|null
+     * @return array{types: list<array{ulid: string, label: string}>, type: string, typeRead: bool, read: bool, why: string|null, today: string, missing: list<string>, missingText: string, newer: array{taken: bool, rows: list<array{label: string, mine: string, theirs: string}>}|null, effHint: string, validityHint: string, warn: string|null, files: list<array{ulid: string, name: string, kind: string, size: string}>, mayPick: bool}|null
      */
     private function legalCard(bool $locked, bool $held): ?array
     {
@@ -711,6 +882,10 @@ trait EditsLegalDocument
             'today' => $today,
             'missing' => $missing,
             'missingText' => Cast::string(__('legal_documents.ed.missing', ['missing' => implode(', ', array_map(static fn (string $part): string => Cast::string(__('legal_documents.part_'.$part)), $missing))])),
+            'newer' => $this->legalNewer === null ? null : [
+                'taken' => ! $this->legalAsked(),
+                'rows' => $this->legalRows($this->legalNewer['mine'] ?? $this->typedLegal(), $this->legalNewer['theirs']),
+            ],
             'effHint' => Cast::string(__($this->legalEffective !== '' && $this->legalIssued !== '' && $this->legalEffective < $this->legalIssued ? 'legal_documents.ed.eff_before' : 'legal_documents.ed.eff_hint')),
             'validityHint' => $state === LegalDocumentValidity::InForce && $later
                 ? Cast::string(__('legal_documents.ed.val_not_yet', ['date' => $this->dayName($this->legalEffective)]))
@@ -721,6 +896,34 @@ trait EditsLegalDocument
             'files' => $this->legalFileRows(),
             'mayPick' => Gate::allows('media.view'),
         ];
+    }
+
+    /**
+     * What differs between the member's version and the one somebody else stored, as the card shows them.
+     *
+     * @param  array{number: string, issued: string, effective: string, issuer: string, validity: string, files: list<string>}  $mine
+     * @param  array{number: string, issued: string, effective: string, issuer: string, validity: string, files: list<string>}  $theirs
+     * @return list<array{label: string, mine: string, theirs: string}>
+     */
+    private function legalRows(array $mine, array $theirs): array
+    {
+        $files = $this->legalMedia(array_values(array_unique([...$mine['files'], ...$theirs['files']])));
+        $empty = Cast::string(__('entries.ed.stale_empty'));
+        $rows = [];
+        foreach (self::LEGAL_FIELDS as $fact) {
+            if ($mine[$fact] === $theirs[$fact]) {
+                continue;
+            }
+            [$left, $right] = array_map(fn (string|array $value): string => match (true) {
+                is_array($value) => implode(', ', array_map(static fn (string $ulid): string => $files->get($ulid)?->downloadName() ?? Cast::string(__('legal_documents.ed.file_gone')), $value)),
+                $fact === 'validity' && LegalDocumentValidity::tryFrom($value) !== null => Cast::string(__('legal_documents.validity.'.$value)),
+                in_array($fact, ['issued', 'effective'], true) && self::legalDay($value) !== null => $this->dayName($value),
+                default => $value,
+            }, [$mine[$fact], $theirs[$fact]]);
+            $rows[] = ['label' => Cast::string(__('legal_documents.ed.'.$fact)), 'mine' => $left === '' ? $empty : $left, 'theirs' => $right === '' ? $empty : $right];
+        }
+
+        return $rows;
     }
 
     /**
@@ -753,7 +956,7 @@ trait EditsLegalDocument
         if ($this->legalFiles === []) {
             return [];
         }
-        $found = Media::query()->whereIn('ulid', $this->legalFiles)->get(['id', 'site_id', 'ulid', 'slug', 'original_filename', 'mime', 'size', 'storage_key'])->keyBy('ulid');
+        $found = $this->legalMedia($this->legalFiles);
         $rows = [];
         foreach ($this->legalFiles as $ulid) {
             $media = $found->get($ulid);

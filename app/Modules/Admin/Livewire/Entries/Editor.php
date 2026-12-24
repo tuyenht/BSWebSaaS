@@ -754,6 +754,13 @@ final class Editor extends Component
      */
     protected array $memberMemo = [];
 
+    /**
+     * The form as the save under way found it once checked, for savedWhole() to put back (this request only).
+     *
+     * @var array<string, mixed>|null
+     */
+    private ?array $formChecked = null;
+
     /** Per-request memo of the governing workflow + the category it was resolved for. */
     protected ?Workflow $workflowMemo = null;
 
@@ -1750,7 +1757,7 @@ final class Editor extends Component
         if ($this->stale !== null || ($this->ulid !== null && $this->status !== EntryStatus::Draft->value)) {
             return;
         }
-        if (! $asked && ($this->textChanges() === 0 || ($this->ulid === null && ! $this->worthKeeping()))) {
+        if (! $asked && ($this->textChanges() === $this->legalWaiting() || ($this->ulid === null && ! $this->worthKeeping()))) {
             return;
         }
         if ($this->ulid === null && ! Gate::allows('fileUnder', [Entry::class, $this->type, $this->type === 'post' ? $this->categoryId : null])) {
@@ -1769,6 +1776,7 @@ final class Editor extends Component
                 throw $refused;
             }
             $this->setErrorBag($shown);
+            $this->sayLegalFiles($refused);
             $this->saveFailed = $failed;
 
             return;
@@ -5431,11 +5439,38 @@ final class Editor extends Component
      * Save the form. `$action` is the button that asked (save · publish · transition, with the
      * transition's key): when someone else saved this entry since the form was loaded, nothing is
      * written, the question opens, and its «Giữ bản của tôi» runs that same action again. Returns
-     * null then.
+     * null then. A save refused by any of its parts stores nothing (savedWhole).
      */
     private function persist(string $action = 'save', ?string $transition = null): ?Entry
     {
-        return $this->savingLegal(fn (): ?Entry => $this->persistForm($action, $transition), $action === 'autosave');
+        return $this->savingLegal(fn (): ?Entry => $this->savedWhole(fn (): ?Entry => $this->persistForm($action, $transition)), $action === 'autosave');
+    }
+
+    /**
+     * Runs $save in one savepoint of the request's transaction, which commits even when the answer is a form
+     * error: refused half way, by whichever part, nothing of it is stored (a new entry is not made, a page not
+     * moved), and the form is as it was once checked, its entry and status included.
+     *
+     * @param  Closure(): ?Entry  $save
+     */
+    private function savedWhole(Closure $save): ?Entry
+    {
+        try {
+            return DB::transaction($save);
+        } catch (Throwable $refused) {
+            if ($this->formChecked !== null) {
+                foreach ($this->formChecked as $name => $value) {
+                    $this->{$name} = $value;
+                }
+                $this->choicesMemo = null;
+                $this->changeMemo = false;
+                $this->saveFailed = true;
+            }
+
+            throw $refused;
+        } finally {
+            $this->formChecked = null;
+        }
     }
 
     /** persist() itself: validate, check what is stored now under the entry's lock, write, take the saved values. */
@@ -5490,6 +5525,10 @@ final class Editor extends Component
                 $this->blocks = [];
             }
         }
+        // what the form goes back to when a later part refuses the save; a link made for this save goes too
+        /** @var array<string, mixed> $checked */
+        $checked = $this->all();
+        $this->formChecked = $filled ? ['slug' => ''] + $checked : $checked;
         $wasNew = $this->ulid === null;
         $current = null;
         $filing = $this->categoryIds;
@@ -5670,7 +5709,7 @@ final class Editor extends Component
             }
             $this->shareWrite = $share;
             if ($held) {
-                $this->refuseHeldLegal();
+                $this->refuseHeldLegal($action === 'autosave');
 
                 return $this->persistHeld($entry, $stored['translation'], $proseBody ?? $layoutBody, $reparent, $filled);
             }
@@ -5751,7 +5790,7 @@ final class Editor extends Component
         $this->overwrite = null;
         $this->stale = null;
 
-        [$translation, $categoriesChanged] = $this->writeWithLegal($entry, $wasNew, fn (): array => $this->writeForm($entry, $current, $cover, $share, $filing, $proseBody ?? $layoutBody));
+        [$translation, $categoriesChanged] = $this->writeWithLegal($entry, $wasNew, $action === 'autosave', fn (): array => $this->writeForm($entry, $current, $cover, $share, $filing, $proseBody ?? $layoutBody));
 
         $this->saveFailed = false;
         $this->converted = false;
@@ -5776,6 +5815,7 @@ final class Editor extends Component
         }
         $this->kindSaved();
         $this->saved = $this->tracked();
+        $this->countLegalWaiting();
         // saved from the editor: a version AI made is no longer «AI vừa dịch — chưa kiểm»
         EntryAiTranslation::forget($entry->ulid, $this->locale);
         // what this save stored moves this language's state on the bar, and the others' when it is the source

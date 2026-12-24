@@ -9,6 +9,7 @@ use App\Modules\Cms\Enums\LegalDocumentValidity;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryRevision;
+use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\LegalDocumentDetail;
 use App\Modules\Cms\Models\MemberCategoryScope;
 use App\Modules\Cms\Models\Taxonomy;
@@ -34,6 +35,7 @@ use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
 
@@ -168,6 +170,28 @@ function ldePick(mixed $editor, Media $file, string $replace = ''): mixed
 function ldeScript(mixed $editor): string
 {
     return (string) json_encode($editor->effects['xjs'] ?? [], JSON_UNESCAPED_SLASHES);
+}
+
+/** Whether the last answer moves the caret. */
+function ldeMovesCaret(mixed $editor): bool
+{
+    return str_contains(ldeScript($editor), 'focus(');
+}
+
+/** Every save of a text is refused at its write, after the post's own row: while $on. */
+function ldeRefuseTexts(bool &$on): void
+{
+    EntryTranslation::saved(function () use (&$on): void {
+        if ($on) {
+            throw ValidationException::withMessages(['workflow' => 'Từ chối ở giữa chừng.']);
+        }
+    });
+}
+
+/** What the editor of a document keeps on the device, as the browser's own code makes it (tests/js/admin-kept.test.mjs). */
+function ldeKept(): array
+{
+    return json_decode((string) file_get_contents(base_path('tests/Fixtures/kept-legal.json')), true, flags: JSON_THROW_ON_ERROR)['kept'];
 }
 
 /** An ordinary section of posts, «Tin tức»; its category. */
@@ -515,6 +539,37 @@ describe('the files', function (): void {
         });
     });
 
+    it('moves the caret to the name of the card while the button that adds a file is locked or not drawn', function (): void {
+        app(Tenancy::class)->enter(1, function (): void {
+            $user = ldeMember();
+            $entry = ldeDoc($user);
+            $files = array_map(static fn (int $n): Media => ldeFile('n-'.$n), range(1, LegalDocumentFiles::MAX_FILES));
+            ldeAttach($entry, array_slice($files, 1), $user);
+
+            // the twentieth file locks the button
+            $editor = ldePick(ldeOpen($user, $entry), $files[0])->assertHasNoErrors()->assertSeeHtml('id="entry-legal-files-h" tabindex="-1"');
+            expect(ldeScript($editor))->toContain('entry-legal-files-h')->not->toContain('entry-legal-add');
+            $editor->call('makeMainLegalFile', $files[3]->ulid);
+            expect(ldeScript($editor))->toContain('entry-legal-files-h')->not->toContain('entry-legal-add');
+            $editor->call('dropLegalFile', $files[5]->ulid)->call('undoLegalFile')->assertCount('legalFiles', LegalDocumentFiles::MAX_FILES);
+            expect(ldeScript($editor))->toContain('entry-legal-files-h')->not->toContain('entry-legal-add');
+
+            // a member who may not see the library has no such button
+            $writer = ldeOpen(ldeMember('writer', ['media.view', 'media.upload']), $entry)->call('makeMainLegalFile', $files[4]->ulid);
+            expect(ldeScript($writer))->toContain('entry-legal-files-h')->not->toContain('entry-legal-add');
+        });
+    });
+
+    it('reads the reason a file was not taken with the button that adds one', function (): void {
+        app(Tenancy::class)->enter(1, function (): void {
+            $user = ldeMember();
+
+            ldePick(ldeOpen($user, ldeDoc($user))->assertSeeHtml('aria-describedby="entry-legal-add-h"'), ldeFile('phim', 'video/mp4'))
+                ->assertSeeHtml('id="entry-legal-files-e"')
+                ->assertSeeHtml('aria-describedby="entry-legal-add-h entry-legal-files-e"');
+        });
+    });
+
     it('takes no file of another website, nor a list sent from the browser', function (): void {
         $theirs = app(Tenancy::class)->enter(2, fn (): Media => ldeFile('cua-ho'));
 
@@ -570,6 +625,20 @@ describe('a save by itself', function (): void {
         });
     });
 
+    it('says that a file is gone, as nothing else would, and moves no caret', function (): void {
+        app(Tenancy::class)->enter(1, function (): void {
+            $user = ldeMember();
+            $entry = ldeDoc($user);
+            $file = ldeFile('sap-xoa');
+
+            $editor = ldePick(ldeOpen($user, $entry), $file)->set('title', 'Tên mới');
+            $file->delete();
+            $editor->call('autosave')->assertHasErrors(['legalFiles'])->assertSee(__('legal_documents.file_missing'))->assertSet('title', 'Tên mới');
+            expect(ldeMovesCaret($editor))->toBeFalse()
+                ->and($entry->fresh()->translationFor('vi')->title)->toBe('Quy chế 15/QĐ');
+        });
+    });
+
     it('refused on a new document makes no post', function (): void {
         app(Tenancy::class)->enter(1, function (): void {
             $user = ldeMember();
@@ -602,6 +671,15 @@ describe('going on the website', function (): void {
             $editor->set('legalNumber', '15/QĐ')->set('legalIssuer', 'Công ty Mẫu')->call('publish')
                 ->assertHasNoErrors()->assertSet('status', 'published')->assertDontSeeHtml('id="entry-legal-miss"');
             expect($entry->fresh()->status)->toBe('published')->and(ldeStored($entry)[0])->toBe('15/QĐ');
+        });
+    });
+
+    it('names a missing summary beside the box it is typed in', function (): void {
+        app(Tenancy::class)->enter(1, function (): void {
+            $user = ldeMember();
+
+            $editor = ldeOpen($user, ldeDoc($user))->set('title', '')->call('publish')->assertSeeHtml('id="entry-legal-miss"');
+            expect($editor->html())->toMatch('/aria-describedby="entry-title-c [^"]*entry-legal-miss[^"]*"\\s+aria-invalid="true"/');
         });
     });
 
@@ -677,6 +755,25 @@ describe('a document on the website', function (): void {
                 ->and(ldeScript($editor))->toContain('entry-legal-number');
         });
     })->with(['save', 'publish']);
+
+    it('refused for its type alone stores nothing of the save', function (): void {
+        app(Tenancy::class)->enter(1, function (): void {
+            $user = ldeMember();
+            $entry = ldeLive($user);
+            $versions = EntryRevision::query()->where('entry_id', $entry->id)->count();
+
+            $editor = ldeOpen($user, $entry)->call('setLegalType', '')->set('title', 'Tên mới')->call('save')
+                ->assertHasErrors()->assertSee('Còn thiếu loại văn bản.')->assertSet('title', 'Tên mới')->assertSet('status', 'published');
+            expect(ldeScript($editor))->toContain('entry-legal-type')
+                ->and($entry->fresh()->translationFor('vi')->title)->toBe('Quy chế 15/QĐ')
+                ->and($entry->fresh()->status)->toBe('published')
+                ->and($entry->taxonomies()->pluck('taxonomies.id')->map(intval(...))->all())->toBe([ldeKind()->id])
+                ->and(EntryRevision::query()->where('entry_id', $entry->id)->count())->toBe($versions);
+
+            $editor->call('setLegalType', ldeKind('Thông báo')->ulid)->call('save')->assertHasNoErrors()->assertDontSeeHtml('id="entry-legal-miss"');
+            expect($entry->fresh()->translationFor('vi')->title)->toBe('Tên mới');
+        });
+    });
 
     it('clears the pages kept at the edge for a change of its text, of its facts only or of its files only', function (Closure $change): void {
         Cache::flush();
@@ -791,7 +888,97 @@ describe('two people', function (): void {
                 ->and($entry->fresh()->translationFor('vi')->title)->toBe('Quy chế 15/QĐ');
 
             // «Lấy bản mới» reads the facts again
-            $mine->call('takeNewer')->assertSet('legalNumber', '20/QĐ')->assertSet('legalIssuer', 'Công ty Mẫu');
+            $mine->call('takeNewer')->assertSet('legalNumber', '20/QĐ')->assertSet('legalIssuer', 'Công ty Mẫu')->assertSet('legalNewer', null);
+        });
+    });
+
+    it('a save by itself stores the text without the facts, moves no caret and shows both versions', function (): void {
+        app(Tenancy::class)->enter(1, function (): void {
+            $user = ldeMember();
+            $entry = ldeDoc($user);
+            $mine = ldeOpen($user, $entry);
+            ldeFacts($entry, $user, '20/QĐ');
+
+            $mine->set('title', 'Tên mới')->set('legalIssuer', 'Ban Giám đốc')->call('autosave')
+                ->assertHasNoErrors()->assertSet('legalIssuer', 'Ban Giám đốc')
+                ->assertSeeHtml('id="entry-legal-newer"')->assertSee(__('legal_documents.ed.newer'))
+                ->assertViewHas('legalCard', fn (array $card): bool => $card['newer'] === ['taken' => false, 'rows' => [
+                    ['label' => 'Số hiệu', 'mine' => '15/QĐ', 'theirs' => '20/QĐ'],
+                    ['label' => 'Cơ quan ban hành', 'mine' => 'Ban Giám đốc', 'theirs' => 'Công ty Mẫu'],
+                ]])
+                ->assertViewHas('changes', 1);   // the issuer typed is still not stored
+            expect(ldeMovesCaret($mine))->toBeFalse()
+                ->and($entry->fresh()->translationFor('vi')->title)->toBe('Tên mới')
+                ->and(ldeStored($entry))->toBe(['20/QĐ', '2026-03-01', 'Công ty Mẫu', 'in_force']);
+
+            // the text goes on being saved while the question waits
+            $mine->set('title', 'Tên mới hơn')->call('autosave')->assertHasNoErrors()->assertSeeHtml('id="entry-legal-newer"');
+            expect(ldeMovesCaret($mine))->toBeFalse()
+                ->and($entry->fresh()->translationFor('vi')->title)->toBe('Tên mới hơn')
+                ->and(ldeStored($entry)[0])->toBe('20/QĐ');
+        });
+    });
+
+    it('takes the newer version with what was typed still in sight, and stores the text with it', function (): void {
+        app(Tenancy::class)->enter(1, function (): void {
+            $user = ldeMember();
+            $entry = ldeDoc($user);
+            $mine = ldeOpen($user, $entry);
+            ldeFacts($entry, $user, '20/QĐ');
+
+            $mine->set('title', 'Tên mới')->set('legalIssuer', 'Ban Giám đốc')->call('save')->assertHasErrors(['workflow'])
+                ->call('takeNewerLegal')->assertHasNoErrors()
+                ->assertSet('legalNumber', '20/QĐ')->assertSet('legalIssuer', 'Công ty Mẫu')->assertSet('title', 'Tên mới')
+                ->assertSee(__('legal_documents.ed.newer_taken'))->assertSee(__('entries.ed.stale_mine', ['value' => 'Ban Giám đốc']))
+                ->call('save')->assertHasNoErrors()->assertDontSeeHtml('id="entry-legal-newer"');
+            expect($entry->fresh()->translationFor('vi')->title)->toBe('Tên mới')
+                ->and(ldeStored($entry))->toBe(['20/QĐ', '2026-03-01', 'Công ty Mẫu', 'in_force']);
+        });
+    });
+
+    it('puts back what was typed after the newer version was taken, a save by itself in between', function (): void {
+        app(Tenancy::class)->enter(1, function (): void {
+            $user = ldeMember();
+            $entry = ldeDoc($user);
+            $mine = ldeOpen($user, $entry);
+            ldeFacts($entry, $user, '20/QĐ');
+
+            $mine->set('legalIssuer', 'Ban Giám đốc')->call('autosave')->call('takeNewerLegal')
+                ->set('legalNumber', '21/QĐ')->call('autosave')->assertHasNoErrors()->assertSeeHtml('id="entry-legal-newer"');
+            expect(ldeStored($entry)[0])->toBe('21/QĐ');
+
+            $mine->call('keepMyLegal')->assertSet('legalNumber', '15/QĐ')->assertSet('legalIssuer', 'Ban Giám đốc')
+                ->assertDontSeeHtml('id="entry-legal-newer"')->call('save')->assertHasNoErrors();
+            expect(ldeStored($entry))->toBe(['15/QĐ', '2026-03-01', 'Ban Giám đốc', 'in_force']);
+        });
+    });
+
+    it('keeps what was typed over the version it showed, and asks again about a newer one', function (): void {
+        app(Tenancy::class)->enter(1, function (): void {
+            $user = ldeMember();
+            $entry = ldeDoc($user);
+            $mine = ldeOpen($user, $entry);
+            ldeFacts($entry, $user, '20/QĐ');
+
+            $mine->set('legalIssuer', 'Ban Giám đốc')->call('save')->assertHasErrors(['workflow'])->call('keepMyLegal')->assertHasNoErrors();
+            ldeFacts($entry, $user, '22/QĐ');
+            $mine->call('save')->assertHasErrors(['workflow'])->assertSee(__('entries.ed.stale_theirs', ['value' => '22/QĐ']));
+            expect(ldeStored($entry)[0])->toBe('22/QĐ');
+
+            $mine->call('keepMyLegal')->call('save')->assertHasNoErrors()->assertViewHas('changes', 0);
+            expect(ldeStored($entry))->toBe(['15/QĐ', '2026-03-01', 'Ban Giám đốc', 'in_force']);
+        });
+    });
+
+    it('asks nothing when both typed the same', function (): void {
+        app(Tenancy::class)->enter(1, function (): void {
+            $user = ldeMember();
+            $entry = ldeDoc($user);
+            $mine = ldeOpen($user, $entry);
+            ldeFacts($entry, $user, '16/QĐ');
+
+            $mine->set('title', 'Tên mới')->set('legalNumber', '16/QĐ')->call('save')->assertHasNoErrors()->assertViewHas('changes', 0);
+            expect($entry->fresh()->translationFor('vi')->title)->toBe('Tên mới')->and(ldeStored($entry)[0])->toBe('16/QĐ');
         });
     });
 
@@ -811,18 +998,75 @@ describe('two people', function (): void {
     });
 });
 
+describe('any post', function (): void {
+    it('refused half way stores nothing of a new post, and the next save makes it', function (): void {
+        app(Tenancy::class)->enter(1, function (): void {
+            $user = ldeMember();
+            ldeNews();
+            $posts = Entry::query()->count();
+            $refuse = true;
+            ldeRefuseTexts($refuse);
+
+            $editor = Livewire::actingAs($user)->test(Editor::class, ['section' => 'posts'])
+                ->set('title', 'Khai trương')->call('save')
+                ->assertHasErrors(['workflow'])->assertSet('ulid', null)->assertSet('status', null)->assertSet('title', 'Khai trương');
+            expect(Entry::query()->count())->toBe($posts);
+
+            $refuse = false;
+            $editor->call('save')->assertHasNoErrors()->assertSet('status', 'draft');
+            expect(Entry::query()->count())->toBe($posts + 1)->and(Entry::query()->latest('id')->firstOrFail()->translationFor('vi')->title)->toBe('Khai trương');
+        });
+    });
+
+    it('refused half way stores nothing of a post there is', function (): void {
+        app(Tenancy::class)->enter(1, function (): void {
+            $user = ldeMember();
+            $entry = ldePost(ldeNews(), 'Khai trương');
+            $refuse = true;
+            ldeRefuseTexts($refuse);
+
+            $editor = ldeOpen($user, $entry)->set('title', 'Tên mới')->call('save')->assertHasErrors(['workflow'])->assertSet('title', 'Tên mới');
+            expect($entry->fresh()->translationFor('vi')->title)->toBe('Khai trương');
+
+            $refuse = false;
+            $editor->call('save')->assertHasNoErrors()->assertViewHas('changes', 0);
+            expect($entry->fresh()->translationFor('vi')->title)->toBe('Tên mới');
+        });
+    });
+
+    it('refused for its category stores no other part of the save', function (): void {
+        // without the section the document is edited as an ordinary post, and taking its type off is still refused
+        [$user, $entry] = app(Tenancy::class)->enter(1, function (): array {
+            $user = ldeMember();
+
+            return [$user, ldeLive($user)];
+        });
+        ldeSwitch(1, false);
+        app()->forgetInstance(Entitlement::class);
+
+        app(Tenancy::class)->enter(1, function () use ($user, $entry): void {
+            ldeOpen($user, $entry)->assertDontSeeHtml('data-legal-facts')
+                ->call('toggleCategory', ldeKind()->ulid)->set('title', 'Tên mới')->call('save')
+                ->assertHasErrors()->assertSet('title', 'Tên mới');
+            expect($entry->fresh()->translationFor('vi')->title)->toBe('Quy chế 15/QĐ')
+                ->and($entry->taxonomies()->pluck('taxonomies.id')->map(intval(...))->all())->toBe([ldeKind()->id]);
+        });
+    });
+});
+
 describe('the form taken anew', function (): void {
-    it('puts back the boxes kept on this device, not the files, and stores them with the next save', function (): void {
+    it('puts back what the browser kept, not the files nor a box left alone, and stores it with the next save', function (): void {
         app(Tenancy::class)->enter(1, function (): void {
             $user = ldeMember();
             $entry = ldeDoc($user);
-            $file = ldeFile('khong-giu');
+            ldeFacts($entry, $user, '15/QĐ', issuer: 'Cơ quan đổi sau đó');   // since the copy was kept
 
-            ldeOpen($user, $entry)
-                ->call('restoreKept', ['legalNumber' => '16/QĐ', 'legalIssued' => '2026-05-05', 'legalIssuer' => 'Ban Giám đốc', 'legalValidity' => 'expired', 'legalFiles' => [$file->ulid]])
-                ->assertSet('legalNumber', '16/QĐ')->assertSet('legalFiles', [])
+            ldeOpen($user, $entry)->call('restoreKept', ldeKept())
+                ->assertSet('title', 'Quy chế gõ dở')->assertSet('legalNumber', '16/QĐ')->assertSet('legalIssued', '2026-05-05')
+                ->assertSet('legalIssuer', 'Cơ quan đổi sau đó')->assertSet('legalFiles', [])
+                ->call('restoreKept', ['legalFiles' => [ldeFile('khong-giu')->ulid]])->assertSet('legalFiles', [])
                 ->call('save')->assertHasNoErrors();
-            expect(ldeStored($entry))->toBe(['16/QĐ', '2026-05-05', 'Ban Giám đốc', 'expired']);
+            expect(ldeStored($entry))->toBe(['16/QĐ', '2026-05-05', 'Cơ quan đổi sau đó', 'expired']);
         });
     });
 

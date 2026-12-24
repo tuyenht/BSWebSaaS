@@ -46,6 +46,8 @@
     $cardTitle = 'm-0 text-[calc(1rem+var(--user-text-boost))] font-semibold leading-tight text-text';
     $chip = $multiLocale ? \App\Modules\Admin\Support\LangName::short($locale) : null;
     $glyph = 'size-[1.15em] shrink-0';
+    // a document asked to go live without its summary: the card's sentence says so, and the title is where it is typed
+    $titleMissing = in_array('summary', $legalCard['missing'] ?? [], true);
     $saveMark = \Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon name="ri-save-3" class="size-4" />');
     // the dialog's «move» button: an archived post (or one left in the retired private state) is moved as it is, nothing goes to review
     $goLabel = match ($move['review'] ?? null) {
@@ -196,7 +198,7 @@
                          a pause in the typing sends the title and the server makes the link again. --}}
                     <input type="text" id="entry-title" wire:model="title" lang="{{ $locale }}" aria-required="true" maxlength="{{ SeoFields::hardCap('title') }}"
                            x-on:input.debounce.400ms="$wire.slugFresh && ! $wire.slugTouched && ! $wire.pageHome && $wire.$refresh()"
-                           aria-describedby="entry-title-c @error('title') entry-title-e @enderror" @error('title') aria-invalid="true" @enderror class="field {{ $fieldLook }}">
+                           aria-describedby="entry-title-c @error('title') entry-title-e @enderror @if ($titleMissing) entry-legal-miss @endif" @if ($titleMissing || $errors->has('title')) aria-invalid="true" @endif class="field {{ $fieldLook }}">
                     <div class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
                         <span class="seo-meter min-w-24 flex-1" :data-b="headingMeter.band" aria-hidden="true">
                             <span class="seo-meter__zone" :style="{ left: headingMeter.lo + '%', width: headingMeter.zw + '%' }"></span>

@@ -28,9 +28,14 @@ export function valueText(value) {
     return value === true ? '1' : String(value);
 }
 
+/** Whether a value is the saved one: a list of words (tags, a document's files) is saved as it is, a list of numbers as numbers. */
+function isSaved(value, saved) {
+    return valueText(value) === saved || (Array.isArray(value) && JSON.stringify(value) === saved);
+}
+
 /** How many fields differ from the saved values. */
 export function countChanges(fields, read, saved) {
-    return fields.filter((f) => valueText(read(f)) !== String((saved && saved[f]) ?? '')).length;
+    return fields.filter((f) => !isSaved(read(f), String((saved && saved[f]) ?? ''))).length;
 }
 
 /** What to show over the server's state, or null to let it show: saving · offline · dirty. */
