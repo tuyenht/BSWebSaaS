@@ -10,13 +10,14 @@ use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\WorkflowGovernedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Shared\Support\ConcurrencyError;
+use App\Modules\Tenancy\Context\DueSites;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Console\Command;
 use Throwable;
 
 /**
- * Publishes entries whose scheduled slot has arrived (status=scheduled, published_at<=now). Runs
- * per-site inside Tenancy::enter so RLS + the model global scope resolve each tenant's own content
+ * Publishes entries whose scheduled slot has arrived (status=scheduled, published_at<=now). Only the
+ * websites that have one are visited (DueSites: one read for all of them). Runs per-site inside Tenancy::enter so RLS + the model global scope resolve each tenant's own content
  * (a CLI has no site context otherwise) — the same shape as media:purge-trash. Scheduled every
  * minute so a page goes live within a minute of its slot.
  *
@@ -45,9 +46,6 @@ use Throwable;
  * line. So does an official document that lacks something it needs on the website (its number, day, issuer…:
  * IncompleteLegalDocumentException, ApproveEntryForLater::holdIncompleteDocument): never published, its
  * author told once. Any other failure is reported and the entry stays due for the next run.
- *
- * At very large tenant counts the all-sites sweep becomes the cost centre; a sites-with-due-content
- * index would replace the full loop then (measure-first, ADR-18).
  */
 class PublishDueEntries extends Command
 {
@@ -57,7 +55,7 @@ class PublishDueEntries extends Command
     #[\Override]
     protected $description = 'Publish scheduled entries whose publish time has arrived';
 
-    public function handle(Tenancy $tenancy, PublishScheduledEntry $publisher, ApproveEntryForLater $approved): int
+    public function handle(Tenancy $tenancy, DueSites $dueSites, PublishScheduledEntry $publisher, ApproveEntryForLater $approved): int
     {
         $published = 0;
         $skipped = 0;
@@ -68,7 +66,7 @@ class PublishDueEntries extends Command
         $incomplete = 0;
         $deferred = 0;
 
-        foreach ($tenancy->siteIds() as $siteId) {
+        foreach ($dueSites->ids(DueSites::ENTRIES_PUBLISH, now()) as $siteId) {
             try {
                 // Counted per site and added only once the site commits: a site rolled back by a
                 // lock conflict published nothing.

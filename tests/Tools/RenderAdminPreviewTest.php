@@ -269,7 +269,8 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $service->register($member, ADMIN_PREVIEW_HOST, (new SoftPasskey(ADMIN_PREVIEW_HOST))->create($service->registrationOptions($member, ADMIN_PREVIEW_HOST)), 'Điện thoại');
         app('auth')->forgetGuards();
         app('livewire')->flushState();
-        $html = (string) $this->withSession(['2fa.user_id' => $member->id])->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
+        stageSecondStep($member, ADMIN_PREVIEW_HOST);
+        $html = (string) $this->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
         expect($html)->toContain(__('auth.step2_pk_use'));
         file_put_contents($dir.'/'.$name.'.html', $html);
     }
@@ -627,6 +628,18 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         // served by serve.mjs like the other screens, which rewrites only the preview host
         file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
     }
+
+    // The website's own log over the same rows: the list, a row's panel, and the card of a member without the right.
+    $reader = User::factory()->create(['name' => 'Đỗ Minh Khôi']);
+    app(Tenancy::class)->enter(1, fn () => $reader->assignRole(Role::findByName('viewer', PermissionRegistry::GUARD)));
+    foreach (['activity' => [$owner, ''], 'activity-detail' => [$owner, '?open='.$support->ulid], 'activity-noperm' => [$reader, '']] as $name => [$who, $query]) {
+        $this->flushSession();
+        $html = $this->actingAs($who)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/activity'.$query)->assertOk()->getContent();
+        expect($html)->toContain(__($name === 'activity-noperm' ? 'admin.activity.noperm_title' : 'admin.activity.title'));
+        file_put_contents($dir.'/'.$name.'.html', $html);
+    }
+    $this->flushSession();
+    app(Tenancy::class)->enter(1, fn () => $reader->removeRole('viewer')); // leaves the plan's places to the people below
 
     // The same log as the platform super-admin, who also gets "Dọn nhật ký" in the tool row.
     $top = User::factory()->withAuthenticatorApp()->create(['name' => 'Trần Thu Hà']);
@@ -1007,6 +1020,16 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     foreach (['search-start' => '', 'search-results' => '?q=trang', 'search-empty' => '?q=zzqx'] as $name => $query) {
         $this->flushSession();
         file_put_contents($dir.'/'.$name.'.html', $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/search'.$query)->assertOk()->getContent());
+    }
+
+    // The same page on the console: a customer and a website (found by its domain, with its status), and its start.
+    foreach (['search-platform' => '?q=preview', 'search-platform-start' => ''] as $name => $query) {
+        $this->flushSession();
+        $html = (string) $this->actingAs($top)->get($platform.'/search'.$query)->assertOk()->getContent();
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+        if ($query !== '') {
+            expect($html)->toContain('ksg-customers-', 'ksg-sites-', __('admin.search_page.site_active'));
+        }
     }
 
     // «Tài khoản của tôi» on the console (board 23, plane «Nền tảng»): the profile, and Tùy chọn with
@@ -2442,5 +2465,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 237);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 242);
 });
