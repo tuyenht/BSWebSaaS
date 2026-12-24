@@ -1273,14 +1273,14 @@ final class Index extends Component
         }
 
         $back = count($run['done']);
+        $said = $back === 0 ? [] : [Cast::string(__('entries.undo_trash_done', ['count' => $back, 'noun' => __('entries.noun_'.$this->entryType)]))];
         if ($this->capWords !== []) {
-            $this->refuse(implode(' ', array_keys($this->capWords)));   // a section the plan does not give takes no post back
+            // a section the plan does not give takes no post back: why, after how many others came back
+            $this->refuse(implode(' · ', [...$said, ...array_keys($this->capWords)]));
 
             return;
         }
-        $back === 0
-            ? $this->toastStaleRow()
-            : $this->say(Cast::string(__('entries.undo_trash_done', ['count' => $back, 'noun' => __('entries.noun_'.$this->entryType)])));
+        $said === [] ? $this->toastStaleRow() : $this->say($said[0]);
     }
 
     /**

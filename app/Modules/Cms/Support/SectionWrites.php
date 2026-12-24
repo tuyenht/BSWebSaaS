@@ -9,8 +9,9 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Shared\Support\Cast;
-use App\Modules\Tenancy\Context\ContentSections;
 use App\Modules\Tenancy\Entitlement\PlanWrites;
+use App\Modules\Workflow\Models\Workflow;
+use App\Modules\Workflow\Models\WorkflowState;
 
 /**
  * Whether a post may be written in its content section: a section the website's plan does not give
@@ -18,7 +19,9 @@ use App\Modules\Tenancy\Entitlement\PlanWrites;
  * change. Asked by every action that writes a post, under the lock it takes on the post's row.
  *
  * Allowed there, so never asked: the Trash, deleting for good, a draft again, off the website, taking back
- * a schedule, the end time, throwing a pending change away, and moving the post out to another section.
+ * a schedule, the end time, throwing a pending change away, and moving the post out to another section. A
+ * move along an approval workflow is asked for what it does (guardMove()): one off the website or off the
+ * schedule, or back to the workflow's starting stage, goes through; any other is refused.
  *
  * What decides: the post's main category, the section that covers it or the nearest category above it
  * (SectionResolver), and that section's key. The key is no one's to change on a website, so neither a new
@@ -30,7 +33,7 @@ use App\Modules\Tenancy\Entitlement\PlanWrites;
  */
 final readonly class SectionWrites
 {
-    public function __construct(private PlanWrites $plan, private SectionResolver $resolver, private ContentSections $sections) {}
+    public function __construct(private PlanWrites $plan, private SectionResolver $resolver) {}
 
     /** Whether any section is closed: false costs nothing while the plans decide nothing. */
     public function limits(): bool
@@ -51,6 +54,53 @@ final readonly class SectionWrites
     }
 
     /**
+     * guard() for a move of $entry along its workflow, or of its pending change ($ofChange): refused in a
+     * closed section unless allowsMove() lets it through.
+     *
+     * @throws SectionReadOnlyException
+     */
+    public function guardMove(Entry $entry, Workflow $workflow, string $transitionKey, bool $ofChange = false): void
+    {
+        $why = $this->refusal($entry);
+        if ($why !== null && ! $this->allowsMove($entry, $workflow, $transitionKey, $ofChange)) {
+            self::refuse($why);
+        }
+    }
+
+    /**
+     * Whether a closed section still takes this move of $entry (as its status stands), or of its pending
+     * change: it adds nothing there. True for a move back to the workflow's starting stage (its writer's
+     * draft), and for one that takes the post off the website or off its schedule; a change moving on leaves
+     * its post where it is, so only the first is true of it. Never true of a move to a stage that publishes.
+     * A move the workflow does not have is left to the engine, which says so.
+     */
+    public function allowsMove(Entry $entry, Workflow $workflow, string $transitionKey, bool $ofChange = false): bool
+    {
+        $to = $workflow->states()
+            ->whereIn('key', $workflow->transitions()->where('key', $transitionKey)->pluck('to_state')->all())
+            ->first();
+
+        return ! $to instanceof WorkflowState
+            || (! $to->is_published && ($to->is_initial || (! $ofChange && in_array($entry->status, ['published', 'scheduled'], true))));
+    }
+
+    /**
+     * Why $entry may not be saved with these categories (the main one first), or null: refusal(), then
+     * filingRefusal(), its main category read once for both.
+     *
+     * @param  list<int>  $categoryIds
+     */
+    public function savingRefusal(Entry $entry, array $categoryIds): ?string
+    {
+        if (! $this->limits()) {
+            return null;
+        }
+        $here = $this->sectionOf($entry);
+
+        return $this->say($here) ?? $this->filingFrom($here, $entry, $categoryIds);
+    }
+
+    /**
      * Why $entry (null: one not written yet) may not be filed under $categoryIds (the main one first), or null:
      * its new main category, or any it does not have yet, lies in a closed section the post is not in already.
      *
@@ -61,15 +111,29 @@ final readonly class SectionWrites
         if ($categoryIds === [] || ! $this->limits()) {
             return null;
         }
-        $here = $entry !== null ? $this->sectionOf($entry) : null;
+
+        return $this->filingFrom($entry !== null ? $this->sectionOf($entry) : null, $entry, $categoryIds);
+    }
+
+    /**
+     * filingRefusal() for a post whose section now is $here (null: none, or one no question is asked of).
+     *
+     * @param  list<int>  $categoryIds
+     */
+    private function filingFrom(?string $here, ?Entry $entry, array $categoryIds): ?string
+    {
+        if ($categoryIds === []) {
+            return null;
+        }
         $has = $entry === null ? [] : $entry->taxonomies()->pluck('taxonomies.id')->map(Cast::int(...))->all();
         $asked = array_values(array_unique([$categoryIds[0], ...array_diff($categoryIds, $has)]));
         $categories = Taxonomy::query()->whereKey($asked)->orderBy('id')->get();
         $this->resolver->primeCategories($categories);
         foreach ($categories as $category) {
             $section = $this->resolver->forCategory($category)['key'] ?? null;
-            if ($section !== $here && $this->say($section) !== null) {
-                return $this->say($section);
+            $why = $section !== $here ? $this->say($section) : null;
+            if ($why !== null) {
+                return $why;
             }
         }
 
@@ -133,7 +197,7 @@ final readonly class SectionWrites
     public function say(?string $sectionKey): ?string
     {
         return $sectionKey !== null && $this->closed($sectionKey)
-            ? Cast::string(__('entries.err_plan_section_read_only', ['section' => $this->sections->labelOf($sectionKey)]))
+            ? Cast::string(__('entries.err_plan_section_read_only', ['section' => $this->resolver->labelOf($sectionKey)]))
             : null;
     }
 

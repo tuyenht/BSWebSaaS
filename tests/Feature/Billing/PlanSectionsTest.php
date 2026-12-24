@@ -2,7 +2,10 @@
 
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Livewire\Entries\Index;
+use App\Modules\Admin\Livewire\Entries\ReviewChanges;
+use App\Modules\Admin\Livewire\Entries\ReviewInbox;
 use App\Modules\Cms\Actions\ApplyEntryDraft;
+use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
 use App\Modules\Cms\Actions\ApproveEntryForLater;
 use App\Modules\Cms\Actions\ChangeEntryExpiry;
@@ -18,6 +21,7 @@ use App\Modules\Cms\Actions\SaveEntrySeo;
 use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
 use App\Modules\Cms\Actions\Taxonomies\DeleteTaxonomy;
 use App\Modules\Cms\Actions\Taxonomies\MoveTaxonomy;
+use App\Modules\Cms\Actions\Taxonomies\SetCategoryLayoutBlocks;
 use App\Modules\Cms\Actions\Taxonomies\UpdateTaxonomy;
 use App\Modules\Cms\Actions\TransitionEntryStatus;
 use App\Modules\Cms\Data\EntryDraftData;
@@ -39,6 +43,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Notifications\Models\SiteNotification;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Shared\Ai\SeoPairAgent;
 use App\Modules\Shared\Ai\TextTranslationAgent;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\PlanWrites;
@@ -47,6 +52,8 @@ use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
+use App\Modules\Workflow\Models\Workflow;
+use App\Modules\Workflow\Models\WorkflowLog;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -175,6 +182,22 @@ function pscWords(string $label = 'Tin tức'): string
     return __('entries.err_plan_section_read_only', ['section' => $label]);
 }
 
+/** A live post of the closed section with an edit held back, sent for review or not, saved while the plans decided nothing. */
+function pscHeld(Taxonomy $category, User $who, bool $sent = true): Entry
+{
+    config(['tenancy.writes_by_plan' => false]);
+    $live = pscPost($category, 'published', ['workflow_state' => 'published']);
+    pscIn(function () use ($live, $who, $sent): void {
+        $change = app(SaveEntryDraft::class)->handle($live, $who, 'vi', ['title' => 'Tên chờ duyệt']);
+        if ($sent) {
+            app(ApplyEntryDraftTransition::class)->handle($live, 'vi', $who, 'submit', $change->version());
+        }
+    });
+    config(['tenancy.writes_by_plan' => true]);
+
+    return pscIn(fn (): Entry => $live->fresh());
+}
+
 /** Everything website 1 stores about its posts and categories (past RLS), so "nothing was written" is one comparison. */
 function pscStored(): string
 {
@@ -220,8 +243,10 @@ describe('what decides', function (): void {
             });
             $post = Entry::query()->firstOrFail();
             $asked = 0;
+            app(SectionWrites::class)->guardMove($post, new Workflow, 'submit');
             expect(app(PlanWrites::class)->closedSections())->toBe([])
                 ->and(app(SectionWrites::class)->refusal($post))->toBeNull()
+                ->and(app(SectionWrites::class)->savingRefusal($post, [$this->news->id]))->toBeNull()
                 ->and(app(SectionWrites::class)->filingRefusal(null, [$this->news->id]))->toBeNull()
                 ->and(app(SectionWrites::class)->closedAt($this->news))->toBeFalse()
                 ->and($asked)->toBe(0);
@@ -249,6 +274,37 @@ describe('what decides', function (): void {
             $plan->closedSections();
             expect($asked)->toBe(1);
         });
+    });
+
+    it('reads a section\'s name and a post\'s main category once, each website and language with its own', function (): void {
+        pscPlan(2, []);
+        pscSection('careers');
+        app(Tenancy::class)->enter(2, fn () => ContentSection::query()->create(['key' => 'careers', 'label' => 'Nghề', 'entry_type' => 'post', 'permission_prefix' => 'entries', 'sort_order' => 1]));
+        $service = pscPost($this->services);
+        app()->forgetScopedInstances();
+        $asked = [];
+        DB::listen(function ($query) use (&$asked): void {
+            $asked[] = $query->sql;
+        });
+        $say = fn (int $site, string $key): ?string => app(Tenancy::class)->enter($site, fn (): ?string => app(SectionWrites::class)->say($key));
+        expect($say(1, 'careers'))->toBe(pscWords('Mục careers'))
+            ->and($say(2, 'careers'))->toBe(pscWords('Nghề'));
+        $names = function () use (&$asked): int {
+            return count(array_filter($asked, static fn (string $sql): bool => str_contains($sql, 'from "content_sections"')));
+        };
+        $first = $names();
+        expect($first)->toBeGreaterThan(0)
+            ->and($say(1, 'careers'))->toBe(pscWords('Mục careers'))->and($say(2, 'careers'))->toBe(pscWords('Nghề'))->and($names())->toBe($first);
+
+        app()->setLocale('en');
+        expect($say(1, 'posts'))->toBe(pscWords('News'));
+        app()->setLocale('vi');
+        expect($say(1, 'posts'))->toBe(pscWords());
+
+        // one save asks for the post's section and for the one it would go to
+        $asked = [];
+        expect(pscIn(fn (): ?string => app(SectionWrites::class)->savingRefusal($service, [$this->news->id])))->toBe(pscWords())
+            ->and(count(array_filter($asked, static fn (string $sql): bool => str_contains($sql, '"entry_taxonomies"."position" = ?'))))->toBe(1);
     });
 
     it('takes the website\'s own value before its plan\'s, in the next request', function (): void {
@@ -394,6 +450,88 @@ describe('under an approval workflow', function (): void {
         });
     });
 
+    it('comes off the website from the tab of a language it is not written in, in the one it has, and no version is made', function (string $written): void {
+        pscIn(function (): void {
+            foreach (['en', 'ja'] as $locale) {
+                SiteLocale::query()->create(['locale' => $locale, 'is_default' => false, 'enabled' => true, 'is_public' => true]);
+            }
+        });
+        $live = pscPost($this->news, 'published', ['workflow_state' => 'published']);
+        pscIn(function () use ($live, $written): void {
+            $live->translations()->update(['locale' => $written]);
+            Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $live->ulid, 'locale' => 'en'])
+                ->assertSet('locale', 'en')->call('applyTransition', 'archive')->assertHasNoErrors()->assertSet('status', 'archived');
+            expect($live->fresh()->status)->toBe('archived')
+                ->and(EntryTranslation::query()->where('entry_id', $live->id)->pluck('status', 'locale')->all())->toBe([$written => 'archived'])
+                ->and(WorkflowLog::query()->where('entry_id', $live->id)->sole()->locale)->toBe($written);
+        });
+    })->with(['the website\'s own language' => 'vi', 'another one' => 'ja']);
+
+    it('gives a waiting post back to its writer, from the editor and from the inbox, and takes no other step', function (): void {
+        [$one, $two] = [pscPost($this->news, 'pending', ['workflow_state' => 'pending']), pscPost($this->news, 'pending', ['workflow_state' => 'pending'])];
+        pscIn(function () use ($one, $two): void {
+            Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $one->ulid])
+                ->set('title', 'Đang gõ dở')->set('transitionNote', 'Thiếu ảnh')->call('applyTransition', 'reject')
+                ->assertSet('status', 'draft')->assertSet('title', 'Đang gõ dở')->assertHasErrors(['workflow' => pscWords()]);
+            expect($one->fresh())->status->toBe('draft')->workflow_state->toBe('draft')
+                ->and($one->fresh()->translationFor('vi')?->title)->toBe('Bài đã có');
+
+            $inbox = Livewire::actingAs($this->member)->test(ReviewInbox::class)->set('tab', 'queue')->call('open', $two->ulid);
+            $inbox->call('apply', 'approve')->assertHasErrors(['inbox' => pscWords()]);
+            expect($two->fresh()->status)->toBe('pending');
+            $inbox->call('askNote', 'reject')->set('note', 'Thiếu ảnh')->call('apply', 'reject')->assertHasNoErrors();
+            expect($two->fresh())->status->toBe('draft')->workflow_state->toBe('draft');
+        });
+    });
+
+    it('takes no step to another stage that is not on the website, of a post or of its change', function (): void {
+        pscIn(fn () => app(InstantiateWorkflow::class)->handle('editorial', 'posts', active: true));
+        $pending = pscPost($this->news, 'pending', ['workflow_state' => 'pending']);
+        $held = pscHeld($this->news, $this->member);
+        $before = pscStored();
+        $version = pscIn(fn (): string => EntryDraft::query()->where('entry_id', $held->id)->sole()->version());
+        expect(pscRefusal(fn () => app(ApplyEntryWorkflowTransition::class)->handle($pending, 'vi', $this->member, 'to_review')))->toBe(pscWords())
+            ->and(pscRefusal(fn () => app(ApplyEntryDraftTransition::class)->handle($held, 'vi', $this->member, 'to_review', $version)))->toBe(pscWords())
+            ->and(pscStored())->toBe($before);
+    });
+
+    it('sends no pending change on, puts none on the website, and gives one back to its writer', function (): void {
+        $unsent = pscHeld($this->news, $this->member, sent: false);
+        $sent = pscHeld($this->news, $this->member);
+        $other = pscHeld($this->news, $this->member);
+        $before = pscStored();
+        $stage = fn (Entry $post): ?string => EntryDraft::query()->where('entry_id', $post->id)->sole()->workflow_state;
+        $version = pscIn(fn (): string => EntryDraft::query()->where('entry_id', $unsent->id)->sole()->version());
+        expect(pscRefusal(fn () => app(ApplyEntryDraftTransition::class)->handle($unsent, 'vi', $this->member, 'submit', $version)))->toBe(pscWords());
+
+        pscIn(function () use ($sent, $other, $before, $stage): void {
+            $card = Livewire::actingAs($this->member)->test(ReviewChanges::class)
+                ->call('openChange', $sent->ulid, 'approve')->call('confirmChange')->assertHasErrors(['changes' => pscWords()]);
+            Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $sent->ulid])
+                ->call('applyChange')->assertHasErrors(['workflow' => pscWords()]);
+            expect(pscStored())->toBe($before);
+
+            $card->call('openChange', $sent->ulid, 'return')->set('note', 'Thiếu ảnh')->call('confirmChange')->assertHasNoErrors();
+            Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $other->ulid])
+                ->call('openChangeReturn')->set('changeNote', 'Thiếu ảnh')->call('returnChange')->assertHasNoErrors();
+            foreach ([$sent, $other] as $post) {
+                expect($stage($post))->toBe('draft')->and($post->fresh()->translationFor('vi')?->title)->toBe('Bài đã có')
+                    ->and($post->fresh()->status)->toBe('published');
+            }
+        });
+    });
+
+    it('says the plan\'s words in the inbox for the Google fields and for an approval for later', function (): void {
+        $post = pscPost($this->news, 'pending', ['workflow_state' => 'pending']);
+        $before = pscStored();
+        pscIn(function () use ($post): void {
+            $inbox = Livewire::actingAs($this->member)->test(ReviewInbox::class)->set('tab', 'queue')->call('open', $post->ulid);
+            $inbox->set('seoTitle', 'Tiêu đề')->call('saveSeo')->assertHasErrors(['seo' => pscWords()]);
+            $inbox->call('approveLater', 'approve', now()->addDays(2)->format('Y-m-d\TH:i'))->assertHasErrors(['inbox' => pscWords()]);
+        });
+        expect(pscStored())->toBe($before);
+    });
+
     it('takes a post approved for later off its schedule at its time, back to where it waited, and tells its people once', function (): void {
         $post = pscPost($this->news, 'scheduled', ['workflow_state' => 'pending', 'published_at' => now()->subMinute(), 'scheduled_by' => $this->member->id, 'author_id' => $this->member->id]);
         app()->forgetScopedInstances();
@@ -494,6 +632,47 @@ describe('the editor', function (): void {
         TextTranslationAgent::assertNeverPrompted();
         expect(pscStored())->toBe($before);
     });
+
+    it('asks no Google title of the AI for a post it cannot save, stored or not', function (): void {
+        resetAiLedger();
+        config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key']);
+        SeoPairAgent::fake(fn (): array => ['title' => 'Tiêu đề AI', 'description' => 'Mô tả AI']);
+        $draft = pscPost($this->news);
+        pscIn(function () use ($draft): void {
+            SiteFeature::query()->create(['feature_key' => 'ai.words_monthly', 'value' => 1000]);
+            Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $draft->ulid])
+                ->set('excerpt', 'Tóm tắt đủ dài để gợi ý')->call('suggestSeo')->assertDispatched('bs-toast', text: pscWords())->assertSet('seoProposal', null);
+            Livewire::actingAs($this->member)->test(Editor::class, ['section' => 'posts'])
+                ->set('categoryId', $this->news->id)->set('title', 'Bài mới')->set('excerpt', 'Tóm tắt đủ dài để gợi ý')
+                ->call('suggestSeo')->assertDispatched('bs-toast', text: pscWords())->assertSet('seoProposal', null);
+        });
+        SeoPairAgent::assertNeverPrompted();
+    });
+
+    it('writes no AI version, and charges none, when the plan stops giving the section while the AI answers', function (): void {
+        resetAiLedger();
+        config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key']);
+        pscIn(function (): void {
+            SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]);
+            SiteFeature::query()->create(['feature_key' => 'ai.words_monthly', 'value' => 1000]);
+            SiteFeature::query()->create(['feature_key' => 'sections.news', 'value' => true]);
+        });
+        $asked = 0;
+        TextTranslationAgent::fake(function (string $prompt) use (&$asked): array {
+            $asked++;
+            SiteFeature::query()->where('feature_key', 'sections.news')->delete();
+            app()->forgetInstance(PlanWrites::class);   // the write is asked of the plan as it stands then
+
+            return ['translations' => array_map(static fn (string $text): string => 'EN: '.$text, json_decode($prompt, true))];
+        });
+        $draft = pscPost($this->news);
+        $before = pscStored();
+        pscIn(function () use ($draft): void {
+            $said = Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $draft->ulid])->call('aiTranslatePart', 'en')->effects['returns'][0] ?? null;
+            expect($said)->toMatchArray(['ok' => false, 'message' => pscWords()]);
+        });
+        expect($asked)->toBe(1)->and(pscStored())->toBe($before);
+    });
 });
 
 describe('the list', function (): void {
@@ -526,6 +705,24 @@ describe('the list', function (): void {
             expect($gone->fresh()->trashed())->toBeTrue();
             Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts'])->call('forceDelete', $gone->ulid);
             expect(Entry::withTrashed()->whereKey($gone->id)->exists())->toBeFalse();
+        });
+    });
+
+    it('undoes a move to the Trash for the posts the plan takes back, and says how many with why the others stay', function (): void {
+        $stays = pscPost($this->news);
+        $back = pscPost($this->news);
+        $last = pscPost($this->news);
+        pscIn(function () use ($stays, $back, $last): void {
+            $list = Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts'])
+                ->call('trash', $stays->ulid)->call('trash', $back->ulid)->assertSet('trashUndo', [$stays->ulid, $back->ulid]);
+            // one of them goes to a section the plan gives before «Hoàn tác»
+            DB::table('entry_taxonomies')->where('entry_id', $back->id)->update(['taxonomy_id' => $this->services->id]);
+            $done = __('entries.undo_trash_done', ['count' => 1, 'noun' => __('entries.noun_post')]);
+            $list->call('undoTrash')->assertDispatched('bs-toast', text: $done.' · '.pscWords())->assertSet('trashUndo', null);
+            expect(Entry::query()->whereKey([$stays->id, $back->id])->pluck('id')->all())->toBe([$back->id]);
+
+            // nothing came back: only why
+            $list->call('trash', $last->ulid)->call('undoTrash')->assertDispatched('bs-toast', text: pscWords());
         });
     });
 
@@ -563,6 +760,7 @@ it('keeps the categories of the section as they are: none added, changed or take
 
     expect($refused(fn () => app(CreateTaxonomy::class)->handle('post_cat', $this->news, $named('Mới'))))->toBe('section_read_only')
         ->and($refused(fn () => app(UpdateTaxonomy::class)->handle($inside, $named('Tên khác'))))->toBe('section_read_only')
+        ->and($refused(fn () => app(SetCategoryLayoutBlocks::class)->handle($inside, ['after_post' => 'none'])))->toBe('section_read_only')
         ->and($refused(fn () => app(MoveTaxonomy::class)->handle($outside, $this->news, 0, true)))->toBe('section_read_only')
         ->and($refused(fn () => app(DeleteTaxonomy::class)->handle($outside, CategoryItemsOnDelete::Reassign, $inside)))->toBe('section_read_only')
         ->and(pscStored())->toBe($before)
@@ -570,6 +768,7 @@ it('keeps the categories of the section as they are: none added, changed or take
 
     expect($refused(fn () => app(MoveTaxonomy::class)->handle($inside, $this->services, 0, true)))->toBeNull()
         ->and($refused(fn () => app(DeleteTaxonomy::class)->handle($spare)))->toBeNull()
+        ->and($refused(fn () => app(SetCategoryLayoutBlocks::class)->handle($outside, ['after_post' => 'none'])))->toBeNull()
         ->and($refused(fn () => app(CreateTaxonomy::class)->handle('post_cat', $this->services, $named('Mới'))))->toBeNull();
 
     // the same write goes through while the plans decide nothing

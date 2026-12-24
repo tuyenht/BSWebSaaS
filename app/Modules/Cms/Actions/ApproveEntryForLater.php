@@ -68,6 +68,7 @@ final readonly class ApproveEntryForLater
     /** The audit mark of an official document taken out of the due queue because its facts are not complete. */
     public const string HELD_DOCUMENT = 'document';
 
+    /** The audit mark of a post taken out of the due queue because its section is outside the website's plan. */
     public const string HELD_PLAN = 'plan';
 
     public function __construct(

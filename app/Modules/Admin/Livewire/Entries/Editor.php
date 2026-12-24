@@ -2386,20 +2386,32 @@ final class Editor extends Component
         $this->addError('slug', __($e->reserved() ? 'entries.slug_reserved' : 'entries.slug_conflict'));
     }
 
-    /** Whether this move of the post's workflow takes it off the website, or off its schedule (what a closed section still allows). */
-    private function leavesWebsite(string $key): bool
+    /** The post as stored, when the closed section it is in still takes this move of its workflow (SectionWrites::allowsMove()); else null. */
+    private function movableAsStored(string $key): ?Entry
     {
         $entry = $this->resolveOrFail(Cast::string($this->ulid));
         $this->authorize('update', $entry);
-        $workflow = in_array($entry->status, [EntryStatus::Published->value, EntryStatus::Scheduled->value], true) ? app(EntryWorkflowResolver::class)->forEntry($entry) : null;
-        $to = $workflow?->transitions()->where('key', $key)->value('to_state');
+        $workflow = app(EntryWorkflowResolver::class)->forEntry($entry);
 
-        return $to !== null && $workflow->states()->where('key', $to)->value('is_published') === false;
+        return $workflow !== null && app(SectionWrites::class)->allowsMove($entry, $workflow, $key) ? $entry : null;
+    }
+
+    /** The language a post moved without a save is moved in: the tab's when the post has it, else the website's default, else its first version. */
+    private function storedLocale(Entry $entry): string
+    {
+        foreach ([$this->locale, app(SiteLocale::class)->default()] as $locale) {
+            if ($entry->translationFor($locale) !== null) {
+                return $locale;
+            }
+        }
+
+        return Cast::string($entry->translations()->orderBy('id')->value('locale'), $this->locale);
     }
 
     /**
      * Move the post along its workflow (design screen 2 action bar). Persists first, exactly
-     * like publish(), so an unsaved post can be submitted in one move. The engine is the only
+     * like publish(), so an unsaved post can be submitted in one move; a post in a section the plan does
+     * not give is moved as stored, where that section still takes the move. The engine is the only
      * judge of the move — the pre-checks below just put the failure on the right field.
      */
     public function applyTransition(string $key): void
@@ -2409,8 +2421,9 @@ final class Editor extends Component
         // the save this move starts with is what a held change refuses (nothing moved): «Chưa lưu được thay đổi»
         $this->changeAct = 'save';
         $closed = $this->sectionClosed();
-        // off the website or its schedule from a section the plan does not give: the text stays in the form, unsaved
-        $entry = $closed !== null && $this->leavesWebsite($key) ? $this->resolveOrFail(Cast::string($this->ulid)) : $this->persist('transition', $key);
+        // a move a section the plan does not give still takes: the text stays in the form, unsaved, and no version is made
+        $stored = $closed !== null ? $this->movableAsStored($key) : null;
+        $entry = $stored ?? $this->persist('transition', $key);
         if (! $entry instanceof Entry || ! $this->applyExpiry($entry)) {
             return;
         }
@@ -2450,7 +2463,7 @@ final class Editor extends Component
 
         try {
             $destination = app(ApplyEntryWorkflowTransition::class)->handle(
-                $entry, $this->locale, $this->user(), $key, $note !== '' ? $note : null, $assignTo,
+                $entry, $stored !== null ? $this->storedLocale($stored) : $this->locale, $this->user(), $key, $note !== '' ? $note : null, $assignTo,
             );
         } catch (RouteConflictException $e) {
             $this->addressTaken($e, $entry);
@@ -5194,8 +5207,7 @@ final class Editor extends Component
             }
 
             // a post in a section the plan does not give is only read, and none goes into one: before anything is written
-            $sections = app(SectionWrites::class);
-            $closed = $this->type === 'post' ? $sections->refusal($entry) ?? $sections->filingRefusal($entry, array_values(array_unique($this->categoryIds))) : null;
+            $closed = $this->type === 'post' ? app(SectionWrites::class)->savingRefusal($entry, array_values(array_unique($this->categoryIds))) : null;
             if ($closed !== null) {
                 if ($filled) {
                     $this->slug = '';

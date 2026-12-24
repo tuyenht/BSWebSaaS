@@ -28,22 +28,32 @@ use App\Modules\Cms\Data\EntryDraftData;
 use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\EntryCapReachedException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Models\TaxonomyTranslation;
+use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\EntryDraftAudit;
 use App\Modules\Cms\Support\EntryDraftFolder;
 use App\Modules\Cms\Support\PageCap;
 use App\Modules\Identity\Models\User;
 use App\Modules\Provisioning\Actions\ProvisionSite;
+use App\Modules\Provisioning\ContentPack\Applier;
+use App\Modules\Provisioning\ContentPack\PackReader;
+use App\Modules\Provisioning\ContentPack\Plan;
+use App\Modules\Provisioning\ContentPack\PlanItem;
+use App\Modules\Provisioning\ContentPack\Planner;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Ai\TextTranslationAgent;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Entitlement\PlanWrites;
+use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
@@ -694,7 +704,7 @@ describe('a content pack', function (): void {
     beforeEach(function (): void {
         StorefrontCards::reset();
         StorefrontCards::pinMediaConfig();
-        ContentPacks::use();
+        $this->packFolder = ContentPacks::use();
         $this->packSite = ContentPacks::site();
     });
 
@@ -722,6 +732,44 @@ describe('a content pack', function (): void {
         'a product' => [['module.catalog' => false, 'site.pages_max' => FeatureRegistry::LIMIT_MAX], fn (): string => __('catalog.err_plan_read_only')],
         'a post in a section' => [['module.catalog' => true, 'site.pages_max' => FeatureRegistry::LIMIT_MAX, 'sections.news' => false], fn (): string => __('entries.err_plan_section_read_only', ['section' => 'Tin tức'])],
     ]);
+
+    it('judges a category by where it stands after the load moved it, whatever was read of it before', function (): void {
+        plwPlan($this->packSite, ['module.catalog' => true, 'site.pages_max' => FeatureRegistry::LIMIT_MAX] + PLW_SECTIONS);
+        $child = static fn (string $parent): array => ['key' => $parent.'/bao-tri', 'parent' => $parent, 'name' => ['vi' => 'Bảo trì']];
+        // posts under their category's address, so a new address of a category reads the section of the posts under it
+        plwIn($this->packSite, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'permalinks', 'key' => 'posts'], ['value' => ['pattern' => 'category']]));
+        ContentPacks::edit($this->packFolder, 'taxonomies.json', fn (array $data): array => ['items' => [...$data['items'], $child('tax:post_cat/dich-vu')]] + $data);
+        app()->forgetScopedInstances();
+        [$exit, $output] = ContentPacks::load();
+        expect($exit)->toBe(0, $output);
+        plwIn($this->packSite, function (): void {
+            $post = Entry::query()->create(['type' => 'post', 'status' => 'published', 'published_at' => now()->subDay()]);
+            $post->translations()->create(['locale' => 'vi', 'title' => 'Bài', 'slug' => 'bai-bao-tri', 'status' => 'published', 'body' => ['blocks' => []]]);
+            $post->assignCategories([Cast::int(TaxonomyTranslation::query()->where('slug', 'bao-tri')->value('taxonomy_id'))]);
+            app(RouteSync::class)->sync($post->fresh(), 'vi', 'bai-bao-tri');
+            SiteFeature::query()->create(['feature_key' => 'sections.news', 'value' => false]);
+        });
+
+        // «Dịch vụ» gets a new address: the load reads the section of the posts under it, so of «Bảo trì» too. A pack's
+        // category is matched under the parent its key names, so the move itself is added to the Applier's plan line.
+        ContentPacks::edit($this->packFolder, 'taxonomies.json', fn (array $data): array => ['items' => array_map(static fn (array $item): array => match ($item['key']) {
+            'tax:post_cat/dich-vu' => ['key' => 'tax:post_cat/giai-phap', 'was' => ['dich-vu']] + $item,
+            'tax:post_cat/dich-vu/bao-tri' => $child('tax:post_cat/giai-phap'),
+            default => $item,
+        }, $data['items'])] + $data);
+        ContentPacks::edit($this->packFolder, 'posts.json', fn (array $data): array => ['items' => array_map(
+            static fn (array $item): array => ['categories' => array_map(static fn (string $key): string => str_replace('tax:post_cat/dich-vu', 'tax:post_cat/giai-phap', $key), $item['categories'])] + $item,
+            $data['items'],
+        )] + $data);
+
+        expect(fn () => plwIn($this->packSite, fn () => DB::transaction(function (): void {
+            $planner = app(Planner::class);
+            $plan = $planner->plan(app(PackReader::class)->read('demo-co'), (string) Site::query()->value('ulid'), 'Demo', ContentPacks::HOST);
+            $items = array_map(static fn (PlanItem $planned): PlanItem => $planned->item->key !== 'tax:post_cat/giai-phap/bao-tri' ? $planned
+                : new PlanItem($planned->item, PlanItem::UPDATE, $planned->current, ['parent' => 'tax:post_cat/tin-tuc'] + $planned->desired, null, $planned->recordId), $plan->items);
+            app(Applier::class)->apply(new Plan($plan->pack, $plan->siteUlid, $plan->siteName, $plan->host, $items, [], [], [], $plan->ledger, $plan->media), $planner);
+        })))->toThrow(SectionReadOnlyException::class, __('entries.err_plan_section_read_only', ['section' => 'Tin tức']));
+    });
 
     it('loads in a plan that takes them all', function (): void {
         plwPlan($this->packSite, ['module.catalog' => true, 'site.pages_max' => FeatureRegistry::LIMIT_MAX] + PLW_SECTIONS);

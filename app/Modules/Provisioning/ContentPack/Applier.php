@@ -370,6 +370,9 @@ final class Applier
         } else {
             $taxonomy = Taxonomy::query()->findOrFail($planned->recordId);
             $taxonomy->update($attributes);
+            if ($taxonomy->wasChanged('parent_id')) {
+                $this->sections->flush();   // an item before this one may have read its section under the old parent
+            }
         }
         $this->ids[$planned->item->key] = $taxonomy->id;
         app(SectionWrites::class)->guardCategory($taxonomy);
