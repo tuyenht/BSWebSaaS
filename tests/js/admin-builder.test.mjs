@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fit, fold, followSort, formsKeeper, freshFrame, history, insPick, itemOf, makeNonce, markHint, markItem, matchField, moved, pacer, pageCode, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+import { blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fit, fold, followSort, formsKeeper, freshFrame, history, insPick, itemOf, keptDevice, makeNonce, markHint, markItem, matchField, moved, pacer, pageCode, rankTemplates, record, schemeTip, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
 
 const ORIGIN = 'https://admin.example.test';
 const shownWin = { name: 'shown' };
@@ -71,6 +71,10 @@ test('drops numbers out of range or not whole', () => {
     assert.equal(at({ type: 'rects', rects: [[0, 0, 10]] }), null);
     assert.equal(at({ type: 'rects', rects: [[0, 0, 10, 10], [0, 0, 1, 1], [0, 0, 1, 1], [0, 0, 1, 1]] }), null, 'more rects than blocks');
     assert.notEqual(at({ type: 'rects', rects: [[0, 0, 10, 10]] }), null);
+    assert.notEqual(at({ type: 'rects', rects: [[0, 0, 10, 10]], pill: null }), null);
+    assert.notEqual(at({ type: 'rects', rects: [[0, 0, 10, 10]], pill: [240, 20] }), null);
+    assert.equal(at({ type: 'rects', rects: [[0, 0, 10, 10]], pill: [240] }), null);
+    assert.equal(at({ type: 'rects', rects: [[0, 0, 10, 10]], pill: ['240', 20] }), null);
 });
 
 test('knows only the refusal codes the preview gives, and a wait only with 429', () => {
@@ -776,6 +780,11 @@ test('the block toolbar: at the block, held inside the frame, kept while it has 
     b.scale = 1;
     b.box = [0, 100, 390, 230];
     assert.deepEqual(b.barAt(), { top: '126px', right: '6px' }, '6px inside the block\'s top right');
+    b.pill = [240, 120];
+    assert.deepEqual(b.barAt(), { top: '140px', right: '6px' }, 'below «Chèn khối», which it would cover (its left edge is at 214 of the page)');
+    b.pill = [214, 120];
+    assert.deepEqual(b.barAt(), { top: '126px', right: '6px' }, 'beside it: in the corner');
+    b.pill = null;
     b.box = [0, 690, 390, 10];
     assert.deepEqual(b.barAt(), { top: '664px', right: '6px' }, 'held at the frame\'s bottom, never under it');
     b.box = [0, 100, 120, 200];
@@ -1317,7 +1326,7 @@ test('the chosen block is shown once, by the first page that holds it, after «S
     await b.start(null, false, { sel: 4 });
     assert.equal(b.sel, 4);
     ready(3); // an older page, without block 4 yet
-    assert.deepEqual(selects().at(-1), { i: 4, show: false, type: 'select', nonce: 'b'.repeat(32) });
+    assert.deepEqual(selects().at(-1), { i: 4, show: false, over: 0, type: 'select', nonce: 'b'.repeat(32) });
     ready(5);
     assert.equal(selects().at(-1).show, true, 'scrolled to');
     ready(5);
@@ -1397,7 +1406,7 @@ test('the focus a block going in left for the next page is not taken back once t
 test('«Nhân bản» gives the focus back to the button pressed, which was disabled while the copy was made', async (t) => {
     const { b, doc, el } = liveBuilder(t);
     const barDup = el('barDup');
-    const railDup = el('railDup');
+    const railDup = el('railDup', { closest: (q) => (q === '.pb-row' ? {} : null) });
     b.$refs.bar = { querySelector: (s) => (s === '[data-pb-bar-dup]' ? barDup : null), contains: () => false };
     b.$root = { querySelector: (s) => (s === '[data-pb-dup="1"]' ? railDup : null) };
     b.$refs.live.dataset.pbCount = '4';
@@ -1406,10 +1415,6 @@ test('«Nhân bản» gives the focus back to the button pressed, which was disa
     await b.dup(1, true);
     assert.equal(doc.activeElement, barDup);
     assert.equal(b.sel, 2);
-
-    doc.activeElement = railDup;
-    await b.dup(1);
-    assert.equal(doc.activeElement, railDup);
 
     // refused (the page is full): the focus comes back all the same
     b.$wire = { duplicateBlock: async () => { doc.activeElement = doc.body; return null; } };
@@ -2763,4 +2768,205 @@ test('a call refused because the website stopped being open says nothing: the fr
     assert.equal(b.toast, null);
     b.lost({ status: 403, body: '<h1>no right</h1>' });
     assert.equal(b.toast.text, 'no right');
+});
+
+// blocks of the frame's page laid out by `at` ([top, height] each, the page scrolled to its top)
+const layOut = (f, at) => {
+    Array.from(f.doc.querySelectorAll('[data-pb-i]')).forEach((el, k) => {
+        const [top, h] = at[k];
+        el.getBoundingClientRect = () => ({ top, left: 0, right: 1000, bottom: top + h, width: 1000, height: h });
+    });
+};
+const pickOf = (f, i) => f.layer().querySelector(`.pbx-pick[data-i="${i}"]`).style;
+
+test('a block the next one is drawn over ends where that one begins, with 44 real pixels left to press', async (t) => {
+    const f = await bridge(t, [0, 1, 2]);
+    layOut(f, [[0, 300], [258, 200], [470, 100]]);
+    f.tell({ type: 'init', names: ['Băng tiêu đề', 'Số liệu', 'Giới thiệu'], say: SAY });
+    assert.deepEqual([pickOf(f, 0).top, pickOf(f, 0).height], ['0px', '258px'], 'ends at the band of figures');
+    assert.deepEqual([pickOf(f, 1).top, pickOf(f, 1).height], ['258px', '200px'], 'the one on top keeps its own box');
+    assert.equal(f.layer().querySelector('.pbx-ins[data-i="1"]').style.top, '258px', 'the line stays at the next block\'s top');
+
+    layOut(f, [[0, 300], [10, 200], [220, 30]]);
+    f.tell({ type: 'init', names: ['A', 'B', 'C'], say: SAY });
+    assert.equal(pickOf(f, 0).height, '44px', 'never less than 44');
+    layOut(f, [[0, 30], [10, 200], [220, 30]]);
+    f.tell({ type: 'init', names: ['A', 'B', 'C'], say: SAY });
+    assert.equal(pickOf(f, 0).height, '30px', 'nor taller than it is');
+
+    f.tell({ type: 'scale', s: 0.5 });
+    layOut(f, [[0, 300], [10, 200], [220, 30]]);
+    f.tell({ type: 'init', names: ['A', 'B', 'C'], say: SAY });
+    assert.equal(pickOf(f, 0).height, '88px', 'at half size, 44 on the screen');
+});
+
+test('a block ends at the first of the later blocks drawn over it, also past a shared block that shows nothing', async (t) => {
+    const f = await bridge(t, [0, 1, 2], { empty: [1] });
+    layOut(f, [[0, 300], [300, 0], [260, 200]]);
+    f.tell({ type: 'init', names: ['Băng tiêu đề', 'Khối chung', 'Số liệu'], say: SAY });
+    assert.equal(pickOf(f, 0).height, '260px');
+    layOut(f, [[0, 300], [280, 100], [240, 200]]);
+    f.tell({ type: 'init', names: ['A', 'B', 'C'], say: SAY });
+    assert.equal(pickOf(f, 0).height, '240px', 'the highest of two');
+});
+
+test('«Chèn khối» shows at the line the mouse is near and at the chosen block\'s top and bottom, never for a finger', async (t) => {
+    const f = await bridge(t, [0, 1, 2]);
+    f.tell({ type: 'init', names: ['A', 'B', 'C'], say: SAY });
+    const lines = (cls) => Array.from(f.layer().querySelectorAll('.pbx-ins')).filter((el) => el.classList.contains(cls)).map((el) => Number(el.dataset.i));
+    const at = (y, pointerType) => {
+        const e = new f.w.MouseEvent('pointermove', { clientX: 500, clientY: y, bubbles: true });
+        Object.defineProperty(e, 'pointerType', { value: pointerType });
+        f.w.dispatchEvent(e);
+    };
+    assert.deepEqual(lines('is-near'), []);
+    at(110, 'mouse');
+    assert.deepEqual(lines('is-near'), [1]);
+    at(150, 'mouse');
+    assert.deepEqual(lines('is-near'), [], 'the middle of a block');
+    at(110, 'mouse');
+    at(100, 'touch');
+    assert.deepEqual(lines('is-near'), [], 'a finger shows none');
+
+    // the page moves under a still mouse
+    const frame = () => new Promise((done) => f.w.requestAnimationFrame(() => f.w.requestAnimationFrame(done)));
+    const scrollTo = async (y) => {
+        Object.defineProperty(f.w, 'scrollY', { value: y, configurable: true });
+        f.w.dispatchEvent(new f.w.Event('scroll'));
+        await frame();
+    };
+    at(110, 'mouse');
+    await scrollTo(40);
+    assert.deepEqual(lines('is-near'), [], 'now over the middle of a block');
+    await scrollTo(100);
+    assert.deepEqual(lines('is-near'), [2], 'the line that came under it');
+    at(100, 'touch');
+    await scrollTo(0);
+    assert.deepEqual(lines('is-near'), [], 'a finger went by last: none');
+
+    f.tell({ type: 'select', i: 1, show: false });
+    assert.deepEqual(lines('is-on'), [1, 2]);
+    f.tell({ type: 'select', i: 2, show: false });
+    assert.deepEqual(lines('is-on'), [2, 3], 'the last block: its top and the end');
+    f.tell({ type: 'select', i: null });
+    assert.deepEqual(lines('is-on'), []);
+});
+
+test('a block shown on choosing starts below the toolbar that lies over the page', async (t) => {
+    const f = await bridge(t, [0, 1, 2]);
+    const to = [];
+    f.w.scrollTo = (o) => to.push(o.top);
+    Object.defineProperty(f.w, 'innerHeight', { value: 400, configurable: true });
+    layOut(f, [[0, 500], [500, 500], [1000, 500]]);
+    f.tell({ type: 'scale', s: 0.5 });
+    f.tell({ type: 'init', names: ['A', 'B', 'C'], say: SAY });
+    f.tell({ type: 'select', i: 1, show: true, over: 30 });
+    assert.deepEqual(to, [500 - 24 - 60], 'thirty pixels on the screen are sixty of the page at half size');
+    f.tell({ type: 'select', i: 2, show: true, over: 'x' });
+    assert.equal(to.at(-1), 1000 - 24, 'anything but a number counts for nothing');
+    f.tell({ type: 'select', i: 0, show: true, over: 30 });
+    assert.equal(to.length, 2, 'the first block, at the top already: nothing moves');
+});
+
+test('the frame opens at the phone\'s size in a window as narrow as one, unless the member chose a size', (t) => {
+    const kept = {};
+    globalThis.window = { innerWidth: 390, localStorage: { getItem: (k) => kept[k] ?? null } };
+    t.after(() => { delete globalThis.window; });
+    assert.equal(keptDevice(), 'phone');
+    window.innerWidth = 641;
+    assert.equal(keptDevice(), 'desktop');
+    kept['bswebsaas:pb:device'] = 'tablet';
+    window.innerWidth = 390;
+    assert.equal(keptDevice(), 'tablet', 'the member\'s own choice stays');
+});
+
+test('a colour set of the panel tells what it is like as its tip', () => {
+    const { document } = new JSDOM('<div class="pb-form"><button class="block-look__scheme"><b>Mẫu</b><span class="block-look__hint"> Nền trắng, chữ đậm </span></button></div><button class="block-look__scheme" id="row"><span class="block-look__hint">x</span></button>').window;
+    schemeTip(document.querySelector('.pb-form b'));
+    assert.equal(document.querySelector('.pb-form button').title, 'Nền trắng, chữ đậm');
+    schemeTip(document.querySelector('#row span'));
+    assert.equal(document.querySelector('#row').title, '', 'the editor\'s own rows keep their line');
+    schemeTip(null);
+});
+
+test('«Nhân bản» pressed in a row gives the focus to the same button of the copy, whose row is the chosen one', async (t) => {
+    const { b, doc, el } = liveBuilder(t);
+    const mine = el('mine', { closest: (s) => (s === '.pb-row' ? {} : null) });
+    const copy = el('copy');
+    b.$root = { querySelector: (s) => (s === '[data-pb-dup="2"]' ? copy : null) };
+    b.$refs.live.dataset.pbCount = '4';
+    b.$wire = { duplicateBlock: async (i) => i + 1 };
+    doc.activeElement = mine;
+    await b.dup(1);
+    assert.equal(b.sel, 2);
+    assert.equal(doc.activeElement, copy);
+});
+
+test('a row\'s button that is no longer drawn does not keep the focus from the chosen row', (t) => {
+    const { b, doc, el } = liveBuilder(t);
+    const gone = el('gone', { getClientRects: () => [], closest: (s) => (s === '.pb-act' ? {} : null) });
+    const row = el('row');
+    b.$root = { querySelector: (s) => (s === '[data-pb-pick="1"]' ? row : null) };
+    b.sel = 1;
+    doc.activeElement = gone;
+    b.focusBack(gone);
+    assert.equal(doc.activeElement, row);
+});
+
+test('the second press of a double-click that chose a row is dropped, whatever lies there by then; any other press counts', (t) => {
+    const { b } = liveBuilder(t);
+    // a press on the rows as the browser sends it: the list hears it first, then the button unless it was stopped
+    const press = (act, e) => {
+        let went = true;
+        b.again({ detail: 1, timeStamp: 0, clientX: 90, clientY: 500, ...e, stopPropagation() { went = false; } });
+        if (went) {
+            act();
+        }
+
+        return went;
+    };
+    const did = [];
+    const button = () => did.push('dup');
+    b.sel = 0;
+    press(() => b.pick(2), { timeStamp: 1000 });
+    assert.equal(press(button, { timeStamp: 1900, detail: 2 }), false, 'a slow double-click, as the computer is set');
+    assert.equal(press(button, { timeStamp: 1950, detail: 3 }), false);
+    assert.equal(b.sel, 2);
+    assert.deepEqual(did, []);
+
+    let focused = 0;
+    const row = { closest: (q) => (q === 'button' ? { focus: () => (focused += 1) } : null) };
+    press(() => b.pick(3), { timeStamp: 3000, target: row });
+    assert.equal(press(button, { timeStamp: 3300, clientX: 96 }), false, 'a double tap: a finger\'s taps are not counted');
+    assert.equal(focused, 1, 'the focus goes back to the row: Enter straight after presses no button under the pointer');
+    assert.equal(press(button, { timeStamp: 3600 }), true, 'the same place later');
+
+    press(() => b.pick(1), { timeStamp: 5000 });
+    assert.equal(press(button, { timeStamp: 5150, clientY: 536 }), true, 'one press on a button straight after choosing');
+    assert.equal(press(button, { timeStamp: 5250, clientY: 536, detail: 2 }), true, 'and pressed again quickly («Lên», «Lên»)');
+
+    press(() => b.pick(2), { timeStamp: 7000, detail: 0 });
+    assert.equal(press(button, { timeStamp: 7050, detail: 0 }), true, 'the keyboard is never held back');
+
+    b.sel = 2;
+    press(() => b.pick(2), { timeStamp: 9000 });
+    assert.equal(b.sel, null, 'let go');
+    assert.equal(press(() => b.pick(2), { timeStamp: 9200, detail: 2 }), true, 'nothing was chosen by that press');
+});
+
+test('how far the toolbar reaches is not measured while no block is chosen, nor for a page that shows none', (t) => {
+    const { b, told } = liveBuilder(t);
+    let reads = 0;
+    b.$refs.bar = { style: { display: '' }, get offsetHeight() { reads++; return 50; } };
+    b.$refs.barw = { getBoundingClientRect: () => ({ top: 100 }) };
+    b.$refs.frame_a = { getBoundingClientRect: () => ({ top: 110 }) };
+    b.scale = 0.5;
+    b.sel = null;
+    assert.equal(b.barOver(), 0);
+    b.sel = 1;
+    b.hello(false);
+    assert.equal(told.at(-1).over, 0);
+    assert.equal(reads, 0);
+    b.hello(true);
+    assert.equal(told.at(-1).over, 40);
 });
