@@ -524,7 +524,7 @@ try {
     const HOST = `Alpine.$data(document.querySelector('[data-pb-host]'))`;
     const watchCalls = `(()=>{if(!window.__calls){window.__calls=[];const of=window.fetch;window.fetch=function(u,o){try{if(String(u).includes('/livewire')&&o&&typeof o.body==='string'){for(const c of JSON.parse(o.body).components||[]){for(const x of c.calls||[]){window.__calls.push([x.method,x.params])}}}}catch(e){}return of.apply(this,arguments)}}window.__calls.length=0;return true})()`;
     const calls = async () => JSON.parse(await evaluate('JSON.stringify(window.__calls)'));
-    const idle = () => until(`(()=>{const d=${HOST};return !d.busy&&d.state==='ready'&&d.loading===null})()`, 'the builder at rest');
+    const idle = () => until(`(()=>{const d=${HOST};return !d.busy&&d.state==='ready'&&d.loading===null&&d.typeCurrent(d.frames[d.shown],d.rev)})()`, 'the builder at rest');
     const toastNow = `(()=>{const t=document.querySelector('.pb-ov [data-toast-spot] [data-tone]');if(!t)return null;const r=t.getBoundingClientRect();const top=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);const u=t.querySelector('[data-toast-undo]');return {text:t.textContent.replace(/\s+/g,' ').trim(),tone:t.dataset.tone,undo:!!u&&(${shown})(u),onTop:!!top&&t.contains(top)}})()`;
     await open(1366, 900);
     await evaluate(watchCalls);
@@ -543,7 +543,9 @@ try {
     await idle();
     let sent = await calls();
     check('Ctrl+D on the page copies the chosen block (L19)', sent.some(([m, a]) => m === 'duplicateBlock' && a[0] === 1), { sent });
+    // the page is drawn anew with the copy: until it is, a key on its old blocks names nothing
     await sleep(300);
+    await idle();
     await evaluate(`(()=>{window.__calls.length=0;const f=${FRAME};f.focus();f.contentDocument.querySelector('.pbx-pick[data-i="1"]').focus();return true})()`);
     await chord('Delete');
     await sleep(400);
@@ -565,8 +567,8 @@ try {
     await idle();
     await sleep(300);
     // the chosen row's buttons follow its name with Tab, as a keyboard gets there; another row has none to stop at
-    const rowStops = await evaluate(`(async()=>{const h=Alpine.$data(document.querySelector('[data-pb-host]'));h.sel=1;await new Promise(r=>setTimeout(r,150));return [...document.querySelectorAll('.pb-rows .pb-row')].map(r=>[...r.querySelectorAll('button:not(:disabled)')].filter(b=>b.getClientRects().length).length).join()})()`);
-    check('in «Bố cục» only the chosen row\'s buttons are Tab stops', rowStops === '1,5,1,1,1,1,1', { rowStops });
+    const rowStops = await evaluate(`(async()=>{const h=Alpine.$data(document.querySelector('[data-pb-host]'));h.sel=1;await new Promise(r=>setTimeout(r,150));return [...document.querySelectorAll('.pb-rows .pb-row')].map(r=>[...r.querySelectorAll('button:not(:disabled)')].filter(b=>!b.matches('.pb-kid')&&b.getClientRects().length).length).join()})()`);
+    check('in «Bố cục» only the chosen row\'s buttons are Tab stops (its parts, listed under it, stay there)', rowStops === '1,5,1,1,1,1,1', { rowStops });
     await evaluate(`(()=>{document.querySelector('[data-pb-pick="1"]').focus();document.querySelector('[data-pb-move="1:-1"]').focus();return true})()`);
     await chord('Backspace');
     await sleep(300);
@@ -762,6 +764,7 @@ try {
     check('«Nhân bản» in «Bố cục», refused, keeps the focus on the button pressed', railDup.on, railDup);
     // (a click on the block already chosen would let it go)
     await chooseRow(null);
+    await until(`(()=>{const d=${host};return !d.busy&&d.loading===null&&d.typeCurrent(d.frames[d.shown],d.rev)})()`, 'the page drawn anew');
     await clickBlock(1);
     await until(`(${shown})(document.querySelector('[data-pb-bar]'))`, 'the block toolbar');
     await click('[data-pb-bar-dup]');
@@ -869,7 +872,7 @@ try {
         // a mouse drag is the browser's own drag and drop: the protocol hands it over (setInterceptDrags) and
         // the drag is then carried to the drop as a real one is (dragEnter / dragOver / drop)
         const from = await handleAt(0);
-        const to = await rowAt(2);
+        let to = await rowAt(2);
         let dragData = null;
         page.on((m) => { if (m.method === 'Input.dragIntercepted') { dragData = m.params.data; } });
         await send('Input.setInterceptDrags', { enabled: true });
@@ -878,6 +881,10 @@ try {
         for (let k = 1; k <= 6 && !dragData; k++) {
             await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y + 4 * k, button: 'left', buttons: 1 });
             await sleep(40);
+        }
+        // the blocks' parts fold away as the drag starts: the row is where it stands now
+        if (dragData) {
+            to = await rowAt(2);
         }
         const drop = { x: to.x, y: to.y + to.h * 0.3 };
         if (dragData) {

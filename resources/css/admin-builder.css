@@ -859,6 +859,11 @@ body.sorting .pb-rows__end {
     }
 }
 
+/* the handle's touch area reaches a little over the parts listed under it */
+.pb-row:has(> .pb-kids) > .pb-row__h {
+    z-index: 1;
+}
+
 .pb-kids {
     position: relative;
     flex: 0 0 100%;
