@@ -201,8 +201,13 @@ final readonly class DeleteTaxonomy
             if ($targetId !== null) {
                 $this->lockInvitationsLimitedTo($deleted);
             }
-            if ($scoped > 0) {
+            if ($scoped > 0 || $invited > 0) {
                 $this->scopes->lockMembers(array_column($this->scopes->membersLimitedTo($deleted), 'id'));
+                // Asked again now that they are held: a member may have been given a higher role since.
+                if (! $this->mayMoveLimits($deleted)) {
+                    $this->sections->flush();   // what it remembers now is the tree that rolls back
+                    throw new TaxonomyChangeRejectedException('has_scoped_members');
+                }
             }
             $invitationScopesMoved = $this->moveInvitationScopes($deleted, $targetId);
             // Members limited to a deleted category keep their limit on the target (never "every
@@ -333,7 +338,8 @@ final readonly class DeleteTaxonomy
      */
     private function mayMoveLimits(array $deleted): bool
     {
-        return $this->limits->mayChangeLimitsOf([...$this->scopes->membersLimitedTo($deleted), ...$this->scopes->openInvitationsLimitedTo($deleted)]);
+        // Invitations first, as in handle(): one accepted between the two reads is judged here or as a member.
+        return $this->limits->mayChangeLimitsOf([...$this->scopes->openInvitationsLimitedTo($deleted), ...$this->scopes->membersLimitedTo($deleted)]);
     }
 
     /**

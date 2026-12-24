@@ -248,7 +248,7 @@ test('an empty category that is somebody\'s limit asks for a place, under a lege
 });
 
 test('a limit moved to a category above what goes is said to be wider, one moved elsewhere is not', async () => {
-    const { c } = dialogs(() => preview({ limitedMembers: 1 }));
+    const { c } = dialogs((children, target) => preview({ limitedMembers: 1, limitsWiden: target === '01A' }));
     await c.openDel('01K');
     assert.equal(c.delScopeLine, '1 người viết được cả "Tin công ty" (rộng hơn)');
     c.del.target = '01B';
@@ -268,6 +268,37 @@ test('after a refusal the dialog is drawn again as things are now, under the rea
     await c.delGo();
     assert.deepEqual(removals(calls).map((x) => x.at(-1)), [0, 1], 'what the person has read is sent');
     assert.equal(c.del, null);
+});
+
+test('while the dialog is drawn again after a refusal a second press sends nothing; a dialog closed meanwhile still says the outcome', async () => {
+    const gate = later();
+    let refused = false;
+    const { c, calls } = dialogs(async () => {
+        if (refused) {
+            await gate.wait;
+        }
+        return preview();
+    }, { delete: () => ((refused = true), { ok: false, message: 'Chưa xóa được' }) });
+    await c.openDel('01K');
+    const press = c.delGo();
+    await wait(5);
+    await c.delGo();
+    gate.done();
+    await press;
+    assert.deepEqual([removals(calls).length, c.del.err, c.del.busy], [1, 'Chưa xóa được', false]);
+
+    for (const answer of [{ ok: false, message: 'Chưa xóa được' }, { ok: true, items: 0, categories: 1 }]) {
+        const sent = later();
+        const two = dialogs(() => preview(), { delete: async () => (await sent.wait, answer) });
+        const said = [];
+        two.c.say = (text, kind) => said.push(kind);
+        await two.c.openDel('01K');
+        const going = two.c.delGo();
+        two.c.delClose();
+        sent.done();
+        await going;
+        assert.deepEqual([said, two.c.del], [[answer.ok ? 'success' : 'error'], null]);
+    }
 });
 
 test('the legend counts what is filed, names the Trash, or says where a merge goes', async () => {

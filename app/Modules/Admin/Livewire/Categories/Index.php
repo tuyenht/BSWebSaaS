@@ -297,7 +297,7 @@ final class Index extends Component
      * Delete $key. $children: lift | delete | null (refused as has_children when it has some);
      * $items: reassign (onto $target) | detach | null (refused as has_items when it has some);
      * $confirm: the person agreed to posts leaving their section; $limits: the preview's limitedMembers
-     * the person has read. Returns DeleteTaxonomy's counts.
+     * the person has read, null (a page opened before it was sent) for none. Returns DeleteTaxonomy's counts.
      *
      * @return array<string, mixed>
      */
@@ -314,7 +314,7 @@ final class Index extends Component
             $category = $this->category($found, $key);
             $this->ensure('delete', $category);
             $into = $target === null ? null : $this->place($found, $target, 'target_invalid');
-            $counts = app(DeleteTaxonomy::class)->handle($category, $itemsOnDelete, $into, $childrenOnDelete, $confirm, $limits);
+            $counts = app(DeleteTaxonomy::class)->handle($category, $itemsOnDelete, $into, $childrenOnDelete, $confirm, $limits ?? 0);
 
             return ['ok' => true, ...$counts, 'version' => TaxonomyTree::version($found['vocabulary'])];
         }, write: true);
@@ -336,7 +336,7 @@ final class Index extends Component
             $category = $this->category($found, $key);
             $this->ensure('delete', $category);
             $into = $this->place($found, $target, 'target_invalid');
-            $counts = app(MergeTaxonomy::class)->handle($category, $into, $confirm, $limits);
+            $counts = app(MergeTaxonomy::class)->handle($category, $into, $confirm, $limits ?? 0);
 
             return ['ok' => true, ...$counts, 'version' => TaxonomyTree::version($found['vocabulary'])];
         }, write: true);

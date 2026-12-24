@@ -32,6 +32,7 @@ use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteModule;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Workflow\Models\Workflow;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
@@ -675,10 +676,13 @@ it('takes the menu link and the limits of an empty category to its parent, as th
     cxIn(1, fn () => Role::query()->where('name', 'cs-'.md5('taxonomies.manage,entries.view,users.manage'))->update(['level' => 60]));
 
     expect(cxCall($manager, 'deletePreview', 'tin-tuc', $source->ulid, 'lift', $parent->ulid, false, 'reassign'))
-        ->toMatchArray(['ok' => true, 'items' => 0, 'held' => false, 'menuLinks' => 1, 'limitedMembers' => 2, 'mayMoveLimits' => true]);
+        ->toMatchArray(['ok' => true, 'items' => 0, 'held' => false, 'menuLinks' => 1, 'limitedMembers' => 2, 'limitsWiden' => true, 'mayMoveLimits' => true]);
+
+    // a page that does not say what it showed moves no limit
+    expect(cxCall($manager, 'delete', 'tin-tuc', $source->ulid, null, 'reassign', $parent->ulid, false))->toMatchArray(['ok' => false, 'reason' => 'limits_changed']);
 
     // the call the dialog makes for it (tests/js/admin-categories.test.mjs holds the script to it)
-    expect(cxCall($manager, 'delete', 'tin-tuc', $source->ulid, null, 'reassign', $parent->ulid, false))->toMatchArray(['ok' => true, 'items' => 0, 'menu_links' => 1])
+    expect(cxCall($manager, 'delete', 'tin-tuc', $source->ulid, null, 'reassign', $parent->ulid, false, 2))->toMatchArray(['ok' => true, 'items' => 0, 'menu_links' => 1])
         ->and(cxPointers($writer, $invitation, $link))->toBe(['link' => $parent->id, 'member' => [$parent->id], 'invitation' => [$parent->id]]);
 });
 
@@ -693,6 +697,38 @@ it('refuses to move a limit the dialog did not show, for a delete and a merge', 
         ->and(cxCall($manager, 'delete', 'tin-tuc', $source->ulid, null, 'reassign', $parent->ulid, false, 'x'))->toMatchArray(['ok' => false])
         ->and(cxPointers($writer, $invitation, $link))->toBe($before)
         ->and(cxCall($manager, 'merge', 'tin-tuc', $source->ulid, $parent->ulid, false, 2))->toMatchArray(['ok' => true]);
+});
+
+it('says a limit gets wider only where the place lies above what goes, at any height', function (): void {
+    [$parent, $source] = cxEmptyLimited($this->root);
+    [$beside, $deep] = cxIn(1, function () use ($source): array {
+        $beside = cxCreate('Tin khác', $this->root);
+        $deep = cxCreate('Tin cũ hơn', $source);
+        MemberCategoryScope::query()->update(['taxonomy_id' => $deep->id]);
+
+        return [$beside, $deep];
+    });
+    $widens = fn (Taxonomy $to): mixed => cxCall($this->editor, 'deletePreview', 'tin-tuc', $deep->ulid, 'lift', $to->ulid)['limitsWiden'] ?? null;
+
+    expect([$widens($source), $widens($parent), $widens($beside)])->toBe([true, true, false]);
+});
+
+it('refuses when a limited member rises above the person while the delete runs', function (): void {
+    [$parent, $source, $writer, $invitation, $link] = cxEmptyLimited($this->root);
+    $manager = cxUser(['taxonomies.manage', 'entries.view', 'users.manage']);
+    cxIn(1, fn () => Role::query()->where('name', 'cs-'.md5('taxonomies.manage,entries.view,users.manage'))->update(['level' => 60]));
+    $before = cxPointers($writer, $invitation, $link);
+    $raised = false;
+    DB::listen(function (QueryExecuted $query) use (&$raised): void {
+        if (! $raised && str_starts_with((string) ($query->bindings[0] ?? ''), 'category_scopes:')) {
+            $raised = true;
+            Role::query()->where('name', 'cs-'.md5('entries.view,entries.create'))->update(['level' => 90]);
+        }
+    });
+
+    expect(cxCall($manager, 'delete', 'tin-tuc', $source->ulid, null, 'reassign', $parent->ulid, false, 2))->toMatchArray(['ok' => false, 'reason' => 'has_scoped_members'])
+        ->and($raised)->toBeTrue()
+        ->and(cxPointers($writer, $invitation, $link))->toBe($before);
 });
 
 it('says in the preview when the person may not move the limits on what goes, as the delete refuses it', function (): void {

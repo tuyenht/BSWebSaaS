@@ -16,6 +16,7 @@ use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\LegalDocumentSection;
+use App\Modules\Cms\Taxonomy\TaxonomyTree;
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\SiteLocale;
 use Illuminate\Database\Eloquent\Builder;
@@ -33,7 +34,8 @@ use Illuminate\Support\Facades\Gate;
  *  - menuLinks: the menu links (in the menu trash too) that follow the items onto $target —
  *    none without a target, as DeleteTaxonomy moves them only then;
  *  - limitedMembers: how many members, and open invitations, are limited to a category that goes (never
- *    who: the viewer may have no right to see the members); mayMoveLimits: whether the delete may move
+ *    who: the viewer may have no right to see the members); limitsWiden: whether $target lies
+ *    above what goes, so that a limit moved there also covers the rest under it; mayMoveLimits: whether the delete may move
  *    those limits (DeleteTaxonomy refuses it to someone who could not set them by hand);
  *  - locked: a section is built on one of them (never deleted); allowed: TaxonomyPolicy delete;
  *    governed: the section runs an approval workflow, so its posts may not leave it;
@@ -137,6 +139,7 @@ final readonly class CategoryDeletePreview
             // Exactly what the delete moves: only onto a target, and the links in the menu trash too.
             'menuLinks' => $target === null ? 0 : MenuItem::withTrashed()->where('routable_type', 'taxonomy')->whereIn('routable_id', $gone)->count(),
             'limitedMembers' => count($members),
+            'limitsWiden' => $members !== [] && $target !== null && in_array($target->id, TaxonomyTree::ancestorsOf($taxonomy->id), true),
             'mayMoveLimits' => $members === [] || $this->delete->mayMoveLimitsOf($taxonomy, $which),
             'locked' => $this->sections->boundAmong($gone) !== [],
             'allowed' => Gate::forUser($viewer)->allows('delete', $taxonomy),

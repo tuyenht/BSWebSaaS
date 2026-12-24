@@ -580,16 +580,7 @@ window.Alpine.data('bsCategories', (cfg) => {
             if (!n) {
                 return '';
             }
-            return !p.mayMoveLimits ? fill(t.scopeAsk, { n }) : this.del.target ? fill(this.delWidens ? t.scopeWider : t.scopeFollow, { n, name: this.delTargetName }) : fill(t.scopePick, { n });
-        },
-        // The place chosen lies above what goes: a limit moved there also covers everything else under it.
-        get delWidens() {
-            for (let n = this.node(this.del.k); n?.parent; n = this.node(n.parent)) {
-                if (n.parent === this.del.target) {
-                    return true;
-                }
-            }
-            return false;
+            return !p.mayMoveLimits ? fill(t.scopeAsk, { n }) : this.del.target ? fill(p.limitsWiden ? t.scopeWider : t.scopeFollow, { n, name: this.delTargetName }) : fill(t.scopePick, { n });
         },
         get delTargetName() {
             const D = this.del;
@@ -730,6 +721,7 @@ window.Alpine.data('bsCategories', (cfg) => {
             // something has been filed here since.
             const items = !this.delMove ? 'detach' : target ? 'reassign' : null;
             const name = D.name;
+            const into = this.delTargetName;
             let r;
             try {
                 r = D.merge
@@ -741,16 +733,19 @@ window.Alpine.data('bsCategories', (cfg) => {
                 return;
             }
             if (!r.ok) {
-                // something is different from what the dialog shows: draw it again under the reason
-                await this.delLoad();
+                if (this.del === D) {
+                    await this.delLoad();   // something is not as the dialog shows: draw it again under the reason
+                } else {
+                    this.say(r.message, 'error');   // closed meanwhile
+                }
                 D.err = r.message;
-            }
-            D.busy = false;
-            if (!r.ok) {
+                D.busy = false;
                 return;
             }
-            const into = this.delTargetName;
-            this.del = null;
+            D.busy = false;
+            if (this.del === D) {
+                this.del = null;
+            }
             this.refreshed();
             let text = D.merge ? fill(t.merged, { name, into }) : fill(r.categories > 1 ? t.deletedKids : t.deleted, { name, n: r.categories - 1 });
             if (r.items) {
