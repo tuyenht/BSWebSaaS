@@ -17,13 +17,13 @@ use RuntimeException;
  * website. Numbers only: no address, no account, no browser string, nothing a visitor typed. The sums are kept
  * KEEP_DAYS; the hash with a field per website, which grows with their number, KEEP_DAYS_PER_WEBSITE.
  *
- * Pages: `contact` (a form post whose honeypot was empty), `login`, `reset`. Counters: `issued` and
- * `limited` (a challenge refused as too many were asked for; both per scope, so the reset page's are under
- * `login`), each BotCheckOutcome, `waiting` and `failed` (parts of `missing`: the
- * browser was still solving; it got no answer, through our address or itself), `turnstile_passed` (a post
- * Turnstile passed, whatever this check said of it), `turnstile_only` (the part of those not verified), `turnstile_refused` (a post Turnstile refused, in no other counter),
- * `passed` (the sign-in's password was right), `passed_unverified`, `passed_waiting` and `passed_failed` (parts
- * of it), and the solving times `time_{phone|desktop}_{0..3}` (BANDS).
+ * Pages: `contact` (a form post whose honeypot was empty), `login`, `reset`. Counters: `issued` and `limited` (a
+ * challenge refused as too many were asked for; both per scope, so the reset page's are under `login`), each
+ * BotCheckOutcome, `waiting` and `failed` (parts of `missing`: the browser was still solving; it got no answer,
+ * through our address or itself), `turnstile_passed` (a post Turnstile passed, whatever this check said of it, a
+ * fault of the store apart), `turnstile_only` (the part of those not verified), `turnstile_refused` (a post
+ * Turnstile refused, in no other counter), `passed` (the sign-in's password was right), `passed_unverified`,
+ * `passed_waiting` and `passed_failed` (parts of it), and the solving times `time_{phone|desktop}_{0..3}` (BANDS).
  */
 final readonly class BotCheckCounts
 {

@@ -58,7 +58,7 @@ final class BotCheckRatesCommand extends Command
         }
         $this->line('Still solving, Failed: parts of «Would refuse»; the browser was not done yet, or got no answer (our address, or a browser that cannot).');
         $this->line('Both, and p95, are what the sender said. Where Turnstile is not asked, do not take them off «Would refuse»: a script can send the same words.');
-        $this->line('Issued, Asked too often: the reset page asks for its challenges at the sign-in\'s address, so they are in the sign-in\'s numbers. Asked too often: no challenge was given; on a domain behind its own Cloudflare all visitors share one limit, so one sender can use it up, and everyone after that is in «Failed».');
+        $this->line('Issued, Asked too often: the reset page asks for its challenges at the sign-in\'s address, so they are in the sign-in\'s numbers. Asked too often: no challenge was given, and a send that followed is in «Failed»: read the two together.');
         $this->line('Turnstile passed, would refuse: of the posts Turnstile passed, those this check would have refused; the forms\' number to decide on. Turnstile refused: posts it turned away itself, not in «Checked». Not counted for sign-in and reset (-).');
         $this->line('Turnstile is asked only on the platform\'s own addresses. On any other domain nothing tells bots from people there: `missing` holds both bots and people whose script did not run.');
         $this->line('p95: solving only; the time to fetch the script, the worker and the challenge comes on top.');

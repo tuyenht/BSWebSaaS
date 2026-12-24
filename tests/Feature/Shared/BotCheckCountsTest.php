@@ -106,11 +106,23 @@ it('prints the rates per page and per website', function (): void {
         ->toMatch('/\| all +\| reset +(\|[^|]+){6}\| - +\| - +\|/')
         // its challenges are in the sign-in's number
         ->toMatch('/\| all +\| reset +\| - +\| - +\| 1 /')->toContain('so they are in the sign-in\'s numbers')
-        ->toContain('one sender can use it up')
+        ->toContain('read the two together')
         // what the numbers cannot tell
         ->toContain('are what the sender said')
         ->toContain('`missing` holds both bots and people whose script did not run')
         ->toContain('p95: solving only');
+});
+
+it('puts the websites with the most checks first', function (): void {
+    foreach (range(1, 3) as $i) {
+        $this->counts->add(7, 'contact', ['limited']);
+    }
+    $this->counts->add(7, 'contact', ['verified']);
+    $this->counts->add(8, 'contact', ['verified']);
+    $this->counts->add(8, 'contact', ['missing']);
+
+    Artisan::call('bot-check:rates', ['--days' => 1, '--sites' => 1]);
+    expect(Artisan::output())->toMatch('/\| 8 +\| contact/')->not->toMatch('/\| 7 +\| contact/');
 });
 
 it('lists the websites only for the days their numbers are kept', function (): void {
