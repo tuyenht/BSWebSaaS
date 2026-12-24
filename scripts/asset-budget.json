@@ -222,6 +222,10 @@
       "js": 226908,
       "css": 36159
     },
+    "resources/js/admin-edit-presence-strip.js": {
+      "js": 1548,
+      "css": 0
+    },
     "resources/js/admin-unsaved.js": {
       "js": 2992,
       "css": 0

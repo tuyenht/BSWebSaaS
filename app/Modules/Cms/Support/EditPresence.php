@@ -7,7 +7,6 @@ namespace App\Modules\Cms\Support;
 use App\Modules\Cms\Models\EditSession;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
-use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Carbon\CarbonImmutable;
@@ -27,10 +26,8 @@ use Illuminate\Support\Facades\DB;
  *
  * Who is «a person»: the one at the keyboard. In a support session the platform's staff member is
  * signed in AS a member, so the row carries the staff member: the member whose account it is sees that
- * somebody else is working, and is seen beside them. How a person is named to the others:
- *  - somebody with a role on this website: their name;
- *  - the platform's staff (a platform role, none here): «Nhân viên hỗ trợ», never a name or an e-mail;
- *  - anybody else (removed from the website a moment ago): not named at all.
+ * somebody else is working, and is seen beside them. The others read the name SitePersonName gives; somebody
+ * it does not name (removed from the website a moment ago) is not shown at all.
  *
  * Holds the request's website: scoped, never kept in an object that outlives the request.
  */
@@ -88,16 +85,6 @@ final readonly class EditPresence
             return [];
         }
 
-        // the highest site_id among the person's roles here and on the platform: this website's id for
-        // a member, the platform's 0 for staff, null for neither
-        $standing = DB::table('model_has_roles')
-            ->join('roles', 'roles.id', '=', 'model_has_roles.role_id')
-            ->whereNull('roles.deleted_at')
-            ->whereColumn('model_has_roles.model_id', 'edit_sessions.user_id')
-            ->where('model_has_roles.model_type', (new User)->getMorphClass())
-            ->whereIn('model_has_roles.site_id', [PermissionRegistry::PLATFORM_TEAM_ID, $this->current->id()])
-            ->selectRaw('max(model_has_roles.site_id)');
-
         $rows = EditSession::query()
             ->join('users', 'users.id', '=', 'edit_sessions.user_id')
             ->whereIn('edit_sessions.'.$kind->column(), $targetIds)
@@ -105,19 +92,16 @@ final readonly class EditPresence
             ->where('edit_sessions.seen_at', '>', CarbonImmutable::now()->subSeconds(self::LIVE_SECONDS))
             ->orderBy('edit_sessions.started_at')->orderBy('edit_sessions.id')
             ->select(['edit_sessions.'.$kind->column(), 'edit_sessions.started_at', 'users.name'])
-            ->selectSub($standing, 'standing')
+            ->selectSub(SitePersonName::standing('edit_sessions.user_id', $this->current->id()), SitePersonName::STANDING)
             ->get();
 
         $others = [];
         foreach ($rows as $row) {
-            $standing = $row->getAttribute('standing');
-            if ($standing === null) {
+            $name = SitePersonName::say($row->getAttribute(SitePersonName::STANDING), Cast::string($row->getAttribute('name')));
+            if ($name === null) {
                 continue;
             }
-            $others[Cast::int($row->getAttribute($kind->column()))][] = [
-                'name' => self::nameOf(Cast::int($standing), Cast::string($row->getAttribute('name'))),
-                'since' => $row->started_at,
-            ];
+            $others[Cast::int($row->getAttribute($kind->column()))][] = ['name' => $name, 'since' => $row->started_at];
         }
 
         return $others;
@@ -127,15 +111,6 @@ final readonly class EditPresence
     public function heldByOther(EditTargetKind $kind, int $targetId, User $viewer): ?string
     {
         return $this->othersOn($kind, [$targetId], $viewer)[$targetId][0]['name'] ?? null;
-    }
-
-    private static function nameOf(int $standing, string $name): string
-    {
-        if ($standing === PermissionRegistry::PLATFORM_TEAM_ID) {
-            return __('admin.support.staff');
-        }
-
-        return trim($name) !== '' ? trim($name) : __('entries.unnamed');
     }
 
     /** The account at the keyboard: the staff member while $user is the one a support session is signed in as. */
