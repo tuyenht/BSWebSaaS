@@ -72,6 +72,8 @@ import './admin-nav.js';
 import './admin-settings-nav.js';
 // A button that brings a switch further down the page into view and focuses it (window.bsShowSwitch).
 import './admin-show-switch.js';
+// Whether the post editor's text is empty (window.bsBlankText).
+import './admin-writer-start.js';
 
 // A screen's «Hướng dẫn» (x-bs-admin::guide): its drawer and cards download on the first press.
 document.addEventListener('click', (e) => {

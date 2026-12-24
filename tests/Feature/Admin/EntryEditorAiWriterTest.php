@@ -219,6 +219,29 @@ function eawGoverned(): array
     return [$author, $post];
 }
 
+/** The tags of «Bắt đầu bài» and of the empty post's card as drawn, null for one that is not there. @return array{start: string|null, card: string|null} */
+function eawDoors(Testable $editor): array
+{
+    $html = $editor->html();
+    $tag = fn (string $mark): ?string => preg_match('~<div\b(?:[^<>"]|"[^"]*")*\s'.$mark.'\b(?:[^<>"]|"[^"]*")*>~', $html, $found) === 1 ? $found[0] : null;
+
+    return ['start' => $tag('data-write-start'), 'card' => $tag('data-write-card')];
+}
+
+/** Whether a door is drawn and seen. */
+function eawSeen(?string $tag): bool
+{
+    return $tag !== null && preg_match('~\sclass="[^"]*(?<![\w-])hidden(?![\w-])[^"]*"~', $tag) !== 1;
+}
+
+/** Each «Viết mới» of the two doors. @return list<string> */
+function eawWriteButtons(Testable $editor): array
+{
+    preg_match_all('~<button\b(?:[^<>"]|"[^"]*")*\sdata-write-new\b(?:[^<>"]|"[^"]*")*>~', $editor->html(), $found);
+
+    return $found[0];
+}
+
 const EAW_ALL = ['title' => ['mode' => 'replace', 'at' => 1], 'excerpt' => ['mode' => 'replace'], 'body' => ['mode' => 'replace']];
 
 beforeEach(function (): void {
@@ -653,3 +676,90 @@ it('makes every kind of block into markup of its own, with only web addresses as
         .'<table><thead><tr><th>A</th></tr></thead><tbody><tr><td>&lt;td&gt;</td></tr></tbody></table>'
         .'<ul><li><a href="https://a.test/?a=1&amp;b=2">Nguồn</a></li><li>Xấu</li><li><a href="http://b.test">http://b.test</a></li></ul>');
 });
+
+it('draws «Bắt đầu bài» over an empty new post, its card waiting for «Tự viết»', function (): void {
+    eawSection('news');
+    $editor = eawOpened($this->user, ['section' => 'news']);
+    $doors = eawDoors($editor);
+    expect(eawSeen($doors['start']))->toBeTrue()
+        ->and($doors['card'])->not->toBeNull()->toContain('|| ! ownWords')
+        ->and(eawSeen($doors['card']))->toBeFalse()
+        ->and($editor->html())->toContain(e(__('entries.write_ai.start_sub')), e(__('entries.write_ai.start_self')), e(__('entries.write_ai.card_title')), 'data-write-self')
+        ->not->toContain(e(__('entries.write_ai.start_sub_self')))
+        ->and(eawWriteButtons($editor))->toHaveCount(2)->each->toContain('wire:click="openWriter"')->not->toContain('aria-disabled', 'aria-describedby');
+});
+
+it('draws the card alone over a saved post without text, and hides it over one with text', function (): void {
+    $empty = eawOpened($this->user, ['ulid' => eawPost()]);
+    $full = eawOpened($this->user, ['ulid' => eawPost([['type' => 'richtext_html', 'props' => ['html' => '<p>Chữ</p>']]])]);
+
+    expect(eawDoors($empty)['start'])->toBeNull()
+        ->and(eawSeen(eawDoors($empty)['card']))->toBeTrue()
+        ->and(eawDoors($empty)['card'])->not->toContain('ownWords')
+        // there all the same, so that clearing the text brings it back without a request
+        ->and(eawDoors($full)['card'])->not->toBeNull()->toContain('bsBlankText($wire.bodyHtml)')
+        ->and(eawSeen(eawDoors($full)['card']))->toBeFalse()
+        ->and(eawDoors($full)['start'])->toBeNull();
+});
+
+it('draws neither on a page, without the writer in the system, nor outside a plan the website does not offer', function (): void {
+    $post = eawPost();
+    $page = eawOn(function (): string {
+        $entry = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => []]);
+        $entry->translations()->create(['locale' => 'vi', 'title' => 'Trang', 'slug' => 'trang', 'status' => 'draft', 'body' => ['blocks' => []]]);
+
+        return $entry->ulid;
+    });
+    eawSection('news');
+    $none = ['start' => null, 'card' => null];
+    expect(eawDoors(eawOpened($this->user, ['ulid' => $page])))->toBe($none);
+
+    eawFeature('ai.write_post', false);
+    eawOn(fn () => app(UpgradeInvitation::class)->set(false));
+    expect(eawDoors(eawOpened($this->user, ['section' => 'news'])))->toBe($none)
+        ->and(eawDoors(eawOpened($this->user, ['ulid' => $post])))->toBe($none);
+
+    eawFeature('ai.write_post', true);
+    config(['bs-ai.write_post.enabled' => false]);
+    expect(eawDoors(eawOpened($this->user, ['section' => 'news'])))->toBe($none);
+});
+
+it('locks «Viết mới» of a plan without the writer to the one plan note, and offers no card', function (): void {
+    eawSection('news');
+    eawFeature('ai.write_post', false);
+    eawOn(fn () => app(UpgradeInvitation::class)->set(true));
+    $editor = eawOpened($this->user, ['section' => 'news']);
+
+    expect(eawSeen(eawDoors($editor)['start']))->toBeTrue()
+        ->and(eawDoors($editor)['card'])->toBeNull()
+        ->and($editor->html())->toContain(e(__('entries.write_ai.start_sub_self')))->not->toContain(e(__('entries.write_ai.start_sub')))
+        ->and(substr_count($editor->html(), 'id="entry-ai-plan"'))->toBe(1)
+        ->and(eawWriteButtons($editor))->toHaveCount(1)->each->toContain('aria-disabled="true"', 'aria-describedby="entry-ai-plan"');
+});
+
+it('keeps «Viết mới» of the card reachable and off, with the one reason under the bar', function (Closure $lock): void {
+    [$user, $post, $why] = $lock($this->user);
+    $editor = eawOpened($user, ['ulid' => $post]);
+
+    expect(eawSeen(eawDoors($editor)['card']))->toBeTrue()
+        ->and($editor->viewData('aiWriter')['why'])->toBe($why)
+        ->and(substr_count($editor->html(), 'id="entry-ai-why"'))->toBe(1)
+        ->and(eawWriteButtons($editor))->toHaveCount(1)->each->toContain('aria-disabled="true"', 'aria-describedby="entry-ai-why"')->not->toContain(' disabled ');
+})->with([
+    'the documents section' => [function (User $user): array {
+        $post = eawPost();
+        $category = eawSection(LegalDocumentSection::KEY);
+        eawOn(fn () => Entry::query()->where('ulid', $post)->firstOrFail()->assignCategories([$category]));
+
+        return [$user, $post, __('entries.write_ai.err_legal')];
+    }],
+    'a schedule' => [function (User $user): array {
+        $post = eawPost();
+        DB::connection('pgsql_admin')->table('entries')->where('ulid', $post)->update(['status' => 'scheduled', 'published_at' => now()->addDay()]);
+
+        return [$user, $post, __('entries.write_ai.err_scheduled_later')];
+    }],
+    'a person who may only read' => [function (): array {
+        return [eawMember(['entries.view'], 'reader-eaw'), eawPost(), __('entries.write_ai.err_right')];
+    }],
+]);

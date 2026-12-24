@@ -3564,6 +3564,8 @@ final class Editor extends Component
             'tagsHeld' => $liveRow !== null,
             'sharedLock' => $this->locale !== app(SiteLocale::class)->default(),
             'sharedWhy' => Cast::string(__('entries.ed.shared_guard', ['lang' => Locales::label(app(SiteLocale::class)->default())])),
+            // «Bắt đầu bài» over an empty new post names what is written, as the hint below does.
+            'startUnit' => mb_strtolower($this->unit()),
             // The writing area's hint: in another language it says that version is still empty.
             'bodyPlaceholder' => $this->locale === app(SiteLocale::class)->default()
                 ? __('entries.ed.body_placeholder', ['unit' => mb_strtolower($this->unit())])

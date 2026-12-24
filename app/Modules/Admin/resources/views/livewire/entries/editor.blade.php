@@ -224,6 +224,8 @@
                 @php
                     $showBuilder = $isPage || ! $prose;
                     $proseBlank = $prose && \App\Modules\Admin\Support\EntryProseBody::isBlank($bodyHtml);
+                    // the line under the bar that says why the writer is off, for each button that opens it
+                    $aiWhyRef = ($aiWriter['why'] ?? null) === null ? null : ($aiWriter['plan'] !== null ? 'entry-ai-plan' : 'entry-ai-why');
                     $tabBase = 'inline-flex min-h-(--spacing-control) shrink-0 items-center gap-1.5 border-b-2 px-1 text-body transition-colors';
                     $tabOn = 'border-primary-text font-semibold text-primary-text';
                     $tabOff = 'border-transparent font-medium text-text-muted hover:text-text';
@@ -234,7 +236,7 @@
                         .', confirm: '.Js::from(__('entries.ed.block_remove'))
                         .', cancel: '.Js::from(__('admin.cancel')).' })';
                 @endphp
-                <section class="{{ $card }} overflow-hidden" aria-labelledby="entry-body-h" x-data="{ tab: 'text', openBlock: $wire.entangle('openBlock') }"
+                <section class="{{ $card }} overflow-hidden" aria-labelledby="entry-body-h" x-data="{ tab: 'text', ownWords: false, openBlock: $wire.entangle('openBlock') }"
                          @unless ($isPage) x-on:bs-rich-editors-remount.document="tab = 'text'" @endunless>
                     <h2 id="entry-body-h" class="sr-only">{{ __('entries.ed.body_label') }}</h2>
                     <div @class(['flex min-w-0 items-center gap-3 overflow-hidden border-b border-border px-4', 'flex-wrap gap-y-1' => $aiWriter !== null])>
@@ -263,7 +265,7 @@
                             @if ($aiWriter['button'])
                                 {{-- off, it stays reachable: its reason stands under the bar, and a press asks anew --}}
                                 <x-bs-admin::button id="entry-ai-write" variant="outline" size="sm" class="my-1" wire:click="openWriter" aria-haspopup="dialog" :aria-label="__('entries.write_ai.open_label')" :title="$aiWriter['why'] ?? __('entries.write_ai.open_label')"
-                                                    :aria-disabled="$aiWriter['why'] !== null ? 'true' : null" :aria-describedby="$aiWriter['why'] === null ? null : ($aiWriter['plan'] !== null ? 'entry-ai-plan' : 'entry-ai-why')">
+                                                    :aria-disabled="$aiWriter['why'] !== null ? 'true' : null" :aria-describedby="$aiWhyRef">
                                     <x-bs-admin::icon name="ri-quill-pen" class="size-(--icon-sm) shrink-0" />{{ __('entries.write_ai.open') }}
                                 </x-bs-admin::button>
                             @endif
@@ -298,7 +300,52 @@
                                 </x-bs-admin::button>
                             </div>
                         @else
-                            <div class="px-5 py-4">
+                            <div class="px-5 py-4" data-writer-area>
+                                {{-- «Bắt đầu bài» and the card of an empty post (design 07), never both. They are drawn with a
+                                     text too and only hidden, so they follow the typing without a request. --}}
+                                @if ($aiWriter['button'] ?? false)
+                                    @php
+                                        $startHere = $ulid === null && ! $sharedLock;
+                                        $writeTip = $aiWriter['why'] ?? __('entries.write_ai.open_label');
+                                        // the panel gives the focus back where it was: the bar's button, as this one is gone once a text is in
+                                        $keepFocus = "\$el.getAttribute('aria-disabled') || document.getElementById('entry-ai-write').focus({ preventScroll: true })";
+                                    @endphp
+                                    @if ($startHere)
+                                        <div wire:key="entry-write-start" data-write-start x-bind:class="{ hidden: ownWords || ! bsBlankText($wire.bodyHtml) }"
+                                             @class(['mb-3.5 flex flex-col gap-2.5 rounded-md border border-dashed border-border-input px-4 py-3.5', 'hidden' => ! $proseBlank])>
+                                            <div class="flex flex-col gap-0.5">
+                                                <span class="text-body font-semibold text-text-strong">{{ __('entries.write_ai.start_title', ['unit' => $startUnit]) }}</span>
+                                                <span class="text-caption text-text-muted">{{ __($aiWriter['ai'] ? 'entries.write_ai.start_sub' : 'entries.write_ai.start_sub_self') }}</span>
+                                            </div>
+                                            <div class="flex flex-wrap items-center gap-2">
+                                                <x-bs-admin::button size="sm" :variant="$aiWriter['ai'] ? 'solid' : 'outline'" :color="$aiWriter['ai'] ? 'primary' : 'neutral'" wire:click="openWriter" x-on:click="{{ $keepFocus }}" aria-haspopup="dialog" :title="$writeTip"
+                                                                    :aria-disabled="$aiWriter['why'] !== null ? 'true' : null" :aria-describedby="$aiWhyRef" data-write-new>
+                                                    <x-bs-admin::icon :name="$aiWriter['ai'] ? 'ri-quill-pen' : 'ri-lock'" class="size-(--icon-sm) shrink-0" />{{ __('entries.write_ai.open') }}
+                                                </x-bs-admin::button>
+                                                <x-bs-admin::button size="sm" variant="outline" color="neutral" data-write-self
+                                                                    x-on:click="ownWords = true; $nextTick(() => $root.querySelector('[data-writer-area] .jodit-wysiwyg')?.focus())">
+                                                    <x-bs-admin::icon name="ri-edit" class="size-(--icon-sm) shrink-0" />{{ __('entries.write_ai.start_self') }}
+                                                </x-bs-admin::button>
+                                            </div>
+                                        </div>
+                                    @endif
+                                    @if ($aiWriter['ai'])
+                                        {{-- keyed by where it stands: after the first save it no longer waits for «Tự viết» --}}
+                                        <div wire:key="entry-write-card-{{ (int) $startHere }}" data-write-card
+                                             x-bind:class="{ hidden: ! bsBlankText($wire.bodyHtml){{ $startHere ? ' || ! ownWords' : '' }} }"
+                                             @class(['mb-3.5 flex flex-wrap items-center gap-3.5 rounded-lg border border-dashed border-[color-mix(in_srgb,var(--color-primary-text)_28%,transparent)] bg-[color-mix(in_srgb,var(--color-primary-text)_5%,var(--color-surface))] px-4 py-3.5', 'hidden' => $startHere || ! $proseBlank])>
+                                            <x-bs-admin::icon name="ri-quill-pen" class="size-5 shrink-0 text-primary-text" />
+                                            <div class="flex min-w-0 flex-[1_1_12.5rem] flex-col gap-0.5">
+                                                <span class="text-small font-semibold text-text-strong">{{ __('entries.write_ai.card_title') }}</span>
+                                                <span class="text-caption leading-normal text-text-muted">{{ __('entries.write_ai.card_text') }}</span>
+                                            </div>
+                                            <x-bs-admin::button size="sm" class="shrink-0 whitespace-nowrap" wire:click="openWriter" x-on:click="{{ $keepFocus }}" aria-haspopup="dialog" :title="$writeTip"
+                                                                :aria-disabled="$aiWriter['why'] !== null ? 'true' : null" :aria-describedby="$aiWhyRef" data-write-new>
+                                                <x-bs-admin::icon name="ri-quill-pen" class="size-(--icon-sm) shrink-0" />{{ __('entries.write_ai.open') }}
+                                            </x-bs-admin::button>
+                                        </div>
+                                    @endif
+                                @endif
                                 @if ($isPage && $ulid === null && $proseBlank && ! $startDone && ! $sharedLock)
                                     {{-- «Bắt đầu từ mẫu» (design 07): a new page's empty body, in the website's default language --}}
                                     <div class="mb-3.5 flex flex-col gap-2.5 rounded-md border border-dashed border-border-input px-4 py-3.5" data-page-start>
