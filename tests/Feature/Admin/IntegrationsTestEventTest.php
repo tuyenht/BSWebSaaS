@@ -308,7 +308,10 @@ it('sends nothing to TikTok and says its tag runs only on the website’s own do
     iteTool('tiktok', ITE_TIKTOK, ITE_TIKTOK_TOKEN);
     iteServer(true, true);
 
-    expect(iteTest('tiktok'))->toBe(['Mã TikTok Pixel chỉ chạy trên tên miền riêng của website. Kết nối tên miền riêng để dùng công cụ này.', 'info']);
+    $html = itePage(fn (Testable $page): string => $page->call('sendTest', 'tiktok')->assertSet('toast', '')->html());
+
+    expect($html)->toContain('data-int-needs-domain')
+        ->toContain('Mã TikTok Pixel chỉ chạy khi địa chỉ chính của website là tên miền riêng. Kết nối tên miền riêng và đặt làm địa chỉ chính để dùng công cụ này.');
     Http::assertNothingSent();
 });
 
@@ -316,8 +319,14 @@ it('says what a tag that needs the visitor’s consent is waiting for, as it is 
     iteTool($tool, $id);
     iteAsks($mode, $ownDomain);
 
-    expect(iteTest($tool))->toBe([$says, 'info'])
-        ->and(app(Tenancy::class)->enter(1, fn () => app(TestEvent::class)->run($tool)['outcome']))->toBe($outcome);
+    // a missing own domain is said under the tool and stays there; the other two are passing notices
+    if ($outcome === TestEventOutcome::NeedsOwnDomain) {
+        $html = itePage(fn (Testable $page): string => $page->call('sendTest', $tool)->assertSet('toast', '')->html());
+        expect($html)->toContain('data-int-needs-domain')->toContain($says);
+    } else {
+        expect(iteTest($tool))->toBe([$says, 'info']);
+    }
+    expect(app(Tenancy::class)->enter(1, fn () => app(TestEvent::class)->run($tool)['outcome']))->toBe($outcome);
     Http::assertNothingSent();
 })->with([
     'Meta, asked' => ['meta', ITE_META, 'mode', true, TestEventOutcome::WaitingConsent, 'Mã Meta Pixel (Facebook) đã có trên website và chỉ chạy khi khách đồng ý cookie quảng cáo. Vì vậy bài thử này không gửi được sự kiện.'],
@@ -325,7 +334,7 @@ it('says what a tag that needs the visitor’s consent is waiting for, as it is 
     'Google Ads, asked, a platform subdomain too' => ['gads', ITE_GADS, 'mode', false, TestEventOutcome::WaitingConsent, 'Mã Google Ads đã có trên website và chỉ chạy khi khách đồng ý cookie quảng cáo. Vì vậy bài thử này không gửi được sự kiện.'],
     'Meta, never asked' => ['meta', ITE_META, 'off', true, TestEventOutcome::ConsentOff, 'Website đang tắt hỏi đồng ý cookie nên mã Meta Pixel (Facebook) không chạy với khách nào. Bật hỏi đồng ý để dùng công cụ này.'],
     'Google Ads, never asked' => ['gads', ITE_GADS, 'off', false, TestEventOutcome::ConsentOff, 'Website đang tắt hỏi đồng ý cookie nên mã Google Ads không chạy với khách nào. Bật hỏi đồng ý để dùng công cụ này.'],
-    'Meta, a platform subdomain' => ['meta', ITE_META, 'mode', false, TestEventOutcome::NeedsOwnDomain, 'Mã Meta Pixel (Facebook) chỉ chạy trên tên miền riêng của website. Kết nối tên miền riêng để dùng công cụ này.'],
+    'Meta, a platform subdomain' => ['meta', ITE_META, 'mode', false, TestEventOutcome::NeedsOwnDomain, 'Mã Meta Pixel (Facebook) chỉ chạy khi địa chỉ chính của website là tên miền riêng. Kết nối tên miền riêng và đặt làm địa chỉ chính để dùng công cụ này.'],
 ]);
 
 it('finds on the public page what each sentence says: the pixel’s id beside a notice that asks, or no id at all', function (string $mode, bool $ownDomain, bool $dialog, bool $pixel): void {
@@ -387,8 +396,8 @@ it('counts a pixel the pages carry in the browser’s total, the server switch o
     expect($board(true)['kb'])->toBe($pixels + 8)   // + the server switch's own small script; Google Analytics is off the browser
         ->and($board(true)['origins'])->toBe(['connect.facebook.net', 'analytics.tiktok.com'])
         ->and($board(false)['kb'])->toBe($pixels + 10)   // + Google Analytics
-        // the server switch takes Google Analytics alone off the browser: no promise of the pixels' weight
-        ->and($board(false)['hint'])->toBe(__('admin.int.cwv_over_server', ['kb' => 20]))
+        // the pixels alone take it over budget: said as such, with no promise the server switch would fix it
+        ->and($board(false)['hint'])->toBe(__('admin.int.cwv_over_ads'))
         ->and($board(true, 'off')['kb'])->toBe(8)
         ->and($board(true, ownDomain: false)['kb'])->toBe(8)
         ->and($board(false, ownDomain: false)['kb'])->toBe(10);

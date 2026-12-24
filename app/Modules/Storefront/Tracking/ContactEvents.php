@@ -42,7 +42,7 @@ final readonly class ContactEvents
             return [];
         }
         $on = $this->notices->switchedOn();
-        if (AdPixels::config($on) !== [] && ! (($tracking['consent_mode'] ?? null) !== 'off' && AdPixels::runsOnMainAddress($this->here()))) {
+        if (AdPixels::config($on) !== [] && AdPixels::waitsFor($tracking['consent_mode'] ?? null, fn (): bool => AdPixels::runsOnMainAddress($this->here())) !== null) {
             $on = array_diff_key($on, array_flip(AdPixels::TOOLS));
         }
 

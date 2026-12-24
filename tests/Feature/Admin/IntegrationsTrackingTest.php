@@ -410,7 +410,7 @@ it('stores the consent mode and when «Tắt hỏi» was chosen', function (): v
     app(Tenancy::class)->enter(1, function () use ($admin): void {
         Livewire::actingAs($admin)->test(IntegrationsSettings::class)
             ->call('toggle', 'meta')->set('ids.meta', '481920735560284')
-            ->set('consentMode', 'off')->assertSee('chưa xin phép')
+            ->set('consentMode', 'off')->assertSee('không chạy với khách nào')->assertDontSee('chưa xin phép')
             ->call('save')->assertHasNoErrors();
     });
     $first = itrTracking();

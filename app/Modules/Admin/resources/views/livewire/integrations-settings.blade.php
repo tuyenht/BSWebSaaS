@@ -330,6 +330,12 @@
                             <span>{!! __('admin.int.consent_warn', ['b' => '<b>'.e(__('admin.int.consent_warn_b')).'</b>']) !!}</span>
                         </div>
                     @endif
+                    @if ($board['pixelsOff'] !== [])
+                        <div class="mt-2.5 flex items-start gap-1.5 rounded-md bg-info-soft px-2.5 py-2 text-caption leading-normal text-text" data-int-pixels-off>
+                            <x-bs-admin::icon name="ri-information" class="{{ $chipIcon }} mt-0.5 text-info-text" />
+                            <span class="min-w-0 flex-1">{{ __('admin.int.consent_off_pixels', ['tools' => implode(__('admin.int.list_and'), $board['pixelsOff'])]) }}</span>
+                        </div>
+                    @endif
                     <p class="mt-3 border-t border-border-soft pt-2.5 text-caption text-text-muted">
                         {{ __('admin.int.consent_cats') }}
                         <b class="text-text">{{ $board['cats'] === [] ? '—' : implode(' · ', array_map(fn (string $c): string => __('admin.int.cat.'.$c), $board['cats'])) }}</b>
@@ -357,7 +363,12 @@
                         <div class="h-full rounded-full transition-[width] {{ $barTone }}" style="width: {{ min(100, (int) round($kb / 30 * 100)) }}%"></div>
                     </div>
                     <div x-show="info === me" x-cloak class="{{ $callout }} mt-2.5">{{ __('admin.int.cwv_about') }}</div>
-                    <p class="mt-2 text-caption leading-normal text-text-muted">{{ __('admin.int.'.($paused ? 'cwv_note_paused' : ($serverSide ? 'cwv_note_server' : 'cwv_note_browser'))) }}</p>
+                    <p class="mt-2 text-caption leading-normal text-text-muted">{{ __('admin.int.'.match (true) {
+                        $paused => 'cwv_note_paused',
+                        ! $serverSide => 'cwv_note_browser',
+                        $board['pixelsSent'] !== [] => 'cwv_note_server_pixel',
+                        default => 'cwv_note_server',
+                    }, ['tools' => implode(__('admin.int.list_and'), $board['pixelsSent'])]) }}</p>
                     @if ($board['hint'] !== null)
                         <div class="{{ $dangerBox }} mt-2">
                             <x-bs-admin::icon name="ri-alert" class="{{ $chipIcon }} mt-0.5" /><span>{{ $board['hint'] }}</span>
@@ -454,7 +465,7 @@
                 {{-- security checklist --}}
                 @php
                     // paused tools count as none in $board, so on such a plan the consent mode alone decides (as the board draws it)
-                    $consentOk = $consentMode !== 'off' || (! $paused && ! $board['marketingOn']);
+                    $consentOk = $consentMode !== 'off' || (! $paused && ! $board['marketingOn'] && $board['pixelsOff'] === []);
                     $checks = [
                         ['ri-checkbox-circle-fill', 'text-success-text', __('admin.int.sec_signed')],
                         ['ri-checkbox-circle-fill', 'text-success-text', __('admin.int.sec_only_on')],
