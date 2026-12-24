@@ -14,6 +14,7 @@ use App\Modules\Rbac\Models\Permission;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Shared\Contracts\EdgeCache;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Shared\Support\SiteSearchWords;
 use App\Modules\Storefront\EdgeCache\EdgeCachePurges;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -366,6 +367,16 @@ function enableMembers(int $siteId = 1): void
     DB::connection('pgsql_admin')->table('site_modules')->insertOrIgnore([
         ['site_id' => $siteId, 'module_key' => 'users', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()],
     ]);
+}
+
+/**
+ * Fills the shared copy of the platform's name and support channels, as an earlier request would have
+ * (every test starts with an empty cache), and forgets what this process remembers of it.
+ */
+function warmPlatformBrand(): void
+{
+    app(PlatformBrand::class)->name();
+    app()->forgetInstance(PlatformBrand::class);
 }
 
 /**
