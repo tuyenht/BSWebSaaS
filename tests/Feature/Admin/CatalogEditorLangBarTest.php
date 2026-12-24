@@ -363,8 +363,11 @@ it('moves every language\'s address with the main category stored, even when ano
             ->call('toggleCategory', $moved->ulid)->call('setMainCategory', $moved->ulid)->call('save')->assertHasNoErrors();
         expect($path())->not->toBe($first)->toEndWith('/drill-bit');
 
-        // the first tab saves its own filing: the English address follows it back
+        // the first tab keeps its own filing when asked: the English address follows it back
         $tab->set('name', 'Mũi khoan thép')->call('save')->assertHasNoErrors();
+        expect($tab->get('stale'))->not->toBeNull()
+            ->and($path())->not->toBe($first);
+        $tab->call('keepMine')->assertHasNoErrors();
         expect($path())->toBe($first);
     });
 });
