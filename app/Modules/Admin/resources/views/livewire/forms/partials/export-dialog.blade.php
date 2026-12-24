@@ -32,6 +32,7 @@
          x-on:lx-submit.window="submit()">
         <x-bs-admin::alert color="warning">{{ __('leads.export_warn', ['count' => $exportN]) }}</x-bs-admin::alert>
         <p class="m-0 [text-wrap:pretty]">{{ __('leads.export_text', ['count' => $exportN]) }}</p>
+        <p class="m-0 [text-wrap:pretty]">{{ __('leads.export_source_columns') }}</p>
 
         @if (! $exportByCode)
             <div>

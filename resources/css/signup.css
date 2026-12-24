@@ -137,6 +137,11 @@
     line-height: 1.35;
 }
 
+/* a title with no lead under it (a sent or refused report) */
+.su-h--gap {
+    margin-bottom: 12px;
+}
+
 .su-ld {
     margin: 0 0 16px;
     color: var(--muted);
@@ -334,6 +339,29 @@
     border-color: var(--bad);
 }
 
+/* a longer text (board .ta) */
+.su-ta {
+    display: block;
+    width: 100%;
+    min-height: 104px;
+    padding: 12px 14px;
+    border: 1.5px solid var(--bi);
+    border-radius: 8px;
+    background: #fff;
+    color: var(--strong);
+    font: inherit;
+    resize: vertical;
+}
+
+.su-ta::placeholder {
+    color: var(--muted);
+    opacity: 1;
+}
+
+.su-ta.bad {
+    border-color: var(--bad);
+}
+
 /* ticks */
 .su-ck {
     display: flex;
@@ -480,6 +508,12 @@ a.su-btn {
     background: #eef3fb;
     border: 1px solid #c9d8f0;
     color: #1f3b66;
+}
+
+.su-al--ok {
+    background: #ecf7f1;
+    border: 1px solid #b9dfcc;
+    color: #065f46;
 }
 
 .su-al--warn {

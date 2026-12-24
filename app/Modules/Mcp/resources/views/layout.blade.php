@@ -1,8 +1,10 @@
 {{--
     The frame of the MCP consent screens (owner's board «Kết nối Claude Code (MCP)»): the sign-in pages' card
-    and stylesheet, their text-size control, the website the request is about, and no Livewire. $site is null
-    where the screen must not say which website. The console host sends no script policy, so the scripts are
-    inline as on the sign-in pages; every form and link works without them.
+    and stylesheet, their language row with the text-size control, the website the request is about, and no
+    Livewire. $site is null where the screen must not say which website. $query is the request as its address
+    carries it: a language reloads the page with it; null where there is nothing to reload. The console host
+    sends no script policy, so the scripts are inline as on the sign-in pages; every form and link works
+    without them.
 --}}
 <!doctype html>
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
@@ -19,6 +21,7 @@
         html{font-size:14px}
         .auth-page [hidden]{display:none!important}
         .auth-step-where b{color:#1e293b;font-weight:600;overflow-wrap:anywhere}
+        .auth-alert--icon>span{min-width:0;overflow-wrap:anywhere}
         .auth-step-ok .mc-off{color:#475569}
         .auth-submit--big svg{width:18px;height:18px}
         .auth-toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#1e293b;color:#fff;padding:10px 14px;border-radius:10px;font-size:14px;z-index:20}
@@ -33,6 +36,9 @@
         .mc-term span{color:#475569;font-size:13px;line-height:1.45}
         .mc-who{margin:0;font-size:13.5px;color:#334155;line-height:1.5;overflow-wrap:anywhere}
         .mc-who b{color:#1e293b}
+        a.auth-submit{text-align:center;text-decoration:none}
+        .mc-steps{list-style:decimal;margin:0;padding:0 0 0 20px;display:flex;flex-direction:column;gap:6px;color:#334155;font-size:13.5px;line-height:1.5}
+        .mc-steps b{color:#1e293b}
         .mc-sec{margin:0 0 -6px;font-size:13px;font-weight:600;color:#334155}
         .auth-logo-wrap a{min-height:44px;display:inline-flex;align-items:center}
         @media (max-width:767px){.auth-bg{padding:24px 16px}}
@@ -45,6 +51,9 @@
         <div class="auth-orb-1"></div>
         <div class="auth-orb-2"></div>
         <div class="auth-lang">
+            @if ($query !== null)
+                @include('admin::partials.language-links', ['with' => ['consent' => $query]])
+            @endif
             @include('admin::partials.text-size')
         </div>
         <main class="auth-main">

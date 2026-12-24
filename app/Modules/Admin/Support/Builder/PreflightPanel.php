@@ -16,8 +16,8 @@ use App\Modules\Shared\Support\Cast;
  *
  * @phpstan-import-type Item from PublishChecklist
  *
- * @phpstan-type PanelItem array{err: bool, tag: string, text: string, pick: int|null, href: string|null}
- * @phpstan-type Panel array{state: 'ok'|'err'|'warn', title: string, badge: array{n: int, label: string, err: bool}|null, items: list<PanelItem>}
+ * @phpstan-type PanelItem array{err: bool, tag: string, text: string, pick: int|null, at: string|null, href: string|null}
+ * @phpstan-type Panel array{state: 'ok'|'err'|'warn', title: string, parts: string, badge: array{n: int, label: string, err: bool}|null, items: list<PanelItem>}
  */
 final class PreflightPanel
 {
@@ -40,6 +40,7 @@ final class PreflightPanel
         ]);
 
         return [
+            'parts' => implode(' · ', $parts),
             'state' => $items === [] ? 'ok' : ($errors > 0 ? 'err' : 'warn'),
             'title' => Cast::string($items === [] ? __('entries.pf.ready') : __('entries.pf.title', ['parts' => implode(' · ', $parts)])),
             'badge' => $items === [] ? null : [
@@ -56,11 +57,27 @@ final class PreflightPanel
                     'tag' => Cast::string(__($item['level'] === 'err' ? 'entries.pf.tag_err' : 'entries.pf.tag_warn')).($several ? ' · '.LangName::short($item['locale']) : ''),
                     'text' => $item['text'],
                     'pick' => $here ? $item['index'] : null,
+                    // the item of the block's list it is about, opened with the block («images.2»)
+                    'at' => $here ? ($item['at'] ?? null) : null,
                     'href' => ! $here && $there !== null
                         ? $there.($item['index'] !== null ? (str_contains($there, '?') ? '&' : '?').self::PICK.'='.$item['index'] : '')
                         : null,
                 ];
             }, array_slice($items, 0, PublishChecklist::SHOWN)),
         ];
+    }
+
+    /**
+     * How many items the bar's main button names before it publishes («Vẫn đăng»): every one the title says,
+     * an error the website does not stop at included. None while an error of this language stops the
+     * publication ($enforced): the editor refuses it and names the errors.
+     *
+     * @param  list<Item>  $items  PublishChecklist::check()
+     */
+    public static function toAsk(array $items, string $locale, bool $enforced): int
+    {
+        $stops = array_filter($items, static fn (array $item): bool => $item['level'] === 'err' && $item['locale'] === $locale);
+
+        return $enforced && $stops !== [] ? 0 : count($items);
     }
 }

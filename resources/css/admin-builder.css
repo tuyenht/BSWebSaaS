@@ -278,6 +278,35 @@ html.pb-lock body {
     }
 }
 
+/* the main button (board 27:490 `pb3-pub`): the accent, filled; «Vẫn đăng» for ten seconds in the warning
+   colour. Never disabled: while its action is on its way it only reads as waiting */
+.pb-main-b {
+    padding: 0 15px;
+    border-color: transparent;
+    background: var(--color-primary);
+    color: #fff;
+
+    &:hover {
+        background: var(--color-primary);
+        filter: brightness(0.95);
+    }
+
+    &[data-armed],
+    &[data-armed]:hover {
+        background: var(--color-warning-text);
+        color: var(--color-surface);
+    }
+
+    &[aria-busy='true'] {
+        opacity: 0.6;
+        cursor: progress;
+    }
+
+    @media (max-width: 640px) {
+        padding: 0 11px;
+    }
+}
+
 .pb-dot {
     width: 8px;
     height: 8px;
@@ -791,6 +820,116 @@ body.sorting .pb-rows__end {
     }
 }
 
+/* a block hidden from visitors: the struck-through eye after its name (board 27:566) */
+.pb-row__b .pb-row__off {
+    flex: none;
+    display: inline-flex;
+    color: var(--color-warning-text);
+}
+
+/* a block's parts under its row (board 27:574): inside the row's own item, so they go with it when it is
+   dragged; the row's frame and tint stay on its name. Gone while a row is dragged */
+.pb-row:has(> .pb-kids) {
+    position: relative;
+    isolation: isolate;
+    flex-wrap: wrap;
+}
+
+.pb-row:has(> .pb-kids):not(.sortable-ghost) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    border-color: transparent;
+    background: none;
+
+    /* the frame: around the handle and the name, as tall as the name's own lines */
+    &::before {
+        content: '';
+        grid-area: 1 / 1 / 2 / -1;
+        align-self: stretch;
+        z-index: -1;
+        margin: -1px -3px -1px -1px; /* over the row's own end padding, to the edge of the others */
+        border: 1px solid transparent;
+        border-radius: 7px;
+    }
+
+    & > .pb-row__h {
+        grid-area: 1 / 1;
+    }
+
+    & > .pb-row__b {
+        grid-area: 1 / 2;
+    }
+
+    & > :is(.pb-act, .pb-kids) {
+        grid-column: 1 / -1;
+    }
+
+    &:hover::before {
+        background: var(--color-surface-hover);
+    }
+
+    &[data-on]::before {
+        border-color: color-mix(in srgb, var(--color-primary-text) 45%, var(--color-surface));
+        background: color-mix(in srgb, var(--color-primary-text) 8%, var(--color-surface));
+    }
+}
+
+/* the handle's touch area reaches a little over the parts listed under it */
+.pb-row:has(> .pb-kids) > .pb-row__h {
+    z-index: 1;
+}
+
+.pb-kids {
+    position: relative;
+    flex: 0 0 100%;
+    min-width: 0;
+    margin: 4px 0 0;
+    padding: 0;
+    list-style: none;
+
+    body.sorting & {
+        display: none;
+    }
+}
+
+.pb-kid {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 28px;
+    margin-bottom: 1px;
+    padding: 5px 8px 5px 27px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    font: inherit;
+    font-size: var(--text-caption);
+    text-align: start;
+    color: var(--color-text-muted);
+    cursor: pointer;
+
+    & span {
+        flex: 1;
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    &:hover {
+        background: var(--color-surface-hover);
+    }
+
+    &[aria-pressed='true'] {
+        background: color-mix(in srgb, var(--color-primary-text) 10%, var(--color-surface));
+        color: var(--color-primary-text);
+    }
+
+    @media (any-pointer: coarse) {
+        min-height: var(--spacing-control-row);
+        padding-inline-start: calc(var(--spacing-hit) + 2px);
+    }
+}
+
 .pb-act {
     display: none;
     flex: 0 0 100%;
@@ -852,7 +991,7 @@ body.sorting .pb-rows__end {
 
 /* the chosen block's toolbar (board 27:76-81, .pb3-sctw / .pb3-sctb): a wrapper as wide as the frame and
    0 high (it takes back the column's 8px gap), so choosing a block never moves the frame; the bar floats at
-   its top right, at its real size; four buttons a row while they fit, else two rows of two */
+   its top right, at its real size; its buttons in one row while they fit, else rows of three */
 .pb-btbw {
     position: relative;
     z-index: 3;
@@ -897,7 +1036,8 @@ body.sorting .pb-rows__end {
 .pb-btb__b {
     display: grid;
     flex: 0 0 auto;
-    grid-template-columns: repeat(4, var(--spacing-control));
+    grid-auto-flow: column;
+    grid-auto-columns: var(--spacing-control);
     gap: 2px;
 }
 
@@ -913,9 +1053,10 @@ body.sorting .pb-rows__end {
     }
 }
 
-@container (max-width: 200px) {
+@container (max-width: 240px) {
     .pb-btb__b {
-        grid-template-columns: repeat(2, var(--spacing-control));
+        grid-auto-flow: row;
+        grid-template-columns: repeat(3, var(--spacing-control));
     }
 }
 
@@ -1710,6 +1851,273 @@ body.sorting .pb-rows__end {
     }
 }
 
+/* ---- the panel's tabs, items one at a time, picture field and «Trình bày» (board 27:40-42, 743-846) ---- */
+.pb-itabs {
+    display: flex;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 9px;
+    background: var(--color-surface-hover);
+}
+
+.pb-itab {
+    display: inline-flex;
+    flex: 1 1 auto;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 0;
+    min-height: var(--spacing-control);
+    padding: 4px 8px;
+    border-radius: 7px;
+    font-size: var(--text-small);
+    font-weight: 600;
+    color: var(--color-text-muted);
+    cursor: pointer;
+
+    &[aria-selected='true'] {
+        background: var(--color-surface);
+        /* the ring keeps the chosen tab apart from the track where a shadow does not show (dark) */
+        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-primary-text) 45%, transparent);
+        color: var(--color-primary-text);
+    }
+}
+
+.pb-itab:focus-visible,
+.pb-it :focus-visible,
+.pb-ck:focus-visible,
+.pb-kind:focus-visible {
+    outline: 2px solid var(--color-primary-text);
+    outline-offset: 2px;
+}
+
+/* the buttons go under the name when it would be left with too little room beside them */
+.pb-it {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+}
+
+.pb-it__o {
+    display: flex;
+    flex: 1 1 calc(var(--text-small) * 11);
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    min-height: var(--spacing-control-row);
+    border-radius: 6px;
+    text-align: start;
+    color: var(--color-text-strong);
+    cursor: pointer;
+
+    &:hover .pb-it__n {
+        text-decoration: underline;
+    }
+}
+
+.pb-it__no {
+    flex-shrink: 0;
+    min-width: 1.25em;
+    font-size: var(--text-caption);
+    color: var(--color-text-muted);
+}
+
+.pb-it__pic {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--spacing-control-row);
+    height: var(--spacing-control-row);
+    flex-shrink: 0;
+    border-radius: 6px;
+    background: var(--color-surface-hover);
+    object-fit: cover;
+    color: var(--color-text-muted);
+}
+
+/* a name is read whole: it wraps, never cut */
+.pb-it__n {
+    min-width: 0;
+    font-size: var(--text-small);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.pb-it__acts {
+    display: flex;
+    flex-shrink: 0;
+    margin-inline-start: auto;
+}
+
+.pb-it__b {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: calc(var(--spacing-control-row) - 4px);
+    height: var(--spacing-control-row);
+    border-radius: 6px;
+    color: var(--color-text-muted);
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+        background: var(--color-surface-hover);
+    }
+
+    &:disabled {
+        opacity: 0.4;
+        cursor: default;
+    }
+
+    &.pb-it__b--del {
+        color: var(--color-danger-text);
+    }
+}
+
+.pb-pic {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+
+    &.pb-hit {
+        outline: 2px solid var(--color-primary-text);
+        outline-offset: 4px;
+        border-radius: 4px;
+    }
+}
+
+.pb-pic__v {
+    width: 100%;
+    height: 120px;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    background: var(--color-surface-hover);
+    object-fit: cover;
+
+    &.pb-pic__v--none {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        border-style: dashed;
+        border-color: var(--color-border-input);
+        font-size: var(--text-caption);
+        color: var(--color-text-muted);
+    }
+}
+
+/* «Hiện trên mỗi thẻ»: two ticks across, one where the panel is narrow for the text size (board 27 .pb3-ds-cks) */
+.pb-cks {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--text-small) * 9)), 1fr));
+    gap: 6px;
+}
+
+.pb-ck {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    min-height: var(--spacing-control);
+    padding: 6px 10px;
+    border: 1px solid var(--color-border-input);
+    border-radius: 8px;
+    background: var(--color-surface);
+    font-size: var(--text-small);
+    text-align: start;
+    color: var(--color-text-muted);
+    cursor: pointer;
+
+    &:hover {
+        background: var(--color-surface-hover);
+    }
+
+    &[aria-checked='true'] {
+        border-color: color-mix(in srgb, var(--color-primary-text) 45%, transparent);
+        background: color-mix(in srgb, var(--color-primary-text) 10%, var(--color-surface));
+        font-weight: 600;
+        color: var(--color-text-strong);
+    }
+
+    &[aria-checked='true'] > svg {
+        color: var(--color-primary-text);
+    }
+}
+
+.pb-kinds {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.pb-kind {
+    min-height: var(--spacing-control);
+    padding: 4px 12px;
+    border: 1px solid var(--color-border-input);
+    border-radius: 6px;
+    background: var(--color-surface);
+    font-size: var(--text-small);
+    color: var(--color-text);
+    cursor: pointer;
+
+    &:hover {
+        background: var(--color-surface-hover);
+    }
+
+    &[aria-pressed='true'] {
+        border-color: var(--color-primary-text);
+        background: color-mix(in srgb, var(--color-primary-text) 10%, var(--color-surface));
+        box-shadow: inset 0 0 0 1px var(--color-primary-text);
+        font-weight: 600;
+        color: var(--color-primary-text);
+    }
+}
+
+/* «Trình bày»: each group a card with its head, as the board draws them */
+.pb-form .block-look {
+    gap: 12px;
+    margin-top: 0;
+}
+
+.pb-form .block-look__group {
+    gap: 12px;
+    min-width: 0;
+    padding: 12px;
+    border: 1px solid var(--color-border);
+    border-radius: 10px;
+    background: var(--color-surface);
+
+    & > legend {
+        display: flex;
+        float: inline-start; /* a floated legend is laid out inside the card, not on its edge */
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        margin: 0;
+        font-size: var(--text-small);
+        font-weight: 600;
+        color: var(--color-text-strong);
+    }
+}
+
+.pb-form .block-look__setting,
+.pb-form .block-look__anchor {
+    min-width: 0;
+}
+
+/* a long prefix at the largest text goes above its box instead of pushing it out of the card */
+.pb-form .block-look__anchor {
+    flex-wrap: wrap;
+
+    & > .field {
+        flex: 1 1 8rem;
+        min-width: 0;
+    }
+}
+
 /* ---- the three-button «Còn thay đổi chưa lưu» (SweetAlert2, board 27:971): «Ở lại» and «Thoát không
    lưu» as outlines, the second in the danger colour; stacked on a phone ------------------------- */
 .bs-swal-out {
@@ -2011,6 +2419,13 @@ body.sorting .pb-rows__end {
     font-size: calc(0.8125rem + var(--user-text-boost));
     color: var(--color-text-strong);
 }
+/* while the bar's button reads «Vẫn đăng» */
+.pb-pf__arm {
+    margin: 6px 0 0;
+    font-size: calc(0.75rem + var(--user-text-boost));
+    line-height: 1.45;
+    color: var(--color-warning-text);
+}
 .pb-pf__ic {
     color: var(--pf-ink);
 }
@@ -2247,5 +2662,57 @@ a.pb-pf__i {
     &[data-tone='error'] {
         border-color: color-mix(in oklab, var(--color-danger-text) 45%, transparent);
         color: var(--color-danger-text);
+    }
+}
+
+/* «Nội dung lấy tự động» (board 27 .pb3-bpop), over the page at the card clicked */
+.pb-pop {
+    position: absolute;
+    top: 48px;
+    left: 50%;
+    z-index: 12;
+    width: min(440px, calc(100% - 24px));
+    padding: 12px 14px;
+    transform: translateX(-50%);
+    border: 1px solid var(--color-border);
+    border-radius: 10px;
+    background: var(--color-surface);
+    box-shadow: 0 10px 28px rgb(20 30 50 / 0.2);
+    font-size: var(--text-small);
+    line-height: 1.5;
+    color: var(--color-text);
+}
+
+.pb-pop__x {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 6px;
+    color: var(--color-text-muted);
+}
+
+.pb-pop__t {
+    display: flex;
+    gap: 8px;
+    margin: 0 0 10px;
+    padding-right: 40px;
+
+    & svg {
+        margin-top: 0.2em;
+    }
+}
+
+.pb-pop__a {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+
+    & .pb-ib {
+        max-width: 100%;
+        white-space: normal;
     }
 }

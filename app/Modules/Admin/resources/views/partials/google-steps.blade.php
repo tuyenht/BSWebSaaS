@@ -27,7 +27,6 @@
     $ggDoneTint = 'bg-[color-mix(in_srgb,var(--color-success-base)_12%,var(--color-surface))] text-success-text';
     $ggSub = 'text-small leading-normal text-text-muted [overflow-wrap:anywhere]';
     $ggIc = 'size-[calc(1.125rem+var(--user-text-boost))]';
-    $ggSk = 'block animate-pulse rounded bg-surface-hover';
     $ggCall = fn (bool $ok): string => '$wire.sitemapCopied('.($ok ? 'true' : 'false').')';
 
     $ggOk = $gg !== null;
@@ -89,10 +88,10 @@
         <div class="flex flex-col gap-2 p-4">
             {{-- «Đang tải»: while «Thử lại» reads the list again. --}}
             <div wire:loading.flex wire:target="retryGoogleSteps" role="status" class="flex-col gap-2">
-                <span class="{{ $ggSk }} h-5 w-3/5"></span>
-                <span class="{{ $ggSk }} h-[4.125rem]"></span>
-                <span class="{{ $ggSk }} h-[4.125rem]"></span>
-                <span class="{{ $ggSk }} h-[4.125rem]"></span>
+                <x-bs-admin::skeleton class="h-5 w-3/5" />
+                <x-bs-admin::skeleton class="h-[4.125rem]" />
+                <x-bs-admin::skeleton class="h-[4.125rem]" />
+                <x-bs-admin::skeleton class="h-[4.125rem]" />
                 <span class="sr-only">{{ __('admin.gsteps.loading') }}</span>
             </div>
             <div wire:loading.remove wire:target="retryGoogleSteps" class="flex flex-col gap-2">

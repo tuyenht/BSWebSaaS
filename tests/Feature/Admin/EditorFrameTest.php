@@ -462,7 +462,7 @@ describe('products', function (): void {
                 ->assertSet('screen', 'trash')
                 ->assertSee('Sản phẩm này đang ở Thùng rác')
                 ->assertSee('Đã chuyển “Đồ gá hàn” vào Thùng rác.')
-                ->assertSeeHtml('wire:click="undoLast"');
+                ->assertSeeHtml('wire:click="undoLast(');
 
             expect(Product::query()->whereKey($product->id)->exists())->toBeFalse()
                 ->and(Product::onlyTrashed()->whereKey($product->id)->exists())->toBeTrue();
