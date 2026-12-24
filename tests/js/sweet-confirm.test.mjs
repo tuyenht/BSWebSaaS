@@ -18,6 +18,7 @@ dom.window.scrollTo = () => {};
 dom.window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 const { default: Swal } = await import('sweetalert2');
 await import('../../resources/js/sweet-confirm.js');
+await import('../../resources/js/sweet-toast.js');
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (seen) => {
@@ -87,4 +88,12 @@ test('a name with angle brackets is shown as typed, in the title, the text, the 
         assert.equal(await answered(answer), false);
         await until(() => ! Swal.isVisible());
     }
+});
+
+test('a result message asked for with the error icon shows the warning glyph, not the word', async () => {
+    window.bsToast({ text: 'Chưa dịch được', icon: 'error', stay: true });
+    await until(() => Swal.getHtmlContainer()?.textContent.includes('Chưa dịch được'));
+    assert.equal(Swal.getHtmlContainer().textContent.trim(), 'Chưa dịch được');
+    assert.ok(Swal.getHtmlContainer().querySelector('svg path[d^="M12 22C6.47715"]'));
+    Swal.close();
 });
