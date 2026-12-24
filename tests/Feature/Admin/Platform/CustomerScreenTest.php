@@ -461,6 +461,17 @@ it('says in the history that a website follows its customer\'s plan again when i
         ->assertDontSee(__('admin.customers_history_plan_changed', ['from' => 'Chuyên nghiệp', 'to' => 'Chuyên nghiệp']));
 });
 
+it('says in the history that a website\'s plan changed when the two plans only share a name', function (): void {
+    $ulid = trim((string) DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->value('ulid'));
+    DB::connection('pgsql_admin')->table('tenant_history')->insert(['tenant_id' => 1, 'kind' => 'plan_changed',
+        'from_plan_id' => khPlan('pro', 'Chuyên nghiệp'), 'to_plan_id' => khPlan('pro-own', 'Chuyên nghiệp'),
+        'reason' => 'Gói riêng cho website', 'meta' => json_encode(['site' => 'SITEB000000000000000000001', 'site_name' => 'Phụ tùng'])]);
+
+    Livewire::actingAs(khStaff('billing'))->test(Detail::class, ['ulid' => $ulid])
+        ->assertSee(__('admin.customers_history_plan_changed', ['from' => 'Chuyên nghiệp', 'to' => 'Chuyên nghiệp']))
+        ->assertDontSee(__('admin.customers_history_site_follows', ['site' => 'Phụ tùng', 'plan' => 'Chuyên nghiệp']));
+});
+
 it('shows the customer\'s history newest first, who made each change, and older rows on request', function (): void {
     $staff = khStaff('billing');
     $hien = User::factory()->create(['name' => 'Trần Thu Hà']);

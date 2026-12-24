@@ -22,7 +22,7 @@
         $feature = $h['feature'] === null ? '' : (FeatureRegistry::all()[$h['feature']]['name'] ?? $h['feature']);
         $what = match ($h['kind']) {
             // a website whose own plan ended on the plan its customer has: nothing changed but whose plan it is
-            'plan_changed' => $h['site'] !== null && $h['to'] !== null && $h['from'] === $h['to']
+            'plan_changed' => $h['site'] !== null && $h['same_plan']
                 ? __('admin.customers_history_site_follows', ['site' => $site, 'plan' => $h['to']])
                 : __('admin.customers_history_plan_changed', ['from' => $h['from'] ?? $noPlan, 'to' => $h['to'] ?? $noPlan]),
             'customer_created' => $h['to'] === null ? __('admin.customers_history_customer_created_no_plan') : __('admin.customers_history_customer_created', ['plan' => $h['to']]),
