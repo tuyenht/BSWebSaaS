@@ -120,7 +120,9 @@ final readonly class ErrorReporter
         $code = (int) $event->task->exitCode;
 
         if ($code === 0) {
-            $this->guarded(fn () => $this->counter->takeCommandReported(self::commandName($event->task)));
+            $this->guarded(function () use ($event): void {
+                $this->counter->takeCommandReported(self::commandName($event->task));
+            });
 
             return;
         }
