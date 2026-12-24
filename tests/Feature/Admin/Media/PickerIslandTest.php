@@ -246,7 +246,8 @@ it('opens the picker from the hosts\' buttons as an island call', function (stri
     expect(substr_count($source, 'wire:island="mediaPicker" wire:click="open'))->toBe($count);
 })->with([
     'entry cover' => ['livewire/entries/editor.blade.php', 2],
-    'block picture' => ['livewire/entries/partials/prop-input.blade.php', 1],
+    // the button of an empty picture field, and the one on the picture itself
+    'block picture' => ['livewire/entries/partials/prop-input.blade.php', 2],
     'block background' => ['livewire/entries/partials/block-look.blade.php', 2],
     'product pictures' => ['livewire/catalog/editor.blade.php', 3],
     'share picture' => ['livewire/seo-settings.blade.php', 2],
