@@ -35,8 +35,8 @@ use stdClass;
  * page's transaction usable; one that took that transaction down with it (the connection lost) is thrown on.
  * With no current website the answer is None.
  *
- * An unpaid order is Late, not over, while its subscription waits: ExpireBilling gives a late transfer its
- * days, then ends the subscription and leaves the website on the free plan, or paused (TrialSiteGuard). The
+ * An unpaid order is Late, not over, while a transfer sent now still starts its plan (lateUntil()). Nothing is
+ * told after that, while staff confirm what came in time: ExpireBilling gives them their days, then ends the subscription and leaves the website on the free plan, or paused (TrialSiteGuard). The
  * time to pay told here and in CustomerBilling (payment(), orders(), order()) is deadline().
  */
 final readonly class FirstPayment
@@ -174,6 +174,7 @@ final readonly class FirstPayment
         $deadline = self::deadline($row->expires_at, $row->plan_made)->setTimezone(SiteTime::DEFAULT_ZONE);
 
         return match (true) {
+            $now->greaterThan(self::lateUntil($row->expires_at, $row->plan_made)) => FirstPaymentState::None,
             $row->status === 'expired', $deadline->lessThanOrEqualTo($now) => FirstPaymentState::Late,
             $deadline->toDateString() === $now->toDateString() => FirstPaymentState::DueToday,
             $deadline->toDateString() === $now->addDay()->toDateString() => FirstPaymentState::DueTomorrow,

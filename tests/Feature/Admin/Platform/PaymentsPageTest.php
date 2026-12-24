@@ -652,6 +652,21 @@ it('reads the time to pay by the calendar day in Vietnam', function (int $daysOl
     'its last day, past the hour it was due' => [14, 'badge_late', fn (): string => __('admin.payments.due_late', ['date' => '24/12'])],
 ]);
 
+it('names the last day of late money by Vietnam\'s calendar, with the hour only where a plan is given up during it', function (string $lateUntil, string $said): void {
+    $order = ['status' => 'open', 'pay_until' => CarbonImmutable::parse('2026-12-17 02:00', 'Asia/Ho_Chi_Minh'), 'late_until' => CarbonImmutable::parse($lateUntil)->utc()];
+    expect(Index::due($order, PaymentDesk::WAITING, CarbonImmutable::parse('2026-12-20 08:00', 'UTC'))['note'])
+        ->toBe(__('admin.payments.due_late', ['date' => $said]));
+})->with([
+    'all of the day' => ['2026-12-24T23:59:59.999999+07:00', '24/12'],
+    'to an hour' => ['2026-12-24T09:30:00+07:00', '09:30 24/12'],
+]);
+
+it('counts the late days of an order due early in the morning in Vietnam from that day, not from UTC\'s', function (): void {
+    expect(PaymentDesk::lateUntil('2026-12-16 19:00:00+00')->equalTo(CarbonImmutable::parse('2026-12-24T23:59:59.999999+07:00')))->toBeTrue()
+        ->and(PaymentDesk::lateUntil('2026-12-17 16:59:59+00')->equalTo(CarbonImmutable::parse('2026-12-24T23:59:59.999999+07:00')))->toBeTrue()
+        ->and(PaymentDesk::lateUntil('2026-12-17 17:00:00+00')->equalTo(CarbonImmutable::parse('2026-12-25T23:59:59.999999+07:00')))->toBeTrue();
+});
+
 it('finds nothing in plain words, and prints what was typed and what a customer is called as text', function (): void {
     DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['name' => '<script>alert(1)</script>']);
     payOrder('K7M2QX9P');

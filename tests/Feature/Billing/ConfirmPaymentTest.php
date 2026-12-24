@@ -477,10 +477,10 @@ it('keeps for staff the money of an order of services received a minute after it
         ->and(cpCheckout($opened)->status)->toBe('open');
 });
 
-/** A first plan never paid, made 20 days ago, its order due at $due. */
-function cpOldFirstPlan(CarbonImmutable $due): string
+/** A first plan never paid, made 20 days ago or at $made, its order due at $due. */
+function cpOldFirstPlan(CarbonImmutable $due, ?CarbonImmutable $made = null): string
 {
-    $made = CarbonImmutable::now()->subDays(20);
+    $made ??= CarbonImmutable::now()->subDays(20);
     $plan = cpSubscription('pending');
     $ulid = cpCheckoutOf($plan, 'new');
     DB::connection('pgsql_admin')->transaction(function ($admin) use ($plan, $made): void {
@@ -507,8 +507,19 @@ it('holds a first plan to its late days by the bank\'s time, though the pass tha
     'a minute later' => [1, ConfirmedPayment::RECORDED, 'late', 'pending'],
 ]);
 
-it('ends a first plan never paid once the last day of its late days is over in Vietnam, and not during it', function (int $minutes, int $ended): void {
-    cpOldFirstPlan(CarbonImmutable::now('Asia/Ho_Chi_Minh')->startOfDay()->subDays(ExpireBilling::LATE_DAYS)->subMinutes($minutes)->utc());
+it('takes no money for a first plan past the moment it is given up, though its order was due later, and names no late days', function (int $minutes, string $result, ?string $why): void {
+    $staff = cfpStaff();
+    // made 28 days and an hour ago: given up an hour ago, its last order due only yesterday
+    $given = CarbonImmutable::now()->startOfMinute()->subHour();
+    $ulid = cpOldFirstPlan($given->subDay(), $given->subDays(ExpireBilling::PENDING_MAX_DAYS));
+
+    $done = app(ConfirmPayment::class)->handle($staff, $ulid, 328_900, 'FTFIRST', $given->addMinutes($minutes));
+
+    expect([$done->result, $done->why])->toBe([$result, $why]);
+})->with(['that minute' => [0, ConfirmedPayment::APPLIED, null], 'a minute later' => [1, ConfirmedPayment::RECORDED, 'ended']]);
+
+it('ends a first plan never paid once staff had their days after its late days, and not during them', function (int $minutes, int $ended): void {
+    cpOldFirstPlan(CarbonImmutable::now('Asia/Ho_Chi_Minh')->startOfDay()->subDays(ExpireBilling::LATE_DAYS + ExpireBilling::CONFIRM_DAYS)->subMinutes($minutes)->utc());
 
     expect(app(ExpireBilling::class)->pendingSubscriptions())->toBe($ended);
 })->with(['due as that day began' => [0, 0], 'due the day before' => [1, 1]]);

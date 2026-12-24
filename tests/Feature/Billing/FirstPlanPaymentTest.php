@@ -189,9 +189,14 @@ it('never gives a first plan ordered again a deadline past the day its subscript
         ->and(fppAs($owner, 1, fn (CustomerBilling $b, User $u) => $b->order($u, $ulid)['order']['expires_at'])->getTimestamp())->toBe($at);
 });
 
-it('is late while an expired order\'s plan still waits, and says nothing once the plan does not', function (): void {
-    fppOrder(order: ['status' => 'expired', 'expires_at' => now()->subHour()]);
+it('is late while a transfer still starts an expired order\'s plan, and says nothing once none does', function (): void {
+    $midnight = now('Asia/Ho_Chi_Minh')->startOfDay()->subDays(7)->utc();
+    fppOrder(order: ['status' => 'expired', 'created_at' => now()->subDays(16), 'expires_at' => $midnight]);
     expect(fppState()['state'])->toBe(FirstPaymentState::Late);
+
+    // its late days are over, staff may still confirm what came during them
+    fppOrder(order: ['status' => 'expired', 'created_at' => now()->subDays(15), 'expires_at' => $midnight->copy()->subMinute()]);
+    expect(fppState()['state'])->toBe(FirstPaymentState::None);
 
     fppOrder(order: ['status' => 'expired', 'created_at' => now()->subHours(3), 'expires_at' => now()->subHour()], plan: ['status' => 'cancelled']);
     expect(fppState()['state'])->toBe(FirstPaymentState::None);

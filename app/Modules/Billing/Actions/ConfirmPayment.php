@@ -383,6 +383,8 @@ final readonly class ConfirmPayment
             $why = match (true) {
                 ! $payable => Cast::string($checkout->status),
                 $ended => 'ended',
+                // cut short by the day its plan is given up, and not by its own late days
+                $late && $receivedAt->lessThanOrEqualTo(PaymentDesk::lateUntil($row->expires_at)) => 'ended',
                 $late => 'late',
                 default => 'changed',
             };
