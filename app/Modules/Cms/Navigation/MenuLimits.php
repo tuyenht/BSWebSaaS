@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Cms\Navigation;
 
 use App\Modules\Cms\Models\MenuAssignment;
+use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Theme\Theming\MenuAreas;
 
 /**
@@ -30,6 +31,30 @@ final class MenuLimits
         return self::fromAssignments($menuId, $rows->map(fn (MenuAssignment $row): array => [
             'region' => $row->region_key, 'locale' => $row->locale, 'menu' => $row->menu_id, 'follows' => $row->same_as_region,
         ])->all());
+    }
+
+    /**
+     * How many levels the menu's items take in a place (one query). One that opens large panels
+     * ($panels) draws what is under a panel item inside the panel, so those items do not count there.
+     */
+    public static function levelsIn(int $menuId, bool $panels): int
+    {
+        $items = MenuItem::query()->where('menu_id', $menuId)->get(['id', 'parent_id', 'meta'])->keyBy('id');
+        $deep = 0;
+        foreach ($items as $item) {
+            $level = 1;
+            $covered = false;
+            // bounded: a parent loop in stored data must not hang the request
+            for ($up = $items->get($item->parent_id ?? 0); $up !== null && $level <= MenuRules::ITEMS_MAX; $up = $items->get($up->parent_id ?? 0)) {
+                $level++;
+                $covered = $covered || ($panels && is_array($up->meta['mega'] ?? null));
+            }
+            if (! $covered) {
+                $deep = max($deep, $level);
+            }
+        }
+
+        return $deep;
     }
 
     /**

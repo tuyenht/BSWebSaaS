@@ -9,7 +9,9 @@ use App\Modules\Admin\Support\Dashboard\StatCards;
 use App\Modules\Admin\Support\Dashboard\StorageCard;
 use App\Modules\Admin\Support\Dashboard\TrialRoom;
 use App\Modules\Admin\Support\GoogleSteps;
+use App\Modules\Admin\Support\SiteReopenedNotice;
 use App\Modules\Admin\Support\UpgradeInvitation;
+use App\Modules\Billing\Support\PauseReason;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\UserPreferences;
@@ -66,11 +68,36 @@ final class Dashboard extends Component
     /** 'success', or 'error' for a card that still does not read after "Thử lại" (it stays until closed). */
     public string $toastTone = 'success';
 
+    /** «Website đã mở lại»: the member's sign-in opened the website again, said on this visit until put away. */
+    #[Locked]
+    public bool $reopened = false;
+
+    /** After how many days without a visit it had been paused; null: for another reason, or not known. */
+    #[Locked]
+    public ?int $reopenedIdleDays = null;
+
     /** The card "Thử lại" was pressed on, for this request only (render() says how it went). */
     private ?string $retried = null;
 
     /** Whether the platform invites upgrades, read once per request for the locked cards (null: not read yet). */
     private ?bool $invites = null;
+
+    public function mount(): void
+    {
+        $siteId = app(CurrentSite::class)->id();
+        if (SiteReopenedNotice::take(request(), $siteId)) {
+            $this->reopened = true;
+            $this->reopenedIdleDays = app(PauseReason::class)->idleDays($siteId);
+        }
+    }
+
+    /** «Đã hiểu» on «Website đã mở lại»: the line goes, the focus moves to the page title. */
+    public function ackReopened(): void
+    {
+        $this->actor();
+        $this->reopened = false;
+        $this->dispatch('dash-focus', id: 'tq-h1');
+    }
 
     /**
      * "Thử lại" on a card: the next render reads it again (every card is read on each render).

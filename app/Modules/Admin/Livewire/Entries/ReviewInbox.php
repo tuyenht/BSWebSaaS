@@ -15,6 +15,7 @@ use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\SchedulePastException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Routing\SectionResolver;
@@ -268,11 +269,13 @@ final class ReviewInbox extends Component
     public function updatedSearch(): void
     {
         $this->resetList();
+        $this->keepFocus();
     }
 
     public function updatedSectionFilter(): void
     {
         $this->resetList();
+        $this->keepFocus();
     }
 
     public function updatedSort(): void
@@ -292,6 +295,17 @@ final class ReviewInbox extends Component
         $this->search = '';
         $this->sectionFilter = '';
         $this->resetList();
+        $this->keepFocus(cleared: true);
+    }
+
+    /**
+     * The keyboard goes to the open tab when the control just used went away: «Xóa lọc» itself ($cleared),
+     * or the search field and the filter, which an empty tab (one card) does not have.
+     */
+    private function keepFocus(bool $cleared = false): void
+    {
+        $gone = $cleared ? '' : " && document.querySelector('[data-inbox-empty]')";
+        $this->js("if (document.activeElement === document.body{$gone}) document.querySelector('[data-inbox-tabs] [aria-pressed=true]')?.focus()");
     }
 
     /** Open a post in the reader (only one that is actually in this person's queue). */
@@ -391,8 +405,8 @@ final class ReviewInbox extends Component
         $locale = app(SiteLocale::class)->default();
         try {
             $why = app(SaveEntrySeo::class)->handle($entry, $this->actor(), $locale, $this->seoTitle, $this->seoDescription, $this->seoSeen);
-        } catch (AuthorizationException) {
-            $this->addError('seo', __('admin.wfb.err_forbidden'));
+        } catch (AuthorizationException $refused) {
+            $this->addError('seo', SectionReadOnlyException::said($refused) ?? __('admin.wfb.err_forbidden'));
 
             return;
         }
@@ -716,8 +730,8 @@ final class ReviewInbox extends Component
             $this->addError('inbox', __('admin.inbox.err_stale'));
 
             return null;
-        } catch (AuthorizationException) {
-            $this->addError('inbox', __('admin.wfb.err_forbidden'));
+        } catch (AuthorizationException $refused) {
+            $this->addError('inbox', SectionReadOnlyException::said($refused) ?? __('admin.wfb.err_forbidden'));
 
             return null;
         } catch (EntryNotGovernedException) {
@@ -756,8 +770,8 @@ final class ReviewInbox extends Component
             app(ApplyEntryWorkflowTransition::class)->handle($entry, $locale, $this->actor(), $key, $note, $assignTo);
         } catch (InvalidTransitionException) {
             return Cast::string(__('admin.inbox.err_stale'));
-        } catch (AuthorizationException) {
-            return Cast::string(__('admin.wfb.err_forbidden'));
+        } catch (AuthorizationException $refused) {
+            return SectionReadOnlyException::said($refused) ?? Cast::string(__('admin.wfb.err_forbidden'));
         } catch (IncompleteLegalDocumentException $refused) {
             return $refused->getMessage();   // names what the document still lacks
         } catch (RouteConflictException) {
