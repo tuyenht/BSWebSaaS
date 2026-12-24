@@ -6,8 +6,12 @@
     Names, paths and descriptions are only ever shown as text.
 --}}
 @php
-    $u = fn (string $key, array $r = []): string => __('categories.ui_'.$key, $r);
-    $supWhy = __('categories.reason_support_session');
+    // a section with words of its own («Loại văn bản» for «Chuyên mục») reads them, every other the general ones
+    $words = fn (string $key, array $r = []): string => \App\Modules\Admin\Support\SectionWords::text($section, 'categories.'.$key, $r);
+    $u = fn (string $key, array $r = []): string => $words('ui_'.$key, $r);
+    $supWhy = $words('reason_support_session');
+    // only documents must keep a type (kindRequired): no other section's page carries the sentence
+    $kindWhy = $section === \App\Modules\Cms\Support\LegalDocumentSection::KEY ? $words('reason_document_kind_required') : '';
     $j = fn (string $text): string => \Illuminate\Support\Js::from($text)->toHtml();
     $noun = $products ? $u('noun_products') : $u('noun_posts');
     $layoutName = fn (?string $name): string => $name === null ? $u('tpl_default') : (\Illuminate\Support\Facades\Lang::has('categories.ui_layout_'.$name) ? $u('layout_'.$name) : $name);
@@ -16,7 +20,7 @@
 <div class="@container">
 @if ($state !== 'data')
     <div class="mx-auto flex w-full max-w-[1400px] flex-col gap-4">
-        <x-bs-admin::screen-head :title="$label !== '' ? __('categories.title', ['section' => $label, 'lower' => mb_strtolower($label)]) : $u('crumb')"
+        <x-bs-admin::screen-head :title="$label !== '' ? $words('title', ['section' => $label, 'lower' => mb_strtolower($label)]) : $u('crumb')"
             :crumb="$label !== '' ? [['label' => $label, 'url' => $listUrl], ['label' => $u('crumb')]] : [['label' => $u('crumb')]]" :guide="false" />
         <x-bs-admin::card>
             <div class="mx-auto flex max-w-xl flex-col items-center gap-3 py-8 text-center">
@@ -52,27 +56,52 @@
         $texts = collect([
             'netFail', 'retry', 'reload', 'reloaded', 'filtered', 'moved', 'movedUnder', 'movedInto', 'movedOut', 'undone',
             'mvHere', 'mvLockDepth', 'mvLock', 'mvLevel', 'mvTop', 'mvUnder', 'cxOk', 'mvPick', 'mvGoTop', 'mvGoUnder', 'mvGo',
-            'cxTitle', 'cxText', 'cxLine', 'nounProducts', 'nounPosts', 'mergeTitle', 'delTitle', 'mergeLead', 'nKids', 'and',
+            'cxTitle', 'cxText', 'cxLine', 'cxTrashLine', 'nounProducts', 'nounPosts', 'mergeTitle', 'delTitle', 'mergeLead', 'nKids', 'and',
             'delLead', 'delLeadNone', 'noProducts', 'noPosts', 'home', 'fxPagesKids', 'fxPage', 'fxItemsMove', 'fxItemsDetach',
-            'fxRedirects', 'fxMenu', 'fxKidsUp', 'outer', 'mergeOk', 'delOk', 'mergeOkItems', 'delOkMany', 'andItems', 'delAnd',
-            'delMoveItems', 'delDetachItems', 'pickTarget', 'cxLeaveTitle', 'cxLeaveLine', 'merged', 'deletedKids', 'deleted',
+            'fxRedirects', 'fxMenu', 'fxMenuOne', 'fxMenuLost', 'fxMenuLostOne', 'fxMenuLostBelow', 'fxMenuLostBelowOne', 'fxMenuPick', 'fxMenuMerge', 'fxKidsUp', 'outer', 'mergeOk', 'delOk', 'mergeOkItems', 'delOkMany', 'andItems', 'delAnd',
+            'delMoveItems', 'delDetachItems', 'pickTarget', 'mergeInto', 'attached', 'scopeLegend', 'scopeAsk', 'scopePick', 'scopeFollow', 'scopeWider', 'cxLeaveTitle', 'cxLeaveLine', 'cxLeaveTrashTitle', 'cxLeaveTrashLine', 'cxLeaveTrashNote', 'merged', 'deletedKids', 'deleted',
             'movedItems', 'movedItemsTo', 'detachedItems', 'tooDeepAdd', 'editTitle', 'addChildTitle', 'addTitle', 'lineSrc',
-            'lineFull', 'lineEmpty', 'slugPage', 'slugAuto', 'slugKeep', 'slugWarn', 'outerOpt', 'unsavedTitle', 'unsavedText',
+            'lineFull', 'lineEmpty', 'lineSrcAi', 'lineEmptyAi', 'lineAi', 'lineStale', 'stAi', 'stStale', 'slugPage', 'slugAuto', 'slugKeep', 'slugWarn', 'outerOpt', 'unsavedTitle', 'unsavedText',
             'unsavedDrop', 'unsavedSave', 'saved', 'added', 'copied', 'example', 'tplGone', 'lockedOpt', 'onSave', 'saveMove',
             'cxSaveTitle', 'save', 'stFull', 'stEmpty', 'stMiss', 'langProg',
             'bandTop', 'bandBot', 'bandShortNone', 'bandShortOwnN', 'bandShortOwnEmpty', 'bandShortDefN', 'bandShortDefEmpty',
             'bandNoneT', 'bandNoneS', 'bandEmptyOwn', 'bandEmptyDef', 'bandEmptyS', 'bandOwnT', 'bandOwnS', 'bandDefT', 'bandDefS',
             'bandHintOwnHas', 'bandHintOwnEmpty', 'bandHintDef', 'bandOptDefHas', 'bandOptDefNone', 'bandDrop', 'bandPage', 'bandPageAny',
             'bandOpening', 'bandMapAria', 'bandItem', 'bandItems',
-        ])->mapWithKeys(fn (string $k): array => [$k => $u(\Illuminate\Support\Str::snake($k))])->all();
+        ])->mapWithKeys(fn (string $k): array => [$k => $u(\Illuminate\Support\Str::snake($k))])
+            ->merge(['inTrash' => $u($products ? 'in_trash_products' : 'in_trash_posts'), 'heldItems' => $u($products ? 'held_products' : 'held_posts')])->all();
+        // «Dịch» in the drawer (partials/ai-form-fill, resources/js/admin-ai-fill.js); support staff see it off
+        $aiOn = $ai !== null && $ai['on'] && ! $ai['locked'];
+        $aiJs = $ai === null ? null : [
+            'main' => 'name', 'on' => $ai['on'] && ! $support, 'locked' => $ai['locked'], 'left' => $ai['left'], 'lots' => $ai['lots'], 'per' => 3,
+            'limitWhy' => $words('reason_outside_category_limits'),
+            'w' => [
+                'toMany' => __('entries.ai.to_many'),
+                'toOne' => __('entries.ai.to_one'),
+                'busy' => __('entries.ai.busy'),
+                'off' => $support ? $supWhy : __('entries.ai.off'),
+                'failed' => __('entries.ai.err_failed'),
+                'quota' => __('entries.ai.quota'),
+                'quotaOut' => __('entries.ai.quota_out'),
+                // bought words carry over, so with any left the sentence no longer says «trong tháng»
+                'quotaTip' => $u('ai_quota_tip'.($ai['lots'] > 0 ? '_lots' : '').($ai['plan'] !== '' ? '' : '_no_plan'), ['plan' => $ai['plan']]),
+                'need' => $u('ai_need', ['name' => $langNames[$main]]),
+                'full' => $u('ai_full'),
+                'short' => __('admin.ai_form.short'),
+                'tip' => __('admin.ai_form.tip'),
+                'done' => __('admin.ai_form.done'),
+                'locked' => __('media.drw.ai_lock_toast'),
+                'close' => __('admin.close'),
+            ],
+        ];
         $config = [
             'section' => $screen['section']['key'], 'label' => $label, 'main' => $main, 'locales' => $locales, 'langNames' => $langNames,
             'bases' => $bases, 'layouts' => $layouts, 'detailLayouts' => $detailLayouts, 'products' => $products, 'canManage' => $canManage, 'limits' => $screen['limits'], 'texts' => $texts,
-            'support' => $support, 'supportWhy' => $supWhy,
+            'support' => $support, 'supportWhy' => $supWhy, 'ai' => $aiJs, 'aiLines' => $aiOn,
             'bandSite' => $bandSite, 'bandUrl' => $bandUrl, 'open' => $open, 'flash' => $flash,
         ];
         // a few names to start from, for the standard sections (a section of the website's own has none)
-        $exampleSet = ['posts' => 'n', 'services' => 's', 'projects' => 'j', 'catalog' => 'p'][$screen['section']['key']] ?? null;
+        $exampleSet = ['posts' => 'n', 'services' => 's', 'projects' => 'j', 'legal_documents' => 'n', 'catalog' => 'p'][$screen['section']['key']] ?? null;
         $examples = $exampleSet === null ? [] : array_map(fn (int $i): string => 'ex_'.$exampleSet.$i, [1, 2, 3]);
         $namePh = $u($examples[0] ?? ($products ? 'ex_p1' : 'ex_n1'));
         $roleText = $support ? $u('role_text_support') : ($limitNames !== null ? $u('role_text_limited', ['list' => implode(', ', $limitNames)]) : $u('role_text'));
@@ -85,10 +114,10 @@
     @endphp
     <div x-ignore wire:ignore.self data-bs-lazy="bsCategories" x-data="bsCategories(@js($config))" x-on:category-cover-picked.window="coverPicked($event.detail)"
         class="mx-auto flex w-full max-w-[1400px] flex-col gap-4">
-        <x-bs-admin::screen-head :title="__('categories.title', ['section' => $label, 'lower' => $lowerLabel])"
+        <x-bs-admin::screen-head :title="$words('title', ['section' => $label, 'lower' => $lowerLabel])"
             :crumb="[['label' => $label, 'url' => $listUrl], ['label' => $u('crumb')]]"
             :desc="$products ? $u('desc_products') : $u('desc_posts', ['section' => $lowerLabel])"
-            :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print($products ? 'catalog_cats' : 'cats', __('categories.title', ['section' => $label, 'lower' => $lowerLabel]), fill: ['list' => $support || $limitNames === null ? '' : implode(', ', $limitNames)])">
+            :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print($products ? 'catalog_cats' : 'cats', $words('title', ['section' => $label, 'lower' => $lowerLabel]), fill: ['list' => $support || $limitNames === null ? '' : implode(', ', $limitNames)], section: $section)">
             <x-bs-admin::button class="shrink-0" x-on:click="openAdd(null)" aria-disabled="{{ $off }}" :title="$offWhy" data-guide="add"
                 :label="$u('add')" :short="__('admin.list.add_short')">
                 <x-bs-admin::icon name="ri-add" class="size-4" />
@@ -219,11 +248,11 @@
                                 $n = $r['node'];
                                 $isRoot = $n['locked'];
                                 $missing = array_values(array_filter($locales, fn (string $c): bool => $c !== $main && ! (isset($n['names'][$c], $n['slugs'][$c]))));
-                                $alt = collect($n['names'])->except($main)->filter()->map(fn (string $v, string $c): string => strtoupper($c).' '.$v)->implode(' · ');
+                                $alt = collect($n['names'])->except($main)->filter()->map(fn (string $v, string $c): string => \App\Modules\Admin\Support\LangName::short($c).': '.$v)->implode(' · ');
                                 $count = $n['items'] > 0 ? $n['items'].' '.$noun : ($products ? $u('no_products') : $u('no_posts'));
                                 $slug = '/'.($n['slugs'][$main] ?? '');
                                 $tpl = $layoutName($n['listTemplate']);
-                                $lockWhy = ! $isRoot && ! $n['movable'] ? __('categories.reason_outside_category_limits') : null;
+                                $lockWhy = ! $isRoot && ! $n['movable'] ? $words('reason_outside_category_limits') : null;
                                 $data = collect($n)->only(['key', 'parent', 'name', 'names', 'slugs', 'descriptions', 'seoTitles', 'seoDescriptions', 'trail', 'listTemplate', 'detailTemplate', 'cover', 'items', 'locked', 'editable', 'movable', 'bands'])->all();
                                 $canChild = $canManage && ! $support && $r['level'] < $depth;
                                 $changeOff = $lockWhy !== null || ! $canManage || $support;
@@ -350,7 +379,7 @@
                                         'inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-surface px-3 text-small whitespace-nowrap text-text hover:bg-surface-hover any-pointer-coarse:min-h-hit',
                                         'aria-pressed:border-primary-text aria-pressed:bg-primary-soft aria-pressed:font-semibold aria-pressed:text-primary-text',
                                     ])>
-                                    <span class="lb-dot" x-bind:data-k="pan && langSt('{{ $c }}') === 'full' ? null : (pan && langSt('{{ $c }}') === 'empty' ? 'empty' : 'partial')" aria-hidden="true"></span>
+                                    <span class="lb-dot" x-bind:data-k="langDot('{{ $c }}')" aria-hidden="true"></span>
                                     <span class="@max-[18.75rem]:hidden">{{ $langNames[$c] }}</span><span class="hidden @max-[18.75rem]:inline">{{ strtoupper($c) }}</span>
                                     @if ($c === $main)<span class="lb-star" title="{{ __('admin.lb.source_tip') }}"><x-bs-admin::icon name="ri-star-fill" class="!size-[calc(0.8125rem+var(--user-text-boost))]" /></span>@endif
                                 </button>
@@ -371,7 +400,7 @@
                                 @foreach ($locales as $c)
                                     <button type="button" data-cm-lang-row x-show="langHit('{{ $c }}')" x-on:click="langGo('{{ $c }}')" x-bind:aria-current="(cur === '{{ $c }}').toString()"
                                         class="grid min-h-hit w-full cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 rounded px-2.5 py-1.5 text-start text-text hover:bg-surface-hover aria-[current=true]:bg-primary-soft">
-                                        <span class="lb-dot" x-bind:data-k="pan && langSt('{{ $c }}') === 'full' ? null : (pan && langSt('{{ $c }}') === 'empty' ? 'empty' : 'partial')" aria-hidden="true"></span>
+                                        <span class="lb-dot" x-bind:data-k="langDot('{{ $c }}')" aria-hidden="true"></span>
                                         <span class="min-w-0"><b class="font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $langNames[$c] }}</b><small class="block text-caption text-text-muted" x-text="langState('{{ $c }}'){{ $c === $main ? ' + '.$j(' · '.$u('st_src')) : '' }}"></small></span>
                                         @if ($c === $main)<span class="lb-star" title="{{ __('admin.lb.source_tip') }}"><x-bs-admin::icon name="ri-star-fill" class="!size-[calc(0.8125rem+var(--user-text-boost))]" /></span>@else<span></span>@endif
                                     </button>
@@ -385,9 +414,13 @@
                                     </x-slot:foot>
                                 @endif
                             </x-bs-admin::lang-panel>
+                            @if ($ai !== null)
+                                @include('admin::partials.ai-form-fill', ['bar' => $ai, 'id' => 'cm-ai', 'label' => __('entries.ai.to_many', ['count' => count($locales) - 1]), 'lockNote' => __('media.drw.ai_lock_note')])
+                            @endif
                         </div>
-                        <p class="flex items-start gap-2 rounded px-3 py-2 text-small leading-normal" x-bind:class="lineWarn ? 'bg-warning-soft text-warning-text' : 'border border-border bg-surface-muted text-text'">
-                            <span x-show="!lineWarn"><x-bs-admin::icon name="ri-information" class="mt-0.5 size-4 shrink-0" /></span>
+                        <p class="flex items-start gap-2 rounded px-3 py-2 text-small leading-normal" x-bind:class="{ warn: 'bg-warning-soft text-warning-text', ai: 'bg-info-soft text-info-text' }[lineTone] || 'border border-border bg-surface-muted text-text'">
+                            <span x-show="lineTone === 'src'"><x-bs-admin::icon name="ri-information" class="mt-0.5 size-4 shrink-0" /></span>
+                            <span x-show="lineTone === 'ai'" x-cloak><x-bs-admin::icon name="ri-sparkling-2" class="mt-0.5 size-4 shrink-0" /></span>
                             <span x-show="lineWarn" x-cloak><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 size-4 shrink-0" /></span>
                             <span x-text="pan ? lineText : ''"></span>
                         </p>
@@ -397,8 +430,8 @@
                 <div class="flex flex-col gap-1.5">
                     <label for="cm-name" class="text-small font-semibold text-text-strong">{{ $u('f_name') }} <span class="text-danger-text" aria-hidden="true">*</span>@if ($multi) <x-bs-admin::lang-chip :code="$main" x="cur" />@endif</label>
                     <x-bs-admin::input id="cm-name" maxlength="{{ $screen['limits']['name'] }}" aria-required="true" aria-describedby="cm-name-m" x-model="fName"
-                        x-bind:dir="'ltr'" x-on:blur="pan && cur === {{ $j($main) }} && (pan.touched = true)" x-bind:aria-invalid="pan && nameBad ? 'true' : null" placeholder="{{ $namePh }}" />
-                    <p id="cm-name-m" x-show="pan && nameBad" role="alert" class="text-small text-danger-text">{{ __('categories.reason_name_invalid') }}</p>
+                        x-bind:dir="'ltr'" x-on:blur="pan && cur === {{ $j($main) }} && (pan.touched = true)" x-bind:aria-invalid="pan && nameBad ? 'true' : null" x-bind:readonly="aiHeld(cur)" x-bind:aria-busy="aiWait.includes(cur) ? 'true' : null" placeholder="{{ $namePh }}" />
+                    <p id="cm-name-m" x-show="pan && nameBad" role="alert" class="text-small text-danger-text">{{ $words('reason_name_invalid') }}</p>
                     <p x-show="!(pan && nameBad)" class="text-small text-text-muted">{{ $u('f_name_hint') }}</p>
                 </div>
 
@@ -410,7 +443,7 @@
                             x-model="fSlug" x-on:blur="slugBlur()" aria-describedby="cm-slug-m" x-bind:aria-invalid="pan && slugBad ? 'true' : null"
                             class="field min-w-0 flex-1 border-0 bg-transparent px-2 font-mono" />
                     </div>
-                    <p id="cm-slug-m" x-show="pan && slugBad" role="alert" class="text-small text-danger-text">{{ __('categories.reason_slug_invalid') }}</p>
+                    <p id="cm-slug-m" x-show="pan && slugBad" role="alert" class="text-small text-danger-text">{{ $words('reason_slug_invalid') }}</p>
                     <p x-show="pan && slugOk" class="flex items-center gap-1 text-small text-success-text"><x-bs-admin::icon name="ri-checkbox-circle" class="size-4" /> {{ $u('slug_ok') }}</p>
                     <p class="text-small text-text-muted [overflow-wrap:anywhere]" x-text="pan ? slugHint : ''"></p>
                     <span x-show="pan && slugRegen"><x-bs-admin::button size="sm" variant="ghost" color="primary" x-on:click="regen()"><x-bs-admin::icon name="ri-refresh" class="size-4" /> {{ $u('regen') }}</x-bs-admin::button></span>
@@ -552,8 +585,8 @@
             </div>
             <x-slot:footer>
                 <x-bs-admin::button variant="outline" color="secondary" x-on:click="panClose()">{{ __('admin.cancel') }}</x-bs-admin::button>
-                <span x-show="pan && pan.mode === 'add'" class="max-[599.98px]:*:w-full"><x-bs-admin::button variant="outline" color="secondary" x-on:click="save(true)" x-bind:aria-disabled="pan && pan.saving ? 'true' : null"><x-bs-admin::icon name="ri-add" class="size-4" /> {{ $u('save_new') }}</x-bs-admin::button></span>
-                <x-bs-admin::button x-on:click="save()" x-bind:aria-disabled="(pan && pan.saving) || {{ $support ? 'true' : 'false' }} ? 'true' : null" :title="$support ? $supWhy : null">
+                <span x-show="pan && pan.mode === 'add'" class="max-[599.98px]:*:w-full"><x-bs-admin::button variant="outline" color="secondary" x-on:click="! aiBusy && save(true)" x-bind:aria-disabled="(pan && pan.saving) || aiBusy ? 'true' : null" x-bind:title="aiBusy ? {{ $j(__('entries.ai.busy')) }} : null"><x-bs-admin::icon name="ri-add" class="size-4" /> {{ $u('save_new') }}</x-bs-admin::button></span>
+                <x-bs-admin::button x-on:click="! aiBusy && save()" x-bind:aria-disabled="(pan && pan.saving) || aiBusy || {{ $support ? 'true' : 'false' }} ? 'true' : null" x-bind:title="aiBusy ? {{ $j(__('entries.ai.busy')) }} : {{ $support ? $j($supWhy) : 'null' }}" :title="$support ? $supWhy : null">
                     <x-bs-admin::icon name="ri-save-3" class="size-4" /> <span x-text="pan && pan.saving ? {{ $j($u('saving')) }} : (pan ? saveText : {{ $j($u('save')) }})">{{ $u('save') }}</span>
                 </x-bs-admin::button>
             </x-slot:footer>
@@ -569,7 +602,7 @@
                     <template x-for="g in (mv && mv.groups) || []" :key="g.section || 'top'">
                         <div class="flex flex-col gap-1.5">
                             <p class="mt-2 text-caption font-semibold uppercase tracking-wide text-text-muted" x-text="g.label + (g.current ? {{ $j(' '.$u('mv_current')) }} : '')"></p>
-                            <p x-show="g.locked" role="note" class="text-small text-text-muted">{{ __('categories.reason_workflow_governed') }}</p>
+                            <p x-show="g.locked" role="note" class="text-small text-text-muted">{{ $words('reason_workflow_governed') }}</p>
                             <template x-for="o in g.options" :key="o.key || 'top'">
                                 <label class="flex min-h-hit cursor-pointer items-start gap-3 rounded border border-border px-3 py-2 has-[:checked]:border-primary-text has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-70"
                                     x-bind:style="'padding-left:' + (12 + Math.max(0, o.level - 1) * 16) + 'px'">
@@ -602,9 +635,9 @@
                                 <label class="flex min-h-hit items-start gap-3"><input type="radio" name="cm-dk" class="mt-1" x-bind:checked="del.children === 'delete'" x-on:change="delPick('children', 'delete')" /><span>{{ $u('kids_del') }}<span class="block text-small text-text-muted" x-text="fill({{ $j($u('kids_del_sub')) }}, { n: Math.max(0, branch(del.k).length - 1), noun: {{ $j($noun) }} })"></span></span></label>
                             </fieldset>
                         </template>
-                        <template x-if="del.p && (del.p.items > 0 || del.merge)">
+                        <template x-if="delAsksPlace">
                             <fieldset class="flex flex-col gap-2 rounded border border-border p-3">
-                                <legend class="px-1 text-small font-semibold text-text-strong" x-text="del.merge ? {{ $j($u('merge_into')) }} : del.p.items + ' ' + {{ $j($noun) }} + {{ $j(' '.$u('attached')) }}"></legend>
+                                <legend class="px-1 text-small font-semibold text-text-strong" x-text="delLegend"></legend>
                                 <label class="flex min-h-hit items-start gap-3"><input type="radio" name="cm-di" class="mt-1" x-bind:checked="delMove" x-on:change="delPick('items', 'reassign')" /><span>{{ $u('items_move') }}<span class="block text-small text-text-muted" x-text="del.merge ? fill({{ $j($u('items_move_merge')) }}, { name: del.name }) : {{ $j($u('items_move_sub')) }}"></span></span></label>
                                 <div x-show="delMove" class="ps-7">
                                     <select id="cm-dt" x-model="del.target" x-on:change="delLoad()" aria-label="{{ $u('items_move') }}" class="field w-full rounded border border-border-input bg-surface-muted px-3">
@@ -618,24 +651,26 @@
                                     </select>
                                 </div>
                                 <template x-if="!del.merge">
-                                    <label class="flex min-h-hit items-start gap-3" x-bind:class="del.p.governed || del.p.limitedMembers.length ? 'opacity-70' : ''"><input type="radio" name="cm-di" class="mt-1" x-bind:checked="!delMove" x-bind:disabled="del.p.governed || del.p.limitedMembers.length > 0" x-on:change="delPick('items', 'detach')" /><span>{{ $u('items_detach') }}<span class="block text-small text-text-muted"
-                                        x-text="del.p.limitedMembers.length ? fill({{ $j($u('detach_scoped')) }}, { n: del.p.limitedMembers.length }) : del.p.governed ? {{ $j($u('detach_gov', ['section' => $label])) }} : {{ $j($products ? $u('detach_sub_products') : $u('detach_sub_posts')) }}"></span></span></label>
+                                    <label class="flex min-h-hit items-start gap-3" x-bind:class="del.p.governed || del.p.kindRequired || del.p.limitedMembers ? 'opacity-70' : ''"><input type="radio" name="cm-di" class="mt-1" x-bind:checked="!delMove" x-bind:disabled="del.p.governed || del.p.kindRequired || del.p.limitedMembers > 0" x-on:change="delPick('items', 'detach')" /><span>{{ $u('items_detach') }}<span class="block text-small text-text-muted"
+                                        x-text="del.p.limitedMembers ? fill({{ $j($u('detach_scoped')) }}, { n: del.p.limitedMembers }) : del.p.kindRequired ? {{ $j($kindWhy) }} : del.p.governed ? {{ $j($u('detach_gov', ['section' => $label])) }} : {{ $j($products ? $u('detach_sub_products') : $u('detach_sub_posts')) }}"></span></span></label>
                                 </template>
-                                <p x-show="del.p.governed" role="note" class="text-small text-text-muted">{{ __('categories.reason_workflow_governed') }}</p>
+                                <p x-show="delGovNote" role="note" class="text-small text-text-muted">{{ $words('reason_workflow_governed') }}</p>
                             </fieldset>
                         </template>
-                        <template x-if="del.p && del.p.limitedMembers.length">
-                            <p role="note" class="text-small text-text-muted" x-text="del.target ? fill({{ $j($u('scope_follow')) }}, { n: del.p.limitedMembers.length, name: delTargetName }) : fill({{ $j($u('scope_pick')) }}, { n: del.p.limitedMembers.length })"></p>
+                        <template x-if="delScopeLine">
+                            <p role="note" class="text-small text-text-muted" x-text="delScopeLine"></p>
                         </template>
                         <template x-if="del.merge && del.p && del.p.children > 0">
                             <x-bs-admin::alert color="info"><span x-text="fill({{ $j($u('merge_kids')) }}, { n: del.p.children, parent: del.parentName ? fill({{ $j($u('under_q')) }}, { name: del.parentName }) : {{ $j($u('outer')) }}, name: delTargetName || '…' })"></span></x-bs-admin::alert>
                         </template>
-                        <template x-if="del.p && del.p.sectionChange">
-                            <x-bs-admin::alert color="warning"><span x-text="fill({{ $j($u('cx_leave_line')) }}, { n: del.p.leavingItems, from: {{ $j($label) }} })"></span></x-bs-admin::alert>
+                        <template x-if="delSecLine">
+                            <x-bs-admin::alert color="warning"><span x-text="delSecLine"></span></x-bs-admin::alert>
                         </template>
                         <x-bs-admin::alert color="info">
                             <b>{{ $u('after') }}</b>
-                            <ul class="ms-4 list-disc"><template x-for="f in delFx"><li x-text="f"></li></template></ul>
+                            <ul id="cm-del-fx" tabindex="-1" class="ms-4 list-disc"><template x-for="f in delFx"><li x-text="f"></li></template></ul>
+                            <template x-if="delMenuChecking"><p class="mt-1.5 text-small">{{ $u('fx_menu_checking') }}</p></template>
+                            <template x-if="del && del.changed"><p class="mt-1.5 font-semibold">{{ $u('fx_menu_changed') }}</p></template>
                             <span class="mt-1.5 block text-small">{{ $u('no_undo') }}</span>
                         </x-bs-admin::alert>
                         <template x-if="del.err"><x-bs-admin::alert color="danger"><span x-text="del.err"></span></x-bs-admin::alert></template>

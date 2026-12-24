@@ -28,7 +28,7 @@ use Livewire\Livewire;
  * «Tài khoản của tôi» on the platform console (board 23, plane «Nền tảng»): the same page as a
  * website's, in the console's frame, for operators only. It names the console instead of a
  * website, reads no website, and every change is still the signed-in operator's own. The
- * notification choices give way to the board's note (the console has no notification store yet).
+ * notification choices give way to the board's note (its notices offer no choice per kind yet).
  * «Liên kết» links Google/Facebook to the operator's own account through the console's own start,
  * which only ever links, on the platform's shared app, and comes back to /account?tab=linked.
  */
@@ -150,6 +150,7 @@ it('shows the console\'s note in place of the notification table, and refuses a 
     expect($html)->toContain('id="ac-h-ntf"')
         ->toContain('<div class="ac-al" data-k="info" role="note">')
         ->toContain(e(__('admin.account.ntf_platform')))
+        ->not->toContain('chưa có thông báo riêng') // the console has notices: only the choice per kind is missing
         ->not->toContain('class="ac-nt"')
         ->not->toContain('setNotification(')
         ->not->toContain(e(__('admin.account.ntf_zalo_later')))
@@ -239,7 +240,7 @@ it('opens within a fixed query budget on the console and reads no website table'
     // Every request reads the operator's linked accounts and the sign-in apps of the platform tier;
     // the first also asks the operator's platform roles and the host's domain row, which the test's
     // later requests find memoized.
-    foreach (['profile' => 10, 'sessions' => 6, 'linked' => 6, 'prefs' => 6] as $tab => $budget) { // +1: the account menu's security reminder (one passkey lookup on this address)
+    foreach (['profile' => 11, 'sessions' => 7, 'linked' => 7, 'prefs' => 7] as $tab => $budget) { // the account menu's security reminder (one passkey lookup on this address) and the bell's unread count: one each
         [$count, $sql] = $read($tab);
         expect($count)->toBeLessThanOrEqual($budget, $tab);
         foreach ($sql as $statement) {

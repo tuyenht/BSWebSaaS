@@ -10,6 +10,7 @@ use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\DisplayName;
 use App\Modules\Admin\Support\EmailChange;
 use App\Modules\Admin\Support\Locales;
+use App\Modules\Admin\Support\PasskeyFirstSwitch;
 use App\Modules\Admin\Support\SecondFactorGuesses;
 use App\Modules\Admin\Support\SecurityReminder;
 use App\Modules\Admin\Support\SignedInDevices;
@@ -19,6 +20,7 @@ use App\Modules\Admin\Theme\AdminChromeResolver;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Actions\ConfirmIdentity;
 use App\Modules\Identity\Actions\IdentityCheck;
+use App\Modules\Identity\Events\PasswordChanged;
 use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
@@ -33,6 +35,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ConcurrencyError;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteDirectory;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -69,7 +72,7 @@ use Throwable;
  * The same page serves both planes: a website's admin (/admin/account, its layout) and the
  * platform console (/account, the console's layout, operators only). On the console it reads no
  * website: no site chip, no site defaults, and the notification choices give way to a note (the
- * console has no notification store yet).
+ * console's notices offer no choice per kind yet).
  */
 final class Account extends Component
 {
@@ -103,6 +106,9 @@ final class Account extends Component
 
     /** When the setup started; a setup left open longer than TFA_PENDING_SECONDS is dropped. */
     private const string TFA_SESSION_AT = 'account.tfa_secret_at';
+
+    /** Whose password opened the setup: the session may sign in as someone else before it is finished. */
+    private const string TFA_SESSION_USER = 'account.tfa_secret_user';
 
     private const int TFA_PENDING_SECONDS = 600;
 
@@ -423,6 +429,8 @@ final class Account extends Component
      * are slow on purpose). Under the lock the account must still have the password that was checked:
      * when something else replaced it meanwhile (a reset, or an email change taken back), the one typed
      * here is no longer the account's, and it is refused as any wrong one.
+     *
+     * No passkey of the member replaces the new password until it has passed step two under it.
      */
     public function changePassword(): void
     {
@@ -458,6 +466,8 @@ final class Account extends Component
                 // Counted while the index still knows the old password; then the new one is saved.
                 $others = $this->signOutOthersQuietly($user);
                 $user->forceFill(['password' => $hash])->save();
+                app(PasskeyService::class)->requirePasswordFirst($user);
+                event(new PasswordChanged($user));
 
                 return $others;
             });
@@ -561,6 +571,9 @@ final class Account extends Component
         if ($this->dialog !== 'enable' || $user->two_factor_confirmed_at !== null) {
             return;
         }
+        if ($this->refusedWithoutPassword($user, 'confirmPassword')) {
+            return;
+        }
         if (! $this->passwordMatches($user, $this->confirmPassword, 'confirmPassword', __('admin.account.dlg_pw_wrong'))) {
             return;
         }
@@ -568,6 +581,7 @@ final class Account extends Component
         $this->closeDialog();
         session()->put(self::TFA_SESSION, app(TwoFactorService::class)->generateSecret());
         session()->put(self::TFA_SESSION_AT, now()->getTimestamp());
+        session()->put(self::TFA_SESSION_USER, $user->getKey());
         $this->tfaStep = 1;
         $this->reset('tfaCode', 'recoveryCodes');
         $this->resetErrorBag('tfaCode');
@@ -591,7 +605,7 @@ final class Account extends Component
 
     public function cancelTwoFactor(): void
     {
-        session()->forget([self::TFA_SESSION, self::TFA_SESSION_AT]);
+        session()->forget([self::TFA_SESSION, self::TFA_SESSION_AT, self::TFA_SESSION_USER]);
         $this->tfaStep = 0;
         $this->reset('tfaCode');
         $this->resetErrorBag('tfaCode');
@@ -638,7 +652,7 @@ final class Account extends Component
         }
 
         RateLimiter::clear($key);
-        session()->forget([self::TFA_SESSION, self::TFA_SESSION_AT]);
+        session()->forget([self::TFA_SESSION, self::TFA_SESSION_AT, self::TFA_SESSION_USER]);
         // A new sign-in factor is a security event too: the member hears of it in the bell and by
         // mail (the same locked notice as turning it off), so it cannot be added quietly.
         Audit::record('auth.2fa.enabled', ['actor_id' => $user->getKey(), 'actor_label' => $user->email]);
@@ -678,6 +692,11 @@ final class Account extends Component
 
             return;
         }
+        if ($this->refusedWithoutPassword($user)) {
+            $this->mvStep = 0;
+
+            return;
+        }
 
         $this->mvStep = 1;
         $this->focus('ac-mv-pw');
@@ -695,6 +714,11 @@ final class Account extends Component
         $this->resetErrorBag(['mvPassword', 'mvOld']);
         $user = $this->member();
         if ($this->mvStep !== 1 || $user->two_factor_confirmed_at === null) {
+            return;
+        }
+        if ($this->refusedWithoutPassword($user, 'mvPassword')) {
+            $this->focus('ac-mv-pw');
+
             return;
         }
 
@@ -925,7 +949,7 @@ final class Account extends Component
             'unlink' => $user->socialIdentities()->where('provider', $provider)->exists(),
             default => false,
         };
-        if (! $allowed) {
+        if (! $allowed || (in_array($kind, ['enable', 'regen', 'disable'], true) && $this->refusedWithoutPassword($user))) {
             return;
         }
 
@@ -959,6 +983,9 @@ final class Account extends Component
         if ($this->dialog !== 'regen' || $user->two_factor_confirmed_at === null) {
             return;
         }
+        if ($this->refusedWithoutPassword($user, 'confirmPassword')) {
+            return;
+        }
         if (! $this->passwordMatches($user, $this->confirmPassword, 'confirmPassword', __('admin.account.dlg_pw_wrong'))) {
             return;
         }
@@ -982,6 +1009,9 @@ final class Account extends Component
         abort_if($this->keepsAuthenticator($user), 403);
         $this->resetErrorBag('confirmPassword');
         if ($this->dialog !== 'disable' || $user->two_factor_confirmed_at === null) {
+            return;
+        }
+        if ($this->refusedWithoutPassword($user, 'confirmPassword')) {
             return;
         }
         if (! $this->passwordMatches($user, $this->confirmPassword, 'confirmPassword', __('admin.account.dlg_pw_wrong'))) {
@@ -1194,7 +1224,8 @@ final class Account extends Component
     /**
      * The browser made a passkey (its JSON answer): kept under its suggested name, the member told
      * in the bell and by mail (AccountPasskeys), then step 3 names it. A refused answer (the
-     * challenge ran out, another add filled the ten) reads as a prompt that ended too late.
+     * challenge ran out, the password or address changed since, another add filled the ten) reads as a
+     * prompt that ended too late.
      */
     public function passkeyCreated(string $response): void
     {
@@ -1427,7 +1458,11 @@ final class Account extends Component
         $recovery = $this->emailUseRecovery && $this->emailFactor === EmailChange::FACTOR_APP;
         $code = $recovery ? trim($this->emailFactorCode) : (string) preg_replace('/\s+/', '', $this->emailFactorCode);
         if ($recovery ? $code === '' : preg_match('/^\d{6}$/', $code) !== 1) {
-            $this->addError('emailFactorCode', $recovery ? __('admin.account.em_recovery_wrong') : __('admin.account.tfa_code_format'));
+            $this->addError('emailFactorCode', match (true) {
+                $recovery => __('admin.account.em_recovery_wrong'),
+                $this->emailNoCode() => __('admin.account.em_no_code'),
+                default => __('admin.account.tfa_code_format'),
+            });
             $this->focus('ac-em-f');
 
             return;
@@ -1504,7 +1539,7 @@ final class Account extends Component
 
         $code = (string) preg_replace('/\s+/', '', $this->emailCode);
         if (preg_match('/^\d{6}$/', $code) !== 1) {
-            $this->addError('emailCode', __('admin.account.tfa_code_format'));
+            $this->addError('emailCode', __($this->emailNoCode() ? 'admin.account.em_no_code' : 'admin.account.tfa_code_format'));
             $this->focus('ac-em-code');
 
             return;
@@ -1662,6 +1697,14 @@ final class Account extends Component
         $readOnly = app(SupportSession::class)->active();
         $twoFactorOn = $user->two_factor_confirmed_at !== null;
         $secret = $this->tfaStep === 1 || $this->tfaStep === 2 ? $this->pendingSecret() : null;
+        // A setup on screen whose record is gone (expired, or another account's): closed, never an empty step.
+        if (in_array($this->tfaStep, [1, 2], true) && ($secret === null || $twoFactorOn)) {
+            $this->cancelTwoFactor();
+            $secret = null;
+            if (! $twoFactorOn) {
+                $this->notify(__('admin.account.tfa_gone'), 'info');
+            }
+        }
         // A step 2 or 3 on screen whose record is gone (expired, or another account's): closed, as a step would.
         $move = in_array($this->mvStep, [2, 3], true) ? $this->pendingMove() : null;
         if (in_array($this->mvStep, [2, 3], true) && $move === null) {
@@ -1674,15 +1717,19 @@ final class Account extends Component
         $twoFactorSince = $twoFactorOn ? app(SiteTime::class)->forDisplay($user->two_factor_confirmed_at)?->format('d/m/Y') : null;
 
         $view = view('admin::livewire.account', [
+            // where the switch of this website, or of the console, is on, the passkey card says a passkey signs in alone
+            'passkeyAlone' => $this->tab === 'security' && app(PasskeyFirstSwitch::class)->on(),
             'user' => $user,
             'platform' => $platform,
-            'platformName' => $platform ? Cast::string(config('admin.brand.name')) : '',
+            'platformName' => $platform ? app(PlatformBrand::class)->name() : '',
             'readOnly' => $readOnly,
             'initials' => self::initials($user->name),
             'roleLabel' => RoleLabel::topOf($user),
             'siteName' => ! $platform && app(CurrentSite::class)->hasId() ? app(SiteDirectory::class)->nameOfCurrent(app(CurrentSite::class)) : '',
             'twoFactorOn' => $twoFactorOn,
             'needTwoFactor' => $platform && ! $twoFactorOn,
+            // a support session has its own reason, which comes first
+            'noPassword' => ! $readOnly && $this->lacksPassword($user),
             // only the «Bảo mật» tab shows it: other tabs ask nothing more of the database
             'keepsAuthenticator' => $this->tab === 'security' && $this->keepsAuthenticator($user),
             'twoFactorSince' => $twoFactorSince,
@@ -1690,6 +1737,7 @@ final class Account extends Component
             'emailCapText' => $this->emailCapText(),
             // with no code mailed in this step the step line never says one was, not even once the hour is over
             'emailNotSent' => $this->emailCap === 'entry' || $this->emailCapHolds(),
+            'emailNoCode' => $this->emailNoCode(),
             'tfaQr' => $secret !== null ? app(TwoFactorService::class)->qrSvg($user, $secret) : null,
             'tfaKey' => $secret !== null ? implode(' ', str_split($secret, 4)) : null,
             'tfaRawKey' => $secret,
@@ -2052,9 +2100,11 @@ final class Account extends Component
     {
         $secret = session(self::TFA_SESSION);
         // A setup left open (the member walked away) is dropped, so a session picked up later
-        // cannot finish it and read the recovery codes without the password.
-        if (now()->getTimestamp() - Cast::int(session(self::TFA_SESSION_AT)) > self::TFA_PENDING_SECONDS) {
-            session()->forget([self::TFA_SESSION, self::TFA_SESSION_AT]);
+        // cannot finish it and read the recovery codes without the password. So is one another account
+        // started in this session: it is never shown to, nor finished by, anyone else.
+        if (Cast::int(session(self::TFA_SESSION_USER)) !== Cast::int(auth()->id())
+            || now()->getTimestamp() - Cast::int(session(self::TFA_SESSION_AT)) > self::TFA_PENDING_SECONDS) {
+            session()->forget([self::TFA_SESSION, self::TFA_SESSION_AT, self::TFA_SESSION_USER]);
 
             return null;
         }
@@ -2275,6 +2325,12 @@ final class Account extends Component
         ]);
     }
 
+    /** No code was mailed in this step, and one can be again now: there is nothing to type yet. */
+    private function emailNoCode(): bool
+    {
+        return $this->emailCap === 'entry' && ! $this->emailCapHolds();
+    }
+
     /** Whether the hourly caps that refused the last code mail are still full, as far as the dialog was told. */
     private function emailCapHolds(): bool
     {
@@ -2300,7 +2356,7 @@ final class Account extends Component
             EmailChange::LOCKED => $this->addError($field, $app
                 ? __('admin.account.throttled', ['seconds' => app(EmailChange::class)->retryIn($user)])
                 : $capped ?? __('admin.account.em_locked')),
-            EmailChange::EXPIRED => $this->addError($field, $capped ?? __('admin.account.em_code_expired')),
+            EmailChange::EXPIRED => $this->addError($field, $capped ?? __(! $app && $this->emailNoCode() ? 'admin.account.em_no_code' : 'admin.account.em_code_expired')),
             default => $this->emailChangeGone(),
         };
         if ($this->emailStep !== 1) {
@@ -2395,6 +2451,27 @@ final class Account extends Component
         };
     }
 
+    /**
+     * A change to two-step sign-in asks for the password again, so an account that has none (it signs
+     * in by a provider only) is refused with the sentence the page shows by the buttons: on $field
+     * where a dialog or step is open, in the toast where one was asked to open.
+     */
+    private function refusedWithoutPassword(User $user, ?string $field = null): bool
+    {
+        if (! $this->lacksPassword($user)) {
+            return false;
+        }
+
+        $why = self::accountText('pk_why_no_password');
+        if ($field === null) {
+            $this->notify($why, 'info');
+        } else {
+            $this->addError($field, $why);
+        }
+
+        return true;
+    }
+
     private function lacksPassword(User $user): bool
     {
         return $user->getAuthPassword() === '';
@@ -2437,7 +2514,7 @@ final class Account extends Component
 
     private function receives(User $user, string $kind): bool
     {
-        // The console has no notification store yet: nothing there to choose.
+        // The console's notices (PlatformNotificationKinds) offer no choice per kind yet.
         if (AdminPlane::isPlatform() || ! array_key_exists($kind, self::NOTICE_AUDIENCE)) {
             return false;
         }

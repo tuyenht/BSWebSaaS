@@ -8,6 +8,7 @@ use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\BoundedRead;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Site;
@@ -85,7 +86,7 @@ final readonly class AuditCsvExport
         $deadline = CarbonImmutable::now()->addSeconds(self::MAX_SECONDS);
         $ascending = $filter->ascending();
         $direction = $ascending ? 'asc' : 'desc';
-        $brand = Cast::string(config('admin.brand.name'));
+        $brand = app(PlatformBrand::class)->name();
         $cursor = null;
         while (true) {
             $read = function () use ($filter, $until, $own, $cursor, $ascending, $direction, $brand): array {
@@ -95,7 +96,7 @@ final readonly class AuditCsvExport
                     ->orderBy('created_at', $direction)->orderBy('id', $direction)->limit(self::CHUNK)
                     ->get(self::COLUMNS);
 
-                $entries = new AuditEntryView($this->names($rows), $brand);
+                $entries = new AuditEntryView($this->names($rows, console: $filter->siteId === null), $brand);
                 $siteNames = $filter->siteId === null ? $this->siteNames($rows) : null;
 
                 return [$rows, array_values($rows->map(fn (AuditLog $row): array => $this->line($row, $entries, $siteNames))->all())];
@@ -139,12 +140,13 @@ final readonly class AuditCsvExport
     }
 
     /**
-     * The names of the members and staff on these rows.
+     * The names of the members and staff on these rows. The console's file calls an account with no name by
+     * its email, as its screen does; a website's file never holds one that its rows do not.
      *
      * @param  Collection<int, AuditLog>  $rows
      * @return array<int, string>
      */
-    private function names(Collection $rows): array
+    private function names(Collection $rows, bool $console): array
     {
         $ids = [];
         foreach ($rows as $row) {
@@ -156,8 +158,9 @@ final readonly class AuditCsvExport
         }
         $names = [];
         if ($ids !== []) {
-            foreach (User::query()->whereIn('id', array_keys($ids))->get(['id', 'name']) as $user) {
-                $names[Cast::int($user->getKey())] = Cast::string($user->getAttribute('name'));
+            foreach (User::query()->whereIn('id', array_keys($ids))->get($console ? ['id', 'name', 'email'] : ['id', 'name']) as $user) {
+                $name = Cast::string($user->getAttribute('name'));
+                $names[Cast::int($user->getKey())] = $console && trim($name) === '' ? Cast::string($user->getAttribute('email')) : $name;
             }
         }
 

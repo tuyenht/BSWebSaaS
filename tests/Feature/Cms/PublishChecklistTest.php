@@ -3,6 +3,7 @@
 use App\Modules\Admin\Livewire\Blocks\Library;
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Livewire\Entries\Index;
+use App\Modules\Admin\Support\ButtonActions;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Cms\Actions\ApplyEntryDraft;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
@@ -10,20 +11,26 @@ use App\Modules\Cms\Actions\ApproveEntryForLater;
 use App\Modules\Cms\Actions\ContentBlocks\CreateContentBlock;
 use App\Modules\Cms\Actions\ContentBlocks\PublishContentBlock;
 use App\Modules\Cms\Actions\ContentBlocks\SaveContentBlockBody;
+use App\Modules\Cms\Actions\OpenLegalDocumentSection;
 use App\Modules\Cms\Actions\PublishEntry;
 use App\Modules\Cms\Actions\RestoreEntryRevision;
 use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Actions\TransitionEntryStatus;
 use App\Modules\Cms\ContentBlocks\ContentBlockVersion;
 use App\Modules\Cms\Enums\EntryStatus;
+use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Models\ContentBlock;
+use App\Modules\Cms\Models\ContentBlockTranslation;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Queries\PublishChecklist;
 use App\Modules\Cms\Routing\PathBuilder;
+use App\Modules\Cms\Support\AnchorHost;
 use App\Modules\Cms\Support\EntryStatusAudit;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Identity\Models\User;
 use App\Modules\Notifications\Models\SiteNotification;
@@ -33,6 +40,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\ContentSectionCategory;
 use App\Modules\Tenancy\Models\SiteLocale;
+use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use App\Modules\Workflow\Models\WorkflowLog;
 use Carbon\CarbonImmutable;
@@ -311,7 +319,7 @@ it('saves a draft with sample text in the editor, and answers «Đăng» with «
         $editor->call('publish')
             ->assertSet('refusal.title', __('entries.pf.dlg_title'))
             ->assertSee(__('entries.pf.dlg_where'));
-        expect(Cast::string($editor->get('refusal.text')))->toContain('VI · '.__('entries.block.cta'))
+        expect(Cast::string($editor->get('refusal.text')))->toContain(__('entries.lang_short_vi').' · '.__('entries.block.cta'))
             ->and($post->fresh()->status)->toBe('draft');
     });
 });
@@ -345,6 +353,257 @@ it('refuses putting it live from the list, saying why', function (): void {
     });
 });
 
+it('reminds about a button leading to a place no block of the page has, in each language on its own', function (): void {
+    $siteId = StorefrontCards::site();
+    $shared = app(Tenancy::class)->enter($siteId, function (): ContentBlock {
+        $block = ContentBlock::query()->create(['key' => 'lien-he', 'name' => 'Liên hệ', 'region' => 'inline', 'status' => 'published']);
+        ContentBlockTranslation::query()->create(['content_block_id' => $block->id, 'locale' => 'vi', 'body' => ['blocks' => [pubCheckCta('Gọi', ['anchor_id' => 'trong-khoi-chung'])]]]);
+
+        return $block;
+    });
+    $to = fn (string $anchor, string $label = 'Xem'): array => pubCheckCta('Xưởng An Phú', ['button_label' => $label, 'button_url_do' => ['k' => 'anchor', 'anchor' => $anchor]]);
+    $ref = ['type' => 'reusable_ref', 'props' => ['block' => $shared->ulid]];
+    $post = pubCheckPost($siteId, [
+        pubCheckCta('Mở đầu', ['anchor_id' => 'bao-gia']),
+        $to('bao-gia'),
+        $to('trong-khoi-chung'),
+        $to('noi-dung'),
+        $to('da-xoa', 'Nhận báo giá'),
+        ['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'Một', 'cta_label' => 'Đi', 'cta_url_do' => ['k' => 'anchor', 'anchor' => 'o-slide']]]]],
+        pubCheckCta('Liên kết cũ', ['button_label' => 'Cũ', 'button_url' => '#cu']),
+        $ref,
+    ], more: ['en' => [$to('bao-gia', 'Quote'), $to('trong-khoi-chung', 'Call'), $ref]]);
+
+    app(Tenancy::class)->enter($siteId, function () use ($post): void {
+        $bodies = PublishChecklist::bodiesOf($post->fresh());
+        $checklist = app(PublishChecklist::class);
+        $items = collect($checklist->check($bodies));
+        $gone = fn (string $locale): array => $items->where('locale', $locale)->filter(fn (array $i): bool => str_contains($i['text'], '(#'))->values()->all();
+        $name = __('entries.block.cta');
+
+        expect(array_column($gone('vi'), 'text'))->toBe([
+            __('entries.pf.anchor_gone', ['block' => $name, 'label' => 'Nhận báo giá', 'anchor' => 'da-xoa']),
+            __('entries.pf.anchor_gone', ['block' => __('entries.block.hero_slider'), 'label' => 'Đi', 'anchor' => 'o-slide']),
+            __('entries.pf.anchor_gone', ['block' => $name, 'label' => 'Cũ', 'anchor' => 'cu']),
+        ])
+            // the Vietnamese page's anchor is no place of the English one; a shared block shows the default language there
+            ->and(array_column($gone('en'), 'text'))->toBe([__('entries.pf.anchor_gone', ['block' => $name, 'label' => 'Quote', 'anchor' => 'bao-gia'])])
+            ->and(collect($gone('vi'))->pluck('level')->unique()->all())->toBe(['warn'])
+            ->and($checklist->errors($bodies))->toBe([]);
+
+        // the places cost no query while the page's own blocks answer; a lost one adds, per language, one
+        // read of the shared blocks' bodies here (and one of the posts' slugs on a page with the
+        // alternating list of posts, as below)
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $checklist->check($bodies);
+        expect(count(DB::getQueryLog()))->toBeLessThanOrEqual(5);
+        DB::disableQueryLog();
+    });
+});
+
+it('has no reminder for a place the page gets when it is published, and one for a place only a draft has', function (): void {
+    $siteId = StorefrontCards::site();
+    $shared = app(Tenancy::class)->enter($siteId, function (): array {
+        $made = [];
+        foreach (['published', 'draft'] as $status) {
+            $block = ContentBlock::query()->create(['key' => 'khoi-'.$status, 'name' => 'Khối '.$status, 'region' => 'inline', 'status' => $status]);
+            ContentBlockTranslation::query()->create(['content_block_id' => $block->id, 'locale' => 'vi', 'body' => ['blocks' => [pubCheckCta('Gọi', ['anchor_id' => 'khoi-chung-'.$status])]]]);
+            $made[] = ['type' => 'reusable_ref', 'props' => ['block' => $block->ulid]];
+        }
+        StorefrontCards::news()->update(['meta' => ['layout_blocks' => ['after_post' => ['vi' => ['blocks' => [pubCheckCta('Dưới bài', ['anchor_id' => 'duoi-bai'])]]]]]]);
+
+        return $made;
+    });
+    $to = fn (string $anchor, string $label = 'Xem'): array => pubCheckCta('Xưởng', ['button_label' => $label, 'button_url_do' => ['k' => 'anchor', 'anchor' => $anchor]]);
+    $post = pubCheckPost($siteId, [
+        ...$shared,
+        $to('khoi-chung-published'),
+        $to('khoi-chung-draft'),
+        $to('duoi-bai'),
+        $to('bai-viet-lien-quan'),
+        $to('du-an-khac'),
+        $to('muc-gioi-thieu'),
+        $to('top'),
+        // a button with no words is not drawn, nor is a slider's older band button once each slide has its own
+        $to('mat-roi', ' '),
+        ['type' => 'hero_slider', 'props' => ['cta_label' => 'Cũ', 'cta_url' => '#mat-roi', 'slides' => [['heading' => 'Một', 'cta_label' => 'Đi', 'cta_url' => '/']]]],
+        // an anchor the website would not print is no place
+        pubCheckCta('Sai', ['anchor_id' => 'Sai Neo']),
+        $to('Sai Neo'),
+        ['type' => 'entry_grid', 'props' => ['taxonomy_slug' => 'tin-tuc', 'view_all_label' => 'Tất cả', 'view_all_url' => '#tat-ca']],
+    ]);
+
+    app(Tenancy::class)->enter($siteId, function () use ($post): void {
+        $blocks = pubCheckBody($post);
+        $host = AnchorHost::post(fn (): ?Taxonomy => $post->fresh()->primaryCategory());
+        $told = fn (?AnchorHost $in): array => collect(app(PublishChecklist::class)->check(['vi' => $blocks], $in))->pluck('text')->filter(fn (string $t): bool => str_contains($t, '(#'))->values()->all();
+        $gone = fn (string $anchor): string => __('entries.pf.anchor_gone', ['block' => __('entries.block.cta'), 'label' => 'Xem', 'anchor' => $anchor]);
+        $bare = __('entries.pf.anchor_gone_bare', ['block' => __('entries.block.entry_grid'), 'anchor' => 'tat-ca']);
+
+        expect($told($host))->toBe([$gone('khoi-chung-draft'), $gone('Sai Neo'), $bare])
+            // a plain page has none of a post's own places
+            ->and($told(null))->toBe([$gone('khoi-chung-draft'), $gone('duoi-bai'), $gone('bai-viet-lien-quan'), $gone('du-an-khac'), $gone('muc-gioi-thieu'), $gone('Sai Neo'), $bare])
+            // a legal page numbers its headings too
+            ->and($told(AnchorHost::page(PageKind::Legal)))->not->toContain($gone('muc-gioi-thieu'));
+
+        // the button's own panel gives the same answer for each of them
+        $registry = app(ComponentRegistry::class);
+        $views = app(ButtonActions::class)->views($blocks, ['cta' => $registry->schemaFor('cta')], ['open' => null, 'touched' => [], 'searching' => [], 'queries' => [], 'results' => []], 'vi', fn (): string => '', $host);
+        $wrong = collect($views)->filter(fn (array $v): bool => $v['kind'] === 'anchor' && $v['error'] !== null)->pluck('value.anchor')->values()->all();
+        expect($wrong)->toBe(['khoi-chung-draft', 'mat-roi', 'Sai Neo']);
+
+        // a place in use that no block of the page holds is in the button's list, so it shows as chosen:
+        // a shared block's by the block's name, any other by the place's own; a lost one is not listed
+        $chosen = fn (string $anchor): ?array => collect(collect($views)->firstWhere('value.anchor', $anchor)['anchors'] ?? [])->firstWhere('id', $anchor);
+        $named = fn (string $anchor): string => __('entries.btn_anchor_name', ['id' => $anchor]);
+        expect($chosen('khoi-chung-published'))->toBe(['id' => 'khoi-chung-published', 'label' => 'Khối published', 'meta' => $named('khoi-chung-published'), 'icon' => 'ri-hashtag'])
+            ->and($chosen('duoi-bai'))->toBe(['id' => 'duoi-bai', 'label' => $named('duoi-bai'), 'meta' => '', 'icon' => 'ri-hashtag'])
+            ->and($chosen('khoi-chung-draft'))->toBeNull();
+    });
+});
+
+it('offers an address as a place only when the whole of it is a valid place name', function (): void {
+    $siteId = StorefrontCards::site();
+    $member = pubCheckMember($siteId);
+    // saved long ago as plain addresses: the first starts like a heading's, the rest of it is no name
+    $odd = 'muc-gia\'+("<i>Bảng giá</i>")+\'';
+    $to = fn (string $anchor): array => pubCheckCta('Xưởng', ['button_label' => 'Xem', 'button_url' => '#'.$anchor]);
+    $post = pubCheckPost($siteId, [$to($odd), $to('muc-gioi-thieu'), $to('lien-he'), pubCheckCta('Liên hệ', ['anchor_id' => 'lien-he'])], author: $member);
+
+    app(Tenancy::class)->enter($siteId, function () use ($post, $member, $odd): void {
+        $host = AnchorHost::post(fn (): ?Taxonomy => null);
+        $told = collect(app(PublishChecklist::class)->check(['vi' => pubCheckBody($post)], $host))->pluck('text')->filter(fn (string $t): bool => str_contains($t, '(#'))->values()->all();
+        expect($told)->toBe([__('entries.pf.anchor_gone', ['block' => __('entries.block.cta'), 'label' => 'Xem', 'anchor' => $odd])]);
+
+        $editor = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
+            ->call('openBuilder')
+            ->assertSee(__('entries.btn_err_anchor_gone', ['anchor' => $odd]));
+
+        // the expressions as the browser reads them
+        preg_match_all('~\s(?:wire:(?:click|blur|change)|x-on:[\w.:-]+|x-bind:[\w.:-]+|x-show|x-text)="([^"]*)"~', $editor->html(), $found);
+        $expressions = array_map(fn (string $value): string => html_entity_decode($value, ENT_QUOTES | ENT_HTML5), $found[1]);
+        $picks = array_values(array_filter($expressions, fn (string $e): bool => str_starts_with($e, 'pickButtonAnchor(')));
+        expect(array_filter($expressions, fn (string $e): bool => str_contains($e, 'muc-gia')))->toBe([])
+            // each button lists the page's own place; the second also the heading it leads to
+            ->and($picks)->toBe([
+                "pickButtonAnchor('0.props.button_url', 'lien-he')",
+                "pickButtonAnchor('1.props.button_url', 'lien-he')",
+                "pickButtonAnchor('1.props.button_url', 'muc-gioi-thieu')",
+                "pickButtonAnchor('2.props.button_url', 'lien-he')",
+            ]);
+    });
+});
+
+it('reads the bodies of shared blocks only for a link the page\'s own blocks do not answer', function (): void {
+    $siteId = StorefrontCards::site();
+    $ref = app(Tenancy::class)->enter($siteId, function (): array {
+        $block = ContentBlock::query()->create(['key' => 'lien-he', 'name' => 'Liên hệ', 'region' => 'inline', 'status' => 'published']);
+        ContentBlockTranslation::query()->create(['content_block_id' => $block->id, 'locale' => 'vi', 'body' => ['blocks' => [pubCheckCta('Gọi', ['anchor_id' => 'trong-khoi'])]]]);
+
+        return ['type' => 'reusable_ref', 'props' => ['block' => $block->ulid]];
+    });
+    $to = fn (string $anchor): array => pubCheckCta('A', ['anchor_id' => 'dau-trang', 'button_label' => 'Xem', 'button_url_do' => ['k' => 'anchor', 'anchor' => $anchor]]);
+
+    app(Tenancy::class)->enter($siteId, function () use ($ref, $to): void {
+        $checklist = app(PublishChecklist::class);
+        $checklist->errors([]);
+        $bodies = function (string $anchor) use ($checklist, $ref, $to): int {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $checklist->check(['vi' => [$ref, $to($anchor)], 'en' => [$ref, $to('dau-trang')]]);
+            $read = array_filter(DB::getQueryLog(), fn (array $q): bool => str_contains($q['query'], 'content_block_translations') && str_contains($q['query'], 'body'));
+            DB::disableQueryLog();
+
+            return count($read);
+        };
+        // the page's own anchor: none; the Vietnamese page's link into the shared block: one read, for that language
+        expect($bodies('dau-trang'))->toBe(0)->and($bodies('trong-khoi'))->toBe(1);
+    });
+});
+
+it('has no reminder for the id a form block prints, or a row of the alternating list of posts', function (): void {
+    $siteId = StorefrontCards::site();
+    app(Tenancy::class)->enter($siteId, function (): void {
+        StorefrontCards::post(StorefrontCards::news(), 'Bài đã đăng', 'bai-da-dang');
+        $draft = StorefrontCards::post(StorefrontCards::news(), 'Bài nháp', 'bai-nhap');
+        $draft->forceFill(['status' => 'draft', 'published_at' => null])->save();
+    });
+    $to = fn (string $anchor): array => pubCheckCta('A', ['button_label' => 'Xem', 'button_url' => '#'.$anchor]);
+    $grid = fn (string $variant): array => ['type' => 'entry_grid', 'props' => ['taxonomy_slug' => 'tin-tuc', 'variant' => $variant]];
+    $form = ['type' => 'form', 'props' => ['form_key' => 'contact']];
+
+    app(Tenancy::class)->enter($siteId, function () use ($to, $grid, $form): void {
+        $checklist = app(PublishChecklist::class);
+        $checklist->errors([]);
+        $lost = fn (array $blocks): array => collect($checklist->check(['vi' => $blocks]))->pluck('text')
+            ->map(fn (string $text): ?string => preg_match('/\(#([^)]+)\)/', $text, $m) === 1 ? $m[1] : null)->filter()->values()->all();
+
+        // a second copy of a form numbers its id; there is no third here
+        expect($lost([$form, $form, $to('lf-contact'), $to('lf-contact--2'), $to('lf-contact--3')]))->toBe(['lf-contact--3'])
+            ->and($lost([$grid('zigzag'), $to('bai-da-dang'), $to('bai-nhap'), $to('khong-co')]))->toBe(['bai-nhap', 'khong-co'])
+            // another look prints no row id
+            ->and($lost([$grid('list'), $to('bai-da-dang')]))->toBe(['bai-da-dang']);
+
+        // what the check of places costs: nothing while each is found; with a lost one, one read of the
+        // posts' slugs for a page that has the alternating list, and nothing for a page without it
+        $queries = function (array $blocks) use ($checklist): int {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $checklist->check(['vi' => $blocks]);
+            $count = count(DB::getQueryLog());
+            DB::disableQueryLog();
+
+            return $count;
+        };
+        $own = pubCheckCta('Đầu', ['anchor_id' => 'dau']);
+        // a link to a form's id: one read of the forms that are on
+        expect($queries([$own, $form, $to('lf-contact')]) - $queries([$own, $form, $to('dau')]))->toBe(1);
+        foreach (['zigzag' => 1, 'list' => 0] as $variant => $more) {
+            expect($queries([$own, $grid($variant), $to('mat')]) - $queries([$own, $grid($variant), $to('dau')]))->toBe($more);
+        }
+    });
+});
+
+it('reminds about a link to the id of a form that is switched off, which the page does not draw', function (): void {
+    $siteId = StorefrontCards::site();
+    app(Tenancy::class)->enter($siteId, function (): void {
+        Form::query()->create(['key' => 'bao-gia', 'name' => ['vi' => 'Báo giá'], 'status' => 'active']);
+        // two keys with one id: the page numbers only the forms it draws
+        Form::query()->create(['key' => 'mau', 'name' => ['vi' => 'Mẫu cũ'], 'status' => 'disabled']);
+        Form::query()->create(['key' => 'Mau', 'name' => ['vi' => 'Mẫu mới'], 'status' => 'active']);
+        $form = fn (string $key): array => ['type' => 'form', 'props' => ['form_key' => $key]];
+        $to = fn (string $anchor): array => pubCheckCta('A', ['button_label' => 'Xem', 'button_url' => '#'.$anchor]);
+        $lost = fn (array $blocks): array => collect(app(PublishChecklist::class)->check(['vi' => $blocks]))->pluck('text')
+            ->map(fn (string $text): ?string => preg_match('/\(#([^)]+)\)/', $text, $m) === 1 ? $m[1] : null)->filter()->values()->all();
+
+        expect($lost([$form('mau'), $to('lf-mau')]))->toBe(['lf-mau'])
+            ->and($lost([$form('mau'), $form('Mau'), $to('lf-mau'), $to('lf-mau--2')]))->toBe(['lf-mau--2'])
+            ->and($lost([$form('Mau'), $form('khong-co'), $to('lf-mau')]))->toBe([])
+            // the id of a key with a dash is a place too
+            ->and($lost([$form('bao-gia'), $to('lf-bao_gia')]))->toBe([]);
+    });
+});
+
+it('reads a post\'s category once for the places of every language and panel', function (): void {
+    $siteId = StorefrontCards::site();
+    $member = pubCheckMember($siteId);
+    $post = pubCheckPost($siteId, [], author: $member);
+
+    app(Tenancy::class)->enter($siteId, function () use ($post, $member): void {
+        $editor = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])->instance();
+        $host = fn (): AnchorHost => (fn (): AnchorHost => $this->anchorHost())->call($editor);
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        expect($host()->category())->not->toBeNull();
+        $host()->category();
+        $host()->category();
+        expect(count(DB::getQueryLog()))->toBe(1);
+        DB::disableQueryLog();
+    });
+});
+
 it('reads what it needs in at most five queries whatever the page holds, three for the errors alone', function (): void {
     $siteId = StorefrontCards::site();
     $blocks = [];
@@ -361,6 +620,7 @@ it('reads what it needs in at most five queries whatever the page holds, three f
         $bodies = PublishChecklist::bodiesOf($post->fresh());
         $checklist = app(PublishChecklist::class);
         $checklist->errors([]);   // the template pack read once per worker, as in production
+        warmPlatformBrand();      // and the platform's name, shared by every request
 
         DB::flushQueryLog();
         DB::enableQueryLog();
@@ -674,6 +934,36 @@ it('finds the category of «Danh sách bài» by its key as the block does: in t
         // the category has no English name, so the English block shows nothing
         expect(array_map(static fn (array $e): string => $e['locale'].':'.$e['index'], $errors))->toBe(['vi:1', 'vi:2', 'en:0']);
     });
+});
+
+it('reads a category of the documents section, and the addresses of it and its posts, as missing while the plan leaves the section out', function (): void {
+    $siteId = StorefrontCards::site();
+    $plan = static fn (bool $on) => DB::connection('pgsql_admin')->table('site_features')->upsert(
+        [['site_id' => $siteId, 'feature_key' => LegalDocumentSection::FEATURE, 'value' => $on ? 'true' : 'false', 'created_at' => now(), 'updated_at' => now()]],
+        ['site_id', 'feature_key'],
+        ['value', 'updated_at'],
+    );
+    $found = static fn (): array => app(Tenancy::class)->enter($siteId, function (): array {
+        $root = Taxonomy::query()->findOrFail(ContentSection::query()->where('key', LegalDocumentSection::KEY)->sole()->taxonomy_id);
+        $link = static fn (string $path): array => ['type' => 'cta', 'props' => ['heading' => 'Xem', 'button_label' => 'Xem', 'button_url' => $path]];
+
+        return array_map(
+            static fn (array $i): string => $i['level'].':'.$i['index'],
+            app(PublishChecklist::class)->check(['vi' => [pubCheckGrid($root->ulid), $link('/van-ban'), $link('/tin-tuc'), $link('/van-ban/quyet-dinh-15')]]),
+        );
+    });
+
+    $plan(true);
+    app(Tenancy::class)->enter($siteId, function (): void {
+        app(OpenLegalDocumentSection::class)->handle();
+        $root = Taxonomy::query()->findOrFail(ContentSection::query()->where('key', LegalDocumentSection::KEY)->sole()->taxonomy_id);
+        StorefrontCards::post($root, 'Quyết định số 15', 'quyet-dinh-15');
+    });
+    $open = $found();
+    $plan(false);
+
+    expect($open)->not->toContain('err:0')->not->toContain('warn:1')->not->toContain('warn:3')
+        ->and(array_values(array_diff($found(), $open)))->toBe(['err:0', 'warn:1', 'warn:3']);
 });
 
 /** A live page or post of $siteId in vi and en, both holding an error. */

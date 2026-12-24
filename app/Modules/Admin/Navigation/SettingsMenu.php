@@ -138,6 +138,9 @@ final class SettingsMenu
     private static function platform(): array
     {
         return [
+            self::group('platform', [
+                self::item('system-info', 'platform.settings.general', 'admin.system_info', 'ri-information-2'),
+            ]),
             self::group('ops', [
                 self::item('system-email', 'platform.settings.email', 'admin.system_email', 'ri-mail-send'),
                 self::item('system-social', 'platform.settings.social', 'admin.system_social', 'ri-shield-user'),
@@ -186,6 +189,7 @@ final class SettingsMenu
             $domains ? self::item('domains', 'admin.settings.domains', 'admin.domains', 'ri-global') : null,
             $manage ? self::item('email', 'admin.settings.email', 'admin.email_settings', 'ri-mail-send') : null,
             $manage ? self::item('social', 'admin.settings.social', 'admin.social_login', 'ri-shield-user') : null,
+            $manage ? self::item('quota', 'admin.settings.plan-usage', 'admin.pu.title', 'ri-sparkling-2') : null,
         ]);
         $groups[] = self::group('advanced', [
             $advanced ? self::item('advanced', 'admin.settings.advanced', 'admin.adv.title', 'ri-lock-2') : null,

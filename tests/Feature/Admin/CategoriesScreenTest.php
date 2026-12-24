@@ -7,20 +7,25 @@ use App\Modules\Admin\Support\Categories\CategoryDeletePreview;
 use App\Modules\Admin\Support\Categories\CategoryMoveTargets;
 use App\Modules\Admin\Support\Categories\CategoryScreen;
 use App\Modules\Admin\Support\Categories\CategorySections;
+use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Actions\Menus\SaveMenu;
 use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
 use App\Modules\Cms\Data\TaxonomyData;
 use App\Modules\Cms\Enums\CategoryChildrenOnDelete;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\InvitationCategoryScope;
 use App\Modules\Cms\Models\MemberCategoryScope;
+use App\Modules\Cms\Models\MenuAssignment;
 use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Navigation\MenuLoss;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Taxonomy\TaxonomyTree;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Models\Invitation;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Tenancy\Context\SiteLocale as SiteLocaleContext;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -28,6 +33,8 @@ use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteModule;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Workflow\Models\Workflow;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
@@ -311,6 +318,67 @@ it('previews a delete with its counts, then deletes and merges', function (): vo
     expect(cxCall($this->editor, 'deletePreview', 'tin-tuc', $this->root->ulid))->toMatchArray(['ok' => true, 'locked' => true]);
 });
 
+it('asks before posts that are all in the Trash change section, as the action itself does', function (): void {
+    [$moved, $merged, $deleted, $projects, $site] = cxIn(1, function (): array {
+        $projects = cxCreate('Dự án');
+        ContentSection::query()->create(['key' => 'du-an', 'label' => 'Dự án', 'entry_type' => 'post', 'taxonomy_id' => $projects->id, 'permission_prefix' => 'entries', 'sort_order' => 2]);
+        $made = [];
+        foreach (['Sự kiện', 'Khai trương', 'Thông cáo'] as $name) {
+            $category = cxCreate($name, $this->root);
+            $post = Entry::query()->create(['type' => 'post', 'status' => 'draft']);
+            $post->translations()->create(['locale' => 'vi', 'title' => $name, 'slug' => 'bai-'.md5($name), 'status' => 'draft', 'body' => ['blocks' => []]]);
+            $post->assignCategories([$category->id]);
+            $post->delete();
+            $made[] = $category;
+        }
+
+        return [...$made, $projects, cxCreate('Công trình', $projects)];
+    });
+    $places = function (Taxonomy $moving): array {
+        $answer = cxCall($this->editor, 'moveTargets', 'tin-tuc', $moving->ulid);
+
+        return ['items' => $answer['items'], 'governed' => $answer['governed'], 'options' => collect($answer['groups'])->flatMap(fn (array $group): array => $group['options'])->keyBy('name')->all()];
+    };
+    $preview = fn (Taxonomy $category, ?Taxonomy $into, bool $merge = false): array => cxCall($this->editor, 'deletePreview', 'tin-tuc', $category->ulid, 'lift', $into?->ulid, $merge, 'reassign');
+
+    // an approval workflow keeps them in their section: no other place is offered, nothing is announced as leaving
+    cxIn(1, fn () => Workflow::query()->create(['key' => 'review', 'name' => 'Duyệt bài', 'applies_to_type' => 'tin-tuc', 'is_active' => true]));
+    $governed = $places($moved);
+    expect($governed)->toMatchArray(['items' => 0, 'governed' => true])
+        ->and($governed['options']['Công trình'])->toMatchArray(['ok' => false, 'reason' => 'workflow_governed'])
+        ->and($governed['options']['Thông cáo'])->toMatchArray(['ok' => true, 'confirm' => false])
+        ->and(cxCall($this->editor, 'move', 'tin-tuc', $moved->ulid, $projects->ulid, 0, true)['reason'])->toBe('workflow_governed')
+        ->and($preview($deleted, null))->toMatchArray(['items' => 0, 'held' => true, 'governed' => true, 'sectionChange' => false]);
+    cxIn(1, fn () => Workflow::query()->where('key', 'review')->update(['is_active' => false]));
+
+    // without one the person confirms, and the confirmed action goes through
+    expect($places($moved)['options']['Công trình'])->toMatchArray(['ok' => true, 'confirm' => true])
+        ->and(cxCall($this->editor, 'move', 'tin-tuc', $moved->ulid, $projects->ulid, 0, false)['reason'])->toBe('section_changed')
+        ->and(cxCall($this->editor, 'move', 'tin-tuc', $moved->ulid, $projects->ulid, 0, true)['ok'])->toBeTrue()
+        ->and($preview($merged, $site, true))->toMatchArray(['sectionChange' => true, 'leavingItems' => 0])
+        ->and(cxCall($this->editor, 'merge', 'tin-tuc', $merged->ulid, $site->ulid, false)['reason'])->toBe('section_changed')
+        ->and(cxCall($this->editor, 'merge', 'tin-tuc', $merged->ulid, $site->ulid, true)['ok'])->toBeTrue()
+        ->and($preview($deleted, $site))->toMatchArray(['sectionChange' => true, 'leavingItems' => 0])
+        ->and(cxCall($this->editor, 'delete', 'tin-tuc', $deleted->ulid, null, 'reassign', $site->ulid, true)['ok'])->toBeTrue();
+});
+
+it('says a product category still holds products that are in the Trash', function (): void {
+    cxIn(1, fn () => SiteModule::create(['module_key' => 'catalog', 'enabled' => true]));
+    app()->forgetScopedInstances(); // a new request: the site's modules are read again
+    $keeper = cxUser(['taxonomies.manage', 'catalog.view']);
+    [$held, $empty] = cxIn(1, function (): array {
+        $held = cxCreate('Máy tiện', vocabulary: 'product_cat');
+        $product = Product::query()->create(['status' => 'draft']);
+        $product->assignCategories([$held->id]);
+        $product->delete();
+
+        return [$held, cxCreate('Máy phay', vocabulary: 'product_cat')];
+    });
+
+    expect(cxCall($keeper, 'deletePreview', 'catalog', $held->ulid))->toMatchArray(['ok' => true, 'items' => 0, 'held' => true, 'inTrash' => true, 'governed' => false, 'sectionChange' => false])
+        ->and(cxCall($keeper, 'deletePreview', 'catalog', $empty->ulid))->toMatchArray(['ok' => true, 'items' => 0, 'held' => false, 'inTrash' => false]);
+});
+
 it('finds categories by name whatever the accents', function (): void {
     $company = cxIn(1, fn () => cxCreate('Tin công ty', $this->root));
     cxIn(1, fn () => cxCreate('Tuyển dụng', $this->root));
@@ -563,11 +631,209 @@ it('counts in the delete preview exactly the menu links the delete moves', funct
         return [$source, $target];
     });
 
-    expect(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid)['menuLinks'])->toBe(0)   // no target: the delete moves none
-        ->and(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid, 'lift', $target->ulid)['menuLinks'])->toBe(2);
+    // the same figures with and without a place; the link in the menu trash shows nothing already
+    cxIn(1, fn () => MenuAssignment::query()->create(['menu_id' => MenuItem::query()->firstOrFail()->menu_id, 'region_key' => 'primary', 'locale' => 'vi']));
+    $figures = ['menuLinks' => 2, 'menuLost' => 1, 'menuLostBelow' => 0];
+    expect(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid))->toMatchArray($figures)
+        ->and(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid, 'lift', $target->ulid))->toMatchArray($figures);
 
     $deleted = cxCall($this->editor, 'delete', 'tin-tuc', $source->ulid, null, 'reassign', $target->ulid);
     expect($deleted)->toMatchArray(['ok' => true, 'menu_links' => 2]);
+});
+
+/** A menu shown in $region (none when null), in the website context. */
+function cxMenu(?string $region = 'primary', string $locale = 'vi'): int
+{
+    $menu = app(SaveMenu::class)->handle(null, 'Menu '.($region ?? 'cất đi').' '.$locale);
+    if ($region !== null) {
+        MenuAssignment::query()->create(['menu_id' => $menu->id, 'region_key' => $region, 'locale' => $locale]);
+    }
+
+    return $menu->id;
+}
+
+/** A menu item leading to $category, or to a page address when null. */
+function cxItem(int $menu, ?Taxonomy $category, ?MenuItem $parent = null, array $meta = []): MenuItem
+{
+    $target = $category === null
+        ? ['link_type' => 'url', 'url' => '/lien-he']
+        : ['link_type' => 'taxonomy', 'routable_type' => 'taxonomy', 'routable_id' => $category->id];
+
+    return MenuItem::query()->create(['menu_id' => $menu, 'parent_id' => $parent?->id, 'position' => 0, 'meta' => $meta, ...$target]);
+}
+
+it('counts every menu item that stops showing: the ones that lead to what goes and all under them', function (): void {
+    [$source, $child] = cxIn(1, function (): array {
+        $source = cxCreate('Tin cũ', $this->root);
+        $child = cxCreate('Tin cũ hơn', $source);
+        $menu = cxMenu();
+        $top = cxItem($menu, $source);
+        $a = cxItem($menu, null, $top);
+        $b = cxItem($menu, null, $a);
+        cxItem($menu, $source, $b);   // under a lost one: counted once, as one that leads there
+        cxItem($menu, null, $top);
+        cxItem($menu, null, $top);
+        cxItem($menu, null, $top);
+        cxItem($menu, null, $top, ['hidden' => true]);   // a hidden child shows nothing already
+        $hidden = cxItem($menu, null, meta: ['hidden' => true]);
+        cxItem($menu, $source, $hidden);
+        cxItem(cxMenu(null), $source);   // a menu shown nowhere
+        cxItem(cxMenu('footer', 'en'), $source);
+        cxItem($menu, $child);
+
+        return [$source, $child];
+    });
+
+    // children lifted: the sub-category stays, and so does the item leading to it
+    expect(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid))->toMatchArray(['menuLinks' => 5, 'menuLost' => 3, 'menuLostBelow' => 5])
+        ->and(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid, 'delete'))->toMatchArray(['menuLinks' => 6, 'menuLost' => 4, 'menuLostBelow' => 5]);
+});
+
+it('counts nothing of another website\'s menus', function (): void {
+    $source = cxIn(1, fn () => cxCreate('Tin cũ', $this->root));
+    cxIn(2, function () use ($source): void {
+        cxItem(cxMenu(), $source);
+    });
+
+    expect(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid))->toMatchArray(['menuLinks' => 0, 'menuLost' => 0, 'menuLostBelow' => 0]);
+});
+
+it('reads the menus with as many queries for forty items as for one', function (): void {
+    cxIn(1, function (): void {
+        $source = cxCreate('Tin cũ', $this->root);
+        $menu = cxMenu();
+        $top = cxItem($menu, $source);
+        $queries = function () use ($source): int {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            app(MenuLoss::class)->of([$source->id]);
+            DB::disableQueryLog();
+
+            return count(DB::getQueryLog());
+        };
+
+        expect($queries())->toBeLessThanOrEqual(2);
+        $one = $queries();
+        foreach (range(1, 40) as $ignored) {
+            cxItem($menu, null, $top);
+        }
+        expect($queries())->toBe($one)->and(app(MenuLoss::class)->of([$source->id]))->toBe(['items' => 1, 'below' => 40]);
+    });
+});
+
+/**
+ * An empty category «Tin cũ» under «Tin công ty», with one menu link to it and the limit of a member and
+ * of an open invitation on it.
+ *
+ * @return array{0: Taxonomy, 1: Taxonomy, 2: User, 3: Invitation, 4: MenuItem}
+ */
+function cxEmptyLimited(Taxonomy $root): array
+{
+    $writer = cxUser(['entries.view', 'entries.create']);
+
+    return cxIn(1, function () use ($root, $writer): array {
+        $parent = cxCreate('Tin công ty', $root);
+        $source = cxCreate('Tin cũ', $parent);
+        $menu = app(SaveMenu::class)->handle(null, 'Menu chính');
+        $link = MenuItem::query()->create(['menu_id' => $menu->id, 'position' => 0, 'link_type' => 'taxonomy', 'routable_type' => 'taxonomy', 'routable_id' => $source->id]);
+        MemberCategoryScope::query()->create(['user_id' => $writer->id, 'taxonomy_id' => $source->id]);
+        $invitation = Invitation::query()->create(['email' => 'moi@a.test', 'token_hash' => hash('sha256', 'cx'), 'expires_at' => now()->addDay(), 'sent_at' => now()]);
+        InvitationCategoryScope::query()->create(['invitation_id' => $invitation->id, 'taxonomy_id' => $source->id]);
+        app(CategoryScopes::class)->forget();
+
+        return [$parent, $source, $writer, $invitation, $link];
+    });
+}
+
+/** @return array{link: int|null, member: list<int>, invitation: list<int>} what points where */
+function cxPointers(User $writer, Invitation $invitation, MenuItem $link): array
+{
+    return cxIn(1, fn (): array => [
+        'link' => $link->fresh()?->routable_id,
+        'member' => MemberCategoryScope::query()->where('user_id', $writer->id)->pluck('taxonomy_id')->all(),
+        'invitation' => InvitationCategoryScope::query()->where('invitation_id', $invitation->id)->pluck('taxonomy_id')->all(),
+    ]);
+}
+
+it('takes the menu link and the limits of an empty category to its parent, as the dialog says', function (): void {
+    [$parent, $source, $writer, $invitation, $link] = cxEmptyLimited($this->root);
+    $manager = cxUser(['taxonomies.manage', 'entries.view', 'users.manage']);
+    cxIn(1, fn () => Role::query()->where('name', 'cs-'.md5('taxonomies.manage,entries.view,users.manage'))->update(['level' => 60]));
+
+    expect(cxCall($manager, 'deletePreview', 'tin-tuc', $source->ulid, 'lift', $parent->ulid, false, 'reassign'))
+        ->toMatchArray(['ok' => true, 'items' => 0, 'held' => false, 'menuLinks' => 1, 'limitedMembers' => 2, 'limitsWiden' => true, 'mayMoveLimits' => true]);
+
+    // a page that does not say what it showed moves no limit
+    expect(cxCall($manager, 'delete', 'tin-tuc', $source->ulid, null, 'reassign', $parent->ulid, false))->toMatchArray(['ok' => false, 'reason' => 'limits_changed']);
+
+    // the call the dialog makes for it (tests/js/admin-categories.test.mjs holds the script to it)
+    expect(cxCall($manager, 'delete', 'tin-tuc', $source->ulid, null, 'reassign', $parent->ulid, false, 2))->toMatchArray(['ok' => true, 'items' => 0, 'menu_links' => 1])
+        ->and(cxPointers($writer, $invitation, $link))->toBe(['link' => $parent->id, 'member' => [$parent->id], 'invitation' => [$parent->id]]);
+});
+
+it('refuses to move a limit the dialog did not show, for a delete and a merge', function (): void {
+    [$parent, $source, $writer, $invitation, $link] = cxEmptyLimited($this->root);
+    $manager = cxUser(['taxonomies.manage', 'entries.view', 'users.manage']);
+    cxIn(1, fn () => Role::query()->where('name', 'cs-'.md5('taxonomies.manage,entries.view,users.manage'))->update(['level' => 60]));
+    $before = cxPointers($writer, $invitation, $link);
+
+    expect(cxCall($manager, 'delete', 'tin-tuc', $source->ulid, null, 'reassign', $parent->ulid, false, 1))->toMatchArray(['ok' => false, 'reason' => 'limits_changed', 'message' => __('categories.reason_limits_changed')])
+        ->and(cxCall($manager, 'merge', 'tin-tuc', $source->ulid, $parent->ulid, false, 1))->toMatchArray(['ok' => false, 'reason' => 'limits_changed'])
+        ->and(cxCall($manager, 'delete', 'tin-tuc', $source->ulid, null, 'reassign', $parent->ulid, false, 'x'))->toMatchArray(['ok' => false])
+        ->and(cxPointers($writer, $invitation, $link))->toBe($before)
+        ->and(cxCall($manager, 'merge', 'tin-tuc', $source->ulid, $parent->ulid, false, 2))->toMatchArray(['ok' => true]);
+});
+
+it('says a limit gets wider only where the place lies above what goes, at any height', function (): void {
+    [$parent, $source] = cxEmptyLimited($this->root);
+    $beside = cxIn(1, fn (): Taxonomy => cxCreate('Tin khác', $this->root));
+    $widens = fn (Taxonomy $to): mixed => cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid, 'lift', $to->ulid)['limitsWiden'] ?? null;
+
+    expect([$widens($parent), $widens($this->root), $widens($beside)])->toBe([true, true, false]);
+});
+
+it('refuses when a limited member rises above the person while the delete runs', function (): void {
+    [$parent, $source, $writer, $invitation, $link] = cxEmptyLimited($this->root);
+    $manager = cxUser(['taxonomies.manage', 'entries.view', 'users.manage']);
+    cxIn(1, fn () => Role::query()->where('name', 'cs-'.md5('taxonomies.manage,entries.view,users.manage'))->update(['level' => 60]));
+    $before = cxPointers($writer, $invitation, $link);
+    $raised = false;
+    DB::listen(function (QueryExecuted $query) use (&$raised): void {
+        if (! $raised && str_starts_with((string) ($query->bindings[0] ?? ''), 'category_scopes:')) {
+            $raised = true;
+            Role::query()->where('name', 'cs-'.md5('entries.view,entries.create'))->update(['level' => 65]);   // above the person's 60, below the levels whose limits do not count
+        }
+    });
+
+    expect(cxCall($manager, 'delete', 'tin-tuc', $source->ulid, null, 'reassign', $parent->ulid, false, 2))->toMatchArray(['ok' => false, 'reason' => 'has_scoped_members'])
+        ->and($raised)->toBeTrue()
+        ->and(cxPointers($writer, $invitation, $link))->toBe($before);
+});
+
+it('says in the preview when the person may not move the limits on what goes, as the delete refuses it', function (): void {
+    [$parent, $source, $writer, $invitation, $link] = cxEmptyLimited($this->root);
+    $before = cxPointers($writer, $invitation, $link);
+
+    expect(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid))->toMatchArray(['ok' => true, 'mayMoveLimits' => false])
+        ->and(cxCall($this->editor, 'delete', 'tin-tuc', $source->ulid, null, 'reassign', $parent->ulid, false))->toMatchArray(['ok' => false, 'reason' => 'has_scoped_members'])
+        ->and(cxPointers($writer, $invitation, $link))->toBe($before);
+
+    // of the parent: only when its sub-categories go too
+    expect(cxCall($this->editor, 'deletePreview', 'tin-tuc', $parent->ulid, 'lift'))->toMatchArray(['limitedMembers' => 0, 'mayMoveLimits' => true])
+        ->and(cxCall($this->editor, 'deletePreview', 'tin-tuc', $parent->ulid, 'delete'))->toMatchArray(['limitedMembers' => 2, 'mayMoveLimits' => false]);
+});
+
+it('draws the dialog\'s list, its legend and its notes from the rules of the screen\'s script', function (): void {
+    cxIn(1, fn () => cxCreate('Tin công ty', $this->root));
+
+    $this->actingAs($this->editor->fresh())->get('http://a.test/admin/taxonomies?section=tin-tuc')->assertOk()
+        ->assertSeeHtml('<template x-if="delAsksPlace">')
+        ->assertSeeHtml('x-text="delLegend"')
+        ->assertSeeHtml('x-text="delScopeLine"')
+        ->assertSeeHtml('x-show="delGovNote"')
+        ->assertSeeHtml('id="cm-del-fx" tabindex="-1"')
+        ->assertSeeHtml('<template x-if="delMenuChecking">')
+        ->assertSee(__('categories.ui_fx_menu_changed'));
 });
 
 it('keeps the templates a save leaves out, as it keeps the other fields', function (): void {
@@ -605,7 +871,7 @@ it('previews "Bỏ gắn" as the delete does it: no target, so no menu link foll
     });
 
     expect(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid, 'lift', $target->ulid, false, 'reassign')['menuLinks'])->toBe(1)
-        ->and(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid, 'lift', $target->ulid, false, 'detach')['menuLinks'])->toBe(0)
+        ->and(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid, 'lift', $target->ulid, false, 'detach'))->toMatchArray(['menuLinks' => 1])
         ->and(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid, 'lift', null, false, 'nowhere'))->toMatchArray(['ok' => false, 'reason' => 'input_invalid'])
         ->and(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid, 'lift', $target->ulid, true, 'detach'))->toMatchArray(['ok' => false, 'reason' => 'input_invalid']);
 

@@ -290,15 +290,18 @@ final class ButtonLink
      * @param  array<array-key, mixed>  $props
      * @param  array<array-key, mixed>  $schema
      * @param  Closure(array<array-key, mixed>): array<array-key, mixed>  $fn
+     * @param  (Closure(string): string)|null  $older  for the plain address of a button saved before the button values
      * @return array<array-key, mixed>
      */
-    public static function walk(array $props, array $schema, Closure $fn): array
+    public static function walk(array $props, array $schema, Closure $fn, ?Closure $older = null): array
     {
         foreach ($schema as $prop => $spec) {
             if (self::labelProp($spec) !== null) {
                 $key = $prop.self::SUFFIX;
                 if (is_array($props[$key] ?? null)) {
                     $props[$key] = $fn($props[$key]);
+                } elseif ($older !== null && is_string($props[$prop] ?? null)) {
+                    $props[$prop] = $older($props[$prop]);
                 }
 
                 continue;
@@ -311,7 +314,7 @@ final class ButtonLink
             $items = $props[$prop];
             foreach ($items as $i => $item) {
                 if (is_array($item)) {
-                    $items[$i] = self::walk($item, $of, $fn);
+                    $items[$i] = self::walk($item, $of, $fn, $older);
                 }
             }
             $props[$prop] = $items;

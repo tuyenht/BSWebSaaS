@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Http\Controllers;
 
 use App\Modules\Admin\Support\Builder\BuilderFrameError;
 use App\Modules\Admin\Support\Builder\ClientLayout;
+use App\Modules\Admin\Support\Builder\WordMarks;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Support\EntryCover;
@@ -62,6 +63,7 @@ final readonly class BuilderPreviewController
         private SiteLocale $locales,
         private ClientLayout $client,
         private EntryPreviewPage $pages,
+        private WordMarks $marks,
     ) {}
 
     public function __invoke(Request $request, string $ulid): Response
@@ -136,7 +138,8 @@ final readonly class BuilderPreviewController
             ]);
             $translation->entry_id = $entry->id;
         }
-        $translation->body = ['blocks' => $blocks];
+        // each plain text names its field, for typing on the page itself
+        $translation->body = ['blocks' => $this->marks->put($blocks)];
 
         return $translation;
     }

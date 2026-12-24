@@ -11,12 +11,17 @@ use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Routing\PathBuilder;
+use App\Modules\Cms\Support\AnchorHost;
 use App\Modules\Cms\Support\GridCategoryKey;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\TemplateSamples;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\HiddenBlocks;
+use App\Modules\Theme\Components\SlideButtons;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -32,17 +37,19 @@ use Illuminate\Support\Facades\DB;
  *     category or one that is gone, a shared block that was deleted, a map that is not a Google Maps link.
  * Items to look at (`warn`) never stop it: the template's texts that may be true of the business, Vietnamese
  * left in another language's version (owner 01/12: a reminder, not a stop), a picture with no description,
- * a button with nowhere to go, a link to a page the website does not have, a shared block still a draft or
- * without this language, a background video with no picture before it, more than one Hero, a language
- * with no content.
+ * a button with nowhere to go, a link to a place (#anchor) the page does not have (PageAnchors), a link to
+ * a page the website does not have, a shared block still a draft or without this language, a background
+ * video with no picture before it, more than one Hero, a language with no content or with every block hidden.
  *
  * What the save already refuses (a type the website does not know, an unsafe link, a malformed button,
  * a block only a slot may hold) cannot be in a stored body, so it is not checked again.
  *
  * At most five queries, each only when a block needs it, all inside the site's RLS: picture descriptions,
- * forms, categories, addresses, shared blocks (the errors alone: at most three).
+ * forms, categories, addresses, shared blocks (the errors alone: at most three). A link to a place none of the
+ * page's own blocks is asks PageAnchors, which may read the shared blocks' bodies and the layout's slots. The
+ * platform's name, which the sample texts carry, may add one read when its shared copy (PlatformBrand) has run out.
  *
- * @phpstan-type Item array{level: 'err'|'warn', locale: string, index: int|null, text: string}
+ * @phpstan-type Item array{level: 'err'|'warn', locale: string, index: int|null, text: string, at?: string}
  */
 final readonly class PublishChecklist
 {
@@ -64,6 +71,8 @@ final readonly class PublishChecklist
     public function __construct(
         private ComponentRegistry $components,
         private TemplateSamples $samples,
+        private PageAnchors $places,
+        private LegalDocumentSection $documents,
     ) {}
 
     /** Whether an error refuses publishing (config cms.publish_check.enforce); the list shows either way. */
@@ -125,11 +134,12 @@ final readonly class PublishChecklist
      * Every item, errors and items to look at, in the order of the languages given, then of the blocks.
      *
      * @param  array<string, list<array<array-key, mixed>>>  $bodies  locale → blocks
+     * @param  AnchorHost|null  $host  what the blocks are drawn in (null: a plain page)
      * @return list<Item>
      */
-    public function check(array $bodies): array
+    public function check(array $bodies, ?AnchorHost $host = null): array
     {
-        return $this->run($bodies, true);
+        return $this->run($bodies, true, $host ?? AnchorHost::page());
     }
 
     /**
@@ -140,28 +150,37 @@ final readonly class PublishChecklist
      */
     public function errors(array $bodies): array
     {
-        return $this->run($bodies, false);
+        return $this->run($bodies, false, AnchorHost::page());
     }
 
     /**
      * @param  array<string, list<array<array-key, mixed>>>  $bodies
      * @return list<Item>
      */
-    private function run(array $bodies, bool $warn): array
+    private function run(array $bodies, bool $warn, AnchorHost $host): array
     {
+        // a language with a block of its own, hidden or not
+        $held = array_map(static fn (array $blocks): bool => $blocks !== [], $bodies);
+        $any = in_array(true, $held, true);
+        // a block hidden from visitors is not published: nothing is said about it, and a language with
+        // nothing else shows an empty page (the places of the others stay the editor's)
+        $bodies = array_map(static fn (array $blocks): array => array_filter($blocks, static fn (mixed $block): bool => ! HiddenBlocks::is($block)), $bodies);
         $refs = $this->references($bodies, $warn);
         $out = [];
-        $any = array_any($bodies, static fn (array $blocks): bool => $blocks !== []);
         foreach ($bodies as $locale => $blocks) {
             if ($blocks === []) {
-                // a language with a version of its own but nothing in it: visitors choosing it see an empty page
-                if ($warn && $any) {
+                if ($warn && $held[$locale]) {
+                    // every block hidden: visitors see an empty page, also where it is the page's only language
+                    $out[] = self::item('warn', $locale, null, __('entries.pf.all_hidden', ['lang' => self::language($locale)]));
+                } elseif ($warn && $any) {
+                    // a language with a version of its own but nothing in it: visitors choosing it see an empty page
                     $out[] = self::item('warn', $locale, null, __('entries.pf.empty_locale', ['lang' => self::language($locale)]));
                 }
 
                 continue;
             }
             $heroes = 0;
+            $lost = $warn ? $this->lostLinks($locale, $blocks, $host) : [];
             foreach ($blocks as $index => $block) {
                 $type = is_string($block['type'] ?? null) ? $block['type'] : '';
                 $props = is_array($block['props'] ?? null) ? $block['props'] : [];
@@ -173,6 +192,11 @@ final readonly class PublishChecklist
                 $this->links($out, $locale, $index, $name, $type, $props, $refs, $warn);
                 if ($warn) {
                     $this->quality($out, $locale, $index, $name, $type, $props, $refs, $heroes);
+                    foreach ($lost[$index] ?? [] as [$anchor, $label]) {
+                        $out[] = self::item('warn', $locale, $index, $label === ''
+                            ? __('entries.pf.anchor_gone_bare', ['block' => $name, 'anchor' => $anchor])
+                            : __('entries.pf.anchor_gone', ['block' => $name, 'label' => $label, 'anchor' => $anchor]));
+                    }
                 }
             }
         }
@@ -274,12 +298,12 @@ final readonly class PublishChecklist
     {
         $schema = $this->components->schemaFor($type);
         $pictures = 0;
-        foreach ($this->pictures($schema, $props) as [$id, $item]) {
+        foreach ($this->pictures($schema, $props) as [$id, $item, $list]) {
             if (self::altOf($refs['alts'][$id] ?? [], $locale) === '') {
                 $pictures++;
-                $out[] = self::item('warn', $locale, $index, $item === null
-                    ? __('entries.pf.alt', ['block' => $name])
-                    : __('entries.pf.alt_item', ['block' => $name, 'n' => $item + 1]));
+                $out[] = $item === null
+                    ? self::item('warn', $locale, $index, __('entries.pf.alt', ['block' => $name]))
+                    : self::item('warn', $locale, $index, __('entries.pf.alt_item', ['block' => $name, 'n' => $item + 1])) + ['at' => $list.'.'.$item];
             }
         }
         foreach ($schema as $key => $spec) {
@@ -401,7 +425,7 @@ final readonly class PublishChecklist
      *
      * @param  array<string, mixed>  $schema
      * @param  array<array-key, mixed>  $props
-     * @return list<array{int, int|null}> media id, the item's place in its list (null: the block's own)
+     * @return list<array{int, int|null, string}> media id, the item's place in its list (null: the block's own), the prop
      */
     private function pictures(array $schema, array $props): array
     {
@@ -411,13 +435,13 @@ final readonly class PublishChecklist
                 continue;
             }
             if (($spec['type'] ?? null) === 'image' && is_int($props[$key] ?? null)) {
-                $found[] = [$props[$key], null];
+                $found[] = [$props[$key], null, $key];
             }
             if (($spec['type'] ?? null) === 'list' && is_array($spec['of'] ?? null) && is_array($props[$key] ?? null)) {
                 foreach (array_values($props[$key]) as $n => $item) {
                     foreach ($spec['of'] as $sub => $subSpec) {
                         if (is_array($subSpec) && ($subSpec['type'] ?? null) === 'image' && is_array($item) && is_int($item[$sub] ?? null)) {
-                            $found[] = [$item[$sub], $n];
+                            $found[] = [$item[$sub], $n, $key];
                         }
                     }
                 }
@@ -431,7 +455,7 @@ final readonly class PublishChecklist
      * What the rules need from the database, read once for every language and block: at most five
      * queries (three for the errors alone), each only when a block asks.
      *
-     * @param  array<string, list<array<array-key, mixed>>>  $bodies
+     * @param  array<string, array<int, array<array-key, mixed>>>  $bodies
      * @return array{forms: array<string, true>, categories: array<string, true>, blocks: array<string, array{status: string, locales: list<string>, name: string}>, alts: array<int, array<string, string>>, paths: array<string, true>}
      */
     private function references(array $bodies, bool $warn): array
@@ -482,7 +506,7 @@ final readonly class PublishChecklist
             'blocks' => $ulids === [] ? [] : $this->sharedBlocks(array_keys($ulids)),
             'alts' => $media === [] ? [] : Media::query()->whereIn('id', array_keys($media))->get(['id', 'alt'])
                 ->mapWithKeys(static fn (Media $m): array => [$m->id => array_map(Cast::string(...), $m->alt)])->all(),
-            'paths' => $paths === [] ? [] : array_fill_keys(SiteRoute::query()->whereIn('path', array_keys($paths))->distinct()->pluck('path')->map(Cast::string(...))->all(), true),
+            'paths' => $paths === [] ? [] : $this->openPaths(array_map(strval(...), array_keys($paths))),
         ];
     }
 
@@ -505,7 +529,8 @@ final readonly class PublishChecklist
 
     /**
      * The categories named by these keys or slugs, in these languages, one query. Slugs are read as text:
-     * a leakproof `=` that RLS lets the (site_id, locale, (slug::text)) index serve.
+     * a leakproof `=` that RLS lets the (site_id, locale, (slug::text)) index serve. A category of the
+     * «Văn bản» section the website's plan leaves out is not found, as in the block.
      *
      * @param  list<string>  $locales
      * @param  list<string>  $keys
@@ -519,6 +544,7 @@ final readonly class PublishChecklist
             ->join('taxonomies', 'taxonomies.id', '=', 'taxonomy_translations.taxonomy_id')
             ->whereIn('taxonomy_translations.locale', $locales)
             ->where(fn ($query) => $query->whereIn('taxonomies.ulid', $keys)->orWhereIn(DB::raw('taxonomy_translations.slug::text'), $slugs))
+            ->whereRaw(...$this->documents->openCategory('taxonomy_translations.taxonomy_id'))
             ->get(['taxonomy_translations.locale', 'taxonomy_translations.slug', 'taxonomies.ulid']);
         foreach ($rows as $row) {
             $found[$row->locale."\0key\0".strtoupper(Cast::string($row->getAttribute('ulid')))] = true;
@@ -526,6 +552,23 @@ final readonly class PublishChecklist
         }
 
         return $found;
+    }
+
+    /**
+     * Which of these addresses the website answers, one query: a post or category of the «Văn bản»
+     * section its plan leaves out is a missing page (RouteResolver).
+     *
+     * @param  list<string>  $paths
+     * @return array<string, true>
+     */
+    private function openPaths(array $paths): array
+    {
+        $open = SiteRoute::query()->whereIn('path', $paths)
+            ->whereRaw(...$this->documents->openEntry('routes.entry_id'))
+            ->where(fn ($query) => $query->whereNull('routes.taxonomy_id')->orWhereRaw(...$this->documents->openCategory('routes.taxonomy_id')))
+            ->distinct()->pluck('path')->map(Cast::string(...))->all();
+
+        return array_fill_keys($open, true);
     }
 
     /**
@@ -544,6 +587,79 @@ final readonly class PublishChecklist
         }
 
         return $out;
+    }
+
+    /**
+     * The links of each block that lead to a place the page in $locale does not have, each said once.
+     *
+     * @param  array<int, array<array-key, mixed>>  $blocks
+     * @return array<int, list<array{string, string}>> the block's place → its links (anchor, words)
+     */
+    private function lostLinks(string $locale, array $blocks, AnchorHost $host): array
+    {
+        $links = [];
+        foreach ($blocks as $index => $block) {
+            $type = is_string($block['type'] ?? null) ? $block['type'] : '';
+            $props = is_array($block['props'] ?? null) ? $block['props'] : [];
+            if ($this->components->has($type)) {
+                // a slider's older band buttons are drawn on the slides that have none of their own
+                $links[$index] = $this->anchorLinks($this->components->schemaFor($type), $type === SlideButtons::TYPE ? SlideButtons::move($props) : $props);
+            }
+        }
+        $links = array_filter($links);
+        if ($links === []) {
+            return [];
+        }
+        $gone = $this->places->missing(array_column(array_merge(...$links), 0), $blocks, $locale, $host);
+
+        return array_map(static fn (array $of): array => array_values(array_unique(
+            array_filter($of, static fn (array $link): bool => in_array($link[0], $gone, true)), SORT_REGULAR
+        )), $links);
+    }
+
+    /**
+     * Every link of a block that leads to a place on the page, lists included: a button's typed value
+     * (or its older plain address) and a plain link field. A button with no words is not drawn on the
+     * website, so it is left out.
+     *
+     * @param  array<array-key, mixed>  $schema
+     * @param  array<array-key, mixed>  $props
+     * @return list<array{string, string}> the anchor, the button's words ('' for a plain link field)
+     */
+    private function anchorLinks(array $schema, array $props): array
+    {
+        $found = [];
+        foreach ($schema as $key => $spec) {
+            if (! is_array($spec)) {
+                continue;
+            }
+            $labelProp = ButtonLink::labelProp($spec);
+            if ($labelProp !== null || ($spec['type'] ?? null) === 'url') {
+                $do = $props[$key.ButtonLink::SUFFIX] ?? null;
+                $plain = trim(Cast::string($props[$key] ?? ''));
+                $anchor = match (true) {
+                    is_array($do) => ($do['k'] ?? null) === 'anchor' ? trim(Cast::string($do['anchor'] ?? '')) : '',
+                    str_starts_with($plain, '#') => substr($plain, 1),
+                    default => '',
+                };
+                $label = $labelProp === null ? '' : trim(Cast::string($props[$labelProp] ?? ''));
+                if ($anchor !== '' && ($labelProp === null || $label !== '')) {
+                    $found[] = [$anchor, $label];
+                }
+
+                continue;
+            }
+            $of = ($spec['type'] ?? null) === 'list' ? ($spec['of'] ?? null) : null;
+            if (is_array($of) && ! isset($of['type']) && is_array($props[$key] ?? null)) {
+                foreach ($props[$key] as $item) {
+                    if (is_array($item)) {
+                        array_push($found, ...$this->anchorLinks($of, $item));
+                    }
+                }
+            }
+        }
+
+        return $found;
     }
 
     /** A block's name as the builder shows it (board 27 `R.label`). */

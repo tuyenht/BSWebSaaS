@@ -5,23 +5,33 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Livewire\Concerns;
 
 use App\Modules\Admin\Support\BlockKinds;
+use App\Modules\Admin\Support\Builder\BuilderClipboard;
 use App\Modules\Admin\Support\Builder\LayoutForStorage;
+use App\Modules\Admin\Support\Builder\LookRows;
 use App\Modules\Admin\Support\EntryProseBody;
-use App\Modules\Catalog\Components\ProductGridComponent;
+use App\Modules\Cms\Components\EntryGridComponent;
+use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Cms\Support\GridCategoryKey;
+use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaLibraryUrls;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\BlockReference;
+use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\HiddenBlocks;
+use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SchemaImages;
 use App\Modules\Theme\Components\SlideButtons;
 use App\Modules\Theme\Components\StyleProps;
+use App\Modules\Theme\Theming\ReadableColor;
 use App\Modules\Theme\Theming\ThemeResolver;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
 
 /**
@@ -38,6 +48,8 @@ use Livewire\Attributes\Locked;
  */
 trait EditsBlockList
 {
+    use PicksBlockContent;
+
     /** Block image picker: the target prop path inside $blocks (e.g. "0.props.image_url" or
      *  "0.props.logos.1.image_url"), held while the shared «Chọn ảnh» dialog is open for a block
      *  image field (the host uses WithMediaLibraryPicker; its single pick lands in placeBlockImage).
@@ -88,6 +100,9 @@ trait EditsBlockList
             $blocks = BlockLists::blocks($this->blocks);
             $this->blocks = $blocks;
         }
+        if ($name === 'blocks') {
+            $this->closeProductSearch();
+        }
     }
 
     /** The blocks, and a written body where the screen has one: what one step of the history holds. */
@@ -112,6 +127,7 @@ trait EditsBlockList
     {
         $this->authorizeEditing();
         $this->openBlock = $this->openBlock === $index || ! array_key_exists($index, $this->blocks) ? null : $index;
+        $this->closeProductSearch();
     }
 
     public function moveUp(int $index): void
@@ -125,6 +141,7 @@ trait EditsBlockList
         [$blocks[$index - 1], $blocks[$index]] = [$blocks[$index], $blocks[$index - 1]];
         $this->blocks = $blocks;
         $this->lookSplit = [];
+        $this->closeProductSearch();
         $this->resetErrorBag('blocks');
         $this->followMove($index, $index - 1);
     }
@@ -140,8 +157,241 @@ trait EditsBlockList
         [$blocks[$index], $blocks[$index + 1]] = [$blocks[$index + 1], $blocks[$index]];
         $this->blocks = $blocks;
         $this->lookSplit = [];
+        $this->closeProductSearch();
         $this->resetErrorBag('blocks');
         $this->followMove($index, $index + 1);
+    }
+
+    /** Whether «Sao chép khối» holds a block for this member on this website (readClip, copyBlock): «Dán khối đã sao chép» shows. */
+    #[Locked]
+    public bool $hasClip = false;
+
+    /** The copied block's name, under «Dán khối đã sao chép». */
+    #[Locked]
+    public string $clipName = '';
+
+    /**
+     * A row of «Bố cục» dragged to $position (wire:sort): the block leaves its place and takes that one,
+     * the others close up. A block or a place that is not on the list (a stale drag, a hand-made call)
+     * changes nothing; the open form goes with its block.
+     */
+    public function sortBlocks(mixed $index, mixed $position): void
+    {
+        $this->authorizeEditing();
+        $last = count($this->blocks) - 1;
+        if (! is_int($index) || ! is_int($position) || $index < 0 || $index > $last || $position < 0 || $position > $last || $index === $position) {
+            return;
+        }
+
+        $blocks = $this->blocks;
+        $moved = array_splice($blocks, $index, 1);
+        array_splice($blocks, $position, 0, $moved);
+        $this->blocks = $blocks;
+        $this->lookSplit = [];
+        $this->closeProductSearch();
+        $this->resetErrorBag('blocks');
+        if ($this->openBlock !== null) {
+            $open = $this->openBlock;
+            $this->openBlock = match (true) {
+                $open === $index => $position,
+                $index < $open && $open <= $position => $open - 1,
+                $position <= $open && $open < $index => $open + 1,
+                default => $open,
+            };
+        }
+    }
+
+    /** Whether something is copied, and its name, read as the builder opens (and after a copy). */
+    private function readClip(): void
+    {
+        $clip = app(BuilderClipboard::class)->block();
+        $this->hasClip = $clip !== null;
+        $this->clipName = $clip['name'] ?? '';
+    }
+
+    /**
+     * Another tab of this member copied a block: «Dán khối đã sao chép» shows here too, under the name of
+     * what a paste would put in now. Nothing is drawn again when it already says so.
+     */
+    public function refreshClip(): void
+    {
+        $this->authorizeEditing();
+        $shown = [$this->hasClip, $this->clipName];
+        $this->readClip();
+        if ($shown === [$this->hasClip, $this->clipName]) {
+            $this->skipRender();
+        }
+    }
+
+    /**
+     * «Sao chép khối» (board 27, the chosen block's panel): the block as a save stores it, kept on the
+     * server for this member on this website for 24 hours (BuilderClipboard), to paste on another page.
+     * A block a save would refuse as it is (a picture of no library of this website in its text), or of a
+     * kind «Thêm khối» does not offer here (written text kept as one block), is not copied; the reason is said.
+     */
+    public function copyBlock(int $index): void
+    {
+        $this->authorizeEditing();
+        if (! array_key_exists($index, $this->blocks)) {
+            return;
+        }
+        $block = $this->blocks[$index];
+        try {
+            $stored = app(LayoutForStorage::class)->blocks([$block])[0];
+        } catch (ValidationException $e) {
+            $this->refusePaste(Cast::string(collect($e->errors())->flatten()->first()));
+
+            return;
+        }
+        // a kind no «Thêm khối» offers (written text kept as one block) could never be pasted: say so now
+        if (! in_array($stored['type'], $this->pasteKinds(), true)) {
+            $this->refusePaste(Cast::string(__('entries.pb.copy_kind', ['name' => BlockKinds::of($stored['type'])['label']])));
+
+            return;
+        }
+        // a copy is a block of its own wherever it goes: it takes no block id along (a hidden one stays hidden)
+        $stored = ['type' => $stored['type'], 'props' => $stored['props']] + HiddenBlocks::keyOf($stored);
+        $json = json_encode($stored, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $name = $this->clipNameOf($stored);
+        if ($json === false || strlen($json) > ValidPageJson::MAX_BYTES || ! app(BuilderClipboard::class)->putBlock($stored, $name)) {
+            $this->refusePaste(Cast::string(__('entries.pb.clip_failed')));
+
+            return;
+        }
+        $this->hasClip = true;
+        $this->clipName = $name;
+        $this->dispatch('bs-toast', text: Cast::string(__('entries.pb.copied', ['name' => $name])));
+    }
+
+    /**
+     * «Dán khối đã sao chép» (board 27, «Thêm Khối»): the block this member copied on this website goes at
+     * the end of the layout, chosen. Only a kind «Thêm Khối» offers on this screen goes in (pasteKinds). It
+     * is taken as a saved block opens: what it names is looked up in this website and what is gone is said
+     * (BuilderClipboard::pastable), then put in the editor's form (layoutForEditor). Then come the save's
+     * checks (LayoutForStorage, the screen's ValidPageJson rule) and the screen's own limits (pastePlaced:
+     * the most blocks, the most shared blocks, the size of the whole layout). A hidden block stays hidden
+     * only where the screen can show it again (pasteKeepsHidden). Returns where it went, or null when
+     * nothing was pasted (the reason is said).
+     */
+    public function pasteBlock(): ?int
+    {
+        $this->authorizeEditing();
+        $clipboard = app(BuilderClipboard::class);
+        $clip = $clipboard->block();
+        if ($clip === null) {
+            $this->hasClip = false;
+            $this->clipName = '';
+            $this->refusePaste(Cast::string(__('entries.pb.clip_none')));
+
+            return null;
+        }
+        $taken = $clipboard->pastable($clip['block']);
+        if ($taken['block'] === null) {
+            $this->refusePaste($taken['why'] ?? Cast::string(__('entries.err_blocks_invalid')));
+
+            return null;
+        }
+        if (! in_array($taken['block']['type'], $this->pasteKinds(), true)) {
+            $this->refusePaste(Cast::string(__('entries.err_block_unsupported', ['type' => BlockKinds::of($taken['block']['type'])['label']])));
+
+            return null;
+        }
+
+        if (! $this->pasteKeepsHidden()) {
+            unset($taken['block'][HiddenBlocks::KEY]);
+        }
+        $dropped = $taken['dropped'];
+        $block = $this->normalizeBlocks([$taken['block']])[0] ?? null;
+        if ($block === null) {
+            $this->refusePaste(Cast::string(__('entries.err_blocks_invalid')));
+
+            return null;
+        }
+        $block = $this->layoutForEditor([$block])[0];
+        try {
+            $stored = app(LayoutForStorage::class)->blocks([$block]);
+        } catch (ValidationException $e) {
+            $this->refusePaste(Cast::string(collect($e->errors())->flatten()->first()));
+
+            return null;
+        }
+        $check = Validator::make(['blocks' => $stored], ['blocks' => [$this->pasteRule()]]);
+        if ($check->fails()) {
+            $this->refusePaste(Cast::string($check->errors()->first('blocks')));
+
+            return null;
+        }
+
+        $anchor = $block['props']['anchor_id'] ?? null;
+        $at = $this->pastePlaced($block);
+        if ($at === null) {
+            return null;
+        }
+        if (is_string($anchor) && $anchor !== '') {
+            $this->renameAnchor($at, $anchor, $this->freeAnchor($anchor, $at));
+        }
+        $this->resetErrorBag('blocks');
+        if ($dropped > 0) {
+            // what to choose again is read, not glimpsed: it stays until closed
+            $text = Cast::string(__('entries.pb.pasted_dropped', ['name' => $clip['name'], 'n' => $dropped, 'list' => $taken['list']]));
+            $this->dispatch('bs-toast', text: $text, stay: true, close: Cast::string(__('admin.close')));
+        } else {
+            $this->dispatch('bs-toast', text: Cast::string(__('entries.pb.pasted', ['name' => $clip['name']])));
+        }
+
+        return $at;
+    }
+
+    /**
+     * The name a copied block is shown under: its kind, or a shared block's own name.
+     *
+     * @param  array{type: string, props: array<string, mixed>}  $block
+     */
+    private function clipNameOf(array $block): string
+    {
+        $ulid = BlockReference::ulid($block);
+        if ($ulid !== null) {
+            $name = ContentBlock::query()->where('ulid', $ulid)->value('name');
+            if (is_string($name) && $name !== '') {
+                return $name;
+            }
+        }
+
+        return BlockKinds::of($block['type'])['label'];
+    }
+
+    /**
+     * Whether this screen's layout with a block more ($layout, in the editor's form) still fits under a
+     * save's size ceiling (ValidPageJson::MAX_BYTES), measured as the save measures it: the layout as
+     * stored. A layout the save would refuse for another reason is measured as the form holds it.
+     *
+     * @param  list<array<string, mixed>>  $layout
+     */
+    private function fitsSave(array $layout): bool
+    {
+        try {
+            $layout = app(LayoutForStorage::class)->blocks($layout, ids: $this->keepsBlockIds());
+        } catch (ValidationException) {
+            // the save says what is wrong with that block itself; its size is still counted
+        }
+        $json = json_encode($layout, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        return $json !== false && strlen($json) <= ValidPageJson::MAX_BYTES;
+    }
+
+    /** Why a block did not go in because the page would be too large, in the words of the block limit. */
+    private function refuseTooBig(): void
+    {
+        $this->refusePaste(Cast::string(__('entries.pb.err_big', ['max' => intdiv(ValidPageJson::MAX_BYTES, 1024)])));
+    }
+
+    /** Why a copy or a paste did not go: shown where the screen shows why a change of the layout was refused. */
+    private function refusePaste(string $why): void
+    {
+        $this->addError('blocks', $why);
+        if (property_exists($this, 'blocksNote')) {
+            $this->{'blocksNote'} = Cast::int($this->{'blocksNote'}) + 1;
+        }
     }
 
     /** The open content form follows its block when two blocks swap places. */
@@ -178,6 +428,82 @@ trait EditsBlockList
             $props[$prop] = $value;
         }
         $this->setBlockProp("{$index}.props", $props);
+    }
+
+    /**
+     * One choice of the block's own schema made on the builder's «Trình bày» (LookRows): its layout, a
+     * presentation choice, how its list is laid out. Only a value the schema lists is kept, on a prop
+     * that belongs there; the choice already shown changes nothing. The list's settings count only once
+     * the block has a `layout`, so the first one on an older block writes with it, in the same change,
+     * how its list is drawn so far (ListDisplay::begin).
+     */
+    public function setBlockChoice(int $index, string $prop, string $value): void
+    {
+        $this->authorizeEditing();
+        $type = $this->blocks[$index]['type'] ?? null;
+        $registry = app(ComponentRegistry::class);
+        if (! is_string($type) || $type === BlockReference::TYPE || ! $registry->has($type)) {
+            return;
+        }
+        $spec = $registry->schemaFor($type)[$prop] ?? null;
+        if (! is_array($spec) || ! LookRows::holds($type, $prop, $spec)
+            || ! in_array($value, is_array($spec['options'] ?? null) ? $spec['options'] : [], true)) {
+            return;
+        }
+
+        $props = $this->lookProps($index);
+        if (LookRows::now($prop, $spec, $props) === $value) {
+            return;
+        }
+        if (($spec['group'] ?? null) === 'display') {
+            $props = $this->listBegun($type, $props);
+        }
+        $props[$prop] = $value;
+        $this->setBlockProp("{$index}.props", $props);
+    }
+
+    /**
+     * One tick of «Hiện trên mỗi thẻ» (LookRows::ticks). What the page draws already changes nothing; the
+     * first one on an older block starts the list's settings like any other (setBlockChoice).
+     */
+    public function setBlockTick(int $index, string $prop, bool $on): void
+    {
+        $this->authorizeEditing();
+        $type = $this->blocks[$index]['type'] ?? null;
+        $registry = app(ComponentRegistry::class);
+        if (! is_string($type) || $type === BlockReference::TYPE || ! $registry->has($type)) {
+            return;
+        }
+        $props = $this->lookProps($index);
+        $now = array_column(LookRows::ticks($type, $registry->schemaFor($type), $props), 'on', 'prop')[$prop] ?? null;
+        if ($now === null || $now === $on) {
+            return;
+        }
+
+        $props = $this->listBegun($type, $props);
+        $props[$prop] = $on;
+        $this->setBlockProp("{$index}.props", $props);
+    }
+
+    /**
+     * The props of a list block with its settings begun (ListDisplay::begin), as the page draws it now.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @return array<array-key, mixed>
+     */
+    private function listBegun(string $type, array $props): array
+    {
+        return ListDisplay::applies($props) ? $props : ListDisplay::begin($type, $props, $this->tabsDrawn($type, $props));
+    }
+
+    /**
+     * Whether the page draws the tabs of this block: they need two sub-categories with posts.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    private function tabsDrawn(string $type, array $props): bool
+    {
+        return $type === GridCategoryKey::TYPE && app(EntryGridComponent::class)->drawsTabs($props, $this->locale);
     }
 
     /** Show the top and bottom spacing apart, or join them again (bottom takes the top step). */
@@ -237,6 +563,40 @@ trait EditsBlockList
         return $this->takesLook($index, 'bg_image') && $this->takesLook($index, 'overlay');
     }
 
+    /** The block at $index is reached by $to instead of $from, its own buttons that lead to it included. */
+    private function renameAnchor(int $index, string $from, string $to): void
+    {
+        $type = $this->blocks[$index]['type'] ?? null;
+        if ($from === $to || ! is_string($type)) {
+            return;
+        }
+        $props = $this->lookProps($index);
+        $props['anchor_id'] = $to;
+        $this->setBlockProp("{$index}.props", $this->leadingTo($type, $props, $from, $to));
+    }
+
+    /**
+     * The props of a block of $type, its buttons that lead to the anchor $from leading to $to.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @return array<array-key, mixed>
+     */
+    private function leadingTo(string $type, array $props, string $from, string $to): array
+    {
+        $registry = app(ComponentRegistry::class);
+        if (! $registry->has($type)) {
+            return $props;
+        }
+
+        return ButtonLink::walk($props, $registry->schemaFor($type), static function (array $do) use ($from, $to): array {
+            if (($do['k'] ?? null) === 'anchor' && ($do['anchor'] ?? null) === $from) {
+                $do['anchor'] = $to;
+            }
+
+            return $do;
+        }, static fn (string $address): string => trim($address) === '#'.$from ? '#'.$to : $address);
+    }
+
     /** $anchor, or it with the first free number, when another block or the layout already uses it. */
     private function freeAnchor(string $anchor, int $index): string
     {
@@ -248,6 +608,16 @@ trait EditsBlockList
             }
         }
 
+        return $this->numberedAnchor($anchor, $taken);
+    }
+
+    /**
+     * $anchor, or it with the first number that makes it none of $taken.
+     *
+     * @param  list<string>  $taken
+     */
+    private function numberedAnchor(string $anchor, array $taken): string
+    {
         $candidate = $anchor;
         for ($n = 2; in_array($candidate, $taken, true); $n++) {
             $suffix = '-'.$n;
@@ -411,10 +781,17 @@ trait EditsBlockList
         }
         /** @var list<array{type: string, props: array<string, mixed>}> $blocks only a slider's props change */
         $blocks = SlideButtons::moveAll($blocks)['blocks'];
-        $prose = app(EntryProseBody::class);
+        $texts = [];
         foreach ($blocks as $index => $block) {
             if ($block['type'] === EntryProseBody::TYPE && is_string($block['props']['html'] ?? null)) {
-                $blocks[$index]['props']['html'] = $prose->forEditor($block['props']['html']);
+                $texts[$index] = $block['props']['html'];
+            }
+        }
+        // every formatted text at once: one lookup of their pictures, whatever the number of blocks
+        $texts = app(EntryProseBody::class)->allForEditor($texts);
+        foreach ($blocks as $index => $block) {
+            if (isset($texts[$index])) {
+                $blocks[$index]['props']['html'] = $texts[$index];
             }
         }
 
@@ -506,9 +883,11 @@ trait EditsBlockList
 
     /**
      * The site's colours for each set, so a "Bộ màu" card shows the band it paints: `light` is the
-     * page itself, the others the roles ThemeResolver derives.
+     * page itself, the others the roles ThemeResolver derives. `readable`: the heading and the body text
+     * on the band and the words on the button all reach 4.5:1; null when a colour cannot be measured.
+     * `light` paints no band: its words stand on the page's own background, and on the surface in cards.
      *
-     * @return array<string, array{bg: string, head: string, body: string, button: string, button_text: string}>
+     * @return array<string, array{bg: string, head: string, body: string, button: string, button_text: string, readable: bool|null}>
      */
     private function schemeColours(): array
     {
@@ -524,26 +903,17 @@ trait EditsBlockList
             ];
         }
 
-        return $colours;
-    }
+        $page = $variables['page'] ?? ReadableColor::mix($variables['surface'], $variables['ink'], ThemeResolver::PAGE_SURFACE_SHARE) ?? '';
 
-    /**
-     * The hand-picked product keys of the product grids in the body that name no published product of
-     * this site (deleted, unpublished or another site's), upper case: the list shows them as gone. One query.
-     *
-     * @return list<string>
-     */
-    private function goneProductKeys(): array
-    {
-        $keys = [];
-        foreach ($this->blocks as $block) {
-            $props = Cast::arr($block['props'] ?? null);
-            if (($block['type'] ?? null) === 'product_grid' && ($props['source'] ?? null) === 'picked') {
-                $keys = array_merge($keys, Cast::arr($props['product_keys'] ?? null));
+        return array_map(static function (array $c) use ($colours, $page): array {
+            $ratios = [ReadableColor::ratio($c['button_text'], $c['button'])];
+            foreach ($c === $colours['light'] ? [$c['bg'], $page] : [$c['bg']] as $behind) {
+                $ratios[] = ReadableColor::ratio($c['head'], $behind);
+                $ratios[] = ReadableColor::ratio($c['body'], $behind);
             }
-        }
 
-        return ProductGridComponent::goneKeys($keys);
+            return $c + ['readable' => in_array(null, $ratios, true) ? null : min($ratios) >= ReadableColor::AA_NORMAL_TEXT];
+        }, $colours);
     }
 
     /**
@@ -660,6 +1030,10 @@ trait EditsBlockList
     {
         $props = [];
         foreach ($schema as $prop => $spec) {
+            // a tick with no starter value is not saved: the block draws its own default
+            if (is_array($spec) && ($spec['type'] ?? null) === 'bool' && ! is_bool($spec['default'] ?? null)) {
+                continue;
+            }
             $props[(string) $prop] = $this->defaultForSpec($spec);
         }
 
@@ -729,6 +1103,7 @@ trait EditsBlockList
     /**
      * The stored blocks in the editor's form: each its type and props (numbers pulled into range), and
      * its lists renumbered (BlockLists: a body stored with other keys opens as 0..n-1), and
+     * `disabled` while it is hidden from visitors, and
      * its block id and source id when well-formed (BlockIds; a malformed one is dropped here and a host
      * that keeps ids gives a new one when the layout opens).
      *
@@ -793,4 +1168,44 @@ trait EditsBlockList
     }
 
     abstract private function authorizeEditing(): void;
+
+    /** The rule this screen's save checks its layout with (ValidPageJson, or one of its variants). */
+    abstract private function pasteRule(): ValidPageJson;
+
+    /**
+     * The kinds «Thêm Khối» offers on this screen: the only ones a paste puts in.
+     *
+     * @return list<string>
+     */
+    abstract private function pasteKinds(): array;
+
+    /** Whether a hidden block is pasted hidden: only on a screen that marks it and can show it again. */
+    private function pasteKeepsHidden(): bool
+    {
+        return false;
+    }
+
+    /**
+     * A pasted block goes at the end of the layout, its form open (the page editor has its own place for it); refused when the layout holds the most
+     * blocks or would be larger than a save takes.
+     *
+     * @param  array{type: string, props: array<string, mixed>}  $block
+     */
+    private function pastePlaced(array $block): ?int
+    {
+        if (count($this->blocks) >= ValidPageJson::MAX_BLOCKS) {
+            $this->addError('blocks', Cast::string(__('entries.pb.err_full', ['max' => ValidPageJson::MAX_BLOCKS])));
+
+            return null;
+        }
+        if (! $this->fitsSave([...$this->blocks, $block])) {
+            $this->refuseTooBig();
+
+            return null;
+        }
+        $this->blocks[] = $block;
+        $this->openBlock = array_key_last($this->blocks);
+
+        return $this->openBlock;
+    }
 }

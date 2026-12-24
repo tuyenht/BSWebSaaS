@@ -13,6 +13,7 @@ use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -273,7 +274,7 @@ final class StartDialog extends Component
         $mark = "\u{E000}";
         $notice = explode($mark, Cast::string(__('notifications.security.support_sign_in', [
             'staff' => SupportSession::staffLabel($staff),
-            'platform' => Cast::string(config('admin.brand.name')),
+            'platform' => app(PlatformBrand::class)->name(),
             'member' => $chosen['name'] ?? '…',
             'at' => app(SiteTime::class)->now()->format('d/m/Y H:i'),
             'reason' => $mark,

@@ -181,7 +181,7 @@ final readonly class SaveEntryDraft
             if (array_key_exists('page_kind', $readable)) {
                 $sharedNow['page_kind'] = $readable['page_kind'];
             }
-            // Stored as the editor stores a body: each block's type and props, nothing else.
+            // Stored as the editor stores a body: each block's type, props and hidden state, nothing else.
             $textNow['body'] = ['blocks' => $readable['blocks']];
 
             $content['v'] = RecordEntryRevision::FORMAT;

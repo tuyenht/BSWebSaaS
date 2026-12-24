@@ -11,7 +11,9 @@ use App\Modules\Billing\Support\TrialClaimKind;
 use App\Modules\Billing\Support\TrialClaims;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Shared\Support\SafeLink;
+use App\Modules\Signup\Actions\ReopenSignup;
 use App\Modules\Signup\Http\Middleware\GuardSignupHost;
 use App\Modules\Signup\Support\DisposableEmail;
 use App\Modules\Signup\Support\GoogleCards;
@@ -49,7 +51,10 @@ use Throwable;
  *
  * What a new and an already-used email are answered at step 1 is the same (a code is mailed either
  * way), so the form tells nobody whether an address has an account. Only whoever proves the code —
- * the owner of the mailbox — learns it, at step 2.
+ * the owner of the mailbox — learns it, at step 2: they are told so, or, when the account's first website was
+ * never opened, step 4 opens again for it (ReopenSignup): the password typed this time is the account's from
+ * then on, and the rest that was typed is dropped. Unless the email was proved again since, elsewhere: then
+ * they are told so too.
  *
  * Every step here that mails a code (step 1, «Gửi lại mã» and «Gửi mã tới email mới») passes the bot check
  * first, failing closed (SignupTurnstile); Google's card mails its first code without one
@@ -131,6 +136,7 @@ final readonly class SignupController
         private SiteWizard $wizard,
         private GoogleCards $cards,
         private SocialSignup $google,
+        private ReopenSignup $reopen,
     ) {}
 
     public function show(Request $request): Response|RedirectResponse
@@ -144,8 +150,8 @@ final readonly class SignupController
             return $this->page('website', ['types' => $this->wizard->types(), 'base' => SiteWizard::base()]);
         }
 
-        // the account was made in this browser: its website's progress (a pair its account no longer
-        // owns is dropped, and the sign-up starts again)
+        // the account was made in this browser: its website's progress (a pair that no longer holds,
+        // SignupMade::held(), is dropped, and the sign-up starts again)
         $made = SignupMade::read($session);
         if ($made !== null) {
             if (SignupMade::customerOf($made) !== null) {
@@ -400,6 +406,9 @@ final readonly class SignupController
         // (PendingSignups::proved), so pressing «Xác minh» again finishes it; nothing has to be redone.
         try {
             $taken = User::query()->where('email', $result->email)->exists();
+            // when this code was mailed: before this press, and long before one that follows a failed read
+            $provedAt = $this->signups->provedAt($token) ?? 0;
+            $account = $taken ? $this->reopen->handle($result->email, ReopenSignup::BY_CODE, $provedAt, $result->password(), $result->google) : null;
             $trialUsed = ! $taken && $this->claims->isClaimed(TrialClaimKind::Email, $result->email);
         } catch (Throwable $e) {
             report($e);
@@ -408,6 +417,14 @@ final readonly class SignupController
         }
 
         $session->forget([self::TOKEN, self::UNSENT]);
+
+        if ($account !== null) {
+            $this->signups->forget($token);
+            $session->forget(self::VERIFIED);
+            SignupMade::keepReturned($session, $account, $provedAt);
+
+            return redirect()->route('signup.progress', status: 303);
+        }
 
         if ($taken) {
             $this->signups->forget($token);
@@ -748,7 +765,7 @@ final readonly class SignupController
     private function page(string $step, array $values): Response
     {
         $page = response()->view('signup::'.$step, $values + [
-            'brand' => Cast::string(config('admin.brand.name')),
+            'brand' => app(PlatformBrand::class)->name(),
             'brandTokens' => AdminBrandColor::cssVariables(config('admin.brand.color')),
             'turnstileKey' => $this->turnstile->active() ? Cast::string(config('services.turnstile.site_key')) : null,
             'signInUrl' => self::url('signup.sign_in_url'),
@@ -856,18 +873,18 @@ final readonly class SignupController
 
     /**
      * The typed values that go back into a sign-up form after a refusal: these fields only, text only, each cut to
-     * twice the longest of them.
+     * $max characters (twice the longest of the sign-up fields unless the form says otherwise).
      *
      * @param  list<string>  $keys
      * @return array<string, string>
      */
-    public static function kept(Request $request, array $keys): array
+    public static function kept(Request $request, array $keys, int $max = 508): array
     {
         $kept = [];
         foreach ($keys as $key) {
             $value = $request->input($key);
             if (is_string($value)) {
-                $kept[$key] = mb_substr($value, 0, 508);
+                $kept[$key] = mb_substr($value, 0, $max);
             }
         }
 

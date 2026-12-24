@@ -136,6 +136,7 @@
     $sfHasHead = \App\Modules\Theme\Components\SectionProps::text($props, 'heading') !== '';
     $sfTitleTag = $sfHasHead ? 'h3' : 'h2';
     $sfCardLevel = $sfHasHead ? 'h4' : 'h3';
+    $sfNewsCard = \App\Modules\Theme\Components\ListDisplay::newsCard($props);
 @endphp
 @component('theme::partials.sf-band', ['bg' => $sfBg, 'class' => 'sf-cards sf-cards--'.$sfKind])
 @include('theme::partials.sf-section-head', [
@@ -169,7 +170,8 @@
     'level' => $sfCardLevel,
     'sizes' => $sfTabSizes,
     'linkLabel' => $sfLinkLabel,
-    'short' => $sfDisplay !== null,
+    'showCategory' => $sfNewsCard['show_category'],
+    'showExcerpt' => $sfNewsCard['show_excerpt'],
 ])</li>
 @endforeach
 </ul>
@@ -202,7 +204,10 @@
     'heading' => \App\Modules\Theme\Components\SectionProps::text($props, 'heading'),
     'description' => \App\Modules\Theme\Components\SectionProps::text($props, 'description'),
 ])
-@php $sfDisplay = $display ?? null; @endphp
+@php
+    $sfDisplay = $display ?? null;
+    $sfNewsCard = \App\Modules\Theme\Components\ListDisplay::newsCard($props);
+@endphp
 @if (count($items) > 0)
 @if ($sfDisplay !== null)
 @include('theme::partials.sf-rail-open', ['display' => $sfDisplay, 'label' => \App\Modules\Theme\Components\SectionProps::text($props, 'heading', __('storefront.list_rail'))])
@@ -218,7 +223,8 @@
     'level' => 'h3',
     'sizes' => $sfSizes,
     'linkLabel' => \App\Modules\Theme\Components\SectionProps::text($props, 'link_label', __('storefront.view_detail')),
-    'short' => $sfDisplay !== null,
+    'showCategory' => $sfNewsCard['show_category'],
+    'showExcerpt' => $sfNewsCard['show_excerpt'],
 ])</li>
 @endforeach
 </ul>
@@ -265,6 +271,9 @@
                             {{ $card['title'] ?? '' }}
                         @endif
                     </h3>
+@if (! empty($card['offer']))
+@include('theme::partials.sf-offer', ['offer' => $card['offer'], 'base' => 'entry-grid__'])
+@endif
                     @if (! empty($card['sector']))
                         <span class="entry-grid__sector">{{ $card['sector'] }}</span>
                     @endif

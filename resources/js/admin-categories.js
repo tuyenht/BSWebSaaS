@@ -4,8 +4,10 @@
 // change (App\Modules\Admin\Livewire\Categories\Index); this part keeps what only the browser
 // holds: the search and quick filters, the editor drawer, the move / delete / merge dialogs, the
 // copy-link dialog and the message with its "Hoàn tác". A call resolves after the server's redraw,
-// so the rows are read again from the page after each one. Names, paths and descriptions are only
+// so the rows are read again from the page after each one. «Dịch» in the drawer fills the names of the
+// languages that have none (admin-ai-fill.js); nothing is stored before «Lưu». Names, paths and descriptions are only
 // ever shown as text.
+import { aiFill } from './admin-ai-fill.js';
 import { guardLeave } from './admin-leave.js';
 import { fill, makeHistory } from './admin-tree-dnd.js';
 
@@ -21,6 +23,10 @@ function slugify(text, max) {
 const BANDS = ['before_list', 'after_list'];
 const blank = () => ({ names: {}, slugs: {}, auto: {}, descriptions: {}, seoTitles: {}, seoDescriptions: {}, parent: '', listTemplate: '', detailTemplate: '', cover: null, coverChanged: false, bands: { before_list: 'default', after_list: 'default' } });
 
+// What the delete dialog's figures depend on: the choice for the sub-categories, and the place picked
+// ('' for none, taking the items out included).
+const delChoice = (D) => D.children + '|' + (D.items === 'detach' ? '' : D.target);
+
 window.Alpine.data('bsCategories', (cfg) => {
     const t = cfg.texts;
     const history = makeHistory({ max: 20 }); // the server's undo tokens, newest last
@@ -31,8 +37,13 @@ window.Alpine.data('bsCategories', (cfg) => {
     let offLeave = null;
     let askRun = null;
     let askAlt = null;
+    // Tells a translation going on that a question is open ('ask': it starts no further language) or answered ('stay').
+    const tell = (state) => window.dispatchEvent(new window.CustomEvent('bs-unsaved-question', { detail: state }));
+    const ai = aiFill(cfg.ai || null);
 
     return {
+        ...ai,
+        aiFrom: {}, // the source name each of the AI's names was made from, by language
         q: '',
         chip: 'all',
         fOpen: false,
@@ -50,6 +61,7 @@ window.Alpine.data('bsCategories', (cfg) => {
         langQ: '',
 
         init() {
+            this.aiStart();
             this.$watch('q', () => this.search());
             this.$watch('chip', () => this.applyFilter());
             // unsaved work in the drawer: closing the tab asks the browser's question, a link inside
@@ -84,6 +96,7 @@ window.Alpine.data('bsCategories', (cfg) => {
             if (offLeave) {
                 offLeave();
             }
+            this.aiEnd();
         },
 
         // A sentence with its :names filled in, for the markup (one pass: a name or a search that
@@ -419,6 +432,9 @@ window.Alpine.data('bsCategories', (cfg) => {
                 return t.mvHere;
             }
             if (!o.ok) {
+                if (o.reason === 'section_locked') {
+                    return o.message;   // a whole sentence of its own
+                }
                 return o.reason === 'depth_exceeded' ? fill(t.mvLockDepth, { n: cfg.limits.depth }) : fill(t.mvLock, { why: o.message });
             }
             return fill(t.mvLevel, { n: o.newLevel });
@@ -447,13 +463,14 @@ window.Alpine.data('bsCategories', (cfg) => {
             }
             const o = m.to;
             const pos = o.key === null ? this.kidsOf(null).length : this.kidsOf(o.key).filter((c) => c.key !== m.k).length;
+            const label = this.mvBtn;   // the question's button says what the dialog's own button said
             this.mv = null;
             if (o.confirm) {
                 this.askOpen({
                     title: fill(t.cxTitle, { name: m.name, section: o.groupLabel }),
                     lead: fill(t.cxText, { section: o.groupLabel }),
-                    lines: m.items ? [fill(t.cxLine, { n: m.items, from: cfg.label, section: o.groupLabel })] : [],
-                    ok: m.items ? fill(t.cxOk, { n: m.items, section: o.groupLabel }) : t.mvPick,
+                    lines: [fill(m.items ? t.cxLine : t.cxTrashLine, { n: m.items, from: cfg.label, section: o.groupLabel })],
+                    ok: label,
                 }, () => this.doMove(m.k, o.key, pos, true));
                 return;
             }
@@ -465,6 +482,9 @@ window.Alpine.data('bsCategories', (cfg) => {
             askRun = run;
             askAlt = alt;
             this.ask = Object.assign({ danger: false, lines: [], lead: '', alt: '' }, q);
+            if (this.aiBusy) {
+                tell('ask');
+            }
         },
         askOk() {
             const run = askRun;
@@ -482,6 +502,7 @@ window.Alpine.data('bsCategories', (cfg) => {
         },
         askClose() {
             this.ask = null;
+            tell('stay');
         },
 
         // ---- delete and merge -------------------------------------------------------------------
@@ -498,9 +519,21 @@ window.Alpine.data('bsCategories', (cfg) => {
         },
         async delLoad() {
             const D = this.del;
+            const at = delChoice(D);
+            const turn = D.turn = (D.turn || 0) + 1;
+            const old = () => this.del !== D || D.turn !== turn;   // closed, or a later choice has been asked about
+            const pick = D.items + '|' + at;
+            if (D.pick !== pick) {
+                D.changed = false;
+            }
+            D.pick = pick;
+            D.checking = !!D.p;
             try {
                 const r = await this.$wire.deletePreview(cfg.section, D.k, D.children, D.target || null, D.merge, D.items === 'detach' ? 'detach' : 'reassign');
-                if (this.del !== D) {
+                if (D.turn === turn) {
+                    D.checking = false;
+                }
+                if (old()) {
                     return;
                 }
                 if (!r.ok) {
@@ -508,15 +541,31 @@ window.Alpine.data('bsCategories', (cfg) => {
                     return;
                 }
                 D.err = '';
+                const had = !!D.p;
+                const lost = had ? this.delLostLine : '';
                 D.p = r;
+                D.at = at;
                 if (D.target && !r.targets.some((g) => g.options.some((o) => o.key === D.target && o.ok))) {
                     D.target = '';
                 }
-                if (r.governed && D.items === 'detach') {
+                // taking out is locked, or there is nothing to take out: the other choice stands
+                if (D.items === 'detach' && (r.governed || r.kindRequired || r.limitedMembers || !(r.items || r.held))) {
                     D.items = 'reassign';
                 }
+                if (had && this.delLostLine && this.delLostLine !== lost) {
+                    D.changed = true;   // what was read is no longer so: the button says it first
+                }
+                D.pick = D.items + '|' + delChoice(D);   // moved by the answer, not picked
+                if (delChoice(D) !== at) {
+                    await this.delLoad();   // what is said must be about the choice that stands now
+                }
             } catch {
-                D.err = t.netFail;
+                if (D.turn === turn) {
+                    D.checking = false;
+                }
+                if (!old()) {
+                    D.err = t.netFail;
+                }
             }
         },
         delPick(field, value) {
@@ -536,6 +585,34 @@ window.Alpine.data('bsCategories', (cfg) => {
         get delMove() {
             return this.del.merge || this.del.items !== 'detach';
         },
+        // items the count leaves out (in the Trash, or filed here second) still need a place to go
+        get delHeld() {
+            const p = this.del?.p;
+            return !p?.held ? '' : p.inTrash ? t.inTrash : t.heldItems;
+        },
+        // Whether the dialog asks for a place: something is filed there, or members' limits must go somewhere.
+        get delAsksPlace() {
+            const p = this.del?.p;
+            return !!p && (p.items > 0 || p.held || this.del.merge || p.limitedMembers > 0);
+        },
+        get delLegend() {
+            const p = this.del.p;
+            return this.del.merge ? t.mergeInto : p.items ? p.items + ' ' + this.delNoun + ' ' + t.attached : this.delHeld || t.scopeLegend;
+        },
+        // Why the places of other sections are locked; a document type says it on "Bỏ gắn" in its own words.
+        get delGovNote() {
+            const p = this.del?.p;
+            return !!p && p.governed && !p.kindRequired;
+        },
+        // The members (and open invitations) limited to what goes: where their limit moves, or what must come first.
+        get delScopeLine() {
+            const p = this.del?.p;
+            const n = p?.limitedMembers;
+            if (!n) {
+                return '';
+            }
+            return !p.mayMoveLimits ? fill(t.scopeAsk, { n }) : this.del.target ? fill(p.limitsWiden ? t.scopeWider : t.scopeFollow, { n, name: this.delTargetName }) : fill(t.scopePick, { n });
+        },
         get delTargetName() {
             const D = this.del;
             let name = '';
@@ -545,6 +622,21 @@ window.Alpine.data('bsCategories', (cfg) => {
                 }
             }));
             return name;
+        },
+        // Where the posts that change section go: their new section, or none when they are only taken out.
+        // Said only of the choice the server answered for.
+        get delSecLine() {
+            const D = this.del;
+            const p = D?.p;
+            const to = D && this.delMove ? D.target : '';
+            if (!p?.sectionChange || delChoice(D) !== D.at || (this.delMove && !to)) {
+                return '';
+            }
+            if (!to) {
+                return fill(p.leavingItems ? t.cxLeaveLine : t.cxLeaveTrashNote, { n: p.leavingItems, from: cfg.label });
+            }
+            const group = p.targets.find((g) => g.options.some((o) => o.key === to));
+            return fill(p.leavingItems ? t.cxLine : t.cxTrashLine, { n: p.leavingItems, from: cfg.label, section: group?.label || '' });
         },
         get delLead() {
             const D = this.del;
@@ -561,8 +653,36 @@ window.Alpine.data('bsCategories', (cfg) => {
             }
             if (p.items) {
                 parts.push(p.items + ' ' + this.delNoun);
+            } else if (p.held) {
+                parts.push(this.delHeld);
             }
             return parts.length ? fill(t.delLead, { what: parts.join(t.and) }) : fill(t.delLeadNone, { none: (cfg.products ? t.noProducts : t.noPosts).toLowerCase() });
+        },
+        // Whether the menu links follow the items: a place is picked, or one must be before anything is deleted.
+        get delFollows() {
+            return this.delMove && (!!this.del.target || this.delAsksPlace);
+        },
+        // The items visitors stop seeing when nothing takes the links, and how to keep them when there is a way.
+        get delLostLine() {
+            const p = this.del?.p;
+            if (!p?.menuLost || this.delFollows) {
+                return '';
+            }
+            const one = p.menuLost === 1;
+            const text = p.menuLostBelow ? (one ? t.fxMenuLostBelowOne : t.fxMenuLostBelow) : (one ? t.fxMenuLostOne : t.fxMenuLost);
+            const way = p.targets.some((g) => g.options.some((o) => o.ok)) ? ' ' + (this.delMove ? t.fxMenuMerge : t.fxMenuPick) : '';
+            return fill(text, { n: p.menuLost, m: p.menuLostBelow }) + way;
+        },
+        get delMenuLine() {
+            const D = this.del;
+            const n = D?.p?.menuLinks;
+            if (!D?.p || !this.delFollows) {
+                return this.delLostLine;
+            }
+            return n ? fill(n === 1 ? t.fxMenuOne : t.fxMenu, { n, name: D.target ? this.delTargetName : '…' }) : '';
+        },
+        get delMenuChecking() {
+            return !!this.del?.checking && !!this.delMenuLine;
         },
         get delFx() {
             const D = this.del;
@@ -581,8 +701,8 @@ window.Alpine.data('bsCategories', (cfg) => {
                 fx.push(this.delMove ? fill(t.fxItemsMove, { n: p.items, noun: this.delNoun, name: this.delTargetName || '…' }) : fill(t.fxItemsDetach, { n: p.items, noun: this.delNoun }));
             }
             fx.push(fill(t.fxRedirects, { n: p.categories }));
-            if (p.menuLinks) {
-                fx.push(fill(t.fxMenu, { n: p.menuLinks, name: this.delTargetName }));
+            if (this.delMenuLine) {
+                fx.push(this.delMenuLine);
             }
             if (!D.merge && D.children === 'lift' && p.children) {
                 fx.push(fill(t.fxKidsUp, { n: p.children, parent: parent && !parent.locked ? '"' + parent.name + '"' : parent ? '"' + parent.name + '"' : t.outer }));
@@ -609,21 +729,48 @@ window.Alpine.data('bsCategories', (cfg) => {
         },
         async delGo(confirm = false) {
             const D = this.del;
-            if (!D || D.busy || !D.p) {
+            if (!D || D.busy || Date.now() < (D.reading || 0)) {
+                return;
+            }
+            const choice = delChoice(D);
+            if (choice !== D.at || D.checking) {
+                // The answer for this choice is on its way, or was lost: ask again, and go on only when
+                // the button still says what the person pressed.
+                const pressed = D.p ? this.delBtn : null;
+                D.at = null;   // answered again only by what comes now
+                D.busy = true;
+                await this.delLoad();
+                D.busy = false;
+                if (this.del !== D || delChoice(D) !== choice || D.at !== choice || this.delBtn !== pressed || D.changed) {
+                    return;
+                }
+                confirm = false;
+            }
+            if (D.changed) {
+                // the figures changed under the person's eyes: this press only takes them back to the lines
+                D.changed = false;
+                D.reading = Date.now() + 600;   // the second press of a double click is no answer to them
+                this.$nextTick(() => document.getElementById('cm-del-fx')?.focus());
                 return;
             }
             const p = D.p;
-            if (this.delMove && (p.items || D.merge) && !D.target) {
+            if (p.limitedMembers && !p.mayMoveLimits) {
+                D.err = this.delScopeLine;
+                return;
+            }
+            if (this.delMove && this.delAsksPlace && !D.target) {
                 D.err = t.pickTarget;
                 this.$nextTick(() => document.getElementById('cm-dt')?.focus());
                 return;
             }
-            if (p.sectionChange && !confirm) {
+            const line = this.delSecLine;
+            if (line && !confirm) {
                 const D2 = D;
+                const out = !p.leavingItems && !(this.delMove && D.target);   // the title already says the first half
                 this.del = null;
                 this.askOpen({
-                    title: fill(t.cxLeaveTitle, { n: p.leavingItems }),
-                    lines: [fill(t.cxLeaveLine, { n: p.leavingItems, from: cfg.label })],
+                    title: fill(p.leavingItems ? t.cxLeaveTitle : t.cxLeaveTrashTitle, { n: p.leavingItems }),
+                    lines: [out ? fill(t.cxLeaveTrashLine, { from: cfg.label }) : line],
                     ok: this.delBtnFor(D2),
                     danger: true,
                 }, () => {
@@ -634,24 +781,40 @@ window.Alpine.data('bsCategories', (cfg) => {
             }
             D.busy = true;
             const target = this.delMove && D.target ? D.target : null;
+            // With a place chosen the server is told so even when nothing is filed here: the menu links and
+            // the members' limits go there, as the dialog says. Without one (null) the server refuses if
+            // something has been filed here since.
+            const items = !this.delMove ? 'detach' : target ? 'reassign' : null;
             const name = D.name;
+            const into = this.delTargetName;
             let r;
             try {
                 r = D.merge
-                    ? await this.$wire.merge(cfg.section, D.k, target, confirm)
-                    : await this.$wire.delete(cfg.section, D.k, p.children ? (D.children === 'delete' ? 'delete' : 'lift') : null, p.items ? (this.delMove ? 'reassign' : 'detach') : null, target, confirm);
+                    ? await this.$wire.merge(cfg.section, D.k, target, confirm, p.limitedMembers)
+                    : await this.$wire.delete(cfg.section, D.k, p.children ? (D.children === 'delete' ? 'delete' : 'lift') : null, items, target, confirm, p.limitedMembers);
             } catch {
                 D.busy = false;
-                this.lost(() => this.delGo(confirm));
+                this.lost(() => {
+                    this.del = D;   // its own dialog, whatever is open by then
+                    this.delGo();   // the place may have been changed since: what the person agreed to is asked again
+                });
+                return;
+            }
+            if (!r.ok) {
+                if (this.del === D) {
+                    await this.delLoad();   // something is not as the dialog shows: draw it again under the reason
+                }
+                if (this.del !== D) {
+                    this.say(r.message, 'error');   // closed meanwhile
+                }
+                D.err = r.message;
+                D.busy = false;
                 return;
             }
             D.busy = false;
-            if (!r.ok) {
-                D.err = r.message;
-                return;
+            if (this.del?.k === D.k) {
+                this.del = null;
             }
-            const into = this.delTargetName;
-            this.del = null;
             this.refreshed();
             let text = D.merge ? fill(t.merged, { name, into }) : fill(r.categories > 1 ? t.deletedKids : t.deleted, { name, n: r.categories - 1 });
             if (r.items) {
@@ -735,7 +898,19 @@ window.Alpine.data('bsCategories', (cfg) => {
             if (!(d.names[c] || '').trim()) {
                 return c === cfg.main ? 'miss' : 'empty';
             }
+            // before the link: a name in Japanese or Chinese gets its link from the server, on saving
+            if (this.aiFresh(c)) {
+                return this.aiFrom[c] === (d.names[cfg.main] || '').trim() ? 'ai' : 'stale';
+            }
             return d.slugs[c] ? 'full' : 'miss';
+        },
+        // The language's dot (.lb-dot); nothing for one that has its name and link.
+        langDot(c) {
+            if (!this.pan) {
+                return 'partial';
+            }
+            const st = this.langSt(c);
+            return this.aiWait.includes(c) ? 'busy' : st === 'full' ? null : st === 'miss' ? 'partial' : st;
         },
         // The drawer's language pills: the source and the version open; the others are counted on
         // «+N», whose panel lists every version with its state, a search from six languages, and
@@ -747,13 +922,15 @@ window.Alpine.data('bsCategories', (cfg) => {
             return cfg.locales.filter((c) => !this.langShown(c)).length;
         },
         get langProg() {
-            return fill(t.langProg, { done: this.pan ? cfg.locales.filter((c) => this.langSt(c) === 'full').length : 0, total: cfg.locales.length });
+            // an AI name whose link is still to come (made on saving) does not count yet
+            const has = (c) => ['full', 'ai'].includes(this.langSt(c)) && !!this.pan.d.slugs[c];
+            return fill(t.langProg, { done: this.pan ? cfg.locales.filter(has).length : 0, total: cfg.locales.length });
         },
         langState(c) {
             if (!this.pan) {
                 return '';
             }
-            return { full: t.stFull, empty: t.stEmpty, miss: t.stMiss }[this.langSt(c)];
+            return { full: t.stFull, empty: t.stEmpty, miss: t.stMiss, ai: t.stAi, stale: t.stStale }[this.langSt(c)];
         },
         langHit(c) {
             const q = fold(this.langQ.trim());
@@ -791,17 +968,22 @@ window.Alpine.data('bsCategories', (cfg) => {
             this.langClose(false);
             this.pickLang(c);
         },
-        // the line under the pills: the source's, or a warning while the open version lacks its name or link
+        // the line under the pills: the source's ('src', also for a version that has everything), the AI's
+        // ('ai'), or a warning ('warn') while the open version lacks its name or link or its source changed
+        get lineTone() {
+            const st = this.pan && this.cur !== cfg.main ? this.langSt(this.cur) : 'full';
+            return { full: 'src', ai: 'ai' }[st] || 'warn';
+        },
         get lineWarn() {
-            return !!this.pan && this.cur !== cfg.main && this.langSt(this.cur) !== 'full';
+            return this.lineTone === 'warn';
         },
         get lineText() {
             const c = this.cur;
             if (c === cfg.main) {
-                return t.lineSrc;
+                return cfg.aiLines ? fill(t.lineSrcAi, { n: cfg.locales.length - 1 }) : t.lineSrc;
             }
-            const st = this.langSt(c);
-            return fill(st === 'full' ? t.lineFull : t.lineEmpty, { lang: cfg.langNames[c] || c });
+            const text = { full: t.lineFull, ai: t.lineAi, stale: t.lineStale, empty: cfg.aiLines ? t.lineEmptyAi : t.lineEmpty }[this.langSt(c)] || t.lineEmpty;
+            return fill(text, { lang: cfg.langNames[c] || c, source: cfg.langNames[cfg.main] || cfg.main });
         },
         pickLang(c) {
             this.pullSeo();
@@ -833,14 +1015,55 @@ window.Alpine.data('bsCategories', (cfg) => {
             return this.pan.d.names[this.cur] || '';
         },
         set fName(v) {
+            this.setName(this.cur, v);
+        },
+        // A language's name, typed or the AI's: its link follows while nobody wrote one.
+        setName(c, v) {
             const d = this.pan.d;
-            const c = this.cur;
             d.names[c] = v;
             if (d.auto[c]) {
                 d.slugs[c] = slugify(v, cfg.limits.slug);
-                this.$wire.seoSlug = d.slugs[c];
             }
-            this.$wire.seoName = v;
+            if (c === this.cur) {
+                this.$wire.seoSlug = d.slugs[c] || '';
+                this.$wire.seoName = v;
+            }
+        },
+
+        // ---- «Dịch» (admin-ai-fill.js): what it reads and writes here --------------------------------
+        get lang() {
+            return this.cur;
+        },
+        get source() {
+            return cfg.main;
+        },
+        get names() {
+            return cfg.langNames;
+        },
+        get filled() {
+            const names = this.pan ? this.pan.d.names : {};
+            return Object.fromEntries(cfg.locales.map((c) => [c, !!(names[c] || '').trim()]));
+        },
+        aiTexts(c) {
+            return { name: this.pan ? this.pan.d.names[c] || '' : '' };
+        },
+        aiWrite(c, key, text) {
+            this.aiFrom = { ...this.aiFrom, [c]: (this.pan.d.names[cfg.main] || '').trim() };
+            this.setName(c, text);
+        },
+        aiItem() {
+            const P = this.pan;
+            const texts = (map) => Object.fromEntries(cfg.locales.map((c) => [c, String((map && map[c]) || '')]));
+            return { section: cfg.section, key: P.key, parent: P.mode === 'add' ? P.d.parent || null : null, names: texts(P.d.names), read: texts(P.node && P.node.names) };
+        },
+        // a category outside the member's limits can be read here, not changed
+        aiWhy() {
+            return this.pan && this.pan.node && this.pan.node.editable === false && cfg.ai.on ? cfg.ai.limitWhy : ai.aiWhy.call(this);
+        },
+        // The names nobody touched since the AI gave them, each with the name the drawer read there.
+        aiRead() {
+            const P = this.pan;
+            return P.mode === 'edit' ? Object.fromEntries(cfg.locales.filter((c) => this.aiFresh(c)).map((c) => [c, String(P.node.names[c] || '')])) : {};
         },
         get fSlug() {
             return this.pan.d.slugs[this.cur] || '';
@@ -933,7 +1156,7 @@ window.Alpine.data('bsCategories', (cfg) => {
         // The parent picked moves the category's posts to another section: what Save will do.
         get panCx() {
             const P = this.pan;
-            if (!P || !P.tgt || !P.tgtItems || (P.d.parent || '') === (P.node.parent || '')) {
+            if (!P || !P.tgt || (P.d.parent || '') === (P.node.parent || '')) {
                 return null;
             }
             for (const g of P.tgt) {
@@ -946,11 +1169,11 @@ window.Alpine.data('bsCategories', (cfg) => {
         },
         get panCxLines() {
             const c = this.panCx;
-            return c ? [fill(t.cxLine, { n: c.n, from: cfg.label, section: c.section })] : [];
+            return c ? [fill(c.n ? t.cxLine : t.cxTrashLine, { n: c.n, from: cfg.label, section: c.section })] : [];
         },
         get saveText() {
             const c = this.panCx;
-            return c ? fill(t.saveMove, { n: c.n }) : t.save;
+            return c && c.n ? fill(t.saveMove, { n: c.n }) : t.save;
         },
         // Where the category may go in this section: every place with room for its branch.
         get parents() {
@@ -972,6 +1195,9 @@ window.Alpine.data('bsCategories', (cfg) => {
                 return false;
             }
             this.pullSeo();
+            if (this.aiBusy) {
+                return true; // names are on their way into the drawer
+            }
             return JSON.stringify(Object.assign({}, this.pan.d, { auto: this.pan.d.auto })) !== this.pan.base;
         },
         panClose() {
@@ -982,12 +1208,18 @@ window.Alpine.data('bsCategories', (cfg) => {
                 this.askUnsaved(() => {});
                 return;
             }
+            this.panShut();
+        },
+        // The drawer closes, and a translation going on for it ends.
+        panShut() {
+            this.aiDrop();
+            this.aiFrom = {};
             this.pan = null;
         },
         // The unsaved-changes question: leave the drawer without saving (then go()), or save.
         askUnsaved(go) {
             this.askOpen({ title: t.unsavedTitle, lead: t.unsavedText, ok: t.unsavedDrop, alt: t.unsavedSave, danger: true }, () => {
-                this.pan = null;
+                this.panShut();
                 go();
             }, () => this.save());
         },
@@ -1043,10 +1275,19 @@ window.Alpine.data('bsCategories', (cfg) => {
             if (!P || this.supportOnly() || !cfg.canManage) {
                 return;
             }
-            const go = (key) => {
+            if (this.aiBusy) {
+                this.say(cfg.ai.w.busy, 'info');
+                return;
+            }
+            const go = (key, notice = null) => {
                 const name = (P.d.names[cfg.main] || '').trim();
                 this.say(fill(t.bandOpening, { label: name + ' · ' + (slot === 'before_list' ? t.bandTop : t.bandBot) }), 'info');
-                window.Livewire.navigate(cfg.bandUrl.replace('__key__', encodeURIComponent(key)).replace('__slot__', slot) + '?locale=' + encodeURIComponent(P.lang || cfg.main));
+                const url = cfg.bandUrl.replace('__key__', encodeURIComponent(key)).replace('__slot__', slot) + '?locale=' + encodeURIComponent(P.lang || cfg.main);
+                if (notice) {
+                    window.bsLeaveTo(url, notice); // said in the builder: a toast here goes with this screen
+                    return;
+                }
+                window.Livewire.navigate(url);
             };
             if (P.mode === 'add') {
                 this.save(false, go);
@@ -1054,7 +1295,7 @@ window.Alpine.data('bsCategories', (cfg) => {
             }
             if (this.panDirty) {
                 this.askOpen({ title: t.unsavedTitle, lead: t.unsavedText, ok: t.unsavedDrop, alt: t.unsavedSave, danger: true }, () => {
-                    this.pan = null;
+                    this.panShut();
                     go(P.key);
                 }, () => this.save(false, go));
                 return;
@@ -1077,8 +1318,8 @@ window.Alpine.data('bsCategories', (cfg) => {
             // the button that held focus is hidden now: focus moves on to the empty box's «Chọn ảnh»
             this.$nextTick(() => document.getElementById('cm-cover-pick')?.focus());
         },
-        // `then`: called with the category's key once it is saved (and moved), instead of closing the
-        // drawer with a message — «Sửa trong Trình dựng trang» goes on to the builder.
+        // `then`: called with the category's key (and the notice of a name kept, or null) once it is saved (and
+        // moved), instead of closing the drawer with a message — «Sửa trong Trình dựng trang» goes on to the builder.
         // Only the bands whose choice moved, each with the mode the drawer read when it opened: the
         // server refuses the change once the band was changed elsewhere meanwhile, so blocks nobody
         // here saw are never dropped.
@@ -1098,6 +1339,17 @@ window.Alpine.data('bsCategories', (cfg) => {
             if (!P || P.saving || this.supportOnly()) {
                 return;
             }
+            if (this.aiBusy) {
+                // saved from the unsaved-changes question while «Dịch» works: the language on its way is
+                // paid for, so it is waited for and saved too; no further one is asked
+                tell('ask');
+                P.saving = true;
+                await this.aiLanded();
+                P.saving = false;
+                if (this.pan !== P) {
+                    return;
+                }
+            }
             this.pullSeo();
             P.touched = true;
             const d = P.d;
@@ -1105,12 +1357,13 @@ window.Alpine.data('bsCategories', (cfg) => {
                 P.lang = cfg.main;
                 this.pushSeo();
                 this.$nextTick(() => document.getElementById('cm-name')?.focus());
+                tell('stay');
                 return;
             }
             const cx = P.mode === 'edit' ? this.panCx : null;
             if (cx && !P.confirmed) {
                 // the posts change section: say so and ask first, as "Chuyển đến…" does
-                this.askOpen({ title: fill(t.cxSaveTitle, { section: cx.section }), lead: t.onSave, lines: this.panCxLines, ok: fill(t.saveMove, { n: cx.n }) }, () => {
+                this.askOpen({ title: fill(t.cxSaveTitle, { section: cx.section }), lead: t.onSave, lines: this.panCxLines, ok: this.saveText }, () => {
                     P.confirmed = true;
                     this.save(again, then);
                 });
@@ -1124,6 +1377,7 @@ window.Alpine.data('bsCategories', (cfg) => {
                 listTemplate: d.listTemplate || null, detailTemplate: d.detailTemplate || null,
                 cover: d.coverChanged ? (d.cover ? d.cover.key : '') : null,
                 bands: this.bandChanges(),
+                aiRead: this.aiRead(),
             };
             P.saving = true;
             P.err = null;
@@ -1134,48 +1388,56 @@ window.Alpine.data('bsCategories', (cfg) => {
                 P.saving = false;
                 P.err = 'network';
                 P.again = again;
+                tell('stay');
                 return;
             }
             P.saving = false;
             if (!r.ok) {
                 P.err = r.reason === 'taxonomy_invalid' ? 'gone' : 'refused';
                 P.errText = r.message;
+                tell('stay');
                 return;
+            }
+            // a name somebody else gave meanwhile was kept instead of the AI's: a toast of its own, until it is
+            // closed, whatever the save's message is
+            const notice = r.kept ? { text: r.kept, icon: 'error', stay: true, close: cfg.ai.w.close } : null;
+            if (notice && !then) {
+                document.dispatchEvent(new window.CustomEvent('bs-toast', { detail: notice }));
             }
             const name = data.names[cfg.main];
             this.refreshed();
             if (P.mode === 'edit' && (d.parent || null) !== (P.node.parent || null) && !this.isRootNode) {
                 const pos = this.kidsOf(d.parent || null).filter((c) => c.key !== P.key).length;
-                this.pan = null;
+                this.panShut();
                 await this.$nextTick();
                 const moved = await this.doMove(P.key, d.parent || null, pos, !!P.confirmed);
                 if (then) {
-                    then(P.key);
+                    then(P.key, notice);
                 } else if (moved === null) {
                     this.say(fill(t.saved, { name }), 'success', { undo: true });
                 }
                 return;
             }
             if (then) {
-                this.pan = null;
-                then(r.key);
+                this.panShut();
+                then(r.key, notice);
                 return;
             }
             this.say(fill(P.mode === 'add' ? t.added : t.saved, { name }), 'success');
             if (again) {
                 const keep = d.parent;
-                this.pan = null;
+                this.panShut();
                 this.$nextTick(() => {
                     this.openAdd(keep, P.child);
                 });
                 return;
             }
-            this.pan = null;
+            this.panShut();
         },
         panRetry() {
             const P = this.pan;
             if (P.err === 'gone') {
-                this.pan = null;
+                this.panShut();
                 this.reload();
                 return;
             }

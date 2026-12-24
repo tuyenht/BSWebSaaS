@@ -19,6 +19,7 @@ use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\SchemaImages;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use Closure;
@@ -34,20 +35,18 @@ use Illuminate\Support\Facades\Validator;
  *
  * Three steps, called in order: read() checks a snapshot can be written today, withoutMissingMedia()
  * drops references to media that has left the library, write() stores it. A snapshot taken earlier
- * (a revision) first passes withoutMissingBlocks(), which drops the places of shared blocks deleted since. The status is never
- * touched and no revision is recorded: which revision kind (and for which languages) is the caller's
+ * (a revision) first passes withoutMissingBlocks(), which drops the places of shared blocks deleted since. The entry's status is
+ * never touched, a language's only where its text changes off the website (TranslationStatus), and no
+ * revision is recorded: which revision kind (and for which languages) is the caller's
  * decision, made from what write() returns. write() runs in the caller's transaction and takes no
  * lock of its own.
  *
- * @phpstan-type EntryContent array{title: string, slug: string, blocks: list<array{type: string, props: array<array-key, mixed>}>, excerpt: string|null, seo_title: string|null, seo_description: string|null, og_image_id: int|null, author_name?: string|null, cover_alt?: string|null, focus_keyword?: string|null, template_override: string|null, cover_media_id: int|null, meta: array<array-key, mixed>, page_kind?: string|null}
+ * @phpstan-type EntryContent array{title: string, slug: string, blocks: list<array{type: string, props: array<array-key, mixed>, disabled?: true}>, excerpt: string|null, seo_title: string|null, seo_description: string|null, og_image_id: int|null, author_name?: string|null, cover_alt?: string|null, focus_keyword?: string|null, template_override: string|null, cover_media_id: int|null, meta: array<array-key, mixed>, page_kind?: string|null}
  */
 final readonly class EntryContentWriter
 {
     /** Length of the varchar columns a snapshot's optional strings are written into. */
     private const int COLUMN_LIMIT = 255;
-
-    /** entry_translations_status_check. */
-    private const array TRANSLATION_STATES = ['draft', 'pending', 'published', 'archived'];
 
     public function __construct(
         private EntryContentRules $rules,
@@ -183,11 +182,12 @@ final readonly class EntryContentWriter
             return null;
         }
 
-        // Stored exactly as the editor stores a block: its type and its props, nothing else.
+        // Stored exactly as the editor stores a block: its type, its props and whether it is hidden from
+        // visitors, nothing else.
         $normalized = [];
         foreach ($blocks as $block) {
             if (is_array($block) && is_string($block['type'] ?? null)) {
-                $normalized[] = ['type' => $block['type'], 'props' => is_array($block['props'] ?? null) ? $block['props'] : []];
+                $normalized[] = ['type' => $block['type'], 'props' => is_array($block['props'] ?? null) ? $block['props'] : []] + HiddenBlocks::keyOf($block);
             }
         }
 
@@ -416,11 +416,9 @@ final readonly class EntryContentWriter
             + (array_key_exists('cover_alt', $content) ? ['cover_alt' => $content['cover_alt']] : ($coverChanged ? ['cover_alt' => null] : []))
             // the focus keyword: the content's own; a version saved before it existed keeps this language's
             + (array_key_exists('focus_keyword', $content) ? ['focus_keyword' => $content['focus_keyword']] : []));
-        if (! $translation->exists) {
-            // A language the entry lost since: it comes back in the entry's status, as an editor save
-            // creates it — within the states a translation can hold (no scheduled/private there).
-            $translation->status = in_array($entry->status, self::TRANSLATION_STATES, true) ? $entry->status : 'draft';
-        }
+        // A language the entry lost since comes back in the entry's status, as an editor save creates it;
+        // new text on an offline entry no longer counts as the text that was on the website.
+        TranslationStatus::beforeSave($entry, $translation);
         $shareChanged = $setsShare && ($translation->exists ? $translation->isDirty('og_image_id') : $content['og_image_id'] !== null);
         $translation->save();
         if ($shareChanged && ! $shareGone && EntryShareImage::clearOthers($entry, $locale)) {

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Http\Controllers;
 
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Catalog\Support\ProductIndexLink;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Redirect;
@@ -18,6 +19,7 @@ use App\Modules\Cms\Routing\ResolvedContent;
 use App\Modules\Cms\Routing\ResolvedProduct;
 use App\Modules\Cms\Routing\RouteResolver;
 use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\ReusableBlockExpander;
 use App\Modules\Cms\Taxonomy\CategoryTemplates;
@@ -425,7 +427,9 @@ final readonly class StorefrontController
                 // the cover's file named by id, in this query (EntryCover)
                 ->addSelect([EntryCover::KEY => EntryCover::keySubquery()])
                 ->join('entry_taxonomies', fn (JoinClause $join) => $join->on('entry_taxonomies.entry_id', '=', 'entries.id')->where('entry_taxonomies.position', 0))
-                ->whereIn('entry_taxonomies.taxonomy_id', $this->lists->subtree($taxonomy));
+                ->whereIn('entry_taxonomies.taxonomy_id', $this->lists->subtree($taxonomy))
+                // less the branches the website's plan hides
+                ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptCategories($query, 'entry_taxonomies.taxonomy_id'));
         } else {
             // Posts whose PRIMARY category (pivot position 0) is this one.
             $query = $taxonomy->entries()->where('entry_taxonomies.position', 0);
@@ -576,6 +580,7 @@ final readonly class StorefrontController
         $live = $tagged(Entry::query())
             ->where('entries.type', 'post')
             ->where('entries.status', 'published')
+            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))
             ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'))
             ->whereHas('translations', fn (Builder $query) => $query->where('locale', $locale)->where('status', 'published'));
         ['rows' => $rows, 'more' => $more] = $this->lists->window($live->select('entries.*')->addSelect([EntryCover::KEY => EntryCover::keySubquery()])->with(['translations', 'routes']), Entry::class, $position);
@@ -615,7 +620,7 @@ final readonly class StorefrontController
         $position = $this->lists->position(request());
         $cards = $this->templates->listShape($listTemplate) === 'cards';
 
-        $query = Product::query()
+        $query = app(CatalogMode::class)->listed(Product::query())
             ->where('status', 'published')
             ->with($cards ? ['translations', 'taxonomies.translations', 'images.media'] : ['translations', 'taxonomies']);
         if ($filtered) {
@@ -629,10 +634,11 @@ final readonly class StorefrontController
 
         $products = [];
         $extra = $chrome;
+        // an empty product list speaks of products on either layout, never of posts
+        $extra['emptyKey'] = 'storefront.no_products';
         if ($cards) {
             $extra['cards'] = $this->lists->productCards($rows, $locale);
             $extra['chips'] = $this->lists->chips($taxonomy, $locale)['chips'];
-            $extra['emptyKey'] = 'storefront.no_products';
             $extra['band'] = $this->listBand($resolved);
         } else {
             foreach ($rows as $product) {
@@ -650,7 +656,8 @@ final readonly class StorefrontController
 
     /**
      * Render a list page: self canonical (with its page or anchor), breadcrumb, the paging links,
-     * and `noindex,follow` on keyset pages (the sitemap lists every item).
+     * and `noindex,follow` on keyset pages (the sitemap lists every item). Every page of the list names
+     * where its view is counted (sf-view.js → RecordPageView); a search's results do not.
      *
      * @param  array{page: int, after: string|null}  $position
      * @param  list<array{title: string, url: string}>  $titles
@@ -674,6 +681,9 @@ final readonly class StorefrontController
             $extra['robots'] = 'noindex,follow';
         } elseif ($position['page'] > 1) {
             $canonical .= '?page='.$position['page'];
+        }
+        if (! $searching) {
+            $extra['viewBeacon'] = RecordPageView::PATH;
         }
         $extra['canonical'] = $canonical;
         $extra['ogType'] = 'website';

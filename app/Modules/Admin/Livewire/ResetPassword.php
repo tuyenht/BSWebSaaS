@@ -6,7 +6,9 @@ use App\Modules\Admin\Livewire\Concerns\FocusesAuthField;
 use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
 use App\Modules\Admin\Support\ClientAddress;
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Identity\Events\PasswordChanged;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passkeys\PasskeyService;
 use App\Modules\Identity\Passwords\OwnerInvites;
 use App\Modules\Identity\Passwords\ResetLinkGone;
 use App\Modules\Identity\Passwords\ResetLinks;
@@ -108,6 +110,10 @@ final class ResetPassword extends Component
     #[Locked]
     public string $deadReason = 'broken';
 
+    /** This link was made as the account was taken back in this browser (NotMe): said above the form, never beside a dead link. */
+    #[Locked]
+    public bool $takenBack = false;
+
     /** A new link was asked for from this page («Kiểm tra hộp thư»). */
     #[Locked]
     public bool $sent = false;
@@ -141,7 +147,12 @@ final class ResetPassword extends Component
         $this->email = self::clean(Cast::string(request('email')));
         $this->invite = Cast::string(request('invite')) === '1';
         $this->linkValid = $this->linkHoldsOnOpen();
+        $takenBack = session()->pull(NotMe::TAKEN_BACK);
+        $this->takenBack = $this->linkValid && is_string($takenBack) && hash_equals($takenBack, hash('sha256', $this->token));
 
+        if ($this->takenBack) {
+            $this->focusField('rp-h');
+        }
         if (! $this->linkValid) {
             $this->resendWait = $this->mayOfferResend() ? self::waitMinutes(self::resendKey($this->email), 1) : 0;
             // A screen reader hears why before anything else.
@@ -289,6 +300,7 @@ final class ResetPassword extends Component
 
         if ($status === Password::PASSWORD_RESET) {
             $this->done = true;
+            $this->takenBack = false;
             if ($member instanceof User) {
                 $this->noteStillLinked($member);
             }
@@ -342,7 +354,11 @@ final class ResetPassword extends Component
     /**
      * Store the new password and take the link, in one transaction and in the order every other step
      * on the account locks: the member's row, then the link's. Nothing is written when $link, the
-     * hash its row had when it was checked, is not there any more.
+     * hash its row had when it was checked, is not there any more. No passkey of the member replaces
+     * the new password until it has passed step two under it.
+     *
+     * The link came by mail, so an email that was proved before is proved anew: a sign-up left open since an
+     * earlier proof cannot replace this password (Signup's ReopenSignup goes by the newest proof).
      */
     private function setPassword(User $user, #[\SensitiveParameter] string $password, ?string $link): void
     {
@@ -355,7 +371,13 @@ final class ResetPassword extends Component
                 || $this->links()->where('email', $user->getEmailForPasswordReset())->where('token', $link)->delete() !== 1) {
                 throw new ResetLinkGone('The set-password link is gone.');
             }
-            $member->forceFill(['password' => $hash])->save();
+            $member->forceFill(['password' => $hash]);
+            if ($member->getAttribute('email_verified_at') !== null) {
+                $member->forceFill(['email_verified_at' => now()]);
+            }
+            $member->save();
+            app(PasskeyService::class)->requirePasswordFirst($member);
+            event(new PasswordChanged($member));
         });
     }
 
@@ -380,6 +402,7 @@ final class ResetPassword extends Component
     private function linkGoneOnSubmit(string $reason): void
     {
         $this->linkValid = false;
+        $this->takenBack = false;
         $this->deadReason = $reason;
         $this->addError('email', __('auth.reset_failed'));
         $this->resendWait = $this->mayOfferResend() ? self::waitMinutes(self::resendKey($this->email), 1) : 0;
@@ -444,7 +467,7 @@ final class ResetPassword extends Component
     }
 
     /** The address as the page shows it: the first letters of the name, then the whole domain. */
-    private static function masked(string $email): string
+    public static function masked(string $email): string
     {
         $at = mb_strrpos($email, '@');
         if ($at === false) {
@@ -464,7 +487,13 @@ final class ResetPassword extends Component
 
         $user = Password::broker()->getUser(['email' => $this->email]);
 
-        return ! $user instanceof User || app(EnsureTenantMember::class)->admits($user);
+        return ! $user instanceof User || self::serves($user);
+    }
+
+    /** Whether this host's reset page sets a password for $user: the console for anyone, a website for its members. */
+    public static function serves(User $user): bool
+    {
+        return ! app(CurrentSite::class)->hasId() || app(EnsureTenantMember::class)->admits($user);
     }
 
     public function render(): View

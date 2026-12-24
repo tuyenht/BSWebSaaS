@@ -33,6 +33,7 @@ use App\Modules\Admin\Support\Entries\SharedBlockPicker;
 use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Admin\Support\Guide\EditorGuide;
 use App\Modules\Admin\Support\LangBar;
+use App\Modules\Admin\Support\LangName;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Admin\Support\SeoFields;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
@@ -70,6 +71,7 @@ use App\Modules\Cms\Queries\EntryRevisions;
 use App\Modules\Cms\Queries\PublishChecklist;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Routing\SectionResolver;
+use App\Modules\Cms\Support\AnchorHost;
 use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Cms\Support\CategoryItemCounts;
 use App\Modules\Cms\Support\CategoryScopes;
@@ -79,6 +81,7 @@ use App\Modules\Cms\Support\EntryCap;
 use App\Modules\Cms\Support\EntryCategoryWriter;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryCoverWords;
+use App\Modules\Cms\Support\EntryMark;
 use App\Modules\Cms\Support\EntryShareImage;
 use App\Modules\Cms\Support\EntryTags;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
@@ -88,6 +91,8 @@ use App\Modules\Cms\Support\PageCap;
 use App\Modules\Cms\Support\PageRules;
 use App\Modules\Cms\Support\ScheduledSubPages;
 use App\Modules\Cms\Support\SectionWrites;
+use App\Modules\Cms\Support\SitePersonName;
+use App\Modules\Cms\Support\TranslationStatus;
 use App\Modules\Cms\Taxonomy\TaxonomyRules;
 use App\Modules\Cms\Validation\DisplayDateNotAfterToday;
 use App\Modules\Cms\Validation\EntryContentRules;
@@ -109,6 +114,7 @@ use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\SlideButtons;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
@@ -135,6 +141,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Lang;
 use Illuminate\Support\Js;
 use Illuminate\Support\MessageBag;
+use Illuminate\Support\Number;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -187,9 +194,6 @@ final class Editor extends Component
 
     /** How many trail rows the block shows before "Xem thêm" (design: 3, +3 per load). */
     private const int TRAIL_PAGE = 3;
-
-    /** The states a translation row may hold (entry_translations_status_check). */
-    private const array TRANSLATION_STATES = ['draft', 'pending', 'published', 'archived'];
 
     /** A ulid as the site writes one (Crockford base 32, any case): a cover named otherwise is never looked up. */
     private const string ULID_SHAPE = '/\A[0-9A-HJKMNP-TV-Z]{26}\z/i';
@@ -548,6 +552,13 @@ final class Editor extends Component
     #[Locked]
     public array $storedPrint = [];
 
+    /**
+     * The mark of what was stored when this form was loaded or last saved (EntryMark): a beat that answers
+     * another one means something was written since. Null for an entry not saved yet.
+     */
+    #[Locked]
+    public ?string $storedMark = null;
+
     /** When the form was loaded or last saved (ISO, UTC): who saved after it is read off the history. */
     #[Locked]
     public ?string $loadedAt = null;
@@ -597,6 +608,14 @@ final class Editor extends Component
     /** The ⋮ offers «Chuyển sang mục khác…»: a saved post the member may edit, on a website with another post section, as of the last open or save. */
     #[Locked]
     public bool $mayMove = false;
+
+    /**
+     * The plan does not give the section a saved post is filed in, as of the last open or save: this form takes
+     * no save, so it carries no strip (presence). A plan changed or a post filed elsewhere by somebody else while
+     * the form is open shows here when it is opened again; what a save may do is always asked afresh (sectionClosed).
+     */
+    #[Locked]
+    public bool $sectionShut = false;
 
     /** @var EloquentCollection<int, ContentSection>|null the website's non-page sections, read once per request (never sent to the browser) */
     protected ?EloquentCollection $sectionRowsMemo = null;
@@ -790,6 +809,8 @@ final class Editor extends Component
         }
 
         $entry = $this->openEntry($ulid);
+        // read before the text: a save landing between the two leaves an older mark, which only asks once more
+        $this->storedMark = EntryMark::take($entry);
         $placeBefore = $entry->getAttribute('page_place_before');
         // read with the entry as the form opens (openEntry), never written back with it
         $entry->offsetUnset('page_place_before');
@@ -886,6 +907,9 @@ final class Editor extends Component
         // (design 07), so the first draw already holds the builder's forms
         if ($this->builderOpen && $this->prose && $this->proseHead !== null) {
             $this->switchEditor(toLayout: true);
+        }
+        if ($this->builderOpen) {
+            $this->readClip();
         }
 
         if ($this->governingWorkflow() !== null) {
@@ -1657,6 +1681,9 @@ final class Editor extends Component
         if ($this->builderOpen && $this->prose && $this->proseHead !== null) {
             $this->switchEditor(toLayout: true);
         }
+        if ($this->builderOpen) {
+            $this->readClip();
+        }
 
         return $this->ulid !== null ? route('admin.entries.builder-preview', ['ulid' => $this->ulid]) : null;
     }
@@ -1666,7 +1693,7 @@ final class Editor extends Component
      * being edited in this language, every other language as it would go live (its pending change's
      * bodies when one is open).
      *
-     * @return array{state: 'ok'|'err'|'warn', title: string, badge: array{n: int, label: string, err: bool}|null, items: list<array{err: bool, tag: string, text: string, pick: int|null, href: string|null}>, print: string, shown: bool}|null
+     * @return array{state: 'ok'|'err'|'warn', title: string, parts: string, badge: array{n: int, label: string, err: bool}|null, items: list<array{err: bool, tag: string, text: string, pick: int|null, href: string|null}>, print: string, shown: bool, ask: int}|null
      */
     private function preflightPanel(?Entry $row): ?array
     {
@@ -1686,10 +1713,26 @@ final class Editor extends Component
             $builders[$lang['code']] = $lang['href'].(str_contains($lang['href'], '?') ? '&' : '?').'builder=1';
         }
 
-        $panel = PreflightPanel::view(app(PublishChecklist::class)->check($bodies), $this->locale, $builders);
+        $items = app(PublishChecklist::class)->check($bodies, $this->anchorHost());
+        $panel = PreflightPanel::view($items, $this->locale, $builders);
         $this->preflightDrawn = $panel['items'] === [] ? '' : md5((string) json_encode($panel['items']));
 
-        return $panel + ['print' => $this->preflightDrawn, 'shown' => $this->preflightDrawn !== '' && $this->preflightDrawn === $this->preflightShown];
+        return $panel + [
+            'print' => $this->preflightDrawn,
+            'shown' => $this->preflightDrawn !== '' && $this->preflightDrawn === $this->preflightShown,
+            'ask' => PreflightPanel::toAsk($items, $this->locale, PublishChecklist::enforced()),
+        ];
+    }
+
+    /** The entry as the form has it: a post with its main category, or a page of its kind. */
+    protected function anchorHost(): AnchorHost
+    {
+        $category = $this->categoryId;
+
+        // read once however many languages and panels ask
+        return $this->type === 'post'
+            ? AnchorHost::post(fn (): ?Taxonomy => once(fn (): ?Taxonomy => $category === null ? null : Taxonomy::query()->whereKey($category)->first()))
+            : AnchorHost::page(PageKind::tryFrom($this->pageKind));
     }
 
     /** The page was drawn and is on its way to the browser: from now on it holds this list. */
@@ -1897,6 +1940,11 @@ final class Editor extends Component
         if (is_array($block['props'] ?? null)) {
             unset($block['props']['anchor_id']);
         }
+        if (! $this->fitsSave([...$this->blocks, $block])) {
+            $this->refuseTooBig();
+
+            return null;
+        }
         $at = $this->placeBlocks([$block], $index + 1);
         if ($this->lookSplit[$index] ?? false) {
             $this->lookSplit[$at] = true;
@@ -1904,6 +1952,87 @@ final class Editor extends Component
         $this->dispatch('bs-toast', text: Cast::string(__('entries.pb.duplicated')));
 
         return $at;
+    }
+
+    /**
+     * «Ẩn / hiện với khách» on a block in «Trình dựng»: the block stays in its place, and visitors do not
+     * get it ($hide true) or get it again (false); unsaved. The wanted state is named, so the same press
+     * sent twice changes nothing more. A shared block's place is not offered the button (board 27), so it
+     * is only ever shown again here.
+     */
+    public function hideBlock(int $index, mixed $hide): void
+    {
+        $this->authorizeEditing();
+        $block = $this->prose ? null : ($this->blocks[$index] ?? null);
+        if (! is_array($block) || ! is_bool($hide) || HiddenBlocks::is($block) === $hide || ($hide && BlockReference::is($block))) {
+            return;
+        }
+        unset($block[HiddenBlocks::KEY]);
+        if ($hide) {
+            $block[HiddenBlocks::KEY] = true;
+        }
+        // the keys in the order an opened layout has them: shown again, the block is what it was
+        $block = BlockIds::keysOf($block) + $block;
+        $blocks = $this->blocks;
+        $blocks[$index] = $block;
+        if ($hide && ! $this->fitsSave($blocks)) {
+            $this->refuseTooBig();
+
+            return;
+        }
+        $this->resetErrorBag('blocks');
+        $this->blocks = $blocks;
+        $this->dispatch('bs-toast', text: Cast::string(__($hide ? 'entries.pb.hid' : 'entries.pb.shown')));
+    }
+
+    /** This screen marks a hidden block and shows it again (hideBlock). */
+    private function pasteKeepsHidden(): bool
+    {
+        return true;
+    }
+
+    /** A page body is checked as its save checks it (shared blocks new to the page must be this website's). */
+    private function pasteRule(): ValidPageJson
+    {
+        return app(ValidPageJson::class);
+    }
+
+    /** «Thêm Khối» here: its kinds (formatted text too), and a shared block where shared blocks are placed. */
+    private function pasteKinds(): array
+    {
+        return $this->sharedBlocksOffered() ? [...$this->addableTypes(), BlockReference::TYPE] : $this->addableTypes();
+    }
+
+    /**
+     * A pasted block goes at the end of this language's layout, as a block of «Thêm Khối» does (a written
+     * body becomes the layout's first block); refused when the page holds the most blocks, the most shared
+     * blocks (for a shared block), or would be larger than a save takes.
+     *
+     * @param  array{type: string, props: array<string, mixed>}  $block
+     */
+    private function pastePlaced(array $block): ?int
+    {
+        $shared = BlockReference::is($block);
+        if ($this->blockCount() >= ValidPageJson::MAX_BLOCKS) {
+            $this->refuseBlocks(Cast::string(__('entries.pb.err_full', ['max' => ValidPageJson::MAX_BLOCKS])));
+
+            return null;
+        }
+        if ($shared && $this->sharedCapReached()) {
+            $this->refuseBlocks(Cast::string(__('entries.err_block_refs_too_many', ['max' => BlockReference::LIST_MAX])));
+
+            return null;
+        }
+        if (! $this->fitsSave([...($this->prose ? $this->proseLayout() : $this->blocks), $block])) {
+            $this->refuseTooBig();
+
+            return null;
+        }
+        if ($this->prose) {
+            $this->leaveProse();
+        }
+
+        return $this->placeBlocks([$block], null);
     }
 
     /** Why a change of the layout was refused, shown over the page in «Trình dựng» until closed or the next change goes through. */
@@ -1944,6 +2073,7 @@ final class Editor extends Component
             $split[$i >= $place ? $i + count($new) : $i] = $on;
         }
         $this->lookSplit = $split;
+        $this->closeProductSearch();
         $this->openBlock = $place;
 
         return $place;
@@ -1952,7 +2082,8 @@ final class Editor extends Component
     /**
      * The body as a block list, whatever its blocks are (no written-text reading). A block saved
      * without a block id gets one here (BlockIds::assign, by its place in this version), so the next
-     * save stores it; one put back by «Hoàn tác» keeps its own.
+     * save stores it; one put back by «Hoàn tác» keeps its own. `converted` is left as it is: it tells
+     * that the stored body still has to be kept as a version, which stays true until a save.
      *
      * @param  list<array{type: string, props: array<string, mixed>}>  $blocks
      */
@@ -1966,14 +2097,15 @@ final class Editor extends Component
         $this->bodyHtml = '';
         $this->proseLook = [];
         $this->proseHead = null;
-        $this->converted = false;
     }
 
     /**
      * Which editor the body opens in (EntryProseBody::read): the rich editor for a written body, the
      * block list for a layout. Nothing is written: a converted body is saved by the person's save.
      *
-     * A body loaded whole in place starts «Hoàn tác» again ($whole); one put back by «Hoàn tác» does not.
+     * A body loaded whole in place starts «Hoàn tác» again ($whole); one put back by «Hoàn tác», or a paste
+     * of «Mã trang», does not: the stored body is still the one it was, so a mark that it was shown
+     * converted stays until the save that keeps a revision of it.
      *
      * @param  list<array{type: string, props: array<string, mixed>}>  $blocks
      */
@@ -1981,6 +2113,7 @@ final class Editor extends Component
     {
         if ($whole) {
             $this->layoutEpoch++;
+            $this->converted = false;
         }
         $this->openBlock = null;
         $prose = app(EntryProseBody::class)->read($blocks);
@@ -1996,7 +2129,7 @@ final class Editor extends Component
         $this->bodyHtml = $prose['html'];
         $this->proseLook = $prose['look'];
         $this->proseHead = $this->headWithId($prose['head']);
-        $this->converted = $prose['converted'];
+        $this->converted = $this->converted || $prose['converted'];
     }
 
     /**
@@ -2106,6 +2239,7 @@ final class Editor extends Component
             $this->blocks = [];
             $this->openBlock = null;
             $this->lookSplit = [];
+            $this->closeProductSearch();
             $this->bodyHtml = $text['html'];
             $this->proseLook = $text['look'];
             $this->proseHead = $text['head'];
@@ -2143,9 +2277,7 @@ final class Editor extends Component
         if (! is_int($baseVersion) || $baseVersion !== $this->layoutVersion || $changedHere) {
             return null;
         }
-        $stored = is_string($json) && strlen($json) <= 2 * ValidPageJson::MAX_BYTES && $this->ulid !== null
-            ? app(ClientLayout::class)->restorable($json)
-            : null;
+        $stored = is_string($json) ? $this->restorable($json) : null;
         if ($stored === null) {
             return null;
         }
@@ -2158,6 +2290,7 @@ final class Editor extends Component
             $this->openLayout($layout);
         }
         $this->lookSplit = [];
+        $this->closeProductSearch();
         $this->resetErrorBag(['blocks', 'bodyHtml']);
         if ($this->prose) {
             // the writing area shows the text put back; it starts if it was not on the page
@@ -2168,6 +2301,26 @@ final class Editor extends Component
         }
 
         return $this->layoutPrint() !== $this->layoutPrintIn ? $this->layoutVersion + 1 : $this->layoutVersion;
+    }
+
+    /**
+     * The blocks of a layout the browser kept, when «Hoàn tác» / «Làm lại» may put it back; else null.
+     *
+     * @return list<array{type: string, props: array<string, mixed>, id?: string, src?: string}>|null
+     */
+    private function restorable(string $json): ?array
+    {
+        return strlen($json) <= 2 * ValidPageJson::MAX_BYTES && $this->ulid !== null
+            ? app(ClientLayout::class)->restorable($json)
+            : null;
+    }
+
+    /** Whether «Hoàn tác» would take this layout back, as it is in the form now, once something took its place. */
+    private function canComeBack(): bool
+    {
+        $json = json_encode($this->prose ? $this->proseLayout() : $this->blocks, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        return $json !== false && $this->restorable($json) !== null;
     }
 
     /**
@@ -2199,6 +2352,7 @@ final class Editor extends Component
         array_splice($blocks, $index, 1);
         $this->blocks = $blocks;
         $this->lookSplit = [];
+        $this->closeProductSearch();
         // a page that was full has room again: the reason it was refused goes
         $this->resetErrorBag('blocks');
         if ($this->openBlock !== null) {
@@ -2211,8 +2365,9 @@ final class Editor extends Component
         if (! $quiet) {
             $this->dispatch('bs-toast', text: Cast::string(__('entries.ed.block_removed')));
         }
-        // No block left, or only one formatted text: the body is written text again, in «Soạn thảo».
-        if ($blocks === [] || (count($blocks) === 1 && $blocks[0]['type'] === EntryProseBody::TYPE)) {
+        // No block left, or only one formatted text: the body is written text again, in «Soạn thảo» (one
+        // hidden from visitors stays a block: written text could not say so).
+        if ($blocks === [] || (count($blocks) === 1 && $blocks[0]['type'] === EntryProseBody::TYPE && ! HiddenBlocks::is($blocks[0]))) {
             /** @var array<string, mixed> $props */
             $props = $blocks === [] ? [] : $blocks[0]['props'];
             $html = $props['html'] ?? '';
@@ -2448,7 +2603,7 @@ final class Editor extends Component
      */
     private function blocked(PublishBlockedException $blocked): void
     {
-        $shown = array_map(static fn (array $e): string => strtoupper($e['locale']).' · '.$e['text'], array_slice($blocked->errors, 0, 3));
+        $shown = array_map(static fn (array $e): string => LangName::short($e['locale']).' · '.$e['text'], array_slice($blocked->errors, 0, 3));
         $this->refusal = [
             'title' => Cast::string(__('entries.pf.dlg_title')),
             'text' => Cast::string(__('entries.pf.dlg_text', ['n' => count($blocked->errors)]))."\n".implode("\n", $shown)
@@ -2811,7 +2966,8 @@ final class Editor extends Component
 
     /**
      * Public-facing fields still empty on this post — said up front so the author fills them
-     * before a reviewer has to send it back. Only what the storefront actually shows for a post.
+     * before a reviewer has to send it back. Only what the storefront actually shows for a post (a
+     * layout whose blocks are all hidden shows nothing).
      *
      * @return list<string>
      */
@@ -2821,7 +2977,7 @@ final class Editor extends Component
         if ($this->coverUlid === '') {
             $missing[] = __('admin.wfb.missing_cover');
         }
-        if ($this->prose ? EntryProseBody::isBlank($this->bodyHtml) : $this->blocks === []) {
+        if ($this->prose ? EntryProseBody::isBlank($this->bodyHtml) : HiddenBlocks::visible($this->blocks) === []) {
             $missing[] = __('admin.wfb.missing_body');
         }
 
@@ -3461,7 +3617,7 @@ final class Editor extends Component
             'note' => $this->saveNote(),
             'actions' => $actions,
             'leave' => $leave = $this->leaveWords($actions, $locked),
-            'builder' => $this->builderShell($liveRow, $leave),
+            'builder' => $this->builderShell($liveRow, $leave, $actions),
             'changes' => $this->changeCount(),
             'move' => $this->moveOpen && $this->moveWhy === '' ? $this->moveDialog() : null,
             'pill' => $this->statusPill(),
@@ -3510,7 +3666,6 @@ final class Editor extends Component
                 'undo' => $this->seoUndo !== null,
             ],
             'blockImageUrls' => $this->resolveBlockImageUrls($schemas),
-            'goneProducts' => $this->goneProductKeys(),
             'looks' => $this->looks(),
             'schemeColours' => $this->schemeColours(),
             'workflow' => $workflow !== null ? $this->workflowPanel($workflow, $row) : null,
@@ -3520,8 +3675,43 @@ final class Editor extends Component
             'statusPanel' => $this->statusPanel(),
             'scheduleBand' => $this->scheduleBand($workflow, $scheduled, $locked),
             'changeBand' => $this->changeBand($workflow, $liveRow),
+            'presence' => $this->presence($actions),
             'revisions' => $this->revisionPanel(),
         ]);
+    }
+
+    /**
+     * What the strip «… đang sửa bài này» / «… vừa lưu bài này» (board 07, admin-edit-presence-strip.js) needs, or
+     * null when this form cannot be saved: an entry not stored yet, one the bar offers no save for (locked by its
+     * schedule, its change waiting for review), one in a section the plan does not give.
+     *
+     * @param  array{secondary: string|null, primary: string|null, primaryAction: string, primaryIcon: string}  $actions
+     * @return array{beatUrl: string, leaveUrl: string, ulid: string, words: array<string, string>}|null
+     */
+    private function presence(array $actions): ?array
+    {
+        if ($this->ulid === null || ($actions['secondary'] === null && $actions['primary'] === null) || $this->sectionShut) {
+            return null;
+        }
+        $kind = $this->type === 'page' ? 'page' : 'post';
+
+        return [
+            'beatUrl' => route('admin.edit-presence.beat'),
+            'leaveUrl' => route('admin.edit-presence.leave'),
+            'ulid' => $this->ulid,
+            'words' => array_map(static fn (string $key): string => Cast::string(__('entries.ed.'.$key)), [
+                'here' => 'here_'.$kind,
+                'hereSub' => 'here_sub',
+                'saved' => 'saved_'.$kind,
+                'savedSub' => 'saved_sub',
+                'savedAnon' => 'saved_anon_'.$kind,
+                'savedAnonSub' => 'saved_anon_sub',
+            ]) + [
+                // the browser counts the others: the words for one person more, and for several
+                'hereOneMore' => Cast::string(trans_choice('entries.ed.here_many_'.$kind, 1)),
+                'hereMore' => Cast::string(trans_choice('entries.ed.here_many_'.$kind, 2)),
+            ],
+        ];
     }
 
     /**
@@ -3541,7 +3731,7 @@ final class Editor extends Component
         $this->saveFailed = false;
         // A language with no saved version yet loads nothing back: start from an empty form.
         $preset = $this->ulid === null ? $this->parentLoaded : null;
-        $this->reset('title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'seoProposal', 'seoUndo', 'seoAiFailed', 'seoAiLeft', 'seoAiQuotaTip', 'focusKeyword', 'coverUlid', 'coverTouched', 'coverAlt', 'shareUlid', 'shareTouched', 'sharePick', 'templateKey', 'displayDate', 'storedDisplayDate', 'expiresAt', 'expiresLoaded', 'publishedDay', 'formToast', 'formUndo', 'tags', 'tagsLoaded', 'tagDraft', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'jobStored', 'blocks', 'bodyHtml', 'prose', 'proseLook', 'proseHead', 'converted', 'lookSplit', 'openBlock',
+        $this->reset('title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'seoProposal', 'seoUndo', 'seoAiFailed', 'seoAiLeft', 'seoAiQuotaTip', 'focusKeyword', 'coverUlid', 'coverTouched', 'coverAlt', 'shareUlid', 'shareTouched', 'sharePick', 'templateKey', 'displayDate', 'storedDisplayDate', 'expiresAt', 'expiresLoaded', 'publishedDay', 'formToast', 'formUndo', 'tags', 'tagsLoaded', 'tagDraft', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'jobStored', 'blocks', 'bodyHtml', 'prose', 'proseLook', 'proseHead', 'converted', 'lookSplit', 'productQuery', 'productOpen', 'openBlock',
             'transitionNote', 'assignTo', 'showImagePicker', 'blockImagePickerPath', 'coverToast', 'coverUndo', 'stale', 'overwrite',
             'parentUlid', 'parentLoaded', 'parentName', 'pageHome', 'kindHome', 'pageKind', 'pageKindLoaded', 'scheduleAt', 'scheduleLoaded', 'statusTo', 'autoSaved', 'slugFresh', 'slugTouched');
         $this->mount($this->ulid, $this->sectionKey, $this->locale, $preset);
@@ -3755,14 +3945,106 @@ final class Editor extends Component
     }
 
     /**
-     * Someone else saved since the form was loaded: open the question (board 07's stale dialog) with
-     * who saved and when, and each field that differs: this form's value beside the one just saved.
-     * Who: the newest history version of this language saved by another member after the form was
-     * loaded (history is kept for live content); otherwise the words name no one.
+     * What this form read, and the version its member chose to write over (null: none), each as a print
+     * the stored one compares with: a field the form did not know when it was opened reads as stored.
      *
-     * @param  array{print: array<string, string>, translation: EntryTranslation|null}  $stored
+     * @param  array<string, string>  $stored
+     * @return array{array<string, string>, array<string, string>|null}
      */
-    private function askBeforeOverwrite(Entry $entry, array $stored, string $action, ?string $transition): void
+    private function printsToCompare(array $stored): array
+    {
+        return [
+            $this->storedPrint !== [] ? $this->printAsRead($this->storedPrint, $stored) : [],
+            $this->overwrite !== null ? $this->printAsRead($this->overwrite, $stored) : null,
+        ];
+    }
+
+    /**
+     * A print of what a form read, with the fields it did not know yet read as stored.
+     *
+     * @param  array<string, string>  $print
+     * @param  array<string, string>  $stored
+     * @return array<string, string>
+     */
+    private function printAsRead(array $print, array $stored): array
+    {
+        // a form opened before «Mẫu hiển thị», «Ngày đăng hiện trên bài», «Thông tin tuyển dụng», «Từ khóa muốn lên top», «Ảnh chia sẻ» and «Loại trang» could not change them: read as stored
+        $later = array_intersect_key($stored, ['template' => true, 'display_date' => true, 'job' => true, 'focus_keyword' => true, 'share' => true, 'kind' => true]);
+        // a form opened before «Mô tả ảnh» existed read it as empty (and so did a question it asked then)
+        $print += ['cover_alt' => md5('')] + $later;
+        // «Ảnh chia sẻ» is locked outside the default language: no save here writes it, so there is nothing to ask about
+        if ($this->sharedLocked()) {
+            $print['share'] = $stored['share'];
+        }
+
+        // in the stored print's order, so a field read as stored above compares as the same print
+        return array_replace(array_intersect_key($stored, $print), $print);
+    }
+
+    /**
+     * Whether what is stored is neither what this form read nor the version its member chose to write over:
+     * the one rule a save asks by before it replaces another save.
+     *
+     * @param  array<string, string>  $stored
+     */
+    private function wouldReplaceAnother(array $stored): bool
+    {
+        [$read, $chosen] = $this->printsToCompare($stored);
+
+        return $stored !== $read && $stored !== $chosen;
+    }
+
+    /**
+     * Who saved after this form was loaded, and when, for the strip above the form (board 07: «… vừa lưu bài
+     * này lúc …», admin-edit-presence-strip.js); null unless a save now would stop at that question. The
+     * script asks when the mark a beat answers is not this form's (storedMark). Read only: no lock, nothing
+     * written, nothing drawn.
+     *
+     * @return array{name: string|null, time: string}|null
+     */
+    #[Renderless]
+    public function savedByAnother(): ?array
+    {
+        if ($this->ulid === null) {
+            $this->authorize('create', Entry::class);
+
+            return null;
+        }
+        $entry = $this->resolveOrFail($this->ulid);
+        $this->authorize('update', $entry);
+        if (! $this->saveReachesTheQuestion($entry)) {
+            return null;
+        }
+        $stored = $this->storedNow($entry);
+
+        return $this->wouldReplaceAnother($stored['print']) ? $this->lastSave($entry, $stored['translation']) : null;
+    }
+
+    /**
+     * Whether a save of this form gets as far as comparing it with what is stored: persist() refuses one
+     * locked by its schedule, one in a section the plan does not give, and one whose pending change is no
+     * longer the change this form read, each with its own words and before the question.
+     */
+    private function saveReachesTheQuestion(Entry $entry): bool
+    {
+        $drafts = app(SaveEntryDraft::class);
+        if ($drafts->scheduleLock($entry, $this->user()) !== null
+            || ($this->type === 'post' && app(SectionWrites::class)->savingRefusal($entry, array_values(array_unique($this->categoryIds))) !== null)) {
+            return false;
+        }
+        $this->changeMemo = false;
+
+        return ! $drafts->holdsBack($entry, $this->user()) || $this->pendingChange($entry)?->version() === $this->changeSeen;
+    }
+
+    /**
+     * Who saved last after this form was loaded, and at what time of the website's day. Who: the newest
+     * history version of this language saved by another member since then (history is kept for live
+     * content), named as SitePersonName says; otherwise no one is named.
+     *
+     * @return array{name: string|null, time: string}
+     */
+    private function lastSave(Entry $entry, ?EntryTranslation $translation): array
     {
         // The newest few history rows (one query, the history panel's own read), newest first.
         $me = $this->user()->id;
@@ -3771,10 +4053,8 @@ final class Editor extends Component
             static fn ($row): bool => $row->created_by !== null && (int) $row->created_by !== $me
                 && ($since === null || $row->created_at->gt($since)),
         );
-        $name = $revision?->creator?->name;
-        $name = is_string($name) && $name !== '' ? $name : null;
+        $name = SitePersonName::of($revision?->creator);
 
-        $translation = $stored['translation'];
         $at = $revision?->created_at;
         if (! $at instanceof DateTimeInterface) {
             $times = array_filter([$translation?->updated_at, $entry->updated_at], static fn (mixed $t): bool => $t instanceof DateTimeInterface);
@@ -3783,6 +4063,20 @@ final class Editor extends Component
         $time = $at instanceof DateTimeInterface
             ? (app(SiteTime::class)->forDisplay(CarbonImmutable::instance($at))?->format('H:i') ?? '')
             : '';
+
+        return ['name' => $name, 'time' => $time];
+    }
+
+    /**
+     * Someone else saved since the form was loaded: open the question (board 07's stale dialog) with
+     * who saved and when (lastSave), and each field that differs: this form's value beside the one just saved.
+     *
+     * @param  array{print: array<string, string>, translation: EntryTranslation|null}  $stored
+     */
+    private function askBeforeOverwrite(Entry $entry, array $stored, string $action, ?string $transition): void
+    {
+        $translation = $stored['translation'];
+        ['name' => $name, 'time' => $time] = $this->lastSave($entry, $translation);
         $what = __($this->type === 'page' ? 'entries.ed.stale_what_page' : 'entries.ed.stale_what_post');
 
         $this->asked++;
@@ -4083,9 +4377,10 @@ final class Editor extends Component
      * «Chuyển vào thùng rác» in the ⋮, for a saved entry — the same move the list's row makes, through
      * the same policy (EntryPolicy::delete): the entry goes to the Trash (kept EntryTrash::days() days)
      * and the editor leaves for its list, which says so with its own «Hoàn tác». The Home page never
-     * goes (another page becomes the Home page first), and a page with sub-pages goes from the Pages
-     * list, where its sub-pages go
-     * with it; both are refused here with the reason, nothing moved. A right taken away since the
+     * goes (another page becomes the Home page first), a page with sub-pages goes from the Pages
+     * list, where its sub-pages go with it, and a scheduled page this member may not publish stays while a
+     * page above it is in the Trash (ScheduledSubPages::heldOutOfTrash); each is refused here with the
+     * reason, nothing moved. A right taken away since the
      * screen opened is refused in words, as the list refuses it. An entry already in the Trash (another
      * tab, another member) is not moved again — that would restart its purge clock — and the member is
      * told it changed. A page goes as the list moves it: under the site's page-tree lock (PageRules::lock,
@@ -4109,22 +4404,27 @@ final class Editor extends Component
             return;
         }
 
+        $held = '';
         try {
-            $outcome = DB::transaction(fn (): mixed => app(CategoryItemCounts::class)->batch(function () use ($entry): string {
+            [$outcome, $held] = DB::transaction(fn (): array => app(CategoryItemCounts::class)->batch(function () use ($entry): array {
                 if ($entry->type === 'page') {
                     PageRules::lock(app(CurrentSite::class)->id());
                 }
                 $live = Entry::query()->whereKey($entry->id)->lockForUpdate()->first();
                 if ($live === null) {
-                    return 'gone';
+                    return ['gone', ''];
                 }
                 if ($live->type === 'page' && Entry::query()->where('type', 'page')->where('parent_id', $live->id)->exists()) {
-                    return 'kids';
+                    return ['kids', ''];
+                }
+                $rule = app(ScheduledSubPages::class);
+                if ($rule->heldOutOfTrash([$live], $this->user()) !== []) {
+                    return ['held', $rule->whyOutOfTrash($live)];
                 }
                 HomePages::remember([$live]);
                 $live->delete();
 
-                return 'done';
+                return ['done', ''];
             }));
         } catch (HomePageLockedException) {
             $outcome = 'home';
@@ -4134,6 +4434,7 @@ final class Editor extends Component
             match ($outcome) {
                 'gone' => $this->staleRow(),
                 'kids' => $this->refuseTrash(Cast::string(__('admin.editor.trash_kids'))),
+                'held' => $this->refuseTrash($held),
                 default => $this->refuseHome(),
             };
 
@@ -4651,13 +4952,18 @@ final class Editor extends Component
         return ! is_string($own) || $own !== $offer[0]->key;
     }
 
-    /** What the frame's «Xem trước» and ⋮ offer for a saved entry: the member's preview and delete rights, and whether it is the Home page. */
+    /**
+     * What the frame's «Xem trước» and ⋮ offer for a saved entry: the member's preview and delete rights, and whether
+     * it is the Home page; and whether the plan closes its section. Read when the form opens and when a save files
+     * the post anew, never on a redraw.
+     */
     private function frameRights(Entry $entry): void
     {
         $user = $this->user();
         $this->mayPreview = $user->can('preview', $entry);
         $this->mayTrash = $user->can('delete', $entry);
         $this->mayMove = $this->type === 'post' && $user->can('update', $entry) && $this->hasOtherPostSection();
+        $this->sectionShut = app(SectionWrites::class)->refusal($entry) !== null;
         // asked only where it changes something (the ⋮'s Trash item, the status list of live content): one query
         $home = ($this->mayTrash || $entry->status === EntryStatus::Published->value) && HomePages::is($entry);
         $this->homePage = $home;
@@ -4854,9 +5160,10 @@ final class Editor extends Component
      * no query), the frame's address, and the theme link for a member who may change the website's look.
      *
      * @param  array{body: string, save: string, discard: string, method: string|null}  $leave
-     * @return array{host: string, address: string, note: string|null, live: bool, save: string|null, count: int, kb: int, over: bool, maxBlocks: int, maxKb: int, preview: string|null, theme: string|null}
+     * @param  array{secondary: string|null, primary: string|null, primaryAction: string, primaryIcon: string}  $actions
+     * @return array{host: string, address: string, note: string|null, live: bool, save: string|null, main: array{label: string, action: string, icon: string, live: bool}|null, count: int, kb: string, pct: int, over: bool, maxBlocks: int, maxKb: int, preview: string|null, theme: string|null}
      */
-    private function builderShell(?Entry $liveRow, array $leave): array
+    private function builderShell(?Entry $liveRow, array $leave, array $actions): array
     {
         $body = $this->prose ? $this->proseLayout() : $this->blocks;
         $bytes = $body === [] ? 0 : strlen((string) json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
@@ -4874,13 +5181,40 @@ final class Editor extends Component
             },
             'live' => $live,
             'save' => $leave['method'],
+            'main' => $this->builderMain($actions),
             'count' => count($body),
-            'kb' => $bytes === 0 ? 0 : max(1, (int) ceil($bytes / 1024)),
+            'kb' => (string) Number::format($bytes / 1024, precision: 1, locale: app()->getLocale()),
+            'pct' => min(100, intdiv($bytes * 100, ValidPageJson::MAX_BYTES)), // 100 only once it is full
             'over' => count($body) > ValidPageJson::MAX_BLOCKS || $bytes > ValidPageJson::MAX_BYTES,
             'maxBlocks' => ValidPageJson::MAX_BLOCKS,
             'maxKb' => intdiv(ValidPageJson::MAX_BYTES, 1024),
             'preview' => $this->ulid !== null ? route('admin.entries.builder-preview', ['ulid' => $this->ulid]) : null,
             'theme' => $this->user()->can('settings.manage') ? route('admin.settings.appearance') : null,
+        ];
+    }
+
+    /**
+     * The main button of the builder's bar (board 27 «Cập nhật»): the editor's own main button, or its save
+     * when it has no other; none when the editor has none. `live`: the press itself puts this language on the
+     * website, so items to look at are named first («Vẫn đăng»). What a member may do is decided by the
+     * action, as for the editor's button.
+     *
+     * @param  array{secondary: string|null, primary: string|null, primaryAction: string, primaryIcon: string}  $actions
+     * @return array{label: string, action: string, icon: string, live: bool}|null
+     */
+    private function builderMain(array $actions): ?array
+    {
+        $label = $actions['primary'] ?? $actions['secondary'];
+        if ($label === null) {
+            return null;
+        }
+        $action = $actions['primary'] !== null ? $actions['primaryAction'] : 'save';
+
+        return [
+            'label' => $label,
+            'action' => $action,
+            'icon' => $actions['primary'] !== null ? $actions['primaryIcon'] : 'ri-save-3',
+            'live' => $action === 'publish' && $this->mayPublish,
         ];
     }
 
@@ -5389,38 +5723,12 @@ final class Editor extends Component
             // stored values decide, never a timestamp: a status change, a category moved or
             // renamed, a cover's content mark or a view count changes none of them.
             $stored = $this->storedNow($entry);
-            if ($this->storedPrint !== []) {
-                // a form opened before «Mô tả ảnh» existed read it as empty (and so did a question it asked then)
-                $this->storedPrint += ['cover_alt' => md5('')];
+            // a form opened before «Từ khóa muốn lên top» existed holds no words for it: it leaves the stored ones as they are
+            if ($this->storedPrint !== [] && ! array_key_exists('focus_keyword', $this->storedPrint)) {
+                $this->focusKeyword = (string) $stored['translation']?->focus_keyword;
             }
-            if ($this->overwrite !== null) {
-                $this->overwrite += ['cover_alt' => md5('')];
-            }
-            // a form opened before «Mẫu hiển thị», «Ngày đăng hiện trên bài», «Thông tin tuyển dụng», «Từ khóa muốn lên top», «Ảnh chia sẻ» and «Loại trang» could not change them: read as stored
-            $later = array_intersect_key($stored['print'], ['template' => true, 'display_date' => true, 'job' => true, 'focus_keyword' => true, 'share' => true, 'kind' => true]);
-            if ($this->storedPrint !== []) {
-                // a form opened before «Từ khóa muốn lên top» existed holds no words for it: it leaves the stored ones as they are
-                if (! array_key_exists('focus_keyword', $this->storedPrint)) {
-                    $this->focusKeyword = (string) $stored['translation']?->focus_keyword;
-                }
-                $this->storedPrint += $later;
-            }
-            if ($this->overwrite !== null) {
-                $this->overwrite += $later;
-            }
-            // «Ảnh chia sẻ» is locked outside the default language: no save here writes it, so there is nothing to ask about
-            if ($this->sharedLocked() && $this->storedPrint !== []) {
-                $this->storedPrint['share'] = $stored['print']['share'];
-                if ($this->overwrite !== null) {
-                    $this->overwrite['share'] = $stored['print']['share'];
-                }
-            }
-            // in the stored print's order, so a field read as stored above compares as the same print
-            $this->storedPrint = array_replace(array_intersect_key($stored['print'], $this->storedPrint), $this->storedPrint);
-            if ($this->overwrite !== null) {
-                $this->overwrite = array_replace(array_intersect_key($stored['print'], $this->overwrite), $this->overwrite);
-            }
-            if ($stored['print'] !== $this->storedPrint && $stored['print'] !== $this->overwrite) {
+            [$this->storedPrint, $this->overwrite] = $this->printsToCompare($stored['print']);
+            if ($this->wouldReplaceAnother($stored['print'])) {
                 if ($filled) {
                     $this->slug = '';
                 }
@@ -5452,7 +5760,7 @@ final class Editor extends Component
                     $this->slug = '';
                 }
                 $this->saveFailed = true;
-                $this->addError('slug', ScheduledSubPages::sentence($below));
+                $this->addError('slug', $below);
 
                 return null;
             }
@@ -5562,8 +5870,9 @@ final class Editor extends Component
             'seo_description' => $this->seoDescription !== '' ? $this->seoDescription : null,
             'cover_alt' => $hasCover && $this->coverAlt !== '' ? $this->coverAlt : null,
             'focus_keyword' => $this->focusKeyword !== '' ? $this->focusKeyword : null,
-            'status' => $this->translationStatus($entry, $translation),
-        ] + $share)->save();
+        ] + $share);
+        TranslationStatus::ofEditorSave($entry, $translation);
+        $translation->save();
         // the share picture set or removed (only the default language writes it): the other versions drop their own
         $shareDropped = array_key_exists('og_image_id', $share) && EntryShareImage::clearOthers($entry, $this->locale);
         if ($coverChanged) {
@@ -5619,6 +5928,7 @@ final class Editor extends Component
         // picture: the one written (the other versions dropped theirs), else the one stored before, under the lock.
         $shareStored = array_key_exists('og_image_id', $share) ? $share['og_image_id'] : ($stored['share'] ?? null);
         $this->storedPrint = self::printOf($translation, $this->coverPrint($entry->cover_media_id, $entry->meta), $entry->meta, $this->type === 'post' ? $this->categoryIds : [], $entry->template_override, $entry->page_kind, $shareStored);
+        $this->storedMark = EntryMark::now($entry);
         $this->coverTouched = false;
         $this->shareTouched = false;
         $this->jobSaved($entry->meta);
@@ -5727,21 +6037,6 @@ final class Editor extends Component
         $this->resetSave();
 
         return $entry;
-    }
-
-    /**
-     * The status to store on the saved translation. Translations take only draft · pending ·
-     * published · archived (entry_translations_status_check); a scheduled or private entry keeps
-     * the translation's current state — the same as TransitionEntryStatus, which never touches
-     * translations — and a new translation starts as draft.
-     */
-    private function translationStatus(Entry $entry, EntryTranslation $translation): string
-    {
-        if (in_array($entry->status, self::TRANSLATION_STATES, true)) {
-            return $entry->status;
-        }
-
-        return $translation->exists ? $translation->status : 'draft';
     }
 
     /**
@@ -6450,10 +6745,11 @@ final class Editor extends Component
     /**
      * The entry the form opens, read with its place among the live pages beside it (loadParent): a page's
      * «Thứ tự» costs the open no query of its own. Counted in the database for a page only (a post's is null).
+     * The mark of what is stored (EntryMark) is read with it too.
      */
     private function openEntry(string $ulid): Entry
     {
-        return Entry::query()->where('ulid', $ulid)->select('entries.*')->selectRaw(
+        return EntryMark::with(Entry::query()->where('ulid', $ulid)->select('entries.*'))->selectRaw(
             "(select count(*) from entries as beside where entries.type = 'page' and beside.site_id = entries.site_id"
             .' and beside.deleted_at is null and beside.type = \'page\''
             .' and (beside.parent_id = entries.parent_id or (beside.parent_id is null and entries.parent_id is null))'
