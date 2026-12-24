@@ -3,7 +3,7 @@
     from WithMediaDetailDrawer::detailView() as $d. The picture's description and title are edited
     per website language: one field pair per language, the chips choose which one shows; the chips'
     dots, the counter and «Có thay đổi chưa lưu» read the fields as they are typed in (Alpine part
-    bsMediaDrawer, resources/js/admin-media-drawer.js). «Lưu» sends every language at once. The unsaved-changes dialog sits outside the panel (the
+    bsMediaDrawer, resources/js/admin-media-drawer.js). «Dịch» (partials/ai-form-fill) fills the empty languages; «Lưu» waits while it works. «Lưu» sends every language at once. The unsaved-changes dialog sits outside the panel (the
     panel is a size container) and is asked by every way of closing it (the drawer's `guard`).
 --}}
 @php
@@ -16,14 +16,38 @@
     $label = 'mb-1.5 flex items-center gap-2 text-body font-medium text-text';
     $field = 'block w-full rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder focus:border-primary-text aria-invalid:border-danger-text read-only:bg-surface-muted';
     $hint = 'm-0 mt-1.5 text-small text-text-muted';
+    // «Dịch»: null when it is not offered; it can run only with the provider's key on a plan with AI words
+    $aiOn = $d['ai'] !== null && $d['ai']['on'] && ! $d['ai']['locked'];
+    $ai = $d['ai'] === null ? null : [
+        'item' => $m->ulid, 'main' => 'alt', 'on' => $d['ai']['on'], 'locked' => $d['ai']['locked'], 'left' => $d['ai']['left'],
+        'w' => [
+            'toMany' => __('entries.ai.to_many'),
+            'toOne' => __('entries.ai.to_one'),
+            'busy' => __('entries.ai.busy'),
+            'off' => __('entries.ai.off'),
+            'failed' => __('entries.ai.err_failed'),
+            'quota' => __('entries.ai.quota'),
+            'quotaOut' => __('entries.ai.quota_out'),
+            'quotaTip' => __($d['ai']['plan'] !== '' ? 'media.drw.ai_quota_tip' : 'media.drw.ai_quota_tip_no_plan', ['plan' => $d['ai']['plan']]),
+            'need' => __('media.drw.ai_need_source', ['name' => $names[$d['source']] ?? $d['source']]),
+            'full' => __('media.drw.ai_none_empty'),
+            'short' => __('admin.ai_form.short'),
+            'tip' => __('admin.ai_form.tip'),
+            'done' => __('admin.ai_form.done'),
+            'locked' => __('media.drw.ai_lock_toast'),
+            'close' => __('admin.close'),
+        ],
+    ];
     $words = [
         'full' => __('media.drw.st_full'),
         'empty' => __('media.drw.st_empty'),
         'miss' => __('media.drw.st_miss'),
         'src' => __('media.drw.st_source'),
         'tipSrc' => __('media.drw.tip_source'),
-        'lineSource' => __('media.drw.line_source'),
-        'lineEmpty' => __('media.drw.line_empty'),
+        'ai' => __('media.drw.st_ai'),
+        'lineSource' => $aiOn ? __('media.drw.ai_line_source', ['n' => count($langs) - 1]) : __('media.drw.line_source'),
+        'lineEmpty' => __($aiOn ? 'media.drw.ai_line_empty' : 'media.drw.line_empty'),
+        'lineAi' => __('media.drw.ai_line_done', ['source' => $names[$d['source']] ?? $d['source']]),
         'lineFull' => __('media.drw.line_full'),
         'progress' => __('media.drw.lang_progress'),
         'near' => __('media.drw.alt_near', ['n' => \App\Modules\Media\Models\Media::ALT_RECOMMENDED_LENGTH, 'max' => \App\Modules\Media\Models\Media::ALT_MAX_LENGTH]),
@@ -69,7 +93,7 @@
     @endif
 
     <div class="flex flex-col gap-4" x-ignore wire:ignore.self data-bs-lazy="bsMediaDrawer"
-         x-data="bsMediaDrawer(@js(['source' => $d['source'], 'names' => $names, 'few' => $few, 'near' => \App\Modules\Media\Models\Media::ALT_RECOMMENDED_LENGTH, 'w' => $words]))"
+         x-data="bsMediaDrawer(@js(['source' => $d['source'], 'names' => $names, 'few' => $few, 'near' => \App\Modules\Media\Models\Media::ALT_RECOMMENDED_LENGTH, 'w' => $words, 'ai' => $ai]))"
          x-on:input="scan()" x-on:media-detail-saved.window="saved($event)">
         <div class="flex h-[min(16.25rem,40dvh)] items-center justify-center overflow-hidden rounded-md border border-border bg-surface-muted p-3">
             @if ($d['image'])
@@ -140,9 +164,13 @@
                                 @endif
                             </div>
                         @endif
+                        @if ($d['ai'] !== null)
+                            @include('admin::partials.ai-form-fill', ['bar' => $d['ai'], 'id' => 'mdrw-ai', 'label' => __('entries.ai.to_many', ['count' => count($langs) - 1]), 'lockNote' => __('media.drw.ai_lock_note')])
+                        @endif
                     </div>
-                    <p class="m-0 flex items-start gap-2 text-small" x-bind:class="tone() === 'warn' ? 'text-warning-text' : 'text-text-muted'">
-                        <span x-show="tone() !== 'warn'"><x-bs-admin::icon name="ri-information" class="mt-0.5 size-4 shrink-0" /></span>
+                    <p class="m-0 flex items-start gap-2 text-small" x-bind:class="{ warn: 'text-warning-text', ai: 'text-info-text' }[tone()] || 'text-text-muted'">
+                        <span x-show="tone() === 'ai'" x-cloak><x-bs-admin::icon name="ri-sparkling-2" class="mt-0.5 size-4 shrink-0" /></span>
+                        <span x-show="! ['warn', 'ai'].includes(tone())"><x-bs-admin::icon name="ri-information" class="mt-0.5 size-4 shrink-0" /></span>
                         <span x-show="tone() === 'warn'" x-cloak><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 size-4 shrink-0" /></span>
                         <span x-text="line()">{{ $words['lineSource'] }}</span>
                     </p>
@@ -164,10 +192,10 @@
                             <span class="ms-auto text-caption font-medium tabular-nums text-text-muted" x-bind:class="count > near && 'font-semibold text-danger-text'" x-text="count + '/{{ \App\Modules\Media\Models\Media::ALT_MAX_LENGTH }}'"></span>
                         </label>
                         <textarea id="mdrw-alt-{{ $code }}" rows="3" maxlength="{{ \App\Modules\Media\Models\Media::ALT_MAX_LENGTH }}" dir="{{ $dir }}" lang="{{ $code }}"
-                                  wire:model="detailAlt.{{ $code }}" data-lang="{{ $code }}" data-orig="{{ $d['base']['alt'][$code] ?? '' }}"
+                                  wire:model="detailAlt.{{ $code }}" data-lang="{{ $code }}" data-ai-box="alt" data-ai-lang="{{ $code }}" data-orig="{{ $d['base']['alt'][$code] ?? '' }}"
                                   placeholder="{{ $l['source'] ? __('media.drw.alt_ph') : $l['name'] }}"
                                   aria-describedby="mdrw-alt-{{ $code }}-h{{ $altErr !== '' ? ' mdrw-alt-'.$code.'-e' : '' }}" @if ($altErr !== '') aria-invalid="true" @endif
-                                  @if (! $d['canEdit']) readonly @endif
+                                  @if (! $d['canEdit']) readonly @elseif ($d['ai'] !== null) x-bind:readonly="aiHeld(@js($code))" x-bind:aria-busy="aiWait.includes(@js($code)) ? 'true' : null" @endif
                                   class="{{ $field }} py-2 text-body">{{ is_string($detailAlt[$code] ?? null) ? $detailAlt[$code] : '' }}</textarea>
                         @if ($altErr !== '')
                             <x-bs-admin::field-error id="mdrw-alt-{{ $code }}-e" class="mt-1.5">{{ $altErr }}</x-bs-admin::field-error>
@@ -182,10 +210,10 @@
                             @if ($multi)<span class="rounded bg-surface-muted px-1.5 text-caption font-semibold uppercase text-text-muted">{{ $code }}</span>@endif
                         </label>
                         <input id="mdrw-title-{{ $code }}" type="text" maxlength="{{ \App\Modules\Media\Models\Media::TITLE_MAX_LENGTH }}" dir="{{ $dir }}" lang="{{ $code }}"
-                               wire:model="detailTitle.{{ $code }}" value="{{ is_string($detailTitle[$code] ?? null) ? $detailTitle[$code] : '' }}" data-orig="{{ $d['base']['title'][$code] ?? '' }}"
+                               wire:model="detailTitle.{{ $code }}" value="{{ is_string($detailTitle[$code] ?? null) ? $detailTitle[$code] : '' }}" data-ai-box="title" data-ai-lang="{{ $code }}" data-orig="{{ $d['base']['title'][$code] ?? '' }}"
                                placeholder="{{ $l['source'] ? __('media.drw.title_ph') : $l['name'] }}"
                                aria-describedby="mdrw-title-{{ $code }}-h{{ $titleErr !== '' ? ' mdrw-title-'.$code.'-e' : '' }}" @if ($titleErr !== '') aria-invalid="true" @endif
-                               @if (! $d['canEdit']) readonly @endif
+                               @if (! $d['canEdit']) readonly @elseif ($d['ai'] !== null) x-bind:readonly="aiHeld(@js($code))" x-bind:aria-busy="aiWait.includes(@js($code)) ? 'true' : null" @endif
                                class="field {{ $field }}">
                         @if ($titleErr !== '')
                             <x-bs-admin::field-error id="mdrw-title-{{ $code }}-e" class="mt-1.5">{{ $titleErr }}</x-bs-admin::field-error>
@@ -282,7 +310,7 @@
     </div>
 
     <x-slot:footer>
-        <div class="flex w-full flex-wrap items-center justify-end gap-2" x-data="{ n: {{ (int) $d['changes'] }} }" x-on:mdrw-dirty.window="n = $event.detail">
+        <div class="flex w-full flex-wrap items-center justify-end gap-2" x-data="{ n: {{ (int) $d['changes'] }}, ai: false }" x-on:mdrw-dirty.window="n = $event.detail" x-on:bs-ai-fill.window="ai = $event.detail">
             @if ($d['why'] !== '')
                 <p class="m-0 basis-full text-small text-text-muted" role="note">{{ $d['why'] }}</p>
             @endif
@@ -304,7 +332,7 @@
                 </span>
                 <x-bs-admin::button variant="outline" color="secondary" x-on:click="hide()">{{ __('admin.close') }}</x-bs-admin::button>
                 @if ($d['canEdit'])
-                    <x-bs-admin::button color="primary" x-bind:aria-disabled="(n === 0).toString()" x-on:click="n > 0 && $wire.saveDetail()">
+                    <x-bs-admin::button color="primary" x-bind:aria-disabled="(n === 0 || ai).toString()" :data-busy="__('entries.ai.busy')" x-bind:title="ai ? $el.dataset.busy : null" x-on:click="n > 0 && ! ai && $wire.saveDetail()">
                         <span wire:loading.remove wire:target="saveDetail" class="inline-flex"><x-bs-admin::icon name="ri-save-3" class="size-4" /></span>
                         <span wire:loading wire:target="saveDetail" class="inline-flex"><x-bs-admin::icon name="ri-loader-4" class="size-4 animate-spin motion-reduce:animate-none" /></span>
                         <span wire:loading.remove wire:target="saveDetail">{{ __('media.drw.save') }}</span>

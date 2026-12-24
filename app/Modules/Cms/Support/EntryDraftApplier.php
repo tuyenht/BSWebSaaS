@@ -63,6 +63,9 @@ final readonly class EntryDraftApplier
      * inside their category limits as well (the current one is their policy check's business), and
      * secondary categories outside them stay (EntryCategoryWriter). Null when no person acts.
      *
+     * $keepLinks is the link to write in a language instead of the change's own (EntryDraftFolder).
+     *
+     * @param  array<string, string>  $keepLinks
      * @return AppliedChange
      *
      * @throws EntryDraftRejectedException content_invalid|category_governed|locale_disabled (strict only)
@@ -70,7 +73,7 @@ final readonly class EntryDraftApplier
      * @throws EntryCapReachedException the change would make one page more than the plan holds (strict, a person acting)
      * @throws RouteConflictException a new address of live content belongs to other content
      */
-    public function apply(Entry $entry, EntryDraft $change, bool $lenient = false, ?User $actor = null): array
+    public function apply(Entry $entry, EntryDraft $change, bool $lenient = false, ?User $actor = null, array $keepLinks = []): array
     {
         $shared = $change->content['shared'] ?? [];
         $locales = $change->content['locales'];
@@ -121,6 +124,9 @@ final readonly class EntryDraftApplier
                 $skipped[] = $locale;
 
                 continue;
+            }
+            if (isset($keepLinks[$locale])) {
+                $text['slug'] = $keepLinks[$locale];
             }
 
             $content = $this->writer->read(

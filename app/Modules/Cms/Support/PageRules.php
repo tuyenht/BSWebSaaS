@@ -123,17 +123,29 @@ final class PageRules
      */
     public static function subPages(Entry $page, int $cap, bool $withTrashed = false): ?array
     {
+        return self::under([$page->id], $cap, $withTrashed);
+    }
+
+    /**
+     * The same walk from several pages at once: every page under any of them, these left out, the caps
+     * counted over all of them together.
+     *
+     * @param  list<int>  $ids
+     * @return list<list<Entry>>|null
+     */
+    public static function under(array $ids, int $cap, bool $withTrashed = false): ?array
+    {
         $levels = [];
         $found = 0;
-        $seen = [$page->id => true];
-        $frontier = [$page->id];
+        $seen = array_fill_keys($ids, true);
+        $frontier = $ids;
         for ($depth = 0; $frontier !== []; $depth++) {
             $room = $cap - $found;
             // one more than there is room for: finding it means the branch is over the cap
             $children = ($withTrashed ? Entry::withTrashed() : Entry::query())
                 ->where('type', 'page')->whereIn('parent_id', $frontier)->orderBy('id')
                 ->limit($room + 1)
-                ->get(['id', 'site_id', 'ulid', 'type', 'status', 'parent_id', 'author_id', 'deleted_at', 'updated_at']);
+                ->get(['id', 'site_id', 'ulid', 'type', 'status', 'parent_id', 'author_id', 'scheduled_by', 'deleted_at', 'updated_at']);
             // past the size cap, or a level below the deepest one a branch may have (a WALK_DEPTH-level
             // branch passes: the next read only looks for pages under it)
             if ($children->count() > $room || ($depth >= self::WALK_DEPTH && $children->isNotEmpty())) {
