@@ -13,8 +13,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
-use App\Modules\Storefront\EdgeCache\PurgePlanEdgeCache;
-use App\Modules\Storefront\EdgeCache\PurgeSiteEdgeCache;
+use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
 use App\Modules\Storefront\Search\SearchPage;
 use App\Modules\Storefront\Search\SearchText;
 use App\Modules\Storefront\Search\SiteSearch;
@@ -36,7 +35,6 @@ use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteModule;
 use Carbon\CarbonInterface;
-use Illuminate\Bus\UniqueLock;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Bus;
@@ -821,18 +819,16 @@ it('empties the page cache when the plan or a value of the website changes', fun
     phwPlan(PHW_ALL);
     phwSite('news');
 
-    edgeCacheRecorder();
-    Bus::fake([PurgeSiteEdgeCache::class, PurgePlanEdgeCache::class]);
+    edgeCacheRecorder();   // an empty purge line
+    Bus::fake([PurgeEdgeLine::class]);
     app()->forgetScopedInstances();
     app(SetSitePlan::class)->handle(1, $plan, 'Đổi gói');
-    Bus::assertDispatched(PurgeSiteEdgeCache::class, fn (PurgeSiteEdgeCache $job): bool => $job->siteId === 1);
+    expect(edgeLineSites())->toBe([1]);
 
-    // one purge of a website waits at a time, and the faked first one never ran to let its lock go
-    (new UniqueLock(Cache::driver()))->release(new PurgeSiteEdgeCache(1));
-    Bus::fake([PurgeSiteEdgeCache::class, PurgePlanEdgeCache::class]);
+    forgetEdgePurgeLine();
     app()->forgetScopedInstances();
     app(Tenancy::class)->enter(1, fn () => app(OverrideSiteFeature::class)->handle('sections.news', true, null, 'Mở lại tin tức'));
-    Bus::assertDispatched(PurgeSiteEdgeCache::class, fn (PurgeSiteEdgeCache $job): bool => $job->siteId === 1);
+    expect(edgeLineSites())->toBe([1]);
     expect(phwStatus('/bai-mot-kinzz'))->toBe(200);
 });
 
