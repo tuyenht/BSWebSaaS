@@ -1,13 +1,18 @@
 <?php
 
+use App\Models\User;
+use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\Builder\ListCount;
 use App\Modules\Admin\Support\Builder\LookRows;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Rbac\Support\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ComponentRegistry;
 use Illuminate\Support\Facades\Blade;
+use Livewire\Livewire;
 
 /*
  * What the page builder says about a block beside its choices: what a list is now (a slider, a grid, logos
@@ -16,7 +21,10 @@ use Illuminate\Support\Facades\Blade;
  */
 
 beforeEach(function (): void {
+    truncateRbac();
     seedTenancy();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
     app()->setLocale('vi');
 });
 
@@ -37,6 +45,37 @@ function blsRows(string $type, array $props, ?int $count = null): array
 function blsLogos(int $n): array
 {
     return array_map(static fn (int $i): array => ['name' => "Hãng {$i}"], range(1, $n));
+}
+
+/**
+ * The page builder open on a page with these blocks.
+ *
+ * @param  list<array<string, mixed>>  $blocks
+ */
+function blsOpen(array $blocks): string
+{
+    $user = User::factory()->create();
+    grantRole($user, 'bls-editor', ['entries.view', 'entries.create', 'entries.edit.any']);
+    $user = $user->fresh() ?? $user;
+    $entry = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $user->id, 'meta' => []]);
+    $entry->translations()->create(['locale' => 'vi', 'title' => 'Trang', 'slug' => 'trang', 'status' => 'draft', 'body' => ['blocks' => $blocks]]);
+
+    return Livewire::actingAs($user)->test(Editor::class, ['ulid' => $entry->ulid, 'locale' => 'vi'])
+        ->call('openBuilder')->assertSet('builderOpen', true)->html();
+}
+
+/** The text of the elements a control is described by. */
+function blsDescribed(string $html, string $model): string
+{
+    expect(preg_match('/<select[^>]*wire:model[^=]*="'.preg_quote($model, '/').'"[^>]*>/', $html, $control))->toBe(1)
+        ->and(preg_match('/aria-describedby="([^"]+)"/', $control[0], $ids))->toBe(1);
+    $text = '';
+    foreach (explode(' ', $ids[1]) as $id) {
+        preg_match('/<(\w+)[^>]*id="'.preg_quote($id, '/').'"[^>]*>(.*?)<\/\1>/s', $html, $node);
+        $text .= strip_tags($node[2] ?? '');
+    }
+
+    return $text;
 }
 
 const BLS_SCROLL = ['autoplay', 'arrows', 'advance', 'loop'];
@@ -124,11 +163,45 @@ it('keeps the two messages about typing on the page until they are closed', func
 
 it('says on a hidden block’s row that visitors do not get it', function (): void {
     $rows = fn (bool $disabled): string => view('admin::livewire.entries.partials.block-rows', [
-        'blocks' => [['type' => 'cta', 'props' => $disabled ? ['disabled' => true] : []]],
+        'blocks' => [['type' => 'cta', 'props' => []] + ($disabled ? ['disabled' => true] : [])],
         'kinds' => [], 'schemas' => [], 'looks' => [], 'blockImageUrls' => [], 'openBlock' => null, 'rowButton' => '', 'askDelete' => fn (): string => 'ask()',
         'error' => '', 'localeLabel' => 'Tiếng Việt', 'unit' => 'Trang', 'opensBuilder' => true,
     ])->render();
 
     expect($rows(true))->toContain('data-block-hidden')->toContain('border-dashed')->toContain('Đã ẩn — khách không thấy khối này')
         ->and($rows(false))->not->toContain('data-block-hidden')->not->toContain('Đã ẩn');
+});
+
+it('tells the source control of a grid what that source puts in it', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $html = blsOpen([
+            ['type' => 'product_grid', 'props' => ['source' => 'latest', 'layout' => 'auto']],
+            ['type' => 'entry_grid', 'props' => ['variant' => 'project-cards', 'layout' => 'auto']],
+        ]);
+
+        expect(blsDescribed($html, 'blocks.0.props.source'))->toContain(__('entries.pb.src_hint_latest'))
+            ->and(blsDescribed($html, 'blocks.1.props.taxonomy_slug'))->toContain(__('entries.pb.src_hint_posts'));
+    });
+});
+
+it('gives the open builder the logo sizes and the short hidden mark', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $html = blsOpen([['type' => 'partners', 'props' => ['layout' => 'auto', 'logos' => blsLogos(8)]]]);
+
+        expect($html)->toContain(__('entries.disp_logo_size_note'))
+            ->toContain('Đang trượt ngang')
+            ->toContain('data-pb-say-short="'.__('entries.pb.hidden_short').'"');
+    });
+});
+
+it('says a hidden shared block still shows on the other pages', function (): void {
+    $ulid = '01ARZ3NDEKTSV4RRFFQ69G5FAV';
+    $html = view('admin::livewire.entries.partials.block-rows', [
+        'blocks' => [['type' => BlockReference::TYPE, 'props' => [BlockReference::PROP => $ulid], 'disabled' => true]],
+        'refs' => [$ulid => ['name' => 'Chân trang chung', 'draft' => false, 'href' => null, 'loc' => null]],
+        'kinds' => [], 'schemas' => [], 'looks' => [], 'blockImageUrls' => [], 'openBlock' => null, 'rowButton' => '', 'askDelete' => fn (): string => 'ask()',
+        'error' => '', 'localeLabel' => 'Tiếng Việt', 'unit' => 'Trang', 'opensBuilder' => true,
+    ])->render();
+
+    expect($html)->toContain('data-block-hidden')->toContain('Khối dùng chung vẫn hiện ở các trang khác.');
 });
