@@ -25,6 +25,7 @@ use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SchemaImages;
 use App\Modules\Theme\Components\SlideButtons;
 use App\Modules\Theme\Components\StyleProps;
+use App\Modules\Theme\Theming\ReadableColor;
 use App\Modules\Theme\Theming\ThemeResolver;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Validator;
@@ -877,9 +878,10 @@ trait EditsBlockList
 
     /**
      * The site's colours for each set, so a "Bộ màu" card shows the band it paints: `light` is the
-     * page itself, the others the roles ThemeResolver derives.
+     * page itself, the others the roles ThemeResolver derives. `readable`: the heading and the body text
+     * on the band and the words on the button all reach 4.5:1; null when a colour cannot be measured.
      *
-     * @return array<string, array{bg: string, head: string, body: string, button: string, button_text: string}>
+     * @return array<string, array{bg: string, head: string, body: string, button: string, button_text: string, readable: bool|null}>
      */
     private function schemeColours(): array
     {
@@ -895,7 +897,11 @@ trait EditsBlockList
             ];
         }
 
-        return $colours;
+        return array_map(static function (array $c): array {
+            $ratios = [ReadableColor::ratio($c['head'], $c['bg']), ReadableColor::ratio($c['body'], $c['bg']), ReadableColor::ratio($c['button_text'], $c['button'])];
+
+            return $c + ['readable' => in_array(null, $ratios, true) ? null : min($ratios) >= ReadableColor::AA_NORMAL_TEXT];
+        }, $colours);
     }
 
     /**
