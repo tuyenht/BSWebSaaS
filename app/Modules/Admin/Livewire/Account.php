@@ -70,7 +70,7 @@ use Throwable;
  * The same page serves both planes: a website's admin (/admin/account, its layout) and the
  * platform console (/account, the console's layout, operators only). On the console it reads no
  * website: no site chip, no site defaults, and the notification choices give way to a note (the
- * console has no notification store yet).
+ * console's notices offer no choice per kind yet).
  */
 final class Account extends Component
 {
@@ -1432,7 +1432,11 @@ final class Account extends Component
         $recovery = $this->emailUseRecovery && $this->emailFactor === EmailChange::FACTOR_APP;
         $code = $recovery ? trim($this->emailFactorCode) : (string) preg_replace('/\s+/', '', $this->emailFactorCode);
         if ($recovery ? $code === '' : preg_match('/^\d{6}$/', $code) !== 1) {
-            $this->addError('emailFactorCode', $recovery ? __('admin.account.em_recovery_wrong') : __('admin.account.tfa_code_format'));
+            $this->addError('emailFactorCode', match (true) {
+                $recovery => __('admin.account.em_recovery_wrong'),
+                $this->emailNoCode() => __('admin.account.em_no_code'),
+                default => __('admin.account.tfa_code_format'),
+            });
             $this->focus('ac-em-f');
 
             return;
@@ -1509,7 +1513,7 @@ final class Account extends Component
 
         $code = (string) preg_replace('/\s+/', '', $this->emailCode);
         if (preg_match('/^\d{6}$/', $code) !== 1) {
-            $this->addError('emailCode', __('admin.account.tfa_code_format'));
+            $this->addError('emailCode', __($this->emailNoCode() ? 'admin.account.em_no_code' : 'admin.account.tfa_code_format'));
             $this->focus('ac-em-code');
 
             return;
@@ -1697,6 +1701,7 @@ final class Account extends Component
             'emailCapText' => $this->emailCapText(),
             // with no code mailed in this step the step line never says one was, not even once the hour is over
             'emailNotSent' => $this->emailCap === 'entry' || $this->emailCapHolds(),
+            'emailNoCode' => $this->emailNoCode(),
             'tfaQr' => $secret !== null ? app(TwoFactorService::class)->qrSvg($user, $secret) : null,
             'tfaKey' => $secret !== null ? implode(' ', str_split($secret, 4)) : null,
             'tfaRawKey' => $secret,
@@ -2282,6 +2287,12 @@ final class Account extends Component
         ]);
     }
 
+    /** No code was mailed in this step, and one can be again now: there is nothing to type yet. */
+    private function emailNoCode(): bool
+    {
+        return $this->emailCap === 'entry' && ! $this->emailCapHolds();
+    }
+
     /** Whether the hourly caps that refused the last code mail are still full, as far as the dialog was told. */
     private function emailCapHolds(): bool
     {
@@ -2307,7 +2318,7 @@ final class Account extends Component
             EmailChange::LOCKED => $this->addError($field, $app
                 ? __('admin.account.throttled', ['seconds' => app(EmailChange::class)->retryIn($user)])
                 : $capped ?? __('admin.account.em_locked')),
-            EmailChange::EXPIRED => $this->addError($field, $capped ?? __('admin.account.em_code_expired')),
+            EmailChange::EXPIRED => $this->addError($field, $capped ?? __(! $app && $this->emailNoCode() ? 'admin.account.em_no_code' : 'admin.account.em_code_expired')),
             default => $this->emailChangeGone(),
         };
         if ($this->emailStep !== 1) {
@@ -2444,7 +2455,7 @@ final class Account extends Component
 
     private function receives(User $user, string $kind): bool
     {
-        // The console has no notification store yet: nothing there to choose.
+        // The console's notices (PlatformNotificationKinds) offer no choice per kind yet.
         if (AdminPlane::isPlatform() || ! array_key_exists($kind, self::NOTICE_AUDIENCE)) {
             return false;
         }

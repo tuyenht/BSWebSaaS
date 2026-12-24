@@ -166,7 +166,7 @@
                     </x-bs-admin::list.state>
                 </div>
             @else
-                <x-bs-admin::list kind="facts" data-cols="sites" :data-sup="$canImpersonate ? '1' : null" :label="__('admin.psites.list_label')" :busy="$busy">
+                <x-bs-admin::list kind="facts" id="sites-list" tabindex="-1" data-cols="sites" :data-sup="$canImpersonate ? '1' : null" :label="__('admin.psites.list_label')" :busy="$busy">
                     @if ($rows->isNotEmpty())
                         <x-bs-admin::list.head>
                             <x-bs-admin::list.cell head col="main">{{ __('admin.psites.col_site') }}</x-bs-admin::list.cell>
@@ -252,6 +252,15 @@
                                         @if ($canOpenCustomers && $customer !== null)
                                             <x-bs-admin::list.menu-item icon="ri-building-2" :href="route('platform.tenants.show', $customer->ulid)" wire:navigate>{{ __('admin.psites.view_customer') }}</x-bs-admin::list.menu-item>
                                         @endif
+                                        @if ($site->status === 'paused')
+                                            <x-bs-admin::list.menu-sep />
+                                            @if ($createLock !== null)
+                                                <x-bs-admin::list.menu-item icon="ri-play-circle" :why="$createLock">{{ __('admin.psites.reopen') }}</x-bs-admin::list.menu-item>
+                                            @else
+                                                <x-bs-admin::list.menu-item icon="ri-play-circle"
+                                                    x-on:click="$dispatch('open-site-reopen', { ulid: {{ Js::from($site->ulid) }} })">{{ __('admin.psites.reopen') }}</x-bs-admin::list.menu-item>
+                                            @endif
+                                        @endif
                                     </x-slot:menu>
                                 </x-bs-admin::list.actions>
                             </x-bs-admin::list.cell>
@@ -293,5 +302,8 @@
     </div>
     @if ($canImpersonate)
         <livewire:admin.platform.support.start-dialog />
+    @endif
+    @if ($createLock === null)
+        <livewire:admin.platform.sites.reopen-dialog />
     @endif
 </div>

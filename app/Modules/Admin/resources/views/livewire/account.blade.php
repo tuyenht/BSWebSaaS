@@ -7,7 +7,7 @@
     «Liên kết» asks for the password in the shared modal below ($dialog 'link') before going to the provider.
     On the platform console ($platform) the header names the console instead of a website, «Liên kết» goes on to the
     console's own link flow (platform.oauth.start), and the notification choices give way to the board's note
-    (the console has no notification store).
+    (the console's notices offer no choice per kind yet).
     Platform staff sign in with no linked account: on «Tài khoản liên kết» ($linkedStaff) nothing promises it.
     Platform staff ($keepsAuthenticator: the console, or an operator on a website) see the «required» chip and the
     rule line in place of «Tắt xác thực 2 lớp»; every other member keeps the off button.
@@ -982,7 +982,7 @@
                  keeping the address. The server moves focus to each step's field and to a field it refused. --}}
             @php($emRecovery = $emailFactor === 'app' && $emailUseRecovery)
             {{-- the step line never says a code was sent when none was ($emailNotSent); while the hourly number of code mails is used up the hint says from when one can be ($emailCapText) --}}
-            @php($emStepText = match ($emailStep) { 1 => $t('em_step1'), 2 => $emailFactor === 'app' ? $t('em_step2_app') : $t($emailNotSent ? 'em_step2_mail_cap' : 'em_step2_mail', ['email' => $emailSentTo]), 3 => $t($emailNotSent ? 'em_step3_cap' : 'em_step3', ['email' => $emailSentTo]), default => '' })
+            @php($emStepText = match ($emailStep) { 1 => $t('em_step1'), 2 => $emailFactor === 'app' ? $t('em_step2_app') : $t($emailNoCode ? 'em_step2_mail_none' : ($emailNotSent ? 'em_step2_mail_cap' : 'em_step2_mail'), ['email' => $emailSentTo]), 3 => $t($emailNoCode ? 'em_step3_none' : ($emailNotSent ? 'em_step3_cap' : 'em_step3'), ['email' => $emailSentTo]), default => '' })
             <div class="flex items-start gap-3">
                 <span class="ac-dic"><x-bs-admin::icon name="ri-mail-settings" class="size-5" /></span>
                 <p class="ac-rule">{{ $emStepText }}</p>
@@ -1027,7 +1027,7 @@
                     @error('emailFactorCode')
                         <x-bs-admin::field-error class="ac-err" id="ac-em-f-h" wire:key="ac-em-f-error">{{ $message }}</x-bs-admin::field-error>
                     @else
-                        <p class="ac-hint" id="ac-em-f-h" wire:key="ac-em-f-hint">@if ($emailFactor === 'app'){{ $emRecovery ? $t('em_rc_hint') : $t('em_app_hint') }}@elseif ($emailCapText !== null)<x-bs-admin::icon name="ri-time" class="inline size-[1.15em] align-[-0.125em]" /> {{ $emailCapText }}@else{{ $t('em_mail_hint') }}@endif</p>
+                        <p class="ac-hint" id="ac-em-f-h" wire:key="ac-em-f-hint">@if ($emailFactor === 'app'){{ $emRecovery ? $t('em_rc_hint') : $t('em_app_hint') }}@elseif ($emailCapText !== null)<x-bs-admin::icon name="ri-time" class="inline size-[1.15em] align-[-0.125em]" /> {{ $emailCapText }}@else{{ $t($emailNoCode ? 'em_no_code' : 'em_mail_hint') }}@endif</p>
                     @enderror
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
@@ -1052,7 +1052,7 @@
                     @error('emailCode')
                         <x-bs-admin::field-error class="ac-err" id="ac-em-code-h" wire:key="ac-em-code-error">{{ $message }}</x-bs-admin::field-error>
                     @else
-                        <p class="ac-hint" id="ac-em-code-h" wire:key="ac-em-code-hint">@if ($emailCapText !== null)<x-bs-admin::icon name="ri-time" class="inline size-[1.15em] align-[-0.125em]" /> {{ $emailCapText }}@else{{ $t('em_mail_hint') }}@endif</p>
+                        <p class="ac-hint" id="ac-em-code-h" wire:key="ac-em-code-hint">@if ($emailCapText !== null)<x-bs-admin::icon name="ri-time" class="inline size-[1.15em] align-[-0.125em]" /> {{ $emailCapText }}@else{{ $t($emailNoCode ? 'em_no_code' : 'em_mail_hint') }}@endif</p>
                     @enderror
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
