@@ -152,7 +152,7 @@ it('reads the names in one query and searches only for the grid whose search is 
             DB::disableQueryLog();
             $search = array_values(array_filter($log, static fn (string $q): bool => str_contains($q, 'as "category"')));
 
-            return [count(array_filter($log, static fn (string $q): bool => str_contains($q, 'name_main') && ! str_contains($q, 'as "category"'))), $search];
+            return [count(array_filter($log, static fn (string $q): bool => str_contains($q, 'product_translations') && ! str_contains($q, 'as "category"'))), $search];
         };
         $c = pickerBuilder();
         $blocks = [...pickerGrid([$keys[0]]), ...pickerGrid([$keys[1]]), ...pickerGrid([$keys[2]])];
@@ -238,7 +238,7 @@ it('tells a removed product from a hidden one, and draws the list for a hand-pic
 it('lists the forms by name, marks a gone one and keeps the saved key', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         Form::query()->create(['key' => 'bao-gia', 'status' => 'active', 'name' => ['vi' => 'Yêu cầu báo giá']]);
-        Form::query()->create(['key' => 'tat', 'status' => 'inactive', 'name' => ['vi' => 'Biểu mẫu đã tắt']]);
+        Form::query()->create(['key' => 'tat', 'status' => 'disabled', 'name' => ['vi' => 'Biểu mẫu đã tắt']]);
 
         $c = pickerBuilder()->set('blocks', [['type' => 'form', 'props' => ['form_key' => 'bao-gia']]])
             ->assertSee('Yêu cầu báo giá')

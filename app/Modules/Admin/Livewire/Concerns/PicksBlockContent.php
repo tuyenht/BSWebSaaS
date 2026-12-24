@@ -50,7 +50,7 @@ trait PicksBlockContent
     public function updatedProductQuery(mixed $value, ?string $key = null): void
     {
         if ($key === null && is_array($value)) {
-            $key = Cast::string(array_key_exists($this->productOpen ?? -1, $value) ? $this->productOpen : array_key_last($value));
+            $key = (string) (array_key_exists($this->productOpen ?? -1, $value) ? $this->productOpen : array_key_last($value));
             $value = $value[$key] ?? null;
         }
         if ($key === null || ! ctype_digit($key) || ! is_string($value)) {
