@@ -2527,5 +2527,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         expect($html)->toContain(...$shown);
         file_put_contents($dir.'/'.$name.'.html', $html);
     }
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 245);
+
+    // a floor, not the exact number: branches that each add a screen do not all have to edit this line
+    expect(count(glob($dir.'/*.html') ?: []))->toBeGreaterThanOrEqual(254);
 });
