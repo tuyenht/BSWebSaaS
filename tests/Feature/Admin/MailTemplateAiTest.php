@@ -611,7 +611,7 @@ it('says how far each language is on the editor\'s language buttons', function (
     });
 });
 
-it('draws the tab with at most three queries more for the AI, whatever is missing, and without the AI', function (): void {
+it('draws the tab with at most three queries more for the AI, and three more to say who may buy words once none is left', function (): void {
     $member = mtAiMember();
     app(Tenancy::class)->enter(1, function () use ($member): void {
         $draw = fn (): int => countQueries(fn () => Livewire::actingAs($member)->test(EmailTemplates::class));
