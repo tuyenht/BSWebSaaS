@@ -59,7 +59,7 @@
             'cxTitle', 'cxText', 'cxLine', 'cxTrashLine', 'nounProducts', 'nounPosts', 'mergeTitle', 'delTitle', 'mergeLead', 'nKids', 'and',
             'delLead', 'delLeadNone', 'noProducts', 'noPosts', 'home', 'fxPagesKids', 'fxPage', 'fxItemsMove', 'fxItemsDetach',
             'fxRedirects', 'fxMenu', 'fxKidsUp', 'outer', 'mergeOk', 'delOk', 'mergeOkItems', 'delOkMany', 'andItems', 'delAnd',
-            'delMoveItems', 'delDetachItems', 'pickTarget', 'mergeInto', 'attached', 'scopeLegend', 'scopeAsk', 'scopePick', 'scopeFollow', 'cxLeaveTitle', 'cxLeaveLine', 'cxLeaveTrashTitle', 'cxLeaveTrashLine', 'cxLeaveTrashNote', 'merged', 'deletedKids', 'deleted',
+            'delMoveItems', 'delDetachItems', 'pickTarget', 'mergeInto', 'attached', 'scopeLegend', 'scopeAsk', 'scopePick', 'scopeFollow', 'scopeWider', 'cxLeaveTitle', 'cxLeaveLine', 'cxLeaveTrashTitle', 'cxLeaveTrashLine', 'cxLeaveTrashNote', 'merged', 'deletedKids', 'deleted',
             'movedItems', 'movedItemsTo', 'detachedItems', 'tooDeepAdd', 'editTitle', 'addChildTitle', 'addTitle', 'lineSrc',
             'lineFull', 'lineEmpty', 'slugPage', 'slugAuto', 'slugKeep', 'slugWarn', 'outerOpt', 'unsavedTitle', 'unsavedText',
             'unsavedDrop', 'unsavedSave', 'saved', 'added', 'copied', 'example', 'tplGone', 'lockedOpt', 'onSave', 'saveMove',
@@ -623,8 +623,8 @@
                                     </select>
                                 </div>
                                 <template x-if="!del.merge">
-                                    <label class="flex min-h-hit items-start gap-3" x-bind:class="del.p.governed || del.p.kindRequired || del.p.limitedMembers.length ? 'opacity-70' : ''"><input type="radio" name="cm-di" class="mt-1" x-bind:checked="!delMove" x-bind:disabled="del.p.governed || del.p.kindRequired || del.p.limitedMembers.length > 0" x-on:change="delPick('items', 'detach')" /><span>{{ $u('items_detach') }}<span class="block text-small text-text-muted"
-                                        x-text="del.p.limitedMembers.length ? fill({{ $j($u('detach_scoped')) }}, { n: del.p.limitedMembers.length }) : del.p.kindRequired ? {{ $j($kindWhy) }} : del.p.governed ? {{ $j($u('detach_gov', ['section' => $label])) }} : {{ $j($products ? $u('detach_sub_products') : $u('detach_sub_posts')) }}"></span></span></label>
+                                    <label class="flex min-h-hit items-start gap-3" x-bind:class="del.p.governed || del.p.kindRequired || del.p.limitedMembers ? 'opacity-70' : ''"><input type="radio" name="cm-di" class="mt-1" x-bind:checked="!delMove" x-bind:disabled="del.p.governed || del.p.kindRequired || del.p.limitedMembers > 0" x-on:change="delPick('items', 'detach')" /><span>{{ $u('items_detach') }}<span class="block text-small text-text-muted"
+                                        x-text="del.p.limitedMembers ? fill({{ $j($u('detach_scoped')) }}, { n: del.p.limitedMembers }) : del.p.kindRequired ? {{ $j($kindWhy) }} : del.p.governed ? {{ $j($u('detach_gov', ['section' => $label])) }} : {{ $j($products ? $u('detach_sub_products') : $u('detach_sub_posts')) }}"></span></span></label>
                                 </template>
                                 <p x-show="delGovNote" role="note" class="text-small text-text-muted">{{ $words('reason_workflow_governed') }}</p>
                             </fieldset>

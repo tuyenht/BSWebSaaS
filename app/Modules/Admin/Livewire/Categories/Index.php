@@ -296,24 +296,25 @@ final class Index extends Component
     /**
      * Delete $key. $children: lift | delete | null (refused as has_children when it has some);
      * $items: reassign (onto $target) | detach | null (refused as has_items when it has some);
-     * $confirm: the person agreed to posts leaving their section. Returns DeleteTaxonomy's counts.
+     * $confirm: the person agreed to posts leaving their section; $limits: the preview's limitedMembers
+     * the person has read. Returns DeleteTaxonomy's counts.
      *
      * @return array<string, mixed>
      */
-    public function delete(mixed $section, mixed $key, mixed $children = null, mixed $items = null, mixed $target = null, mixed $confirm = false): array
+    public function delete(mixed $section, mixed $key, mixed $children = null, mixed $items = null, mixed $target = null, mixed $confirm = false, mixed $limits = null): array
     {
         $childrenOnDelete = is_string($children) ? CategoryChildrenOnDelete::tryFrom($children) : null;
         $itemsOnDelete = is_string($items) ? CategoryItemsOnDelete::tryFrom($items) : null;
         if (! $this->isUlid($key) || ($children !== null && $childrenOnDelete === null) || ($items !== null && $itemsOnDelete === null)
-            || ($target !== null && ! $this->isUlid($target)) || ! is_bool($confirm)) {
+            || ($target !== null && ! $this->isUlid($target)) || ! is_bool($confirm) || ($limits !== null && ! is_int($limits))) {
             return $this->invalid();
         }
 
-        return $this->inSection($section, function (array $found) use ($key, $childrenOnDelete, $itemsOnDelete, $target, $confirm): array {
+        return $this->inSection($section, function (array $found) use ($key, $childrenOnDelete, $itemsOnDelete, $target, $confirm, $limits): array {
             $category = $this->category($found, $key);
             $this->ensure('delete', $category);
             $into = $target === null ? null : $this->place($found, $target, 'target_invalid');
-            $counts = app(DeleteTaxonomy::class)->handle($category, $itemsOnDelete, $into, $childrenOnDelete, $confirm);
+            $counts = app(DeleteTaxonomy::class)->handle($category, $itemsOnDelete, $into, $childrenOnDelete, $confirm, $limits);
 
             return ['ok' => true, ...$counts, 'version' => TaxonomyTree::version($found['vocabulary'])];
         }, write: true);
@@ -321,21 +322,21 @@ final class Index extends Component
 
     /**
      * "Gộp vào chuyên mục khác": the items of $key move onto $target, its sub-categories go up a
-     * level, and $key is removed (MergeTaxonomy). $confirm as for delete().
+     * level, and $key is removed (MergeTaxonomy). $confirm and $limits as for delete().
      *
      * @return array<string, mixed>
      */
-    public function merge(mixed $section, mixed $key, mixed $target, mixed $confirm = false): array
+    public function merge(mixed $section, mixed $key, mixed $target, mixed $confirm = false, mixed $limits = null): array
     {
-        if (! $this->isUlid($key) || ! $this->isUlid($target) || ! is_bool($confirm)) {
+        if (! $this->isUlid($key) || ! $this->isUlid($target) || ! is_bool($confirm) || ($limits !== null && ! is_int($limits))) {
             return $this->invalid();
         }
 
-        return $this->inSection($section, function (array $found) use ($key, $target, $confirm): array {
+        return $this->inSection($section, function (array $found) use ($key, $target, $confirm, $limits): array {
             $category = $this->category($found, $key);
             $this->ensure('delete', $category);
             $into = $this->place($found, $target, 'target_invalid');
-            $counts = app(MergeTaxonomy::class)->handle($category, $into, $confirm);
+            $counts = app(MergeTaxonomy::class)->handle($category, $into, $confirm, $limits);
 
             return ['ok' => true, ...$counts, 'version' => TaxonomyTree::version($found['vocabulary'])];
         }, write: true);

@@ -95,6 +95,9 @@ final readonly class DeleteTaxonomy
     ) {}
 
     /**
+     * @param  int|null  $limitsShown  how many members and open invitations the person was told are limited
+     *                                 to what goes; with more than that now the delete is refused
+     *                                 (limits_changed), as it would move a limit nobody saw. Null: not told.
      * @return array{categories: int, items: int, routes_moved: int, redirects: int, menu_links: int}
      *
      * @throws AuthorizationException
@@ -106,10 +109,11 @@ final readonly class DeleteTaxonomy
         ?Taxonomy $target = null,
         ?CategoryChildrenOnDelete $children = null,
         bool $evenIfSectionChanges = false,
+        ?int $limitsShown = null,
     ): array {
         $this->authorizeManage();
 
-        return DB::transaction(function () use ($taxonomy, $items, $target, $children, $evenIfSectionChanges): array {
+        return DB::transaction(function () use ($taxonomy, $items, $target, $children, $evenIfSectionChanges, $limitsShown): array {
             $this->lockTree($this->site->id());
             $taxonomy = $this->reload($taxonomy, 'taxonomy_invalid');
             $this->limits->delete($taxonomy, $items === CategoryItemsOnDelete::Reassign ? $target?->id : null, $children === CategoryChildrenOnDelete::Delete);
@@ -131,6 +135,10 @@ final readonly class DeleteTaxonomy
             $scoped = $this->scopedMembers($deleted);
             if (($scoped > 0 || $invited > 0) && ($targetId === null || ! $this->mayMoveLimits($deleted))) {
                 throw new TaxonomyChangeRejectedException('has_scoped_members');
+            }
+            if ($limitsShown !== null && ($scoped > 0 || $invited > 0)
+                && count($this->scopes->openInvitationsLimitedTo($deleted)) + count($this->scopes->membersLimitedTo($deleted)) > $limitsShown) {
+                throw new TaxonomyChangeRejectedException('limits_changed');
             }
             $leaving = $this->leavingSection($deleted, $targetId);
             // Every deleted category shares one section (a nested section root is refused above as

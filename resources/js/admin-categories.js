@@ -525,7 +525,7 @@ window.Alpine.data('bsCategories', (cfg) => {
                     D.target = '';
                 }
                 // taking out is locked, or there is nothing to take out: the other choice stands
-                if (D.items === 'detach' && (r.governed || r.kindRequired || r.limitedMembers.length || !(r.items || r.held))) {
+                if (D.items === 'detach' && (r.governed || r.kindRequired || r.limitedMembers || !(r.items || r.held))) {
                     D.items = 'reassign';
                 }
                 if (delChoice(D) !== at) {
@@ -562,7 +562,7 @@ window.Alpine.data('bsCategories', (cfg) => {
         // Whether the dialog asks for a place: something is filed there, or members' limits must go somewhere.
         get delAsksPlace() {
             const p = this.del?.p;
-            return !!p && (p.items > 0 || p.held || this.del.merge || p.limitedMembers.length > 0);
+            return !!p && (p.items > 0 || p.held || this.del.merge || p.limitedMembers > 0);
         },
         get delLegend() {
             const p = this.del.p;
@@ -576,11 +576,20 @@ window.Alpine.data('bsCategories', (cfg) => {
         // The members (and open invitations) limited to what goes: where their limit moves, or what must come first.
         get delScopeLine() {
             const p = this.del?.p;
-            const n = p?.limitedMembers.length;
+            const n = p?.limitedMembers;
             if (!n) {
                 return '';
             }
-            return !p.mayMoveLimits ? fill(t.scopeAsk, { n }) : this.del.target ? fill(t.scopeFollow, { n, name: this.delTargetName }) : fill(t.scopePick, { n });
+            return !p.mayMoveLimits ? fill(t.scopeAsk, { n }) : this.del.target ? fill(this.delWidens ? t.scopeWider : t.scopeFollow, { n, name: this.delTargetName }) : fill(t.scopePick, { n });
+        },
+        // The place chosen lies above what goes: a limit moved there also covers everything else under it.
+        get delWidens() {
+            for (let n = this.node(this.del.k); n?.parent; n = this.node(n.parent)) {
+                if (n.parent === this.del.target) {
+                    return true;
+                }
+            }
+            return false;
         },
         get delTargetName() {
             const D = this.del;
@@ -689,7 +698,7 @@ window.Alpine.data('bsCategories', (cfg) => {
                 confirm = false;
             }
             const p = D.p;
-            if (p.limitedMembers.length && !p.mayMoveLimits) {
+            if (p.limitedMembers && !p.mayMoveLimits) {
                 D.err = this.delScopeLine;
                 return;
             }
@@ -724,16 +733,20 @@ window.Alpine.data('bsCategories', (cfg) => {
             let r;
             try {
                 r = D.merge
-                    ? await this.$wire.merge(cfg.section, D.k, target, confirm)
-                    : await this.$wire.delete(cfg.section, D.k, p.children ? (D.children === 'delete' ? 'delete' : 'lift') : null, items, target, confirm);
+                    ? await this.$wire.merge(cfg.section, D.k, target, confirm, p.limitedMembers)
+                    : await this.$wire.delete(cfg.section, D.k, p.children ? (D.children === 'delete' ? 'delete' : 'lift') : null, items, target, confirm, p.limitedMembers);
             } catch {
                 D.busy = false;
                 this.lost(() => this.delGo(confirm));
                 return;
             }
+            if (!r.ok) {
+                // something is different from what the dialog shows: draw it again under the reason
+                await this.delLoad();
+                D.err = r.message;
+            }
             D.busy = false;
             if (!r.ok) {
-                D.err = r.message;
                 return;
             }
             const into = this.delTargetName;
