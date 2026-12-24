@@ -95,9 +95,11 @@ final class FormComponent implements Component
                 'is_required' => $field->is_required,
                 'choices' => FormFieldTypes::isChoice($field->type) ? FormFieldTypes::choiceLabels($field, $locale) : [],
                 'placeholder' => $this->localized(Cast::arr($field->options)['placeholder'] ?? null, $locale),
-                // a file field: the input's `accept`, how many files it takes, and its hint's wording
+                // a file field: its kind, the input's `accept`, how many files it takes and how large, and its hint's wording
+                'file_kind' => $field->type === FormFieldTypes::FILE ? FormFieldTypes::fileKind($field) : '',
                 'accept' => $field->type === FormFieldTypes::FILE ? FormFieldTypes::accept(FormFieldTypes::fileKind($field)) : '',
                 'max_files' => $field->type === FormFieldTypes::FILE ? FormFieldTypes::maxFiles($field) : 0,
+                'max_bytes' => $field->type === FormFieldTypes::FILE ? LeadFileStorage::maxBytes() : 0,
                 'file_hint' => $field->type === FormFieldTypes::FILE ? $this->fileHint($field) : '',
                 // a CV field: the months just said, posted back with the lead (CvKeepingPeriod::POSTED)
                 'keep_months' => CvKeepingPeriod::of($field) === null ? null : $cvMonths,
