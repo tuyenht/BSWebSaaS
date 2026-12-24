@@ -122,13 +122,17 @@ final class EntryShareImage
     /**
      * The ORDER BY over the versions (entry_translations as `versions`), for the language $own names (a column
      * or `?`); one binding after it, the website's default language. The former defaults are the ones a change
-     * of default records (site_settings, the most recent first).
+     * of default records (site_settings, the most recent first); a website with one language has none, and
+     * its pages read nothing for them.
      *
      * @param  literal-string  $own
      * @return literal-string
      */
     public static function order(string $own): string
     {
+        if (! self::severalLanguages()) {
+            return "(versions.locale = {$own}) desc, (versions.locale = ?) desc, versions.id";
+        }
         $group = SiteLocale::FORMER_GROUP;
         $key = SiteLocale::FORMER_KEY;
 
@@ -137,6 +141,12 @@ final class EntryShareImage
             ."then recorded.value->'codes' else '[]'::jsonb end) with ordinality as former(code, rank) "
             ."where recorded.site_id = versions.site_id and recorded.group_name = '{$group}' and recorded.key = '{$key}' "
             .'and former.code = versions.locale order by former.rank limit 1) asc nulls last, versions.id';
+    }
+
+    /** Whether the website has more than one language, whatever their state: only then can another version hold a picture. */
+    private static function severalLanguages(): bool
+    {
+        return count(app(SiteLocale::class)->all()) > 1;
     }
 
     /**
@@ -170,12 +180,13 @@ final class EntryShareImage
     }
 
     /**
-     * A translation read without the subselect: a stored one takes the same subselect (one read); one that
-     * lives only in memory (a preview of a language not written yet) has only the id it carries.
+     * A translation read without the subselect: a stored one takes the same subselect (one read) where the
+     * website has several languages; with one language, and for one that lives only in memory (a preview of a
+     * language not written yet), there is only the id it carries, and no read when it carries none.
      */
     private static function lookUp(EntryTranslation $translation): ?string
     {
-        if ($translation->exists) {
+        if ($translation->exists && self::severalLanguages()) {
             $found = EntryTranslation::query()->whereKey($translation->getKey())
                 ->addSelect([self::KEY => self::keySubquery()])->value(self::KEY);
         } else {

@@ -192,7 +192,8 @@ final class SiteLocale
     /** @return array{at: CarbonImmutable|null, codes: list<string>} */
     private function record(): array
     {
-        if (! $this->current->hasId()) {
+        // one language: its default never changed hands
+        if (! $this->current->hasId() || count($this->all()) < 2) {
             return ['at' => null, 'codes' => []];
         }
         $siteId = $this->current->id();
