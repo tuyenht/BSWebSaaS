@@ -1164,6 +1164,26 @@ describe('the Trash of a website that nests page addresses', function (): void {
         'the page between has one too' => [['vi', 'en'], ['vi', 'en'], ['en'], true],
     ]);
 
+    it('gives the Home page its link in one more language past a scheduled page under it, whose address holds none of it', function (): void {
+        $writer = sclDeleter();
+        $publisher = sclPublisher();
+
+        app(Tenancy::class)->enter(1, function () use ($writer, $publisher): void {
+            sclEnglish();
+            sclPageAddresses('nested');
+            $home = sclDraft($writer, PathBuilder::HOME_SLUG, 'page');
+            $low = sclScheduled($writer, $publisher, 'doi-ngu', 'page', $home);
+            sclVersions($low, ['vi', 'en']);
+            $before = sclAddress($low, 'en');
+            $rule = app(ScheduledSubPages::class);
+
+            expect($rule->heldBy($home, $writer, ['en' => 'about']))->toBe(sclNamed('doi-ngu'))
+                ->and($rule->heldBy($home, $writer, ['en' => PathBuilder::HOME_SLUG]))->toBeNull();
+            sclVersions($home, ['vi', 'en']);
+            expect(sclAddress($low, 'en'))->toBe($before);
+        });
+    });
+
     it('says on the bar when a page is held only because too many pages are under it', function (bool $under): void {
         $writer = sclDeleter();
         $publisher = sclPublisher();

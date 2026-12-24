@@ -79,14 +79,17 @@ final readonly class ScheduledSubPages
     /**
      * Why $page keeps its parent: the sentence about a scheduled page under it that is locked for $actor,
      * or null. $scheduled are those out of the Trash, held on every website (the trail above them changes);
-     * one in the Trash is asked about where page addresses are nested. Asked under the page-tree lock.
+     * one in the Trash is asked about where page addresses are nested, and the branch is read again for it only
+     * on a website that has such a page. Asked under the page-tree lock.
      *
      * @param  Collection<int, Entry>  $scheduled
      */
     public function heldByMove(Entry $page, Collection $scheduled, User $actor): ?string
     {
-        $sub = $this->firstLocked($scheduled, $actor)
-            ?? array_find($this->scheduledUnder([$page], $actor)[$page->id] ?? [], static fn (Entry $below): bool => $below->trashed());
+        $sub = $this->firstLocked($scheduled, $actor);
+        if ($sub === null && $this->permalinks->pagesNested() && Entry::onlyTrashed()->where('type', 'page')->where('status', 'scheduled')->exists()) {
+            $sub = array_find($this->scheduledUnder([$page], $actor)[$page->id] ?? [], static fn (Entry $below): bool => $below->trashed());
+        }
 
         return $sub === null ? null : $this->whyHeld($page->id, $sub, $actor);
     }
@@ -352,7 +355,7 @@ final readonly class ScheduledSubPages
         }
         $languages = [];
         foreach (EntryTranslation::query()->whereIntegerInRaw('entry_id', array_unique($ids))->get(['id', 'site_id', 'entry_id', 'locale', 'slug']) as $version) {
-            if (! in_array(trim((string) $version->slug, '/'), ['', PathBuilder::HOME_SLUG], true)) {
+            if (! self::isRoot((string) $version->slug)) {
                 $languages[$version->entry_id][] = $version->locale;
             }
         }
@@ -481,9 +484,16 @@ final readonly class ScheduledSubPages
             ->orderByRaw('locale = ? desc', [$this->locales->default()])->orderBy('id')->value('title'));
     }
 
+    /** Whether a page with this link adds nothing to the addresses below it. */
+    private static function isRoot(string $slug): bool
+    {
+        return in_array(trim($slug, '/'), ['', PathBuilder::HOME_SLUG], true);
+    }
+
     /**
      * The languages whose link these would change, with the link each has now ('' where it has none). None
-     * when the site does not nest page addresses.
+     * when the site does not nest page addresses. No link and the site root's are one: neither is in the
+     * address of a page below (PathBuilder).
      *
      * @param  array<string, string|null>  $slugs  as heldBy()
      * @return array<string, string>
@@ -497,7 +507,7 @@ final readonly class ScheduledSubPages
         $changed = [];
         foreach ($slugs as $locale => $slug) {
             $now = Cast::string($stored->get($locale));
-            if ($slug === null ? trim($now) === '' : $slug !== $now) {
+            if ($slug === null ? trim($now) === '' : $slug !== $now && ! (self::isRoot($slug) && self::isRoot($now))) {
                 $changed[$locale] = $now;
             }
         }

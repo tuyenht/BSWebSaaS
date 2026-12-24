@@ -410,6 +410,41 @@ it('sees a page under it that is scheduled between the look and the lock', funct
     });
 })->with(['the row', 'the ticked rows']);
 
+it('leaves a page under one in the Trash where it is when it is scheduled between the look and the lock', function (string $road): void {
+    $writer = User::factory()->create();
+    // committed first, so the second session sees the rows
+    $kid = app(Tenancy::class)->enter(1, function () use ($writer): Entry {
+        grantRole($writer, 'pl-writer', ['entries.view', 'entries.edit.own', 'entries.delete.own']);
+        SiteSetting::query()->updateOrCreate(['group_name' => 'permalinks', 'key' => 'pages'], ['value' => ['pattern' => 'nested']]);
+        $rows = [];
+        foreach (['cha', 'con'] as $slug) {
+            $row = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $writer->id, 'parent_id' => $rows === [] ? null : $rows[0]->id]);
+            $row->translations()->create(['locale' => 'vi', 'title' => 'T '.$slug, 'slug' => $slug, 'status' => 'draft', 'body' => ['blocks' => []]]);
+            $rows[] = $row;
+        }
+        $rows[0]->delete();
+
+        return $rows[1];
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($writer, $kid, $road): void {
+        $actor = $writer->fresh() ?? $writer;
+        $screen = $road === 'the editor'
+            ? Livewire::actingAs($actor)->test(Editor::class, ['ulid' => $kid->ulid])
+            : Livewire::actingAs($actor)->test(Index::class)->set('selected', [$kid->ulid]);
+        $scheduled = false;
+        DB::listen(function (QueryExecuted $query) use ($kid, &$scheduled): void {
+            if (! $scheduled && plPageLock($query->sql, $query->bindings)) {
+                $scheduled = true;
+                DB::connection('pgsql_admin')->table('entries')->where('id', $kid->id)->update(['status' => 'scheduled', 'published_at' => now()->addDay()]);
+            }
+        });
+        $road === 'the row' ? $screen->call('trash', $kid->ulid, true) : $screen->call($road === 'the editor' ? 'trash' : 'bulkTrash');
+
+        expect($scheduled)->toBeTrue()->and($kid->fresh()?->trashed())->toBeFalse()->and($kid->fresh()?->status)->toBe('scheduled');
+    });
+})->with(['the row', 'the ticked rows', 'the editor']);
+
 it('never takes the page-tree lock for a post', function (): void {
     $user = User::factory()->create();
     app(Tenancy::class)->enter(1, fn () => grantRole($user, 'owner', PermissionRegistry::TENANT_PERMISSIONS));
