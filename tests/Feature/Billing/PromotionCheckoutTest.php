@@ -17,6 +17,7 @@ use App\Modules\Billing\Exceptions\CheckoutRefused;
 use App\Modules\Billing\Models\Promotion;
 use App\Modules\Billing\Support\BillingLocks;
 use App\Modules\Billing\Support\CatalogSettings;
+use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\ConfirmedPayment;
 use App\Modules\Billing\Support\OpenedCheckout;
 use App\Modules\Billing\Support\PromotionTerms;
@@ -59,7 +60,9 @@ beforeEach(function (): void {
     app(PlatformAccess::class)->forgetMemo();
     Cache::flush();
     (new BillingCatalogSeeder)->run();
+    // on sale as the plans' screen puts them: the plan, and its item with it
     DB::connection('pgsql_admin')->table('plans')->whereIn('key', ['lpk', 'biz', 'ind'])->update(['is_active' => true]);
+    DB::connection('pgsql_admin')->table('billing_items')->whereIn('code', ['plan.lpk', 'plan.biz', 'plan.ind'])->update(['is_sold' => true]);
     CatalogSettings::bumpVersion();
     TransferAccount::tidy('970436', '0123456789', 'Công ty TNHH Bảo Sơn')->save();
     DB::table('billing_accounts')->insert([
@@ -273,9 +276,10 @@ it('discounts a custom plan once over all its features, holds them undiscounted,
         ->and(pcoUses($promotion))->toBe([1, 69_800, 1, 0]);
 });
 
-/** The first renewal order of subscription $sub, its period planted to end in five days. */
+/** The first renewal order of subscription $sub, its period planted to end in five days; checkout is switched on. */
 function pcoRenewal(int $sub): object
 {
+    DB::table('platform_settings')->updateOrInsert(['group_name' => 'billing', 'key' => CheckoutSwitch::KEY], ['value' => 'true', 'created_at' => now(), 'updated_at' => now()]);
     DB::connection('pgsql_admin')->transaction(function ($admin) use ($sub): void {
         $admin->statement('set local session_replication_role = replica');
         $admin->update("update subscriptions set current_period_start = now() - interval '25 days', current_period_end = now() + interval '5 days' where id = ?", [$sub]);
@@ -671,11 +675,13 @@ it('costs an order without a code no query, and one with a code at most five mor
     DB::listen(function (QueryExecuted $q) use (&$touches): void {
         $touches += str_contains($q->sql, 'billing_promotion') ? 1 : 0;
     });
-    $plain = pcoQueries(fn () => pcoServices(['service.write' => 1], null, $staff));
+    // the same order with and without the code: a service with quantity steps reads them in both
+    [$one, $two] = [['service.write' => 1], ['service.write' => 1, 'service.content.1' => 60]];
+    $plain = [pcoQueries(fn () => pcoServices($one, null, $staff)), pcoQueries(fn () => pcoServices($two, null, $staff))];
     expect($touches)->toBe(0);
 
-    expect(pcoQueries(fn () => pcoServices(['service.write' => 1], by: $staff)) - $plain)->toBeLessThanOrEqual(5)
-        ->and(pcoQueries(fn () => pcoServices(['service.write' => 1, 'service.content.1' => 60], by: $staff)) - $plain)->toBeLessThanOrEqual(5);
+    expect(pcoQueries(fn () => pcoServices($one, by: $staff)) - $plain[0])->toBeLessThanOrEqual(5)
+        ->and(pcoQueries(fn () => pcoServices($two, by: $staff)) - $plain[1])->toBeLessThanOrEqual(5);
 });
 
 it('tells why a promotion takes no order, for the one customer asked about', function (): void {

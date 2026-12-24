@@ -542,7 +542,7 @@ it('pins the guards to the system catalog, keeps money in whole đồng and carr
     $guards = $admin->table('pg_proc')->where('proname', 'like', 'billing\_promotion%')->orderBy('proname')->get(['proname', 'proconfig', 'prosecdef']);
     $columns = $admin->table('information_schema.columns')->where('table_schema', 'public')->where('table_name', 'like', 'billing\_promotion%');
 
-    expect($guards->pluck('proname')->all())->toHaveCount(6)
+    expect($guards->pluck('proname')->all())->toHaveCount(7)
         ->and($guards->pluck('proconfig')->unique()->all())->toBe(['{"search_path=pg_catalog, pg_temp"}'])
         ->and($guards->pluck('prosecdef')->unique()->all())->toBe([false])
         ->and((clone $columns)->where('column_name', 'like', '%\_vnd')->pluck('data_type')->unique()->all())->toBe(['bigint'])
@@ -550,7 +550,7 @@ it('pins the guards to the system catalog, keeps money in whole đồng and carr
         ->and((clone $columns)->where('column_name', 'site_id')->count())->toBe(0);
 });
 
-it('is taken back and built again without touching any other table', function (): void {
+it('is taken back with its check and its guard of the checkout lines, and built again, without touching anything else', function (): void {
     $admin = DB::connection('pgsql_admin');
     $count = fn (): array => [
         $admin->table('pg_tables')->where('schemaname', 'public')->where('tablename', 'like', 'billing\_promotion%')->count(),
@@ -561,6 +561,7 @@ it('is taken back and built again without touching any other table', function ()
         where c.relnamespace = 'public'::regnamespace and c.relname like 'billing\_%' and c.relname not like 'billing\_promotion%' order by 1
         SQL), 'c');
     $before = $others();
+    $own = ['billing_checkout_lines billing_checkout_lines_promotion_discount_check', 'billing_checkout_lines billing_checkout_lines_promotion_guard'];
     $order = prsCheckout(); // an order written before the files run: its lines are the older ones they meet
     $lines = fn (): int => DB::table('billing_checkout_lines')->where('checkout_id', $order)->count();
     $written = $lines();
@@ -571,7 +572,9 @@ it('is taken back and built again without touching any other table', function ()
         billingPromotionsUp();
     }
     expect($written)->toBeGreaterThan(0)
-        ->and($down)->toBe([[0, 0], $before])->and($count())->toBe([6, 6])->and($lines())->toBe($written)
+        ->and(array_values(array_intersect($before, $own)))->toBe($own)
+        ->and($down)->toBe([[0, 0], array_values(array_diff($before, $own))])
+        ->and($count())->toBe([6, 7])->and($others())->toBe($before)->and($lines())->toBe($written)
         ->and(DB::table('billing_checkout_lines')->where('checkout_id', $order)->sum('promotion_discount_vnd'))->toEqual(0)
         // checked against the older lines too, by the file of its own
         ->and($admin->table('pg_constraint')->where('conname', 'billing_checkout_lines_promotion_discount_check')->value('convalidated'))->toBeTrue();
@@ -584,7 +587,7 @@ it('is taken back and built again without touching any other table', function ()
     } finally {
         customPlanSetsUp();
     }
-    expect($down)->toBe([0, 0])->and($count())->toBe([6, 6]);
+    expect($down)->toBe([0, 0])->and($count())->toBe([6, 7])->and($others())->toBe($before);
 
     // it waits at most 5 s for its locks: read inside its transaction, which is then rolled back
     $admin->beginTransaction();
