@@ -23,9 +23,11 @@ use Throwable;
  * writes nothing: they are written once, by the run that claimed them.
  *
  * A website whose rows cannot be written gets its taken counts back in its working key and is
- * marked dirty again after the run, so the next run tries again and nothing is lost; one failing
- * website never stops the others. A website that no longer exists has its counts dropped, once. A
- * tally changes nothing a visitor sees: the write runs inside EdgeCachePause.
+ * marked dirty again after the run, so the next run tries again and nothing is lost, unless Valkey fails
+ * as it hands over or takes back the counts; one failing website never stops the others. A failed write
+ * is read as not committed; a connection lost during the commit is the exception: the rows may be there
+ * all the same, and its counts are then written twice. A website that no longer exists has its counts
+ * dropped, once. A tally changes nothing a visitor sees: the write runs inside EdgeCachePause.
  */
 final class SiteTallyFlush
 {
@@ -83,8 +85,9 @@ final class SiteTallyFlush
                             Log::warning("{$label}: dropped the counts of a website that no longer exists", ['site_id' => $siteId]);
                             $gone++;
                         } else {
-                            // Nothing was written (the write rolled back, or never started): the counts go
-                            // back to the working key, and the next run takes them first.
+                            // Read as not committed (the write rolled back, or never started): the counts go
+                            // back to the working key, and the next run takes them first. A connection lost
+                            // during the commit is the exception: those counts may be written twice.
                             report($e);
                             $console->error("Site {$siteId}: {$e->getMessage()}");
                             $failed++;
