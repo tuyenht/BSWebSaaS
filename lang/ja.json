@@ -636,7 +636,6 @@
     "entries.pb.down": "下へ",
     "entries.pb.remove": "削除",
     "entries.pb.panel": "ブロックのプロパティ",
-    "entries.pb.deselect": "選択を解除",
     "entries.pb.deselect_tip": "選択を解除 (Esc) — ページ設定に戻る",
     "entries.pb.deselect_label": "ブロックの選択を解除",
     "entries.pb.page": "このページ",

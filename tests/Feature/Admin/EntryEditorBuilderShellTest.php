@@ -396,6 +396,29 @@ it('draws each block’s form once, in the builder, with ids of its own', functi
     });
 });
 
+it('keeps the size the script gave the page’s column when the editor is drawn again, and heads the panel with two icon buttons', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.create', 'entries.edit.any']);
+        $page = pbPage($editor, [['type' => 'hero', 'props' => ['heading' => 'Một']]]);
+
+        $html = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])->call('openBuilder')->html();
+        // its own attributes stay (the scale is written on it), what is in it still follows the editor
+        expect($html)->toMatch('~<div class="pb-center"[^>]*\swire:ignore\.self[\s>]~');
+        // the rows hear a press before their buttons do: the second one of a double-click is dropped there
+        expect($html)->toMatch('~<ol class="pb-rows"[^>]*\sx-on:click\.capture="again\(\$event\)"~');
+
+        $head = substr($html, (int) strpos($html, 'class="pb-sel"'));
+        $head = substr($head, 0, (int) strpos($head, 'class="pb-form"'));
+        preg_match_all('~<button[^>]*class="([^"]*)"[^>]*>(.*?)</button>~s', $head, $buttons);
+        expect($buttons[1])->toBe(['pb-ib pb-ib--sq', 'pb-ib pb-ib--sq'])
+            ->and(array_map(fn (string $inside): string => trim(strip_tags($inside)), $buttons[2]))->toBe(['', ''])
+            ->and($head)->toContain('title="'.e(__('entries.pb.copy')).'"', 'aria-label="'.e(__('entries.pb.copy_label')).'"')
+            ->and($head)->toContain('title="'.e(__('entries.pb.deselect_tip')).'"', 'aria-label="'.e(__('entries.pb.deselect_label')).'"');
+    });
+});
+
 it('shows nothing about language in the builder on a single-language site', function (): void {
     $editor = User::factory()->create();
 

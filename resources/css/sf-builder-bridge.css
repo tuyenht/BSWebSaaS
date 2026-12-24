@@ -3,7 +3,7 @@
  | loaded only in that frame, never on a visitor's page. One layer outside the page's flow, so the page
  | lies exactly as a visitor's: each block's own button covers it (a ring on hover, the accent ring
  | once chosen, its name in the top corner until then), «Chèn khối» sits on the line above each block
- | (shown with a pointer over it or the keyboard on it, board 27:29-32) and «Thêm khối vào cuối
+ | (shown with the mouse near it, the keyboard on it or its block chosen, board 27:29-32) and «Thêm khối vào cuối
  | trang», a dashed box, after the last block (27:632). The words and the name are drawn back
  | at their real size when the frame is drawn smaller (--pbx-i = 1 / scale); --pbx-b is the admin's
  | own text size step.
@@ -31,6 +31,17 @@
     & button[hidden] {
         display: none;
     }
+}
+
+/* the page being built, not the website in use: its floating contact buttons and the «Bản xem trước» band
+   are left out, and its header scrolls away with the page instead of staying over the block being edited */
+html :is([data-fc-root], .sf-fc-ghost, .sf-fc-bar, .sf-preview) {
+    display: none !important;
+}
+
+html :is(.site-header, .sf-header--sticky) {
+    position: relative;
+    top: auto;
 }
 
 .pbx-pick {
@@ -86,7 +97,8 @@
     }
 }
 
-/* «Chèn khối vào đây»: the line between two blocks; only the pill takes the pointer */
+/* «Chèn khối vào đây»: the line between two blocks; only its pill, once shown, takes the pointer
+   (.is-near: the mouse is near the line; .is-on: the top or bottom of the chosen block) */
 .pbx-ins {
     display: flex;
     align-items: center;
@@ -107,7 +119,7 @@
         opacity: 0;
     }
 
-    &:hover::before,
+    &.is-near::before,
     &:focus-visible::before {
         opacity: 0.45;
     }
@@ -126,7 +138,7 @@
     min-height: 40px;
     padding: 0 11px;
     opacity: 0;
-    pointer-events: auto;
+    pointer-events: none;
     transform: scale(var(--pbx-i, 1));
     transition: opacity 0.12s;
 
@@ -142,14 +154,15 @@
     color: #fff;
     filter: drop-shadow(0 2px 4px rgb(32 80 160 / 0.45));
 
-    .pbx-ins:hover &,
-    .pbx-ins:focus-visible & {
+    .pbx-ins:is(.is-near, .is-on, .pbx-end, :focus-visible) & {
         opacity: 1;
+        pointer-events: auto;
     }
 
-    /* a touch screen, touch laptops included: always shown, never a place to tap that nobody sees */
-    @media (any-pointer: coarse) {
+    /* nothing to hover with (phone, tablet): always shown. A laptop with a touch screen has a mouse */
+    @media (any-pointer: coarse) and (hover: none) {
         opacity: 1;
+        pointer-events: auto;
     }
 }
 

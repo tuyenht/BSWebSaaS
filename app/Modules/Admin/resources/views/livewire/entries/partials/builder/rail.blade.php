@@ -1,8 +1,8 @@
 {{-- The builder's left panel (board 27:470-537): «Thêm Khối» — the hint, «Mẫu trang dựng sẵn» (opens the
      template dialog, builder/templates), «Khối dùng chung» (opens «Chèn khối dùng chung», for a host that offers it), then every kind by group with a search that ignores
      Vietnamese marks; a click adds the block at the end of the page and selects it — and «Bố cục»: one
-     row per block, a click selects it (its form opens on the right), with «Lên» / «Xuống» / «Xóa»
-     («Xóa khối?» asks first). Written text (a post's document) is one row that is not selected: it is
+     row per block, its whole name shown, a click selects it (its form opens on the right); the chosen row has «Lên» / «Xuống» / «Xóa»
+     on a line under its name. Written text (a post's document) is one row that is not selected: it is
      written in the editor's «Soạn thảo». A drawer at 1023px and below. Takes $blocks, $kinds,
      $availableTypes, $sharedPicker, $refs, $prose, $proseBlank, $askDelete, $localeLabel and $unit. --}}
 @php
@@ -129,7 +129,8 @@
                 <p class="pb-hint p-4 text-center">{{ __('entries.pb.outline_empty') }}</p>
             @else
                 <ol class="pb-rows">
-                    <li class="pb-row">
+                    {{-- a row that is never chosen: its one button is always there, after the name --}}
+                    <li class="pb-row pb-row--one">
                         <span class="pb-row__b cursor-default">
                             <x-bs-admin::icon name="ri-text-block" class="size-4 shrink-0 text-warning-text" />
                             <span>{{ __('entries.ed.builder_prose_label') }}</span>
@@ -152,7 +153,7 @@
                  takes it to the end, «Thả vào cuối trang» once it would go there (27:538-541); only rows are
                  sorted (draggable), so the slot never moves. «Lên» / «Xuống» and the keys do the same without
                  dragging. Each row's key is its place as text: the sort plugin skips a key that is 0 as no key. --}}
-            <ol class="pb-rows" x-sort.ghost="sorted($item, $position)" x-sort:config="{ draggable: '.pb-row' }" x-on:pointerdown.capture="held($event)" x-on:mousedown.capture="held($event)" x-on:touchstart.capture="held($event)">
+            <ol class="pb-rows" x-sort.ghost="sorted($item, $position)" x-sort:config="{ draggable: '.pb-row' }" x-on:click.capture="again($event)" x-on:pointerdown.capture="held($event)" x-on:mousedown.capture="held($event)" x-on:touchstart.capture="held($event)">
                 @foreach ($blocks as $i => $block)
                     @php
                         $i = (int) $i;

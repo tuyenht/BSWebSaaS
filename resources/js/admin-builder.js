@@ -74,6 +74,7 @@ export function fit(roomWidth, roomHeight, width) {
 }
 
 const whole = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+const pixels = (v, n) => Array.isArray(v) && v.length === n && v.every((x) => whole(x, 0, MAX_PX));
 
 /**
  * The data of a message the editor may act on, or null. `frames.shown` / `frames.loading` are
@@ -135,7 +136,7 @@ export function trusted(event, { origin, frames, count }) {
             return (d.key === 'Delete' || d.key === 'Backspace') && whole(d.i, 0, count - 1) ? d : null;
         default:
             return Array.isArray(d.rects) && d.rects.length <= count
-                && d.rects.every((r) => Array.isArray(r) && r.length === 4 && r.every((n) => whole(n, 0, MAX_PX))) ? d : null;
+                && d.rects.every((r) => pixels(r, 4)) && (d.pill == null || pixels(d.pill, 2)) ? d : null;
     }
 }
 
@@ -316,6 +317,15 @@ export function markPart(panel, i, prop, still = () => true) {
 
         return box ?? field?.closest('label, .pb-pic') ?? field ?? null;
     }, still);
+}
+
+/** A colour set of the right panel says what it is like as its tip (its words are in the button, drawn hidden there). */
+export function schemeTip(el) {
+    const set = el?.closest?.('.pb-form .block-look__scheme');
+    const words = set?.querySelector('.block-look__hint')?.textContent.trim();
+    if (words && set.title !== words) {
+        set.title = words;
+    }
 }
 
 /** The item of a list a card of the right panel is (data-pb-item, «3.slides.1»): { i, list, n }, or null. */
@@ -527,13 +537,15 @@ export function formsKeeper({ drawn, call, told }) {
     };
 }
 
-function keptDevice() {
+/** The frame size the member chose last; none chosen yet: the phone's in a window as narrow as one, else the computer's. */
+export function keptDevice() {
+    const first = window.innerWidth <= 640 ? 'phone' : 'desktop';
     try {
         const v = window.localStorage.getItem(KEEP);
 
-        return v && WIDTHS[v] ? v : 'desktop';
+        return v && WIDTHS[v] ? v : first;
     } catch {
-        return 'desktop';
+        return first;
     }
 }
 
@@ -603,6 +615,11 @@ export function builder(cfg) {
         barFocus: false,
         barWant: false,
         lastAt: {},
+        // [right, bottom] of «Chèn khối» on the chosen block's top line, in the page's view
+        pill: null,
+        // a row was chosen by the last press on the rows (`at`: that press)
+        fresh: false,
+        at: null,
         // «Hoàn tác» / «Làm lại»: the history (history() above), a step being put back, the editor's
         // updates still on their way (and who waits for them), the message at the bottom (x-bs-admin::toast)
         hist: null,
@@ -678,6 +695,8 @@ export function builder(cfg) {
             window.addEventListener('message', this._msg);
             this._item = (e) => this.panelItem(e);
             window.addEventListener('focusin', this._item);
+            this._tip = (e) => schemeTip(e.target);
+            window.addEventListener('pointerover', this._tip, { passive: true });
             window.addEventListener('pointerdown', this._item);
             window.addEventListener('popstate', this._pop);
             window.addEventListener('bs-builder-open', this._open);
@@ -704,7 +723,7 @@ export function builder(cfg) {
                     this.typeStop();
                 }
                 this.pop = null;
-                this.tell('select', { i, show: true });
+                this.tell('select', { i, show: true, over: this.barOver() });
                 // once the press has shown its answer: only the ring under the mouse needs it
                 setTimeout(() => this.typeTell(), 60);
             });
@@ -754,6 +773,7 @@ export function builder(cfg) {
         destroy() {
             window.removeEventListener('message', this._msg);
             window.removeEventListener('focusin', this._item);
+            window.removeEventListener('pointerover', this._tip);
             window.removeEventListener('pointerdown', this._item);
             window.removeEventListener('popstate', this._pop);
             window.removeEventListener('bs-builder-open', this._open);
@@ -817,7 +837,7 @@ export function builder(cfg) {
                 boost: Number.isFinite(px) ? Math.max(0, Math.min(16, Math.round(px))) : 0,
             });
             this.tell('scale', { s: this.scale });
-            this.tell('select', { i: this.sel, show });
+            this.tell('select', { i: this.sel, show, over: show ? this.barOver() : 0 });
             this.typeTell();
             for (const [id, n] of Object.entries(this.slideAt)) {
                 const i = this.ids.indexOf(id);
@@ -1094,7 +1114,7 @@ export function builder(cfg) {
             this.count = this.liveCount();
             this.readNames();
             // nothing left to look at: no second press is asked for
-            if (this.armed && this.lookCount() === 0) {
+            if (this.armed && !this.lookCount()) {
                 this.disarm();
             }
             if (this.sel !== null && this.sel >= this.count) {
@@ -1290,6 +1310,7 @@ export function builder(cfg) {
                 this.scroll = { i: d.i, off: d.off };
             } else if (d.type === 'rects') {
                 this.box = d.rects[0] ?? null;
+                this.pill = d.pill ?? null;
                 // drawn, the toolbar has its real size: placed again, and given the focus it waited for
                 this.$nextTick(() => {
                     this.moved++;
@@ -1466,8 +1487,23 @@ export function builder(cfg) {
         pick(i) {
             this.sub = null;
             this.sel = this.sel === i ? null : i;
-            if (this.sel !== null && window.matchMedia('(max-width: 1023px)').matches) {
+            this.fresh = this.sel !== null;
+            if (this.fresh && window.matchMedia('(max-width: 1023px)').matches) {
                 this.closeDrawer();
+            }
+        },
+
+        // choosing a row moves the rows below the one that was open, so the second press of a double-click (or
+        // of a double tap: the same place within half a second) would land on a button nobody aimed at: only
+        // that press is dropped. A press anywhere else, and the keyboard (detail 0), always counts
+        again(e) {
+            const p = this.at;
+            if (this.fresh && e.detail > 0 && (e.detail > 1 || (e.timeStamp - p.timeStamp < 500 && Math.hypot(e.clientX - p.clientX, e.clientY - p.clientY) < 20))) {
+                e.stopPropagation();
+                p.target?.closest?.('button')?.focus({ preventScroll: true }); // its mousedown moved the focus there
+            } else {
+                this.fresh = false;
+                this.at = e;
             }
         },
 
@@ -1580,7 +1616,9 @@ export function builder(cfg) {
                     // the member moved on meanwhile
                     return;
                 }
-                const to = fromBar ? this.$refs.bar?.querySelector('[data-pb-bar-dup]') : this.$root.querySelector(`[data-pb-dup="${i}"]`);
+                // a row's buttons show on the chosen row alone: the copy's own, where the press came from one
+                const row = Number.isInteger(at) ? at : i;
+                const to = fromBar ? this.$refs.bar?.querySelector('[data-pb-bar-dup]') : (was?.closest?.('.pb-row') ? this.$root.querySelector(`[data-pb-dup="${row}"]`) : null);
                 if (shownEl(to) && !to.disabled) {
                     to.focus();
                 } else if (fromBar) {
@@ -1599,7 +1637,8 @@ export function builder(cfg) {
         // to the chosen block's row, else to the layer itself. Focus anywhere else is the member's: kept.
         focusBack(was) {
             const a = document.activeElement;
-            if (a && a !== document.body && a.isConnected !== false) {
+            // a button of a row no longer chosen is not drawn any more: as good as gone
+            if (a && a !== document.body && a.isConnected !== false && !(a.closest?.('.pb-act') && !shownEl(a))) {
                 return;
             }
             const ov = this.$refs.ov;
@@ -1630,6 +1669,26 @@ export function builder(cfg) {
             return this.scale >= 1;
         },
 
+        // how far down the page the toolbar reaches when it lies over the top of a frame drawn smaller, in
+        // real pixels (read even while it is not shown yet): a block shown on choosing starts below it
+        barOver() {
+            if (this.sel === null || this.barIn()) {
+                return 0;
+            }
+            const bar = this.$refs.bar;
+            const wrap = this.$refs.barw;
+            const frame = this.shown ? this.$refs['frame_' + this.shown] : null;
+            if (!bar?.style || !wrap || !frame) {
+                return 0;
+            }
+            const was = bar.style.display;
+            bar.style.display = '';
+            const h = bar.offsetHeight;
+            bar.style.display = was;
+
+            return Math.max(0, Math.ceil(h - frame.getBoundingClientRect().top + wrap.getBoundingClientRect().top));
+        },
+
         barAt() {
             void this.moved;
             const b = this.box;
@@ -1649,8 +1708,11 @@ export function builder(cfg) {
             const bar = this.$refs.bar;
             const bh = bar?.offsetHeight || 48;
             const bw = bar?.offsetWidth || 190;
-            const top = Math.min(f.top - w.top + b[1] + 6, f.bottom - w.top - bh - 6);
             const right = Math.min(w.right - (f.left + b[0] + b[2]) + 6, w.right - f.left - bw - 6);
+            // below «Chèn khối» of the block's top line where the two would meet (a phone's width)
+            const p = this.pill;
+            const under = p && w.right - right - bw < f.left + p[0] ? p[1] : 0;
+            const top = Math.min(f.top - w.top + Math.max(b[1] + 6, under), f.bottom - w.top - bh - 6);
 
             this.lastAt = {
                 top: Math.round(Math.max(f.top - w.top, top)) + 'px',
