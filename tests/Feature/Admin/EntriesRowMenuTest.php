@@ -16,7 +16,9 @@ use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Js;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
@@ -578,6 +580,30 @@ describe('scheduling', function (): void {
 });
 
 describe('the Trash tab', function (): void {
+    it('reads a record under its row lock before bringing it back, so another writer of that row is waited for', function (): void {
+        $owner = rmMember('owner', PermissionRegistry::TENANT_PERMISSIONS, 90);
+        $page = app(Tenancy::class)->enter(1, function () use ($owner): Entry {
+            $page = rmEntry($owner, 'Trang đã bỏ');
+            $page->delete();
+
+            return $page;
+        });
+
+        $other = DB::connection('pgsql_admin');
+        $other->beginTransaction();
+        $other->select('select id from entries where id = ? for update', [$page->id]);
+
+        try {
+            expect(fn () => app(Tenancy::class)->enter(1, function () use ($owner, $page): void {
+                DB::statement("set local lock_timeout = '300ms'");
+                Livewire::actingAs($owner)->test(Index::class)->call('restore', $page->ulid);
+                // the locking read is what waits: without it the read passes and only the write after it would
+            }))->toThrow(fn (QueryException $e) => expect($e->getSql())->toStartWith('select')->toEndWith('for update'));
+        } finally {
+            $other->rollBack();
+        }
+    });
+
     it('lists and counts only their own trashed records for a member who may remove only their own, everyone’s for one who may remove any', function (): void {
         $own = rmMember('own-publisher', ['entries.view', 'entries.create', 'entries.edit.own', 'entries.delete.own']);
         $owner = rmMember('owner', PermissionRegistry::TENANT_PERMISSIONS, 90);
