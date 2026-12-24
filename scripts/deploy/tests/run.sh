@@ -690,7 +690,7 @@ ok '[ "$RC" = 0 ] && head_is "$OLD"' "a rollback goes on without the log file"
 
 echo "== lock timeout: retried, PgBouncer restarted after every attempt"
 fresh "$FULL"; echo 1 > "$FAKE/lockfail-2100_01_01_000000_add_col"; launch
-ok '[ "$RC" = 0 ] && says "Chưa lấy được khóa bảng (lần 1)"' "one lock timeout, then success"
+ok '[ "$RC" = 0 ] && says "Chưa lấy được khóa bảng hoặc bị kẹt khóa (lần 1)"' "one lock timeout, then success"
 ok '[ "$(calls "restart -t 2 fake_deploy_pgbouncer")" = 3 ]' "three restarts (failed attempt, good attempt, reload)"
 
 echo "== failed column migration: PgBouncer restarted, code untouched"
@@ -787,6 +787,8 @@ launch 7
 ok '[ "$RC" = 0 ] && says "Bỏ qua rbac:sync: đã chạy" && [ "$(calls "artisan rbac:sync")" = 1 ] && [ "$(calls "artisan octane:reload")" = 4 ]' "resume at 7 skips the done rbac:sync and still reloads after it"
 launch rollback
 ok '[ "$RC" = 0 ] && head_is "$OLD" && [ "$(calls "artisan rbac:sync")" = 2 ] && [ "$(calls "artisan octane:reload")" = 6 ]' "a rollback after a permission sync syncs back to the old list and reloads again"
+launch 5
+ok '[ "$RC" = 0 ] && says "XONG" && [ "$(calls "artisan rbac:sync")" = 3 ]' "going forward again after that rollback syncs the new list again"
 ( export PATH="$STUB:$PATH" FAKE; bash "$SRC/scripts/deploy/deploy.sh" plan "$REL" ) > "$PLAN" 2>&1; RC=$?
 ok '[ "$RC" = 0 ] && grep -q "octane:reload, view:clear, khởi động lại horizon + scheduler, view:clear + view:cache, xếp việc xoá trang lưu ở Cloudflare, rbac:sync rồi octane:reload lần nữa" "$PLAN"' "the plan names the sync after the reload and the second reload"
 fresh "$ENVK"; launch

@@ -39,7 +39,7 @@ function rollbackWithMarks(array $marks, bool $permissionRelease = true, bool $s
     exec('bash '.escapeshellarg("{$state}/run.sh").' 2>&1', $output, $exit);
 
     $ran = is_file("{$state}/ran") ? (array) file("{$state}/ran", FILE_IGNORE_NEW_LINES) : [];
-    $left = array_values(array_filter(['rbac-ok', 'rbac-back'], static fn (string $mark): bool => is_file("{$state}/{$mark}")));
+    $left = array_values(array_filter(['rbac-ok', 'rbac-back', 'data-ok', 'resanitize-ok', 's4-ok'], static fn (string $mark): bool => is_file("{$state}/{$mark}")));
     array_map(unlink(...), (array) glob("{$state}/*"));
     rmdir($state);
 
@@ -53,6 +53,10 @@ it('syncs the rights back and forgets the mark, so going forward again syncs the
 it('keeps no «synced» mark when it stops half-way, and finishes the sync back when run again', function (): void {
     expect(rollbackWithMarks(['rbac-ok'], syncFails: true))->toBe(['ran' => ['rbac:sync'], 'left' => ['rbac-back'], 'finished' => false])
         ->and(rollbackWithMarks(['rbac-back']))->toBe(['ran' => ['rbac:sync', 'octane:reload'], 'left' => [], 'finished' => true]);
+});
+
+it('takes away what step 8 and the cleaning of texts would trust, and keeps the schema\'s mark', function (): void {
+    expect(rollbackWithMarks(['data-ok', 'resanitize-ok', 's4-ok'])['left'])->toBe(['s4-ok']);
 });
 
 it('leaves the rights alone when this release never synced them, or changes none', function (): void {

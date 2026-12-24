@@ -73,7 +73,9 @@ in `ENV_DEFAULT_OK`.
 
 One-off commands (`ONEOFFS`) run after the reload. Each one follows preview → `apply <preview count>` →
 preview again (must print 0) → `verify` (the end state; also runs when a resume finds nothing left to apply).
-A mark makes sure a resume never applies twice.
+A mark makes sure a resume never applies twice. A rollback keeps these marks, since it keeps the data: a release
+whose old code undoes such work removes its mark (`oneoff-<name>`) in `release_rollback`, so that going forward
+again applies it again.
 
 `ONEOFFS_PRE` lists one-off commands that must finish before the new code serves its first request (a fill
 the new code reads). They run in step 7 between `optimize` and `octane:reload`: a fresh `artisan` exec there
