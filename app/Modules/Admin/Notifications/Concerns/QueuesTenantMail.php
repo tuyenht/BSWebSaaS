@@ -20,8 +20,9 @@ use Throwable;
  *   1. re-enter the sending site's isolation (CurrentSite + RLS app.current_site_id),
  *      done by returning WithinSite job middleware (design.md §5 — the single audited
  *      tenant entry point, identical to HTTP);
- *   2. re-apply the resolved mailer, done by calling applyTenantMailer() at the top of
- *      the notification's toMail(), which now runs inside that WithinSite context.
+ *   2. re-apply the resolved mailer, done by calling applyTenantMailer() (applyPlatformMailer()
+ *      for an account mail) at the top of the notification's toMail(), which now runs inside
+ *      that WithinSite context.
  *
  * Bind the site at DISPATCH time (in the request, where CurrentSite is resolved) with
  * forCurrentSite(). The platform plane has no site → no middleware is added and the
@@ -110,8 +111,9 @@ trait QueuesTenantMail
     }
 
     /**
-     * As applyTenantMailer(), but only ever the platform's shared outbox: for a mail carrying a link
-     * or code that acts on the person's account on every website (TenantMailer::applyPlatform()).
+     * As applyTenantMailer(), but only ever the platform's shared outbox: for a mail about who can sign
+     * in, to the person's account or to a website (TenantMailer::applyPlatform() names them). Such a
+     * mail says so in platformOutboxOnly() too.
      */
     protected function applyPlatformMailer(): void
     {
