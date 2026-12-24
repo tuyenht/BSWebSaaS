@@ -188,7 +188,7 @@ final readonly class CreateEntryDraft
         /** @var Entry $entry */
         $entry = DB::transaction(function () use ($siteId, $type, $locale, $category, $actor, $data, $title, $slug, $blocks, $excerpt, $seoDescription): Entry {
             // the plan's cap on pages and posts (the free trial's): its lock first, held to the transaction's end
-            $full = $this->cap->refusal();
+            $full = $this->cap->refusal($type);
             if ($full !== null) {
                 throw new EntryCapReachedException($full);
             }

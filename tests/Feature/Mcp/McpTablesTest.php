@@ -55,7 +55,7 @@ function mcpShape(): array
         $shape[$table] = [
             'exists' => $db->scalar('select to_regclass(?) is not null', ["public.{$table}"]),
             'rls' => (array) $db->selectOne("select relrowsecurity, relforcerowsecurity from pg_class where relname = ? and relkind = 'r'", [$table]),
-            'policies' => collect($db->select('select policyname, cmd, qual, with_check from pg_policies where tablename = ? order by policyname', [$table]))->map(fn ($r): array => (array) $r)->all(),
+            'policies' => collect($db->select('select policyname, permissive, cmd, qual, with_check from pg_policies where tablename = ? order by policyname', [$table]))->map(fn ($r): array => (array) $r)->all(),
             'grants' => collect($db->select("select privilege_type from information_schema.role_table_grants where table_name = ? and grantee = 'app_user' order by privilege_type", [$table]))->pluck('privilege_type')->all(),
             'updatable' => collect($db->select("select column_name from information_schema.role_column_grants where table_name = ? and grantee = 'app_user' and privilege_type = 'UPDATE' order by column_name", [$table]))->pluck('column_name')->all(),
             'constraints' => collect($db->select('select conname, pg_get_constraintdef(oid) as def from pg_constraint where conrelid = to_regclass(?) order by conname', ["public.{$table}"]))->pluck('def', 'conname')->all(),
@@ -117,7 +117,7 @@ it('builds Passport\'s tables platform-wide with real keys, ends that cannot be 
     }
 
     expect($shape['oauth_clients']['grants'])->toBe(['INSERT', 'SELECT'])
-        ->and($shape['oauth_clients']['updatable'])->toBe(['name', 'redirect_uris', 'revoked', 'secret', 'updated_at'])
+        ->and($shape['oauth_clients']['updatable'])->toBe(['revoked', 'updated_at'])
         ->and($shape['oauth_auth_codes']['grants'])->toBe(['DELETE', 'INSERT', 'SELECT'])
         ->and($shape['oauth_auth_codes']['updatable'])->toBe(['revoked'])
         ->and($shape['oauth_access_tokens']['grants'])->toBe(['DELETE', 'INSERT', 'SELECT'])
@@ -188,7 +188,10 @@ it('builds mcp_grants as a website table whose rows the app can neither delete n
     $policy = "(site_id = (NULLIF(current_setting('app.current_site_id'::text, true), ''::text))::bigint)";
 
     expect($grants['rls'])->toBe(['relrowsecurity' => true, 'relforcerowsecurity' => true])
-        ->and($grants['policies'])->toBe([['policyname' => 'mcp_grants_site_isolation', 'cmd' => 'ALL', 'qual' => $policy, 'with_check' => $policy]])
+        ->and($grants['policies'])->toBe([
+            ['policyname' => 'mcp_grants_site_isolation', 'permissive' => 'PERMISSIVE', 'cmd' => 'ALL', 'qual' => $policy, 'with_check' => $policy],
+            ['policyname' => 'mcp_grants_stop_is_final', 'permissive' => 'RESTRICTIVE', 'cmd' => 'UPDATE', 'qual' => '(revoked_at IS NULL)', 'with_check' => 'true'],
+        ])
         ->and($grants['grants'])->toBe(['INSERT', 'SELECT'])
         ->and($grants['updatable'])->toBe(['last_used_at', 'revoked_at', 'revoked_by_id', 'scopes'])
         ->and($grants['constraints'])->toMatchArray([
@@ -287,6 +290,25 @@ it('gives an application to one website for good, a stopped one too', function (
         expect(fn () => app(Tenancy::class)->enter(1, $write))->toThrow(QueryException::class, 'permission denied for table mcp_grants');
     }
     expect(DB::connection('pgsql_admin')->table('mcp_grants')->pluck('site_id')->all())->toBe([1]);
+});
+
+it('changes a running connection but never a stopped one, so a stop is final', function (): void {
+    $user = mcpUser();
+    $grant = app(Tenancy::class)->enter(1, fn (): McpGrant => McpGrant::query()->create([
+        'user_id' => $user, 'oauth_client_id' => mcpClient()->id, 'scopes' => ['mcp:read'],
+    ]));
+    $write = fn (array $values): int => app(Tenancy::class)->enter(1, fn (): int => DB::table('mcp_grants')->where('id', $grant->id)->update($values));
+
+    expect($write(['last_used_at' => now()]))->toBe(1)
+        ->and($write(['revoked_at' => now(), 'revoked_by_id' => $user]))->toBe(1);
+
+    foreach ([['revoked_at' => null, 'revoked_by_id' => null], ['revoked_at' => now()->addYear()], ['scopes' => '{mcp:redirects}'], ['last_used_at' => now()]] as $values) {
+        expect($write($values))->toBe(0);
+    }
+
+    $row = DB::connection('pgsql_admin')->table('mcp_grants')->where('id', $grant->id)->first();
+    expect($row->revoked_at)->not->toBeNull()->and($row->scopes)->toBe('{mcp:read}')
+        ->and(app(Tenancy::class)->enter(1, fn (): ?McpGrant => McpGrant::query()->find($grant->id))?->revoked_by_id)->toBe($user);
 });
 
 it('shows a website only its own connections, none without a website, and refuses writing into another', function (): void {
@@ -396,14 +418,11 @@ it('works with Passport\'s own classes as the app role, from the application to 
         ->and($found?->grant_types)->toBe(['authorization_code', 'refresh_token'])
         ->and($found?->confidential())->toBeFalse();
 
-    // a confidential one: its secret is stored as a hash only, and can be renewed
+    // a confidential one: its secret is stored as a hash only
     $confidential = $clients->createAuthorizationCodeGrantClient('Server', ['https://example.test/cb']);
-    $clients->regenerateSecret($confidential);
-    $clients->update($confidential, 'Server 2', ['https://example.test/cb2']);
     $stored = DB::table('oauth_clients')->where('id', $confidential->id)->first();
     expect(Hash::check((string) $confidential->plainSecret, $stored->secret))->toBeTrue()
-        ->and($stored->secret)->not->toContain((string) $confidential->plainSecret)
-        ->and($stored->name)->toBe('Server 2');
+        ->and($stored->secret)->not->toContain((string) $confidential->plainSecret);
 
     $entity = app(ClientEntityRepository::class)->getClientEntity($client->id);
     $ends = now()->addHour()->startOfSecond()->toDateTimeImmutable();
@@ -475,6 +494,9 @@ it('refuses the app role a changed owner, reach or end of a token, and deleting 
     'a longer refresh token' => ['oauth_refresh_tokens', ['expires_at' => '2099-01-01']],
     'a code of another user' => ['oauth_auth_codes', ['user_id' => 1]],
     'an application with more ways to ask' => ['oauth_clients', ['grant_types' => '["client_credentials"]']],
+    'an application with another return address' => ['oauth_clients', ['redirect_uris' => '["https://example.test/other"]']],
+    'an application with another secret' => ['oauth_clients', ['secret' => 'x']],
+    'an application with another name' => ['oauth_clients', ['name' => 'x']],
     'an application deleted' => ['oauth_clients', []],
 ]);
 
@@ -547,12 +569,14 @@ it('opens no address of Passport or of the MCP package', function (): void {
         if (preg_match('~^(passport|mcp|\.well-known/(oauth|openid))~', $address) === 1
             || preg_match('~^(passport|mcp)\b~', $name) === 1
             || preg_match('~^\\\\?Laravel\\\\(Passport|Mcp)\\\\~', $route->getActionName()) === 1
+            || preg_grep('~^\\\\?Laravel\\\\(Passport|Mcp)\\\\~', array_filter($route->gatherMiddleware(), is_string(...))) !== []
             || ((str_starts_with($address, 'oauth') || str_starts_with($name, 'oauth')) && ! $ours)) {
             $opened[] = implode(' ', [...$route->methods(), $address, $name, $route->getActionName()]);
         }
     }
 
     expect($opened)->toBe([])
+        ->and(base_path('routes/ai.php'))->not->toBeFile()    // the MCP package loads it by itself
         ->and(Route::has('oauth.callback'))->toBeTrue();    // the list was read
 });
 
