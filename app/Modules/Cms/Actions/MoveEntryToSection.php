@@ -89,6 +89,7 @@ final readonly class MoveEntryToSection
         private CategoryPublicCounts $publicCounts,
         private CurrentSite $site,
         private WorkflowEngine $engine,
+        private SaveEntryDraft $changes,
     ) {}
 
     /**
@@ -96,7 +97,7 @@ final readonly class MoveEntryToSection
      * handle() makes them — as a reason key, or null when a target may take it. The post's state:
      * not_post · trashed · approved_later · change_open. The member's rights on the post where it is:
      * forbidden (no edit right, or no publish right while it is live, as its address changes and it may
-     * leave the website). source_governed: the section it leaves runs an approval workflow.
+     * leave the website) · scheduled_later (scheduled, and not theirs to publish). source_governed: the section it leaves runs an approval workflow.
      * outside_limits: a member limited to some categories, and the post has one outside them, which the
      * move would take off (a target category among them is judged by fileUnder in handle(), which
      * refuses it as outside the limits too). Reads only.
@@ -116,6 +117,9 @@ final readonly class MoveEntryToSection
         $gate = Gate::forUser($actor);
         if (! $gate->allows('update', $entry) || ($entry->status === EntryStatus::Published->value && ! $gate->allows('publish', $entry))) {
             return 'forbidden';
+        }
+        if ($this->changes->scheduleLock($entry, $actor) !== null) {
+            return 'scheduled_later';
         }
         if ($this->workflows->forEntry($entry) !== null) {
             return 'source_governed';

@@ -3,6 +3,7 @@
 use App\Modules\Admin\Livewire\Catalog\Editor as ProductEditor;
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\Ai\AiWordQuota;
+use App\Modules\Admin\Support\LangBar;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductTranslation;
 use App\Modules\Catalog\Models\ProductTranslationDraft;
@@ -21,6 +22,7 @@ use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteLocale;
+use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Workflow\Models\Workflow;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Cache;
@@ -584,6 +586,107 @@ it('refuses a post approved for later, calling nothing and charging nothing', fu
             ->and($calls->n)->toBe(0)
             ->and(artEn($page)->title)->toBe('About us')
             ->and(artUsed())->toBe(0);
+    });
+});
+
+it('writes no version of scheduled content for a member who may not publish it, calling nothing and charging nothing', function (string $case): void {
+    $writer = artMember(['entries.view', 'entries.create', 'entries.edit.own']);
+
+    app(Tenancy::class)->enter(1, function () use ($writer, $case): void {
+        artEnglish();
+        $page = artPage($writer);
+        if ($case === 'an empty language') {
+            $page->translations()->where('locale', 'en')->delete();
+        }
+        $calls = artCounted();
+        $c = artOpen($writer, $page);
+        $again = $case === 'a language with text';
+        $version = $again ? artVersion($c) : null;
+
+        Entry::query()->whereKey($page->id)->update(['status' => 'scheduled', 'published_at' => now()->addDay()]);
+
+        $plan = artReturned($c->call('aiTranslatePlan', ['en'], $again));
+        expect($plan['ok'])->toBeFalse()->and($plan['message'])->toBe(__('entries.err_scheduled_later'));
+        $c->call('aiTranslate', 'en', $again, $version);
+        expect(artReturned($c)['ok'])->toBeFalse()
+            ->and(artReturned($c)['message'])->toBe(__('entries.err_scheduled_later'))
+            ->and($calls->n)->toBe(0)
+            ->and($page->translations()->where('locale', 'en')->value('title'))->toBe($again ? 'About us' : null)
+            ->and(artUsed())->toBe(0);
+    });
+})->with(['a language with text', 'an empty language']);
+
+it('writes no first version of a page scheduled while the AI was working, for a member who may not publish it', function (): void {
+    $writer = artMember(['entries.view', 'entries.create', 'entries.edit.own']);
+
+    app(Tenancy::class)->enter(1, function () use ($writer): void {
+        artEnglish();
+        $page = artPage($writer);
+        $page->translations()->where('locale', 'en')->delete();
+        TextTranslationAgent::fake(function (string $prompt) use ($page): array {
+            Entry::query()->whereKey($page->id)->update(['status' => 'scheduled', 'published_at' => now()->addDay()]);
+
+            return ['translations' => array_map(fn (string $text): string => 'EN: '.$text, json_decode($prompt, true))];
+        });
+
+        $c = artOpen($writer, $page)->call('aiTranslate', 'en');
+        expect(artReturned($c)['ok'])->toBeFalse()
+            ->and(artReturned($c)['message'])->toBe(__('entries.err_scheduled_later'))
+            ->and($page->translations()->where('locale', 'en')->exists())->toBeFalse()
+            ->and(artUsed())->toBe(0);
+    });
+});
+
+it('makes no first version of a page above a scheduled one the member may not publish, whose address it would change', function (string $when): void {
+    $writer = artMember(['entries.view', 'entries.create', 'entries.edit.own']);
+
+    app(Tenancy::class)->enter(1, function () use ($writer, $when): void {
+        SiteLocale::query()->updateOrCreate(['locale' => 'ja'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+        artEnglish();
+        SiteSetting::query()->updateOrCreate(['group_name' => 'permalinks', 'key' => 'pages'], ['value' => ['pattern' => 'nested']]);
+        $page = artPage($writer);
+        $page->translations()->where('locale', 'en')->delete();
+        $sub = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $writer->id, 'parent_id' => $page->id, 'meta' => []]);
+        $sub->translations()->create(['locale' => 'vi', 'title' => 'Đội ngũ', 'slug' => 'doi-ngu', 'status' => 'draft', 'body' => ['blocks' => []]]);
+        $sub->translations()->create(['locale' => 'en', 'title' => 'Our team', 'slug' => 'our-team', 'status' => 'draft', 'body' => ['blocks' => []]]);
+        $schedule = fn () => Entry::query()->whereKey($sub->id)->update(['status' => 'scheduled', 'published_at' => now()->addDay()]);
+        $calls = 0;
+        TextTranslationAgent::fake(function (string $prompt) use ($schedule, &$calls): array {
+            $calls++;
+            $schedule();
+
+            return ['translations' => array_map(fn (string $text): string => 'EN: '.$text, json_decode($prompt, true))];
+        });
+        $why = '«Đội ngũ»: '.__('entries.err_scheduled_later');
+
+        $c = artOpen($writer, $page);
+        if ($when === 'before the AI is called') {
+            $schedule();
+            expect(artReturned($c->call('aiTranslatePlan', ['en'], false))['message'])->toBe($why)
+                ->and(artReturned($c->call('aiTranslatePlan', ['ja', 'en'], false))['message'])->toBe(LangBar::name('en').': '.$why)
+                // the page under it is not in Japanese: that version may be made
+                ->and(artReturned($c->call('aiTranslatePlan', ['ja'], false))['ok'])->toBeTrue();
+        }
+        $c->call('aiTranslate', 'en');
+        expect(artReturned($c)['ok'])->toBeFalse()
+            ->and(artReturned($c)['message'])->toBe($why)
+            ->and($calls)->toBe($when === 'before the AI is called' ? 0 : 1)
+            ->and($page->translations()->where('locale', 'en')->exists())->toBeFalse()
+            ->and(artUsed())->toBe(0);
+    });
+})->with(['before the AI is called', 'while the AI was working']);
+
+it('fills an empty language of scheduled content for a member who may publish it', function (): void {
+    $member = artMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        artEnglish();
+        $page = artPage($member);
+        $page->translations()->where('locale', 'en')->delete();
+        Entry::query()->whereKey($page->id)->update(['status' => 'scheduled', 'published_at' => now()->addDay()]);
+
+        expect(artReturned(artOpen($member, $page)->call('aiTranslate', 'en'))['ok'])->toBeTrue()
+            ->and(artEn($page)->title)->toBe('EN: Giới thiệu công ty');
     });
 });
 
