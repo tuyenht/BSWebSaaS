@@ -428,7 +428,7 @@ final readonly class SiteMediaRekey
             try {
                 return $this->moveChunkOnce($siteId, $chunk);
             } catch (Throwable $e) {
-                // Inside an outer transaction a retry would keep that one's old locks and snapshot: its owner retries.
+                // Inside an outer transaction a retry would keep that one's locks: its owner retries.
                 if ($try >= self::MOVE_TRIES || DB::transactionLevel() > 0 || ! self::lostLockConflict($e)) {
                     throw $e;
                 }
