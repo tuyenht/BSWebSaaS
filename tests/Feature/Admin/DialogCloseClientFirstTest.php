@@ -48,6 +48,14 @@ it('calls the host\'s dismiss method once the form dialog is hidden', function (
     expect($redirects)->toContain('<x-bs-admin::modal model="csvOpen" dismiss="closeCsv"');
 });
 
+it('lets the page behind scroll again when the host takes an open dialog out of the page', function (): void {
+    $form = html_entity_decode(Blade::render('<x-bs-admin::modal state="pick" close="pick = null" title="Chọn"><p>Nội dung</p></x-bs-admin::modal>'), ENT_QUOTES | ENT_HTML5);
+    $question = html_entity_decode(Blade::render('<x-bs-admin::confirm-dialog model="asking" title="Xóa?" ok="Xóa" confirm="confirmAsk" cancel="cancelAsk"><p>Một dòng</p></x-bs-admin::confirm-dialog>'), ENT_QUOTES | ENT_HTML5);
+
+    expect($form)->toContain('destroy() { if (this.open) { this.unlock(); } }')->toContain('} else { unlock(); }')
+        ->and($question)->toContain('destroy() { if (this.up) { document.body.style.overflow = ``; } }');
+});
+
 it('hides a question in the browser before its cancel reaches the server, and shows it again when the server asks again', function (): void {
     $html = html_entity_decode(Blade::render('<x-bs-admin::confirm-dialog model="asking" title="Xóa?" ok="Xóa" confirm="confirmAsk" cancel="cancelAsk"><p>Một dòng</p></x-bs-admin::confirm-dialog>'), ENT_QUOTES | ENT_HTML5);
 

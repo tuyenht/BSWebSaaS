@@ -15,6 +15,7 @@
 }
 
 .sf-trl .sf-trl__link,
+.sf-trl .sf-trl__report,
 .sf-trl .sf-trl__name {
     display: inline-flex;
     align-items: center;
@@ -24,9 +25,15 @@
     overflow-wrap: anywhere;
 }
 
-.sf-trl .sf-trl__link {
+.sf-trl .sf-trl__link,
+.sf-trl .sf-trl__report {
     text-decoration: underline;
     text-underline-offset: 3px;
+}
+
+.sf-trl__flag {
+    flex: none;
+    margin-right: 6px;
 }
 
 .sf-ad {

@@ -151,6 +151,7 @@ final class Editor extends Component
         array_splice($blocks, $index, 1);
         $this->blocks = $blocks;
         $this->lookSplit = [];
+        $this->closeProductSearch();
         if ($this->openBlock !== null) {
             $this->openBlock = match (true) {
                 $this->openBlock === $index => null,
@@ -302,7 +303,6 @@ final class Editor extends Component
             'schemas' => $schemas,
             'urls' => $urls,
             'blockImageUrls' => $this->resolveBlockImageUrls($schemas),
-            'goneProducts' => $this->goneProductKeys(),
             'looks' => $this->looks(),
             'schemeColours' => $this->schemeColours(),
         ])->title($title);
@@ -355,6 +355,7 @@ final class Editor extends Component
         $this->blocks = $this->layoutForEditor($this->normalizeBlocks($saved));
         $this->openBlock = null;
         $this->lookSplit = [];
+        $this->closeProductSearch();
         $this->blockName = $block->name;
         $this->isDraft = $block->status !== ContentBlock::PUBLISHED;
         $this->version = ContentBlockVersion::current($block);

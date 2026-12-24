@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Theme\Components;
 
+use App\Modules\Shared\Support\SafeLink;
+
 /**
  * Resolves the "display" group of a list block (SectionProps::LIST_DISPLAY) into what the view
  * draws: grid or slider, columns, the phone's behaviour, the rotation interval, the arrows and the
@@ -48,6 +50,15 @@ final class ListDisplay
         'branches' => ['columns' => 3, 'fit' => PHP_INT_MAX, 'seconds' => 5, 'arrows' => 'auto'],
     ];
 
+    /** The card looks of an article list and the kind of list each is; its other looks have no rail. */
+    public const array ENTRY_KINDS = ['icon-cards' => 'icon', 'project-cards' => 'project', 'news-cards' => 'news'];
+
+    /** The looks that are only a number of columns: read while the block has no group, `columns` after. */
+    public const array COLUMN_LOOKS = [
+        'team' => ['grid-3' => '3', 'grid-4' => '4'],
+        'testimonial' => ['grid-2' => '2', 'grid-3' => '3'],
+    ];
+
     /**
      * The `sizes` of a card photo in a list drawn from a plan(): what the rail's CSS gives each card
      * (`.sf-rail__list`: 1.5rem gap, `columns` across from 1024px, two across from 640px, and on a phone
@@ -82,6 +93,181 @@ final class ListDisplay
     public static function applies(array $props): bool
     {
         return array_key_exists('layout', $props);
+    }
+
+    /**
+     * The kind of list (AUTO) a block draws with these props, or null when it draws none with a rail.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function kind(string $type, array $props): ?string
+    {
+        return match ($type) {
+            'partners', 'testimonial', 'team', 'branches' => $type,
+            'product_grid' => SectionProps::choice($props, 'variant', SectionProps::PRODUCT_GRID_VARIANTS) === 'overlay' ? 'product-overlay' : 'product',
+            'entry_grid' => self::ENTRY_KINDS[SectionProps::choice($props, 'variant', SectionProps::ENTRY_GRID_VARIANTS)] ?? null,
+            'features' => SectionProps::choice($props, 'variant', SectionProps::FEATURES_VARIANTS) === 'icon-cards' ? 'icon' : null,
+            default => null,
+        };
+    }
+
+    /**
+     * The parts a news card draws: each as saved, or, for a block that says nothing, both in a list saved
+     * before the group and neither in one that has it.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @return array{show_category: bool, show_excerpt: bool}
+     */
+    public static function newsCard(array $props): array
+    {
+        $silent = ! self::applies($props);
+
+        return [
+            'show_category' => is_bool($props['show_category'] ?? null) ? $props['show_category'] : $silent,
+            'show_excerpt' => is_bool($props['show_excerpt'] ?? null) ? $props['show_excerpt'] : $silent,
+        ];
+    }
+
+    /**
+     * The settings of the group that change something on the page with these props (whether the block's
+     * schema has them or not). Those of a row that scrolls count wherever the row does: on a wide screen,
+     * or only on a tablet or a phone. How many items are drawn is the most the block may draw.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @param  bool  $tabs  whether the page draws the block's tabs (asked for, and enough sub-categories have posts)
+     * @return list<string>
+     */
+    public static function settings(string $type, array $props, bool $tabs = false): array
+    {
+        $kind = self::kind($type, $props);
+        // the button is drawn only with its words and an address
+        $button = SectionProps::text($props, 'view_all_label') !== '' && SafeLink::href($props['view_all_url'] ?? null) !== null ? ['view_all'] : [];
+        if ($kind === null) {
+            // the alternating rows are always one column of rows: only the button counts
+            return $type === 'entry_grid' && ($props['variant'] ?? null) === 'zigzag' ? $button : [];
+        }
+        // every tab is a grid, whatever the layout says
+        if ($tabs && self::applies($props)) {
+            $props = ['layout' => 'grid'] + $props;
+        }
+
+        $count = self::most($type, $props);
+        $own = match (true) {
+            $tabs => ['columns', 'mobile'],
+            $kind !== 'partners' => ['layout', 'columns', 'mobile'],
+            // the logos' grid has its own columns on every width (sf-rail.css), and a list saved before the
+            // group wraps freely: what is chosen there is another way to lay them out
+            default => match (self::plan($kind, $props, $count, $count)['layout'] ?? null) {
+                'slider' => ['layout', 'columns', 'mobile'],
+                'slider_small' => ['layout', 'mobile'],
+                default => ['layout'],
+            },
+        };
+
+        return [...$own, ...self::scrolling($kind, $props, $count), ...$button];
+    }
+
+    /**
+     * What a block saved before the group is given with its first setting, so that the page keeps what it
+     * has drawn so far: the grid with its columns on a wide screen and on a phone, the "view all" button and
+     * the parts of a news card. No setting draws three things of the older lists, which change with the first
+     * one: a tablet's three or four columns become two, a short last row is centred, and the space between
+     * some cards goes from 2rem to 1.5rem. Partner logos get nothing: no setting draws a row that wraps
+     * freely, and the only one offered to them (settings()) asks for another layout.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @param  bool  $tabs  whether the page draws the block's tabs
+     * @return array<array-key, mixed>
+     */
+    public static function begin(string $type, array $props, bool $tabs = false): array
+    {
+        $kind = self::kind($type, $props);
+        if (self::applies($props) || $kind === 'partners') {
+            return $props;
+        }
+
+        $items = self::most($type, $props);
+        $columns = match (true) {
+            isset(self::COLUMN_LOOKS[$type]) => self::COLUMN_LOOKS[$type][SectionProps::choice($props, 'variant', array_keys(self::COLUMN_LOOKS[$type]))],
+            $kind === 'product' => '3',
+            $kind === 'news' && ! $tabs => '4',
+            $type === 'features' && $kind !== null => match (true) {
+                $items <= 2 => '2',
+                $items % 4 === 0 => '4',
+                default => '3',
+            },
+            default => 'auto',
+        };
+        $mobile = match (true) {
+            $kind === null => 'auto',
+            $kind === 'team' && $items > 1 => 'two',
+            default => 'one',
+        };
+        $drawn = ['layout' => 'grid', 'columns' => $columns, 'mobile' => $mobile];
+        if (in_array($type, ['entry_grid', 'product_grid'], true)) {
+            $drawn['view_all'] = $kind === 'product' ? 'hide' : 'show';
+        }
+        if ($kind === 'news') {
+            $drawn += self::newsCard($props);
+        }
+
+        return array_merge($props, $drawn);
+    }
+
+    /**
+     * The settings of a row that scrolls that have an effect in this list of at most $count items. A row
+     * chosen outright has them all while it has no card yet.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @return list<string>
+     */
+    private static function scrolling(string $kind, array $props, int $count): array
+    {
+        if ($count === 0 && in_array($props['layout'] ?? null, ['slider', 'slider_small'], true)) {
+            $count = self::SLIDER_MAX;
+        }
+        $plan = self::plan($kind, ['autoplay' => '5'] + $props, $count, $count);
+        // nothing runs past the edge: the logos' grid on any width, or no more cards than the narrowest screen holds
+        if ($plan === null || ($kind === 'partners' && $plan['layout'] === 'grid')
+            || $plan['shown'] <= (in_array($plan['mobile'], ['two', 'slider'], true) ? 2 : 1)) {
+            return [];
+        }
+
+        return [
+            ...($plan['interval'] > 0 ? ['autoplay'] : []),
+            ...($plan['scrolls'] || $plan['mobile'] === 'swipe' ? ['arrows'] : []),
+            // a phone's swipe row shows one whole card at a time: a view is a card there
+            ...($plan['scrolls'] ? ['advance'] : []),
+            ...($plan['scrolls'] || $plan['mobile'] === 'swipe' ? ['loop'] : []),
+        ];
+    }
+
+    /**
+     * The most items the block may draw: its own items that hold what a card needs, its limit, or no bound
+     * (the site's branches).
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    private static function most(string $type, array $props): int
+    {
+        $picked = $type === 'product_grid' && SectionProps::choice($props, 'source', SectionProps::PRODUCT_SOURCES) === 'picked';
+        // each list with the fields of which a card needs one (none: every item is a card)
+        $typed = match ($type) {
+            'partners' => ['logos', ['image_url', 'name']],
+            'team' => ['members', ['name']],
+            'testimonial' => ['items', ['quote']],
+            'features' => ['items', []],
+            default => $picked ? ['product_keys', []] : null,
+        };
+        if ($typed !== null) {
+            [$list, $needs] = $typed;
+            $items = is_array($props[$list] ?? null) ? $props[$list] : [];
+
+            return count($needs === [] ? $items : array_filter($items, static fn (mixed $item): bool => is_array($item)
+                && array_filter($needs, static fn (string $field): bool => ! in_array($item[$field] ?? null, [null, '', 0], true)) !== []));
+        }
+
+        return $type === 'branches' ? PHP_INT_MAX : SectionProps::clampInt($props, 'limit', self::LIMIT_MIN, self::LIMIT_MAX, 6);
     }
 
     /**
