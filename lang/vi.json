@@ -2637,6 +2637,7 @@
     "admin.audit.act.identity.email.code_throttled": "Tạm chặn gửi mã đổi email vì yêu cầu quá nhiều",
     "admin.audit.act.identity.email.code_send_failed": "Không gửi được mã đổi email",
     "admin.audit.act.identity.email.notice_failed": "Không gửi được thư báo đổi email tới địa chỉ cũ",
+    "admin.audit.act.identity.email.given_back": "Hỗ trợ trả lại email đăng nhập cho một tài khoản",
     "admin.audit.act.rbac.role.assigned": "Thêm nhóm quyền cho thành viên",
     "admin.audit.act.rbac.role.revoked": "Bỏ nhóm quyền của thành viên",
     "admin.audit.act.rbac.role.created": "Tạo nhóm quyền",

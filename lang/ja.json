@@ -2637,6 +2637,7 @@
     "admin.audit.act.identity.email.code_throttled": "要求が多すぎるためメール変更コードの送信を一時停止",
     "admin.audit.act.identity.email.code_send_failed": "メール変更コードを送信できませんでした",
     "admin.audit.act.identity.email.notice_failed": "旧アドレスへのメール変更通知を送信できませんでした",
+    "admin.audit.act.identity.email.given_back": "サポートがアカウントにログイン用メールアドレスを再設定",
     "admin.audit.act.rbac.role.assigned": "メンバーに権限グループを追加",
     "admin.audit.act.rbac.role.revoked": "メンバーの権限グループを削除",
     "admin.audit.act.rbac.role.created": "権限グループを作成",

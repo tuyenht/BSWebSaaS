@@ -58,6 +58,13 @@ final readonly class EmailChangeReversals
     /** Days an expired request is kept before the daily purge removes it. */
     public const int KEEP_DAYS = 7;
 
+    /** What giveAddress() did. */
+    public const string GIVEN = 'given';
+
+    public const string HAS_ADDRESS = 'has_address';
+
+    public const string IN_USE = 'in_use';
+
     /** Hashed before the app's secret, so the stored hash matches no other hash of that secret. */
     private const string AUTHENTICATOR_PREFIX = 'email-change-authenticator|';
 
@@ -241,6 +248,56 @@ final readonly class EmailChangeReversals
                 $outcome === EmailReversalOutcome::Restored ? $this->resetToken($user) : null,
             );
         });
+    }
+
+    /**
+     * Support gives an account use() left without an address one again, in one transaction and under
+     * the same lock. Whoever asks proved who they are to support, and the address counts as verified.
+     * The account is then as after use(): the password is one nobody knows, every session of it and
+     * every support session it started ends, and every sign-in code, reset link, email change and
+     * reversal request waiting on it goes. The member sets a password with «Quên mật khẩu».
+     *
+     * $record is the audit row's context (who did it and why); the row is written or nothing is.
+     *
+     * @param  array<string, mixed>  $record
+     * @return string GIVEN, HAS_ADDRESS (it has an address by now) or IN_USE (another account holds $email);
+     *                nothing is changed but on GIVEN
+     */
+    public function giveAddress(User $account, string $email, array $record): string
+    {
+        $password = Hash::make(Str::random(64));
+
+        try {
+            return DB::transaction(function () use ($account, $email, $record, $password): string {
+                $user = User::query()->whereKey($account->getKey())->lockForUpdate()->first();
+                if (! $user instanceof User || ! $user->hasNoAddress()) {
+                    return self::HAS_ADDRESS;
+                }
+
+                $previousEmail = $user->email;
+                // first, so a refused address ends nothing outside the database either
+                $user->forceFill(['email' => $email, 'email_verified_at' => now()])->save();
+
+                // while the index still knows the password those devices signed in with
+                $this->endSessions($user);
+                $this->support->endOthers($user, null, 'staff_taken_back');
+                $user->forceFill(['password' => $password]);
+                $user->setRememberToken(Str::random(60));
+                $user->save();
+
+                EmailChangeReversal::query()->where('user_id', $user->id)->whereNull('used_at')->update(['used_at' => now()]);
+                DB::table(Cast::string(config('auth.passwords.users.table'), 'password_reset_tokens'))
+                    ->whereIn('email', [$previousEmail, $email])
+                    ->delete();
+                $this->dropCodes($user);
+                DB::afterCommit(fn () => $this->dropCodes($user));
+                Audit::recordOrFail('identity.email.given_back', $record);
+
+                return self::GIVEN;
+            });
+        } catch (UniqueConstraintViolationException) {
+            return self::IN_USE;
+        }
     }
 
     /** Remove the requests that expired more than KEEP_DAYS ago, used or not. Returns how many. */

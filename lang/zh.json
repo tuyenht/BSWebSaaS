@@ -2637,6 +2637,7 @@
     "admin.audit.act.identity.email.code_throttled": "因请求过多暂停发送更改邮箱的代码",
     "admin.audit.act.identity.email.code_send_failed": "无法发送更改邮箱的代码",
     "admin.audit.act.identity.email.notice_failed": "无法向旧地址发送邮箱更改通知",
+    "admin.audit.act.identity.email.given_back": "客服为账号恢复了登录邮箱",
     "admin.audit.act.rbac.role.assigned": "为成员添加角色",
     "admin.audit.act.rbac.role.revoked": "移除成员的角色",
     "admin.audit.act.rbac.role.created": "创建角色",
