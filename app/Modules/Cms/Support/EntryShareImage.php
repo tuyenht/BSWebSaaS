@@ -50,12 +50,19 @@ final class EntryShareImage
             ->limit(1);
     }
 
-    /** The id of the picture a language of this entry shows, in the readers' order; null when no version holds a live one. */
-    public static function heldId(Entry $entry, string $locale): ?int
+    /**
+     * The id of the live picture a language without one of its own shows: another version's, in the readers'
+     * order. Null when none holds one; a website with one language has no other version and reads nothing.
+     */
+    public static function inheritedId(Entry $entry, string $locale): ?int
     {
+        if (! self::severalLanguages()) {
+            return null;
+        }
         $id = self::versions()
             ->where('versions.site_id', $entry->site_id)
             ->where('versions.entry_id', $entry->id)
+            ->where('versions.locale', '!=', $locale)
             ->orderByRaw(self::order('?'), [$locale, app(SiteLocale::class)->default()])
             ->value('media.id');
 
@@ -98,18 +105,21 @@ final class EntryShareImage
         return MediaRefs::id($entry->translationFor($locale)?->og_image_id);
     }
 
-    /** Whether a language other than $locale holds a picture of its own. */
+    /** Whether a language other than $locale holds a picture of its own (no read with one language). */
     public static function othersHold(Entry $entry, string $locale): bool
     {
-        return self::others($entry, $locale)->exists();
+        return self::severalLanguages() && self::others($entry, $locale)->exists();
     }
 
     /**
      * The picture was set or removed in $keptLocale: the other versions drop their own, in the transaction of
-     * that save, so one picture stays every language's. Returns whether any had one.
+     * that save, so one picture stays every language's. Returns whether any had one (no read with one language).
      */
     public static function clearOthers(Entry $entry, string $keptLocale): bool
     {
+        if (! self::severalLanguages()) {
+            return false;
+        }
         $rows = self::others($entry, $keptLocale)->orderBy('id')->lockForUpdate()->get();
         foreach ($rows as $row) {
             $row->setAttribute('og_image_id', null);

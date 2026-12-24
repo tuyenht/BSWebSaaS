@@ -320,7 +320,7 @@ it('takes the picture of the language that was the default most recently, else o
         ->and(sitemapImageFor('http://mau.platform.test/tin-tuc/share-en'))->toContain('anh-ban-sau');
     app(Tenancy::class)->enter($site, function () use ($post, $later): void {
         $english = Entry::query()->findOrFail($post);
-        expect(EntryShareImage::heldId($english, 'en'))->toBe($later->id);
+        expect(EntryShareImage::inheritedId($english, 'en'))->toBe($later->id);
     });
 
     // with no record of former defaults: the earliest version that holds one

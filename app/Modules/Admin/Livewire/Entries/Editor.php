@@ -800,7 +800,7 @@ final class Editor extends Component
         }
 
         $this->loadCover($entry->cover_media_id);
-        $this->loadShare($this->sharedShareId($entry));
+        $shareStored = $this->openShare($entry, $translation);
         if ($this->type === 'post') {
             $this->templateKey = TemplateCatalog::variant($entry->template_override) ?? '';
             $this->displayDate = $this->storedDisplayDate = DisplayDate::of($entry->meta);
@@ -836,7 +836,7 @@ final class Editor extends Component
         // carries when it was last saved.
         $this->savedAt = self::iso($translation?->updated_at);
         // what visitors see, also while the form edits a pending change: the overwrite check compares the website
-        $this->storedPrint = self::printOf($translation, $this->coverPrint($entry->cover_media_id, $entry->meta), $entry->meta, $liveCategories, $entry->template_override, $entry->page_kind, $this->shareHeld($entry, $translation));
+        $this->storedPrint = self::printOf($translation, $this->coverPrint($entry->cover_media_id, $entry->meta), $entry->meta, $liveCategories, $entry->template_override, $entry->page_kind, $shareStored);
         $this->loadedAt = self::iso(CarbonImmutable::now());
         $this->mayPublish = $this->user()->can('publish', $entry);
         $this->frameRights($entry);
@@ -3144,10 +3144,22 @@ final class Editor extends Component
         return true;
     }
 
-    /** The share picture the form opens on: the one this language's readers get (EntryShareImage). */
-    private function sharedShareId(Entry $entry): ?int
+    /**
+     * The form opens on the share picture this language's readers get (EntryShareImage): its own while the file
+     * is in the library, else the one another version holds. Returns what the language stands on (shareHeld),
+     * from the same read.
+     */
+    private function openShare(Entry $entry, ?EntryTranslation $translation): mixed
     {
-        return EntryShareImage::heldId($entry, $this->locale);
+        $own = $translation?->og_image_id;
+        $this->loadShare($own);
+        if ($this->shareRow !== null) {
+            return $own;
+        }
+        $inherited = EntryShareImage::inheritedId($entry, $this->locale);
+        $this->loadShare($inherited);
+
+        return $own !== null || $this->sharedLocked() ? $own : $inherited;
     }
 
     /**
@@ -3158,7 +3170,7 @@ final class Editor extends Component
     {
         $own = $translation?->og_image_id;
 
-        return $own !== null || $this->sharedLocked() ? $own : EntryShareImage::heldId($entry, $this->locale);
+        return $own !== null || $this->sharedLocked() ? $own : EntryShareImage::inheritedId($entry, $this->locale);
     }
 
     /** The form takes a stored share picture by its ulid, or '' when it names none of this site's live library. */
@@ -3563,14 +3575,15 @@ final class Editor extends Component
      * another save that ticked or unticked one is a change too). The cover comes from the
      * locked entry row.
      *
-     * @return array{print: array<string, string>, translation: EntryTranslation|null}
+     * @return array{print: array<string, string>, translation: EntryTranslation|null, share: mixed}
      */
     private function storedNow(Entry $entry): array
     {
         // The whole row: the save writes through this same model, so the check costs no extra read.
         $translation = $entry->translations()->where('locale', $this->locale)->first();
+        $share = $this->shareHeld($entry, $translation);
 
-        return ['print' => self::printOf($translation, $this->coverPrint($entry->cover_media_id, $entry->meta), $entry->meta, $this->type === 'post' ? $this->storedCategories($entry) : [], $entry->template_override, $entry->page_kind, $this->shareHeld($entry, $translation)), 'translation' => $translation];
+        return ['print' => self::printOf($translation, $this->coverPrint($entry->cover_media_id, $entry->meta), $entry->meta, $this->type === 'post' ? $this->storedCategories($entry) : [], $entry->template_override, $entry->page_kind, $share), 'translation' => $translation, 'share' => $share];
     }
 
     /**
@@ -5457,8 +5470,10 @@ final class Editor extends Component
         $this->savedAt = self::iso(CarbonImmutable::now());
         $this->loadedAt = $this->savedAt;
         // What this save stored is what the next one compares against (the written model holds it).
-        // The main category just written is the form's own value, so it needs no second read.
-        $this->storedPrint = self::printOf($translation, $this->coverPrint($entry->cover_media_id, $entry->meta), $entry->meta, $this->type === 'post' ? $this->categoryIds : [], $entry->template_override, $entry->page_kind, $this->shareHeld($entry, $translation));
+        // The main category just written is the form's own value, so it needs no second read; nor does the share
+        // picture: the one written (the other versions dropped theirs), else the one stored before, under the lock.
+        $shareStored = array_key_exists('og_image_id', $share) ? $share['og_image_id'] : ($stored['share'] ?? null);
+        $this->storedPrint = self::printOf($translation, $this->coverPrint($entry->cover_media_id, $entry->meta), $entry->meta, $this->type === 'post' ? $this->categoryIds : [], $entry->template_override, $entry->page_kind, $shareStored);
         $this->coverTouched = false;
         $this->shareTouched = false;
         $this->jobSaved($entry->meta);

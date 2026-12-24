@@ -439,6 +439,9 @@ it('changes the picture for every language from the new default, leaving a save 
         $old = sieMedia('anh-cu');
         $new = sieMedia('anh-moi');
         $page = sieBilingual($old);
+        // on the website, where each save keeps a version (a draft's saves keep none)
+        app(PublishEntry::class)->handle($page->fresh(), 'en', $member);
+        app(PublishEntry::class)->handle($page->fresh(), 'vi', $member);
         $other = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => []]);
         $other->translations()->create(['locale' => 'vi', 'title' => 'Trang B', 'slug' => 'trang-b', 'status' => 'draft', 'body' => ['blocks' => []], 'og_image_id' => $old->id]);
 
@@ -455,6 +458,50 @@ it('changes the picture for every language from the new default, leaving a save 
             // the other language's history shows that its picture went
             ->and(EntryRevision::query()->where('entry_id', $page->id)->where('locale', 'vi')->orderByDesc('id')->firstOrFail()->snapshot['og_image_id'])->toBeNull();
         Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'vi'])->assertSet('shareUlid', $new->ulid);
+    });
+});
+
+/** How many reads look at the share pictures of a page's other versions while $do runs. */
+function sieVersionReads(Closure $do): int
+{
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    $do();
+    $sql = array_column(DB::getQueryLog(), 'query');
+    DB::disableQueryLog();
+
+    return count(array_filter($sql, fn (string $query): bool => str_contains($query, 'as "versions"') || str_contains($query, '"og_image_id" is not null')));
+}
+
+it('looks at no other version for the share picture with one language, and once an opening and a save with more', function (): void {
+    $member = sieMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        $picked = sieMedia('anh-chia-se');
+        $page = siePage();
+        $form = null;
+        $open = sieVersionReads(function () use ($member, $page, &$form): void {
+            $form = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid]);
+        });
+
+        expect($open)->toBe(0)
+            ->and(sieVersionReads(fn () => $form->set('title', 'Trang A, lần nữa')->call('save')->assertHasNoErrors()))->toBe(0)
+            ->and(sieVersionReads(fn () => $form->call('openSharePicker')->call('pickImage', $picked->id)->call('save')->assertHasNoErrors()))->toBe(0)
+            ->and(sieShareOf($page))->toBe($picked->id);
+    });
+
+    // a second language beside the same default
+    sieEnglish();
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        $page = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => []]);
+        $page->translations()->create(['locale' => 'vi', 'title' => 'Trang B', 'slug' => 'trang-b', 'status' => 'draft', 'body' => ['blocks' => []]]);
+        $form = null;
+        $open = sieVersionReads(function () use ($member, $page, &$form): void {
+            $form = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid]);
+        });
+
+        expect($open)->toBe(1)
+            ->and(sieVersionReads(fn () => $form->set('title', 'Trang B, lần nữa')->call('save')->assertHasNoErrors()))->toBe(1);
     });
 });
 
