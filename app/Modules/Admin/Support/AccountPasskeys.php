@@ -190,6 +190,6 @@ final readonly class AccountPasskeys
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
             passkeyAdded: $added,
             host: $host,
-        ))->forCurrentSite());
+        ))->forCurrentSite()->locale(app()->getLocale()));
     }
 }

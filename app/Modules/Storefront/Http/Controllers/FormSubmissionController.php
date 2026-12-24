@@ -9,11 +9,15 @@ use App\Modules\Forms\Actions\SubmitForm;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Models\FormSubmissionFile;
+use App\Modules\Forms\Support\CvKeepingPeriod;
 use App\Modules\Shared\Contracts\PageLinks;
+use App\Modules\Shared\Support\BotCheck\BotCheckGauge;
+use App\Modules\Shared\Support\BotCheck\BotCheckScope;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ClientAddress;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Shared\Support\TurnstileHosts;
+use App\Modules\Shared\Support\TurnstileVerifier;
 use App\Modules\Storefront\Http\Requests\StoreLeadRequest;
 use App\Modules\Storefront\Tracking\Leads\LeadConversions;
 use App\Modules\Tenancy\Context\SiteResolver;
@@ -48,6 +52,9 @@ use Throwable;
  * counting one more) a person is never refused: the lead is held in «Thư rác» to review and mailed to
  * nobody, and the owner gets one digest mail for the hour.
  *
+ * The background bot check (Shared\Contracts\BotChallenge, sent by sf-lead-form.js in `_check`) is only counted,
+ * once the lead is saved, for a post whose honeypot is empty: it never changes what happens to a lead.
+ *
  * A save that fails on the server (not a refusal) is reported, rolled back whole and answered the same
  * way: back to the form with what was typed and a banner with its own retry (files have to be chosen
  * again: a browser keeps none). Nothing after the save can undo the lead: a read that may fail runs in
@@ -78,6 +85,9 @@ final readonly class FormSubmissionController
     private const int DECAY_SECONDS = 60;
 
     private const int UNKNOWN_COUNT_SECONDS = 35 * 86400;
+
+    /** The hidden field with the background check's answer. No form field can have this name: theirs start with a letter. */
+    private const string CHECK_FIELD = '_check';
 
     public function __construct(private SubmitForm $submit, private PageLinks $pages, private LeadConversions $conversions, private SiteResolver $sites) {}
 
@@ -144,6 +154,8 @@ final readonly class FormSubmissionController
                 // The lead and each file kept with it count toward the website's hour, once SubmitForm has
                 // found the lead clean: a post that fails the checks never uses the hour up.
                 ceilingWeight: 1,
+                // how long the page this was sent from said a CV is kept
+                cvMonths: Cast::arr($request->input(CvKeepingPeriod::POSTED)),
             ));
             if (DB::transactionLevel() < $level) {
                 throw new RuntimeException('The connection dropped during the save of a lead.');
@@ -165,6 +177,8 @@ final readonly class FormSubmissionController
                 report($e);
             }
         }
+
+        $this->observeCheck($request, $form, $refused);
 
         // The website's tracking tools learn of a real lead from here only (the page is kept at the
         // edge, the page after a post prints no tag): queued once the lead is saved, if consent allows.
@@ -189,6 +203,23 @@ final readonly class FormSubmissionController
         $missed = $refused ? 0 : $sent - $lead->files->where('status', FormSubmissionFile::STORED)->count();
 
         return $this->unlessLost($request, $missed > 0 ? $back->with('form_files_missed', $missed) : $back, $level);
+    }
+
+    /** Counts how the background bot check would have judged this post. */
+    private function observeCheck(StoreLeadRequest $request, Form $form, bool $refused): void
+    {
+        if (trim($request->string('company_website')->toString()) !== '') {
+            return; // the honeypot already tells what sent it
+        }
+        $asked = TurnstileHosts::covers($request->getHost()) && app(TurnstileVerifier::class)->isConfigured();
+        app(BotCheckGauge::class)->observe(
+            BotCheckScope::Contact,
+            Cast::int($form->site_id),
+            $form->key,
+            $request->input(self::CHECK_FIELD),
+            $request->userAgent(),
+            turnstile: $asked ? ! $refused : null, // with an empty honeypot, only Turnstile refuses (SubmitForm)
+        );
     }
 
     /**

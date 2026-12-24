@@ -157,6 +157,18 @@ final readonly class AiWordQuota
     }
 
     /**
+     * Whether few words are left, the one rule of the «sắp hết» colour: a fifth or less of what the month
+     * had (the paid words counted), or fewer than one «Gợi ý tiêu đề & mô tả» holds. It stops nothing.
+     *
+     * @param  array{used: int, limit: int, left: int, from_lots: int, lots_left: int}  $state
+     */
+    public static function low(array $state): bool
+    {
+        return $state['limit'] + $state['from_lots'] + $state['lots_left'] >= $state['left'] * 5
+            || $state['left'] < AiSeoRun::units();
+    }
+
+    /**
      * How many words a list of texts holds: formatted text read without its markup and entities, words
      * split on white space (Vietnamese syllables count one each, as a reader counts them). Scripts
      * written without spaces would pass as one «word» per sentence, so they are counted by character:
