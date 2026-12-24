@@ -11771,7 +11771,7 @@
     "signup.page.error.change_limit": "您已更换邮箱 :count 次，暂时不能再更换。请点击“返回”，继续使用当前邮箱。",
     "signup.page.error.change_same": "这是您当前使用的邮箱。请输入其他邮箱，或点击“返回”继续使用此邮箱。",
     "signup.page.error.gone": "注册已过期。请重新填写信息以获取新的验证码。",
-    "signup.page.error.stale": "您已在另一个标签页开始了新的注册，因此本页已重新加载。请输入发送到上方邮箱的验证码。",
+    "signup.page.error.stale": "您已在另一个标签页开始了新的注册或更改了邮箱，因此本页已重新加载。请输入发送到上方邮箱的验证码。",
     "signup.page.error.code_short": "请输入完整的 6 位验证码。",
     "signup.page.error.code_wrong": "验证码不正确。还可尝试 :count 次。",
     "signup.page.error.code_unusable": "该验证码已无法使用。请点击“重新发送验证码”获取新的验证码。",

@@ -279,8 +279,10 @@ final readonly class SignupController
                 SignupRefusal::WrongCode => $back->withInput(['code' => $digits])->withErrors([
                     'code' => __('signup.page.error.code_wrong', ['count' => $this->signups->triesLeft($token)]),
                 ]),
-                // «Gửi lại mã» is not there once the five codes of the day are sent
-                default => $back->withErrors(['code' => __($this->signups->mailsUsedUp($token) ? 'signup.page.error.code_unusable_last' : 'signup.page.error.code_unusable')]),
+                // a change of email running right now took the sign-up over: its page is drawn, for the new code
+                default => $this->held($session) !== $token ? $this->over($session, $token)
+                    // «Gửi lại mã» is not there once the five codes of the day are sent
+                    : $back->withErrors(['code' => __($this->signups->mailsUsedUp($token) ? 'signup.page.error.code_unusable_last' : 'signup.page.error.code_unusable')]),
             };
         }
 

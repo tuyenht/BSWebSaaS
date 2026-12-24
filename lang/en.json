@@ -11771,7 +11771,7 @@
     "signup.page.error.change_limit": "You have changed the email :count times, so it cannot be changed again for now. Press “Back” to use the current email.",
     "signup.page.error.change_same": "This is the email you are using now. Enter a different one, or press “Back” to keep using this one.",
     "signup.page.error.gone": "Your sign-up has expired. Fill in the form again to get a new code.",
-    "signup.page.error.stale": "You started another sign-up in a different tab, so this page has been reloaded. Enter the code sent to the email above.",
+    "signup.page.error.stale": "You started another sign-up or changed the email in a different tab, so this page has been reloaded. Enter the code sent to the email above.",
     "signup.page.error.code_short": "Enter all 6 digits of the code.",
     "signup.page.error.code_wrong": "That code is not right. :count tries left.",
     "signup.page.error.code_unusable": "This code can no longer be used. Press “Send a new code” to get a new one.",

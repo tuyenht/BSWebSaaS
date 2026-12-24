@@ -11771,7 +11771,7 @@
     "signup.page.error.change_limit": "Bạn đã đổi email :count lần nên chưa đổi thêm được. Hãy bấm «Quay lại» để dùng email hiện tại.",
     "signup.page.error.change_same": "Đây là email bạn đang dùng. Hãy nhập email khác, hoặc bấm «Quay lại» để dùng tiếp email này.",
     "signup.page.error.gone": "Phiên đăng ký đã hết hạn. Hãy điền lại thông tin để nhận mã mới.",
-    "signup.page.error.stale": "Bạn vừa bắt đầu một lượt đăng ký khác ở thẻ khác, nên trang đã được mở lại. Hãy nhập mã gửi tới email bên trên.",
+    "signup.page.error.stale": "Bạn vừa bắt đầu một lượt đăng ký khác hoặc đổi email ở thẻ khác, nên trang đã được mở lại. Hãy nhập mã gửi tới email bên trên.",
     "signup.page.error.code_short": "Hãy nhập đủ 6 số của mã.",
     "signup.page.error.code_wrong": "Mã chưa đúng. Còn :count lần thử.",
     "signup.page.error.code_unusable": "Mã này không còn dùng được. Bấm «Gửi lại mã» để nhận mã mới.",

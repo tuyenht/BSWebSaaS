@@ -10,6 +10,7 @@ use App\Modules\Signup\Support\PendingSignups;
 use App\Modules\Signup\Support\SignupRefusal;
 use App\Modules\Tenancy\Support\SignupHost;
 use App\Modules\Theme\Chrome\StorefrontCsp;
+use Illuminate\Cache\Events\CacheHit;
 use Illuminate\Cache\Events\CacheMissed;
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Http\Client\ConnectionException;
@@ -657,7 +658,7 @@ it('checks the new code, and mails another, for a session that still names the s
     expect(app('session')->driver()->get(SignupController::VERIFIED))->toBe($new);
 });
 
-it('keeps the sign-up when its email is changed while «Xác minh» or «Gửi lại mã» is running', function (string $path, bool $duringBotCheck): void {
+it('keeps the sign-up when its email is changed while «Xác minh» or «Gửi lại mã» is running', function (string $path, string $when): void {
     suStart(suEmail());
     $old = (string) suToken();
     $data = ['code' => str_split(suCode())] + suKey();
@@ -669,7 +670,7 @@ it('keeps the sign-up when its email is changed while «Xác minh» or «Gửi l
     $change = function () use ($old, $email, &$new): void {
         $new ??= app(PendingSignups::class)->changeEmail($old, $email, $GLOBALS['suIp'], (string) $GLOBALS['suSession']);
     };
-    if ($duringBotCheck) {
+    if ($when === 'bot check') {
         config(['services.turnstile.site_key' => 'site-key', 'services.turnstile.secret_key' => 'secret']);
         Http::fake(function () use ($change) {
             $change();
@@ -678,8 +679,10 @@ it('keeps the sign-up when its email is changed while «Xác minh» or «Gửi l
         });
     } else {
         $read = false;
-        Event::listen(CacheMissed::class, function (CacheMissed $event) use ($old, $change, &$read): void {
-            if (! $read && $event->key === 'signup:used:'.hash('sha256', $old)) {
+        // the code read: the change comes between reading the right code and claiming the sign-up with it
+        [$event, $key] = $when === 'code read' ? [CacheHit::class, 'signup:code:'] : [CacheMissed::class, 'signup:used:'];
+        Event::listen($event, function (CacheHit|CacheMissed $event) use ($old, $key, $change, &$read): void {
+            if (! $read && $event->key === $key.hash('sha256', $old)) {
                 $read = true;
                 $change();
             }
@@ -697,9 +700,10 @@ it('keeps the sign-up when its email is changed while «Xác minh» or «Gửi l
     suVerify(suCode())->assertSessionHasNoErrors();
     expect(app('session')->driver()->get(SignupController::VERIFIED))->toBe($new);
 })->with([
-    'a code checked' => ['/dang-ky/xac-minh', false],
-    'a new code asked for' => ['/dang-ky/gui-lai-ma', false],
-    'a new code asked for, during its bot check' => ['/dang-ky/gui-lai-ma', true],
+    'a code checked' => ['/dang-ky/xac-minh', 'sign-up read'],
+    'a right code checked, once it was read' => ['/dang-ky/xac-minh', 'code read'],
+    'a new code asked for' => ['/dang-ky/gui-lai-ma', 'sign-up read'],
+    'a new code asked for, during its bot check' => ['/dang-ky/gui-lai-ma', 'bot check'],
 ]);
 
 it('answers step 2 when the change it asks for was made while its bot check failed, and only then', function (bool $same): void {
