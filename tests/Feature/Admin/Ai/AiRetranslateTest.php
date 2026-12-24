@@ -306,6 +306,24 @@ it('keeps the text it replaced and the new one in the history of a live page, as
     });
 });
 
+it('writes nothing over a live version while the page still holds an error of the check before publishing, and charges nothing', function (): void {
+    config(['cms.publish_check.enforce' => true]);
+    $member = artMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        artEnglish();
+        $page = artPage($member, $member);
+        EntryTranslation::query()->where('entry_id', $page->id)->update(['status' => 'published']);
+        EntryTranslation::query()->where('entry_id', $page->id)->where('locale', 'vi')
+            ->update(['body' => json_encode(['blocks' => [['type' => 'cta', 'props' => ['heading' => 'MST [Mã số doanh nghiệp]']]]])]);
+
+        artConfirm(artOpen($member, $page->refresh()));
+
+        expect(artEn($page)->title)->toBe('About us')
+            ->and(artUsed())->toBe(0);
+    });
+});
+
 it('says visitors see the new text at once when the version translated again is on the website', function (): void {
     $member = artMember();
 

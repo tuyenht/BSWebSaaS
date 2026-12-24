@@ -335,9 +335,11 @@ it('adds at most four queries to an editor save of live content', function (): v
         $onLive = $measure($live);
 
         // two for the version; two to judge, under the row lock, whether the save waits in a pending
-        // change instead (the workflow of the stored category, the change itself)
+        // change instead (the workflow of the stored category, the change itself); one to read the
+        // live languages for «Kiểm tra trước khi đăng» (a body naming no form, category or shared block
+        // looks nothing else up)
         expect(revisionTally($live))->toBe(['vi:edit' => 2])
             ->and($onLive - $onDraft)->toBeGreaterThan(0)
-            ->and($onLive - $onDraft)->toBeLessThanOrEqual(4);
+            ->and($onLive - $onDraft)->toBeLessThanOrEqual(5);
     });
 });

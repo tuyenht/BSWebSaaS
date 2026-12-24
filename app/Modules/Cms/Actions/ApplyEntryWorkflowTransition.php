@@ -6,6 +6,7 @@ use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Exceptions\ExpiredContentException;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\CategoryPublicCounts;
@@ -112,6 +113,12 @@ final readonly class ApplyEntryWorkflowTransition
             if ($destination->is_published) {
                 ExpiredContentException::guard($entry->expires_at);
                 $this->documents->guard($entry, $locale);   // nor an official document before its facts are complete
+            }
+            // live, or sent for review from the start: never with a template's sample text, a placeholder
+            // or a reference that leads nowhere; sent back, moved between review stages, or off the
+            // website («Lưu trữ») is always allowed (the stage that puts it live judges it again)
+            if ($destination->is_published || (! $destination->is_initial && ! $destination->is_terminal && $fromState === $workflow->initialState()?->key)) {
+                PublishBlockedException::guard($entry, going: [$locale]);
             }
 
             // Map the workflow stage onto the public lifecycle: live only when the stage says so;

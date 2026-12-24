@@ -4,6 +4,7 @@ namespace App\Modules\Cms\Actions;
 
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\WorkflowGovernedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\RouteSync;
@@ -47,6 +48,7 @@ final readonly class PublishScheduledEntry
      *
      * @throws WorkflowGovernedException an active workflow governs this entry — only a transition may publish it
      * @throws IncompleteLegalDocumentException an official document that lacks something it needs on the website (nothing was written)
+     * @throws PublishBlockedException content that still holds an error of «Kiểm tra trước khi đăng» (nothing was written)
      */
     public function handle(Entry $entry): bool
     {
@@ -95,6 +97,8 @@ final readonly class PublishScheduledEntry
         }
         // every language goes live below, so each one's title is asked for
         $this->documents->guard($entry);
+        // judged again when the time comes: a form, a category or a shared block may be gone since
+        PublishBlockedException::guard($entry);
 
         $entry->update(['status' => 'published']);
 
