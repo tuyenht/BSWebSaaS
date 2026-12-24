@@ -545,6 +545,12 @@ it('returns to the path of the page before on this website\'s own address, whate
     'a place on the page' => ['http://a.test/admin/posts?status=draft#list'],
 ]);
 
+it('returns to the page the language was picked on at the platform address', function (): void {
+    $this->actingAs(accountMember())
+        ->get('http://platform.bswebsaas.test/locale?set=ja', ['Referer' => 'http://platform.bswebsaas.test/tenants?status=active'])
+        ->assertRedirect('http://platform.bswebsaas.test/tenants?status=active');
+});
+
 it('keeps a guest on the sign-in page the language was picked on', function (): void {
     $this->get('http://a.test/admin/locale?set=ja', ['Referer' => 'http://a.test/admin/login'])
         ->assertRedirect('http://a.test/admin/login')->assertSessionHas('locale', 'ja');
