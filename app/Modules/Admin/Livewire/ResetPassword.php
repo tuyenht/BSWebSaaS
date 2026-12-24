@@ -514,7 +514,8 @@ final class ResetPassword extends Component
             'dead' => __('auth.reset_dead_title'),
         };
 
-        $closed = $state === 'done' ? app(SignInPages::class)->closedBy() : null;
+        // without a link that holds, the page says the same to everybody, wherever they come from
+        $closed = in_array($state, ['form', 'done'], true) ? app(SignInPages::class)->closedBy() : null;
 
         $view = view('admin::livewire.reset-password', [
             'state' => $state,

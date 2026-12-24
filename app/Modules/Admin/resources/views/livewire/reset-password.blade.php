@@ -76,7 +76,9 @@
                 <span wire:loading.remove wire:target="resetPassword">{{ __('auth.reset_submit') }}</span>
                 <span wire:loading wire:target="resetPassword">{{ __('auth.reset_saving') }}</span>
             </button>
-            <a href="{{ $plane::route('login') }}" class="rp-back"><x-bs-admin::icon name="ri-arrow-left" />{{ __('auth.reset_back') }}</a>
+            @if ($closed === null)
+                <a href="{{ $plane::route('login') }}" class="rp-back"><x-bs-admin::icon name="ri-arrow-left" />{{ __('auth.reset_back') }}</a>
+            @endif
         </form>
         @if ($invitations !== [])
             @include('admin::livewire.partials.sent-invitations', ['back' => null])

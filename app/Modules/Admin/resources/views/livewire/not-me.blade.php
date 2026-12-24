@@ -39,16 +39,25 @@
     @elseif ($state === 'dead')
         @php([$before, $after] = [...explode(':old', __('auth.not_me_dead_step_forgot'), 2), ''])
         <x-bs-admin::auth-alert tone="warn" icon="ri-link-unlink-m" :head="__('auth.not_me_dead_head')">{{ __('auth.not_me_dead_text', ['hours' => $hours]) }}</x-bs-admin::auth-alert>
+        @if ($closed !== null)
+            <x-bs-admin::auth-alert tone="warn" :icon="$closed === 'website' ? 'ri-pause-circle' : 'ri-wifi-off'" :head="__('auth.reset_closed_head')" style="margin-top:12px">{{ __('auth.not_me_dead_closed_'.$closed) }}</x-bs-admin::auth-alert>
+        @endif
         <div class="rp-box">
             <b id="nm-next">{{ __('auth.next_steps') }}</b>
             <ol class="rp-steps" aria-labelledby="nm-next">
-                @if ($signInOpen)
+                @if ($closed === 'website')
+                    @include('admin::livewire.partials.step-with-support', ['text' => __('auth.not_me_dead_closed_website_support')])
+                    <li>{{ __('auth.not_me_dead_closed_website_owner') }}</li>
+                @elseif ($closed === 'network')
+                    <li>{{ __('auth.not_me_dead_closed_network_step') }}</li>
+                    @include('admin::livewire.partials.step-with-support', ['text' => __('auth.not_me_dead_closed_network_support')])
+                @else
                     <li>{{ $before }}<b>{{ __('auth.not_me_dead_step_old') }}</b>{{ $after }}</li>
+                    @include('admin::livewire.partials.step-with-support', ['text' => __('auth.not_me_dead_step_support')])
                 @endif
-                @include('admin::livewire.partials.step-with-support', ['text' => __('auth.not_me_dead_step_support')])
             </ol>
         </div>
-        @if ($signInOpen)
+        @if ($closed === null)
             <div class="rp-acts">
                 <a href="{{ \App\Modules\Admin\Support\AdminPlane::route('password.request') }}" class="auth-submit" style="text-decoration:none">
                     <x-bs-admin::icon name="ri-mail-send" />
@@ -71,7 +80,7 @@
                 <li><x-bs-admin::icon name="ri-information" /><span>{{ __('auth.not_me_blocked_tip') }}</span></li>
             </ul>
         </div>
-        @php($toLogin = $signInOpen ? \App\Modules\Admin\Support\AdminPlane::route('login') : null)
+        @php($toLogin = $closed === null ? \App\Modules\Admin\Support\AdminPlane::route('login') : null)
         @if ($invitations !== [])
             @include('admin::livewire.partials.sent-invitations', ['back' => $toLogin])
         @elseif ($toLogin !== null)

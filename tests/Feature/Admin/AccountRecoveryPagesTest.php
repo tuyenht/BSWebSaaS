@@ -452,6 +452,8 @@ it('says after the new password whether the sign-in page opens there, and shows 
     $html = (string) $done->assertOk()->json('components.0.effects.html');
     $answers = array_map(fn (string $path): int => rpGet($this, rpNextSid($done), 'http://a.test/admin'.$path, $ip)->status(), ['/login', '/forgot-password']);
     $dead = (string) rpGet($this, Str::random(40), rpUrl('website', '/email/not-me?token='.str_repeat('a', 64)), $ip)->assertOk()->getContent();
+    $link = rpUrl('website', '/reset-password?'.http_build_query(['token' => Password::broker()->createToken($member->fresh()), 'email' => $member->email]));
+    $form = (string) rpGet($this, Str::random(40), $link, $ip)->assertOk()->getContent();
 
     expect(Hash::check(RP_PASSWORD, (string) $member->fresh()->password))->toBeTrue()
         ->and($html)->toContain('Đã đặt mật khẩu mới')->toContain('Mật khẩu đã được đặt lại.')
@@ -459,14 +461,20 @@ it('says after the new password whether the sign-in page opens there, and shows 
         // what the pages say is what the sign-in pages do
         ->and($answers)->toBe($why === null ? [200, 200] : [403, 403]);
     if ($why === null) {
-        expect($html)->toContain('href="http://a.test/admin/login" class="auth-submit"')->toContain('Google')
+        expect($form)->toContain('Quay lại đăng nhập')
+            ->and($html)->toContain('href="http://a.test/admin/login" class="auth-submit"')->toContain('Google')
             ->not->toContain('Chưa đăng nhập được ở website này')
-            ->and($dead)->toContain('Quên mật khẩu — nhận liên kết mới')->toContain('Mở trang đăng nhập')->toContain('Về trang đăng nhập');
+            ->and($dead)->toContain('Quên mật khẩu — nhận liên kết mới')->toContain('Mở trang đăng nhập')->toContain('Về trang đăng nhập')
+            ->not->toContain('Chưa đăng nhập được ở website này');
 
         return;
     }
     expect($html)->toContain('Mật khẩu mới dùng cho mọi website bạn đang tham gia.')->toContain('Chưa đăng nhập được ở website này')->toContain($why)
         ->toContain('Làm tiếp')->toContain('hotro@nentang.test')
+        ->and($dead)->toContain('Chưa đăng nhập được ở website này')->toContain(rtrim($why, '.').', nên lúc này chưa dùng được «Quên mật khẩu» ở website này.')
+        ->toContain($status === 'active' ? 'Đăng nhập từ mạng website cho phép' : 'Cần vào website này khi nó mở lại: liên hệ chủ website.')
+        ->and($form)->toContain('id="password_confirmation"')->not->toContain('Quay lại đăng nhập')
+        ->and($html)
         ->not->toContain('class="auth-submit"')->not->toContain('Google')->not->toContain('Vui lòng đăng nhập.')
         // no way on that ends on a refusal, and nothing about an account
         ->and($dead)->not->toContain('Quên mật khẩu — nhận liên kết mới')->not->toContain('Mở trang đăng nhập')->not->toContain('Về trang đăng nhập')->not->toContain('@recovery');

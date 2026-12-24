@@ -440,13 +440,13 @@ it('works on a website\'s own page, for its other websites and a closed one too,
     expect(siRow($there)->revoked_at)->not->toBeNull()->and(siRow($here)->revoked_at)->not->toBeNull();
 })->with(['active', 'paused', 'suspended']);
 
-it('says so in the row when the database fails, and leaves the page and its transaction working', function (): void {
+it('withdraws nothing it cannot write or put on record: the row says so, and the page and its transaction still work', function (string $write): void {
     $user = siPerson('quan', 1, 2);
     $ulid = siInvite(2, $user, 'kevin@khach.example.com');
     $token = siMoved($user);
     $fails = false;
-    DB::connection('pgsql')->beforeExecuting(function (string $sql) use (&$fails): void {
-        if ($fails && str_starts_with($sql, 'update "invitations"')) {
+    DB::connection('pgsql')->beforeExecuting(function (string $sql) use (&$fails, $write): void {
+        if ($fails && str_starts_with($sql, $write)) {
             $fails = false;
             DB::select('select 1/0');
         }
@@ -456,13 +456,13 @@ it('says so in the row when the database fails, and leaves the page and its tran
         $page = siResetPage(siResetLink(siBlock($token)))->assertCount('invitations', 1);
         $fails = true;
         $page->call('withdrawInvitation', $ulid)->assertSet('invitations.0.state', 'failed')->assertSee('Chưa hủy được lời mời này');
-        expect($fails)->toBeFalse()->and(app(CurrentSite::class)->id())->toBe(1)
+        expect($fails)->toBeFalse()->and(siRow($ulid)->revoked_at)->toBeNull()->and(app(CurrentSite::class)->id())->toBe(1)
             ->and(DB::scalar("select current_setting('app.current_site_id', true)"))->toBe('1');
 
         $page->call('withdrawInvitation', $ulid)->assertSet('invitations.0.state', 'withdrawn');
     });
     expect(siRow($ulid)->revoked_at)->not->toBeNull();
-});
+})->with(['the invitation' => 'update "invitations"', 'the record' => 'insert into "audit_logs"']);
 
 // ── what it costs ───────────────────────────────────────────────────────────────────────
 it('asks a fixed number of statements a website, and stops at the most it reads', function (): void {
