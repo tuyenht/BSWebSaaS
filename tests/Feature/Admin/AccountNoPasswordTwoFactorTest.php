@@ -387,4 +387,9 @@ it('draws a button that is off without the colours it has under the mouse', func
 
     expect($draw('true'))->not->toContain('hover:')->toContain('aria-disabled:cursor-not-allowed')
         ->and($draw('false'))->toContain('hover:');
-})->with([['outline', 'danger'], ['outline', 'neutral'], ['solid', 'primary'], ['ghost', 'danger']]);
+})->with([['outline', 'danger'], ['outline', 'neutral'], ['ghost', 'danger']]);
+
+it('keeps the hover class of a solid button drawn off, as the browser may turn it on later', function (): void {
+    expect(Blade::render('<x-bs-admin::button color="primary" aria-disabled="true">Lưu</x-bs-admin::button>'))
+        ->toContain('hover:brightness-95')->toContain('aria-disabled:filter-none');
+});
