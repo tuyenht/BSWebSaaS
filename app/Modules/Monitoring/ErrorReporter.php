@@ -110,17 +110,24 @@ final readonly class ErrorReporter
         });
     }
 
-    /** A scheduled command that ran in the background ended: a non-zero exit code is a failure like any other. */
+    /**
+     * A scheduled command that ran in the background ended. A non-zero exit code is a failure like any
+     * other: counted, then written to the log by the handler. A good end takes back the mark of an
+     * exception the command reported and got over, so it cannot hide the next run's failure.
+     */
     public function backgroundTaskFinished(ScheduledBackgroundTaskFinished $event): void
     {
         $code = (int) $event->task->exitCode;
 
-        if ($code !== 0) {
-            $this->scheduledTaskFailed(new ScheduledTaskFailed(
-                $event->task,
-                new RuntimeException("Scheduled background command failed with exit code [{$code}]."),
-            ));
+        if ($code === 0) {
+            $this->guarded(fn () => $this->counter->takeCommandReported(self::commandName($event->task)));
+
+            return;
         }
+
+        $failure = new RuntimeException("Scheduled background command failed with exit code [{$code}].");
+        $this->scheduledTaskFailed(new ScheduledTaskFailed($event->task, $failure));
+        report($failure);
     }
 
     public function commandStarting(string $command): void

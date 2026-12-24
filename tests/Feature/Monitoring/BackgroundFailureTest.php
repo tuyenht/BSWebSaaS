@@ -365,3 +365,22 @@ it('counts a background failure once when the command already reported the excep
         ->and(array_sum(monitoringToday()['counts']))->toBe(1)
         ->and(monitoringToday()['commands'])->toBe(['domains:recheck-waiting' => 1]);
 });
+
+it('still reports a background command that dies after an earlier run got over an exception', function (): void {
+    $task = monitoringScheduledTask("'/usr/local/bin/php' 'artisan' domains:recheck-waiting");
+
+    event(new CommandStarting('domains:recheck-waiting', new ArrayInput([]), new NullOutput));
+    report(new RuntimeException('reported, and the command went on'));
+    app()->forgetScopedInstances();
+    $task->exitCode = 0;
+    event(new ScheduledBackgroundTaskFinished($task));
+
+    app()->forgetScopedInstances();
+    $task->exitCode = 137;
+    event(new ScheduledBackgroundTaskFinished($task));
+    sendMonitoringNotices();
+
+    expect(monitoringMails())->toHaveCount(2)
+        ->and(array_sum(monitoringToday()['counts']))->toBe(2)
+        ->and(monitoringToday()['commands'])->toBe(['domains:recheck-waiting' => 1]);
+});
