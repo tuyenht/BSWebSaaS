@@ -202,7 +202,7 @@ it('gives the request back when nobody could be told', function (): void {
     $member = askMember('media-only', 10, ['media.view']);
     $requests = app(AccessRequests::class);
 
-    $asked = app(Tenancy::class)->enter(1, fn (): string => $requests->ask($member, 'admin.settings.general', 'settings.manage', 'Cài đặt'));
+    $asked = app(Tenancy::class)->enter(1, fn (): string => $requests->ask($member, 'admin.settings.general', 'settings.manage'));
 
     expect($asked)->toBe('ready')
         ->and(app(Tenancy::class)->enter(1, fn (): string => $requests->state($member, 'admin.settings.general')))->toBe('ready')

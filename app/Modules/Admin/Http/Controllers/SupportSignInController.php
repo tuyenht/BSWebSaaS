@@ -166,7 +166,7 @@ final readonly class SupportSignInController
         $at = app(SiteTime::class)->now()->format('d/m/Y H:i');
         foreach ($owners as $owner) {
             $owner->notify((new SupportSignInNotification(
-                // '' when the account has no name: each reader then reads «support staff» in their language
+                // '' when the account has no name: the notice then says «support staff» in the language it is read in
                 trim(Cast::string($staff->getAttribute('name'))),
                 SupportSession::labelOf($member),
                 $reason,

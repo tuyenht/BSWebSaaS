@@ -76,7 +76,21 @@ it('words a role change in the reader\'s language, whatever language the manager
         ->and($notice->summary())->not->toContain(__('rbac.role.editor', locale: $actorLocale))
         ->and(readerFinds($member, $label))->toBeTrue()
         ->and(readerFinds($member, 'kho van'))->toBeTrue();
-})->with([['en', 'vi'], ['vi', 'en']]);
+})->with([['en', 'vi'], ['vi', 'en'], ['vi', 'ja'], ['en', 'zh']]);
+
+it('finds a built-in role in every language beside long roles of the website\'s own, and leaves the language as it was', function (): void {
+    $reader = readerMember('viewer', 10);
+    $own = [str_repeat('Tổ kho ', 17), str_repeat('Tổ hàng ', 15)];
+    app()->setLocale('ja');
+    app(Tenancy::class)->enter(1, fn () => Notify::user($reader->id, 'member.role_changed', ['actor' => 'Nguyễn Văn Nam', 'roles' => [
+        ['name' => $own[0], 'system' => false], ['name' => $own[1], 'system' => false], ['name' => 'editor', 'system' => true],
+    ]]));
+
+    expect(app()->getLocale())->toBe('ja');
+    foreach (['vi', 'en', 'ja', 'zh'] as $locale) {
+        expect(readerFinds($reader, __('rbac.role.editor', locale: $locale)))->toBeTrue("the role in {$locale}");
+    }
+});
 
 it('words a request for a screen in the reader\'s language, whatever language the member used', function (string $actorLocale, string $readerLocale): void {
     $admin = readerMember('admin', 70, PermissionRegistry::TENANT_PERMISSIONS);
@@ -94,7 +108,7 @@ it('words a request for a screen in the reader\'s language, whatever language th
     expect($notice->summary())->toBe(__('notifications.member.access_requested', ['actor' => $member->name, 'screen' => __('admin.settings')]))
         ->and($notice->summary())->not->toContain(__('admin.settings', locale: $actorLocale))
         ->and(readerFinds($admin, __('admin.settings')))->toBeTrue();
-})->with([['en', 'vi'], ['vi', 'en']]);
+})->with([['en', 'vi'], ['vi', 'en'], ['vi', 'ja'], ['en', 'zh']]);
 
 it('reads a notice stored with words already in it as it was stored', function (): void {
     $reader = readerMember('viewer', 10);

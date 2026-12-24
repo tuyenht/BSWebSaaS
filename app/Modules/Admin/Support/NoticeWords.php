@@ -23,7 +23,36 @@ final class NoticeWords implements NoticeWording
     #[\Override]
     public function words(array $data): array
     {
-        $words = [];
+        return array_map(static fn (array $labels): string => implode(', ', $labels), $this->labels($data));
+    }
+
+    #[\Override]
+    public function wordsInEveryLanguage(array $data): array
+    {
+        if ($this->labels($data) === []) {
+            return []; // most notices hold text only: no language files are listed for them
+        }
+
+        // each label once: a site's own role is the same word in every language, and the line is cut short
+        $all = [];
+        foreach (Locales::codes() as $code) {
+            foreach ($this->withLocale($code, fn (): array => $this->labels($data)) as $key => $labels) {
+                $all[$key] = array_values(array_unique([...$all[$key] ?? [], ...$labels]));
+            }
+        }
+
+        return array_map(static fn (array $labels): string => implode(' ', $labels), $all);
+    }
+
+    /**
+     * The coded facts of $data, each as its labels in the current language.
+     *
+     * @param  array<array-key, mixed>  $data
+     * @return array<string, list<string>>
+     */
+    private function labels(array $data): array
+    {
+        $facts = [];
         $roles = $data['roles'] ?? null;
         if (is_array($roles)) {
             $labels = [];
@@ -32,33 +61,16 @@ final class NoticeWords implements NoticeWording
                     $labels[] = RoleLabel::forName($role['name'], ($role['system'] ?? false) === true);
                 }
             }
-            $words['roles'] = implode(', ', $labels);
+            $facts['roles'] = $labels;
         }
         $route = $data['screen_route'] ?? null;
         if (is_string($route)) {
-            $words['screen'] = AdminErrorPages::screenTitleOf($route) ?? Cast::string(__('errors.this_item'));
+            $facts['screen'] = [AdminErrorPages::screenTitleOf($route) ?? Cast::string(__('errors.this_item'))];
         }
         if (($data['staff'] ?? null) === '') {
-            $words['staff'] = Cast::string(__('admin.support.staff'));
+            $facts['staff'] = [Cast::string(__('admin.support.staff'))];
         }
 
-        return $words;
-    }
-
-    #[\Override]
-    public function wordsInEveryLanguage(array $data): array
-    {
-        if ($this->words($data) === []) {
-            return []; // most notices hold text only: no language files are listed for them
-        }
-
-        $all = [];
-        foreach (Locales::codes() as $code) {
-            foreach ($this->withLocale($code, fn (): array => $this->words($data)) as $key => $text) {
-                $all[$key][$text] = $text;
-            }
-        }
-
-        return array_map(static fn (array $texts): string => implode(' ', $texts), $all);
+        return $facts;
     }
 }
