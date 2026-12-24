@@ -101,8 +101,8 @@ final class PlanUsage extends Component
             'sold' => is_array($sold) ? self::sold($sold['plans'], $current) : false,
             // «the plan still fits» is said only when it does: words enough now, and the 30 days take at most
             // four fifths of what this website's plan gives in a month: not the customer's other websites'
-            // share, nor the bought words
-            'fits' => $name !== null && is_array($meter) && $words['state'] === 'ok'
+            // share, nor the bought words. Words shared with other websites are not weighed by this one's use
+            'fits' => $name !== null && $plan['words'] !== null && is_array($meter) && $words['state'] === 'ok'
                 && is_array($spent) && $spent['units'] > 0 && min($meter['limit'], $plan['words']) * 4 >= $spent['units'] * 5
                 ? Cast::string(__('admin.pu.fits', ['n' => PlanFeatureText::number($spent['units']), 'name' => $name])) : null,
             'mayBuy' => $billing,

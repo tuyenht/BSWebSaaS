@@ -14,6 +14,7 @@ use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Entitlement\SiteLimit;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteLocale;
+use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -44,7 +45,9 @@ final readonly class WebsitePlanUsage
      * `plan` null: the website has no plan; `current` is its id, for the server's use, never for the page. A row's
      * `state`: null (room left), `low` (from 80 %), `full`, or `none` (the plan gives none of it).
      *
-     * @return array{plan: string|null, current: int|null, words: int, limits: list<array{key: string, icon: string, text: string, pct: int, state: 'none'|'low'|'full'|null}>, switches: list<array{key: string, icon: string, on: bool}>}
+     * `words`: the AI words this plan gives this website alone, null when other websites share them.
+     *
+     * @return array{plan: string|null, current: int|null, words: int|null, limits: list<array{key: string, icon: string, text: string, pct: int, state: 'none'|'low'|'full'|null}>, switches: list<array{key: string, icon: string, on: bool}>}
      */
     public function read(bool $withWebsites): array
     {
@@ -74,7 +77,7 @@ final readonly class WebsitePlanUsage
     /**
      * The website's customer, plan name, switched-on languages, domain limit and switches, in one statement.
      *
-     * @return array{customer: int|null, plan: string|null, current: int|null, trial: bool, plan_words: int, locales: int, domains_max: int, switches: array<string, bool>}
+     * @return array{customer: int|null, plan: string|null, current: int|null, trial: bool, plan_words: int|null, locales: int, domains_max: int, switches: array<string, bool>}
      */
     private function site(int $siteId): array
     {
@@ -86,7 +89,10 @@ final readonly class WebsitePlanUsage
             ->select(['sites.tenant_id as customer', 'plans.name as plan', 'plans.id as current', 'plans.is_free as trial'])
             ->selectSub(SiteLocale::query()->where('enabled', true)->selectRaw('count(*)'), 'locales')
             // of this plan alone: Entitlement reads the words as the sum over the customer's websites
-            ->selectRaw('(select pf.value from plan_features pf where pf.plan_id = plans.id and pf.feature_key = ?) as plan_words', [AiWordQuota::FEATURE]);
+            ->selectRaw('(select pf.value from plan_features pf where pf.plan_id = plans.id and pf.feature_key = ?) as plan_words', [AiWordQuota::FEATURE])
+            // a plan without the per-website switch gives its words once, to all of the customer's active websites
+            ->selectRaw("(select count(*) from sites o where o.tenant_id = sites.tenant_id and o.status = 'active' and o.deleted_at is null) > 1
+                and not exists (select 1 from plan_features pf where pf.plan_id = plans.id and pf.feature_key = ? and pf.value = 'true'::jsonb) as words_shared", [FeatureRegistry::pooled(AiWordQuota::FEATURE)]);
         foreach ($features as $i => $feature) {
             [$sql, $bindings] = $this->entitlement->featureValueExpression($feature);
             /** @var literal-string $select Entitlement's own SQL, every value in it bound */
@@ -108,7 +114,7 @@ final readonly class WebsitePlanUsage
             'plan' => $plan === '' ? null : $plan,
             'current' => isset($row['current']) ? Cast::int($row['current']) : null,
             'trial' => Cast::bool($row['trial'] ?? null),
-            'plan_words' => (int) $this->entitlement->valueFrom($row['plan_words'] ?? null, AiWordQuota::FEATURE),
+            'plan_words' => Cast::bool($row['words_shared'] ?? null) ? null : (int) $this->entitlement->valueFrom($row['plan_words'] ?? null, AiWordQuota::FEATURE),
             'locales' => Cast::int($row['locales'] ?? null),
             'domains_max' => (int) $domains,
             'switches' => array_map(static fn (bool|int $value): bool => (bool) $value, $values),

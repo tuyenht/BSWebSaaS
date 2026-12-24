@@ -918,6 +918,7 @@ it('reads both screens in a fixed number of queries, whatever the charges and th
 it('says the plan still fits only when 30 days take at most four fifths of what it gives a month', function (int $limit, int $spent, ?int $lot, ?string $said): void {
     $now = pusLaterClock();
     pusPlan(['ai.words_monthly' => $limit]);
+    DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['status' => 'suspended']); // the customer's only running website
     pusSold('Doanh nghiệp', 290_000);
     if ($lot !== null) {
         pusLot($lot);
@@ -935,6 +936,14 @@ it('says the plan still fits only when 30 days take at most four fifths of what 
     'a small plan and a large live lot' => [1000, 1200, 5000, null],
     'bought words only' => [0, 100, 5000, null],
 ]);
+
+it('does not say the plan fits when several websites share its words once', function (): void {
+    pusEvent(pusLaterClock()->subDays(25), 800);
+    $html = pusLoaded(pusMember());
+
+    expect(pusText($html, '[data-pu-plan-line]'))->toBe('Gói tháng: 1.000/1.000 từ')
+        ->and(pusText($html, '[data-pu-fits]'))->toBeNull();
+});
 
 it('compares the 30 days with this website’s own plan, not with what all the customer’s websites get', function (int $spent, ?string $said): void {
     $now = pusLaterClock();
