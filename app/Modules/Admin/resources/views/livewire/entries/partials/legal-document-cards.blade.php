@@ -1,7 +1,8 @@
 {{-- «Thông tin văn bản» and «Tệp văn bản» (board 07), right under the title card, for a post filed under the «Văn bản»
      section (Editor::legalCard, EditsLegalDocument). The boxes go with the next save; leaving one asks the server for
      its sentence (a day after today, a number another document has). What is missing is marked after the member asked to
-     publish. The files are the library's: the shared picker adds and replaces them. --}}
+     publish. The files are the library's: the shared picker adds and replaces them. The post's «Chuyên mục»
+     card is not drawn beside these, so whatever is refused about its categories is said under «Loại văn bản». --}}
 @php
     $hint = 'm-0 text-caption text-text-muted [overflow-wrap:anywhere]';
     $box = 'flex min-w-0 flex-col gap-1.5';
@@ -12,6 +13,7 @@
     $readOnly = $legalCard['read'];
     $fieldNote = $legalCard['why'] !== null ? 'entry-legal-ro' : '';
     $noFiles = $legalCard['files'] === [];
+    $typeError = $errors->first('categoryId') ?: ($errors->first('categoryIds') ?: $errors->first('categoryIds.*'));
     $full = count($legalCard['files']) >= \App\Modules\Cms\Support\LegalDocumentFiles::MAX_FILES;
 @endphp
 <section class="{{ $card }} flex flex-col gap-3 px-5 py-4" aria-labelledby="entry-legal-h" data-legal-facts>
@@ -26,14 +28,15 @@
     <div class="grid grid-cols-1 gap-x-4 gap-y-3.5 @2xl:grid-cols-2">
         <div class="{{ $box }}">
             <label for="entry-legal-type" class="{{ $label }}"><span>{{ __('legal_documents.ed.type') }}{!! $star !!}</span></label>
-            <select id="entry-legal-type" wire:key="legal-type-{{ $legalCard['type'] }}" x-on:change="$wire.setLegalType($el.value)" aria-required="true" @disabled($legalCard['typeRead'])
-                    @if ($lack('type') || $errors->has('categoryId')) aria-invalid="true" @endif
-                    aria-describedby="{{ $says('entry-legal-type-h', $lack('type') ? 'entry-legal-miss' : '') }}" class="field {{ $fieldLook }}">
+            <select id="entry-legal-type" wire:key="legal-type-{{ $legalCard['type'] }}" x-on:change="$el.value = await $wire.setLegalType($el.value)" aria-required="true" @disabled($legalCard['typeRead'])
+                    @if ($lack('type') || $typeError !== '') aria-invalid="true" @endif
+                    aria-describedby="{{ $says('entry-legal-type-h', $lack('type') ? 'entry-legal-miss' : '', $typeError !== '' ? 'entry-legal-type-e' : '') }}" class="field {{ $fieldLook }}">
                 <option value="" @selected($legalCard['type'] === '')>{{ __('legal_documents.ed.type_none') }}</option>
                 @foreach ($legalCard['types'] as $kind)
                     <option value="{{ $kind['ulid'] }}" @selected($kind['ulid'] === $legalCard['type'])>{{ $kind['label'] }}</option>
                 @endforeach
             </select>
+            @if ($typeError !== '') <x-bs-admin::field-error id="entry-legal-type-e">{{ $typeError }}</x-bs-admin::field-error> @endif
             <p id="entry-legal-type-h" class="{{ $hint }}">{{ __('legal_documents.ed.type_hint') }}</p>
         </div>
 

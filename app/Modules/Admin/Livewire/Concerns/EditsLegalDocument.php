@@ -111,8 +111,11 @@ trait EditsLegalDocument
     /** Each box and the id of its field, in the order they are asked. */
     private const array LEGAL_BOXES = ['type' => 'entry-legal-type', 'number' => 'entry-legal-number', 'issued_on' => 'entry-legal-issued', 'issuer' => 'entry-legal-issuer', 'summary' => 'entry-title'];
 
-    /** «Loại văn bản»: the document's type is the post's main category; '' puts it back to the section's own one. */
-    public function setLegalType(string $ulid): void
+    /**
+     * «Loại văn bản»: the document's type is the post's main category; '' puts it back to the section's own
+     * one. Answers the type the post has now, so a refused pick does not stay in the list.
+     */
+    public function setLegalType(string $ulid): string
     {
         $this->authorizeEditing();
         $choices = $this->choices();
@@ -123,14 +126,21 @@ trait EditsLegalDocument
             $root = $choices->rootOf($this->sectionKey);
             $this->categoriesChanged($choices, $root !== null ? [$root, ...$rest] : $rest);
 
-            return;
+            return $this->legalType($choices);
         }
         $id = $choices->idOf($ulid);
         abort_unless($id !== null && ! $choices->isSectionRoot($id) && $this->ownCategory($choices, $id), 404);
-        if ($this->refuseFiling($choices, $id)) {
-            return;
+        if (! $this->refuseFiling($choices, $id)) {
+            $this->categoriesChanged($choices, [$id, ...array_values(array_filter($rest, static fn (int $at): bool => $at !== $id))]);
         }
-        $this->categoriesChanged($choices, [$id, ...array_values(array_filter($rest, static fn (int $at): bool => $at !== $id))]);
+
+        return $this->legalType($choices);
+    }
+
+    /** The document's type by its key, '' while the post has only the section's own category. */
+    private function legalType(PostCategoryChoices $choices): string
+    {
+        return $this->categoryId !== null && ! $choices->isSectionRoot($this->categoryId) ? $choices->ulidOf($this->categoryId) ?? '' : '';
     }
 
     /** A box was left: say at once a day that cannot be, and a number another document already has. */
@@ -694,7 +704,7 @@ trait EditsLegalDocument
 
         return [
             'types' => $this->legalTypes($choices),
-            'type' => $this->categoryId !== null && ! $choices->isSectionRoot($this->categoryId) ? $choices->ulidOf($this->categoryId) ?? '' : '',
+            'type' => $this->legalType($choices),
             'typeRead' => $locked || app(SectionWrites::class)->closed(LegalDocumentSection::KEY),
             'read' => $locked || $why !== null,
             'why' => $why,

@@ -13096,6 +13096,8 @@
     "sections.legal_documents.entries.cat_none": "Chưa có loại văn bản",
     "sections.legal_documents.entries.search_placeholder": "Tìm văn bản theo số hiệu, trích yếu hoặc đường dẫn",
     "sections.legal_documents.entries.search_hint_post": "Số hiệu, trích yếu",
+    "sections.legal_documents.entries.ed.title_post": "Trích yếu (tên văn bản)",
+    "sections.legal_documents.entries.ed.card_category": "Loại văn bản",
     "sections.legal_documents.entries.state_empty_title_post": "Chưa có văn bản nào",
     "sections.legal_documents.entries.state_empty_create_post": "Bắt đầu bằng văn bản đầu tiên — lưu nháp lúc nào cũng được, chưa hiện ra website cho tới khi đăng.",
     "sections.legal_documents.entries.state_empty_view_post": "Khi có văn bản, danh sách hiện ở đây.",

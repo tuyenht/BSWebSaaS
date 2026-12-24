@@ -36,6 +36,7 @@ use App\Modules\Admin\Support\Guide\EditorGuide;
 use App\Modules\Admin\Support\LangBar;
 use App\Modules\Admin\Support\LangName;
 use App\Modules\Admin\Support\Locales;
+use App\Modules\Admin\Support\SectionWords;
 use App\Modules\Admin\Support\SeoFields;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
 use App\Modules\Cms\Actions\ApproveEntryForLater;
@@ -3591,6 +3592,7 @@ final class Editor extends Component
             'schemas' => $schemas,
             'categoryCard' => $this->categoryCard(),
             'jobCard' => $this->jobCard(),
+            'titleLabel' => $this->titleLabel(),
             'legalCard' => $this->legalCard($locked, $liveRow !== null),
             'urls' => $urls,
             'cover' => $cover = $this->coverCard($urls),
@@ -4066,7 +4068,7 @@ final class Editor extends Component
         };
 
         $fields = [
-            'title' => [__($this->type === 'page' ? 'entries.ed.title_page' : 'entries.ed.title_post'), $this->title, (string) $translation?->title],
+            'title' => [$this->titleLabel(), $this->title, (string) $translation?->title],
             'slug' => [__('entries.ed.slug'), $this->slug, (string) $translation?->slug],
             'excerpt' => [__('admin.seo.excerpt_label'), $this->excerpt, (string) $translation?->excerpt],
             'body' => [__('entries.ed.body_label'),
@@ -4078,7 +4080,7 @@ final class Editor extends Component
             'cover' => [__('entries.ed.card_cover'), $this->coverName($this->coverKey()), $this->coverName($cover)],
             'cover_alt' => [__('entries.ed.cover_alt_label'), $this->coverAlt, (string) $translation?->cover_alt],
             'share' => [__('entries.ed.share.label'), $this->shareMedia() !== null ? $this->shareLabel($this->shareMedia()) : '', $this->shareNameOf($this->shareHeld($entry, $translation))],
-            'category' => [__('entries.ed.card_category'), $categoryNames($this->categoryIds), $categoryNames($theirIds)],
+            'category' => [SectionWords::text($this->sectionKey, 'entries.ed.card_category'), $categoryNames($this->categoryIds), $categoryNames($theirIds)],
             // a page's layout follows its kind: the kind is the row
             'template' => $this->type === 'page' ? null : [__('entries.rev.f_tpl'), $this->templateName($this->formTemplate($entry->template_override)), $this->templateName($entry->template_override)],
             'kind' => $this->type === 'page' ? [__('entries.ed.kind_label'), PageKindNames::labelOfValue($this->pageKind), PageKindNames::labelOfValue($this->kindShown($entry->page_kind))] : null,
@@ -4177,7 +4179,6 @@ final class Editor extends Component
     private function unsavedNames(): array
     {
         $labels = [
-            'title' => $this->type === 'page' ? 'entries.ed.title_page' : 'entries.ed.title_post',
             'slug' => 'entries.ed.slug', 'excerpt' => 'admin.seo.excerpt_label', 'bodyHtml' => 'entries.ed.body_label',
             'seoTitle' => 'admin.seo.title_label', 'seoDescription' => 'admin.seo.description_label',
         ];
@@ -4191,7 +4192,9 @@ final class Editor extends Component
             if (($this->saved[$field] ?? '') === $value && ! ($field === 'bodyHtml' && $blocks)) {
                 continue;
             }
-            if (isset($labels[$field])) {
+            if ($field === 'title') {
+                $names[] = $this->titleLabel();
+            } elseif (isset($labels[$field])) {
                 $names[] = Cast::string(__($labels[$field], ['doc' => $this->docNoun()]));
             } else {
                 $choices = true;
@@ -4963,6 +4966,12 @@ final class Editor extends Component
     private function sharedLocked(): bool
     {
         return $this->locale !== app(SiteLocale::class)->default();
+    }
+
+    /** The name of the title box: «Tiêu đề», or a section's own word for it («Trích yếu (tên văn bản)»). */
+    private function titleLabel(): string
+    {
+        return $this->type === 'page' ? Cast::string(__('entries.ed.title_page')) : SectionWords::text($this->sectionKey, 'entries.ed.title_post');
     }
 
     /** What is being edited, in the sentence: "trang", or the post section's name ("tin tức"). */

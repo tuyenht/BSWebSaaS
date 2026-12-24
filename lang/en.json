@@ -13096,6 +13096,8 @@
     "sections.legal_documents.entries.cat_none": "No document type",
     "sections.legal_documents.entries.search_placeholder": "Search documents by number, title or address",
     "sections.legal_documents.entries.search_hint_post": "Number, title",
+    "sections.legal_documents.entries.ed.title_post": "Summary (name of the document)",
+    "sections.legal_documents.entries.ed.card_category": "Document type",
     "sections.legal_documents.entries.state_empty_title_post": "No documents yet",
     "sections.legal_documents.entries.state_empty_create_post": "Start with your first document. You can save a draft at any time; it stays off the website until you publish it.",
     "sections.legal_documents.entries.state_empty_view_post": "Documents will be listed here once there are any.",
