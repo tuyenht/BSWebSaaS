@@ -11,6 +11,7 @@ use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -212,6 +213,16 @@ it('lets only the website’s owner turn its switch, on record once per change',
         ->and($set($owner, true))->toBeFalse()
         ->and(pfOn(PF_SITE, fn (): bool => app(PasskeyFirstSwitch::class)->onWebsite()))->toBeTrue()
         ->and(pfOn('b.test', fn (): bool => app(PasskeyFirstSwitch::class)->onWebsite()))->toBeFalse();
+
+    // platform staff signed in as the owner for support may not
+    $staff = pfStaff();
+    pfOn(PF_SITE, function () use ($owner, $staff): void {
+        request()->setLaravelSession(session()->driver());
+        Auth::login($owner);
+        app(SupportSession::class)->start($staff, $owner, 1, 'Kiểm tra', now()->addHour());
+        expect(fn () => app(PasskeyFirstSwitch::class)->setWebsite($owner, false))->toThrow(AuthorizationException::class, __('admin.support.locked'));
+        expect(app(PasskeyFirstSwitch::class)->onWebsite())->toBeTrue();
+    });
 
     $rows = DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'settings.passkey_first.changed')->get();
     expect($rows)->toHaveCount(1)
