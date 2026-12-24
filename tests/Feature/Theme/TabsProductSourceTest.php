@@ -2,6 +2,7 @@
 
 use App\Modules\Catalog\Components\ProductGridComponent;
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
@@ -11,6 +12,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Components\SectionProps;
 use App\Modules\Theme\Rendering\BlockRenderer;
+use App\Modules\Theme\Theming\StorefrontSettings;
 use Illuminate\Foundation\Vite;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -432,6 +434,8 @@ describe('product source', function (): void {
             $keys = array_map(fn (Product $product): string => $product->ulid, $made);
             $count = fn (array $props): int => countQueries(fn () => sourceTitles($props));
 
+            // The site's settings (does it hide what is sold out?) are read once per page, by its header already.
+            app(StorefrontSettings::class)->get(CatalogMode::GROUP, 'mode');
             // Products, translations, images, then the routes: no query per product, whatever the source.
             expect($count([]))->toBe(4)
                 ->and($count(['source' => 'category', 'taxonomy_key' => $cat->ulid]))->toBe(4)
