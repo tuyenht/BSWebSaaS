@@ -17,9 +17,11 @@ html.pb-lock body {
     overflow: hidden;
 }
 
+/* --stale-strip-h: the height of the «website paused» strip along the bottom edge (admin-session.js),
+   unset otherwise. The layer, its fixed drawers and its toast all end above it. */
 .pb-ov {
     position: fixed;
-    inset: 0;
+    inset: 0 0 var(--stale-strip-h, 0px);
     z-index: 80;
     display: flex;
     flex-direction: column;
@@ -27,6 +29,10 @@ html.pb-lock body {
     color: var(--color-text);
     font-size: var(--text-body);
     line-height: 1.5;
+}
+
+.pb-ov [data-toast-spot] {
+    margin-bottom: var(--stale-strip-h, 0px);
 }
 
 /* the layer takes the focus only when what held it went away (key(), focusBack()): no ring around the screen */
@@ -1679,7 +1685,7 @@ body.sorting .pb-rows__end {
     .pb-right {
         position: fixed;
         top: 0;
-        bottom: 0;
+        bottom: var(--stale-strip-h, 0px);
         z-index: 320;
         width: min(340px, calc(100vw - 40px));
         visibility: hidden;
@@ -1708,7 +1714,7 @@ body.sorting .pb-rows__end {
     .pb-ov[data-drawer] .pb-scrim {
         display: block;
         position: fixed;
-        inset: 0;
+        inset: 0 0 var(--stale-strip-h, 0px);
         z-index: 310;
         background: rgb(20 24 33 / 0.45);
     }
@@ -1996,7 +2002,7 @@ a.pb-pf__i {
 /* ---- «Mã trang» (builder/code): a drawer from the right over a dimmed page ------------------ */
 .pb-code-scrim {
     position: fixed;
-    inset: 0;
+    inset: 0 0 var(--stale-strip-h, 0px);
     z-index: 340;
     background: rgb(15 18 30 / 0.45);
 }
@@ -2005,7 +2011,7 @@ a.pb-pf__i {
     position: fixed;
     top: 0;
     right: 0;
-    bottom: 0;
+    bottom: var(--stale-strip-h, 0px);
     z-index: 341;
     display: flex;
     flex-direction: column;

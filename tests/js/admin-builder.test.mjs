@@ -2723,3 +2723,44 @@ test('a copy tells the member\'s other tabs, and a tab told so asks the editor w
     b.$wire = { builderOpen: true, refreshClip: async () => { throw new Error('offline'); } };
     await b.clipMoved();
 });
+
+test('a key, a click and «add here» on the page in the frame count as the member’s own action', (t) => {
+    let acted = 0;
+    const page = globalThis.document;
+    globalThis.window = { location: { origin: ORIGIN }, bsPersonActed: () => (acted += 1) };
+    globalThis.document = { getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], removeEventListener: () => {} };
+    t.after(() => {
+        delete globalThis.window;
+        globalThis.document = page;
+    });
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    const win = {};
+    const nonce = 'n'.repeat(32);
+    b.count = 2;
+    b.shown = 'a';
+    b.frames.a = { win, nonce, rev: b.rev, print: '' };
+    b.escape = () => {};
+    b.$nextTick = () => {};
+    b.choose = () => {};
+    b.insertAt = () => {};
+    const say = (data) => b.message({ origin: ORIGIN, source: win, data: { ...data, nonce } });
+
+    say({ type: 'rects', rects: [] });
+    say({ type: 'scroll', i: 0, off: 0 });
+    assert.equal(acted, 0);
+    say({ type: 'key', key: 'Escape' });
+    say({ type: 'select', i: 0 });
+    say({ type: 'insert', at: 0 });
+    assert.equal(acted, 3);
+});
+
+test('a call refused because the website stopped being open says nothing: the frame’s box does', (t) => {
+    globalThis.window = { bsClosedRefusal: '<h1>closed</h1>' };
+    t.after(() => delete globalThis.window);
+    const b = builder({ preview: '/p', say: { err_403: 'no right' }, lib: {} });
+
+    b.lost({ status: 403, body: '<h1>closed</h1>' });
+    assert.equal(b.toast, null);
+    b.lost({ status: 403, body: '<h1>no right</h1>' });
+    assert.equal(b.toast.text, 'no right');
+});

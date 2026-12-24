@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Http\Middleware;
 
+use App\Modules\Admin\Errors\AdminErrorPages;
 use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
 use App\Modules\Admin\Support\SupportAccess;
 use App\Modules\Admin\Support\SupportBackLink;
@@ -68,8 +69,11 @@ final readonly class EnforceSupportSession
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
+        // a tab left open on a website that stopped being open: its update is told so, for the page's own box
+        $closed = $why === 'site_inactive' && $request->hasHeader('X-Livewire') ? [AdminErrorPages::SITE_CLOSED_HEADER => 'closed'] : [];
+
         // a Livewire update, a JSON caller and the page builder's preview frame cannot follow a redirect to sign in
-        abort_if($request->hasHeader('X-Livewire') || $request->expectsJson() || BuilderPreviewController::handles($request), 403, __('admin.support.ended'));
+        abort_if($request->hasHeader('X-Livewire') || $request->expectsJson() || BuilderPreviewController::handles($request), 403, __('admin.support.ended'), $closed);
 
         // on the website's platform subdomain the browser is the support desk's: back to the console,
         // which says the session ended; on any other address, this website's sign-in page as before

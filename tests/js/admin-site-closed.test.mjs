@@ -1,6 +1,7 @@
 // The paused-website box of an open tab (resources/js/admin-session.js) without a browser: it takes over a
 // Livewire 403 that names a reader, opens once even when a poll was refused, comes back after being closed
-// only for a person's own action, never stacks, and leaves any other 403 to Livewire.
+// only for a person's own action, never stacks, and leaves any other 403 to Livewire. The focus, the keys and the
+// real dialogs are checked against Livewire itself in admin-site-closed-livewire.test.mjs.
 // `node --test tests/js/admin-site-closed.test.mjs`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -15,6 +16,14 @@ globalThis.CustomEvent = dom.window.CustomEvent;
 globalThis.localStorage = dom.window.localStorage;
 globalThis.sessionStorage = dom.window.sessionStorage;
 Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, configurable: true });
+
+// what the module listens for on the document, to hand it events a person made (jsdom cannot make a trusted one)
+const heard = {};
+const listen = document.addEventListener.bind(document);
+document.addEventListener = (type, callback, options) => {
+    (heard[type] ??= []).push(callback);
+    listen(type, callback, options);
+};
 
 let intercept;
 window.Livewire = { interceptRequest: (callback) => (intercept = callback) };
@@ -35,15 +44,24 @@ function box() {
     return { g, focused: () => focused };
 }
 
-// One request as Livewire sends it, answered with `status`; true when Livewire's own box was held back.
+// One request as Livewire sends it: what answers it later.
+function sent(actions) {
+    const on = {};
+    intercept({ request: { messages: new Set([{ actions: new Set(actions) }]) }, onResponse: (fn) => (on.response = fn), onError: (fn) => (on.error = fn) });
+
+    return on;
+}
+
+// One request answered with `status`; true when Livewire's own box was held back.
 function refused(actions, { status = 403, reader = 'owner' } = {}) {
-    let onError;
     let prevented = false;
-    intercept({ request: { messages: new Set([{ actions: new Set(actions) }]) }, onResponse: () => {}, onError: (fn) => (onError = fn) });
-    onError({ response: { status, headers: { get: () => reader } }, preventDefault: () => (prevented = true) });
+    sent(actions).error({ response: { status, headers: { get: () => reader } }, body: '<h1>closed</h1>', preventDefault: () => (prevented = true) });
 
     return prevented;
 }
+
+const through = (request) => request.response({ response: { status: 200, ok: true, redirected: false } });
+const person = (type) => (heard[type] ?? []).forEach((fn) => fn({ isTrusted: true, target: document.getElementById('save') }));
 
 const poll = [{ name: '$refresh', metadata: { type: 'poll' } }];
 const click = [{ name: 'save', metadata: {} }];
@@ -108,5 +126,51 @@ test('Escape closes, without reaching what listens behind', () => {
     g.onKey({ key: 'Escape', preventDefault: () => {}, stopPropagation: () => (stopped = true) });
     assert.equal(g.shut, true);
     assert.equal(stopped, true);
+    g.destroy();
+});
+
+for (const ending of ['pointerup', 'dragend', 'drop']) {
+    test(`a drag held for longer than a second, ended by ${ending}, is the person’s action`, () => {
+        const { g } = box();
+        now += 5000;
+        refused(poll);
+        g.close();
+        person('pointerdown');
+        now += 1500;
+        refused(click);
+        assert.equal(g.shut, true); // the press alone is too old by now
+        person(ending);
+        refused(click);
+        assert.equal(g.shut, false);
+        g.destroy();
+    });
+}
+
+test('what the person did inside the page builder’s preview counts', () => {
+    const { g } = box();
+    now += 5000;
+    refused(poll);
+    g.close();
+    window.bsPersonActed();
+    refused(click);
+    assert.equal(g.shut, false);
+    g.destroy();
+});
+
+test('an update sent after the refusal and going through takes the box and the strip away; an earlier one does not', () => {
+    const { g } = box();
+    const early = sent(click);
+    refused(poll);
+    through(early); // sent while the website was open, answered late
+    assert.equal(g.kind, 'owner');
+    g.close();
+    through(sent(poll));
+    assert.equal(g.kind, null);
+    assert.equal(g.shut, false);
+    refused(poll); // closed again: the box again, even for a poll
+    assert.equal(g.kind, 'owner');
+    assert.equal(g.shut, false);
+    through(sent(poll));
+    assert.equal(g.kind, null);
     g.destroy();
 });

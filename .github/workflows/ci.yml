@@ -913,3 +913,8 @@ jobs:
       # has no Composer packages, skips this file. --test-timeout as there (the file waits on real timers).
       - name: Page-opening layer with the real Livewire
         run: node --test --test-timeout=120000 tests/js/admin-nav-loading-livewire.test.mjs
+
+      # The dialogs of the admin frame over an open form dialog, with Livewire's own focus trap: the focus,
+      # Tab and Escape (tests/js/admin-site-closed-livewire.test.mjs, skipped where vendor/ is missing).
+      - name: Frame dialogs' focus with the real Livewire
+        run: node --test --test-timeout=120000 tests/js/admin-site-closed-livewire.test.mjs

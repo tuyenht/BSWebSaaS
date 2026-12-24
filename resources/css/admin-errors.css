@@ -386,6 +386,16 @@
         }
     }
 
+    /* The paused-website strip in the full-screen page builder (a layer over the whole admin, z 80): along
+       the bottom edge, under the pickers the builder opens (90); the builder ends above it (admin-builder.css). */
+    html.pb-lock .te-strip[data-stale-ui] {
+        position: fixed;
+        inset: auto 0 0;
+        z-index: 85;
+        margin: 0;
+        border-radius: 0;
+    }
+
     /* "Phiên sắp hết hạn": one blocking dialog over a dimmed page; a sheet from the bottom on a phone. */
     .te-ov {
         position: fixed;

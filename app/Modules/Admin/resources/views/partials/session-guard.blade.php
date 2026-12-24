@@ -61,8 +61,8 @@
 
     @if ($warn)
         <template x-if="open">
-            <div class="te-ov" x-on:keydown="onKey($event)">
-                <div class="te-dlg" role="alertdialog" aria-modal="true" aria-labelledby="te-w-t" aria-describedby="te-w-d" x-ref="dlg">
+            <div class="te-ov" x-on:keydown="onKey($event)" x-on:keydown.escape.stop x-on:mousedown.self.prevent>
+                <div class="te-dlg" role="alertdialog" aria-modal="true" aria-labelledby="te-w-t" aria-describedby="te-w-d" x-ref="dlg" x-trap.noreturn.noautofocus="true">
                     <h2 class="te-dlg-t" id="te-w-t" x-text="ended ? @js(__('errors.expired.title')) : @js(__('errors.warn.title'))"></h2>
                     <template x-if="! asking">
                         <p class="te-l" id="te-w-d">
@@ -128,7 +128,7 @@
 @php($supportChannel = \App\Modules\Admin\Errors\SupportChannels::links()[0] ?? null)
 <div x-data="bsSiteClosed" class="contents">
     <template x-if="kind !== null && shut">
-        <div class="te-strip" data-stale-ui>
+        <div class="te-strip" data-stale-ui x-init="measureStrip($el)">
             <x-bs-admin::icon name="ri-pause-circle" class="size-5" />
             <span>
                 <span x-show="kind === 'owner'">{{ __('errors.stale.strip_owner') }}</span>
@@ -140,11 +140,12 @@
             </x-bs-admin::button>
         </div>
     </template>
-    {{-- Always in the page, so the strip's words are announced when they appear. --}}
-    <div class="sr-only" aria-live="polite" x-text="kind !== null && shut ? { owner: @js(__('errors.stale.strip_owner')), member: @js(__('errors.stale.strip_member')), closed: @js(__('errors.stale.strip_closed')) }[kind] : ''"></div>
+    {{-- Always in the page, so the strip's words are announced when they appear; emptied after, so reading
+         through the page meets them once. --}}
+    <div class="sr-only" aria-live="polite" data-stale-live x-text="speaking && kind !== null && shut ? { owner: @js(__('errors.stale.strip_owner')), member: @js(__('errors.stale.strip_member')), closed: @js(__('errors.stale.strip_closed')) }[kind] : ''"></div>
     <template x-if="kind !== null && ! shut">
-        <div class="te-ov" data-stale-ui x-on:keydown="onKey($event)">
-            <div class="te-dlg" role="alertdialog" aria-modal="true" aria-labelledby="te-s-t" aria-describedby="te-s-d te-s-k" x-ref="dlg">
+        <div class="te-ov" data-stale-ui x-on:keydown="onKey($event)" x-on:mousedown.self.prevent>
+            <div class="te-dlg" role="alertdialog" aria-modal="true" aria-labelledby="te-s-t" aria-describedby="te-s-d te-s-k" x-ref="dlg" x-trap.noreturn.noautofocus="true">
                 <h2 class="te-dlg-t" id="te-s-t">{{ __('errors.suspended.title') }}</h2>
                 <p class="te-l" id="te-s-d">
                     <span x-show="kind === 'owner'">{{ __('errors.stale.line_owner') }}</span>

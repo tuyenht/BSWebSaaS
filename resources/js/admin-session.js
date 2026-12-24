@@ -30,7 +30,9 @@
 // 2. Livewire: a 419 answer (the page's form token expired) opens "Phiên đã hết hạn" instead of
 //    the browser's own "This page has expired" box. "Tiếp tục làm việc" answered 419 does the same.
 //    A 403 of a website that stopped being open (header X-Bs-Site-Closed) opens Alpine.data('bsSiteClosed'):
-//    the box «Website đang tạm ngưng», and once it is closed a strip at the top of the page.
+//    the box «Website đang tạm ngưng», and once it is closed a strip at the top of the page (along the
+//    bottom edge in the full-screen page builder). Both go once a later update goes through.
+//    Both dialogs hold the focus with their own x-trap, so a form dialog behind them gives it up.
 // 3. Error pages (errors/partials/view): "Tải lại trang", the 429 countdown that keeps "Thử lại" off
 //    until the wait is over, "Sao chép mã" for the fault's reference, and on "Phiên đã hết hạn" the
 //    same «Xoá chữ và thoát» as the dialog when this device keeps unsaved text (expiredExit).
@@ -51,6 +53,11 @@ document.addEventListener('submit', (e) => {
     }
 });
 const WARN_SECONDS = 120;
+// A dialog's own focus trap (x-trap) starts 15 ms after the dialog is drawn; until then a dialog behind
+// that holds the focus takes it back.
+const TRAP_STARTS_MS = 30;
+// How long the live region holds the strip's sentence: long enough to be announced.
+const SAID_MS = 5000;
 
 // Only a page of the signed-in admin counts its requests: a request on the sign-in page keeps no
 // sign-in alive, so it must not close another tab's ended dialog.
@@ -355,6 +362,8 @@ export function sessionGuard(cfg) {
             this.exitFailed = false;
             this.open = true;
             this.focusFirst();
+            // again once the dialog's own trap is on: a form dialog behind gave the focus back to itself
+            this.$nextTick(() => window.setTimeout(() => this.open && this.focusFirst(), TRAP_STARTS_MS));
         },
 
         // The dialog is read now: a click on a step's button removes that step (and the button) before
@@ -662,7 +671,13 @@ export function noteAction(event) {
     }
 }
 
-['pointerdown', 'keydown', 'click', 'input', 'change'].forEach((type) => document.addEventListener(type, noteAction, true));
+// pointerup, dragend and drop: a drag held for longer than the second ends the person's action with one of them.
+['pointerdown', 'pointerup', 'keydown', 'click', 'input', 'change', 'dragend', 'drop'].forEach((type) => document.addEventListener(type, noteAction, true));
+
+// The page builder's preview is another document: what the person does in it is told by the builder.
+window.bsPersonActed = () => {
+    actedAt = Date.now();
+};
 
 export function askedByPerson(messages) {
     return Date.now() - actedAt < 1000
@@ -674,40 +689,101 @@ export function siteClosed() {
     return {
         kind: null,
         shut: false,
+        // the live region holds the strip's sentence only while it is being announced
+        speaking: false,
         _returnFocus: null,
+        _saidTimer: null,
 
         init() {
             const onRefused = (event) => {
                 event.preventDefault(); // Livewire's own box stays shut
                 this.refused(event.detail);
             };
+            const onOpen = () => this.opened();
             window.addEventListener('bs-site-closed', onRefused);
-            this.destroy = () => window.removeEventListener('bs-site-closed', onRefused);
+            window.addEventListener('bs-site-open', onOpen);
+            this.destroy = () => {
+                window.clearTimeout(this._saidTimer);
+                window.removeEventListener('bs-site-closed', onRefused);
+                window.removeEventListener('bs-site-open', onOpen);
+            };
         },
 
-        refused({ reader, person }) {
+        // `from`: what held the focus when the refused request was sent (the wait turns a button off,
+        // which drops its focus).
+        refused({ reader, person, from }) {
             const first = this.kind === null;
             const kind = reader === 'owner' || reader === 'member' ? reader : 'closed';
             const changed = kind !== this.kind;
             this.kind = kind;
             if (first || (this.shut && person)) {
                 this.shut = false;
-                this._returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+                this._returnFocus = [from, document.activeElement].find((el) => el instanceof HTMLElement && el !== document.body) ?? null;
                 this.focusFirst();
-            } else if (!this.shut && changed) {
-                this.focusFirst(); // the buttons were redrawn
+            } else if (changed) {
+                if (this.shut) {
+                    this.speak(); // the strip says something else now
+                } else {
+                    this.focusFirst(); // the buttons were redrawn
+                }
             }
         },
 
+        // An update sent after the last refusal went through: the website is open again.
+        opened() {
+            const boxWasUp = this.kind !== null && !this.shut;
+            this.kind = null;
+            this.shut = false;
+            if (boxWasUp) {
+                this.giveBack();
+            }
+        },
+
+        later(run) {
+            this.$nextTick(() => window.setTimeout(run, TRAP_STARTS_MS));
+        },
+
         focusFirst() {
-            this.$nextTick(() => this.$refs.dlg?.querySelector('[data-te-first]')?.focus());
+            this.later(() => this.$refs.dlg?.querySelector('[data-te-first]')?.focus());
+        },
+
+        giveBack() {
+            const back = this._returnFocus;
+            this._returnFocus = null;
+            this.later(() => back?.isConnected && back.focus());
         },
 
         close() {
             this.shut = true;
-            const back = this._returnFocus;
-            this._returnFocus = null;
-            this.$nextTick(() => back?.isConnected && back.focus());
+            this.speak();
+            this.giveBack();
+        },
+
+        speak() {
+            this.speaking = false;
+            window.clearTimeout(this._saidTimer);
+            this.$nextTick(() => {
+                this.speaking = true;
+                this._saidTimer = window.setTimeout(() => {
+                    this.speaking = false;
+                }, SAID_MS);
+            });
+        },
+
+        // In the page builder the strip lies along the bottom edge and the builder ends above it (the two
+        // stylesheets), so they follow its height as it wraps; gone with the strip.
+        measureStrip(strip) {
+            if (typeof window.ResizeObserver !== 'function') {
+                return;
+            }
+            const root = document.documentElement.style;
+            new window.ResizeObserver(() => {
+                if (strip.isConnected && strip.offsetHeight > 0) {
+                    root.setProperty('--stale-strip-h', strip.offsetHeight + 'px');
+                } else {
+                    root.removeProperty('--stale-strip-h');
+                }
+            }).observe(strip);
         },
 
         reload() {
@@ -733,20 +809,31 @@ document.addEventListener('alpine:init', () => {
     window.Alpine.data('bsWiped', wipedNotice);
 });
 
+// Refusals that named a reader so far. Only an update sent after the last of them shows, by going
+// through, that the website is open again.
+let refusals = 0;
+
 // A Livewire answer is a request the server counted; a 419 means the form token expired with the
 // session — open "Phiên đã hết hạn" (which signs in again and comes back) instead of Livewire's box.
 document.addEventListener('livewire:init', () => {
     window.Livewire.interceptRequest(({ request, onResponse, onError }) => {
         const person = askedByPerson(request?.messages); // judged as it is sent, not when it is answered
+        const from = document.activeElement; // read before the wait turns the pressed button off
+        const sentAfter = refusals;
         onResponse(({ response }) => {
             if (signedIn && keptAlive(response.status)) {
                 markActivity();
             }
+            if (refusals > 0 && sentAfter === refusals && response.ok && !response.redirected) {
+                window.dispatchEvent(new CustomEvent('bs-site-open'));
+            }
         });
-        onError(({ response, preventDefault }) => {
+        onError(({ response, body, preventDefault }) => {
             const reader = response.status === 403 ? response.headers?.get('X-Bs-Site-Closed') : null;
             if (reader) {
-                const refused = new CustomEvent('bs-site-closed', { cancelable: true, detail: { reader, person } });
+                refusals++;
+                window.bsClosedRefusal = body; // the caller's own catch of this answer says nothing more (page builder)
+                const refused = new CustomEvent('bs-site-closed', { cancelable: true, detail: { reader, person, from } });
                 if (!window.dispatchEvent(refused)) {
                     preventDefault();
                 }

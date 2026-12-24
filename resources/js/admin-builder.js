@@ -1142,6 +1142,10 @@ export function builder(cfg) {
             if (!d) {
                 return;
             }
+            // a key, a click or «add here» on the page in the frame is the member's own action (admin-session.js)
+            if (['key', 'select', 'insert'].includes(d.type)) {
+                window.bsPersonActed?.();
+            }
             if (d.type === 'ready') {
                 clearTimeout(this._timer);
                 clearTimeout(this._slow);
@@ -1459,6 +1463,10 @@ export function builder(cfg) {
         // A call of the editor that did not come back (Livewire rejects it: no connection, an expired
         // session, no right any more, a server fault): said at the bottom, in plain words, until closed
         lost(err) {
+            // the website stopped being open: the frame's box says so (admin-session.js), not «no right»
+            if (err?.status === 403 && typeof err.body === 'string' && err.body === globalThis.window?.bsClosedRefusal) {
+                return;
+            }
             const code = err && typeof err === 'object' && Number.isInteger(err.status) ? err.status : null;
             const key = code === null || code === 0 ? 'call_lost' : ([403, 404, 419].includes(code) ? 'err_' + code : 'call_error');
             this.toast = { text: this.say(key), tone: 'error', seq: ++this.toastSeq };

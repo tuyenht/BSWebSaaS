@@ -739,6 +739,8 @@ final class AdminErrorPages
             $headers[self::SITE_CLOSED_HEADER] = $e->siteStatus === 'paused'
                 ? app(ResumePausedSite::class)->openTabReader($request)
                 : 'closed';
+        } elseif ($livewire && $e instanceof HttpExceptionInterface && isset($e->getHeaders()[self::SITE_CLOSED_HEADER])) {
+            $headers[self::SITE_CLOSED_HEADER] = 'closed'; // a support session ended because the website is not open
         }
 
         $inShell = $page['inShell'] === true && ! $livewire && Auth::user() instanceof User

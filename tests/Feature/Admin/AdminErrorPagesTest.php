@@ -89,6 +89,12 @@ function assertNoLeak(string $html): void
     }
 }
 
+/** The page without the support link of the «website paused» box, which every page of the admin's frame carries. */
+function errorPageWithoutSiteClosedBox(string $html): string
+{
+    return (string) preg_replace('#<template x-if="kind === \'closed\'">.*?</template>#s', '', $html);
+}
+
 it('shows "no permission" inside the admin frame with the member\'s role and who may', function (): void {
     errorMember('editor', ['menus.manage']);
     $member = errorMember('media-only', ['media.view']);
@@ -452,7 +458,7 @@ it('shows a fault with a short reference and support, and nothing internal', fun
     $member = errorMember();
     config(['support.mailbox' => 'help@example.test']);
 
-    $html = $this->actingAs($member)->get('http://a.test/admin/_fault/boom')->assertStatus(500)->getContent();
+    $html = errorPageWithoutSiteClosedBox((string) $this->actingAs($member)->get('http://a.test/admin/_fault/boom')->assertStatus(500)->getContent());
 
     expect($html)
         ->toContain('data-te-page="e500"')
@@ -866,7 +872,7 @@ it('offers the upgrade on a section outside the plan only while the platform inv
     $member = errorMember($maySee ? 'manager' : 'editor', $permissions);
     errorMember('site-boss', ['settings.manage']);
 
-    $html = (string) $this->actingAs($member)->get('http://a.test/admin/_fault/shop')->assertForbidden()->getContent();
+    $html = errorPageWithoutSiteClosedBox((string) $this->actingAs($member)->get('http://a.test/admin/_fault/shop')->assertForbidden()->getContent());
     app(UpgradeInvitation::class)->set(false);
 
     expect($html)->toContain('data-te-page="lock"', e(__('errors.lock.up_title', ['module' => 'Sản phẩm'])), e(__('errors.lock.benefit_catalog')))
