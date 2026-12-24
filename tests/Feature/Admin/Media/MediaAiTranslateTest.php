@@ -334,12 +334,12 @@ it('refuses the whole run before any word is spent when its languages need more 
         maiLanguages('en', 'ja');
         $page = maiOpen($user, $file);
         $got = maiFill($page, $file->ulid, 'en', ['ja']);
-        expect($got['message'])->toBe(__('entries.ai.err_quota', ['words' => $one * 2, 'left' => $one * 2 - 1]))->and(maiCharged())->toBe(0);
+        expect($got['message'])->toBe(__('entries.ai.err_quota_month', ['words' => $one * 2, 'left' => $one * 2 - 1]))->and(maiCharged())->toBe(0);
         TextTranslationAgent::assertNeverPrompted();
 
         expect(maiFill($page, $file->ulid, 'en')['ok'])->toBeTrue()
             // one language took its words; the other no longer fits
-            ->and(maiFill($page, $file->ulid, 'ja')['message'])->toBe(__('entries.ai.err_quota', ['words' => $one, 'left' => $one - 1]))
+            ->and(maiFill($page, $file->ulid, 'ja')['message'])->toBe(__('entries.ai.err_quota_month', ['words' => $one, 'left' => $one - 1]))
             ->and(maiCharged())->toBe($one);
     });
 });
@@ -475,6 +475,22 @@ it('opens to words bought once on a plan without AI words', function (): void {
         app(UpgradeInvitation::class)->set(true);
         $page = maiOpen($user, $file)->assertSeeHtml('data-ai-translate')->assertSee('Còn 100 từ AI');
         expect(maiFill($page, $file->ulid, 'en')['left'])->toBe(100 - AiWordQuota::words([MAI_ALT, MAI_TITLE]));
+    });
+});
+
+it('names the bought words in what is left when they are too few for the whole run', function (): void {
+    maiFake();
+    $user = maiUser();
+    $file = maiFile();
+    $one = AiWordQuota::words([MAI_ALT, MAI_TITLE]);
+    aiWordsPlan(0);
+    maiLot($one + 1);
+    app(Tenancy::class)->enter(1, function () use ($user, $file, $one): void {
+        maiLanguages('en', 'ja');
+        expect(maiFill(maiOpen($user, $file), $file->ulid, 'en', ['ja'])['message'])
+            ->toBe(__('entries.ai.err_quota', ['words' => $one * 2, 'left' => $one + 1]))
+            ->and(maiCharged())->toBe(0);
+        TextTranslationAgent::assertNeverPrompted();
     });
 });
 

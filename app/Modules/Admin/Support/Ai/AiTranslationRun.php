@@ -285,9 +285,9 @@ final readonly class AiTranslationRun
             $total += AiWordQuota::words(array_values(array_unique(self::openTexts($form, $source, $code))));
         }
         if ($after !== []) {
-            $left = $this->quota->state()['left'];
-            if ($total > $left) {
-                return self::unfilled(__('entries.ai.err_quota', ['words' => self::number($total), 'left' => self::number($left)]));
+            $state = $this->quota->state();
+            if ($total > $state['left']) {
+                return self::unfilled(AiWordsShort::tooFew($total, $state));
             }
         }
 
