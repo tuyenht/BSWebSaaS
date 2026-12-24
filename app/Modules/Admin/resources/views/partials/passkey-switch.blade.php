@@ -17,8 +17,7 @@
             <span class="{{ $chip }} bg-surface-muted text-text-muted" data-passkey-chip="off"><x-bs-admin::icon name="ri-checkbox-blank-circle" class="{{ $small }}" />{{ __('admin.adv.sp.chip_off') }}</span>
         @endif
         <span class="inline-flex min-h-hit shrink-0 items-center">
-            <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $passkeyOn ? 'true' : 'false' }}" aria-labelledby="pw-first-h" aria-describedby="pw-first-d"
-                    @if ($locked) disabled aria-disabled="true" @else wire:click="togglePasskey" @endif></button>
+            <x-bs-admin::switch :checked="$passkeyOn" :disabled="$locked" aria-labelledby="pw-first-h" aria-describedby="pw-first-d" wire:click="togglePasskey" />
         </span>
     </div>
     <p class="m-0 max-w-[46rem] text-text [text-wrap:pretty]" id="pw-first-d">{{ $lead }}</p>
