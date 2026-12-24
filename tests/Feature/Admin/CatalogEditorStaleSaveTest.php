@@ -4,6 +4,7 @@ use App\Modules\Admin\Livewire\Catalog\Editor;
 use App\Modules\Admin\Support\Catalog\ProductLastSave;
 use App\Modules\Admin\Support\Catalog\ProductVersion;
 use App\Modules\Catalog\Actions\RenameProduct;
+use App\Modules\Catalog\Exceptions\ProductsReadOnlyException;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductTranslationDraft;
 use App\Modules\Cms\Models\Taxonomy;
@@ -14,6 +15,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -490,6 +492,29 @@ it('keeps offering what the first «Lấy bản mới» replaced after a second 
         $this->actingAs($b);
         $mine->call('save')->call('takeNewer')->assertSet('name', 'Đồ gá kẹp')
             ->call('undoLast')->assertSet('name', 'Đồ gá hàn khung')->assertSet('summary', 'Tóm tắt của Hà')->assertSet('price', '900.000');
+    });
+});
+
+it('keeps the form as it was when the plan stops taking products in the middle of a save', function (): void {
+    [, $b] = pssMembers();
+
+    app(Tenancy::class)->enter(1, function () use ($b): void {
+        $product = pssProduct();
+        $stops = fn (): never => throw new ProductsReadOnlyException('Gói không có sản phẩm');
+
+        Event::listen('eloquent.updating: '.Product::class, $stops);
+        $mine = pssOpen($b, $product)->set('name', '  Tên đang gõ ')->set('price', '900.000')->call('publish')
+            ->assertSet('status', 'draft')->assertSet('saveFailed', true)->assertSet('ulid', $product->ulid)
+            ->assertDispatched('bs-toast', text: 'Gói không có sản phẩm');
+        expect(trim($mine->get('name')))->toBe('Tên đang gõ')
+            ->and($product->fresh()->status)->toBe('draft')
+            ->and($product->fresh()->price)->toBe(1000000);
+
+        // a product not made yet stays one: the next plain save does not create it on the website
+        Event::listen('eloquent.creating: '.Product::class, $stops);
+        Livewire::actingAs($b)->test(Editor::class)->set('name', 'Sản phẩm mới')->call('publish')
+            ->assertSet('ulid', null)->assertSet('status', 'draft')->assertSet('saveFailed', true);
+        expect(Product::query()->count())->toBe(1);
     });
 });
 

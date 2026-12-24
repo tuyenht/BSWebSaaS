@@ -2187,10 +2187,14 @@ final class Editor extends Component
                 $this->slug = '';
             }
             if ($e instanceof ProductsReadOnlyException) {
-                // the plan stopped taking product writes since the check above: said by exception()
+                // the plan stopped taking product writes since the check above: refused the same way
                 $this->fill($typed);
+                if (! $quiet || ! $this->saveFailed) {
+                    $this->sayPlanRefusal($e);
+                }
+                $this->saveFailed = true;
 
-                throw $e;
+                return false;
             }
             if ($e instanceof LangDraftChanged) {
                 // nothing written: the member reloads to see what the other tab left (said once by autosave)
