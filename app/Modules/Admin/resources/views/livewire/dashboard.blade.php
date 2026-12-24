@@ -432,11 +432,18 @@
                 </div>
             </section>
         @endif
+        {{-- With no support channel set the card promises none; it stays only for its «show again» buttons. --}}
+        @php
+            $helpSet = $help['tel'] !== '' || $help['zaloHref'] !== '' || $help['mailto'] !== '';
+        @endphp
+        @if ($helpSet || ($start !== null && $startHidden) || $ggAway)
         <section class="{{ $card }}" aria-labelledby="tq-h-help" data-guide="dash-help">
             <div class="{{ $ch }}"><h2 id="tq-h-help" class="{{ $h2 }}">{{ __('dash.help_title') }}</h2></div>
             <div class="flex min-w-0 flex-col gap-2 p-4">
-                <p class="{{ $ts }}">{{ __('dash.help_text') }}</p>
-                <x-bs-admin::support-rows :help="$help" />
+                @if ($helpSet)
+                    <p class="{{ $ts }}">{{ __('dash.help_text') }}</p>
+                    <x-bs-admin::support-rows :help="$help" />
+                @endif
                 @if ($start !== null && $startHidden)
                     <button type="button" wire:click="showStart" wire:loading.attr="disabled" wire:target="showStart"
                             class="min-h-hit self-start px-1 text-body font-semibold text-primary-text underline underline-offset-2">{{ __('dash.start_show') }}</button>
@@ -447,6 +454,7 @@
                 @endif
             </div>
         </section>
+        @endif
     </div>
 
     {{-- Duyệt bài · Bài của tôi · Nội dung gần đây --}}

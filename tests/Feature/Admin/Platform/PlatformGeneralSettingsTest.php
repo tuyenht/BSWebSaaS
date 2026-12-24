@@ -36,6 +36,7 @@ use Illuminate\Support\Facades\Route;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\Fixtures\StorefrontCards;
 
 /*
@@ -332,6 +333,14 @@ it('answers only a super_admin, on the page and in every action', function (?str
     app(PlatformAccess::class)->forgetMemo();
     $page->set('form.name', 'Không được')->assertForbidden();
 
+    // each public method refuses by itself, without the check every request starts with
+    foreach (['save' => [], 'resetChanges' => [], 'updated' => ['form.name']] as $method => $arguments) {
+        $screen = pgsForm(['name' => 'Không được'], pgsStaff())->instance();
+        $this->actingAs($user);
+        app(PlatformAccess::class)->forgetMemo();
+        expect(fn () => $screen->{$method}(...$arguments))->toThrow(fn (HttpException $e) => expect($e->getStatusCode())->toBe(403));
+    }
+
     expect(pgsRow())->toBeNull();
 })->with(['support' => ['support'], 'billing' => ['billing'], 'a website owner' => [null]]);
 
@@ -376,7 +385,10 @@ it('writes no empty e-mail link anywhere once the support e-mail is hidden', fun
 
     foreach (['/admin', '/admin/media'] as $path) {
         $html = (string) $this->actingAs($owner)->get('http://a.test'.$path)->assertOk()->getContent();
-        expect($html)->not->toContain('href="mailto:', 'href="tel:', 'zalo.me/')->not->toContain('data-guide-support');
+        // one call per word: `not` with several passes as soon as one of them is absent
+        foreach (['mailto:', 'href="tel:', 'zalo.me/', 'data-guide-support', e(__('dash.help_text'))] as $absent) {
+            expect($html)->not->toContain($absent);
+        }
     }
     expect(Blade::render('<x-bs-admin::plan-lock />'))->not->toContain('mailto:');
 

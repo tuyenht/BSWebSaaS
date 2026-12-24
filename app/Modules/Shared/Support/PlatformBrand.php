@@ -54,8 +54,8 @@ final class PlatformBrand
     /** Whether this unit of work leaves the database alone. */
     private bool $offDatabase = false;
 
-    /** Whether this unit of work changed the row in a transaction still open: only the database knows it then. */
-    private bool $changing = false;
+    /** Writes of the row by this unit of work whose transaction is still open: only the database knows it then. */
+    private int $openWrites = 0;
 
     public function __construct(private readonly Cache $cache) {}
 
@@ -114,10 +114,15 @@ final class PlatformBrand
     public function forget(): void
     {
         $this->row = null;
-        $this->changing = true;
+        $this->openWrites++;
+        // only this write: one rolled back to a savepoint may leave an earlier one open
+        DB::afterRollBack(function (): void {
+            $this->row = null;
+            $this->openWrites = max(0, $this->openWrites - 1);
+        });
         DB::afterCommit(function (): void {
             $this->row = null;
-            $this->changing = false;
+            $this->openWrites = 0;
             try {
                 $this->cache->forget(self::CACHE_KEY);
             } catch (Throwable $e) {
@@ -172,13 +177,13 @@ final class PlatformBrand
     private function row(): array
     {
         // while the write is open nothing is remembered either: it may still be rolled back
-        return $this->changing ? $this->load() : $this->row ??= $this->load();
+        return $this->openWrites > 0 ? $this->load() : $this->row ??= $this->load();
     }
 
     /** @return array<string, mixed> */
     private function load(): array
     {
-        $kept = $this->changing && ! $this->offDatabase ? null : $this->kept();
+        $kept = $this->openWrites > 0 && ! $this->offDatabase ? null : $this->kept();
         if ($kept !== null) {
             $age = now()->getTimestamp() - $kept['at'];
             if ($this->offDatabase || ($age >= 0 && $age < self::FRESH)) {
@@ -196,7 +201,7 @@ final class PlatformBrand
 
             return $kept['value'] ?? [];
         }
-        if (! $this->changing) {
+        if ($this->openWrites === 0) {
             try {
                 $this->cache->put(self::CACHE_KEY, ['at' => now()->getTimestamp(), 'value' => $row], self::KEEP);
             } catch (Throwable $e) {

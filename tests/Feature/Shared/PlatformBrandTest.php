@@ -205,9 +205,50 @@ it('leaves the shared copy as it was when the write is rolled back', function ()
     } catch (RuntimeException) {
     }
 
-    expect(Cache::get(PB_CACHE))->toBe($before)
-        ->and(app(PlatformBrand::class)->name())->toBe('Máy chủ')
-        ->and(pbNext()->name())->toBe('Máy chủ');
+    expect(Cache::get(PB_CACHE))->toBe($before);
+    Cache::forget(PB_CACHE);
+    $reads = $this->reads;
+    // the same request remembers and shares the row again: one read for every value
+    expect(pbAll(app(PlatformBrand::class)))->toBe(PB_SERVER)->and($this->reads)->toBe($reads + 1)
+        ->and(pbNext()->name())->toBe('Máy chủ')->and($this->reads)->toBe($reads + 1);
+});
+
+it('shares nothing while an earlier write is still open after a later one was undone', function (): void {
+    DB::transaction(function (): void {
+        app(PlatformSettings::class)->put(PlatformBrand::GROUP, PlatformBrand::KEY, ['name' => 'Lần một']);
+        try {
+            DB::transaction(function (): void {
+                app(PlatformSettings::class)->put(PlatformBrand::GROUP, PlatformBrand::KEY, ['name' => 'Lần hai']);
+                throw new RuntimeException('only the second');
+            });
+        } catch (RuntimeException) {
+        }
+        expect(app(PlatformBrand::class)->name())->toBe('Lần một')->and(Cache::get(PB_CACHE))->toBeNull();
+    });
+
+    expect(pbNext()->name())->toBe('Lần một');
+});
+
+it('names the sender of an error notice without asking the database, which may be what failed', function (): void {
+    $prefix = enableMonitoring();
+    config(['mail.mailers.monitoring.from.name' => '']);
+    pbElsewhere('{"name":"Đã lưu"}');
+    pbNext();
+    pbBreakDatabase();
+
+    try {
+        report(new RuntimeException('the database does not answer'));
+        sendMonitoringNotices();
+        expect(monitoringMails()[0]->getFrom()[0]->getName())->toBe('Máy chủ')->and($this->reads)->toBe(0);
+
+        Cache::put(PB_CACHE, ['at' => now()->subHour()->getTimestamp(), 'value' => ['name' => 'Đã lưu']], 600);
+        app()->forgetScopedInstances();
+        report(new LogicException('another fault'));
+        sendMonitoringNotices();
+        expect(monitoringMails()[1]->getFrom()[0]->getName())->toBe('Đã lưu');
+    } finally {
+        forgetMonitoringKeys($prefix);
+    }
 });
 
 it('is a new reader for every request', function (): void {

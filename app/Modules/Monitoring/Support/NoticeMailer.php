@@ -160,7 +160,12 @@ final readonly class NoticeMailer
         $mailer = self::mailerName();
         $from = Cast::string(config("mail.mailers.{$mailer}.from.address"));
         $name = Cast::string(config("mail.mailers.{$mailer}.from.name"));
-        $name = $name !== '' ? $name : (app(PlatformBrand::class)->name() ?: Cast::string(config('app.name')));
+        if ($name === '') {
+            // the notice may be about the database itself: never wait for it to learn a name
+            $brand = app(PlatformBrand::class);
+            $brand->stayOffDatabase();
+            $name = $brand->name() ?: Cast::string(config('app.name'));
+        }
         $to = self::recipients();
 
         $this->mail->mailer($mailer)->raw($body, function (Message $message) use ($from, $name, $to, $subject): void {
