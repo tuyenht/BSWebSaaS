@@ -155,6 +155,14 @@ final class ScreenGuide
             'steps' => ['packs' => 'tabs', 'prices' => 'tabs', 'addons' => 'tabs'],
             'faq' => 2,
         ],
+        'payments' => [
+            'perms' => [['platform.billing.manage', 'p1']],
+            'steps' => ['find' => 'search', 'record' => 'row-record', 'review' => 'tabs'],
+            'faq' => 2,
+            'list' => ['record'],
+            // a member who only reads payments has no «Ghi nhận tiền»
+            'need' => ['record' => 'platform.billing.manage'],
+        ],
     ];
 
     /**

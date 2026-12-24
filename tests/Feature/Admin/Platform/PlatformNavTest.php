@@ -95,11 +95,11 @@ it('groups the console nav under headings with an icon per link, in the design o
         ->toBe([__('admin.platform_nav_customers'), __('admin.platform_nav_plans'), __('admin.platform_nav_operations')]);
 
     $links = array_merge(...array_map(fn (NavSection $s): array => $s->items, $sections));
-    expect(array_map(fn (NavItem $i): string => $i->key, $links))->toBe(['tenants', 'sites', 'plans', 'pricing', 'audit', 'support', 'settings'])
+    expect(array_map(fn (NavItem $i): string => $i->key, $links))->toBe(['tenants', 'sites', 'plans', 'pricing', 'payments', 'audit', 'support', 'settings'])
         ->and(array_map(fn (NavItem $i): ?string => $i->icon, $links))
-        ->toBe(['ri-building-2', 'ri-window', 'ri-price-tag-3', 'ri-calendar-schedule', 'ri-file-shield-2', 'ri-login-circle', 'ri-settings-3'])
+        ->toBe(['ri-building-2', 'ri-window', 'ri-price-tag-3', 'ri-calendar-schedule', 'ri-bank-card', 'ri-file-shield-2', 'ri-login-circle', 'ri-settings-3'])
         ->and(array_map(fn (NavItem $i): ?string => $i->url, $links))
-        ->toBe([route('platform.tenants.index'), route('platform.sites.index'), route('platform.plans.index'), route('platform.pricing.index'), route('platform.audit.index'), route('platform.support.index'), route('platform.settings.email')]);
+        ->toBe([route('platform.tenants.index'), route('platform.sites.index'), route('platform.plans.index'), route('platform.pricing.index'), route('platform.payments.index'), route('platform.audit.index'), route('platform.support.index'), route('platform.settings.email')]);
 });
 
 it('marks only the current page link active, its detail and sibling pages included', function (string $route, string $active): void {
@@ -116,6 +116,7 @@ it('marks only the current page link active, its detail and sibling pages includ
     'support sessions' => ['platform.support.index', 'support'],
     'plan editor' => ['platform.plans.edit', 'plans'],
     'price board' => ['platform.pricing.index', 'pricing'],
+    'payments' => ['platform.payments.index', 'payments'],
     'security settings' => ['platform.settings.security', 'settings'],
 ]);
 
@@ -128,7 +129,9 @@ it('drops a heading whose links the operator may not see', function (): void {
         ->and($sections[1]->key)->toBe('plans');
 
     expect(array_map(fn (NavSection $s): string => $s->key, app(PlatformNav::class)->sections(navAs('support'), null)))
-        ->toBe(['customers', 'operations']);
+        ->toBe(['customers', 'plans', 'operations'])
+        // support reads customers' payments, and nothing else of that heading
+        ->and(array_map(fn (NavItem $i): string => $i->key, app(PlatformNav::class)->sections(navAs('support'), null)[1]->items))->toBe(['payments']);
 });
 
 it('returns no sections for a guest', function (): void {
