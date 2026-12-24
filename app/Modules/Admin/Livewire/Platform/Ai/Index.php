@@ -43,6 +43,7 @@ final class Index extends Component
     {
         abort_unless(in_array($tab, $this->allowedTabs(), true), 403);
         $this->tab = $tab;
+        $this->keepFocus();
     }
 
     public function splitBy(string $by): void
@@ -55,6 +56,7 @@ final class Index extends Component
     public function retry(): void
     {
         abort_if($this->allowedTabs() === [], 403);
+        $this->keepFocus();
     }
 
     public function render(): View
@@ -73,7 +75,7 @@ final class Index extends Component
                 $read = $data->catalog($this->tab === AiConsoleAccess::ROUTES);
                 if ($this->tab === AiConsoleAccess::OVERVIEW) {
                     $cost = $data->monthCost();
-                    $split = $data->monthSplit($this->by);
+                    $split = $data->monthSplit($this->by, $cost);
                 }
                 $catalog = $read;
             } catch (QueryException $e) {
@@ -94,6 +96,12 @@ final class Index extends Component
         $view->title(__('admin.aic.title'));
 
         return $view;
+    }
+
+    /** The pressed button may be gone from the new content: the open tab takes the focus then. */
+    private function keepFocus(): void
+    {
+        $this->dispatch('aic-focus', id: 'ai-panel-tab-'.$this->tab);
     }
 
     /** @return list<string> */

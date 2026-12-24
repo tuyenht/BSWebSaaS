@@ -6,6 +6,7 @@ use App\Modules\Admin\Livewire\Platform\Ai\Index;
 use App\Modules\Admin\Models\Ai\AiModelChannel;
 use App\Modules\Admin\Models\Ai\AiProvider;
 use App\Modules\Admin\Models\Ai\AiTaskRoute;
+use App\Modules\Admin\Support\Ai\AiQuotaBook;
 use App\Modules\Admin\Support\Ai\Console\AiConsoleAccess;
 use App\Modules\Admin\Support\Ai\Console\AiConsoleData;
 use App\Modules\Admin\Support\Ai\Console\AiMoney;
@@ -118,6 +119,20 @@ it('gives each staff group its own tabs and refuses the others, whatever is aske
     aicScreen($support)->call('retry')->assertForbidden();
 });
 
+it('gives the support staff no cost figure, whatever is asked', function (): void {
+    $this->travelTo('2026-12-20 05:00:00');
+    $this->seed(AiCatalogSeeder::class);
+    aicMonthly(1, '2026-12-01', 7_770_000);
+    aicDaily(AiQuotaBook::ENV_CHANNEL, 'translate', '2026-12-05', 7_770_000);
+    $support = aicPerson('support');
+
+    // the same address shows the figure to the billing staff
+    $this->actingAs(aicPerson('billing'))->get($this->host.'/ai')->assertOk()->assertSee('7,77 USD');
+    $this->flushSession();
+    $this->actingAs($support)->get($this->host.'/ai?tab=overview')->assertOk()->assertDontSee(' USD')->assertDontSee('7770000');
+    aicScreen($support)->set('tab', 'models')->set('by', 'job')->assertDontSee(' USD')->assertDontSee('7770000');
+});
+
 it('counts a permission the database does not hold yet as not given', function (): void {
     DB::connection('pgsql_admin')->table('permissions')->whereIn('name', ['platform.ai.manage', 'platform.ai.view'])->delete();
     app(PermissionRegistrar::class)->forgetCachedPermissions();
@@ -152,13 +167,61 @@ it('splits the month by provider and by job, stripes and short texts together, d
     aicDaily($claude, 'rewrite', '2026-12-02', 100_000, 3);
     aicDaily($claude, 'translate', '2026-11-30', 7_000_000);
     aicDaily($image, 'image_generate', '2026-12-03', 530_000);
+    aicMonthly(1, '2026-12-01', 730_000);
 
     $data = app(AiConsoleData::class);
-    expect($data->monthSplit('provider'))->toBe([['key' => 'OpenAI', 'micro' => 530_000], ['key' => 'Anthropic', 'micro' => 200_000]])
-        ->and($data->monthSplit('job'))->toBe([['key' => 'image', 'micro' => 530_000], ['key' => 'label', 'micro' => 200_000]]);
+    $named = fn (string $key, int $micro): array => ['kind' => 'named', 'key' => $key, 'micro' => $micro];
+    expect($data->monthSplit('provider', 730_000))->toBe([$named('OpenAI', 530_000), $named('Anthropic', 200_000)])
+        ->and($data->monthSplit('job', 730_000))->toBe([$named('image', 530_000), $named('label', 200_000)]);
 
     $html = aicScreen($this->admin)->assertSee('0,530 USD')->call('splitBy', 'job')->html();
     expect($html)->toMatch('~'.__('admin.aic.bar_image').'.*0,530 USD.*'.__('admin.aic.bar_label').'.*0,200 USD~s');
+});
+
+it('names the calls through the shared connection, and the lines always add up to the total', function (): void {
+    $this->travelTo('2026-12-20 05:00:00');
+    $this->seed(AiCatalogSeeder::class);
+    $claude = aicChannel('anthropic', 'claude-haiku-4-5-20251001');
+    aicDaily(AiQuotaBook::ENV_CHANNEL, 'translate', '2026-12-05', 1_200_000);
+    aicDaily(AiQuotaBook::ENV_CHANNEL, 'seo_pair', '2026-12-06', 300_000);
+    aicDaily($claude->id, 'translate', '2026-12-06', 100_001);
+    aicDaily(987_654, 'translate', '2026-12-06', 40_000); // a channel the catalog no longer holds
+    aicMonthly(1, '2026-12-01', 2_000_000);
+
+    $data = app(AiConsoleData::class);
+    $total = $data->monthCost();
+    expect($data->monthSplit('provider', $total))->toBe([
+        ['kind' => 'shared', 'key' => '', 'micro' => 1_500_000],
+        ['kind' => 'named', 'key' => 'Anthropic', 'micro' => 100_001],
+        ['kind' => 'rest', 'key' => '', 'micro' => 399_999],
+    ])->and($data->monthSplit('job', $total))->toBe([
+        ['kind' => 'named', 'key' => 'translate', 'micro' => 1_340_001],
+        ['kind' => 'named', 'key' => 'seo', 'micro' => 300_000],
+        ['kind' => 'rest', 'key' => '', 'micro' => 359_999],
+    ]);
+    foreach (['provider', 'job'] as $by) {
+        expect(array_sum(array_column($data->monthSplit($by, $total), 'micro')))->toBe(2_000_000);
+    }
+
+    aicScreen($this->admin)->assertSeeInOrder([__('admin.aic.split_shared'), '1,5 USD', 'Anthropic', '0,100 USD', __('admin.aic.split_rest'), '0,400 USD']);
+});
+
+it('draws a month whose cost has no split yet as one line, and no line below nothing', function (): void {
+    $this->travelTo('2026-11-30 18:30:00'); // 01:30 on 1 December in Vietnam, still November in UTC
+    $this->seed(AiCatalogSeeder::class);
+    aicDaily(AiQuotaBook::ENV_CHANNEL, 'translate', '2026-11-30', 640_000);
+    aicMonthly(1, '2026-12-01', 640_000);
+    $data = app(AiConsoleData::class);
+
+    foreach (['provider', 'job'] as $by) {
+        expect($data->monthSplit($by, $data->monthCost()))->toBe([['kind' => 'rest', 'key' => '', 'micro' => 640_000]])
+            ->and($data->monthSplit($by, 0))->toBe([]);
+    }
+    aicScreen($this->admin)->assertSee(__('admin.aic.split_rest'))->assertSee('0,640 USD');
+
+    // a call settled between the two reads: the split is ahead of the total, which stays as it was read
+    aicDaily(AiQuotaBook::ENV_CHANNEL, 'translate', '2026-12-01', 700_000);
+    expect($data->monthSplit('provider', 640_000))->toBe([['kind' => 'shared', 'key' => '', 'micro' => 700_000]]);
 });
 
 it('names what needs attention from the catalog', function (): void {
@@ -166,16 +229,42 @@ it('names what needs attention from the catalog', function (): void {
     $this->seed(AiCatalogSeeder::class);
     AiTaskRoute::query()->delete();
     AiTaskRoute::query()->create(['task' => 'translate', 'position' => 1, 'model_id' => aicChannel('anthropic', 'claude-haiku-4-5-20251001')->model_id, 'params' => ['max_tokens' => 1000]]);
+    AiTaskRoute::query()->create(['task' => 'seo_pair', 'position' => 1, 'model_id' => aicChannel('gemini', 'gemini-3.6-flash')->model_id, 'params' => ['max_tokens' => 1000]]);
 
     aicScreen($this->admin)
         ->assertSee(__('admin.aic.attn_data', ['name' => 'OpenAI']))
         ->assertSee(__('admin.aic.attn_one_provider', ['name' => __('admin.aic.job_translate')]))
-        ->assertSee(__('admin.aic.attn_no_route', ['name' => __('admin.aic.job_image')]))
+        ->assertSee(__('admin.aic.attn_no_route', ['name' => __('admin.aic.job_seo')]))
+        ->assertDontSee(__('admin.aic.attn_no_route', ['name' => __('admin.aic.job_image')])) // no route was entered for it
         ->assertSee(__('admin.aic.attn_price', ['name' => 'Gemini 3.6 Flash', 'date' => '01/01/2027']))
         ->assertSee('1,5 / 7,5 USD mỗi triệu token vào / ra')
         ->assertSee(__('admin.aic.go_models'));
 
     aicScreen(aicPerson('billing'))->assertDontSee(__('admin.aic.go_models'));
+});
+
+it('says nothing about routes while none is entered, and that every job has one only when it is so', function (): void {
+    $this->travelTo('2027-02-01 05:00:00'); // no dated price to come
+    $this->seed(AiCatalogSeeder::class);
+    AiTaskRoute::query()->delete();
+    AiProvider::query()->update(['no_training' => true, 'dpa_signed_at' => '2026-12-01']);
+    $attention = fn (): array => app(AiConsoleData::class)->catalog()->attention();
+
+    expect($attention())->toBe([]);
+    aicScreen($this->admin)->assertSee(__('admin.aic.attention_none'))->assertDontSee(__('admin.aic.attention_none_routes'));
+
+    // every task on two running providers
+    AiProvider::query()->update(['status' => 'active']);
+    AiModelChannel::query()->update(['status' => 'active']);
+    $claude = aicChannel('anthropic', 'claude-haiku-4-5-20251001')->model_id;
+    foreach (array_diff(AiTaskRoute::TASKS, ['rewrite']) as $task) {
+        AiTaskRoute::query()->create(['task' => $task, 'position' => 1, 'model_id' => $claude, 'params' => ['max_tokens' => 1000]]);
+    }
+    expect($attention())->toBe([]);
+    aicScreen($this->admin)->assertDontSee(__('admin.aic.attention_none_routes')); // «Viết lại» has no route
+
+    AiTaskRoute::query()->create(['task' => 'rewrite', 'position' => 1, 'model_id' => $claude, 'params' => ['max_tokens' => 1000]]);
+    aicScreen($this->admin)->assertSee(__('admin.aic.attention_none'))->assertSee(__('admin.aic.attention_none_routes'));
 });
 
 it('lists the providers with their keys counted, never shown', function (): void {
@@ -191,7 +280,7 @@ it('lists the providers with their keys counted, never shown', function (): void
 
     aicScreen($this->admin, 'providers')
         ->assertSee(__('admin.aic.models_keys', ['models' => 3, 'keys' => 1]))
-        ->assertSee(__('admin.aic.takes_no_calls'))->assertSee(__('admin.aic.data_missing'))
+        ->assertSee(__('admin.aic.paused'))->assertSee(__('admin.aic.data_missing'))
         ->assertDontSee('zq9')->assertDontSee('cipher-text');
 });
 
@@ -222,6 +311,26 @@ it('lists each job with its route, the newest eval score and what cannot run', f
         ->assertSee(__('admin.aic.cannot_run', ['model' => 'Gemini 3.6 Flash']))->assertSee(__('admin.aic.no_eval'))
         ->assertSee(__('admin.aic.fallback', ['n' => 1]))
         ->assertSee(__('admin.aic.book_words'))->assertSee(__('admin.aic.book_images'));
+});
+
+it('keeps the name of a routed model whose channels are all retired', function (): void {
+    $this->seed(AiCatalogSeeder::class);
+    AiTaskRoute::query()->delete();
+    $flash = aicChannel('gemini', 'gemini-3.6-flash');
+    AiTaskRoute::query()->create(['task' => 'translate', 'position' => 1, 'model_id' => $flash->model_id, 'params' => ['max_tokens' => 1000]]);
+    AiModelChannel::query()->where('model_id', $flash->model_id)->update(['status' => 'retired']);
+
+    aicScreen($this->admin, 'routes')->assertSee(__('admin.aic.cannot_run', ['model' => 'Gemini 3.6 Flash']));
+});
+
+it('dims what is on screen while it reads, and hands the focus to the open tab when the pressed button is gone', function (): void {
+    $this->seed(AiCatalogSeeder::class);
+
+    aicScreen($this->admin)->assertSeeHtml('wire:loading.delay.class="opacity-60"')->assertDontSeeHtml('wire:loading.delay.class="hidden"')
+        ->assertSeeHtml('x-on:aic-focus.window')->assertSeeHtml('id="ai-panel-tab-models"')
+        ->call('openTab', 'models')->assertDispatched('aic-focus', id: 'ai-panel-tab-models')
+        ->call('retry')->assertDispatched('aic-focus', id: 'ai-panel-tab-models')
+        ->call('splitBy', 'job')->assertNotDispatched('aic-focus');
 });
 
 it('says the figures did not load, and reads them again on request', function (): void {
@@ -266,9 +375,11 @@ it('reads each tab in a fixed number of queries, however much is stored', functi
 
         return count($catalog);
     };
+    $claude = aicChannel('anthropic', 'claude-haiku-4-5-20251001');
+    AiTaskRoute::query()->create(['task' => 'translate', 'position' => 1, 'model_id' => $claude->model_id, 'params' => ['max_tokens' => 1000]]);
     $before = $count();
 
-    $claude = aicChannel('anthropic', 'claude-haiku-4-5-20251001');
+    AiTaskRoute::query()->create(['task' => 'translate', 'position' => 2, 'model_id' => aicChannel('gemini', 'gemini-3.6-flash')->model_id, 'params' => ['max_tokens' => 1000]]);
     foreach (range(1, 12) as $i) {
         $provider = $claude->provider->replicate(['ulid']);
         $provider->forceFill(['name' => 'Nhà cung cấp '.$i, 'org_ref' => 'org-'.$i, 'second_org_ack_by' => $this->admin->id, 'second_org_ack_at' => now(), 'second_org_ack_text_version' => 1])->save();

@@ -35,7 +35,8 @@
     };
     $empty = $catalog !== null && $manages && $catalog->providers->isEmpty();
 @endphp
-<div class="@container/ai flex flex-col gap-4">
+<div class="@container/ai flex flex-col gap-4" x-data
+     x-on:aic-focus.window="$nextTick(() => requestAnimationFrame(() => { const at = document.activeElement; if (! at || at === document.body) document.getElementById($event.detail.id)?.focus(); }))">
     @if ($tabs === [])
         <h1 class="sr-only">{{ __('admin.aic.title') }}</h1>
         <div class="flex flex-col items-start gap-3 {{ $card }} px-4 py-5">
@@ -47,16 +48,12 @@
         <x-bs-admin::screen-head :title="__('admin.aic.title')" :crumb="[['label' => __('admin.aic.title')]]" :desc="__('admin.aic.desc')" />
         <x-bs-admin::count-tabs :tabs="$tabRow" :active="$tab" action="openTab" panel="ai-panel" :label="__('admin.aic.tabs_label')" />
 
-        <div class="hidden {{ $card }}" wire:loading.delay.class.remove="hidden" wire:target="openTab,splitBy,retry">
-            <div class="flex flex-col gap-3 p-4" aria-hidden="true">
-                @foreach (['w-2/5', 'w-5/6', 'w-2/3', 'w-3/5'] as $w)
-                    <div class="h-3.5 {{ $w }} rounded bg-surface-hover"></div>
-                @endforeach
-            </div>
-            <p class="sr-only" role="status">{{ __('admin.aic.loading') }}</p>
-        </div>
+        <p wire:loading.delay wire:target="openTab,splitBy,retry" class="sr-only" role="status">{{ __('admin.aic.loading') }}</p>
 
-        <div id="ai-panel" role="tabpanel" aria-labelledby="ai-panel-tab-{{ $tab }}" class="flex min-w-0 flex-col gap-4" wire:loading.delay.class="hidden" wire:target="openTab,splitBy,retry">
+        {{-- Dimmed, never hidden, while it reads: the pressed button keeps the focus. The key replaces the content
+             of another tab or state whole, so a button that is gone has lost the focus, and aic-focus gives it to the open tab. --}}
+        <div id="ai-panel" role="tabpanel" aria-labelledby="ai-panel-tab-{{ $tab }}" class="flex min-w-0 flex-col gap-4 transition-opacity" wire:key="ai-panel-{{ $catalog === null ? 'error' : $tab }}"
+             wire:loading.delay.class="opacity-60" wire:target="openTab,splitBy,retry">
             @if ($catalog === null)
                 <div class="flex flex-col items-start gap-3 {{ $card }} px-4 py-5" role="alert">
                     <h2 class="{{ $h2 }}">{{ __('admin.aic.error_title') }}</h2>
@@ -110,7 +107,7 @@
                         <div class="flex flex-col gap-2.5 p-4">
                             @foreach ($split as $bar)
                                 <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5 @min-[30rem]/ai:grid-cols-[minmax(7.5rem,11.25rem)_minmax(0,1fr)_minmax(5.5rem,auto)]">
-                                    <span class="min-w-0 text-body [overflow-wrap:anywhere]">{{ $by === Data::BY_JOB ? __('admin.aic.bar_'.$bar['key']) : $bar['key'] }}</span>
+                                    <span class="min-w-0 text-body [overflow-wrap:anywhere]">{{ $bar['kind'] !== Data::NAMED ? __('admin.aic.split_'.$bar['kind']) : ($by === Data::BY_JOB ? __('admin.aic.bar_'.$bar['key']) : $bar['key']) }}</span>
                                     <div class="order-3 col-span-full h-3 overflow-hidden rounded-sm bg-surface-hover @min-[30rem]/ai:order-none @min-[30rem]/ai:col-span-1" aria-hidden="true"><i class="block h-full rounded-sm bg-accent" style="width:{{ max(2, intdiv($bar['micro'] * 100, $most)) }}%"></i></div>
                                     <b class="text-end font-semibold tabular-nums text-text-strong">{{ AiMoney::usd($bar['micro']) }}</b>
                                 </div>
@@ -128,7 +125,7 @@
                         </div>
                         <div class="px-4 py-1.5">
                             @if ($attention === [])
-                                <p class="{{ $sub }} py-2.5">{{ __('admin.aic.attention_none') }}</p>
+                                <p class="{{ $sub }} py-2.5">{{ __('admin.aic.attention_none') }}@if ($catalog->everyJobRuns()) {{ __('admin.aic.attention_none_routes') }}@endif</p>
                             @endif
                             @foreach ($attention as $item)
                                 @php
@@ -177,9 +174,6 @@
                             </div>
                             <div>
                                 <x-bs-admin::badge :color="$paused ? 'secondary' : 'success'" soft pill><x-bs-admin::icon :name="$paused ? 'ri-pause-circle' : 'ri-checkbox-circle'" />{{ __($paused ? 'admin.aic.paused' : 'admin.aic.running') }}</x-bs-admin::badge>
-                                @if ($paused)
-                                    <p class="{{ $sub }}">{{ __('admin.aic.takes_no_calls') }}</p>
-                                @endif
                             </div>
                             <div><x-bs-admin::badge :color="$ok ? 'success' : 'warning'" soft pill><x-bs-admin::icon :name="$ok ? 'ri-shield-check' : 'ri-shield-keyhole'" />{{ __($ok ? 'admin.aic.data_ok' : 'admin.aic.data_missing') }}</x-bs-admin::badge></div>
                         </div>
@@ -219,7 +213,10 @@
                             <div class="{{ $head }}">
                                 <div class="min-w-0 flex-[1_1_13.75rem]">
                                     <h2 class="m-0 flex items-center gap-1.5 text-[calc(0.9375rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong" id="ai-job-{{ $job }}"><x-bs-admin::icon :name="$jobIcons[$job]" :class="$glyph" />{{ __('admin.aic.job_'.$job) }}</h2>
-                                    <p class="{{ $sub }}">{{ __('admin.aic.job_'.$job.'_desc') }}</p>
+                                    {{-- only the jobs whose button exists today --}}
+                                    @if (in_array($job, ['translate', 'seo'], true))
+                                        <p class="{{ $sub }}">{{ __('admin.aic.job_'.$job.'_desc') }}</p>
+                                    @endif
                                 </div>
                                 <x-bs-admin::badge :color="$job === 'image' ? 'primary' : 'info'" soft pill>{{ __($job === 'image' ? 'admin.aic.book_images' : 'admin.aic.book_words') }}</x-bs-admin::badge>
                             </div>
