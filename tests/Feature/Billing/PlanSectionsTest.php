@@ -1058,12 +1058,24 @@ describe('the posts screens over a section the plan does not give', function ():
         // a member who may only read the list has neither: the name is no link there, and one in an open section
         $this->member = pscMember(['entries.view']);
         $list('posts')->assertSee('Bài đã có')->assertDontSeeHtml('href="/bai-'.$live->id.'"')->assertDontSeeHtml($preview($live));
-        $list('services')->assertSeeHtml('href="/bai-'.$shown->id.'"');
+        foreach (['services', 'moi-bai'] as $section) {
+            $list($section)->assertDontSeeHtml('href="/bai-'.$live->id.'"')->assertSeeHtml('href="/bai-'.$shown->id.'"');
+        }
         $this->member = pscMember();
 
         config(['tenancy.writes_by_plan' => false]);
         $list('posts')->assertDontSeeHtml($preview($live));
         $form($live)->assertViewHas('publicUrl', fn (?string $url): bool => $url !== null);
+    });
+
+    it('open in the form to read, never in the builder', function (): void {
+        $open = fn (Entry $post) => pscIn(fn () => Livewire::withQueryParams(['builder' => '1'])->actingAs($this->member)->test(Editor::class, ['ulid' => $post->ulid]));
+        $shut = pscPost($this->news);
+        $free = pscPost($this->services);
+
+        $form = $open($shut)->assertSet('builderOpen', false);
+        pscIn(fn () => $form->call('openBuilder')->assertReturned(null)->assertSet('builderOpen', false));
+        $open($free)->assertSet('builderOpen', true);
     });
 
     it('bring back from the Trash only what went there a moment ago', function (): void {

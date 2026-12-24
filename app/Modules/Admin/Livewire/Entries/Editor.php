@@ -906,8 +906,9 @@ final class Editor extends Component
         $this->saved = $this->tracked();
         $this->guideDue = true;
         $this->readLangBar($entry);
-        // an address with ?builder=1 opens a saved entry in the builder (a new one is saved first: openBuilder)
-        $this->builderOpen = $this->ulid !== null && request()->query('builder') === '1';
+        // an address with ?builder=1 opens a saved entry in the builder (a new one is saved first: openBuilder);
+        // a post of a section the plan does not give is read in the form, where nothing can be changed
+        $this->builderOpen = $this->ulid !== null && $this->sectionShut === null && request()->query('builder') === '1';
         // a page band led text opens there as its layout, as openBuilder opens it: the band and the text
         // (design 07), so the first draw already holds the builder's forms
         if ($this->builderOpen && $this->prose && $this->proseHead !== null) {
@@ -1665,6 +1666,11 @@ final class Editor extends Component
     public function openBuilder(): ?string
     {
         $this->authorizeEditing();
+        if ($this->sectionShut !== null) {
+            $this->builderOpen = false;
+
+            return null;
+        }
         if ($this->ulid === null) {
             if (trim($this->title) === '') {
                 $this->builderOpen = false;
