@@ -207,7 +207,7 @@ final readonly class Tenancy
      * Run $callback inside each site's context in turn — the entry point for background work that
      * sweeps every site (retention, cleanup…), so feature modules never walk the site registry
      * themselves. Every call gets its own transaction, exactly like enter(); hence never call this
-     * inside a transaction. Returns how many sites went by without a fault.
+     * inside a transaction. Returns how many sites went by without a failure (one left for later is among them).
      *
      * A fault in one site's work rolls that site back, is reported once with the site id
      * (SiteWorkFailed), and the sweep goes on; after the last site it throws SitesFailed. Three more
@@ -349,9 +349,19 @@ final readonly class Tenancy
             }
         }
 
-        // a listener that faults just before the COMMIT: Laravel counts the transaction as ended and sends
-        // no ROLLBACK, so the database itself is asked
-        $open = $fault !== null && ! $this->endUncounted($connection);
+        // a listener that faults just before a COMMIT, seen by nobody when the step caught it: Laravel
+        // counts the transaction as ended and sends no ROLLBACK, so the database itself is asked
+        $open = false;
+        $left = $this->uncounted($connection);
+        if ($left !== null) {
+            $fault ??= new LogicException('A step after the commit left a transaction open.');
+
+            try {
+                $open = ! $left->rollBack();
+            } catch (PDOException) {
+                $open = true;
+            }
+        }
 
         if ($fault !== null) {
             for ($cause = $fault; $cause !== null; $cause = $cause->getPrevious()) {
@@ -394,19 +404,12 @@ final readonly class Tenancy
         return $connection instanceof TrackedPostgresConnection ? $connection->session() : null;
     }
 
-    /** End a transaction the database still holds though Laravel counts none; false when it could not be ended. */
-    private function endUncounted(Connection $connection): bool
+    /** The handle that still holds a transaction though Laravel counts none, or null. */
+    private function uncounted(Connection $connection): ?PDO
     {
         $pdo = $connection->getRawPdo();
-        if ($connection->transactionLevel() > 0 || ! $pdo instanceof PDO || ! $pdo->inTransaction()) {
-            return true;
-        }
 
-        try {
-            return $pdo->rollBack();
-        } catch (PDOException) {
-            return false;
-        }
+        return $connection->transactionLevel() === 0 && $pdo instanceof PDO && $pdo->inTransaction() ? $pdo : null;
     }
 
     /**

@@ -18,7 +18,7 @@ final class SitesFailed extends RuntimeException
 
     /**
      * @param  non-empty-list<int>  $siteIds  the websites whose work failed, in the order visited
-     * @param  int  $done  how many websites went by without a fault. Work that was kept can belong to
+     * @param  int  $done  how many websites did not fail, those left for a later run included. Work that was kept can belong to
      *                     a failed one too (a step after its commit faulted): count it in eachSite's $kept
      */
     public function __construct(public readonly array $siteIds, public readonly int $done, SiteWorkFailed $first)

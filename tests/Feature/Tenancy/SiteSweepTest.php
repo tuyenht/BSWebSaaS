@@ -214,29 +214,37 @@ it('rolls back a transaction a step after the commit left open, and keeps the wo
         ->and(sweepStoredProbes())->toBe([1 => 'site 1', 2 => 'site 2', 3 => 'site 3']);
 });
 
-it('ends the transaction a fault just before the commit leaves in the database, and does the next sites', function (): void {
+it('ends the transaction a fault just before the commit leaves in the database, and does the next sites', function (bool $caughtLater): void {
     Exceptions::fake();
     $site = 0;
     $faulted = false;
-    Event::listen(TransactionCommitting::class, function () use (&$site, &$faulted): void {
-        if ($site === 2 && ! $faulted) {
+    $armed = ! $caughtLater;
+    Event::listen(TransactionCommitting::class, function () use (&$site, &$faulted, &$armed): void {
+        if ($site === 2 && $armed && ! $faulted) {
             $faulted = true;
 
             throw new RuntimeException('before the commit');
         }
     });
 
-    $seen = siteSweepOutcome(function (int $siteId) use (&$site): void {
+    $seen = siteSweepOutcome(function (int $siteId) use (&$site, &$armed, $caughtLater): void {
         $site = $siteId;
+        if ($caughtLater && $siteId === 2) {
+            DB::afterCommit(function () use (&$armed): void {
+                $armed = true;
+                rescue(fn () => DB::transaction(fn () => DB::select('select 1')), report: false);
+            });
+        }
     });
 
     expect($faulted)->toBeTrue()
         ->and($seen['failure'])->toBeInstanceOf(SitesFailed::class)
+        ->and($seen['failure']->siteIds)->toBe([2])
         ->and($seen['visited'])->toBe([1, 2, 3])
-        ->and($seen['kept'])->toBe([1, 3])
+        ->and($seen['kept'])->toBe($caughtLater ? [1, 2, 3] : [1, 3])
         ->and($seen['levels'])->toBe([1, 1, 1])
-        ->and(sweepStoredProbes())->toBe([1 => 'site 1', 3 => 'site 3']);
-});
+        ->and(sweepStoredProbes())->toBe($caughtLater ? [1 => 'site 1', 2 => 'site 2', 3 => 'site 3'] : [1 => 'site 1', 3 => 'site 3']);
+})->with(['in the work\'s own transaction' => false, 'in a step after it, which caught the fault' => true]);
 
 it('gives a site another turn, in a transaction of its own, while kept asks for one', function (): void {
     Exceptions::fake();
