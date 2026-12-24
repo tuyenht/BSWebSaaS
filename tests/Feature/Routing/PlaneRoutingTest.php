@@ -160,6 +160,15 @@ it('keeps the console host\'s open (no sign-in) routes to an exact list', functi
         ->all();
 
     expect($open)->toBe([
+        // what an application asks before anybody signs in; the consent page itself needs a sign-in. A call
+        // to a website's MCP server (mcp.site, beside its two "method not allowed") proves itself by its token
+        'mcp.metadata.resource',
+        'mcp.metadata.server',
+        'mcp.oauth.register',
+        'mcp.oauth.token',
+        'mcp.site',
+        'mcp/sites/{ulid}',
+        'mcp/sites/{ulid}',
         'platform.admin-address',
         'platform.admin-unknown',
         'platform.bot-check', // JSON only: a signed challenge for the page's own script, limited per visitor
@@ -169,6 +178,8 @@ it('keeps the console host\'s open (no sign-in) routes to an exact list', functi
         'platform.otp.challenge',
         'platform.password.request',
         'platform.password.reset',
+        'platform.price-page',
+        'platform.price-page.en',
         'platform.session.expired',
         'platform.session.state',
         'platform.staff.accept',   // the mailed invitation link, before the person has an account

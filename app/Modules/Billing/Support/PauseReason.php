@@ -37,11 +37,7 @@ final readonly class PauseReason
     public function latest(int $siteId): ?PauseRecord
     {
         try {
-            $pause = DB::transaction(static fn (): ?AuditLog => AuditLog::query()
-                ->where('site_id', $siteId)
-                ->whereIn('action', [PauseIdleTrialSites::AUDIT, TrialSiteGuard::AUDIT])
-                ->orderByDesc('created_at')->orderByDesc('id')
-                ->first(['action', 'meta', 'created_at']));
+            $pause = $this->newest($siteId);
         } catch (QueryException $e) {
             report($e);
 
@@ -54,6 +50,27 @@ final readonly class PauseReason
         $days = $pause->action === PauseIdleTrialSites::AUDIT ? Cast::int($pause->meta['days'] ?? config('trial.idle_pause_days')) : 0;
 
         return new PauseRecord($pause->created_at, $days < 1 ? null : $days);
+    }
+
+    /**
+     * Whether the newest pause of website $siteId on record is the idle one. Unlike latest(), a record that
+     * cannot be read throws, so a queued job is tried again instead of taking it for another reason.
+     *
+     * @throws QueryException
+     */
+    public function newestIsIdle(int $siteId): bool
+    {
+        return $this->newest($siteId)?->action === PauseIdleTrialSites::AUDIT;
+    }
+
+    /** The newest pause row, read in a savepoint: a failure leaves the caller's transaction usable. */
+    private function newest(int $siteId): ?AuditLog
+    {
+        return DB::transaction(static fn (): ?AuditLog => AuditLog::query()
+            ->where('site_id', $siteId)
+            ->whereIn('action', [PauseIdleTrialSites::AUDIT, TrialSiteGuard::AUDIT])
+            ->orderByDesc('created_at')->orderByDesc('id')
+            ->first(['action', 'meta', 'created_at']));
     }
 
     /**

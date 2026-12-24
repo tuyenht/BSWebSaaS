@@ -64,7 +64,7 @@ final class Proration
     }
 
     /** $numerator / $denominator rounded half up, for $numerator ≥ 0 and $denominator > 0. */
-    private static function halfUp(int $numerator, int $denominator): int
+    public static function halfUp(int $numerator, int $denominator): int
     {
         return intdiv(2 * $numerator + $denominator, 2 * $denominator);
     }
