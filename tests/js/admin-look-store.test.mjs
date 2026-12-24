@@ -14,7 +14,8 @@ registerHooks({
         : next(name, context)),
 });
 
-const blade = readFileSync(new URL('../../app/Modules/Admin/resources/views/partials/theme-boot.blade.php', import.meta.url), 'utf8');
+const blade = readFileSync(new URL('../../app/Modules/Admin/resources/views/partials/theme-boot.blade.php', import.meta.url), 'utf8')
+    .replace(/\{\{--[\s\S]*?--\}\}/g, ''); // Blade's comments never reach the page
 const boot = blade.match(/window\.__adminPendingLook = [\s\S]*?(?=<\/script>)/)?.[0];
 assert.ok(boot, 'the boot script is in the blade');
 
