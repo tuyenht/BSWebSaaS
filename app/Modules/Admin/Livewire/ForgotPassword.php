@@ -15,7 +15,9 @@ use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\LimiterGiveBack;
 use App\Modules\Tenancy\Context\CurrentSite;
+use Closure;
 use Illuminate\Contracts\Auth\PasswordBroker;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\RateLimiter;
@@ -53,6 +55,9 @@ final class ForgotPassword extends Component
     /** Every reply waits at least this long (microseconds); see submit(). */
     public const int REPLY_FLOOR_US = 1_000_000;
 
+    /** Every ask also spends at least this long after its commit (microseconds); see sendLink(). */
+    public const int QUEUE_FLOOR_US = 100_000;
+
     /** Floored replies one source address may start per minute, on each of the two pages. */
     public const int FLOORS_PER_IP_MINUTE = 10;
 
@@ -76,10 +81,10 @@ final class ForgotPassword extends Component
         $this->validateOrFocus(['email' => 'required|email'], ['email' => Str::lower(__('auth.email_label'))]);
 
         // Every way out below (capped, unknown address, not a member here, a repeated ask inside the
-        // broker's throttle, a link made and queued) answers after the same floor, so the reply time
-        // tells nobody whether an address has an account or belongs to this website. The floor sits
-        // well above the slowest way (one Argon2id hash of the token, its row, the queue push, and
-        // the broker's own 200 ms box).
+        // broker's throttle, a link made) answers after the same floor, so the reply time tells nobody
+        // whether an address has an account or belongs to this website. The floor sits well above the
+        // slowest way (one Argon2id hash of the token, its row, and the broker's own 200 ms box); the
+        // queue push waits for the commit, behind a floor of its own (sendLink).
         if (self::tooFast('admin-forgot-ip-minute:')) {
             $this->addError('email', __('auth.too_many_attempts', ['seconds' => RateLimiter::availableIn(self::fastKey('admin-forgot-ip-minute:'))]));
 
@@ -126,8 +131,28 @@ final class ForgotPassword extends Component
      * that asks for one, per email+IP and per IP), to an account that may enter this website, with a
      * safe host for the link. Every other way out sends nothing and returns the same, so a caller's
      * reply says nothing about the address. The caller wraps it in the reply floor.
+     *
+     * The mail is queued once the request commits (at once with no open transaction): a link whose token
+     * was rolled back would open nothing. That push falls after the caller's floor, so every ask, mail
+     * or not, spends the same short floor there: it would otherwise tell an account by its extra time.
      */
     public static function sendLink(string $email): void
+    {
+        $queue = self::prepareLink($email);
+
+        DB::afterCommit(static function () use ($queue): void {
+            app(Timebox::class)->call(static function () use ($queue): void {
+                $queue?->__invoke();
+            }, self::QUEUE_FLOOR_US);
+        });
+    }
+
+    /**
+     * Writes the token and composes its mail when sendLink() should send one.
+     *
+     * @return (Closure(): void)|null queues the mail; null when nothing is to be sent
+     */
+    private static function prepareLink(string $email): ?Closure
     {
         $ip = ClientAddress::current();
         $key = 'admin-forgot:'.sha1(Str::lower($email).'|'.$ip);
@@ -137,7 +162,7 @@ final class ForgotPassword extends Component
         if (RateLimiter::tooManyAttempts($key, self::MAX_PER_EMAIL) || RateLimiter::tooManyAttempts($ipKey, self::MAX_PER_IP)) {
             Audit::record('auth.password.forgot_throttled', ['actor_label' => $email]);
 
-            return;
+            return null;
         }
 
         RateLimiter::hit($key, 3600);
@@ -147,7 +172,7 @@ final class ForgotPassword extends Component
         // of theirs stays valid).
         $user = Password::broker()->getUser(['email' => $email]);
         if (! $user instanceof User || ! self::mayResetHere($user)) {
-            return;
+            return null;
         }
 
         // The link is composed HERE, in the request — the queued notification runs in a worker
@@ -164,24 +189,25 @@ final class ForgotPassword extends Component
             ]);
             Audit::record('auth.password.reset_send_failed', ['actor_label' => $email]);
 
-            return;
+            return null;
         }
 
         // The account's own hour, shared by every address and host: counted before the broker is asked
         // (one atomic increment, so two asks at once cannot both take the last mail) and given back on
         // every way out that sends nothing (past the cap, an ask the broker holds back inside its minute,
-        // a send that throws), so only mails sent count. Keyed on the account, however its address was
+        // a send that throws, a request that is rolled back), so only mails sent count. Keyed on the account, however its address was
         // typed; past it, the same reply and no new token (the last link stays valid).
         $accountKey = 'admin-forgot-account:'.sha1('user|'.Cast::int($user->getKey()));
         if (RateLimiter::hit($accountKey, 3600) > self::MAX_PER_ACCOUNT) {
             LimiterGiveBack::apply($accountKey, 1);
             Audit::record('auth.password.forgot_throttled', ['actor_label' => $email]);
 
-            return;
+            return null;
         }
 
+        $queue = null;
         try {
-            $status = Password::sendResetLink(['email' => $email], function (User $user, string $token): void {
+            $status = Password::sendResetLink(['email' => $email], static function (User $user, string $token) use (&$queue, $accountKey): void {
                 $notification = (new ResetPasswordLinkNotification(AdminPlane::accountRoute('password.reset', [
                     'token' => $token,
                     'email' => $user->getEmailForPasswordReset(),
@@ -189,7 +215,16 @@ final class ForgotPassword extends Component
                 $notification->actorId = $user->id;
                 $notification->locale(app()->getLocale()); // the language of the screen that asked
 
-                $user->notify($notification);
+                $queue = static function () use ($user, $notification, $accountKey): void {
+                    try {
+                        $user->notify($notification);
+                    } catch (Throwable $e) {
+                        // the same reply as for every other address; the failure is in the log
+                        report($e);
+                        rescue(static fn () => LimiterGiveBack::apply($accountKey, 1));
+                    }
+                };
+                DB::afterRollBack(static fn () => rescue(static fn () => LimiterGiveBack::apply($accountKey, 1)));
             });
         } catch (Throwable $e) {
             LimiterGiveBack::apply($accountKey, 1);
@@ -198,7 +233,11 @@ final class ForgotPassword extends Component
         }
         if ($status !== PasswordBroker::RESET_LINK_SENT) {
             LimiterGiveBack::apply($accountKey, 1);
+
+            return null;
         }
+
+        return $queue;
     }
 
     /** No website (the platform console) serves every account; a website only its members. */

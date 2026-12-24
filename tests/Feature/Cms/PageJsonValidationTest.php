@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Cms\Validation\ValidPageJson;
+use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\SchemaHtml;
@@ -340,4 +341,36 @@ describe('formatted text (html props)', function (): void {
         // Sanitizing is the body casts' job (ADR-19 pt 3), never the validator's.
         expect(validateBlocks([['type' => 'richtext_html', 'props' => ['html' => '<p onclick="x">a</p><script>1</script>']]])->passes())->toBeTrue();
     });
+});
+
+it('takes blocks and the items of a block only as lists, inner lists too', function (): void {
+    registerSchemaBlock('test_rows', [
+        'rows' => ['type' => 'list', 'of' => [
+            'title' => ['type' => 'text'],
+            'tags' => ['type' => 'list', 'of' => ['type' => 'text']],
+        ]],
+    ]);
+    $row = fn (array $rows): array => ['type' => 'test_rows', 'props' => ['rows' => $rows]];
+    $refused = __('entries.err_block_props_invalid', ['type' => 'test_rows']);
+
+    expect(validateBlocks([$row([['title' => 'A', 'tags' => ['x', 'y']], ['title' => 'B']]), $row([])])->passes())->toBeTrue()
+        ->and(validateBlocks([$row(['k' => ['title' => 'A']])])->errors()->first('blocks'))->toBe($refused)
+        ->and(validateBlocks([$row([1 => ['title' => 'A']])])->errors()->first('blocks'))->toBe($refused)
+        ->and(validateBlocks([$row([['title' => 'A', 'tags' => [2 => 'x']]])])->errors()->first('blocks'))->toBe($refused)
+        ->and(validateBlocks([3 => $row([])])->errors()->first('blocks'))->toBe(__('entries.err_blocks_invalid'));
+});
+
+it('passes blocks with other keys once they are numbered, an unknown block kept as it is', function (): void {
+    $blocks = [
+        4 => ['type' => 'faq', 'props' => ['items' => ['b' => ['q' => 'Một?', 'a' => 'Có'], 'a' => ['q' => 'Hai?', 'a' => 'Có']]]],
+        9 => ['type' => 'richtext', 'props' => ['paragraphs' => [1 => 'Đoạn']]],
+    ];
+    $numbered = BlockLists::blocks($blocks);
+
+    expect($numbered)->toBe([
+        ['type' => 'faq', 'props' => ['items' => [['q' => 'Một?', 'a' => 'Có'], ['q' => 'Hai?', 'a' => 'Có']]]],
+        ['type' => 'richtext', 'props' => ['paragraphs' => ['Đoạn']]],
+    ])
+        ->and(validateBlocks($numbered)->passes())->toBeTrue()
+        ->and(BlockLists::blocks([$unknown = ['type' => 'not_a_block', 'props' => ['items' => ['k' => 1]]], 'text']))->toBe([$unknown, 'text']);
 });

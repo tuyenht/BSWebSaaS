@@ -11,6 +11,7 @@ use App\Modules\Cms\Console\FlushEntryViews;
 use App\Modules\Cms\Console\OpenLegalDocumentSections;
 use App\Modules\Cms\Console\PruneEntryRevisions;
 use App\Modules\Cms\Console\PublishDueEntries;
+use App\Modules\Cms\Console\PurgeEditSessions;
 use App\Modules\Cms\Console\PurgeTrashedEntries;
 use App\Modules\Cms\Console\PurgeTrashedMenuItems;
 use App\Modules\Cms\Console\PurgeTrashedRedirects;
@@ -55,6 +56,7 @@ use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\CategoryItemCounts;
 use App\Modules\Cms\Support\CategoryPublicCounts;
 use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Cms\Support\EditPresence;
 use App\Modules\Cms\Support\EntryBytesReconciler;
 use App\Modules\Cms\Support\EntryCountsReconciler;
 use App\Modules\Cms\Support\EntryCoverUsage;
@@ -96,6 +98,9 @@ final class CmsServiceProvider extends ServiceProvider
         // EntryReviewReach memoizes per request which stages each member acts on; scoped with the
         // section and limit memos it reads, so a queue read in one request never answers for another.
         $this->app->scoped(EntryReviewReach::class);
+
+        // Who has what open in an editor: holds the request's website, so it is scoped with it.
+        $this->app->scoped(EditPresence::class);
 
         // The category totals' open bulk batches belong to one request or job; scoped so a batch
         // can never be carried into the next Octane operation.
@@ -208,6 +213,7 @@ final class CmsServiceProvider extends ServiceProvider
                 PurgeTrashedMenuItems::class,
                 PurgeTrashedEntries::class,
                 PurgeTrashedRedirects::class,
+                PurgeEditSessions::class,
                 CountWrongTemplates::class,
                 ReconcileCategoryCounts::class,
                 ReconcileCategoryPublicCounts::class,

@@ -634,10 +634,28 @@ s4() {
     SCHEMA=
     date +%s > "$STATE/s4-ok"
 }
-s5() { # from the merge to octane:reload in step 7 the old workers serve the new files: no slow call in between
+# The workers in service keep their classes in memory, but Blade compiles a view again as soon as its file is newer
+# than the compiled one: old workers would draw the new views, with calls and data only the new code has (an error
+# page to visitors until the reload). So the compiled views are dated ahead of the files about to land and stay in
+# use until view:clear, right before the reload. Left out: an admin view that Blaze folded a changed component into
+# is compiled again whatever its date.
+# $STATE/views-cleared: an earlier run stopped between that view:clear and the reload, so the old workers have compiled
+# the views of the other code since. Those are not held but dropped once the files have moved (drop_mixed_views).
+hold_views() {
+    local d=$PROD/storage/framework/views
+    if [ ! -d "$d" ]; then echo "LƯU Ý: không có $d: không giữ được giao diện đã dịch sẵn cho worker cũ"; return 0; fi
+    if [ ! -e "$STATE/views-cleared" ]; then find "$d" -maxdepth 1 -type f -name '*.php' -exec touch -c -d '+1 day' {} +; fi   # -c: one dropped meanwhile never comes back empty
+}
+drop_mixed_views() { if [ -e "$STATE/views-cleared" ]; then find "$PROD/storage/framework/views" -maxdepth 1 -type f -name '*.php' -delete; fi; }
+s5() { # from the merge to octane:reload in step 7 the old workers serve beside the new files: no slow call in between
     dump_fresh; need_state s4-ok 4
+    if [ "$(git -C "$PROD" rev-parse HEAD)" != "$TARGET" ]; then
+        hold_views
+        MIXED=1
+        git -C "$PROD" merge -q --ff-only "$TARGET"
+        drop_mixed_views
+    fi
     MIXED=1
-    [ "$(git -C "$PROD" rev-parse HEAD)" = "$TARGET" ] || git -C "$PROD" merge -q --ff-only "$TARGET"
     expect "commit prod" "$(git -C "$PROD" rev-parse HEAD)" "$TARGET"
     composer_install
 }
@@ -740,14 +758,18 @@ reload() { # reload [pre]: "pre" (step 7 only, never the rollback) runs ONEOFFS_
     # No compiled view crosses the reload. The admin components compile (Blaze) into calls only the code that
     # compiled them has, and a file compiled after its source counts as fresh to either version: old workers would
     # load files the new code cached, and after a rollback the old code would load files the outgoing workers
-    # compiled. So the views are left out of optimize, dropped again right after the reload (what the outgoing
-    # workers compiled until then), and cached once the new workers serve.
-    art view:clear
+    # compiled. So the views are left out of optimize, dropped right before the reload (until then the outgoing
+    # workers draw the ones hold_views kept) and again right after it (what they compiled in between), and cached
+    # once the new workers serve.
     art optimize --except=views
-    # a fresh artisan exec here runs the new code with the new config cache while the old workers still serve:
+    # a fresh artisan exec here runs the new code with the new config cache while the old workers still serve (it must
+    # draw no view: the compiled ones are still the old code's):
     # data the new code needs from its first request; what it writes must be harmless to the old code
     if [ "${1:-}" = pre ]; then for k in "${ONEOFFS_PRE[@]}"; do oneoff "$k" pre; done; fi
+    : > "$STATE/views-cleared"
+    art view:clear
     art octane:reload
+    rm -f "$STATE/views-cleared"
     art view:clear
     docker restart "${PREFIX}horizon" "${PREFIX}scheduler"
     SCHED_DOWN=
@@ -873,7 +895,10 @@ rollback() { # CODE only: the schema stays (expand-only migrations; step 4 prove
     # rollback, not even one that stops half-way
     rm -f "$STATE/data-ok" "$STATE/resanitize-ok"
     case "$head" in
-        "$TARGET") MIXED=1; git -C "$PROD" reset -q --hard "$OLD" ;;
+        "$TARGET") MIXED=1
+            hold_views || echo "CẢNH BÁO: chưa giữ được giao diện đã dịch sẵn; trong lúc lùi có trang có thể báo lỗi"   # never stops a rollback
+            git -C "$PROD" reset -q --hard "$OLD"
+            drop_mixed_views || echo "CẢNH BÁO: chưa xoá được giao diện dịch lẫn; trong lúc lùi có trang có thể báo lỗi" ;;
         "$OLD") echo "Code đã ở bản cũ: cài, build và nạp lại."; MIXED=1 ;;
         *) die "prod ở commit lạ $head" ;;
     esac
@@ -933,8 +958,8 @@ mode_plan() { # git only, on the dev repo; prod is never touched (docker/gh/ssh/
         note "3 kiểm chỉ đọc: chờ = ${#MIGRATIONS[@]} tệp mới, idle in transaction, chụp cấu trúc bảng"
         note "4 migrate từng tệp (code cũ vẫn phục vụ; tệp không khởi động lại PgBouncer không được đổi cột), rồi so cấu trúc bảng (bớt/đổi = đúng SCHEMA_REMOVED_OK), mọi trang của bước 0 như trước trên code cũ"
     else note "3–4 không có migration (chỉ kiểm không còn chờ)"; fi
-    note "5 đổi code + composer install · 6 pnpm install + build ($(wc -w <<< "$VITE") input), rồi đặt lại cạnh bản mới tệp CSS/JS của mọi bản build đã phục vụ trong $ASSET_KEEP_DAYS ngày (trang lưu ở Cloudflare hay tab đang mở vẫn đủ giao diện); build lỗi thì trả lại tệp và manifest đang phục vụ rồi dừng"
-    note "7 dừng lịch chạy nền, view:clear, optimize (trừ view),${ONEOFFS_PRE[*]:+ một lần trước khi nạp lại (code mới, worker cũ còn phục vụ): ${ONEOFFS_PRE[*]},} octane:reload, view:clear, khởi động lại horizon + scheduler$(restart_needed_plan && echo ', PgBouncer'), view:clear + view:cache, xếp việc xoá trang lưu ở Cloudflare$(case " $CLASSES " in *" permission "*) echo ', rbac:sync rồi octane:reload lần nữa' ;; esac)$(case " $CLASSES " in *" sanitizer "*) echo ", resanitize ${RESANITIZE}" ;; esac)${ONEOFFS[*]:+, một lần: ${ONEOFFS[*]}}"
+    note "5 giữ giao diện đã dịch sẵn cho worker cũ, đổi code + composer install · 6 pnpm install + build ($(wc -w <<< "$VITE") input), rồi đặt lại cạnh bản mới tệp CSS/JS của mọi bản build đã phục vụ trong $ASSET_KEEP_DAYS ngày (trang lưu ở Cloudflare hay tab đang mở vẫn đủ giao diện); build lỗi thì trả lại tệp và manifest đang phục vụ rồi dừng"
+    note "7 dừng lịch chạy nền, optimize (trừ view),${ONEOFFS_PRE[*]:+ một lần trước khi nạp lại (code mới, worker cũ còn phục vụ): ${ONEOFFS_PRE[*]},} view:clear, octane:reload, view:clear, khởi động lại horizon + scheduler$(restart_needed_plan && echo ', PgBouncer'), view:clear + view:cache, xếp việc xoá trang lưu ở Cloudflare$(case " $CLASSES " in *" permission "*) echo ', rbac:sync rồi octane:reload lần nữa' ;; esac)$(case " $CLASSES " in *" sanitizer "*) echo ", resanitize ${RESANITIZE}" ;; esac)${ONEOFFS[*]:+, một lần: ${ONEOFFS[*]}}"
     note "8 kiểm sau: trang như trước, CSS mới, lịch chạy (+${SCHEDULE_ADDED[*]:-} −${SCHEDULE_REMOVED[*]:-}), mật khẩu superuser, cached plan"
     echo "Dòng anh chạy (giữ nguyên; muốn chạy tiếp từ một bước thì thêm số bước trước dấu ;):"
     local envp=; [ "$dev" = /opt/bswebsaas/dev ] || envp="DEPLOY_DEV_REPO=$dev "
