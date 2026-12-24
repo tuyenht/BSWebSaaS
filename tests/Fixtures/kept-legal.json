@@ -1,0 +1,54 @@
+{
+    "about": "What the editor of a document on the website keeps on this device. tests/js/admin-kept.test.mjs checks that the browser's rule (valuesOf in resources/js/admin-kept.js) makes exactly «kept» of «form»; LegalDocumentEditorTest puts «kept» back into the real editor and saves it.",
+    "form": {
+        "title": "Quy chế gõ dở",
+        "slug": "",
+        "excerpt": "",
+        "seoTitle": "",
+        "seoDescription": "",
+        "focusKeyword": "",
+        "coverUlid": "",
+        "coverAlt": "",
+        "coverTouched": false,
+        "shareUlid": "",
+        "shareTouched": false,
+        "prose": true,
+        "bodyHtml": "<p>Nội dung gõ dở.</p>",
+        "legalNumber": "16/QĐ",
+        "legalIssued": "2026-05-05",
+        "legalEffective": "",
+        "legalIssuer": "Công ty Mẫu",
+        "legalValidity": "expired",
+        "legalFiles": [
+            "01HZZZZZZZZZZZZZZZZZZZZZZZ"
+        ],
+        "saved": {
+            "coverUlid": "",
+            "shareUlid": "",
+            "legalNumber": "15/QĐ",
+            "legalIssued": "2026-03-01",
+            "legalEffective": "2026-04-01",
+            "legalIssuer": "Công ty Mẫu",
+            "legalValidity": "in_force",
+            "legalFiles": "[]"
+        }
+    },
+    "kept": {
+        "title": "Quy chế gõ dở",
+        "slug": "",
+        "excerpt": "",
+        "seoTitle": "",
+        "seoDescription": "",
+        "focusKeyword": "",
+        "coverUlid": "",
+        "coverAlt": "",
+        "shareUlid": "",
+        "coverTouched": false,
+        "shareTouched": false,
+        "legalNumber": "16/QĐ",
+        "legalIssued": "2026-05-05",
+        "legalEffective": "",
+        "legalValidity": "expired",
+        "bodyHtml": "<p>Nội dung gõ dở.</p>"
+    }
+}
