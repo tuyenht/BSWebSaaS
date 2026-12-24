@@ -375,8 +375,8 @@ it('costs the same few statements whatever the number of websites, and none for 
     $many = $count();
     $kept = $count();
 
-    // four figures' reads, spared while they are kept
-    expect($many)->toBe($few)->and($few - $kept)->toBe(4)->and($few)->toBeLessThanOrEqual(13);
+    // four figures' reads, spared while they are kept; one of the rest is the console bell's unread count
+    expect($many)->toBe($few)->and($few - $kept)->toBe(4)->and($few)->toBeLessThanOrEqual(14);
 
     $dom = platOverviewPage($this, $super);
     expect($dom->querySelectorAll('[data-ov-group="wait"] li'))->toHaveCount(PlatformOverview::LISTED)
