@@ -12,6 +12,7 @@ use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Dom\HTMLDocument;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
 
 /*
@@ -117,6 +118,66 @@ it('finds the sentence whatever its letter case', function (): void {
     pprTool();
 
     expect(pprNote(pprMember()))->not->toBeNull();
+});
+
+it('finds the sentence as a visitor reads it, marks and all', function (string $sentence): void {
+    pprPage($sentence);
+    pprTool();
+
+    expect(pprNote(pprMember()))->not->toBeNull();
+})->with([
+    'the half about cookies taken out' => ['Website không dùng công cụ theo dõi hay phân tích hành vi người xem.'],
+    'bold in the editor' => ['Website <strong>không dùng</strong> công cụ theo dõi.'],
+    'bold in a plain text block' => ['Website **không** dùng công cụ theo dõi.'],
+    'spaces that do not break' => ["Website không\u{a0}dùng công cụ&nbsp;theo dõi."],
+]);
+
+it('leaves the model page\'s words of today alone', function (): void {
+    pprPage('Website có thể dùng công cụ đếm lượt xem và công cụ quảng cáo của bên khác, như Google, Facebook hoặc TikTok. Các công cụ này có thể đặt cookie trên trình duyệt của bạn.');
+    pprTool();
+
+    expect(pprNote(pprMember()))->toBeNull();
+});
+
+it('asks about the page and the words a Vietnamese reader is given, whatever the main language', function (): void {
+    $page = pprPage();   // published in Vietnamese only
+    pprTool();
+    DB::connection('pgsql_admin')->table('site_locales')->where('site_id', 1)->update(['is_default' => false]);
+    DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => true, 'enabled' => true, 'is_public' => true, 'created_at' => now(), 'updated_at' => now()]);
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->create([
+        'group_name' => PrivacyPolicyLink::SETTING_GROUP, 'key' => PrivacyPolicyLink::SETTING_KEY, 'value' => ['ulid' => $page->ulid],
+    ]));
+    Cache::flush();
+    $user = pprMember(['entries.edit.any']);
+
+    expect(pprNote($user))->toContain(pprSentence('admin.int.policy_fix'))
+        ->toContain('href="'.route('admin.entries.edit', ['ulid' => $page->ulid, 'locale' => 'vi']).'"');
+
+    DB::connection('pgsql_admin')->table('site_locales')->where('site_id', 1)->where('locale', 'vi')->update(['is_public' => false]);
+    Cache::flush();
+
+    expect(pprNote($user))->toBeNull();
+});
+
+it('costs the screen at most three statements when there is a page to correct', function (): void {
+    pprTool();
+    $user = pprMember(['entries.edit.any']);
+    $count = function () use ($user): int {
+        $queries = 0;
+        $listening = true;
+        DB::listen(function () use (&$queries, &$listening): void {
+            $queries += $listening ? 1 : 0;
+        });
+        pprNote($user);
+        $listening = false;
+
+        return $queries;
+    };
+    $count();   // the first opening fills the caches
+    $without = $count();
+    pprPage();
+
+    expect($count() - $without)->toBeLessThanOrEqual(3);
 });
 
 it('goes once the sentence is edited', function (): void {

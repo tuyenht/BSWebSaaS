@@ -309,11 +309,13 @@
                     </div>
                     @if ($policyNote !== null)
                         <div class="{{ $warnBox }} mb-2.5 flex-wrap gap-x-2.5" role="status" data-int-policy-note>
-                            <x-bs-admin::icon name="ri-file-warning" class="mt-px size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0" />
-                            <span class="min-w-0 flex-[1_1_14rem] wrap-anywhere">{{ __($policyNote['url'] === null ? 'admin.int.policy_ask' : 'admin.int.policy_fix', [
-                                'page' => $policyNote['title'],
-                                'tools' => \Illuminate\Support\Arr::join(array_map(IntegrationsSettings::toolName(...), $liveTools), __('guide.list.sep'), __('admin.int.list_and')),
-                            ]) }}</span>
+                            <span class="flex min-w-0 flex-[1_1_14rem] items-start gap-2.5">
+                                <x-bs-admin::icon name="ri-file-warning" class="mt-px size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0" />
+                                <span class="min-w-0 flex-1 wrap-anywhere">{{ __($policyNote['url'] === null ? 'admin.int.policy_ask' : 'admin.int.policy_fix', [
+                                    'page' => $policyNote['title'],
+                                    'tools' => \Illuminate\Support\Arr::join(array_map(IntegrationsSettings::toolName(...), $liveTools), __('guide.list.sep'), __('admin.int.list_and')),
+                                ]) }}</span>
+                            </span>
                             @if ($policyNote['url'] !== null)
                                 <x-bs-admin::button size="sm" variant="outline" color="secondary" :href="$policyNote['url']">
                                     <x-bs-admin::icon name="ri-edit" class="{{ $chipIcon }}" />{{ __('admin.int.policy_button') }}

@@ -94,25 +94,18 @@ final class PrivacyPolicyLink
     }
 
     /**
-     * The page the privacy links of the site's default language point at, with what the editor's
-     * permission check reads and its title in that language (attribute `title`); null when there is
-     * none. One query (the choice aside, which rides the settings read).
+     * The page url() points a visitor of $locale at, with what the editor's permission check reads;
+     * null when there is none. One query (the choice aside, which rides the settings read).
      */
-    public function page(): ?Entry
+    public function page(string $locale): ?Entry
     {
         if (! $this->current->hasId()) {
             return null;
         }
         $default = $this->locales->default();
 
-        return $this->candidates([$default], $default, $this->chosen())
+        return $this->candidates(array_values(array_unique([$locale, $default])), $default, $this->chosen())
             ?->select(['id', 'ulid', 'type', 'parent_id', 'author_id'])
-            ->addSelect(['title' => EntryTranslation::query()
-                ->select('title')
-                ->whereColumn('entry_translations.entry_id', 'entries.id')
-                ->where('locale', $default)
-                ->where('status', 'published')
-                ->limit(1)])
             ->orderBy('id')
             ->first();
     }

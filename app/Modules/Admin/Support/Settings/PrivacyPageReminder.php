@@ -13,14 +13,17 @@ use Illuminate\Support\Facades\Gate;
 
 /**
  * Whether the website's privacy page still says in Vietnamese that it uses no tracking tools, as the
- * shipped page text does. The page is the one the storefront's privacy links point at
- * (PrivacyPolicyLink). The caller asks only when such a tool is on. An edited sentence no longer
- * matches.
+ * model page given to websites once did. The page is the one the storefront's privacy links point a
+ * Vietnamese reader at (PrivacyPolicyLink). The caller asks only when such a tool is on. An edited
+ * sentence no longer matches.
  */
 final class PrivacyPageReminder
 {
-    /** The words of the shipped privacy page (database/page-templates, database/content-packs). */
-    public const string OLD_SENTENCE = 'không dùng cookie quảng cáo và không dùng công cụ theo dõi';
+    /** The part of the sentence that is untrue once a tool is on. */
+    public const string OLD_SENTENCE = 'không dùng công cụ theo dõi';
+
+    /** The page's text as it is read: bold and link marks left out, any run of spaces as one. */
+    private const string TEXT_READ = "regexp_replace(regexp_replace(body::text, '<[^>]*>|\\*', '', 'g'), '(\\s|\\u00a0|&nbsp;)+', ' ', 'g')";
 
     public function __construct(
         private readonly PrivacyPolicyLink $privacy,
@@ -28,25 +31,25 @@ final class PrivacyPageReminder
     ) {}
 
     /**
-     * The page to correct: its title and, for a member who may edit it, the editor's address on its
-     * Vietnamese text. Null when there is nothing to correct.
+     * The page to correct: its Vietnamese title and, for a member who may edit it, the editor's address
+     * on its Vietnamese text. Null when there is nothing to correct, or visitors cannot open Vietnamese.
      *
      * @return array{title: string, url: string|null}|null
      */
     public function for(User $user): ?array
     {
-        $page = $this->privacy->page();
+        $page = $this->locales->isPublic('vi') ? $this->privacy->page('vi') : null;
         if ($page === null) {
             return null;
         }
 
-        $stillSaid = EntryTranslation::query()
+        $title = EntryTranslation::query()
             ->where('entry_id', $page->id)
             ->where('locale', 'vi')
             ->where('status', 'published')
-            ->whereRaw('body::text ilike ?', ['%'.self::OLD_SENTENCE.'%'])
-            ->exists();
-        if (! $stillSaid) {
+            ->whereRaw(self::TEXT_READ.' ilike ?', ['%'.self::OLD_SENTENCE.'%'])
+            ->value('title');
+        if ($title === null) {
             return null;
         }
 
@@ -56,6 +59,6 @@ final class PrivacyPageReminder
             $url = route('admin.entries.edit', ['ulid' => $page->ulid] + $locale);
         }
 
-        return ['title' => Cast::string($page->getAttribute('title')), 'url' => $url];
+        return ['title' => Cast::string($title), 'url' => $url];
     }
 }
