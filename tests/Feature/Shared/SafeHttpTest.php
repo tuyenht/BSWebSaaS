@@ -43,6 +43,49 @@ it('refuses an IPv6 address that carries a private IPv4 inside', function (strin
         ->and(guardRefusal(fn () => guardResolving()->get("https://[{$ip}]/")))->toBe('private_address');
 })->with(['::ffff:169.254.169.254', '::ffff:10.0.0.1', '::127.0.0.1', '64:ff9b::a00:1', '::7f00:1', '::ffff:0:7f00:1', '64:ff9b:1::7f00:1']);
 
+it('holds the edges of the blocks that are never a public server', function (string $first, string $last, ?string $before, ?string $after): void {
+    expect(SafeHttp::isPublicIp($first))->toBeFalse()
+        ->and(SafeHttp::isPublicIp($last))->toBeFalse();
+    foreach (array_filter([$before, $after]) as $neighbour) {
+        expect(SafeHttp::isPublicIp($neighbour))->toBeTrue();
+    }
+})->with([
+    'the old 6to4 relay' => ['192.88.99.0', '192.88.99.255', '192.88.98.255', '192.88.100.0'],
+    'IPv4 multicast and all above it' => ['224.0.0.0', '255.255.255.255', '223.255.255.255', null],
+    'IPv6 documentation' => ['3fff::', '3fff:fff:ffff:ffff:ffff:ffff:ffff:ffff', '3ffe:ffff:ffff:ffff:ffff:ffff:ffff:ffff', '3fff:1000::'],
+    'IPv6 below the public block' => ['::', '1fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff', null, '2000::'],
+    'IPv6 above the public block' => ['4000::', 'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff', '3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff', null],
+]);
+
+// segment routing lies in space not given out for public use: its neighbours are refused with it
+it('refuses IPv6 outside the block given out for public use', function (string $ip): void {
+    expect(SafeHttp::isPublicIp($ip))->toBeFalse();
+})->with([
+    'segment routing, first' => ['5f00::'],
+    'segment routing, last' => ['5f00:ffff:ffff:ffff:ffff:ffff:ffff:ffff'],
+    'just before segment routing' => ['5eff:ffff:ffff:ffff:ffff:ffff:ffff:ffff'],
+    'just after segment routing' => ['5f01::'],
+    'the dummy prefix' => ['100:0:0:1::1'],
+    'reserved, next to link-local' => ['fe00::1'],
+    'IPv4-mapped' => ['::ffff:93.184.216.34'],
+    'IPv4-compatible' => ['::93.184.216.34'],
+    'IPv4-translated' => ['::ffff:0:93.184.216.34'],
+    'local-use NAT64' => ['64:ff9b:1::93.184.216.34'],
+    'just after the NAT64 form' => ['64:ff9b::1:0:0'],
+    'with a zone' => ['fe80::1%eth0'],
+]);
+
+it('takes public IPv6 addresses, and the NAT64 form of a public IPv4 one only', function (string $ip, bool $public): void {
+    expect(SafeHttp::isPublicIp($ip))->toBe($public);
+})->with([
+    ['2606:4700::1111', true],
+    ['2001:4860:4860::8888', true],
+    ['64:ff9b::93.184.216.34', true],
+    ['64:ff9b::10.0.0.1', false],
+    ['64:ff9b::192.88.99.1', false],
+    ['64:ff9b::224.0.0.1', false],
+]);
+
 it('refuses a redirect to a private address, checked again at the new hop', function (): void {
     Http::fake([
         'https://93.184.216.34/start' => Http::response('', 302, ['Location' => 'http://169.254.169.254/latest/meta-data']),

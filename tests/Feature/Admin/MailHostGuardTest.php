@@ -73,8 +73,98 @@ it('refuses a name whose last label is a number, in any spelling', function (str
     expect((new MailHostGuard(fn (): array => ['93.184.216.34']))->refusal($host))->toBe(MailHostGuard::PRIVATE);
 })->with(['2130706433', '127.1', '0x7f.1', '0x7f000001', '0x7f.0.0.1', '0x7f.0x0.0x0.0x1', '0177.0.0.1', '0xa.0.0.5', 'mail.example.123']);
 
-it('finds the names only the system resolver knows (/etc/hosts)', function (): void {
+it('finds the names of this machine\'s own hosts file', function (): void {
     expect((new MailHostGuard)->refusal('localhost'))->toBe(MailHostGuard::PRIVATE);
+});
+
+/** The guard with this hosts file, its DNS answered by $dns; every lookup made is noted in $asked. */
+function mhgResolving(string $hosts, Closure $dns, array &$asked): MailHostGuard
+{
+    $file = tmpfile();    // gone with the guard that holds it
+    fwrite($file, $hosts);
+    $query = function (string $name, int $type) use ($dns, &$asked): array|false {
+        $asked[] = [$name, $type];
+
+        return $dns($type);
+    };
+
+    return new MailHostGuard(fn (string $host): array => MailHostGuard::resolve($host, $query, stream_get_meta_data($file)['uri']));
+}
+
+const MHG_HOSTS = <<<'HOSTS'
+    127.0.0.1	localhost
+    ::1	localhost ip6-localhost
+    10.0.0.9 Relay.Example.NET relay # an old name: gone.example.net
+    #93.184.216.34 off.example.net
+    93.184.216.34 both.example.net
+    10.0.0.9 both.example.net
+    2606:4700::1111 public.example.net
+    93.184.216.34 public.example.net
+    HOSTS;
+
+it('answers a name of the hosts file from the file alone, every line of it', function (string $host, ?string $refusal, ?string $address): void {
+    $asked = [];
+    $guard = mhgResolving(MHG_HOSTS, fn (): array => [['ip' => '93.184.216.99']], $asked);
+
+    expect($guard->check($host))->toBe(['refusal' => $refusal, 'address' => $address])
+        ->and($asked)->toBe([]);
+})->with([
+    'this machine' => ['localhost', MailHostGuard::PRIVATE, null],
+    'ending in a dot' => ['localhost.', MailHostGuard::PRIVATE, null],
+    'on an IPv6 line only' => ['ip6-localhost', MailHostGuard::PRIVATE, null],
+    'in other letter case' => ['relay.example.net', MailHostGuard::PRIVATE, null],
+    'a second name of the line' => ['relay', MailHostGuard::PRIVATE, null],
+    'one public line and one private' => ['both.example.net', MailHostGuard::PRIVATE, null],
+    'public lines' => ['public.example.net', null, '93.184.216.34'],
+]);
+
+it('asks DNS once for any other name, as a full name, and the system resolver never', function (string $host): void {
+    $asked = [];
+    $guard = mhgResolving(MHG_HOSTS, fn (int $type): array => $type === DNS_A ? [['ip' => '93.184.216.34']] : [], $asked);
+
+    expect($guard->check($host))->toBe(['refusal' => null, 'address' => '93.184.216.34'])
+        ->and($asked)->toBe([[rtrim($host, '.').'.', DNS_A], [rtrim($host, '.').'.', DNS_AAAA]]);
+
+    // the system resolver knows "localhost" from the machine's own file: it would answer here
+    $none = [];
+    expect(mhgResolving('', fn (): array => [], $none)->refusal('localhost'))->toBe(MailHostGuard::UNRESOLVABLE)
+        ->and($none)->toHaveCount(2);
+})->with(['mail.example.net', 'mail.example.net.', 'gone.example.net', 'off.example.net']);
+
+it('refuses a name whose lookup fails or runs out of time, after that one lookup', function (bool $outOfTime): void {
+    $asked = [];
+    // a lookup that runs out of time arrives as a PHP warning
+    $dns = fn (): false => $outOfTime ? throw new ErrorException('dns_get_record(): A temporary server error occurred.') : false;
+
+    expect(mhgResolving(MHG_HOSTS, $dns, $asked)->check('mail.example.net'))->toBe(['refusal' => MailHostGuard::UNRESOLVABLE, 'address' => null])
+        ->and($asked)->toHaveCount(2);    // A and AAAA
+})->with([
+    'out of time' => [true],
+    'failed' => [false],
+]);
+
+it('refuses a name no lookup can be made for, and the page says so', function (): void {
+    $host = "mail\0.example.net";
+    app()->instance(MailHostGuard::class, new MailHostGuard);    // the real lookup: it throws before asking anyone
+    $admin = mhgAdmin();
+
+    expect(app(MailHostGuard::class)->check($host))->toBe(['refusal' => MailHostGuard::UNRESOLVABLE, 'address' => null]);
+    app(Tenancy::class)->enter(1, function () use ($admin, $host): void {
+        Livewire::actingAs($admin)->test(EmailSettings::class)
+            ->set('provider', 'other')->set('relay', 'smtp')->set('smtpHost', $host)->set('smtpPort', 587)
+            ->set('smtpUsername', 'u')->set('smtpPassword', 'p')
+            ->call('save')
+            ->assertHasErrors(['smtpHost'])
+            ->assertSee('Không tìm thấy máy chủ này');
+
+        expect(SiteSetting::query()->where('group_name', 'email')->exists())->toBeFalse();
+    });
+});
+
+it('asks DNS when the hosts file cannot be read', function (): void {
+    $query = fn (string $name, int $type): array => $type === DNS_A ? [['ip' => '10.0.0.9']] : [];
+
+    expect(MailHostGuard::resolve('localhost', $query, '/khong-co/hosts'))->toBe(['10.0.0.9']);
 });
 
 it('accepts only mail ports', function (int $port, bool $allowed): void {

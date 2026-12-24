@@ -353,6 +353,53 @@ it('saves, sends a test mail to the member, and says so until a field changes', 
     });
 });
 
+it('looks the server up once per press of «Kiểm tra & lưu kết nối», and tests at the address found then', function (array $answer, string $relay, string $host, string $result): void {
+    if ($result === 'ok') {
+        Mail::fake();
+    }
+    $asked = [];
+    app()->instance(MailHostGuard::class, new MailHostGuard(function (string $name) use (&$asked, $answer): array {
+        $asked[] = $name;
+
+        return count($asked) === 1 ? $answer : ['10.0.0.5'];    // a second lookup would be refused
+    }));
+    $admin = erlAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin, $relay, $host, $result): void {
+        $page = Livewire::actingAs($admin)->test(EmailSettings::class)->set('provider', 'other')->call('pickRelay', $relay);
+        $relay === 'smtp'
+            ? $page->set('smtpHost', $host)->set('smtpUsername', 'chu@congty.vn')
+            : $page->set('sendDomain', 'congty.vn');
+        $page->set('smtpPassword', 'mat-khau')
+            ->call('checkRelay')
+            ->assertHasNoErrors()
+            ->assertSet('testResult', $result);
+        expect(erlStored()['relay'])->toBe($relay);
+    });
+
+    expect($asked)->toBe([$host])
+        ->and(config('mail.default'))->toBe('smtp')
+        ->and(config('mail.mailers.smtp.host'))->toBe($host)
+        ->and(config('mail.mailers.smtp.address'))->toBe($answer[0] ?? null);
+})->with([
+    'a service' => [['93.184.216.34'], 'sendgrid', 'smtp.sendgrid.net', 'ok'],
+    'a service whose name has no address right now' => [[], 'sendgrid', 'smtp.sendgrid.net', 'error'],
+    '«Email khác»' => [['93.184.216.34'], 'smtp', 'mail.congty.vn', 'ok'],
+]);
+
+it('takes an answer already found only for the very server it was asked for', function (): void {
+    app()->instance(MailHostGuard::class, new MailHostGuard(fn (): array => ['10.0.0.5']));
+    erlSendgrid();
+
+    app(Tenancy::class)->enter(1, function (): void {
+        $answer = ['refusal' => null, 'address' => '93.184.216.34'];
+
+        expect(app(TenantMailer::class)->apply(fallback: false, checked: ['host' => 'mail.khac.vn', ...$answer]))->toBeFalse()
+            ->and(app(TenantMailer::class)->apply(fallback: false, checked: ['host' => 'smtp.sendgrid.net', ...$answer]))->toBeTrue()
+            ->and(app(TenantMailer::class)->apply(fallback: false))->toBeFalse();
+    });
+});
+
 it('names the fields still wrong when «Kiểm tra & lưu kết nối» cannot save', function (): void {
     Mail::fake();
     $admin = erlAdmin();

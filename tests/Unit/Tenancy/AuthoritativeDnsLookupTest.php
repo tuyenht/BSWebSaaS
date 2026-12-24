@@ -191,10 +191,11 @@ it('stays unknown when one server is lame and another stays silent: the silent o
 });
 
 it('never sends a question to an address that is not globally routable', function (): void {
-    // Loopback, private, shared CGNAT space (100.64/10) and the 192.0.0.0/24 protocol block.
+    // Loopback, private, shared CGNAT space (100.64/10), the 192.0.0.0/24 protocol block, multicast
+    // and the old 6to4 relay.
     $dns = (new FakeDnsServers)
         ->zone('vn', VN_TLD)
-        ->delegate(VN_TLD, 'congty.vn', ['ns1.congty.vn' => ['127.0.0.11', '10.0.0.5', '192.168.1.1', '100.64.0.1', '100.127.255.254', '192.0.0.8']]);
+        ->delegate(VN_TLD, 'congty.vn', ['ns1.congty.vn' => ['127.0.0.11', '10.0.0.5', '192.168.1.1', '100.64.0.1', '100.127.255.254', '192.0.0.8', '224.0.0.1', '239.1.1.1', '192.88.99.1']]);
 
     expect(adnsLookup($dns)->addresses('congty.vn'))->toBeNull()
         ->and(adnsAskedServers($dns))->toBe([VN_TLD]);
