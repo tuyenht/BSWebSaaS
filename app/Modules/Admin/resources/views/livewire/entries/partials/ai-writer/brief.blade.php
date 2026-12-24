@@ -9,10 +9,12 @@
         'kind' => ['ri-article', $say('chip_kind'), array_map(fn (PostKind $case): array => [$case->value, $say('kind_'.$case->value), $say('kind_'.$case->value.'_hint')], PostKind::cases())],
         'audience' => ['ri-group', $say('chip_audience'), array_map(fn (PostAudience $case): array => [$case->value, $say('audience_'.$case->value), $say('audience_'.$case->value.'_hint')], PostAudience::cases())],
         'tone' => ['ri-mic-line', $say('chip_tone'), array_map(fn (PostTone $case): array => [$case->value, $say('tone_'.$case->value), $say('tone_'.$case->value.'_hint')], PostTone::cases())],
-        'length' => ['ri-text-wrap', $say('chip_length'), array_map(fn (PostLength $case): array => [$case->value, $words($case), ''], PostLength::cases())],
+        'length' => ['ri-text-wrap', $say('chip_length'), array_map(fn (PostLength $case): array => [$case->value, $words($case), $say('length_'.$kind->value.'_'.$case->value)], PostLength::cases())],
     ];
     $extraIcons = ['tldr' => 'ri-flashlight', 'def' => 'ri-chat-check', 'tbl' => 'ri-table-2', 'chk' => 'ri-list-check', 'faq' => 'ri-question-answer', 'take' => 'ri-bookmark-line', 'src' => 'ri-verified-badge-line', 'cta' => 'ri-cursor'];
     $ruleIcons = ['cliche' => 'ri-scissors-cut-line', 'hype' => 'ri-volume-down-line', 'data' => 'ri-file-list-3', 'short' => 'ri-text-spacing', 'ans' => 'ri-paragraph', 'we' => 'ri-user-voice-line'];
+    // some kinds of post have a name of their own for a part
+    $partName = fn (PostExtra $extra): string => (string) (\Illuminate\Support\Facades\Lang::has($own = 'entries.write_ai.extra_'.$kind->value.'_'.$extra->value) ? __($own) : $say('extra_'.$extra->value));
     $offered = array_filter(PostExtra::cases(), $kind->offers(...));
     $bad = fn (string ...$fields): string => in_array($problem['field'] ?? '', $fields, true) ? $problem['text'] : '';
     $pill = fn (bool $on): string => 'hit-area inline-flex min-h-control-row items-center gap-1.5 rounded-full border px-2.5 text-caption font-medium '.($on ? 'border-primary-text bg-primary-soft text-primary-text' : 'border-dashed border-border-input bg-surface text-text-muted hover:text-text');
@@ -60,7 +62,7 @@
     <div class="flex flex-wrap gap-1.5 px-3 pt-3">
         @foreach ($offered as $extra)
             @php($on = in_array($extra->value, $form['extras'], true))
-            <button type="button" wire:key="aw-x-{{ $extra->value }}" wire:click="toggle('extras', '{{ $extra->value }}')" aria-pressed="{{ $on ? 'true' : 'false' }}" title="{{ $say('extra_'.$extra->value.'_tip') }}" class="{{ $pill($on) }}"><x-bs-admin::icon :name="$on ? 'ri-check' : $extraIcons[$extra->value]" :class="$sm" />{{ $say('extra_'.$extra->value) }}</button>
+            <button type="button" wire:key="aw-x-{{ $extra->value }}" wire:click="toggle('extras', '{{ $extra->value }}')" aria-pressed="{{ $on ? 'true' : 'false' }}" title="{{ $say('extra_'.$extra->value.'_tip') }}" class="{{ $pill($on) }}"><x-bs-admin::icon :name="$on ? 'ri-check' : $extraIcons[$extra->value]" :class="$sm" />{{ $partName($extra) }}</button>
         @endforeach
     </div>
     <p class="m-0 flex items-start gap-2 px-3 pt-2 pb-3 text-caption text-text-muted"><x-bs-admin::icon name="ri-lightbulb" :class="$sm.' mt-0.5'" /><span>{{ $say('why_'.$kind->value) }}. {{ __('entries.write_ai.parts_help') }}</span></p>

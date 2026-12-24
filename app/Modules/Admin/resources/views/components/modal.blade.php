@@ -11,6 +11,7 @@
     'describedby' => null,
     'dismiss' => null,
     'work' => false,
+    'hold' => null,
 ])
 @php
     // Self-contained per-instance modal. $trigger opens it; Escape / backdrop / close button
@@ -23,7 +24,8 @@
     // the property back without a request of their own, so the server reads the close with the next
     // request (an updated<Prop> hook runs then, before that request's action). A close the server
     // must act on at once (a staged file to delete) names the host's `dismiss` method, called once
-    // the dialog is hidden; it should be #[Renderless]. A model dialog is the shared
+    // the dialog is hidden; it should be #[Renderless]. `hold` is an Alpine call made before a model dialog
+    // closes: it answers true to keep the dialog open (it then asks its own question). A model dialog is the shared
     // form dialog (design .kh-dlg): centred, at most the screen's height less 32px with its body
     // scrolling between a fixed header and footer; below 600px a sheet from the bottom, full width,
     // its footer buttons stacked full width with the main (last) button on top, like confirm-dialog; the markup
@@ -48,7 +50,7 @@
         // the server may open it too, so the opener is taken whenever `open` turns true, and focus goes
         // back to it on close while it is still on the page (a row menu's item is gone by then, but the
         // menu puts focus on its ⋮ before the dialog opens, so the ⋮ is what is kept)
-        ? "{ open: \$wire.entangle('".$model."'), opener: null, show() { this.open = true; }, hide() { if (this.\$root.getAttribute('aria-busy') !== 'true') { this.open = false;".($dismiss !== null ? ' this.$wire.'.$dismiss.'();' : '').' } },'
+        ? "{ open: \$wire.entangle('".$model."'), opener: null, show() { this.open = true; }, hide() { if (this.\$root.getAttribute('aria-busy') !== 'true'".($hold !== null ? ' && ! '.$hold : '').") { this.open = false;".($dismiss !== null ? ' this.$wire.'.$dismiss.'();' : '').' } },'
             ." init() { this.\$watch('open', (v) => { if (v) { this.opener = document.activeElement; return; }"
             ." const back = this.opener; this.opener = null; this.\$nextTick(() => { if (back && back.isConnected) back.focus(); }); }); } }"
         : '{ open: false, opener: null, show() { this.opener = document.activeElement; this.open = true; }, hide() { this.open = false; this.opener?.focus(); } }');

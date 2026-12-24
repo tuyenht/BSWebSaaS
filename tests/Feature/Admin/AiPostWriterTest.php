@@ -14,6 +14,8 @@ use App\Modules\Shared\Ai\Writing\PostBlock;
 use App\Modules\Shared\Ai\Writing\PostBlockKind;
 use App\Modules\Shared\Ai\Writing\PostBrief;
 use App\Modules\Shared\Ai\Writing\PostExtra;
+use App\Modules\Shared\Ai\Writing\PostKind;
+use App\Modules\Shared\Ai\Writing\PostLength;
 use App\Modules\Shared\Ai\Writing\PostOutline;
 use App\Modules\Shared\Ai\Writing\PostOutlineRow;
 use App\Modules\Shared\Ai\Writing\WrittenFinish;
@@ -23,6 +25,7 @@ use App\Modules\Shared\Contracts\PostWriter;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Lang;
 use Illuminate\Support\Facades\Queue;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportReactiveProps\CannotMutateReactivePropException;
@@ -38,6 +41,9 @@ use Livewire\Livewire;
 
 final class AwpWriter implements PostWriter
 {
+    /** @param  string|null  $text  what every section says; null: the usual text, with markup in it */
+    public function __construct(private ?string $text = null) {}
+
     public function outline(PostBrief $brief, ?AiUsageMeter $meter = null): WrittenOutline
     {
         $meter?->add(1000, 500);
@@ -53,7 +59,7 @@ final class AwpWriter implements PostWriter
     {
         $meter?->add(1000, 500);
 
-        return new WrittenSection([new PostBlock(PostBlockKind::Paragraph, '<img src=x onerror=a()> javascript:alert(1) dòng '.$index)], []);
+        return new WrittenSection([new PostBlock(PostBlockKind::Paragraph, $this->text ?? '<img src=x onerror=a()> javascript:alert(1) dòng '.$index)], []);
     }
 
     public function finish(PostBrief $brief, PostOutline $outline, string $digest, ?AiUsageMeter $meter = null): WrittenFinish
@@ -397,4 +403,151 @@ it('says that a draft cleared elsewhere is gone, and goes back to the brief as t
     $panel = awpOutlined($this->user);
     DB::connection('pgsql_admin')->table('ai_post_drafts')->delete();
     awpOn(fn () => $panel->call('write')->assertSet('step', 'brief')->assertSet('seen', null)->assertSet('notice', __('entries.write_ai.err_gone'))->assertSet('form.topic', 'Chọn thép làm nhà xưởng'));
+});
+
+/** A panel whose post is written out. */
+function awpWritten(User $user, array $with = []): Testable
+{
+    $panel = awpOutlined($user, $with);
+    awpOn(fn () => $panel->call('write'));
+    awpWork();
+    awpOn(fn () => $panel->call('poll')->assertSeeHtml('data-aw-job="done"'));
+
+    return $panel;
+}
+
+function awpUsed(): int
+{
+    return (int) DB::connection('pgsql_admin')->table('ai_usage_monthly')->sum('words_used');
+}
+
+it('hands over only what is ticked, with the server\'s texts, and says what went in', function (): void {
+    $panel = awpWritten($this->user);
+    awpOn(fn () => $panel->assertSeeHtml('data-aw-part="title"')->set('pick', ['title', 'excerpt', 'evil', ['x']])->set('titleAt', '1')->call('insert')
+        ->assertDispatched('ai-writer-insert', function (string $name, array $sent): bool {
+            expect($sent['parts'])->toBe(['title' => ['mode' => 'replace', 'value' => 'Hai'], 'excerpt' => ['mode' => 'replace', 'value' => 'Mô tả ngắn']])
+                ->and($sent)->toMatchArray(['post' => null, 'locale' => 'vi', 'draft' => awpRow()->ulid, 'run' => awpRow()->run])
+                ->and(array_keys($sent))->toBe(['post', 'locale', 'draft', 'run', 'parts']);
+
+            return true;
+        })->assertSet('inserted', ['title', 'excerpt'])->assertSet('ask', '')
+        ->assertSee('Đã chèn tiêu đề, mô tả ngắn vào trang'));
+
+    // one part by its own button, whatever is ticked; a title that is not there is the first
+    awpOn(fn () => $panel->set('titleAt', '99')->call('insert', 'title')
+        ->assertDispatched('ai-writer-insert', fn (string $name, array $sent): bool => $sent['parts'] === ['title' => ['mode' => 'replace', 'value' => 'Một']]));
+    awpOn(fn () => $panel->call('insert', 'body')
+        ->assertDispatched('ai-writer-insert', fn (string $name, array $sent): bool => array_keys($sent['parts']) === ['body']
+            && array_column($sent['parts']['body']['value'], 'heading') === ['Tóm tắt', 'Vì sao <script>a()</script>', 'Cách chọn']
+            && array_keys($sent['parts']['body']['value'][1]) === ['heading', 'part', 'blocks']));
+});
+
+it('hands over nothing when nothing is ticked, the name is no part, or the post is being written', function (): void {
+    $panel = awpWritten($this->user);
+    awpOn(fn () => $panel->set('pick', [])->call('insert')->assertNotDispatched('ai-writer-insert')->assertSet('notice', __('entries.write_ai.pick_none')));
+    awpOn(fn () => $panel->call('insert', 'seo')->assertNotDispatched('ai-writer-insert'));
+    awpOn(fn () => $panel->set('pick', ['title'])->call('rewrite', 2)->call('insert')->assertNotDispatched('ai-writer-insert')->assertDontSeeHtml('data-aw-main'));
+});
+
+it('asks before a part of the post that holds text is touched, and does what is answered', function (string $answer, array $modes): void {
+    $panel = awpWritten($this->user, ['filled' => ['title', 'body']]);
+    awpOn(fn () => $panel->call('insert')->assertNotDispatched('ai-writer-insert')->assertSet('ask', 'conflict')
+        ->assertSee(__('entries.write_ai.conflict_many', ['n' => 2])));
+    awpOn(fn () => $panel->call('resolve', $answer)->assertSet('ask', '')->assertSet('asked', [])
+        ->assertDispatched('ai-writer-insert', fn (string $name, array $sent): bool => array_map(fn (array $part): string => $part['mode'], $sent['parts']) === $modes));
+    // the question is answered once
+    awpOn(fn () => $panel->call('resolve', $answer)->assertNotDispatched('ai-writer-insert'));
+})->with([
+    'replace' => ['replace', ['title' => 'replace', 'excerpt' => 'replace', 'body' => 'replace']],
+    'append' => ['append', ['excerpt' => 'replace', 'body' => 'append']],
+    'skip' => ['skip', ['excerpt' => 'replace']],
+]);
+
+it('takes no other answer, and none about a draft that changed meanwhile', function (): void {
+    $panel = awpWritten($this->user, ['filled' => ['title']]);
+    awpOn(fn () => $panel->call('insert')->call('resolve', 'evil')->assertNotDispatched('ai-writer-insert')->assertSet('ask', ''));
+    awpOn(fn () => $panel->set('ask', 'conflict')->assertSet('ask', '')->call('resolve', 'replace')->assertNotDispatched('ai-writer-insert'));
+
+    awpOn(fn () => $panel->call('insert')->assertSet('ask', 'conflict'));
+    $there = awpPanel($this->user);
+    awpOn(fn () => $there->call('resumeDraft')->call('rewrite', 1));
+    awpWork();
+    awpOn(fn () => $panel->call('resolve', 'replace')->assertNotDispatched('ai-writer-insert')->assertSet('notice', __('entries.write_ai.err_changed')));
+});
+
+it('writes one row anew: names its price, charges it once, and touches no other row', function (): void {
+    $panel = awpWritten($this->user);
+    [$before, $used] = [json_decode(awpRow()->sections, true), awpUsed()];
+    app()->instance(PostWriter::class, new AwpWriter('Viết lại lần hai'));
+    awpOn(fn () => $panel->assertSee(__('entries.write_ai.rewrite', ['price' => '180']))
+        ->call('rewrite', 1)->assertSeeHtml('data-aw-job="queued"')->assertSee(__('entries.write_ai.job_again', ['n' => 2]))
+        ->call('rewrite', 2)->call('rewrite', 1));
+    awpWork();
+    awpOn(fn () => $panel->call('poll')->assertSee('Viết lại lần hai'));
+    $after = json_decode(awpRow()->sections, true);
+
+    expect($after[1]['blocks'][0]['text'])->toBe('Viết lại lần hai')
+        ->and([$after[0], $after[2]])->toEqual([$before[0], $before[2]])
+        ->and(awpUsed() - $used)->toBe(4 * 6)
+        ->and(awpRow()->status)->toBe('done');
+    awpOn(fn () => $panel->call('rewrite', 9)->assertSet('notice', __('entries.write_ai.err_no_row')));
+});
+
+it('writes nothing anew without the words for it, or for a person who lost the right meanwhile', function (): void {
+    $panel = awpWritten($this->user);
+    $row = awpRow();
+    aiWordsPlan(awpUsed() + 10);
+    app()->forgetScopedInstances();
+    awpOn(fn () => $panel->call('rewrite', 1)->assertNotSet('notice', '')->assertSeeHtml('data-aw-job="done"'));
+    aiWordsPlan(10_000);
+    truncateRbac();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    awpOn(fn () => $panel->call('rewrite', 1)->assertNotDispatched('ai-writer-insert'));
+    awpOn(fn () => $panel->call('insert')->assertNotDispatched('ai-writer-insert'));
+
+    expect(awpRow())->toEqual($row);
+});
+
+it('touches no draft of another person or another website when a panel is used there', function (): void {
+    awpWritten($this->user);
+    $row = awpRow();
+    $theirs = awpPanel(awpMember(role: 'second-awp'));
+    awpOn(fn () => $theirs->call('rewrite', 0)->call('insert')->call('discard')->assertNotDispatched('ai-writer-insert'));
+    awpFeature('ai.write_post', true, 2);
+    awpOn(fn () => grantRole($this->user, 'editor-awp-two', ['entries.view', 'entries.create', 'entries.edit.any']), 2);
+    $there = awpPanel($this->user, site: 2);
+    awpOn(fn () => $there->call('rewrite', 0)->call('insert')->call('discard')->assertNotDispatched('ai-writer-insert'), 2);
+
+    expect(awpRow())->toEqual($row);
+});
+
+it('clears the draft only as the person saw it, and closes', function (): void {
+    $panel = awpWritten($this->user);
+    $there = awpPanel($this->user);
+    awpOn(fn () => $there->call('resumeDraft')->call('rewrite', 1));
+    awpWork();
+    awpOn(fn () => $panel->call('discard')->assertSet('shown', true)->assertSet('notice', __('entries.write_ai.err_changed')));
+    expect(awpRow())->not->toBeNull();
+
+    awpOn(fn () => $panel->call('discard')->assertSet('shown', false)->assertSet('seen', null)->assertSet('step', 'brief'));
+    expect(awpRow())->toBeNull();
+});
+
+it('closes after the parts were handed over when that was the answer', function (): void {
+    $panel = awpWritten($this->user, ['filled' => ['title']]);
+    awpOn(fn () => $panel->call('insert', '', true)->assertSet('shown', true)->assertSet('ask', 'conflict'));
+    awpOn(fn () => $panel->call('resolve', 'skip')->assertDispatched('ai-writer-insert')->assertSet('shown', false));
+    expect(awpRow())->not->toBeNull();
+});
+
+it('has a hint for every length, and a name for every part a kind offers', function (): void {
+    $panel = awpPanel($this->user);
+    awpOn(fn () => $panel->assertSee(__('entries.write_ai.length_guide_med'))->assertSee(__('entries.write_ai.extra_tbl'))
+        ->call('choose', 'kind', 'product')->assertSee(__('entries.write_ai.length_product_med'))->assertSee(__('entries.write_ai.extra_product_tbl')));
+    foreach (PostKind::cases() as $kind) {
+        foreach (PostLength::cases() as $length) {
+            expect(Lang::has('entries.write_ai.length_'.$kind->value.'_'.$length->value))->toBeTrue();
+        }
+    }
 });

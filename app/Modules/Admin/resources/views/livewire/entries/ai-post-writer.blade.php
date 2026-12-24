@@ -5,11 +5,29 @@
     $icon = 'size-(--icon-sm) shrink-0';
     $steps = ['brief', 'outline', 'draft'];
     $at = array_search($step, $steps, true);
+    $isDraft = $open && $refusal === '' && ! $asks && $step === 'draft' && $draft !== null;
     $isBrief = $open && $refusal === '' && ! $asks && $step === 'brief';
 @endphp
-<div x-data="{ wide: false, rules: false }" data-ai-writer
-     x-on:keydown.window="if ($event.key === 'Enter' && ($event.ctrlKey || $event.metaKey) && ! $event.isComposing && ! $event.repeat && $wire.shown && ! rules) { $event.preventDefault(); $wire.runStep(); }">
-    <x-bs-admin::modal work model="shown" dismiss="shut" :title="__('entries.write_ai.title')"
+{{-- leaving(): a draft that holds texts nobody put into the post is asked about before the panel closes; the
+     question comes after the key press that asked for it, or that same press would answer it. refocus(): a redraw
+     that took the focused button away, or turned it off, leaves the focus in the panel. --}}
+<div x-data="{
+         wide: false, rules: false,
+         leaving() {
+             if ($wire.step !== 'draft' || $wire.seen === null || $wire.asks || $wire.inserted.length > 0) return false;
+             setTimeout(() => { $wire.ask = 'close'; });
+             return true;
+         },
+         refocus() {
+             const now = document.activeElement;
+             if (! $wire.shown || $wire.ask !== '' || this.rules || (now !== document.body && ! now?.disabled)) return;
+             const near = now?.closest('[data-aw-row]')?.querySelector('button:enabled');
+             (near ?? this.$root.querySelector('[aria-current=step]'))?.focus({ preventScroll: true });
+         },
+     }" data-ai-writer
+     x-init="$wire.$hook('morphed', () => $nextTick(() => refocus()))"
+     x-on:keydown.window="if ($event.key === 'Enter' && ($event.ctrlKey || $event.metaKey) && ! $event.isComposing && ! $event.repeat && $wire.shown && ! rules && $wire.ask === '') { $event.preventDefault(); $wire.runStep(); }">
+    <x-bs-admin::modal work model="shown" dismiss="shut" hold="leaving()" :title="__('entries.write_ai.title')"
                        :subtitle="__('entries.write_ai.context', ['title' => trim($title) !== '' ? $title : __('entries.write_ai.new_post')])"
                        :close-label="__('entries.write_ai.close_label')">
         <x-slot:lead>
@@ -65,10 +83,11 @@
                 @include('admin::livewire.entries.partials.ai-writer.brief')
             @elseif ($refusal === '' && ! $asks && $step === 'outline' && $order !== [])
                 @include('admin::livewire.entries.partials.ai-writer.outline')
-            @elseif ($refusal === '' && ! $asks && $step === 'draft')
+            @elseif ($isDraft)
                 @include('admin::livewire.entries.partials.ai-writer.draft')
             @endif
         @endif
     </x-bs-admin::modal>
+    @includeWhen($isDraft, 'admin::livewire.entries.partials.ai-writer.dialogs')
     @include('admin::livewire.entries.partials.ai-writer.quality')
 </div>

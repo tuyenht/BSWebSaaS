@@ -24,7 +24,7 @@
     };
     $sm = 'size-(--icon-sm) shrink-0';
 @endphp
-<x-bs-admin::sr-live>@if ($kind !== null){{ __('entries.write_ai.card_'.$kind) }}@elseif ($step === 'draft' && $draft !== null){{ __('entries.write_ai.job_'.($active ? 'running' : $status), ['done' => count(array_filter(array_column($draft['rows'], 'written'))), 'all' => count($draft['rows'])]) }}@endif</x-bs-admin::sr-live>
+<x-bs-admin::sr-live>@if ($kind !== null){{ __('entries.write_ai.card_'.$kind) }}@elseif ($step === 'draft' && $inserted !== []){{ __('entries.write_ai.inserted', ['parts' => implode(', ', array_map(fn (string $part): string => mb_strtolower(__('entries.write_ai.part_'.$part)), $inserted))]) }}@endif</x-bs-admin::sr-live>
 @if ($kind !== null)
     <section data-aw-card="{{ $kind }}" wire:key="aw-card-{{ $kind }}" @if ($before && $active) aria-busy="true" @endif class="flex flex-col gap-2.5 rounded-lg border border-border bg-surface p-4">
         <div class="flex items-start gap-2.5">

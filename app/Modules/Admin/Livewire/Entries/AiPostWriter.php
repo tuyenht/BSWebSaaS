@@ -137,6 +137,7 @@ class AiPostWriter extends Component
     /** Close the panel: the draft stays, and so does what was typed here. */
     public function shut(): void
     {
+        $this->closeQuestion();
         $this->keepOutline();
         $this->shown = false;
     }
@@ -211,10 +212,10 @@ class AiPostWriter extends Component
     public function runStep(): void
     {
         match (true) {
-            ! $this->shown || $this->asks || $this->refusal !== '' => null,
+            ! $this->shown || $this->asks || $this->refusal !== '' || $this->ask !== '' => null,
             $this->step === 'brief' => $this->start(),
             $this->step === 'outline' => $this->write(),
-            default => null,
+            default => $this->insert(),
         };
     }
 
@@ -258,6 +259,9 @@ class AiPostWriter extends Component
             $this->forget();
             $this->say(AiPostDrafts::sentence('gone'));
         }
+        if ($draft === null || $this->step !== 'draft' || ! in_array($this->ask, ['close', 'conflict'], true) || ($this->ask === 'conflict' && $this->asked === [])) {
+            $this->closeQuestion();
+        }
         $this->form = AiPostBriefForm::read($this->form);
         $state = app(AiWordQuota::class)->state();
         $mayBuy = AiWordsShort::mayBuy();
@@ -274,6 +278,7 @@ class AiPostWriter extends Component
             'plansUrl' => $mayBuy && Gate::allows('settings.manage') ? route('admin.settings.plan-usage') : null,
             ...($this->step === 'brief' ? $this->briefData() : []),
             ...($this->step === 'outline' ? $this->outlineData() : []),
+            ...($this->step === 'draft' && $draft !== null ? $this->draftData($draft, $state['left']) : []),
         ]);
     }
 
@@ -320,6 +325,11 @@ class AiPostWriter extends Component
         $this->refusal = '';
         $moved = $this->seen === null || $this->seen['ulid'] !== $view['ulid'] || $this->seen['run'] !== $view['run'];
         $this->saw($view);
+        if ($view['titles'] === [] && $view['words_charged'] === 0) {
+            // a draft that has just started: the choices made for the one before it do not count
+            $this->pick = self::PARTS;
+            $this->titleAt = '0';
+        }
         $this->step = $view['rows'] === [] || $view['status'] === AiPostDraftStatus::Outlined->value ? 'outline' : 'draft';
         if ($this->rows === [] || ($moved && ! $sameRows)) {
             $this->loadRows($view['rows']);
@@ -333,6 +343,11 @@ class AiPostWriter extends Component
         $state = self::state($view);
         if ($state !== $this->seen) {
             $this->queued = 0;
+        }
+        if ($this->seen === null || $state['ulid'] !== $this->seen['ulid'] || $state['run'] !== $this->seen['run']) {
+            // another run may hold other texts: none of them was handed over yet, and no question is about them
+            $this->inserted = [];
+            $this->closeQuestion();
         }
         $this->seen = $state;
     }
@@ -357,6 +372,8 @@ class AiPostWriter extends Component
         $this->seen = null;
         $this->asks = false;
         $this->queued = 0;
+        $this->inserted = [];
+        $this->closeQuestion();
         $this->step = 'brief';
         $this->loadRows([]);
     }
