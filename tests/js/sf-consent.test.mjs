@@ -1699,7 +1699,8 @@ test('ad pixels: after such a stop a pixel still waiting never runs here, though
     assert.deepEqual(vendors(p), [FBEVENTS]);
 
     // allowed here by a click: the page that stopped one is reloaded first
-    await p.click('[data-sf-consent-do="save"]');
+    await p.click('#sf-cookie-dlg [data-sf-consent-do="accept"]');
+    assert.match(p.consentCookie(), /^v2\.110\./);
     assert.deepEqual([p.reloads.length, vendors(p)], [1, [FBEVENTS]]);
 });
 
