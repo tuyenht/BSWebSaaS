@@ -672,7 +672,8 @@ export function builder(cfg) {
                 }
                 this.pop = null;
                 this.tell('select', { i, show: true });
-                this.typeTell();
+                // once the press has shown its answer: only the ring under the mouse needs it
+                setTimeout(() => this.typeTell(), 60);
             });
             const lw = window.Livewire;
             if (lw && typeof lw.hook === 'function') {

@@ -1107,7 +1107,7 @@ try {
     const field = (path) => evaluate(`(()=>{const e=[...document.querySelectorAll('#pb-right input, #pb-right textarea')].find(x=>[...x.attributes].some(a=>a.name.startsWith('wire:model')&&a.value===${JSON.stringify(path)}));return e?e.value:null})()`);
     // the middle of the nth element of block i whose own words are `text`, on the editor's screen
     const spot = (i, text, n = 0) => evaluate(`(()=>{const f=${FRAME};const d=f.contentDocument;const out=[];for(const r of d.querySelectorAll('[data-pb-i="${i}"]')){const w=d.createTreeWalker(r,4);while(w.nextNode()){if(w.currentNode.data.trim()===${JSON.stringify(text)})out.push(w.currentNode)}}const node=out[${n}];if(!node)return null;node.parentElement.scrollIntoView({block:'center',behavior:'instant'});const g=d.createRange();g.selectNodeContents(node);const r=g.getBoundingClientRect();const fr=f.getBoundingClientRect();const k=fr.width/f.contentWindow.innerWidth;return {x:fr.x+(r.x+r.width/2)*k,y:fr.y+(r.y+r.height/2)*k,of:out.length}})()`);
-    const tap = async (at) => {
+    const tapAt = async (at) => {
         for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
             await send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
         }
@@ -1117,7 +1117,7 @@ try {
     const typed = async (i, text, n = 0) => {
         const at = await spot(i, text, n);
         if (!at) { throw new Error(`no words «${text}» (${n}) in block ${i}`); }
-        await tap(at);
+        await tapAt(at);
         await until(`!!(${FRAME}).contentDocument.querySelector('.pbx-type')`, `the text box on «${text}»`, 20);
         await sleep(80);
     };
@@ -1147,7 +1147,7 @@ try {
         await open(w, h, { screen: 'editor-type', blocks: 4, ...opts });
         await evaluate(watchUpdates);
         await sleep(300);
-        await tap(await spot(0, H));
+        await tapAt(await spot(0, H));
         await until(`${HOST}.sel===0`, 'the block chosen');
         await sleep(300);
         check(`at ${stage} a first press on words chooses the block and opens no text box`, await box() === null);
@@ -1202,7 +1202,7 @@ try {
     await selectAll();
     await compose(['Gọi nga'], 'Gọi ngay');
     await shot('type-button-1366');
-    await tap(await spot(0, 'Gọi ngay'));
+    await tapAt(await spot(0, 'Gọi ngay'));
     await sleep(150);
     check('a button’s text is typed in its place and its link does not open', btn.text === 'Nhận báo giá' && await field('blocks.0.props.cta_label') === 'Gọi ngay' && (await box())?.focus === true
         && await evaluate(`(${FRAME}).contentWindow.location.href`) === where && await field('blocks.0.props.cta_url') !== 'Gọi ngay', { btn });
@@ -1268,7 +1268,7 @@ try {
             check(`at ${w} the list has a card to press`, false);
             continue;
         }
-        await tap(card);
+        await tapAt(card);
         await until(`(${shown})(document.querySelector('[data-pb-pop]'))`, '«Nội dung lấy tự động»', 20);
         await sleep(200);
         const pop = await evaluate(`(()=>{const p=document.querySelector('[data-pb-pop]');const r=p.getBoundingClientRect();const x=p.querySelector('[data-pb-pop-x]').getBoundingClientRect();return {text:p.textContent.replace(/\s+/g,' ').trim(),name:p.getAttribute('aria-label'),focus:p.contains(document.activeElement),inside:r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight,x:[x.width,x.height]}})()`);
@@ -1278,7 +1278,7 @@ try {
         await press('Escape');
         await until(`${HOST}.pop===null`, 'the note closing', 20);
         check(`at ${w} Escape closes the note only`, await evaluate(`${HOST}.open===true&&${HOST}.sel===3`));
-        await tap(card);
+        await tapAt(card);
         await until(`(${shown})(document.querySelector('[data-pb-pop]'))`, '«Nội dung lấy tự động» again', 20);
         await click('[data-pb-pop-source]');
         await sleep(500);
