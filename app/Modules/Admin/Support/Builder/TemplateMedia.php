@@ -157,6 +157,8 @@ final readonly class TemplateMedia
                 mayRefuse: true,
             );
         } catch (MediaRejectedException $rejected) {
+            // no size and room here: the pictures copied before this one are taken back with it, so the
+            // room left at this moment is not the room the website has
             throw new TemplateRefused(Cast::string($rejected->reason === 'storage_full' ? __('media.err_storage_full') : __('entries.tpl.err_copy')));
         }
         if ($media->wasRecentlyCreated && $file['alt'] !== '') {
