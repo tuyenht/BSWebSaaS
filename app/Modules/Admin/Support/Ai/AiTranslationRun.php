@@ -419,6 +419,8 @@ final readonly class AiTranslationRun
 
             return self::refuse(__($why, ['lang' => $toName]));
         }
+        // what the AI left out counts toward the pause (below), not a text somebody filled while it worked
+        $back = AiWordQuota::words($answered);
         if ($item instanceof AiFillsMissing) {
             // only what the version still misses, of the texts sent, is written and paid for: a text filled,
             // changed or removed while the AI worked has gone from the list read under the lock
@@ -435,8 +437,7 @@ final readonly class AiTranslationRun
         // only what came back translated is paid for (the count is not additive: its length floor is
         // over the whole list, so the translated texts are counted, never the missed ones subtracted)
         $held = $words;
-        $returned = AiWordQuota::words($answered);
-        $words = min($held, $returned);
+        $words = min($held, AiWordQuota::words($answered));
         $charged = $this->ai->settle($slot, 'ok', $words);
         if ($charged === null) {
             // the part's hold ran out while the AI worked (its words may have gone elsewhere): nothing
@@ -450,9 +451,9 @@ final readonly class AiTranslationRun
             return self::refuse(__('entries.ai.err_quota', ['words' => self::number($words), 'left' => self::number($left)]));
         }
 
-        // under half the words held came back: written and charged for what came back, and counted
+        // under half the words held came back: written and charged for what is written, and counted
         // toward the pause by run() once the request commits
-        $partial = $returned * 100 < $held * self::PARTIAL_MIN_PERCENT;
+        $partial = $back * 100 < $held * self::PARTIAL_MIN_PERCENT;
 
         $byId = [];
         foreach ($saved['segments'] as $segment) {

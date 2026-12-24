@@ -6,6 +6,8 @@ use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\TextTranslationAgent;
 use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -270,6 +272,32 @@ it('never writes over a text a colleague filled while the AI worked, and never c
             ]);
     });
 });
+
+it('counts toward the pause what the AI left out, not a text somebody filled while it worked', function (bool $leftOut): void {
+    $member = faiMember();
+    $ai = app(AiGateway::class);
+    foreach (range(1, 4) as $ignored) { // one more pauses the website
+        $ai->failed(AiTask::Translate, 1);
+    }
+
+    app(Tenancy::class)->enter(1, function () use ($member, $leftOut): void {
+        faiLanguages('en');
+        $form = faiForm();
+        [$long] = faiGaps();
+        // the long sentence is not written either way: under half of the words sent
+        $leftOut
+            ? faiOn(fn (string $text): string => $text === $long ? '' : 'EN: '.$text)
+            : faiOn(meanwhile: fn () => $form->update(['success_message' => ['vi' => $long, 'en' => 'Thank you!']]));
+
+        $result = faiReturned(faiOpen($member, $form, 'en')->call('aiTranslate', 'en'));
+        $words = AiWordQuota::words(array_slice(faiGaps(), 1));
+        expect($result['ok'] ? 'ok' : $result['message'])->toBe('ok')
+            ->and($result['words'])->toBe($words)
+            ->and($words * 2)->toBeLessThan(AiWordQuota::words(faiGaps()));
+    });
+
+    expect($ai->pausedFor(AiTask::Translate, 1) > 0)->toBe($leftOut);
+})->with(['the AI left it out' => [true], 'somebody filled it' => [false]]);
 
 it('writes nothing and charges nothing when no text sent is still missing, or the form went away', function (Closure $meanwhile, string $message): void {
     $member = faiMember();
