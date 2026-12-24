@@ -109,9 +109,9 @@ function take(pick) {
             document.getElementById(id)?.setAttribute('hidden', '');
         }
     }
-    if (said.length) {
+    if (said.length && !back) {
         input.setAttribute('aria-invalid', 'true');
-    } else if (document.getElementById(`${input.id}--error`)?.hidden ?? true) {
+    } else if (back || (document.getElementById(`${input.id}--error`)?.hidden ?? true)) {
         input.removeAttribute('aria-invalid');
     }
 }

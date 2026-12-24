@@ -194,11 +194,24 @@ test('a drop on the frame is a choice; outside it the browser never opens the fi
     fire('drop', doc.querySelector('.lead-form__chosen'), [file('CV.exe')]);
     assert.equal(error(), 'Tệp «CV.exe» không hợp lệ.', 'the change a browser raises by itself does not wipe the sentence');
     assert.deepEqual([rows(), at('cv').files.length], [[['CV.pdf', 'PDF · 640 KB']], 1], 'the good file chosen before stays');
+    assert.equal(at('cv').hasAttribute('aria-invalid'), false, 'and what the box holds is right');
     choose([file('CV.exe')]);
     assert.deepEqual(rows(), [], 'a choice in the box itself takes the place of the former one');
     fire('drop', doc.querySelector('.lead-form__drop'), [file('CV.exe')]);
     assert.deepEqual(rows(), []);
     assert.equal(fire('drop', at('name'), [], ['text/plain']).defaultPrevented, false, 'dragged text is the browser\'s own');
+});
+
+test('a drop with nothing right in it leaves all the files a box of several holds', async () => {
+    const { doc, choose, fire, rows, error } = await open(form(field({ id: 'anh', max: 3, cv: false, accept: '.jpg' }), ''));
+    const names = () => rows().map(([name]) => name);
+
+    choose([file('a.jpg'), file('b.jpg')], 'anh');
+    fire('drop', doc.querySelector('.lead-form__chosen'), [file('c.exe'), file('d.exe')]);
+    assert.deepEqual(names(), ['a.jpg', 'b.jpg']);
+    assert.equal(error('anh'), 'Tệp «c.exe» không hợp lệ. Tệp «d.exe» không hợp lệ.');
+    fire('drop', doc.querySelector('.lead-form__chosen'), [file('c.exe'), file('d.jpg')]);
+    assert.deepEqual(names(), ['d.jpg'], 'a right file among them is the new choice');
 });
 
 test('what the server said about the last send goes once another file is chosen', async () => {
