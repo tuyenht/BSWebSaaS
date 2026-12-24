@@ -358,12 +358,11 @@ it('names the content as missing while every block is hidden', function (): void
 it('pastes a hidden block as a shown one where the screen can neither mark it nor show it again', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $member = ehbMember(['entries.view', 'entries.create', 'entries.edit.any', 'blocks.manage', 'taxonomies.manage']);
-        ehbOpen($member, ehbPage($member, [ehbCta('A', true)]))->call('copyBlock', 0)->assertHasNoErrors();
-
         $shared = ContentBlock::query()->create(['key' => 'chung', 'name' => 'Khối chung', 'region' => 'inline', 'status' => 'published']);
         ContentBlockTranslation::query()->create(['content_block_id' => $shared->id, 'locale' => 'vi', 'body' => ['blocks' => [ehbCta('X')]]]);
         $category = app(CreateTaxonomy::class)->handle('post_cat', null, new TaxonomyData(names: ['vi' => 'Tin tức']));
         ContentSection::query()->create(['key' => 'tin-tuc', 'label' => 'Tin tức', 'entry_type' => 'post', 'taxonomy_id' => $category->id, 'permission_prefix' => 'entries', 'sort_order' => 1]);
+        ehbOpen($member, ehbPage($member, [ehbCta('A', true)]))->call('copyBlock', 0)->assertHasNoErrors();
 
         foreach ([
             Livewire::actingAs($member)->test(BlockEditor::class, ['ulid' => $shared->ulid]),

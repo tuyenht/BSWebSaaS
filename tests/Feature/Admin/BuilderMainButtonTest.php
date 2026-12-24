@@ -86,7 +86,8 @@ it('is the editor’s main button in each state of the content, and its save whe
         foreach (['pending' => $sender, 'private' => $publisher, 'archived' => $publisher] as $status => $who) {
             $entry = bmbPage($publisher, $blocks);
             $entry->forceFill(['status' => $status])->save();
-            $entry->translations()->update(['status' => $status]);
+            // «Riêng tư» is a state of the whole page, never of one language
+            $entry->translations()->update(['status' => $status === 'private' ? 'draft' : $status]);
             expect(bmbMain(bmbOpen($who, $entry)))->toBe([$status === 'pending' ? __('entries.ed.save_plain') : __('entries.ed.update'), 'save', false], $status);
         }
 

@@ -240,10 +240,11 @@ it('counts the page in «Trang này» from the form in hand and says when it is 
         grantRole($editor, 'editor', ['entries.view', 'entries.create', 'entries.edit.any']);
         $blocks = [['type' => 'hero', 'props' => ['heading' => 'Một']], ['type' => 'cta', 'props' => ['heading' => 'Hai']]];
         $page = pbPage($editor, $blocks);
-        $bytes = strlen((string) json_encode($blocks, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
 
-        $c = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])
-            ->assertViewHas('builder', fn (array $b): bool => $b['count'] === 2 && $b['kb'] === (string) Number::format($bytes / 1024, precision: 1, locale: app()->getLocale()) && $b['over'] === false
+        $c = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid]);
+        // the size is the form's own, which gives each block its key as it opens
+        $bytes = strlen((string) json_encode($c->get('blocks'), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        $c->assertViewHas('builder', fn (array $b): bool => $b['count'] === 2 && $b['kb'] === (string) Number::format($bytes / 1024, precision: 1, locale: app()->getLocale()) && $b['over'] === false
                 && $b['maxBlocks'] === ValidPageJson::MAX_BLOCKS && $b['maxKb'] === 256)
             ->assertSeeHtml('data-pb-count="2"')
             ->assertSee('2 / 100')
@@ -307,6 +308,7 @@ it('says under each colour set whether its heading, text and button can be read'
         $page = pbPage($editor, [['type' => 'cta', 'props' => ['heading' => 'Một']]]);
 
         Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])
+            ->call('openBuilder')
             ->assertViewHas('schemeColours', fn (array $sets): bool => $sets['light']['readable'] === false && $sets['dark']['readable'] === true)
             ->assertSee('Khó đọc')
             ->assertSee('Dễ đọc');

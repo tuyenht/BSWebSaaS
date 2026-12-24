@@ -86,7 +86,7 @@ it('leaves a hidden block out of a page, in the page, its description and its re
     preg_match('/<meta name="description" content="([^"]*)"/', $html, $description);
     expect($description[1] ?? '')->toContain('Xưởng cơ khí');
 
-    foreach (['md', 'llms'] as $format) {
+    foreach (['markdown', 'llms'] as $format) {
         expect(hbsGet('/gioi-thieu?format='.$format))->toContain('Giới thiệu')->not->toContain(HBS_SECRET);
     }
 });
@@ -260,10 +260,10 @@ it('names no page for a form only a hidden block holds, on a save, for a new for
         // forms made after the page names them: only the one shown gets its row
         $form('moi-an');
         $form('moi-hien');
-        expect($rows())->toBe(['bao-gia', 'moi-hien']);
 
-        return $page;
+        return $page; // their rows come from a job, once this is stored
     });
+    app(Tenancy::class)->enter($site, fn () => expect($rows())->toBe(['bao-gia', 'moi-hien']));
     $this->artisan('forms:placements')->assertSuccessful();
     app(Tenancy::class)->enter($site, function () use ($page, $block, $rows): void {
         expect($rows())->toBe(['bao-gia', 'moi-hien']);

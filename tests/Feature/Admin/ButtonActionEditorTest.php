@@ -128,7 +128,7 @@ it('shows a problem only once the field is left, and an unsafe link at once', fu
             ->call('setButtonField', '0.props.button_url', 'url', 'facebook')
             ->assertSee('Liên kết chưa đúng: cần bắt đầu bằng https://')
             ->call('setButtonField', '0.props.button_url', 'url', 'javascript:alert(1)')
-            ->assertSee('không an toàn nên sẽ bị chặn')
+            ->assertSee('Địa chỉ này không dùng được. Hãy dán địa chỉ bắt đầu bằng https://')
             ->call('setButtonField', '0.props.button_url', 'url', 'https://facebook.com/tencongty')
             // no problem left under the control (the builder around it holds live lines of its own)
             ->assertDontSeeHtml('class="btn-act__err"')
