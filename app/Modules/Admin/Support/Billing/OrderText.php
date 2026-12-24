@@ -31,6 +31,14 @@ final class OrderText
         return $at->setTimezone(SiteTime::DEFAULT_ZONE)->format('H:i');
     }
 
+    /** Whether $at ends its day, so the day is told without an hour (the late days, unless a first plan is given up during the last one). */
+    public static function wholeDay(CarbonImmutable $at): bool
+    {
+        $at = $at->setTimezone(SiteTime::DEFAULT_ZONE);
+
+        return $at->equalTo($at->endOfDay());
+    }
+
     /** A VAT rate from its basis points: 1000 is «10», 850 is «8,5». */
     public static function rate(int $bp): string
     {

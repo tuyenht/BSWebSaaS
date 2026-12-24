@@ -259,7 +259,9 @@ it('has the state of an order in the place of the transfer once it no longer wai
     }
 })->with([
     'due today' => [fn (): array => [], '-5 hours', 'today', ['Hạn trả là hôm nay (:due).', 'trước 15:30'], true],
-    'a service past its time' => [fn (): array => [], '+2 days', 'late_open', ['Đơn đã quá hạn ngày :due.'], true],
+    'a service past its time' => [fn (): array => [], '+2 days', 'late', ['Đơn đã quá hạn ngày :due.', 'vẫn nhận tiền về muộn đến hết ngày '], false],
+    'a service on the last evening of its late days' => [fn (): array => [], '+7 days 8 hours', 'late', ['vẫn nhận tiền về muộn đến hết ngày '], false],
+    'a service the day after' => [fn (): array => [], '+7 days 9 hours', 'expired', ['Đơn đã hết hạn.'], false],
     'paid' => [cbsPaid(...), '-1 day', 'paid', ['Đã thanh toán.', 'Chúng tôi đã nhận 108.000 ₫'], false],
     'paid too much' => [fn (): array => cbsPaid(120_000), '-1 day', 'overpaid', ['Đã thanh toán, chuyển thừa 12.000 ₫.', 'phần thừa sẽ được hoàn lại cho bạn'], false],
     'cancelled' => [fn (): array => ['status' => 'cancelled'], '-1 day', 'cancelled', ['Đơn đã hủy.', 'Không chuyển khoản cho đơn này nữa.'], false],
@@ -274,11 +276,29 @@ it('tells until when a late transfer for a first plan still counts, without the 
 
     Carbon::setTestNow($due->addDays(2));
     $html = html_entity_decode(cbsShown($owner, $code));
-    $late = $due->addDays(7)->setTimezone('Asia/Ho_Chi_Minh');
-    expect($html)->toContain('data-bl-standing="late"')->toContain('Đơn đã quá hạn ngày '.$due->setTimezone('Asia/Ho_Chi_Minh')->format('d/m/Y').'.')->toContain('đến '.$late->format('H:i').' ngày '.$late->format('d/m/Y'))
+    $late = $due->setTimezone('Asia/Ho_Chi_Minh')->addDays(7)->endOfDay();
+    expect($html)->toContain('data-bl-standing="late"')->toContain('Đơn đã quá hạn ngày '.$due->setTimezone('Asia/Ho_Chi_Minh')->format('d/m/Y').'.')->toContain('đến hết ngày '.$late->format('d/m/Y'))
         ->toContain('Mua gói Cơ bản · trả theo năm')->not->toContain('0123 4567 89');
 
-    Carbon::setTestNow($due->addDays(8));
+    Carbon::setTestNow($late);
+    expect(cbsShown($owner, $code))->toContain('data-bl-standing="late"');
+    Carbon::setTestNow($late->addSecond());
+    expect(cbsShown($owner, $code))->toContain('data-bl-standing="expired"');
+});
+
+it('tells the hour late money ends where a first plan is given up during that day', function (): void {
+    TransferAccount::tidy('970436', '0123456789', 'CONG TY BAO SON')->save();
+    $owner = cbsOwner();
+    $plan = cbsPlan();
+    // ordered again and again: the plan's 28 days are over before the late days of its last order
+    $given = CarbonImmutable::parse((string) DB::table('subscriptions')->where('id', $plan)->value('created_at'))->addDays(28);
+    $code = cbsOrder(['purpose' => 'new', 'cycle' => 'yearly', 'subscription_id' => $plan, 'expires_at' => $given->subDays(3)], plan: true);
+
+    Carbon::setTestNow($given->subDay());
+    $told = $given->setTimezone('Asia/Ho_Chi_Minh');
+    expect(html_entity_decode(cbsShown($owner, $code)))->toContain('data-bl-standing="late"')->toContain('đến '.$told->format('H:i').' ngày '.$told->format('d/m/Y'))->not->toContain('đến hết ngày');
+
+    Carbon::setTestNow($given->addSecond());
     expect(cbsShown($owner, $code))->toContain('data-bl-standing="expired"');
 });
 

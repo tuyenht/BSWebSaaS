@@ -34,6 +34,10 @@ final class AuditCatalog
             'cms.category_scopes.changed', 'cms.category_scopes.cleared', 'cms.category_scopes.invited', 'identity.profile.updated',
             'rbac.owner.recovered',
         ],
+        'platform_staff' => [
+            'platform.staff.invited', 'platform.staff.invitation_resent', 'platform.staff.invitation_revoked', 'platform.staff.invitation_send_failed',
+            'platform.staff.joined', 'platform.staff.role_changed', 'platform.staff.removed',
+        ],
         'content' => [
             'entries.status.changed', 'entries.change.applied', 'entries.change.discarded', 'entries.change.folded',
             'entries.revision.restored', 'entries.entry.purged', 'catalog.product.purged',
@@ -73,7 +77,7 @@ final class AuditCatalog
         ],
         'new_site' => ['provisioning.site.provisioned', 'provisioning.site.limit_overridden', 'provisioning.site.owner_invite_failed'],
         'support' => ['support.session.issued', 'support.session.entered', 'support.session.ended', 'support.session.notice_failed'],
-        'settings' => ['settings.support_access.changed', 'settings.locales.changed', 'settings.locales.default_changed', 'settings.maintenance.on', 'settings.maintenance.off', 'settings.embed_code.on', 'settings.embed_code.off', 'settings.embed_code.changed', 'settings.admin_ip.on', 'settings.admin_ip.off', 'settings.admin_ip.changed', 'settings.integrations.changed', 'settings.integrations.help_requested', 'settings.consent_policy_page.changed', 'platform.security.turnstile_login', 'platform.oauth_social.status', 'platform.oauth_social.keys', 'platform.oauth_social.switch', 'platform.oauth_social.disconnected', 'audit.month_deleted', 'audit.months_pruned', 'audit.exported', 'audit.export_finished', 'activity.exported', 'activity.export_finished',
+        'settings' => ['settings.support_access.changed', 'settings.passkey_first.changed', 'settings.locales.changed', 'settings.locales.default_changed', 'settings.maintenance.on', 'settings.maintenance.off', 'settings.embed_code.on', 'settings.embed_code.off', 'settings.embed_code.changed', 'settings.admin_ip.on', 'settings.admin_ip.off', 'settings.admin_ip.changed', 'settings.integrations.changed', 'settings.integrations.help_requested', 'settings.consent_policy_page.changed', 'platform.security.turnstile_login', 'platform.security.passkey_first', 'platform.oauth_social.status', 'platform.oauth_social.keys', 'platform.oauth_social.switch', 'platform.oauth_social.disconnected', 'audit.month_deleted', 'audit.months_pruned', 'audit.exported', 'audit.export_finished', 'activity.exported', 'activity.export_finished',
             'cms.redirect.external_added', 'cms.redirect.external_changed', 'cms.redirect.external_trashed', 'cms.redirect.external_restored', 'cms.redirect.external_purged'],
     ];
 
@@ -193,6 +197,7 @@ final class AuditCatalog
         'support.session.entered' => ['reason', 'minutes'],
         'support.session.ended' => ['why'],
         'settings.support_access.changed' => [],
+        'settings.passkey_first.changed' => [],
         'settings.locales.changed' => [],
         'settings.locales.default_changed' => [],
         'settings.maintenance.on' => [],
@@ -235,6 +240,14 @@ final class AuditCatalog
         'auth.password.forgot_throttled',
         'auth.password.reset_send_failed',
         'auth.social.facebook_deletion',
+        // who works for the platform: never a website's business
+        'platform.staff.invited',
+        'platform.staff.invitation_resent',
+        'platform.staff.invitation_revoked',
+        'platform.staff.invitation_send_failed',
+        'platform.staff.joined',
+        'platform.staff.role_changed',
+        'platform.staff.removed',
         'auth.social.notice_failed',
         'identity.email.change_locked',
         'identity.email.code_throttled',
@@ -249,6 +262,7 @@ final class AuditCatalog
         'provisioning.site.owner_invite_failed',
         'support.session.notice_failed',
         'platform.security.turnstile_login',
+        'platform.security.passkey_first',
         'platform.oauth_social.status',
         'platform.oauth_social.keys',
         'platform.oauth_social.switch',

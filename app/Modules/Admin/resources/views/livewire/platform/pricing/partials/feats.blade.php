@@ -108,8 +108,8 @@
                                 <x-bs-admin::badge soft color="warning"><x-bs-admin::icon name="ri-hammer" class="size-3.5" />{{ __('admin.pricing_soon') }}</x-bs-admin::badge>
                             @elseif (! $f['everywhere'])
                                 <span class="inline-flex items-center gap-2">
-                                    <button type="button" class="switch hit-area" role="switch" aria-checked="{{ ($featSold[$key] ?? false) ? 'true' : 'false' }}"
-                                        aria-label="{{ __('admin.pricing_ft_sold_aria', ['name' => $name]) }}" @disabled($ro) wire:click="toggleFeatSold(@js($code))"></button>
+                                    <x-bs-admin::switch :checked="$featSold[$key] ?? false"
+                                        aria-label="{{ __('admin.pricing_ft_sold_aria', ['name' => $name]) }}" :disabled="$ro" wire:click="toggleFeatSold({{ \Illuminate\Support\Js::from($code) }})" />
                                     <span class="{{ $sub }}">{{ ($featSold[$key] ?? false) ? __('admin.pricing_ft_sold_on') : __('admin.pricing_ft_sold_off') }}</span>
                                 </span>
                             @endif

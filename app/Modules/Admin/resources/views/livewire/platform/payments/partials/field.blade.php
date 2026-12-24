@@ -1,0 +1,31 @@
+@php
+    // One field of the payment dialogs: its name, the control, then the hint or, while it is refused, the reason.
+    // $id, $model, $label · $hint, $type (text, datetime-local, textarea), $mono, $must, $bad (refused by the dialog's own message, #pay-failure)
+    $type ??= 'text';
+    $hint ??= null;
+    $must ??= true;
+    $error = $errors->first($model);
+    $invalid = $error !== '' || ($bad ?? false);
+    $told = trim(($error !== '' ? $id.'-e ' : '').(($bad ?? false) ? 'pay-failure ' : '').($hint !== null ? $id.'-h' : ''));
+    $box = 'block w-full rounded border border-border-input bg-surface px-3 text-body text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text'.(($mono ?? false) ? ' font-mono' : '');
+@endphp
+<div class="min-w-0">
+    <label for="{{ $id }}" class="mb-1.5 block text-body font-medium text-text-strong">
+        {{ $label }}@if ($must)&nbsp;<span class="text-danger-text" aria-hidden="true">*</span>@endif
+    </label>
+    @if ($type === 'textarea')
+        <textarea id="{{ $id }}" wire:model="{{ $model }}" rows="3" maxlength="{{ \App\Modules\Billing\Actions\ConfirmPayment::NOTE_MAX }}" @if ($must) aria-required="true" @endif
+            @if ($invalid) aria-invalid="true" @endif @if ($told !== '') aria-describedby="{{ $told }}" @endif class="field {{ $box }} min-h-22 resize-y py-2"></textarea>
+    @else
+        <input id="{{ $id }}" type="{{ $type }}" wire:model="{{ $model }}" autocomplete="off" @if ($must) aria-required="true" @endif
+            @if ($type === 'datetime-local') max="{{ now(\App\Modules\Admin\Livewire\Platform\Payments\Index::ZONE)->format('Y-m-d\TH:i') }}" @endif
+            @if ($model === 'amount') inputmode="numeric" @endif
+            @if ($invalid) aria-invalid="true" @endif @if ($told !== '') aria-describedby="{{ $told }}" @endif class="field {{ $box }}">
+    @endif
+    @if ($error !== '')
+        <x-bs-admin::field-error id="{{ $id }}-e" class="mt-1.5">{{ $error }}</x-bs-admin::field-error>
+    @endif
+    @if ($hint !== null)
+        <p id="{{ $id }}-h" class="m-0 mt-1.5 text-small text-text-muted">{{ $hint }}</p>
+    @endif
+</div>

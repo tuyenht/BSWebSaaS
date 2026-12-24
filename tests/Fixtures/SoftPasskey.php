@@ -91,13 +91,16 @@ final class SoftPasskey
      * The answer to sign-in options: signs the challenge; the counter goes up by one unless given.
      *
      * @param  array<string, mixed>  $clientExtra  more clientDataJSON fields (crossOrigin, topOrigin …)
+     * @param  bool  $userVerified  whether it says it checked who is using it (PIN, fingerprint, face)
+     * @param  bool|null  $backupEligible  the «may sync» flag of this answer alone; null: the authenticator's own
+     * @param  string|null  $userHandle  the user handle of this answer ('' for none); null: the one kept at create()
      */
-    public function get(string $optionsJson, ?string $origin = null, ?int $counter = null, ?string $rpId = null, array $clientExtra = []): string
+    public function get(string $optionsJson, ?string $origin = null, ?int $counter = null, ?string $rpId = null, array $clientExtra = [], bool $userVerified = true, ?bool $backupEligible = null, ?string $userHandle = null): string
     {
         $options = json_decode($optionsJson, true, flags: JSON_THROW_ON_ERROR);
         $this->counter = $counter ?? $this->counter + 1;
         $clientData = $this->clientData('webauthn.get', (string) $options['challenge'], $origin, $clientExtra);
-        $authData = hash('sha256', $rpId ?? (string) $options['rpId'], true).chr(0x05 | $this->backupFlags()).pack('N', $this->counter);
+        $authData = hash('sha256', $rpId ?? (string) $options['rpId'], true).chr(($userVerified ? 0x05 : 0x01) | $this->backupFlags($backupEligible)).pack('N', $this->counter);
 
         openssl_sign($authData.hash('sha256', $clientData, true), $signature, $this->key, OPENSSL_ALGO_SHA256);
 
@@ -109,7 +112,7 @@ final class SoftPasskey
                 'clientDataJSON' => Base64UrlSafe::encodeUnpadded($clientData),
                 'authenticatorData' => Base64UrlSafe::encodeUnpadded($authData),
                 'signature' => Base64UrlSafe::encodeUnpadded((string) $signature),
-                'userHandle' => Base64UrlSafe::encodeUnpadded($this->userHandle),
+                'userHandle' => Base64UrlSafe::encodeUnpadded($userHandle ?? $this->userHandle),
             ],
         ], JSON_THROW_ON_ERROR);
     }
@@ -126,9 +129,9 @@ final class SoftPasskey
     }
 
     /** Backup eligible (and backed up) flags of the authenticator data, when it syncs. */
-    private function backupFlags(): int
+    private function backupFlags(?bool $eligible = null): int
     {
-        return $this->backupEligible ? 0x18 : 0;
+        return $eligible ?? $this->backupEligible ? 0x18 : 0;
     }
 
     /** @param  array<string, mixed>  $extra */

@@ -14,11 +14,13 @@ use App\Modules\Cms\Support\BlankEntrySlug;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
 use App\Modules\Cms\Support\EntryCap;
 use App\Modules\Cms\Support\EntryCategoryWriter;
-use App\Modules\Cms\Support\EntryProseBody;
+use App\Modules\Cms\Support\EntryDraftFields;
 use App\Modules\Cms\Support\HomePages;
 use App\Modules\Cms\Support\PageRules;
-use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
+use App\Modules\Media\Models\Media;
+use App\Modules\Media\Services\MediaUrlResolver;
+use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlainText;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -28,11 +30,8 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Relations\Pivot;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Gate;
-use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
-use Spatie\Permission\PermissionRegistrar;
 
 /**
  * Writes ONE new page or post as a draft of the current website, on behalf of $actor, through the
@@ -41,15 +40,19 @@ use Spatie\Permission\PermissionRegistrar;
  * more than the form.
  *
  *  - Rights: `create` before anything is read, then `fileUnder` (the member's category limits: a post
- *    only inside them, no page for a limited member), both through EntryPolicy for $actor.
- *  - Fields cleaned as the editor cleans them (PlainText), the link made from the title and made
+ *    only inside them, no page for a limited member), both through EntryPolicy for $actor. A cover
+ *    needs the right to look into the library (`media.view`), as picking one in the editor does.
+ *  - Fields cleaned as the editor cleans them (EntryDraftFields), the link made from the title and made
  *    free the editor's way when none is given (BlankEntrySlug), the body written and sanitized by the
  *    editor's own «Soạn thảo» writer (EntryProseBody: a picture that is not one of the website's
  *    library pictures is refused), then the editor's rules (EntryContentRules). A language the
  *    website has not turned on is refused. A post's category is looked up by its ulid among this
  *    website's post categories (never by its row id): an unknown one, one of another website, one
  *    deleted, or one made before categories had a ulid (its ulid still empty) is not found and is
- *    refused. A parent page on a post is refused, as a category on a page is.
+ *    refused. A parent page on a post is refused, as a category on a page is. The cover is one of this
+ *    website's library pictures, not in the Trash, held until the draft is written so a purge of the file
+ *    waits; it is taken whatever the draft's language, for a new draft has no other. The cover's words
+ *    without a cover are not kept.
  *  - One transaction: the plan's cap on pages and posts under its lock (EntryCap), then the entry,
  *    always a draft by $actor, a page at the end of its level under the page-tree lock (PageRules),
  *    its translation, its block image rows (EntryBlockMediaReconciler) and a post's category
@@ -65,10 +68,10 @@ use Spatie\Permission\PermissionRegistrar;
  * the permission team in use is not the current website), AuthorizationException (rights; its message
  * is the member's sentence), EntryCapReachedException (the cap, in the plan's words),
  * ValidationException (fields, keyed by column: title, slug, body, excerpt, seo_description, type,
- * locale, category_id, parent_id; a field that is not UTF-8 text is refused under its key before it is
- * cleaned; every refusal of the body, its size included, under `body`) and PageMoveRejectedException (a
- * parent page that is not a live page of this website, the Home page or one level too deep). Holds no
- * state.
+ * locale, category_id, parent_id, seo_title, cover, cover_alt; a field that is not UTF-8 text is refused
+ * under its key before it is cleaned; every refusal of the body, its size included, under `body`) and
+ * PageMoveRejectedException (a parent page that is not a live page of this website, the Home page or
+ * one level too deep). Holds no state.
  *
  * What the caller must do first, because the admin's routes do it for the editor and this class does
  * not repeat it:
@@ -90,12 +93,12 @@ final readonly class CreateEntryDraft
     public function __construct(
         private CurrentSite $site,
         private SiteLocale $locales,
-        private EntryContentRules $rules,
-        private EntryProseBody $prose,
+        private EntryDraftFields $fields,
         private BlankEntrySlug $blankSlug,
         private EntryCap $cap,
         private EntryCategoryWriter $categories,
         private EntryBlockMediaReconciler $media,
+        private MediaUrlResolver $mediaUrls,
     ) {}
 
     /**
@@ -108,19 +111,21 @@ final readonly class CreateEntryDraft
     public function handle(EntryDraftData $data, User $actor): Entry
     {
         $siteId = $this->site->id();
-        // the rights are read in this website's team only, and fresh: roles the User object loaded for
-        // another website would answer with that website's rights
-        $team = app(PermissionRegistrar::class)->getPermissionsTeamId();
-        if ($team !== $siteId) {
-            throw new EntryDraftTeamMismatchException($siteId, $team);
-        }
-        $actor->unsetRelation('roles')->unsetRelation('permissions');
-        $gate = Gate::forUser($actor);
+        $gate = EntryDraftFields::gateFor($actor, $siteId);
         if (! $gate->allows('create', Entry::class)) {
             throw new AuthorizationException(__('entries.err_create_forbidden'));
         }
 
-        self::refuseBadEncoding($data);
+        EntryDraftFields::refuseBadEncoding([
+            'type' => $data->type, 'locale' => $data->locale, 'title' => $data->title, 'slug' => $data->slug,
+            'body' => $data->bodyHtml, 'excerpt' => $data->excerpt, 'seo_description' => $data->seoDescription,
+            'category_id' => $data->categoryUlid, 'parent_id' => $data->parentUlid,
+            'seo_title' => $data->seoTitle, 'cover' => $data->coverUrl, 'cover_alt' => $data->coverAlt,
+        ]);
+        $cover = PlainText::line($data->coverUrl);
+        if ($cover !== '' && ! $gate->allows('media.view')) {
+            throw new AuthorizationException(__('entries.err_cover_forbidden'));
+        }
         $type = $data->type;
         $locale = $data->locale;
         if (! in_array($type, ['page', 'post'], true)) {
@@ -136,47 +141,32 @@ final readonly class CreateEntryDraft
             ? Taxonomy::query()->with('translations')->where('vocabulary', 'post_cat')->where('ulid', $categoryUlid)->first()
             : null;
 
-        // No control character is stored, and the Google field is one line (as the editor's save).
-        $title = PlainText::line($data->title);
-        $slug = PlainText::line($data->slug);
-        $excerpt = PlainText::lines($data->excerpt);
-        $seoDescription = PlainText::singleLine($data->seoDescription);
-        if (trim($slug) === '') {
-            $slug = $this->blankSlug->make($this->unsaved($type, $category), $locale, $title);
+        $text = $this->fields->clean($data);
+        if ($text['slug'] === '') {
+            $text['slug'] = $this->blankSlug->make($this->unsaved($type, $category), $locale, $text['title']);
         }
-        $written = $this->prose->write(PlainText::lines($data->bodyHtml, trim: false), []);
-        if ($written['foreign'] > 0) {
-            throw ValidationException::withMessages(['body' => __('entries.ed.body_foreign_images', ['n' => $written['foreign']])]);
-        }
-        $blocks = $written['blocks'];
-
-        $rules = $this->rules->rules();
-        $rules['category_id'] = $type === 'post'
-            ? ['required', static function (string $attribute, mixed $value, Closure $fail) use ($category): void {
-                if (! $category instanceof Taxonomy) {
-                    $fail(__('entries.category_invalid'));
-                }
-            }]
-            : ['prohibited'];
-        // a post has no parent page (a page with none is a top-level page)
-        $rules['parent_id'] = $type === 'post' ? ['prohibited'] : [];
-        $validator = Validator::make(
+        $blocks = $this->fields->blocks($data->bodyHtml);
+        $this->fields->check(
+            $text,
+            $blocks,
+            ['category_id' => $categoryUlid, 'parent_id' => $data->parentUlid],
             [
-                'title' => $title, 'slug' => $slug, 'blocks' => $blocks, 'excerpt' => $excerpt !== '' ? $excerpt : null,
-                'seo_title' => null, 'seo_description' => $seoDescription !== '' ? $seoDescription : null,
-                'category_id' => $categoryUlid, 'parent_id' => $data->parentUlid,
+                'category_id' => $type === 'post'
+                    ? ['required', static function (string $attribute, mixed $value, Closure $fail) use ($category): void {
+                        if (! $category instanceof Taxonomy) {
+                            $fail(__('entries.category_invalid'));
+                        }
+                    }]
+                    : ['prohibited'],
+                // a post has no parent page (a page with none is a top-level page)
+                'parent_id' => $type === 'post' ? ['prohibited'] : [],
             ],
-            $rules,
             [
-                ...$this->rules->messages(),
                 'category_id.required' => __('entries.category_required'),
                 'category_id.prohibited' => __('entries.category_invalid'),
                 'parent_id.prohibited' => __('entries.post_parent_refused'),
             ],
         );
-        if ($validator->fails()) {
-            throw ValidationException::withMessages(self::bodyKeyed($validator->errors()->messages()));
-        }
 
         // what is written must lie inside the member's category limits (a page has no category, so a
         // limited member writes no page)
@@ -186,34 +176,25 @@ final readonly class CreateEntryDraft
         }
 
         /** @var Entry $entry */
-        $entry = DB::transaction(function () use ($siteId, $type, $locale, $category, $actor, $data, $title, $slug, $blocks, $excerpt, $seoDescription): Entry {
+        $entry = DB::transaction(function () use ($siteId, $type, $locale, $category, $actor, $data, $text, $blocks, $cover): Entry {
             // the plan's cap on pages and posts (the free trial's): its lock first, held to the transaction's end
             $full = $this->cap->refusal($type);
             if ($full !== null) {
                 throw new EntryCapReachedException($full);
             }
+            $coverId = $cover === '' ? null : $this->cover($cover);
             $fields = [
                 'type' => $type,
                 'status' => 'draft',
                 'author_id' => $actor->id,
                 'meta' => [],
+                'cover_media_id' => $coverId,
             ];
             $entry = $type === 'page'
                 ? $this->createInTree($siteId, $fields, $data->parentUlid)
                 : Entry::query()->create($fields);
 
-            $entry->translations()->create([
-                'locale' => $locale,
-                'title' => $title,
-                'slug' => $slug,
-                'body' => ['blocks' => $blocks],
-                'excerpt' => $excerpt !== '' ? $excerpt : null,
-                'seo_title' => null,
-                'seo_description' => $seoDescription !== '' ? $seoDescription : null,
-                'cover_alt' => null,
-                'focus_keyword' => null,
-                'status' => 'draft',
-            ]);
+            $entry->translations()->create(EntryDraftFields::columns($locale, $text, $blocks, $coverId !== null));
             // block image usage, so the library's «where is this used» finds the draft
             $this->media->reconcile($entry);
             if ($category instanceof Taxonomy) {
@@ -227,45 +208,22 @@ final readonly class CreateEntryDraft
     }
 
     /**
-     * Every field that is not UTF-8 text refused under its key (the caller's bytes are never stored or
-     * cleaned as text: the cleaning reads them as UTF-8 and would keep them as they are).
+     * The library picture of this website an address names (as a picture in the body is named), locked FOR
+     * KEY SHARE until the draft is written.
      *
      * @throws ValidationException
      */
-    private static function refuseBadEncoding(EntryDraftData $data): void
+    private function cover(string $address): int
     {
-        $fields = [
-            'type' => $data->type, 'locale' => $data->locale, 'title' => $data->title, 'slug' => $data->slug,
-            'body' => $data->bodyHtml, 'excerpt' => $data->excerpt, 'seo_description' => $data->seoDescription,
-            'category_id' => $data->categoryUlid, 'parent_id' => $data->parentUlid,
-        ];
-        $errors = [];
-        foreach ($fields as $key => $value) {
-            if ($value !== null && ! mb_check_encoding($value, 'UTF-8')) {
-                $errors[$key] = __('entries.err_not_utf8');
-            }
-        }
-        if ($errors !== []) {
-            throw ValidationException::withMessages($errors);
-        }
-    }
-
-    /**
-     * The rules' errors as this class reports them: the body is checked as its stored block list
-     * (`blocks`, `blocks.*`), but the caller sent `bodyHtml`, so every one of those is said under `body`.
-     *
-     * @param  array<string, array<string>>  $errors
-     * @return array<string, list<string>>
-     */
-    private static function bodyKeyed(array $errors): array
-    {
-        $keyed = [];
-        foreach ($errors as $key => $messages) {
-            $field = $key === 'blocks' || str_starts_with($key, 'blocks.') ? 'body' : $key;
-            $keyed[$field] = [...($keyed[$field] ?? []), ...array_values($messages)];
+        $key = $this->mediaUrls->keyFromUrl($address);
+        $id = MediaRefs::looksLikeKey($key)
+            ? Media::query()->where('storage_key', $key)->where('mime', 'like', 'image/%')->lock('for key share')->value('id')
+            : null;
+        if ($id === null) {
+            throw ValidationException::withMessages(['cover' => __('entries.err_cover_foreign')]);
         }
 
-        return $keyed;
+        return Cast::int($id);
     }
 
     /**

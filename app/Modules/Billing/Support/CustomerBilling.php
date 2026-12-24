@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Support;
 
 use App\Modules\Billing\Actions\ApplyPaidCheckout;
-use App\Modules\Billing\Actions\ExpireBilling;
 use App\Modules\Billing\Gateways\SelfGateway;
 use App\Modules\Billing\Gateways\VietQrPayload;
 use App\Modules\Billing\Policies\CustomerBillingPolicy;
@@ -71,7 +70,7 @@ final readonly class CustomerBilling
      * In each order (order() too): `title` is what it buys and `term` the period it pays for (OrderSubject); `received_vnd` what came in for a paid one, and
      * `overpaid_vnd` how much of that is over what was due, until staff have settled it; `cancelled_at` is null
      * for a cancelled order touched since (money that came in after), whose own time is not kept. `standing` is
-     * where it stands now, and `late_until` until when a late transfer still reaches a first plan (as payment()).
+     * where it stands now, and `late_until` until when it takes money (as payment()).
      *
      * @return array{rows: list<array{ulid: string, code: string, purpose: string, cycle: string|null, net_vnd: int, vat_vnd: int, amount_vnd: int, status: string, expires_at: CarbonImmutable, paid_at: CarbonImmutable|null, created_at: CarbonImmutable, cancelled_at: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, title: string, term: string|null, standing: OrderStanding, late_until: CarbonImmutable|null}>, next: string|null}
      *
@@ -227,8 +226,7 @@ final readonly class CustomerBilling
      * change past its time to pay, a renewal of a period gone by). So nobody is shown where to send money that
      * would buy nothing.
      *
-     * `late_until`: until when a late transfer still reaches a first plan's order (ExpireBilling ends it after);
-     * null for the others, whose end their subscription decides.
+     * `late_until`: as lateUntil(), null for a renewal.
      *
      * @return array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late: bool, late_until: CarbonImmutable|null, transfer: array{to: TransferInstructions, qr_text: string, qr_svg: string}|null}|null
      *
@@ -291,13 +289,15 @@ final readonly class CustomerBilling
     /**
      * Those of $orders (read with their plan) a transfer sent now would be applied to: they wait for their money
      * at our own account, and it fits by the rules ConfirmPayment applies it with. Of the orders on no
-     * subscription only one of services is applied (ApplyPaidCheckout). At most three queries, however many orders.
+     * subscription only one of services is applied (ApplyPaidCheckout). A first plan and an order of services take
+     * money to the end of their late days. At most three queries, however many orders.
      *
      * @param  list<object>  $orders
      * @return array<int, true> by checkout id
      */
     private static function payable(array $orders): array
     {
+        $now = CarbonImmutable::now();
         $payable = [];
         $renewals = [];
         $changes = [];
@@ -308,9 +308,10 @@ final readonly class CustomerBilling
             $id = Cast::int($row->id ?? null);
             $purpose = $row->purpose ?? null;
             if (($row->subscription_id ?? null) === null) {
-                $payable += $purpose === 'service' ? [$id => true] : [];
+                $payable += $purpose === 'service' && $now->lessThanOrEqualTo(PaymentDesk::lateUntil($row->expires_at ?? null)) ? [$id => true] : [];
             } elseif ($purpose === 'new') {
-                $payable += ($row->plan_status ?? null) === 'pending' ? [$id => true] : [];
+                $payable += ($row->plan_status ?? null) === 'pending'
+                    && $now->lessThanOrEqualTo(FirstPayment::lateUntil($row->expires_at ?? null, $row->plan_made ?? null)) ? [$id => true] : [];
             } elseif ($purpose === 'renew') {
                 $renewals[] = $id;
             } else {
@@ -318,7 +319,7 @@ final readonly class CustomerBilling
             }
         }
 
-        $changes = array_intersect_key($changes, array_flip(ApplyPaidCheckout::changesStillFitting(array_keys($changes), CarbonImmutable::now())));
+        $changes = array_intersect_key($changes, array_flip(ApplyPaidCheckout::changesStillFitting(array_keys($changes), $now)));
         $changes = array_diff($changes, RenewalCheckouts::nextPaidAmong(array_values(array_unique($changes))));
 
         return $payable + array_fill_keys([...RenewalCheckouts::stillFitting($renewals), ...array_keys($changes)], true);
@@ -368,12 +369,19 @@ final readonly class CustomerBilling
             : CarbonImmutable::parse(Cast::string($row->expires_at ?? null));
     }
 
-    /** When ExpireBilling may end the plan of a first order read with it: LATE_DAYS after its own time to pay, PENDING_MAX_DAYS after the plan was made at the latest. */
+    /**
+     * Until when, by the bank's time, an order read with its plan still takes money, by the desk's rules: a first
+     * plan and an order of services to the end of their late days, a change of a running plan within its time to
+     * pay. Null for a renewal: it is paid as long as its plan waits.
+     */
     private static function lateUntil(object $row): ?CarbonImmutable
     {
-        return ($row->purpose ?? null) !== 'new' || ($row->plan_made ?? null) === null ? null
-            : CarbonImmutable::parse(Cast::string($row->expires_at ?? null))->addDays(ExpireBilling::LATE_DAYS)
-                ->min(CarbonImmutable::parse(Cast::string($row->plan_made))->addDays(ExpireBilling::PENDING_MAX_DAYS));
+        return match ($row->purpose ?? null) {
+            'new' => FirstPayment::lateUntil($row->expires_at ?? null, $row->plan_made ?? null),
+            'renew' => null,
+            'service' => PaymentDesk::lateUntil($row->expires_at ?? null),
+            default => self::payUntil($row),
+        };
     }
 
     /** The order of this customer's website the caller names by its ulid or its order code, in any case; null when the text is neither. */

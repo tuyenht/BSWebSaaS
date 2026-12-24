@@ -14,6 +14,8 @@ use App\Modules\Billing\Support\BillingLocks;
 use App\Modules\Billing\Support\BillingRefusal;
 use App\Modules\Billing\Support\Catalog;
 use App\Modules\Billing\Support\ConfirmedPayment;
+use App\Modules\Billing\Support\FirstPayment;
+use App\Modules\Billing\Support\PaymentDesk;
 use App\Modules\Billing\Support\RenewalCheckouts;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
@@ -64,7 +66,9 @@ use Throwable;
  *    what it was priced from (another plan, price, set in force or period, or the period over) or has its
  *    next period paid already (a renewal opened beside a change in its days of grace and paid first), or the
  *    money came in after the change's time to pay (received after its expires_at, whatever its status says:
- *    its days were counted from then), or a first plan's subscription runs already → the money waits for staff (a transfer item);
+ *    its days were counted from then), or a first plan's subscription runs already, or the money for an
+ *    order of services or a first plan came in after its late days (PaymentDesk::lateUntil(),
+ *    FirstPayment::lateUntil(): its price does not stand for ever) → the money waits for staff (a transfer item);
  *    less than the amount due → refused (underpaid); else the conditional update marks it paid (overpaid
  *    when more came in) and ApplyPaidCheckout applies what it pays for (a plan change cancels the renewal
  *    orders still waiting, the gateway told after the commit) and requests the original invoice;
@@ -193,7 +197,7 @@ final readonly class ConfirmPayment
         // the checkout a transfer with this reference waits on, read before the transaction so that it is
         // locked in the checkout stage; work() refuses to move a transfer from any other
         $row = DB::selectOne(<<<'SQL'
-            select c.id, c.site_id, c.subscription_id, c.gateway, c.amount_vnd, c.purpose, s.item_id,
+            select c.id, c.site_id, c.subscription_id, c.gateway, c.amount_vnd, c.purpose, c.expires_at, s.item_id, s.created_at as plan_made,
                 (select i.checkout_id from billing_attention_items i
                  where i.kind = 'transfer' and i.gateway = c.gateway and i.bank_ref = ? and i.resolved_at is null
                  order by i.id limit 1) as source_id
@@ -239,18 +243,19 @@ final readonly class ConfirmPayment
         }
 
         $outcome = $done['outcome'];
-        if ($outcome->result === ConfirmedPayment::APPLIED) {
-            foreach ($done['replaced'] as $ulid) {
-                try {
-                    $this->gateway->cancelCheckout($ulid);
-                } catch (Throwable $e) {
-                    report($e);
-                }
-            }
-            $this->tell($outcome, $receivedVnd, $done['email']);
+        if ($outcome->result !== ConfirmedPayment::APPLIED) {
+            return $outcome;
         }
+        foreach ($done['replaced'] as $ulid) {
+            try {
+                $this->gateway->cancelCheckout($ulid);
+            } catch (Throwable $e) {
+                report($e);
+            }
+        }
+        $mailed = $this->tell($outcome, $receivedVnd, $done['email']);
 
-        return $outcome;
+        return new ConfirmedPayment($outcome->result, $outcome->checkoutUlid, $outcome->code, $outcome->invoiceRequested, $outcome->kept, $mailed);
     }
 
     /**
@@ -363,11 +368,26 @@ final readonly class ConfirmPayment
             'renew' => ! RenewalCheckouts::stillFits(Cast::int($checkout->id), Cast::int($subscription->id)),
             default => false,
         };
-        if (! $payable || $ended || $moved) {
+        // the late days of an order of services, on no subscription and never cancelled for its age, and of a first
+        // plan, cancelled only by the next pass (ExpireBilling), end by the bank's time, whenever staff confirm it
+        // (neither time ever changes, so the read before the transaction stands)
+        $late = ! $ended && ! $moved && $payable && match (true) {
+            $subscription === null => $receivedAt->greaterThan(PaymentDesk::lateUntil($row->expires_at)),
+            $checkout->purpose === 'new' => $receivedAt->greaterThan(FirstPayment::lateUntil($row->expires_at, $row->plan_made)),
+            default => false,
+        };
+        if (! $payable || $ended || $moved || $late) {
             if ($move !== null) {
                 throw new CheckoutRefused(CheckoutRefused::REFERENCE_WAITING, null, ['code' => $move['code']]);
             }
-            $why = ! $payable ? Cast::string($checkout->status) : ($ended ? 'ended' : 'changed');
+            $why = match (true) {
+                ! $payable => Cast::string($checkout->status),
+                $ended => 'ended',
+                // cut short by the day its plan is given up, and not by its own late days
+                $late && $receivedAt->lessThanOrEqualTo(PaymentDesk::lateUntil($row->expires_at)) => 'ended',
+                $late => 'late',
+                default => 'changed',
+            };
 
             return ['outcome' => $this->record($actor, $checkout, $receivedVnd, $reference, $receivedAt, $note, $why), 'email' => null, 'replaced' => []];
         }
@@ -469,10 +489,10 @@ final readonly class ConfirmPayment
 
     /**
      * Money that cannot pay this checkout, recorded for staff: a transfer item with its amount and reference,
-     * and on a cancelled checkout its «paid_cancelled» (the first time). $why: paid, cancelled, ended, or
+     * and on a cancelled checkout its «paid_cancelled» (the first time). $why: paid, cancelled, ended,
      * changed (a plan change whose subscription moved since it was priced, or whose money came in after its
-     * expiry). The item has no column for the received time: the Audit line keeps it, and staff moving the
-     * transfer later type it again.
+     * expiry), or late (an order of services or a first plan whose money came in after its late days). The item has no column
+     * for the received time: the Audit line keeps it, and staff moving the transfer later type it again.
      */
     private function record(User $actor, stdClass $checkout, int $receivedVnd, string $reference, CarbonImmutable $receivedAt, ?string $note, string $why): ConfirmedPayment
     {
@@ -488,7 +508,7 @@ final readonly class ConfirmPayment
             'received_vnd' => $receivedVnd, 'reference' => $reference, 'received_at' => self::sql($receivedAt), 'note' => $note,
         ]);
 
-        return new ConfirmedPayment(ConfirmedPayment::RECORDED, Cast::string($checkout->ulid), Cast::string($checkout->code));
+        return new ConfirmedPayment(ConfirmedPayment::RECORDED, Cast::string($checkout->ulid), Cast::string($checkout->code), why: $why);
     }
 
     /** $at as a timestamptz literal, to the microsecond, in UTC. */
@@ -497,8 +517,8 @@ final readonly class ConfirmPayment
         return CarbonImmutable::instance($at)->utc()->format('Y-m-d H:i:s.uP');
     }
 
-    /** After the commit: the payment stands whatever happens here. */
-    private function tell(ConfirmedPayment $outcome, int $receivedVnd, ?string $email): void
+    /** After the commit: the payment stands whatever happens here. Whether the customer's mail was handed over. */
+    private function tell(ConfirmedPayment $outcome, int $receivedVnd, ?string $email): bool
     {
         try {
             event(new CheckoutPaid($outcome->checkoutUlid, $outcome->code, $outcome->invoiceRequested));
@@ -506,12 +526,16 @@ final readonly class ConfirmPayment
             report($e);
         }
         if ($email === null) {
-            return;
+            return false;
         }
         try {
             Notification::route('mail', $email)->notify(new PaymentReceived($outcome->code, $receivedVnd, $outcome->invoiceRequested));
         } catch (Throwable $e) {
             report($e);
+
+            return false;
         }
+
+        return true;
     }
 }

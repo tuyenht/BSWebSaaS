@@ -113,8 +113,8 @@ Schedule::command('customers:reconcile-site-counts')->dailyAt('20:35')->timezone
 Schedule::command('billing:issue-invoices')->everyFifteenMinutes()->withoutOverlapping(30);
 
 // Expire checkouts whose time to pay is over (a late transfer can still pay them), cancel plan change
-// checkouts 7 days past it, then expire websites' first plans never paid within 7 days and with no checkout
-// ended less than 7 days ago, their checkouts cancelled: what they held is released.
+// checkouts 7 days past it, then expire websites' first plans never paid within 7 days, once the 7 late days of
+// their checkouts and 3 days more for staff to confirm are over, their checkouts cancelled: what they held is released.
 Schedule::command('billing:expire')->hourly()->withoutOverlapping(30);
 
 // Pause the free-trial websites no member has opened in their admin for trial.idle_pause_days days (each
@@ -137,6 +137,10 @@ Schedule::command('billing:roll')->everyFifteenMinutes()->withoutOverlapping(30)
 // write again the ones that differ (one warning per site that had any: a write path missed them).
 // 20:45 UTC is 03:45 in Vietnam, after the category re-count.
 Schedule::command('catalog:search-words --recent=500 --rolling=10000')->dailyAt('20:45')->timezone('UTC')->withoutOverlapping(720);
+
+// Tell each website that has used 80 % or 95 % of its storage, once per mark. 21:35 UTC is 04:35 in
+// Vietnam: after the recount of 20:20 has had its hour, so it reads corrected totals.
+Schedule::command('storage:notify-near-limit --minutes=60')->dailyAt('21:35')->timezone('UTC')->withoutOverlapping(720);
 
 // Check the storefront search words of the next 10,000 posts/pages, products and categories of each
 // site after where the previous night stopped, and write again the ones that differ (one warning per
@@ -185,6 +189,10 @@ Schedule::command('notifications:prune')->daily()->withoutOverlapping(720);
 // removes older ones past cms.revisions.days (entry_revisions).
 Schedule::command('cms:prune-revisions')->daily()->withoutOverlapping(720);
 
+// Delete what people who left an editor without closing it left behind, a day old (edit_sessions).
+// 18:33 UTC is 01:33 in Vietnam, a minute only the every-minute tasks share.
+Schedule::command('presence:purge')->dailyAt('18:33')->timezone('UTC')->withoutOverlapping(720);
+
 // Check the platform's shared Google/Facebook sign-in apps with their providers: refused keys hide
 // that sign-in button on every website using the shared app (the password still works); a network
 // fault keeps the last status (CheckSocialApps).
@@ -225,6 +233,10 @@ Schedule::command('ai:usage-prune')->dailyAt('03:40')->timezone('UTC')->withoutO
 // Retention: a request to undo a sign-in email change is kept 7 days after it expired, then removed
 // (email_change_reversals holds email addresses).
 Schedule::command('email-reversals:prune')->dailyAt('03:50')->timezone('UTC')->withoutOverlapping(720);
+
+// Invitations to the platform's staff hold a name and an address: gone 90 days after they were answered,
+// withdrawn or ran out.
+Schedule::command('staff:prune-invitations')->dailyAt('03:55')->timezone('UTC')->withoutOverlapping(720);
 
 // Failed jobs are kept 30 days: time enough to retry one, and the data of the people named in it does not
 // stay on the server for good. Expired password links are left alone on purpose: auth:clear-resets would

@@ -11,8 +11,8 @@ use Throwable;
 /**
  * The expiry pass (scheduled): checkouts whose time to pay is over become expired (a late transfer can
  * still pay them), plan change checkouts ExpireBilling::LATE_DAYS days past their time are cancelled, then
- * websites' first plans never paid within ExpireBilling::PENDING_DAYS days, and with no checkout ended less
- * than LATE_DAYS days ago, expire with their checkouts cancelled (ExpireBilling). Safe to re-run. One row
+ * websites' first plans never paid within ExpireBilling::PENDING_DAYS days, and whose late days ended
+ * ExpireBilling::CONFIRM_DAYS days ago or more, expire with their checkouts cancelled (ExpireBilling). Safe to re-run. One row
  * failing never stops the others: it is reported and named, and the pass ends with a failure status.
  */
 final class ExpireBillingCommand extends Command

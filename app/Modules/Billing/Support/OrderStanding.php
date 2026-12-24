@@ -19,10 +19,10 @@ enum OrderStanding: string
     /** Waiting, and its time to pay ends today. */
     case Today = 'today';
 
-    /** A first plan past its time to pay: a transfer already sent still counts, a new one is not asked for. */
+    /** A first plan or an order of services in its late days: a transfer already sent still counts, a new one is not asked for. */
     case Late = 'late';
 
-    /** Past its time to pay, and a transfer sent now still pays it (a renewal, a service). */
+    /** A renewal past its time to pay: a transfer sent now still pays it, as long as its plan waits. */
     case LateOpen = 'late_open';
 
     case Paid = 'paid';
@@ -38,7 +38,7 @@ enum OrderStanding: string
     /**
      * @param  bool  $payable  a transfer sent now would be applied to it (CustomerBilling)
      * @param  CarbonImmutable  $until  the end of its time to pay
-     * @param  CarbonImmutable|null  $lateUntil  until when a late transfer reaches a first plan; null for any other order
+     * @param  CarbonImmutable|null  $lateUntil  until when it takes money; null for a renewal, which has no such day
      */
     public static function of(string $status, bool $overpaid, bool $payable, CarbonImmutable $until, ?CarbonImmutable $lateUntil): self
     {
@@ -50,7 +50,7 @@ enum OrderStanding: string
             ! $payable => self::Expired,
             $until->greaterThan($now) => $until->setTimezone(SiteTime::DEFAULT_ZONE)->isSameDay($now) ? self::Today : self::Waiting,
             $lateUntil === null => self::LateOpen,
-            default => $lateUntil->greaterThan($now) ? self::Late : self::Expired,
+            default => $lateUntil->greaterThanOrEqualTo($now) ? self::Late : self::Expired,
         };
     }
 

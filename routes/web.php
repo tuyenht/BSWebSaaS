@@ -3,6 +3,7 @@
 use App\Modules\Admin\Http\Controllers\AccessRequestController;
 use App\Modules\Admin\Http\Controllers\AuditExportController;
 use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
+use App\Modules\Admin\Http\Controllers\EditPresenceController;
 use App\Modules\Admin\Http\Controllers\FacebookDataDeletionController;
 use App\Modules\Admin\Http\Controllers\HintPreferenceController;
 use App\Modules\Admin\Http\Controllers\LeadExportController;
@@ -59,6 +60,7 @@ use App\Modules\Admin\Livewire\Menus\Index as MenusIndex;
 use App\Modules\Admin\Livewire\Notifications;
 use App\Modules\Admin\Livewire\Platform\Audit\Index as AuditIndex;
 use App\Modules\Admin\Livewire\Platform\Notifications as PlatformNotifications;
+use App\Modules\Admin\Livewire\Platform\Payments\Index as PaymentsIndex;
 use App\Modules\Admin\Livewire\Platform\Plans\Edit as PlanEdit;
 use App\Modules\Admin\Livewire\Platform\Plans\Index as PlansIndex;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PricingIndex;
@@ -66,6 +68,8 @@ use App\Modules\Admin\Livewire\Platform\SearchResults as PlatformSearchResults;
 use App\Modules\Admin\Livewire\Platform\Sites\Create as SiteCreate;
 use App\Modules\Admin\Livewire\Platform\Sites\Detail as SiteDetail;
 use App\Modules\Admin\Livewire\Platform\Sites\Index as SiteIndex;
+use App\Modules\Admin\Livewire\Platform\Staff\Accept as StaffAccept;
+use App\Modules\Admin\Livewire\Platform\Staff\Index as StaffIndex;
 use App\Modules\Admin\Livewire\Platform\Support\Index as SupportSessionsIndex;
 use App\Modules\Admin\Livewire\Platform\Tenants\Detail;
 use App\Modules\Admin\Livewire\Platform\Tenants\Index;
@@ -91,6 +95,7 @@ use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Http\Controllers\MediaUploadController;
+use App\Modules\Signup\Http\Controllers\GoogleSignupController;
 use App\Modules\Signup\Http\Controllers\SignupController;
 use App\Modules\Signup\Http\Controllers\SignupHandoffController;
 use App\Modules\Signup\Http\Controllers\SignupWebsiteController;
@@ -151,6 +156,13 @@ Route::domain((string) config('tenancy.platform_host'))
         Route::get('/session-expired', [SessionController::class, 'expired'])->name('platform.session.expired');
         // «Xoá và thoát» asks at the moment of the exit whether the session is still signed in (no redirect for a guest).
         Route::get('/session/state', [SessionController::class, 'state'])->middleware('throttle:60,1,session-state')->name('platform.session.state');
+
+        // The mailed invitation to the platform's staff, open to guests and to someone signed in: the page
+        // decides the road. The token is 64 random characters.
+        Route::get('/staff/invitations/{token}', StaffAccept::class)
+            ->where('token', '[A-Za-z0-9]{64}')
+            ->middleware('throttle:30,1,staff-accept')   // a count of its own: an unnamed one is shared
+            ->name('platform.staff.accept');
 
         // Email verification target (signed, no auth) — mirrors the tenant route with a
         // platform-plane redirect, so an operator's verify link lands on the operator login.
@@ -233,6 +245,9 @@ Route::domain((string) config('tenancy.platform_host'))
         // «Tải về bảng tính (CSV)»: the rows the log's search and filters select, in its order; the
         // controller asks platform.audit.view and "not a support session" itself.
         Route::get('/audit/export', AuditExportController::class)->middleware('throttle:10,1')->name('platform.audit.export');
+        // «Nhân sự vận hành»: the platform's own staff; needs platform.users.manage (checked by the
+        // component on every request, actions included).
+        Route::get('/staff', StaffIndex::class)->name('platform.staff.index');
         // "Đăng nhập hỗ trợ": every support session, read out of the audit trail; needs
         // platform.sites.impersonate (checked by the component on every request, actions included).
         Route::get('/support', SupportSessionsIndex::class)->name('platform.support.index');
@@ -264,6 +279,9 @@ Route::domain((string) config('tenancy.platform_host'))
         // names per language; seeing it needs platform.billing.manage or platform.tenants.view (read only),
         // changing it platform.billing.manage (checked by the component on every request, actions included).
         Route::get('/pricing', PricingIndex::class)->name('platform.pricing.index');
+        // «Xác nhận tiền đã về»: the orders waiting for a bank transfer; seeing them needs platform.billing.view,
+        // recording money platform.billing.manage (both checked by the component on every request).
+        Route::get('/payments', PaymentsIndex::class)->name('platform.payments.index');
 
         Route::get('/settings/email', EmailSettings::class)->defaults('scope', 'platform')->name('platform.settings.email');
         // The platform's shared Google/Facebook sign-in apps (super_admin only, checked by the component on every request).
@@ -306,14 +324,21 @@ if (($signupHost = SignupHost::host()) !== null) {
             Route::get('/dang-ky', [SignupController::class, 'show'])->name('signup.start');
             Route::middleware(ThrottleSignupPosts::class)->group(function (): void {
                 Route::post('/dang-ky', [SignupController::class, 'start'])->name('signup.store');
+                // «Tiếp tục với Google», and «Tạo tài khoản» and «Dùng email khác» on the card it leads to
+                Route::post('/dang-ky/google', [GoogleSignupController::class, 'start'])->name('signup.google');
+                Route::post('/dang-ky/google/hoan-tat', [GoogleSignupController::class, 'complete'])->name('signup.google.complete');
+                Route::post('/dang-ky/google/email-khac', [GoogleSignupController::class, 'other'])->name('signup.google.other');
                 Route::post('/dang-ky/xac-minh', [SignupController::class, 'verify'])->name('signup.verify');
                 Route::post('/dang-ky/gui-lai-ma', [SignupController::class, 'resend'])->name('signup.resend');
                 Route::post('/dang-ky/doi-email', [SignupController::class, 'changeEmail'])->name('signup.change-email');
+                Route::post('/dang-ky/lam-lai', [SignupController::class, 'restart'])->name('signup.restart');
                 // step 3 «Website đầu tiên», and «Thử lại» and «Mở trang quản trị» on step 4
                 Route::post('/dang-ky/website', [SignupWebsiteController::class, 'complete'])->name('signup.website');
                 Route::post('/dang-ky/thu-lai', [SignupWebsiteController::class, 'retry'])->name('signup.retry');
                 Route::post('/dang-ky/vao-quan-tri', [SignupWebsiteController::class, 'handoff'])->name('signup.handoff');
             });
+            // back from Google (oauth.callback sends the browser here, with a single-use token or nothing)
+            Route::get('/dang-ky/google/tro-ve', [GoogleSignupController::class, 'back'])->name('signup.google.return');
             // step 4, the website being made (its page, or JSON for signup.js), for the account made in this browser only
             Route::get('/dang-ky/tien-do', [SignupWebsiteController::class, 'progress'])->name('signup.progress');
             // «Địa chỉ xem thử» checked while typing, at step 3 or 4 only (counted per network)
@@ -525,6 +550,13 @@ Route::prefix(config('admin.prefix', 'admin'))
         Route::post('/content/{ulid}/builder-preview', BuilderPreviewController::class)
             ->middleware('throttle:'.BuilderPreviewController::LIMITER)
             ->name(BuilderPreviewController::ROUTE);
+
+        // An open editor's sign of life and its goodbye (EditPresence): the item by kind and ulid in the
+        // body. The controller asks for the right to change that item itself, on every beat.
+        Route::middleware('throttle:'.EditPresenceController::LIMITER)->group(function (): void {
+            Route::post('/edit-presence', [EditPresenceController::class, 'beat'])->name('admin.edit-presence.beat');
+            Route::post('/edit-presence/leave', [EditPresenceController::class, 'leave'])->name('admin.edit-presence.leave');
+        });
 
         // Chuyên mục (?section=…): the component re-checks taxonomies.manage on every request (boot) and per method.
         Route::get('/taxonomies', CategoriesIndex::class)->middleware('can:taxonomies.manage')->name('admin.taxonomies.index');

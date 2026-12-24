@@ -2,13 +2,16 @@
 
 use App\Modules\Billing\Actions\CancelCheckout;
 use App\Modules\Billing\Actions\ConfirmPayment;
+use App\Modules\Billing\Actions\ExpireBilling;
 use App\Modules\Billing\Actions\OpenCheckout;
+use App\Modules\Billing\Actions\ResolveAttentionItem;
 use App\Modules\Billing\Events\CheckoutPaid;
 use App\Modules\Billing\Exceptions\CheckoutRefused;
 use App\Modules\Billing\Notifications\PaymentReceived;
 use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\ConfirmedPayment;
 use App\Modules\Billing\Support\OpenedCheckout;
+use App\Modules\Billing\Support\PaymentDesk;
 use App\Modules\Billing\Support\SiteComposition;
 use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Identity\Models\User;
@@ -17,6 +20,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\TenantHistory;
+use Carbon\CarbonImmutable;
 use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Notifications\AnonymousNotifiable;
@@ -414,6 +418,129 @@ it('applies an order of services: paid and invoiced, no subscription changed', f
         ->and(DB::table('subscriptions')->count())->toBe(0)
         ->and(DB::table('einvoices')->count())->toBe(1)
         ->and(DB::table('sites')->where('id', 1)->value('plan_id'))->toBeNull();
+});
+
+/**
+ * Website 1's order of services, its time to pay over 20 days ago, and that time.
+ *
+ * @return array{0: OpenedCheckout, 1: CarbonImmutable}
+ */
+function cpOldServices(User $staff): array
+{
+    $opened = app(OpenCheckout::class)->services($staff, 'SITEA000000000000000000001', ['service.write' => 1], null, CP_RETURN);
+    $due = CarbonImmutable::now()->startOfMinute()->subDays(20);
+    backdateCheckout($opened->ulid, $due->subDays(7), $due);
+
+    return [$opened, $due];
+}
+
+/** The last minute, on Vietnam's clock, of the last day an order due at $due takes late money. */
+function cpLastLate(CarbonImmutable $due): CarbonImmutable
+{
+    return $due->setTimezone('Asia/Ho_Chi_Minh')->addDays(ExpireBilling::LATE_DAYS)->setTime(23, 59);
+}
+
+it('applies an order of services with money the bank received by the end of its late days, however long after staff confirm it', function (Closure $received): void {
+    $staff = cfpStaff();
+    [$opened, $due] = cpOldServices($staff);
+
+    $done = app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FTSERVICE', $received($due));
+
+    expect($done->result)->toBe(ConfirmedPayment::APPLIED)
+        ->and(cpCheckout($opened)->status)->toBe('paid')
+        ->and(cpTransfers())->toBe([]);
+})->with(['in its time to pay' => [fn (CarbonImmutable $due): CarbonImmutable => $due->subDay()], 'the last minute of its last late day' => [cpLastLate(...)]]);
+
+it('keeps for staff the money of an order of services received a minute after its late days: nothing applied, invoiced or mailed, then refunded', function (): void {
+    Event::fake([CheckoutPaid::class]);
+    Notification::fake();
+    $staff = cfpStaff();
+    [$opened, $due] = cpOldServices($staff);
+
+    $done = app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FTSERVICE', cpLastLate($due)->addMinute());
+
+    $rows = app(PaymentDesk::class)->review($staff)['rows'];
+    expect($done->result)->toBe(ConfirmedPayment::RECORDED)
+        ->and($done->why)->toBe('late')
+        ->and($done->mailed)->toBeFalse()
+        ->and(cpCheckout($opened))->toEqual((object) ['status' => 'open', 'gateway_ref' => null, 'received_vnd' => null, 'attention' => null, 'applied' => false])
+        ->and(DB::table('einvoices')->count())->toBe(0)
+        ->and(json_decode((string) DB::table('audit_logs')->where('action', 'billing.checkout.transfer_recorded')->value('meta'), true)['why'])->toBe('late')
+        ->and(array_map(fn (array $r): array => [$r['kind'], $r['code'], $r['amount_vnd'], $r['reference']], $rows))
+        ->toBe([['transfer', $opened->code, $opened->amountVnd, 'FTSERVICE']]);
+    Event::assertNotDispatched(CheckoutPaid::class);
+    Notification::assertNothingSent();
+
+    app(ResolveAttentionItem::class)->refund($staff, (string) $rows[0]['item']);
+    expect(app(PaymentDesk::class)->review($staff)['rows'])->toBe([])
+        ->and(cpTransfers()[0]['resolution'])->toBe('refunded')
+        ->and(cpCheckout($opened)->status)->toBe('open');
+});
+
+/** A first plan never paid, made 20 days ago or at $made, its order due at $due. */
+function cpOldFirstPlan(CarbonImmutable $due, ?CarbonImmutable $made = null): string
+{
+    $made ??= CarbonImmutable::now()->subDays(20);
+    $plan = cpSubscription('pending');
+    $ulid = cpCheckoutOf($plan, 'new');
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($plan, $made): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->table('subscriptions')->where('id', $plan)->update(['created_at' => $made]);
+    });
+    backdateCheckout($ulid, $made, $due);
+
+    return $ulid;
+}
+
+it('holds a first plan to its late days by the bank\'s time, though the pass that ends it is still to come', function (int $minutes, string $result, ?string $why, string $plan): void {
+    $staff = cfpStaff();
+    $due = CarbonImmutable::now()->startOfMinute()->subDays(10);
+    $ulid = cpOldFirstPlan($due);
+
+    $done = app(ConfirmPayment::class)->handle($staff, $ulid, 328_900, 'FTFIRST', cpLastLate($due)->addMinutes($minutes));
+
+    expect($done->result)->toBe($result)
+        ->and($done->why)->toBe($why)
+        ->and(DB::table('subscriptions')->value('status'))->toBe($plan);
+})->with([
+    'the last minute of its last late day' => [0, ConfirmedPayment::APPLIED, null, 'active'],
+    'a minute later' => [1, ConfirmedPayment::RECORDED, 'late', 'pending'],
+]);
+
+it('takes no money for a first plan past the moment it is given up, though its order was due later, and names no late days', function (int $minutes, string $result, ?string $why): void {
+    $staff = cfpStaff();
+    // made 28 days and an hour ago: given up an hour ago, its last order due only yesterday
+    $given = CarbonImmutable::now()->startOfMinute()->subHour();
+    $ulid = cpOldFirstPlan($given->subDay(), $given->subDays(ExpireBilling::PENDING_MAX_DAYS));
+
+    $done = app(ConfirmPayment::class)->handle($staff, $ulid, 328_900, 'FTFIRST', $given->addMinutes($minutes));
+
+    expect([$done->result, $done->why])->toBe([$result, $why]);
+})->with(['that minute' => [0, ConfirmedPayment::APPLIED, null], 'a minute later' => [1, ConfirmedPayment::RECORDED, 'ended']]);
+
+it('ends a first plan never paid once staff had their days after its late days, and not during them', function (int $minutes, int $ended): void {
+    cpOldFirstPlan(CarbonImmutable::now('Asia/Ho_Chi_Minh')->startOfDay()->subDays(ExpireBilling::LATE_DAYS + ExpireBilling::CONFIRM_DAYS)->subMinutes($minutes)->utc());
+
+    expect(app(ExpireBilling::class)->pendingSubscriptions())->toBe($ended);
+})->with(['due as that day began' => [0, 0], 'due the day before' => [1, 1]]);
+
+it('moves a transfer to an order of services by the same rule: refused after its late days, naming the order it waits on, applied when it came in time', function (): void {
+    $staff = cfpStaff();
+    [$gone] = cpOldServices($staff);
+    app(CancelCheckout::class)->handle($staff, $gone->ulid);
+    cpConfirm($staff, $gone, $gone->amountVnd, 'FTMOVE');
+    [$opened, $due] = cpOldServices($staff);
+    $limit = cpLastLate($due);
+    $item = (string) DB::table('billing_attention_items')->value('ulid');
+
+    $refused = cpRefusal(fn () => app(ConfirmPayment::class)->move($staff, $item, $opened->ulid, $limit->addMinute()));
+    expect($refused?->reason)->toBe(CheckoutRefused::REFERENCE_WAITING)
+        ->and($refused?->text())->toContain($gone->code)
+        ->and(cpCheckout($opened)->status)->toBe('open')
+        ->and(cpTransfers())->toBe([['checkout' => $gone->code, 'vnd' => $gone->amountVnd, 'ref' => 'FTMOVE', 'resolution' => null]]);
+
+    expect(app(ConfirmPayment::class)->move($staff, $item, $opened->ulid, $limit)->result)->toBe(ConfirmedPayment::APPLIED)
+        ->and(cpTransfers()[0]['resolution'])->toBe('moved');
 });
 
 it('refuses what cannot be a transfer before anything is read: a reference not plain ASCII, an amount of nothing, an unknown order', function (string $ref, int $vnd, string $reason): void {

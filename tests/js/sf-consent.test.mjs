@@ -73,14 +73,14 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
  * 'abort' or 'hold'); $platform marks a platform subdomain (`s`); $view, when given, is all the page can read of its cookies; $bar false is the page of a visitor with a session (no bar, the dialog only); $wait is how
  * long a grant waits for its answer; $inert marks the admin's preview of the notice (`i`); $boot false leaves out the bar's early script (a browser that blocked
  * it), $observer is the page's ResizeObserver, $sizes gives elements a place and a height by class name, $strip is the height of the phone's bottom contact strip on the page (0: printed, not shown), and $run false never starts the island (what the early script alone did).
- * $google false leaves the Google tag out; $pixels is the page's ad pixels (`x`), whose own file is `fetched`
+ * $google false leaves the Google tag out, $ga4 adds an Analytics id to it; $pixels is the page's ad pixels (`x`), whose own file is `fetched`
  * through $code (default: it arrives, as the built file hands itself over); $clears marks a page of a website
  * with pixels on its own domain (`t`), the pages that may not run them included.
  */
-function page({ groups = ['analytics', 'ads'], lang = 'vi', version = VERSION, cookie, memo, gpc, status = 204, bar = true, others = [], url = 'https://a.test/', said, wait, cleanup, view, platform, inert, strip, observer, sizes, boot = true, run = true, google = true, pixels, clears = pixels !== undefined, code } = {}) {
+function page({ groups = ['analytics', 'ads'], lang = 'vi', version = VERSION, cookie, memo, gpc, status = 204, bar = true, others = [], url = 'https://a.test/', said, wait, cleanup, view, platform, inert, strip, observer, sizes, boot = true, run = true, google = true, ga4, pixels, clears = pixels !== undefined, code } = {}) {
     const say = WORDS[lang] ?? WORDS.vi;
     const cfg = JSON.stringify({ l: lang, v: version, p: '/_consent', g: groups, ...(cleanup ? { c: cleanup } : {}), ...(platform ? { s: 1 } : {}), ...(inert ? { i: 1 } : {}), ...(clears ? { t: 1 } : {}), ...(pixels ? { x: pixels, u: '/build/pixels.js' } : {}) }).replace(/"/g, '&quot;');
-    const tag = JSON.stringify({ ads: ADS, a: false, now: false }).replace(/"/g, '&quot;');
+    const tag = JSON.stringify({ ...(ga4 ? { ga4 } : {}), ads: ADS, a: false, now: false }).replace(/"/g, '&quot;');
     const dom = new JSDOM(
         `<!doctype html><head>${google ? `<script data-sf-gtag="${tag}">${INIT}</script>` : '<script></script>'}</head><body>
 <a class="sf-skip" href="#main">Bỏ qua</a>
@@ -1732,4 +1732,153 @@ test('ad pixels: once the browser asks not to be tracked, the next page deletes 
 test('the pixels’ file hands itself over through the window: the build drops the exports of an entry', () => {
     const source = readFileSync(new URL('../../resources/js/sf-ad-pixels.js', import.meta.url), 'utf8');
     assert.match(source, /window\.sfAdPixels = adPixels;/);
+});
+
+const GA4 = 'G-AAAA1111';
+const TAP = { channel: 'zalo', placement: 'bar', device: 'phone', page_path: '/gioi-thieu', link_type: 'web' };
+/** A tap on a contact button, as resources/js/storefront.js announces it. */
+const tap = (p, detail = TAP) => p.d.dispatchEvent(new p.win.CustomEvent('bs:contact-click', { detail }));
+/** What the taps on $p told Google, Meta and TikTok's saved pixel. */
+const heard = (p) => [
+    told(p.win.dataLayer ?? []).filter((call) => call[0] === 'event'),
+    told(p.win.fbq?.queue ?? []).filter((call) => call.includes('Contact')),
+    [...told(p.win.ttq ?? []), ...told(p.win.ttq?._i[TIKTOK] ?? [])].filter((call) => call.includes('Contact')),
+];
+const TO_GA4 = [['event', 'contact_click', { ...TAP, send_to: GA4, transport_type: 'beacon' }]];
+const TO_META = [['trackSingle', META, 'Contact', { channel: 'zalo' }]];
+const TO_TIKTOK = [['track', 'Contact', { channel: 'zalo' }]];
+const saves = (p, value) => { p.d.cookie = `__Host-bs_consent=${value}; Path=/; Secure`; };
+
+test('a tap on a contact button: each tool hears it once, only for the group the newest choice allows', async () => {
+    for (const [digits, expected] of [['110', [TO_GA4, TO_META, TO_TIKTOK]], ['100', [TO_GA4, [], []]], ['010', [[], TO_META, TO_TIKTOK]], ['000', [[], [], []]]]) {
+        const p = page({ ga4: GA4, pixels: both(true), cookie: V(digits) });
+        await settle();
+        tap(p);
+        assert.deepEqual(heard(p), expected, digits);
+        // TikTok's event waits in the saved pixel's own queue, never in the one every pixel of the page reads
+        assert.deepEqual(told(p.win.ttq ?? []).filter((call) => call.includes('Contact')), []);
+    }
+});
+
+test('a tap: heard at once after a grant on this page, by nobody while no choice is made or the website has not recorded it', async () => {
+    const p = page({ ga4: GA4, pixels: both(true), status: 'hold' });
+    tap(p);
+    await p.click('.sf-cookie [data-sf-consent-do="accept"]');
+    tap(p);
+    assert.deepEqual(heard(p), [[], [], []]);
+    p.held[0].resolve(204);
+    await settle();
+    tap(p);
+    assert.deepEqual(heard(p), [TO_GA4, TO_META, TO_TIKTOK]);
+
+    const other = page({ ga4: GA4, pixels: both(true), cookie: V('110', ['en:default-bbbbbbbbbbbb']) });
+    await settle();
+    tap(other);
+    assert.deepEqual(heard(other), [[], [], []], 'a choice made for another notice');
+});
+
+test('a tap: a pixel whose moment has not come hears nothing, then or later', async () => {
+    const p = page({ ga4: GA4, pixels: { meta: [META, true], tiktok: [TIKTOK, false] }, cookie: V('110') });
+    const idle = [];
+    p.win.requestIdleCallback = (run) => idle.push(run);
+    await later(20);
+    tap(p);
+    idle.forEach((run) => run());
+    await settle();
+    assert.equal(vendors(p).length, 2);
+    assert.deepEqual(heard(p), [TO_GA4, TO_META, []]);
+});
+
+test('a tap: nobody hears it once the choice was withdrawn, on this page or in another tab', async () => {
+    const here = page({ ga4: GA4, pixels: both(true), cookie: V('110') });
+    await settle();
+    await here.click('#sf-cookie-dlg [data-sf-consent-do="reject"]');
+    tap(here); // before the reload has taken the page away
+    assert.deepEqual(heard(here), [[], [], []]);
+
+    const there = page({ ga4: GA4, pixels: both(true), cookie: V('110') });
+    await settle();
+    saves(there, V('100'));
+    tap(there);
+    saves(there, V('000'));
+    tap(there);
+    assert.deepEqual(heard(there), [TO_GA4, [], []]);
+});
+
+test('a tap: a pixel stopped on this page stays silent, though ads are allowed again in another tab', async () => {
+    const p = page({ ga4: GA4, pixels: both(true), cookie: V('010') });
+    await settle();
+    saves(p, V('000'));
+    goes(p, 'visible');
+    saves(p, V('010'));
+    tap(p);
+    assert.deepEqual(heard(p), [[], [], []]);
+});
+
+test('a tap: a browser that asks not to be tracked, from the start or by the moment of the tap, tells nobody', async () => {
+    const asked = page({ ga4: GA4, pixels: both(true), cookie: V('110'), gpc: true });
+    await settle();
+    tap(asked);
+    assert.deepEqual(heard(asked), [[], [], []]);
+
+    const turned = page({ ga4: GA4, pixels: both(true), cookie: V('110') });
+    await settle();
+    turned.win.doNotTrack = '1';
+    tap(turned);
+    assert.deepEqual(heard(turned), [[], [], []]);
+
+    // asked when the page opened, so its Google tag never started; no longer asked when the tap came
+    const stopped = page({ ga4: GA4, cookie: V('110'), run: false });
+    stopped.win.doNotTrack = '1';
+    stopped.go();
+    stopped.win.doNotTrack = null;
+    tap(stopped);
+    assert.deepEqual(heard(stopped)[0], []);
+});
+
+test('a tap: only the tools the page runs itself hear it, never a pasted tag, nor Google Ads', async () => {
+    const calls = [];
+    // Analytics and Meta pasted by the website; the page itself prints neither
+    const pasted = page({ pixels: both(true), cookie: V('110'), google: false, run: false });
+    pasted.win.gtag = (...args) => calls.push(args);
+    pasted.win.fbq = (...args) => calls.push(args);
+    pasted.go();
+    await settle();
+    tap(pasted);
+    assert.deepEqual(calls.filter((call) => call[0] !== 'consent'), []);
+    assert.deepEqual(heard(pasted)[2], TO_TIKTOK);
+
+    const adsOnly = page({ cookie: V('110') });
+    tap(adsOnly);
+    assert.deepEqual(heard(adsOnly), [[], [], []]);
+
+    // a visitor with a session: the dialog, and no tag of the website's
+    const member = page({ bar: false, google: false, clears: true, cookie: V('110'), run: false });
+    member.win.gtag = (...args) => calls.push(args);
+    member.go();
+    tap(member);
+    assert.deepEqual(calls.filter((call) => call[0] === 'event'), []);
+});
+
+test('a tap: the notice’s preview tells nobody', async () => {
+    const p = page({ ga4: GA4, pixels: both(true), inert: true, cookie: V('110') });
+    await p.click('.sf-cookie [data-sf-consent-do="accept"]');
+    await later(20);
+    tap(p);
+    assert.deepEqual(heard(p), [[], [], []]);
+});
+
+test('a tap: a platform’s code that fails stops neither the others nor the page', async () => {
+    const p = page({ ga4: GA4, pixels: both(true), cookie: V('110') });
+    await settle();
+    const errors = [];
+    p.win.addEventListener('error', (event) => { errors.push(event.message); event.preventDefault(); });
+    const fails = () => { throw new Error('theirs'); };
+    p.win.gtag = fails;
+    p.win.fbq = fails;
+    // TikTok's own script has arrived and put its object in the queue's place
+    const sent = [];
+    p.win.ttq = { instance: (id) => ({ track: (...args) => sent.push([id, ...args]) }) };
+    tap(p);
+    assert.deepEqual([errors, sent], [[], [[TIKTOK, 'Contact', { channel: 'zalo' }]]]);
 });

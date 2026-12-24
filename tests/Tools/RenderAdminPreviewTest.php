@@ -35,9 +35,11 @@ use App\Modules\Admin\Livewire\LanguageSettings;
 use App\Modules\Admin\Livewire\Media\Library;
 use App\Modules\Admin\Livewire\NotificationBell;
 use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog;
+use App\Modules\Admin\Livewire\Platform\Payments\Index as PaymentsIndex;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PricingIndex;
 use App\Modules\Admin\Livewire\Platform\Sites\Create as SiteCreate;
 use App\Modules\Admin\Livewire\Platform\Sites\Features as SiteFeaturesTab;
+use App\Modules\Admin\Livewire\Platform\Staff\Index as PlatformStaffIndex;
 use App\Modules\Admin\Livewire\Platform\Support\StartDialog;
 use App\Modules\Admin\Livewire\Roles\Index as RolesIndex;
 use App\Modules\Admin\Livewire\SeoSettings;
@@ -53,8 +55,11 @@ use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\Settings\SetBrandImages;
 use App\Modules\Admin\Support\SettingsRepository;
+use App\Modules\Admin\Support\Staff\PlatformStaffInvitationMail;
 use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Billing\Actions\CancelCheckout;
+use App\Modules\Billing\Actions\ConfirmPayment;
 use App\Modules\Billing\Actions\PauseIdleTrialSites;
 use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\TransferAccount;
@@ -100,10 +105,12 @@ use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Rbac\Actions\InviteMember;
+use App\Modules\Rbac\Actions\InvitePlatformStaff;
 use App\Modules\Rbac\Models\Invitation;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Rbac\Support\PlatformStaffRoster;
 use App\Modules\Shared\Http\SafeHttp;
 use App\Modules\Storefront\Models\ContactClickDaily;
 use App\Modules\Storefront\Tracking\SiteIntegration;
@@ -111,6 +118,7 @@ use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Exceptions\ModuleNotEnabled;
 use App\Modules\Tenancy\Http\Middleware\SetCurrentSite;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\Plan;
@@ -118,6 +126,7 @@ use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteModule;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Tenancy\Registry\ModuleCatalog;
 use App\Modules\Tenancy\Services\SiteCounters;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Theming\AiCrawlerCheck;
@@ -378,6 +387,14 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($insert)->not->toBeNull()
         ->and($openDoc->saveHtml($insert))->toContain('data-ins-type="hero"', 'data-ins-preset=', e(__('entries.ins.ready')));
     file_put_contents($dir.'/editor-insert.html', str_replace('</body>', $openDoc->saveHtml($insert).'</body>', $html));
+    // «Kiểm tra trước khi đăng» atop «Bố cục» (board 27): drawn while the builder is open, in a pane its own
+    // script shows; the same way, so axe reads its items and the count on the tab.
+    $preflight = $openDoc->querySelector('.pb-pf');
+    $badge = $openDoc->querySelector('.pb-pf-badge');
+    expect($preflight)->not->toBeNull()
+        ->and($badge)->not->toBeNull()
+        ->and($openDoc->saveHtml($preflight))->toContain('data-pf-item=');
+    file_put_contents($dir.'/editor-preflight.html', str_replace('</body>', '<div class="w-[340px] p-3">'.$openDoc->saveHtml($preflight).'<p>'.$openDoc->saveHtml($badge).'</p></div></body>', $html));
 
     // Khách liên hệ: the inbox and one quote lead, whose answers sit under the form's labels and
     // whose ticked consent box shows the sentence stored with the lead.
@@ -683,12 +700,12 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         'pricing-dialog-plan' => ['prices', Livewire::actingAs($top)->withQueryParams(['tab' => 'prices'])->test(PricingIndex::class)->call('openPlanPrice', $planCode)],
         'pricing-dialog-addon' => ['addons', Livewire::actingAs($top)->withQueryParams(['tab' => 'addons'])->test(PricingIndex::class)->call('openAddon', $packCode)],
     ];
-    foreach ($open as $name => [$tab, $component]) {
-        $page = HTMLDocument::createFromString((string) file_get_contents($dir.'/pricing-'.$tab.'.html'), LIBXML_NOERROR);
-        $part = HTMLDocument::createFromString('<!doctype html><body>'.$component->html(), LIBXML_NOERROR);
+    $swapIn = function (string $name, string $base, string $key, string $drawn) use ($dir): void {
+        $page = HTMLDocument::createFromString((string) file_get_contents($dir.'/'.$base.'.html'), LIBXML_NOERROR);
+        $part = HTMLDocument::createFromString('<!doctype html><body>'.$drawn, LIBXML_NOERROR);
         $was = null;
         foreach ($page->getElementsByTagName('div') as $div) {
-            if (str_contains((string) $div->getAttribute('wire:snapshot'), '"name":"admin.platform.pricing.index"')) {
+            if (str_contains((string) $div->getAttribute('wire:snapshot'), '"name":"'.$key.'"')) {
                 $was = $div;
                 break;
             }
@@ -697,7 +714,123 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         expect($was)->not->toBeNull()->and($now)->not->toBeNull();
         $was?->replaceWith($page->importNode($now, true));
         file_put_contents($dir.'/'.$name.'.html', $page->saveHtml());
+    };
+    foreach ($open as $name => [$tab, $component]) {
+        $swapIn($name, 'pricing-'.$tab, 'admin.platform.pricing.index', $component->html());
     }
+
+    // «Xác nhận tiền đã về»: nothing waiting, the queue (due in days, today, late), nothing found, a member who
+    // only reads, then what waits for staff, each dialog with its refusals, and what a recorded payment did
+    $payments = function (string $name, User $who, string $query = '') use ($platform, $dir): void {
+        $this->flushSession();
+        $html = $this->actingAs($who)->get($platform.'/payments'.$query)->assertOk()->getContent();
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    };
+    $payments('payments-empty', $top);
+    $payments('payments-review-empty', $top, '?tab=review');
+    TransferAccount::tidy('970436', '0123456789', 'Công ty TNHH Bảo Sơn', 'BSW')->save();
+    $service = (int) DB::table('billing_items')->insertGetId(['code' => 'preview.setup', 'kind' => 'service', 'recurrence' => 'once', 'scope' => 'site']);
+    $orders = [];
+    foreach (['P9ZD3KEV' => 11, 'H4TR8WNA' => 7, 'Q2WN6HTA' => 1, 'M3XF7Q2B' => 1, 'K7M2QX9P' => 0] as $code => $days) {
+        $orders[$code] = (string) Str::ulid();
+        $made = now()->subDays($days)->subMinutes(5);
+        DB::transaction(function () use ($service, $orders, $code): void {
+            $checkout = (int) DB::table('billing_checkouts')->insertGetId([
+                'ulid' => $orders[$code], 'code' => $code, 'tenant_id' => 1, 'site_id' => 1, 'purpose' => 'service', 'net_vnd' => 2_400_000, 'vat_vnd' => 240_000,
+                'amount_vnd' => 2_640_000, 'pricing_version' => 1, 'status' => 'open', 'gateway' => 'self', 'expires_at' => now()->addDays(7),
+            ]);
+            DB::table('billing_checkout_lines')->insert(['checkout_id' => $checkout, 'item_id' => $service, 'label' => 'Dịch vụ', 'quantity' => 1,
+                'unit_price_vnd' => 2_400_000, 'net_vnd' => 2_400_000, 'tax_code' => 'vat', 'vat_rate_bp' => 1000]);
+        });
+        backdateCheckout($orders[$code], $made, $made->copy()->addDays(7));
+    }
+    app(CancelCheckout::class)->handle($top, $orders['Q2WN6HTA']);
+    app(ConfirmPayment::class)->handle($top, $orders['Q2WN6HTA'], 299_000, 'FT26357M1B', now());
+    app(ConfirmPayment::class)->handle($top, $orders['M3XF7Q2B'], 2_700_000, 'FT26357M2C', now());
+    $payments('payments', $top);
+    $payments('payments-none-found', $top, '?q=2.650.000');
+    $payments('payments-closed', $top, '?tab=closed');
+    $payments('payments-review', $top, '?tab=review');
+    $payments('payments-read-only', $operator);
+    $desk = fn (): Testable => Livewire::actingAs($top)->test(PaymentsIndex::class);
+    $typed = fn (string $amount, string $reference): Testable => $desk()->call('openRecord', $orders['K7M2QX9P'])
+        ->set('receivedAt', now('Asia/Ho_Chi_Minh')->format('Y-m-d\TH:i'))->set('amount', $amount)->set('reference', $reference)->call('record');
+    foreach ([
+        'payments-record' => $desk()->call('openRecord', $orders['K7M2QX9P']),
+        'payments-record-errors' => $typed('0', 'ghi chú')->assertHasErrors(['amount', 'reference']),
+        'payments-record-less' => $typed('2.520.000', 'FT1')->assertSee(__('admin.payments.result_under', ['amount' => '2.640.000 ₫'])),
+        'payments-settle' => $desk()->call('openSettle', 'item:'.DB::table('billing_attention_items')->where('kind', 'transfer')->value('ulid'))->set('way', 'dismiss')->call('settle')->assertHasErrors('note'),
+        'payments-recorded' => $typed('2.700.000', 'FT2')->assertSet('recording', false),
+    ] as $name => $component) {
+        $swapIn($name, 'payments', 'admin.platform.payments.index', $component->html());
+    }
+
+    // «Nhân sự vận hành»: only yourself, then with people and invitations, nobody matching, what another
+    // operator reads, each dialog and the undo message; then the invitation page's roads
+    $people = DB::connection('pgsql_admin')->table('model_has_roles')->where('site_id', PermissionRegistry::PLATFORM_TEAM_ID)->where('model_id', '<>', $top->id);
+    $kept = (clone $people)->get()->map(fn ($row): array => (array) $row)->all();
+    $people->delete();
+    app(PlatformAccess::class)->forgetMemo();
+    $staffShot = function (string $name, User $as, string $path = '/staff') use ($dir, $platform): void {
+        $this->flushSession();
+        $html = $this->actingAs($as)->get($platform.$path)->assertOk()->getContent();
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    };
+    $staffShot('staff-alone', $top);
+    DB::connection('pgsql_admin')->table('model_has_roles')->insert($kept);
+    foreach ([['Lê Hoàng Nam', 'nam.le', 'support'], ['Đỗ Thị Kim Oanh', 'oanh.do', 'billing'], ['Nguyễn Trần Bảo Khánh Phương Linh', 'nguyen.tran.bao.khanh.phuong.linh', 'support']] as [$name, $box, $role]) {
+        $person = User::factory()->withAuthenticatorApp()->create(['name' => $name, 'email' => $box.'@preview.test']);
+        app(PlatformStaffRoster::class)->setRole($person, $role);
+    }
+    app(PlatformAccess::class)->forgetMemo();
+    $staffInvite = fn (string $email, string $role) => app(InvitePlatformStaff::class)->handle($top, $email, $role, null);
+    $late = $staffInvite('minh.dinh@preview.test', 'billing')->invitation;
+    DB::connection('pgsql_admin')->table('platform_invitations')->where('id', $late->id)->update(['expires_at' => now()->subDay()]);
+    $toNew = $staffInvite('nhung.vo@preview.test', 'support');
+    $staffShot('staff', $top);
+    $staffShot('staff-nomatch', $top, '/staff?q=khong-co-ai');
+    $staffShot('staff-noperm', $person);
+    // drawn from their first state, which keeps the page's component data (a later call's answer leaves it out)
+    $staffOpen = fn (array $state = []) => Livewire::actingAs($top)->test(PlatformStaffIndex::class, $state);
+    $about = ['target' => $person->ulid, 'targetName' => $person->name, 'targetRole' => 'support'];
+    $staffDialogs = [
+        'staff-dialog-invite' => $staffOpen(['inviteOpen' => true]),
+        'staff-dialog-invite-error' => $staffOpen()->call('openInvite')->set('inviteEmail', 'nhung'),
+        'staff-dialog-group' => $staffOpen([...$about, 'groupOpen' => true, 'newRole' => 'billing']),
+        'staff-dialog-remove' => $staffOpen([...$about, 'removeOpen' => true]),
+        'staff-toast-undo' => $staffOpen(['toast' => __('staff.moved_toast', ['name' => $person->name, 'group' => __('rbac.role.billing')]), 'toastSeq' => 1, 'undoTarget' => $person->ulid]),
+    ];
+    foreach ($staffDialogs as $name => $component) {
+        $page = HTMLDocument::createFromString((string) file_get_contents($dir.'/staff.html'), LIBXML_NOERROR);
+        $now = HTMLDocument::createFromString('<!doctype html><body>'.$component->html(), LIBXML_NOERROR)->body?->firstElementChild;
+        $was = null;
+        foreach ($page->getElementsByTagName('div') as $div) {
+            if (str_contains((string) $div->getAttribute('wire:snapshot'), '"name":"admin.platform.staff.index"')) {
+                $was = $div;
+                break;
+            }
+        }
+        expect($was)->not->toBeNull()->and($now)->not->toBeNull();
+        $was?->replaceWith($page->importNode($now, true));
+        file_put_contents($dir.'/'.$name.'.html', $page->saveHtml());
+    }
+    $acceptShot = function (string $name, string $token, ?User $as) use ($dir, $platform): void {
+        $this->flushSession();
+        $as === null ? auth()->logout() : $this->actingAs($as);
+        $html = $this->get(PlatformStaffInvitationMail::url($token))->assertOk()->getContent();
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    };
+    $acceptShot('staff-accept-create', $toNew->token, null);
+    $acceptShot('staff-accept-wrong-account', $toNew->token, $top);
+    $acceptShot('staff-accept-closed', str_repeat('x', 64), null);
+    $known = User::factory()->create(['name' => 'Phạm Văn Toàn', 'email' => 'toan.pham@preview.test']);
+    $toKnown = $staffInvite($known->email, 'billing');
+    $acceptShot('staff-accept-join-signed-out', $toKnown->token, null);
+    $acceptShot('staff-accept-join', $toKnown->token, $known);
+    expect(file_get_contents($dir.'/staff.html'))->toContain('nhung.vo@preview.test', e(__('staff.status_expired')), e(__('staff.lock_self_change')))
+        ->and(file_get_contents($dir.'/staff-alone.html'))->toContain(e(__('staff.alone_title')))
+        ->and(file_get_contents($dir.'/staff-toast-undo.html'))->toContain('undoGroup')
+        ->and(file_get_contents($dir.'/staff-accept-join.html'))->toContain(e(__('staff.accept_join')));
 
     // «Website nền tảng»: the list, one website's overview, its «Tên miền» tab (the console's domain screen inside it)
     // and its «Tính năng» tab
@@ -876,6 +1009,35 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $tplPage = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/email?tab=tpl')->assertOk()->getContent();
     expect($tplPage)->toContain(e(__('admin.mt_n_pwchanged')))->toContain(e(__('admin.mt_b_edited')));
     file_put_contents($dir.'/email-tpl.html', $tplPage);
+    // the same tab on a website in two languages with AI on, words left and used up: the chip and «Dịch N mẫu còn thiếu»
+    $tplDb = DB::connection('pgsql_admin');
+    $tplPlans = [$tplDb->table('tenants')->where('id', 1)->value('plan_id'), $tplDb->table('sites')->where('tenant_id', 1)->pluck('plan_id', 'id')->all()];
+    $tplKey = config('ai.providers.anthropic.key');
+    $tplEnglish = $tplDb->table('site_locales')->where('site_id', 1)->where('locale', 'en')->doesntExist();
+    try {
+        if ($tplEnglish) {
+            $tplDb->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
+        }
+        app(Tenancy::class)->enter(1, fn () => app(App\Modules\Tenancy\Context\SiteLocale::class)->forget());
+        config(['ai.providers.anthropic.key' => 'preview-not-a-key']);
+        foreach (['email-tpl-ai' => 20000, 'email-tpl-ai-out' => 0] as $shot => $words) {
+            aiWordsPlan($words);
+            $aiPage = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/email?tab=tpl')->assertOk()->getContent();
+            expect($aiPage)->toContain(e(__($words > 0 ? 'entries.ai.quota' : 'entries.ai.quota_out', ['left' => number_format($words, 0, ',', '.')])))->toContain('data-mt-ai');
+            file_put_contents($dir.'/'.$shot.'.html', $aiPage);
+        }
+    } finally {
+        config(['ai.providers.anthropic.key' => $tplKey]);
+        $tplDb->table('tenants')->where('id', 1)->update(['plan_id' => $tplPlans[0]]);
+        foreach ($tplPlans[1] as $siteId => $planId) {
+            $tplDb->table('sites')->where('id', $siteId)->update(['plan_id' => $planId]);
+        }
+        $tplDb->table('plans')->where('name', 'like', 'AI words %')->delete();
+        if ($tplEnglish) {
+            $tplDb->table('site_locales')->where('site_id', 1)->where('locale', 'en')->delete();
+        }
+        app(Tenancy::class)->enter(1, fn () => app(App\Modules\Tenancy\Context\SiteLocale::class)->forget());
+    }
     foreach (['email-tpl-edit' => 'pwchanged', 'email-tpl-system' => 'ntf_contact'] as $shot => $key) {
         $lw = app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(EmailTemplates::class, ['fromName' => 'Công ty Demo', 'fromAddress' => 'hop@congtydemo.vn'])
             ->call('open', $key)->assertSet('editing', $key));
@@ -2001,20 +2163,37 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($invitations)->toContain('tam.ngo@', __('admin.members.inv_resend_note', ['days' => InviteMember::VALID_DAYS]));
     file_put_contents($dir.'/members-invitations.html', $invitations);
 
-    // The same address on a website whose plan has no members: the locked card, then the website's own back.
-    $sites = DB::connection('pgsql_admin')->table('sites')->where('id', 1);
-    $module = DB::connection('pgsql_admin')->table('site_modules')->where('site_id', 1)->where('module_key', 'users');
-    $type = (clone $sites)->value('site_type_id');
-    (clone $sites)->update(['site_type_id' => null]);
-    (clone $module)->update(['enabled' => false]);
-    app()->forgetInstance(Entitlement::class);   // it remembers its answer for one request, and the test is one process
-    $this->flushSession();
-    $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/users')->assertOk()->getContent();
-    (clone $sites)->update(['site_type_id' => $type]);
-    (clone $module)->update(['enabled' => true]);
-    app()->forgetInstance(Entitlement::class);
-    expect($html)->toContain('data-state="plan"');
+    // The same address, and the roles screen, on a website whose plan has everything but that one module: the
+    // locked card in the usual menu. The website's own modules come back whatever happens in between.
+    $without = function (string $module, string $path) use ($owner): string {
+        $db = DB::connection('pgsql_admin');
+        $site = $db->table('sites')->where('id', 1);
+        $modules = $db->table('site_modules')->where('site_id', 1);
+        $type = (clone $site)->value('site_type_id');
+        $own = (clone $modules)->get()->map(fn (object $row): array => (array) $row)->all();
+        try {
+            // a website type grants all of its modules, so every other one is switched on by itself instead
+            (clone $site)->update(['site_type_id' => null]);
+            (clone $modules)->delete();
+            (clone $modules)->insert(array_map(fn (string $key): array => ['site_id' => 1, 'module_key' => $key, 'enabled' => $key !== $module, 'created_at' => now(), 'updated_at' => now()],
+                ModuleCatalog::modulesFor('corporate')));
+            app()->forgetInstance(Entitlement::class);   // it remembers its answer for one request, and the test is one process
+            $this->flushSession();
+
+            return (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
+        } finally {
+            (clone $site)->update(['site_type_id' => $type]);
+            (clone $modules)->delete();
+            (clone $modules)->insert($own);
+            app()->forgetInstance(Entitlement::class);
+        }
+    };
+    $html = $without('users', '/admin/users');
+    expect($html)->toContain('data-state="plan"', route('admin.roles.index'));
     file_put_contents($dir.'/members-plan.html', $html);
+    $html = $without('roles', '/admin/roles');
+    expect($html)->toContain('data-state="plan"', route('admin.users.index'));
+    file_put_contents($dir.'/roles-plan.html', $html);
 
     // The roles screen (board «Nhóm quyền»): the system roles of the team above and one of the website's own,
     // then one role read-only and «Nhóm này làm được gì?» in the side panel.
@@ -2063,6 +2242,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         ->prefix('admin/_preview-fault')->group(function (): void {
             Route::get('/boom', fn () => throw new RuntimeException('preview fault'));
             Route::get('/busy', fn () => throw new ThrottleRequestsException('Too Many Attempts.', null, ['Retry-After' => 30]));
+            Route::get('/locked', fn () => throw new ModuleNotEnabled('catalog'));
         });
     $viewer = User::factory()->create(['name' => 'Lê Văn Xem']);
     app(Tenancy::class)->enter(1, fn () => grantRole($viewer, 'media-viewer', ['media.view']));
@@ -2077,6 +2257,20 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $html = $this->actingAs($who)->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertStatus($status)->getContent();
         expect($html)->toContain('data-te-page=');
         file_put_contents($dir.'/'.$name.'.html', $html);
+    }
+    // A section outside the plan while the platform invites upgrades: the lock, its benefit and «Xem gói nâng cấp»
+    $invited = app(UpgradeInvitation::class)->isOn();
+    $mailbox = config('support.mailbox');
+    try {
+        app(UpgradeInvitation::class)->set(true);
+        config(['support.mailbox' => 'help@example.test']);
+        $this->flushSession();
+        $html = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/_preview-fault/locked')->assertForbidden()->getContent();
+        expect($html)->toContain('data-te-page="lock"', e(__('admin.plan_lock.cta')));
+        file_put_contents($dir.'/error-lock-offer.html', $html);
+    } finally {
+        app(UpgradeInvitation::class)->set($invited);
+        config(['support.mailbox' => $mailbox]);
     }
     // "Nhờ cấp quyền" pressed: the button reads "Đã gửi yêu cầu" and the green line says who was told
     $this->flushSession();
@@ -2548,7 +2742,7 @@ function renderCustomerBillingPreview(string $dir, User $owner, User $member): v
     test()->travel(2)->seconds();
     expect($page('billing-orders', ''))->toContain('K7M2QX9P', 'C3V6BMZ5')
         ->and($page('billing-invoices', '?tab=invoices'))->toContain('00001234');
-    foreach (['waiting' => 'K7M2QX9P', 'today' => 'K7M2QX8D', 'late_open' => 'K7M2QX7E', 'paid' => 'H4N8TRW2', 'overpaid' => 'H4N8TRW3', 'cancelled' => 'C3V6BMZ5'] as $standing => $code) {
+    foreach (['waiting' => 'K7M2QX9P', 'today' => 'K7M2QX8D', 'late' => 'K7M2QX7E', 'paid' => 'H4N8TRW2', 'overpaid' => 'H4N8TRW3', 'cancelled' => 'C3V6BMZ5'] as $standing => $code) {
         expect($page('billing-order-'.str_replace('_', '-', $standing), '/orders/'.$code))->toContain('data-bl-standing="'.$standing.'"');
     }
     test()->travelBack();

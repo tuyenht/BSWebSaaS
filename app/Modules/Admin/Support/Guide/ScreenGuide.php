@@ -137,6 +137,11 @@ final class ScreenGuide
             'faq' => 2,
             'list' => ['search', 'support'],
         ],
+        'staff' => [
+            'perms' => [['platform.users.manage', 'p1']],
+            'steps' => ['add' => 'add', 'more' => 'row-more'],
+            'faq' => 2,
+        ],
         // a website's own log
         'activity' => [
             'perms' => [['activity.view', 'p1']],
@@ -154,6 +159,14 @@ final class ScreenGuide
             'perms' => [['platform.billing.manage', 'p1']],
             'steps' => ['packs' => 'tabs', 'prices' => 'tabs', 'addons' => 'tabs'],
             'faq' => 2,
+        ],
+        'payments' => [
+            'perms' => [['platform.billing.manage', 'p1']],
+            'steps' => ['find' => 'search', 'record' => 'row-record', 'review' => 'tabs'],
+            'faq' => 2,
+            'list' => ['record'],
+            // a member who only reads payments has no «Ghi nhận tiền»
+            'need' => ['record' => 'platform.billing.manage'],
         ],
     ];
 

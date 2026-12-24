@@ -72,6 +72,9 @@ final readonly class ApplyPaidCheckout
     /** Why the website's plan changed when a plan change is paid, in the customer's history. */
     public const string CHANGE_REASON = 'Khách nâng gói website';
 
+    /** The purposes of an order that changes a running plan: paid only by money received in its time to pay (changeStillFits()). */
+    public const array CHANGES = ['upgrade', 'addon'];
+
     /**
      * The SQL condition that plan change checkout `c` would be applied to subscription `s` now, its money received
      * at the one value bound (changeStillFits() says it in words).

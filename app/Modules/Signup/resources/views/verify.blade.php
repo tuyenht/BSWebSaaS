@@ -131,5 +131,6 @@
             <a class="su-lk" id="su-change" href="{{ $cardUrl }}">{{ __('signup.page.verify.change_email') }}</a>
         @endif
     </div>
+    @include('signup::partials.restart')
 @endif
 @endsection
