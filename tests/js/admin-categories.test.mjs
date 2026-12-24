@@ -321,6 +321,18 @@ test('«Thử lại» after a lost connection deletes the category it was presse
     assert.deepEqual(removals(calls).map((x) => x[2] ?? x.args?.[1]), ['01K', '01K']);
 });
 
+test('the dialog of a category deleted meanwhile closes too when it was opened again', async () => {
+    const sent = later();
+    const { c } = dialogs(() => preview(), { delete: async () => (await sent.wait, { ok: true, items: 0, categories: 1 }) });
+    await c.openDel('01K');
+    const going = c.delGo();
+    c.delClose();
+    await c.openDel('01K');
+    sent.done();
+    await going;
+    assert.equal(c.del, null);
+});
+
 test('a dialog closed while it is drawn again after a refusal still says why', async () => {
     const gate = later();
     let refused = false;

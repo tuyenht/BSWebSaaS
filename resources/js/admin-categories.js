@@ -731,7 +731,7 @@ window.Alpine.data('bsCategories', (cfg) => {
                 D.busy = false;
                 this.lost(() => {
                     this.del = D;   // its own dialog, whatever is open by then
-                    this.delGo(confirm);
+                    this.delGo();   // the place may have been changed since: what the person agreed to is asked again
                 });
                 return;
             }
