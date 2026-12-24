@@ -162,7 +162,7 @@ it('runs around every other middleware of a web route that can answer by itself'
 
 it('leaves no route without the headers but the ones that draw no page of ours', function (): void {
     // Livewire's own script and style files, files of the public disk, the health check
-    $known = '#^(livewire-[0-9a-f]+/(?!update).+|storage/\{path\}|up)$#';
+    $known = '#^(livewire-[0-9a-f]+/(livewire(\.csp)?(\.min)?\.js(\.map)?|(js|css)/.+)|storage/\{path\}|up)$#';
     $bare = collect(Route::getRoutes()->getRoutes())
         ->reject(fn (RouteItem $route): bool => in_array(AddSecurityHeaders::class, app('router')->gatherRouteMiddleware($route), true))
         ->map(fn (RouteItem $route): string => $route->uri())
