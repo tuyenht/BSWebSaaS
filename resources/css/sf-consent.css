@@ -30,6 +30,7 @@
 .sf-cookie[hidden],
 .sf-cookie-room[hidden],
 .sf-cookie-toast__box[hidden],
+.sf-cookie__failed[hidden],
 .sf-cookie-dlg__gpc[hidden] {
     display: none;
 }
@@ -161,6 +162,47 @@
     outline-offset: 2px;
 }
 
+/* While the website records a choice, the pressed button says so; it still answers a press. */
+.sf-cookie__btn[aria-busy="true"] {
+    gap: 6px;
+    opacity: 0.85;
+}
+
+.sf-cookie__spin {
+    flex: none;
+}
+
+/* The line saying a choice was not saved. Empty, its box takes no place (nor a gap) and stays in the page
+   for screen readers. A warning tint of its own: the website's roles have no danger colour. */
+.sf-cookie__alert:has(> [hidden]) {
+    position: absolute;
+}
+
+.sf-cookie__failed {
+    display: flex;
+    gap: 8px;
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: #fdecea;
+    color: #9b2c16;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+}
+
+.sf-cookie__failed .sf-icon {
+    flex: none;
+    margin-top: 2px;
+}
+
+.sf-cookie-dlg .sf-cookie__alert {
+    flex: none;
+}
+
+.sf-cookie-dlg .sf-cookie__failed {
+    margin: 0.75rem 1rem 0;
+}
+
 .sf-cookie-room {
     height: var(--sf-consent-h, 0px);
 }
@@ -190,6 +232,22 @@
 
     /* The bottom contact strip's height: measured by sf-consent.js; until then the strip's own sums (its
        56px or the larger disc of a cell of 100px or more, gap, label and padding, and its border). */
+    /* At a large text size on a narrow phone, where the three do not fit beside each other, they stack with
+       «Đồng ý» first. */
+    .sf-cookie {
+        container-type: inline-size;
+    }
+
+    @container (max-width: 12rem) {
+        .sf-cookie__actions {
+            flex-direction: column-reverse;
+        }
+
+        .sf-cookie .sf-cookie__actions .sf-cookie__btn {
+            flex: none;
+        }
+    }
+
     .sf-cookie--dock,
     .sf-cookie-toast--dock {
         --sf-dock: var(--sf-dock-h, calc(max(56px, 47px + 0.9rem) + 1px + env(safe-area-inset-bottom, 0px)));
@@ -215,6 +273,12 @@
 
     .sf-cookie__text {
         flex-basis: 18rem;
+    }
+
+    /* Above the words, on a line of its own: they and the buttons keep their places beside each other. */
+    .sf-cookie__alert {
+        flex-basis: 100%;
+        order: -1;
     }
 
     .sf-cookie__title {
@@ -539,5 +603,15 @@
     .sf-cookie-sw__track,
     .sf-cookie-sw__track::after {
         transition: background-color 0.15s, border-color 0.15s, left 0.15s;
+    }
+
+    .sf-cookie__spin {
+        animation: sf-cookie-spin 1s linear infinite;
+    }
+}
+
+@keyframes sf-cookie-spin {
+    to {
+        transform: rotate(360deg);
     }
 }

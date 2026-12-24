@@ -90,7 +90,7 @@
     },
     "resources/css/sf-consent.css": {
       "js": 0,
-      "css": 1988
+      "css": 2217
     },
     "resources/css/sf-builder-bridge.css": {
       "js": 0,
@@ -185,7 +185,7 @@
       "css": 0
     },
     "resources/js/sf-consent.js": {
-      "js": 4303,
+      "js": 4560,
       "css": 0
     },
     "resources/js/sf-ad-pixels.js": {

@@ -297,6 +297,30 @@ it('opens the parts a website left blank as blank when its notice holds the defa
     'zh' => ['zh', '必要的 Cookie 用于保证网站正常运行。如您同意，我们还会使用 Cookie 统计访问量并展示相关广告。您可随时在页面底部的“Cookie 设置”中更改选择。', '全部同意'],
 ]);
 
+it('says under an empty field that the website still shows an earlier default, with the words it shows', function (): void {
+    cnsetEnglish();
+    $admin = cnsetAdmin();
+    $body = 'Cookie cần thiết giúp website chạy. Nếu bạn đồng ý, chúng tôi dùng thêm cookie để đếm lượt xem và hiện quảng cáo phù hợp. Đổi lựa chọn bất cứ lúc nào ở «Cài đặt cookie» cuối trang.';
+    $warning = 'Website đang hiện câu mặc định cũ, khác câu mặc định hiện nay. Câu mới sẽ hiện sau lần xuất bản tới.';
+
+    // never published: the website shows today's defaults
+    cnsetOpen($admin, fn (Testable $c): Testable => $c->assertDontSee($warning)->assertDontSeeHtml('placeholder="Theo mặc định"'));
+
+    app(Tenancy::class)->enter(1, function () use ($admin, $body): void {
+        test()->actingAs($admin);
+        app(ConsentNotices::class)->publishAll(['vi' => ['title' => 'Tên riêng', 'body' => $body, 'accept' => 'Đồng ý tất cả']]);
+    });
+
+    cnsetOpen($admin, function (Testable $c) use ($warning, $body): void {
+        $c->assertSee($warning)->assertSee('Xem câu đang hiện')->assertSee($body)->assertSee('Đồng ý tất cả');
+        expect(cnsetTag($c->html(), 'cn-body'))->toContain('placeholder="Theo mặc định"')->toContain('aria-describedby="cn-body-old"')
+            ->and(cnsetTag($c->html(), 'cn-accept'))->toContain('placeholder="Theo mặc định"')->toContain('aria-describedby="cn-accept-old"')
+            ->and(cnsetTag($c->html(), 'cn-reject'))->not->toContain('Theo mặc định');
+        // words of the website's own in the field: nothing to say about it
+        $c->set('text.vi.body', 'Câu riêng')->set('text.vi.accept', 'Vâng')->assertDontSee($warning);
+    });
+});
+
 it('counts the platform\'s own words typed into a field as no change', function (): void {
     cnsetEnglish();
     cnsetOpen(cnsetAdmin(), function (Testable $c): void {

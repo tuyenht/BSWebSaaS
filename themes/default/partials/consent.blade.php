@@ -1,6 +1,7 @@
 {{-- The consent banner (Storefront\Tracking\Consent\ConsentBanner; board c-dong-y-cookie, parts 1–4 and 6):
      the «Cài đặt cookie» dialog, the line that says what was saved (after a refusal,
-     everything allowed, or a choice of groups; the script picks the words) and the room that keeps the end
+     everything allowed, or a choice of groups; the script picks the words; or, for a browser that keeps no
+     cookie, that it will be asked again) and the room that keeps the end
      of the page clear of the bar. The bar itself is printed hidden right after the skip link
      (theme::partials.consent-bar, with the script that shows it before the first paint). Printed once,
      after the footer, only where the website asks for consent for a tool it switched on;
@@ -54,12 +55,15 @@
         </div>
 @endforeach
     </div>
+    @include('theme::partials.consent-failed', ['locale' => $sfConsent['locale']])
+    {{-- what the pressed button shows while the website records its choice --}}
+    <template data-sf-consent-busy><svg class="sf-icon sf-cookie__spin" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 109 9"/></svg><span>{{ __('storefront.cookie.saving', [], $sfConsent['locale']) }}</span></template>
     <div class="sf-cookie-dlg__foot">
         <button type="button" class="sf-cookie__btn sf-cookie__btn--link" data-sf-consent-do="reject">{{ $sfCt['reject_all'] }}</button>
         <button type="button" class="sf-cookie__btn sf-cookie__btn--line" data-sf-consent-do="save">{{ $sfCt['save'] }}</button>
         <button type="button" class="sf-cookie__btn" data-sf-consent-do="accept">{{ $sfCt['accept_all'] }}</button>
     </div>
 </dialog>
-<div class="sf-cookie-toast{{ ! empty($floatingContact) && $floatingContact['layout'] !== 'vertical' ? ' sf-cookie-toast--dock' : '' }}" role="status"><span class="sf-cookie-toast__box" hidden>@include('theme::partials.sf-icon', ['name' => 'check', 'size' => 20])<span data-all="{{ $sfCt['saved_all'] }}" data-choice="{{ $sfCt['saved_choice'] }}">{{ $sfCt['saved_none'] }}</span></span></div>
+<div class="sf-cookie-toast{{ ! empty($floatingContact) && $floatingContact['layout'] !== 'vertical' ? ' sf-cookie-toast--dock' : '' }}" role="status"><span class="sf-cookie-toast__box" hidden>@include('theme::partials.sf-icon', ['name' => 'check', 'size' => 20])<span data-all="{{ $sfCt['saved_all'] }}" data-choice="{{ $sfCt['saved_choice'] }}">{{ $sfCt['saved_none'] }}</span></span><span class="sf-cookie-toast__box" hidden>@include('theme::partials.sf-icon', ['name' => 'info', 'size' => 20])<span>{{ __('storefront.cookie.blocked', [], $sfConsent['locale']) }}</span></span></div>
 @vite(['resources/js/sf-consent.js'])
 @endif

@@ -74,12 +74,18 @@ it('prints the bar, the dialog and the footer link where the website asks for co
 
     expect(substr_count($html, 'data-sf-consent='))->toBe(1)
         ->and(substr_count($html, 'data-sf-consent-bar hidden>'))->toBe(1)
+        ->and(substr_count($html, 'data-sf-consent-failed hidden>'))->toBe(2)
         ->and($html)->toContain('data-sf-consent="'.e(json_encode(['l' => 'vi', 'v' => $version, 'p' => '/_consent', 'g' => ['analytics', 'ads'], 's' => 1], JSON_UNESCAPED_SLASHES)).'">')
         // the board's words, the three buttons, the dialog and its groups with the tools in use
         ->toContain('Website dùng cookie')->toContain('>Từ chối</button>')->toContain('>Tùy chọn</button>')->toContain('>Đồng ý</button>')->toContain('>Đồng ý tất cả</button>')
         ->toContain('<dialog class="sf-cookie-dlg"')->toContain('Cài đặt cookie')
         ->toContain('Đang dùng: Google Analytics 4')->toContain('Đang dùng: Google Ads')
         ->toContain('aria-label="Đóng, không đổi lựa chọn"')
+        // what the island shows later: the waiting button's words, the line for a choice not saved (bar and
+        // dialog) and the one for a browser that keeps no cookie
+        ->toContain('<template data-sf-consent-busy>')->toContain('<span>Đang lưu…</span>')
+        ->toContain('Chưa lưu được lựa chọn, chưa có gì thay đổi. Kiểm tra kết nối mạng rồi bấm lại.')
+        ->toContain('Đã áp dụng cho trang này. Trình duyệt đang chặn cookie nên lần sau website sẽ hỏi lại.')
         // the footer's link that opens the dialog again
         ->toContain('data-sf-consent-open');
 
