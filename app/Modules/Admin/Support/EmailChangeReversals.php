@@ -9,6 +9,7 @@ use App\Modules\Identity\Models\EmailChangeReversal;
 use App\Modules\Identity\Models\SocialIdentity;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ConcurrencyError;
 use Carbon\CarbonInterface;
@@ -65,6 +66,8 @@ final readonly class EmailChangeReversals
         private SignedInDevices $devices,
         private EmailOtp $signInCodes,
         private EmailChange $emailChanges,
+        private SupportSignIn $support,
+        private PlatformAccess $platform,
     ) {}
 
     /**
@@ -74,15 +77,31 @@ final readonly class EmailChangeReversals
      * kept, to tell later whether the app is still this one, and only when the app was put in place
      * before the line (LOOKBACK_HOURS). With no hash no app outlives the undo. Returns the plain
      * token, this once.
+     *
+     * Null, with no request made, for a change that takes the account back to the old address of one
+     * of its open requests: the member undoing the change by hand, on the account page. The address
+     * left behind is then the one the account was moved to, so it gets no right to undo that, and the
+     * rights given to other addresses since that request end. What was given to the address itself
+     * stays open until it expires, for the rest of what use() does. An expired request says nothing
+     * about who left which address: it neither withholds this right nor ends one.
      */
-    public function issue(User $user, string $oldEmail, string $newEmail): string
+    public function issue(User $user, string $oldEmail, string $newEmail): ?string
     {
         if (DB::transactionLevel() === 0) {
             throw new LogicException('A reversal request is made in the transaction that changes the email.');
         }
 
-        $token = bin2hex(random_bytes(32));
         $changedAt = now();
+        // compared by the database, whose addresses ignore case
+        $open = EmailChangeReversal::query()->where('user_id', $user->id)->whereNull('used_at')->where('expires_at', '>', $changedAt);
+        $left = $open->clone()->where('old_email', $newEmail)->min('id');
+        if ($left !== null) {
+            $open->where('id', '>', $left)->where('old_email', '<>', $newEmail)->update(['used_at' => $changedAt]);
+
+            return null;
+        }
+
+        $token = bin2hex(random_bytes(32));
         EmailChangeReversal::query()->create([
             'user_id' => $user->id,
             'old_email' => $oldEmail,
@@ -111,6 +130,8 @@ final readonly class EmailChangeReversals
      *  - every session of the account ends, a support session included (on record), and the remember
      *    token changes. The new password hash alone signs every one of them out at its next request,
      *    so trouble in the device index never holds the rest back;
+     *  - every support session the account started as another member ends, on record, and a support
+     *    link it issued before no longer opens one (SupportSignIn::staffOf());
      *  - passkeys added from LOOKBACK_HOURS before the change on go, older ones stay. One added in the
      *    very second of that line goes too (times are kept to the second);
      *  - Google/Facebook links made or pointed at another profile from that line on go, older ones
@@ -127,6 +148,11 @@ final readonly class EmailChangeReversals
      *    one the account was moved to after this change, and must not take it back again. Requests of
      *    earlier changes keep working until they expire.
      *
+     * Platform staff whose app goes this way do not get the address back: with the app gone, whoever
+     * reads that mailbox would hold an account that opens every website. No reset token is made, the
+     * account gets an address no mail can reach, its other requests end too (one of them would find an
+     * account without an app and hand it over), and support gives it an address again.
+     *
      * The address goes back unless another account holds it now (the unique users.email decides, so an
      * account taking it at this very moment is caught too). Then the account does not keep the changed
      * address either: it gets one no mail can reach (User::unreachableEmail()), so no reset link and no
@@ -139,7 +165,9 @@ final readonly class EmailChangeReversals
         if ($found === null) {
             return null;
         }
-        // hashed before any lock: it is slow on purpose
+        // Hashed before any lock: it is slow on purpose. The reset token's hash is not: the broker makes
+        // it as it stores the token, in the same transaction as the rest, so the account never comes back
+        // without one; it holds this one member's row for one hash longer.
         $password = Hash::make(Str::random(64));
 
         return DB::transaction(function () use ($token, $found, $password): ?EmailReversalResult {
@@ -149,17 +177,21 @@ final readonly class EmailChangeReversals
                 return null;
             }
 
-            EmailChangeReversal::query()
-                ->where('user_id', $user->id)
-                ->where('id', '>=', $request->id)
-                ->whereNull('used_at')
-                ->update(['used_at' => now()]);
-
             $previousEmail = $user->email;
             $hadApp = $user->two_factor_confirmed_at !== null;
             $keepsApp = $this->sameAuthenticator($user, $request);
+            $staffLosesApp = $hadApp && ! $keepsApp && $this->platform->isOperator($user);
+
+            EmailChangeReversal::query()
+                ->where('user_id', $user->id)
+                ->when(! $staffLosesApp, static fn (Builder $later): Builder => $later->where('id', '>=', $request->id))
+                ->whereNull('used_at')
+                ->update(['used_at' => now()]);
+
             // counted while the index still knows the password those devices signed in with
             $ended = $this->endSessions($user);
+            // on record or not at all: nothing else ends these, they are signed in as other members
+            $this->support->endOthers($user, null, 'staff_taken_back');
 
             $user->forceFill([
                 'password' => $password,
@@ -172,9 +204,14 @@ final readonly class EmailChangeReversals
             $passkeys = $this->passkeys->removeAddedSince($user, $since);
             $links = $this->removeLinkedSince($user, $since);
 
-            $outcome = $this->giveBack($user, $request->old_email)
-                ? EmailReversalOutcome::Restored
-                : EmailReversalOutcome::AddressTaken;
+            if ($staffLosesApp) {
+                $this->withholdAddress($user);
+            }
+            $outcome = match (true) {
+                $staffLosesApp => EmailReversalOutcome::StaffAppRemoved,
+                $this->giveBack($user, $request->old_email) => EmailReversalOutcome::Restored,
+                default => EmailReversalOutcome::AddressTaken,
+            };
 
             // Only the addresses this account had and has: another one may belong to someone else now.
             DB::table(Cast::string(config('auth.passwords.users.table'), 'password_reset_tokens'))
@@ -186,7 +223,7 @@ final readonly class EmailChangeReversals
 
             Audit::record('identity.email.reversed', [
                 'actor_id' => $user->id,
-                // an account whose address was taken is found by the one it had until now
+                // an account that did not get its address back is found by the one it had until now
                 'actor_label' => $outcome === EmailReversalOutcome::Restored ? $user->email : $previousEmail,
                 'meta' => [
                     'outcome' => $outcome->value,
@@ -284,10 +321,16 @@ final readonly class EmailChangeReversals
             return true;
         } catch (UniqueConstraintViolationException) {
             // forgets the refused address, which a later save would try to store again
-            $user->refresh()->forceFill(['email' => User::unreachableEmail(), 'email_verified_at' => null])->save();
+            $this->withholdAddress($user->refresh());
 
             return false;
         }
+    }
+
+    /** Leaves the account an address no mail can reach, unverified. */
+    private function withholdAddress(User $user): void
+    {
+        $user->forceFill(['email' => User::unreachableEmail(), 'email_verified_at' => null])->save();
     }
 
     /**

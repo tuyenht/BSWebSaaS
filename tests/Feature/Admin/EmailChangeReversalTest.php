@@ -86,7 +86,13 @@ function erMember(array $attributes = []): User
 /** Moves $user to $to as a confirmed change does; the plain token of its reversal request. */
 function erChange(User $user, string $to): string
 {
-    return DB::transaction(function () use ($user, $to): string {
+    return erMove($user, $to) ?? throw new LogicException('This change gave no right to undo it.');
+}
+
+/** erChange(), or null when the change gives no right to undo it. */
+function erMove(User $user, string $to): ?string
+{
+    return DB::transaction(function () use ($user, $to): ?string {
         $from = $user->email;
         $user->forceFill(['email' => $to])->save();
 
@@ -367,7 +373,7 @@ it('keeps the authenticator app the account had at the change, without its recov
     app(Tenancy::class)->enter(1, function () use ($user, $secret, $codes): void {
         grantRole($user, 'reversal-member', []);
         // a recovery code of before opens nothing
-        session(['2fa.user_id' => $user->id]);
+        stageSecondStep($user->fresh());
         Livewire::test(TwoFactorChallenge::class)->call('useMethod', 'recovery')->set('code', $codes[0])->call('verify')->assertHasErrors('code');
         expect(Auth::check())->toBeFalse();
         // the app alone does, and the mailed code never stands in for it
@@ -734,6 +740,93 @@ it('keeps the request of an earlier change, which still gives back its own addre
         ->and($user->fresh()->email)->toBe($first);
 });
 
+it('gives the address left behind no right when the member moves the account back by hand', function (bool $capitals): void {
+    $user = erMember();
+    $first = $user->email;
+    $toFirst = erChange($user, erAddress());
+
+    expect(erMove($user, $capitals ? Str::upper($first) : $first))->toBeNull()
+        ->and(EmailChangeReversal::query()->where('user_id', $user->id)->sole()->old_email)->toBe($first);
+
+    // the member's own right still does the rest of its work
+    $passkey = erPasskey($user, CarbonImmutable::now());
+    $result = erReversals()->use($toFirst);
+    expect($result?->outcome)->toBe(EmailReversalOutcome::Restored)
+        ->and($result->resetToken)->toBeString()
+        ->and($user->fresh()->email)->toBe($first)
+        ->and(Passkey::query()->whereKey($passkey->id)->exists())->toBeFalse();
+})->with(['as it was' => [false], 'in capitals' => [true]]);
+
+it('ends the rights of the addresses in between when the account is moved back past them', function (): void {
+    $user = erMember();
+    $first = $user->email;
+    $toFirst = erChange($user, erAddress());
+    $toSecond = erChange($user, erAddress());
+    $others = erChange(erMember(), erAddress());
+
+    expect(erMove($user, $first))->toBeNull()
+        ->and(erReversals()->use($toSecond))->toBeNull()
+        ->and($user->fresh()->email)->toBe($first)
+        ->and(erReversals()->find($toFirst))->not->toBeNull()
+        ->and(erReversals()->find($others))->not->toBeNull();
+});
+
+it('keeps the rights given before the one of the address the account is moved back to', function (): void {
+    $user = erMember();
+    $second = erAddress();
+    $toFirst = erChange($user, $second);
+    $toSecond = erChange($user, erAddress());
+
+    expect(erMove($user, $second))->toBeNull()
+        ->and(erReversals()->find($toFirst))->not->toBeNull()
+        ->and(erReversals()->find($toSecond))->not->toBeNull();
+});
+
+it('gives a right for a change to a new address after the account was moved back, and keeps every right of that address', function (): void {
+    $user = erMember();
+    $first = $user->email;
+    $toFirst = erChange($user, erAddress());
+    erMove($user, $first);
+
+    $again = erChange($user, erAddress());
+    // and back once more: both rights are the first address's own
+    expect(erMove($user, $first))->toBeNull()
+        ->and(erReversals()->find($toFirst))->not->toBeNull()
+        ->and(erReversals()->find($again)?->old_email)->toBe($first);
+});
+
+it('lets an expired request neither withhold a right nor end one', function (): void {
+    $user = erMember();
+    $first = $user->email;
+    erChange($user, erAddress());
+    $this->travel(40)->hours();
+    $toSecond = erChange($user, erAddress());
+    $this->travel(33)->hours(); // the first request is over, the second is not
+
+    $left = $user->email;
+    $token = erMove($user, $first);
+    expect($token)->toBeString()
+        ->and(erReversals()->find((string) $token)?->old_email)->toBe($left)
+        ->and(erReversals()->find($toSecond))->not->toBeNull();
+});
+
+it('counts only the requests of this account that were not used', function (): void {
+    $user = erMember();
+    $first = $user->email;
+    $second = erAddress();
+    erChange($user, $second);
+    erReversals()->use(erChange($user, erAddress())); // back at the second address, its request used
+    $user->refresh();
+    expect(erMove($user, $first))->toBeNull()
+        ->and(erMove($user, $second))->toBeString();
+
+    // an address another account left is a new one here
+    $other = erMember();
+    $free = $other->email;
+    erChange($other, erAddress());
+    expect(erMove($user, $free))->toBeString();
+});
+
 it('leaves every other account as it was', function (): void {
     $user = erMember();
     $other = erMember();
@@ -795,7 +888,7 @@ it('sends the same number of statements however many passkeys, links, devices an
     };
 
     expect([$count(1), $count(6)])->toBe([$statements, $statements]);
-})->with(['the address goes back' => [false, 12], 'another account holds it' => [true, 11]]);
+})->with(['the address goes back' => [false, 14], 'another account holds it' => [true, 13]]);
 
 // ── the purge ────────────────────────────────────────────────────────────────
 

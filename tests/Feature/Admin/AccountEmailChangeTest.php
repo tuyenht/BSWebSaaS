@@ -169,6 +169,27 @@ it('changes the email after the password, a code to the current address and a co
         ->and($reversal->used_at)->toBeNull();
 });
 
+it('keeps the first address\'s right alone when the member moves the account back on this page', function (): void {
+    $user = emMember();
+    $old = $user->email;
+    $new = emNewAddress();
+    $move = function (User $user, string $to): void {
+        Notification::fake();
+        app(Tenancy::class)->enter(1, fn () => emToLastStep($user, $to)->set('emailCode', emCode($to))->call('confirmEmailChange')
+            ->assertHasNoErrors()->assertSet('emailStep', 0));
+    };
+
+    $move($user, $new);
+    expect($user->fresh()->email)->toBe($new);
+    $move($user->fresh(), $old);
+
+    $request = EmailChangeReversal::query()->where('user_id', $user->id)->sole();
+    expect($user->fresh()->email)->toBe($old)
+        ->and($request->old_email)->toBe($old)
+        ->and($request->used_at)->toBeNull()
+        ->and(emAudit('identity.email.changed', $user))->toHaveCount(2);
+});
+
 it('masks the new address in the notice to the old one and says how to reach support', function (): void {
     config(['support.mailbox' => 'hotro@nentang.test']);
     $notice = new EmailChangedNotification('15/11/2026 09:30', EmailChange::mask('nguyen.van@congty.vn'));

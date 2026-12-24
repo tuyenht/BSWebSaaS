@@ -2,6 +2,7 @@
 
 namespace App\Modules\Identity\Models;
 
+use App\Modules\Identity\Passwords\PasswordReplaced;
 use App\Modules\Shared\Concerns\HasUlidColumn;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Models\Tenant;
@@ -161,6 +162,23 @@ class User extends Authenticatable implements MustVerifyEmail
     public function signsInAs(string $fingerprint): bool
     {
         return hash_equals($this->signInFingerprint(), $fingerprint);
+    }
+
+    /**
+     * This account's row as stored now, locked until the caller's transaction ends, and only while it
+     * still has the password this object was loaded with. A step behind a password check writes under
+     * it: whatever replaced the password after the check (a reset, an email change taken back) either
+     * comes first and is seen here, or waits for the step and then finds what it wrote.
+     *
+     * @throws PasswordReplaced the account has another password now, or is gone
+     */
+    public function lockUnderSamePassword(): self
+    {
+        $stored = $this->newQuery()->whereKey($this->getKey())->lockForUpdate()->first();
+
+        return $stored instanceof self && hash_equals(Cast::string($this->getAuthPassword()), Cast::string($stored->getAuthPassword()))
+            ? $stored
+            : throw new PasswordReplaced;
     }
 
     /** A new address of its own for an account that may keep none it had: no mail can reach it. */

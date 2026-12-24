@@ -3,6 +3,7 @@
 namespace App\Modules\Identity\TwoFactor;
 
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passwords\PasswordReplaced;
 use App\Modules\Shared\Support\Cast;
 use BaconQrCode\Renderer\Image\SvgImageBackEnd;
 use BaconQrCode\Renderer\ImageRenderer;
@@ -83,7 +84,10 @@ final readonly class TwoFactorService
 
     /**
      * Enable 2FA once the user proves possession of the secret. Returns false on a
-     * bad code (nothing is persisted).
+     * bad code (nothing is persisted). Written with the member's row locked, and only while the
+     * account still has the password $user was loaded with.
+     *
+     * @throws PasswordReplaced
      */
     public function enable(User $user, string $secret, string $code): bool
     {
@@ -92,12 +96,15 @@ final readonly class TwoFactorService
         }
 
         $now = now();
-        $user->forceFill([
-            'two_factor_secret' => $secret,
-            'two_factor_recovery_codes' => $this->generateRecoveryCodes(),
-            'two_factor_confirmed_at' => $now,
-            'two_factor_secret_set_at' => $now,
-        ])->save();
+        $user->getConnection()->transaction(function () use ($user, $secret, $now): void {
+            $user->lockUnderSamePassword();
+            $user->forceFill([
+                'two_factor_secret' => $secret,
+                'two_factor_recovery_codes' => $this->generateRecoveryCodes(),
+                'two_factor_confirmed_at' => $now,
+                'two_factor_secret_set_at' => $now,
+            ])->save();
+        });
 
         return true;
     }
@@ -196,6 +203,8 @@ final readonly class TwoFactorService
      * in place. $user is brought up to date with what was stored.
      *
      * Returns MOVED, MOVE_WRONG_CODE, MOVE_RECOVERY_GONE or MOVE_CHANGED.
+     *
+     * @throws PasswordReplaced the account no longer has the password $user was loaded with
      */
     public function moveTo(User $user, string $from, string $secret, string $code, ?string $recoveryHash): string
     {
@@ -204,10 +213,8 @@ final readonly class TwoFactorService
         }
 
         $outcome = $user->getConnection()->transaction(function () use ($user, $from, $secret, $recoveryHash): User|string {
-            $locked = $user->newQuery()->whereKey($user->getKey())->lockForUpdate()->first();
-            if (! $locked instanceof User
-                || $locked->two_factor_confirmed_at === null
-                || ! hash_equals($from, $this->fingerprint($locked))) {
+            $locked = $user->lockUnderSamePassword();
+            if ($locked->two_factor_confirmed_at === null || ! hash_equals($from, $this->fingerprint($locked))) {
                 return self::MOVE_CHANGED;
             }
 

@@ -247,8 +247,9 @@ final class EmailChange
                     ->whereIn('email', [$old, $new])
                     ->delete();
                 // The old address's right to undo this change, stored with it and with the app the
-                // locked row has now. Nobody is given the token yet: there is no page to open it on
-                // (EmailChangeReversals).
+                // locked row has now (none when the change itself moves the account back to an address
+                // that still has such a right). Nobody is given the token yet: there is no page to open
+                // it on (EmailChangeReversals).
                 app(EmailChangeReversals::class)->issue($locked, $old, $new);
 
                 return self::CHANGED;

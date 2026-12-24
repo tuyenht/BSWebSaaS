@@ -3,6 +3,7 @@
 use App\Modules\Admin\Support\EmailChangeReversals;
 use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
+use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Identity\Models\SocialIdentity;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -16,8 +17,8 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 
 /*
- * A Google sign-in or link already under way when a changed sign-in email is taken back: the login
- * token and the link's state were made for the account as it was, so neither works for the account as
+ * A Google sign-in, link or sender connection already under way when a changed sign-in email is taken
+ * back: the login token and the state were made for the account as it was, so neither works for the account as
  * it is now. The person gets the answer of any failed sign-in or link.
  */
 
@@ -63,14 +64,14 @@ function sserMoved(bool $operator = false): array
     return [$user->fresh(), $token];
 }
 
-/** What Google answers: its account $sub with the verified address $email; $meanwhile happens before it does. */
-function sserGoogle(string $sub, string $email, ?Closure $meanwhile = null): void
+/** What Google answers: its account $sub with the verified address $email ($refresh: and a token to send with); $meanwhile happens before it does. */
+function sserGoogle(string $sub, string $email, ?Closure $meanwhile = null, ?string $refresh = null): void
 {
     Http::fake([
-        'oauth2.googleapis.com/*' => function () use ($meanwhile) {
+        'oauth2.googleapis.com/*' => function () use ($meanwhile, $refresh) {
             $meanwhile === null || $meanwhile();
 
-            return Http::response(['access_token' => 'at']);
+            return Http::response(['access_token' => 'at', ...($refresh === null ? [] : ['refresh_token' => $refresh])]);
         },
         'openidconnect.googleapis.com/*' => Http::response(['sub' => $sub, 'email' => $email, 'email_verified' => true]),
     ]);
@@ -106,6 +107,7 @@ function sserConsole(string $path): string
 
 const SSER_LOGIN = 'http://a.test/admin/oauth/google/start?purpose=login';
 const SSER_CONNECT = 'http://a.test/admin/oauth/google/start?purpose=connect';
+const SSER_SENDER = 'http://a.test/admin/oauth/google/start?purpose=email';
 const SSER_CALLBACK = '/oauth/callback?code=the-code&state=';
 
 it('signs nobody in with a login token made before the account was taken back', function (bool $takenBack): void {
@@ -200,6 +202,63 @@ it('links an account whose email was changed and not taken back, and refuses a s
     $this->get($callback.urlencode($start()))->assertRedirectContains('oauth=connected');
     expect(SocialIdentity::query()->where('user_id', $user->id)->sole()->sub)->toBe('g-own');
 })->with(['on a website' => [false], 'on the console' => [true]]);
+
+/** Website 1 has its own Google app for the sender, and sends through SMTP until one is connected. */
+function sserSenderApp(): void
+{
+    app(Tenancy::class)->enter(1, fn () => app(SettingsRepository::class)->put('email', 'config', [
+        'method' => 'smtp_password',
+        'oauth' => ['client_id' => 'mail-app', 'client_secret' => SecretCipher::encrypt('mail-secret')],
+    ]));
+}
+
+/** @return array<string, mixed> website 1's sender as stored */
+function sserSender(): array
+{
+    return app(Tenancy::class)->enter(1, fn (): array => app(SettingsRepository::class)->get('email') ?? []);
+}
+
+it('changes no website\'s sender with a connection started before the account was taken back', function (string $when): void {
+    [$user, $token] = sserMoved();
+    sserSenderApp();
+    $before = sserSender();
+    $came = fn (): bool => true;
+    sserGoogle('g-box', 'box@gmail.example', $when === 'while Google is asked' ? fn () => sserTakeBack($token) : null, refresh: 'rt');
+    [$state] = sserStart($this, SSER_SENDER, $user);
+    if ($when === 'before the callback') {
+        sserTakeBack($token);
+    }
+    if ($when === 'as the sender is written') {
+        $came = justBeforeMemberLock(fn () => sserTakeBack($token));
+    }
+
+    $this->get('http://a.test'.SSER_CALLBACK.urlencode($state))->assertRedirect('http://a.test/admin/settings/email?oauth_error=failed');
+
+    expect($came())->toBeTrue()
+        ->and(sserSender())->toBe($before);
+    if ($when === 'before the callback') {
+        Http::assertNothingSent();
+    }
+})->with(['before the callback', 'while Google is asked', 'as the sender is written']);
+
+it('connects the sender of an account that was not taken back, and refuses a state that names no state of it', function (): void {
+    [$user] = sserMoved();
+    sserSenderApp();
+    sserGoogle('g-box', 'box@gmail.example', refresh: 'rt');
+
+    [$state] = sserStart($this, SSER_SENDER, $user);
+    $stored = (array) Cache::get('oauth-state:'.$state);
+    expect($stored['account'])->toBe($user->signInFingerprint());
+    unset($stored['account']);
+    Cache::put('oauth-state:'.$state, $stored, 600);
+    $this->get('http://a.test'.SSER_CALLBACK.urlencode($state))->assertRedirect('http://a.test/admin/settings/email?oauth_error=failed');
+    expect(sserSender()['method'])->toBe('smtp_password');
+
+    [$state] = sserStart($this, SSER_SENDER, $user);
+    $this->get('http://a.test'.SSER_CALLBACK.urlencode($state))->assertRedirect('http://a.test/admin/settings/email?oauth=connected');
+    expect(sserSender()['method'])->toBe('oauth2')
+        ->and(sserSender()['oauth']['email'])->toBe('box@gmail.example');
+});
 
 it('makes a fingerprint that changes with the address and the password, and carries neither', function (): void {
     $user = User::factory()->create(['password' => Hash::make('old-password-123')])->fresh();

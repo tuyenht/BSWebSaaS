@@ -4,10 +4,14 @@ use App\Modules\Admin\Livewire\Account;
 use App\Modules\Admin\Livewire\ResetPassword;
 use App\Modules\Admin\Support\EmailChangeReversals;
 use App\Modules\Admin\Support\EmailReversalOutcome;
+use App\Modules\Admin\Support\SupportSessions;
+use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
@@ -15,12 +19,13 @@ use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
+use Tests\Fixtures\SoftPasskey;
 
 /*
  * Undoing an email change under real races. The member's row is locked first, as a change of email
  * does, and the request is read again under that lock: two uses at once run one after the other, and
  * a use at the same moment as another change of email waits for it, then undoes that one too. A new
- * password whose check passed before the undo is not stored after it.
+ * password, or a change of the second step, whose check passed before the undo is not stored after it.
  *
  * PHP runs one statement at a time, so a race is staged on two real connections: the first piece of
  * work runs on pgsql_admin in a transaction left open, the second on the app connection with a short
@@ -143,14 +148,20 @@ it('does nothing when the request was used between finding it and getting the me
 
 // ── a new password already past its check when the account is taken back ─────
 
-/** A member of website 1 with the password «old-password-123», whose email was just changed; and the token that undoes it. */
-function erraMoved(): array
+/**
+ * A member of website 1 with the password «old-password-123» (and, with $secret, the authenticator app
+ * of that secret for 100 days), whose email was just changed; and the token that undoes it.
+ */
+function erraMoved(?string $secret = null): array
 {
     seedTenancy();
     fakePwnedVerifier();
     $user = User::factory()->create(['email' => 'erra-'.Str::lower(Str::random(12)).'@example.test', 'password' => Hash::make('old-password-123')]);
     app(Tenancy::class)->enter(1, fn () => grantRole($user, 'reversal-member', []));
     RateLimiter::clear('account-reauth:'.$user->id);
+    if ($secret !== null) {
+        $user->forceFill(['two_factor_secret' => $secret, 'two_factor_confirmed_at' => now()->subDays(100)])->save();
+    }
     $token = erraChange($user);
 
     return [$user->fresh(), $token];
@@ -222,4 +233,117 @@ it('takes a reset link once when it is sent twice side by side, and leaves a new
 
     expect(Hash::check('the-first-one-789', $user->fresh()->password))->toBeTrue()
         ->and(DB::table('password_reset_tokens')->where('email', $user->email)->value('token'))->toBe($newer);
+});
+
+// ── a change of the second step already past its password check ──────────────
+
+/**
+ * The member's page for $step, one press before it is stored, its fields filled in and right.
+ *
+ * @return array{0: mixed, 1: string, 2: list<mixed>, 3: string} the page, the press, what it sends, the password field
+ */
+function erraSecondStep(string $step, User $user, string $secret): array
+{
+    $page = Livewire::actingAs($user)->test(Account::class)->set('tab', 'security');
+    if ($step === 'on') {
+        $page->call('openDialog', 'enable')->set('confirmPassword', 'old-password-123')->call('startTwoFactor')->call('twoFactorNext')
+            ->set('tfaCode', totpCode((string) session('account.tfa_secret')))->assertHasNoErrors()->assertSet('tfaStep', 2);
+
+        return [$page, 'confirmTwoFactor', [], 'confirmPassword'];
+    }
+    if ($step === 'move') {
+        $page->call('openMove')->set('mvPassword', 'old-password-123')->set('mvOld', totpCode($secret))->call('checkMove')
+            ->assertHasNoErrors()->call('moveNext')
+            ->set('mvNew', totpCode((string) session('account.tfa_move')['secret']))->assertSet('mvStep', 3);
+
+        return [$page, 'confirmMove', [], 'mvPassword'];
+    }
+    if ($step === 'passkey') {
+        $page->call('openPasskeyAdd')->set('confirmPassword', 'old-password-123')->call('passkeyOptions')
+            ->assertHasNoErrors()->assertSet('pkStep', 'wait');
+
+        return [$page, 'passkeyCreated', [(new SoftPasskey('a.test'))->create($page->get('pkOptions'))], 'confirmPassword'];
+    }
+    $page->call('openDialog', $step === 'off' ? 'disable' : 'regen')->set('confirmPassword', 'old-password-123');
+
+    return [$page, $step === 'off' ? 'disableTwoFactor' : 'regenerateRecoveryCodes', [], 'confirmPassword'];
+}
+
+it('changes nothing of the second step when the account was taken back after the password was checked', function (string $step, string $action, array $after): void {
+    $secret = 'JBSWY3DPEHPK3PXP';
+    [$user, $token] = erraMoved($step === 'on' ? null : $secret);
+    RateLimiter::clear('confirm-identity:'.$user->id);
+    app()->instance('request', Request::create('https://a.test/admin/account'));
+    $stored = fn (): array => (array) DB::connection('pgsql_admin')->table('users')->where('id', $user->id)
+        ->first(['email', 'password', 'two_factor_secret', 'two_factor_recovery_codes', 'two_factor_confirmed_at', 'two_factor_secret_set_at']);
+
+    app(Tenancy::class)->enter(1, function () use ($step, $user, $secret, $token, $stored, $after): void {
+        [$page, $press, $sends, $field] = erraSecondStep($step, $user, $secret);
+        $taken = null;
+        $came = justBeforeMemberLock(function () use ($token, $stored, &$taken): void {
+            app(EmailChangeReversals::class)->use($token);
+            $taken = $stored();
+        });
+
+        $page->call($press, ...$sends)->assertHasErrors([$field => __('admin.account.dlg_pw_wrong')]);
+        foreach ($after as $property => $value) {
+            $page->assertSet($property, $value);
+        }
+
+        expect($came())->toBeTrue()
+            ->and($taken)->toBeArray()
+            ->and($stored())->toBe($taken);
+    });
+
+    expect(Passkey::query()->where('user_id', $user->id)->count())->toBe(0)
+        ->and(erraAudits($action, $user))->toBe(0)
+        ->and(erraAudits('identity.email.reversed', $user))->toBe(1);
+    Notification::assertNothingSent();
+})->with([
+    'turning the app on' => ['on', 'auth.2fa.enabled', ['dialog' => 'enable', 'dialogOpen' => true, 'tfaStep' => 0]],
+    'turning the app off' => ['off', 'auth.2fa.disabled', ['dialog' => 'disable']],
+    'moving the app' => ['move', 'auth.2fa.moved', ['mvStep' => 1]],
+    'new recovery codes' => ['codes', 'auth.2fa.recovery_regenerated', ['dialog' => 'regen', 'recoveryCodes' => []]],
+    'adding a passkey' => ['passkey', 'auth.passkey.added', ['dialog' => 'pkAdd', 'pkStep' => 'ask', 'pkWaiting' => false]],
+]);
+
+it('stores the same steps when nothing replaced the password meanwhile', function (string $step, string $action): void {
+    $secret = 'JBSWY3DPEHPK3PXP';
+    [$user] = erraMoved($step === 'on' ? null : $secret);
+    RateLimiter::clear('confirm-identity:'.$user->id);
+    app()->instance('request', Request::create('https://a.test/admin/account'));
+
+    app(Tenancy::class)->enter(1, function () use ($step, $user, $secret): void {
+        [$page, $press, $sends] = erraSecondStep($step, $user, $secret);
+        $page->call($press, ...$sends)->assertHasNoErrors();
+    });
+
+    expect(erraAudits($action, $user))->toBe(1);
+})->with([
+    'turning the app on' => ['on', 'auth.2fa.enabled'],
+    'turning the app off' => ['off', 'auth.2fa.disabled'],
+    'moving the app' => ['move', 'auth.2fa.moved'],
+    'new recovery codes' => ['codes', 'auth.2fa.recovery_regenerated'],
+    'adding a passkey' => ['passkey', 'auth.passkey.added'],
+]);
+
+it('waits for a support session the account is starting at the same moment, then ends that one too', function (): void {
+    [$staff, $token] = erraMoved();
+    $member = User::factory()->create();
+    $code = (string) Str::ulid();
+
+    [$found, $use] = erraWhileOpen(function () use ($staff, $member, $code): ?User {
+        $found = app(SupportSignIn::class)->staffOf($staff->id, $staff->signInFingerprint());
+        AuditLog::query()->create([
+            'action' => SupportSessions::ENTERED, 'actor_id' => $member->id, 'impersonator_id' => $staff->id, 'site_id' => 1,
+            'support_session_ulid' => $code, 'meta' => ['reason' => 'Nhờ xem giúp', 'minutes' => 30], 'created_at' => now(),
+        ]);
+
+        return $found;
+    }, fn (): string => erraUseOnApp($token));
+
+    expect($found?->id)->toBe($staff->id)
+        ->and($use)->toBe('waits for the member')
+        ->and(erraUseOnApp($token))->toBe('restored')
+        ->and(AuditLog::query()->where('action', SupportSessions::ENDED)->where('support_session_ulid', $code)->sole()->meta)->toBe(['why' => 'staff_taken_back']);
 });

@@ -21,6 +21,7 @@ use App\Modules\Identity\Actions\IdentityCheck;
 use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
+use App\Modules\Identity\Passwords\PasswordReplaced;
 use App\Modules\Identity\Security\SecurityCheck;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\Support\UserPreferences;
@@ -444,20 +445,17 @@ final class Account extends Component
             return;
         }
 
-        $checked = $user->getAuthPassword();
         $hash = Hash::make($this->password);
-        $others = DB::transaction(function () use ($user, $checked, $hash): ?int {
-            $stored = User::query()->whereKey($user->getKey())->lockForUpdate()->value('password');
-            if (! is_string($stored) || ! hash_equals($checked, $stored)) {
-                return null;
-            }
-            // Counted while the index still knows the old password; then the new one is saved.
-            $others = $this->signOutOthersQuietly($user);
-            $user->forceFill(['password' => $hash])->save();
+        try {
+            $others = DB::transaction(function () use ($user, $hash): int {
+                $user->lockUnderSamePassword();
+                // Counted while the index still knows the old password; then the new one is saved.
+                $others = $this->signOutOthersQuietly($user);
+                $user->forceFill(['password' => $hash])->save();
 
-            return $others;
-        });
-        if ($others === null) {
+                return $others;
+            });
+        } catch (PasswordReplaced) {
             $this->addError('current_password', __('admin.account.pw_current_wrong'));
 
             return;
@@ -617,7 +615,17 @@ final class Account extends Component
             return;
         }
 
-        if (! app(TwoFactorService::class)->enable($user, $secret, $code)) {
+        try {
+            $enabled = app(TwoFactorService::class)->enable($user, $secret, $code);
+        } catch (PasswordReplaced) {
+            // the password this setup was opened with is no longer the account's: back to asking for it
+            $this->cancelTwoFactor();
+            $this->openDialog('enable');
+            $this->addError('confirmPassword', __('admin.account.dlg_pw_wrong'));
+
+            return;
+        }
+        if (! $enabled) {
             $this->addError('tfaCode', __('admin.account.tfa_code_wrong'));
 
             return;
@@ -813,7 +821,18 @@ final class Account extends Component
             return;
         }
 
-        $result = app(TwoFactorService::class)->moveTo($user, $move['from'], $move['secret'], $code, $move['recovery']);
+        try {
+            $result = app(TwoFactorService::class)->moveTo($user, $move['from'], $move['secret'], $code, $move['recovery']);
+        } catch (PasswordReplaced) {
+            // the password of step 1 is no longer the account's: step 1 again
+            $this->forgetMove();
+            $this->reset('mvPassword', 'mvOld', 'mvNew', 'mvUsedRecovery');
+            $this->mvStep = 1;
+            $this->addError('mvPassword', __('admin.account.dlg_pw_wrong'));
+            $this->focus('ac-mv-pw');
+
+            return;
+        }
         if ($result === TwoFactorService::MOVE_WRONG_CODE) {
             $this->addError('mvNew', __('admin.account.mv_new_wrong'));
             $this->focus('ac-mv-new');
@@ -935,7 +954,9 @@ final class Account extends Component
         }
 
         $codes = app(TwoFactorService::class)->generateRecoveryCodes();
-        $user->forceFill(['two_factor_recovery_codes' => $codes])->save();
+        if (! $this->saveUnderCheckedPassword($user, ['two_factor_recovery_codes' => $codes])) {
+            return;
+        }
         Audit::record('auth.2fa.recovery_regenerated', ['actor_id' => $user->getKey(), 'actor_label' => $user->email]);
 
         $this->recoveryCodes = $codes;
@@ -957,12 +978,15 @@ final class Account extends Component
             return;
         }
 
-        $user->forceFill([
+        $saved = $this->saveUnderCheckedPassword($user, [
             'two_factor_secret' => null,
             'two_factor_recovery_codes' => null,
             'two_factor_confirmed_at' => null,
             'two_factor_secret_set_at' => null,
-        ])->save();
+        ]);
+        if (! $saved) {
+            return;
+        }
 
         // Weakening sign-in is a security event: on record, and the member is told in the bell
         // and by mail (a locked notice), so a hijacked session cannot do it quietly.
@@ -974,6 +998,28 @@ final class Account extends Component
         $this->closeDialog();
         $this->tfaStep = 0;
         $this->securityChanged($user);
+    }
+
+    /**
+     * Saves $values on the member with their row locked, while the account still has the password the
+     * dialog just checked. False, with nothing saved and the line of a wrong password, when it does not.
+     *
+     * @param  array<string, mixed>  $values
+     */
+    private function saveUnderCheckedPassword(User $user, array $values): bool
+    {
+        try {
+            DB::transaction(static function () use ($user, $values): void {
+                $user->lockUnderSamePassword();
+                $user->forceFill($values)->save();
+            });
+        } catch (PasswordReplaced) {
+            $this->addError('confirmPassword', __('admin.account.dlg_pw_wrong'));
+
+            return false;
+        }
+
+        return true;
     }
 
     public function unlinkProvider(): void
@@ -1114,8 +1160,18 @@ final class Account extends Component
         }
 
         $this->reset('pkOptions', 'pkOptionsUntil');
-        $passkey = app(AccountPasskeys::class)->add($this->member(), $response);
         $this->pkWaiting = false;
+        try {
+            $passkey = app(AccountPasskeys::class)->add($this->member(), $response);
+        } catch (PasswordReplaced) {
+            // the password of step 1 is no longer the account's: step 1 again
+            $this->pkError = '';
+            $this->pkStep = 'ask';
+            $this->addError('confirmPassword', __('admin.account.dlg_pw_wrong'));
+            $this->focus('ac-dlg-pw');
+
+            return;
+        }
         if ($passkey === null) {
             $this->pkError = 'cancel';
 

@@ -1,0 +1,233 @@
+<?php
+
+use App\Modules\Admin\Support\EmailChangeReversals;
+use App\Modules\Admin\Support\EmailReversalOutcome;
+use App\Modules\Admin\Support\SupportSessions;
+use App\Modules\Admin\Support\SupportSignIn;
+use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Registry\PermissionRegistry;
+use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\Site;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Str;
+
+/*
+ * Taking back the account of a platform staff member after its sign-in email was changed: the support
+ * sessions it started as other people end with it, a support link it issued before opens nothing, and
+ * when the authenticator app goes the account is not handed to whoever reads the earlier mailbox.
+ */
+
+const PSER_UA = 'Mozilla/5.0 (support desk)';
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy();
+    DB::connection('pgsql_admin')->statement('truncate email_change_reversals, audit_logs, site_notifications restart identity cascade');
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app(PlatformAccess::class)->forgetMemo();
+    Notification::fake();
+});
+
+function pserAddress(): string
+{
+    return 'ps-'.Str::lower(Str::random(12)).'@example.test';
+}
+
+/** A person with the platform role $role (none when null), and an authenticator app $appDays days old (none when null). */
+function pserPerson(?string $role = 'support', ?int $appDays = null): User
+{
+    $user = User::factory()->create(['email' => pserAddress(), 'password' => Hash::make('old-password-123')]);
+    if ($role !== null) {
+        app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole($role));
+        app(PlatformAccess::class)->forgetMemo();
+    }
+    if ($appDays !== null) {
+        $user->forceFill(['two_factor_secret' => 'JBSWY3DPEHPK3PXP', 'two_factor_confirmed_at' => now()->subDays($appDays)])->save();
+    }
+
+    return $user->fresh();
+}
+
+/** A member of website $site. */
+function pserMember(int $site = 1): User
+{
+    $user = User::factory()->create();
+    app(Tenancy::class)->enter($site, fn () => grantRole($user, 'editor', ['entries.view']));
+    app(TeamContext::class)->forget();
+
+    return $user;
+}
+
+/** Moves $user to $to as a confirmed change does; the token that undoes it, null when there is none. */
+function pserMove(User $user, string $to): ?string
+{
+    return DB::transaction(function () use ($user, $to): ?string {
+        $from = $user->email;
+        $user->forceFill(['email' => $to])->save();
+
+        return app(EmailChangeReversals::class)->issue($user, $from, $to);
+    });
+}
+
+/** $work in another browser: what this one holds is put back afterwards. */
+function pserElsewhere(Closure $work): mixed
+{
+    $store = app('session')->driver();
+    $held = $store->all();
+    $store->flush();
+    Auth::forgetGuards();
+    try {
+        return $work();
+    } finally {
+        $store->flush();
+        $store->put($held);
+        Auth::forgetGuards();
+    }
+}
+
+function pserLink(User $staff, User $member, int $site = 1): string
+{
+    return app(SupportSignIn::class)->issue($staff, Site::query()->findOrFail($site), $member, 'Khách nhờ sửa trang chủ', 60, PSER_UA);
+}
+
+function pserEnter(mixed $test, string $link, string $host = 'a.test'): mixed
+{
+    return $test->withHeader('User-Agent', PSER_UA)->get("http://{$host}/admin/support/enter?token={$link}");
+}
+
+// ── support sessions and links the account started ───────────────────────────
+
+it('ends the support session the account started, on record, and no other staff member\'s', function (): void {
+    $staff = pserPerson();
+    $colleague = pserPerson();
+    $token = (string) pserMove($staff, pserAddress());
+    pserElsewhere(fn () => pserEnter($this, pserLink($colleague, pserMember(2), 2), 'b.test')->assertStatus(303));
+    pserEnter($this, pserLink($staff, pserMember()))->assertStatus(303);
+    $this->get('http://a.test/admin')->assertOk();
+    $sessions = app(SupportSessions::class);
+    $code = (string) array_key_first($sessions->openCodesOf($staff->id));
+    expect($code)->not->toBe('');
+
+    pserElsewhere(fn () => expect(app(EmailChangeReversals::class)->use($token))->not->toBeNull());
+
+    $end = AuditLog::query()->where('action', SupportSessions::ENDED)->sole();
+    expect($end->meta)->toBe(['why' => 'staff_taken_back'])
+        ->and($end->support_session_ulid)->toBe($code)
+        ->and($end->site_id)->toBe(1)
+        ->and($end->actor_id)->toBe($staff->id)
+        ->and($sessions->openCodesOf($staff->id))->toBe([])
+        ->and($sessions->openCodesOf($colleague->id))->toHaveCount(1);
+    $this->get('http://a.test/admin')->assertRedirect(route('platform.support.back', ['e' => 'ended', 's' => Site::query()->findOrFail(1)->ulid]));
+    $this->assertGuest();
+    expect(AuditLog::query()->where('action', SupportSessions::ENDED)->count())->toBe(1);
+});
+
+it('opens no support session with a link issued before the account was taken back', function (string $when): void {
+    $staff = pserPerson();
+    $token = (string) pserMove($staff, pserAddress());
+    $link = pserLink($staff, pserMember());
+    $takeBack = fn () => expect(app(EmailChangeReversals::class)->use($token))->not->toBeNull();
+    $came = fn (): bool => true;
+    if ($when === 'before it is opened') {
+        $takeBack();
+    } else {
+        $came = justBeforeMemberLock($takeBack);
+    }
+
+    pserEnter($this, $link)->assertRedirect(route('platform.support.back', ['e' => 'link_invalid', 's' => Site::query()->findOrFail(1)->ulid]));
+
+    $this->assertGuest();
+    expect($came())->toBeTrue()
+        ->and(AuditLog::query()->where('action', SupportSessions::ENTERED)->count())->toBe(0);
+})->with(['before it is opened', 'as it is opened']);
+
+it('refuses a support link that names no state of the account that issued it, and opens the one that does', function (): void {
+    $staff = pserPerson();
+    pserMove($staff, pserAddress());
+    $member = pserMember();
+    foreach ([[], ['account' => '']] as $account) {
+        $link = pserLink($staff, $member);
+        $key = 'support-sign-in:'.hash('sha256', $link);
+        $kept = (array) Cache::get($key);
+        expect($kept['account'])->toBe($staff->signInFingerprint());
+        unset($kept['account']);
+        Cache::put($key, [...$kept, ...$account], SupportSignIn::TOKEN_TTL);
+        pserEnter($this, $link)->assertRedirectContains('e=link_invalid');
+        $this->assertGuest();
+    }
+
+    pserEnter($this, pserLink($staff, $member))->assertStatus(303);
+    $this->assertAuthenticatedAs($member);
+});
+
+// ── the authenticator app ────────────────────────────────────────────────────
+
+it('gives a staff account whose app is removed no address and no reset token', function (string $role, bool $onWebsite): void {
+    $staff = pserPerson($role, appDays: 1);
+    $old = $staff->email;
+    $new = pserAddress();
+    $token = (string) pserMove($staff, $new);
+    $use = fn () => app(EmailChangeReversals::class)->use($token);
+
+    $result = $onWebsite ? app(Tenancy::class)->enter(1, $use) : $use();
+
+    $fresh = $staff->fresh();
+    $row = DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'identity.email.reversed')->where('actor_id', $staff->id)->sole();
+    expect($result?->outcome)->toBe(EmailReversalOutcome::StaffAppRemoved)
+        ->and($result->resetToken)->toBeNull()
+        ->and($result->previousEmail)->toBe($new)
+        ->and($fresh->email)->toEndWith('@account.invalid')
+        ->and($fresh->email_verified_at)->toBeNull()
+        ->and($fresh->two_factor_secret)->toBeNull()
+        ->and($fresh->two_factor_confirmed_at)->toBeNull()
+        ->and(Hash::check('old-password-123', $fresh->password))->toBeFalse()
+        ->and(DB::table('password_reset_tokens')->whereIn('email', [$old, $new, $fresh->email])->exists())->toBeFalse()
+        ->and($row->actor_label)->toBe($new)
+        ->and(json_decode((string) $row->meta, true))->toMatchArray(['outcome' => 'staff_app_removed', 'authenticator_removed' => true]);
+})->with(PermissionRegistry::platformRoleNames())->with(['with no website' => [false], 'on a website' => [true]]);
+
+it('gives the address back as to anyone when no app of platform staff is removed', function (?string $role, ?int $appDays, bool $keepsApp): void {
+    $user = pserPerson($role, $appDays);
+    if ($role === null) {
+        app(Tenancy::class)->enter(1, fn () => grantRole($user, 'editor', ['entries.view']));
+        app(TeamContext::class)->forget();
+    }
+    $old = $user->email;
+
+    $result = app(EmailChangeReversals::class)->use((string) pserMove($user, pserAddress()));
+
+    expect($result?->outcome)->toBe(EmailReversalOutcome::Restored)
+        ->and($result->resetToken)->toBeString()
+        ->and($user->fresh()->email)->toBe($old)
+        ->and($user->fresh()->two_factor_confirmed_at !== null)->toBe($keepsApp);
+})->with([
+    'staff whose app stays' => ['super_admin', 100, true],
+    'staff without an app' => ['super_admin', null, false],
+    'a member whose app is removed' => [null, 1, false],
+]);
+
+it('lets no other request of a staff account hand over what was withheld', function (): void {
+    $staff = pserPerson('super_admin', appDays: 1);
+    $first = $staff->email;
+    $earlier = (string) pserMove($staff, pserAddress());
+    pserMove($staff, $first);
+    $token = (string) pserMove($staff, pserAddress());
+    $later = (string) pserMove($staff, pserAddress());
+    $others = (string) pserMove(pserPerson('super_admin', appDays: 1), pserAddress());
+    $reversals = app(EmailChangeReversals::class);
+    expect($reversals->find($earlier)?->old_email)->toBe($first);
+
+    expect($reversals->use($token)?->outcome)->toBe(EmailReversalOutcome::StaffAppRemoved)
+        ->and($reversals->use($earlier))->toBeNull()
+        ->and($reversals->use($later))->toBeNull()
+        ->and($staff->fresh()->email)->toEndWith('@account.invalid')
+        ->and($reversals->find($others))->not->toBeNull();
+});

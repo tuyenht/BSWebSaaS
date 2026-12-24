@@ -52,10 +52,10 @@ use Throwable;
  *
  * Security: state + login token are single-use (Cache::pull); social login NEVER auto-
  * provisions — the provider-verified email must already be a member of the origin site.
- * A link's state and every login token carry the account's signInFingerprint(): when the account's
- * address or password changed since (an email change taken back, for one), the flow ends as any
- * failed one, and a link is written only with that checked under the member's row lock. One without
- * a fingerprint is refused too.
+ * The state of a link or a sender connection and every login token carry the account's
+ * signInFingerprint(): when the account's address or password changed since (an email change taken
+ * back, for one), the flow ends as any failed one, and a link or a website's sender is written only
+ * with that checked under the member's row lock. One without a fingerprint is refused too.
  *
  * The platform console (no website) starts one thing only: an operator linking a sign-in account
  * to their own account (connectFromConsole). Its callback reads the platform's shared app, enters
@@ -156,8 +156,8 @@ final readonly class OAuthController
             'purpose' => $purpose,
             'verifier' => $verifier,
             'user_id' => Auth::id(),
-            // a link is finished only while the account still signs in the way it does now
-            'account' => $purpose === 'connect' && $member instanceof User ? $member->signInFingerprint() : null,
+            // a link or a sender is finished only while the account still signs in the way it does now
+            'account' => in_array($purpose, ['email', 'connect'], true) && $member instanceof User ? $member->signInFingerprint() : null,
             'nonce' => hash('sha256', $nonce),
         ], self::STATE_TTL);
 
@@ -308,11 +308,12 @@ final readonly class OAuthController
 
     private function complete(Request $request, string $origin, string $provider, string $purpose, string $verifier, int $userId, string $nonceHash, string $account): RedirectResponse
     {
-        // The right may have been taken away while the person was at the provider: check again, in
-        // the origin site's context, before the site's sender is replaced.
+        // The right may have been taken away while the person was at the provider, or the account may
+        // have changed its address or password: check again, in the origin site's context, before the
+        // site's sender is replaced.
         if ($purpose === 'email') {
             $user = User::find($userId);
-            if (! $user instanceof User || ! Gate::forUser($user)->allows('settings.manage')) {
+            if (! $user instanceof User || ! $user->signsInAs($account) || ! Gate::forUser($user)->allows('settings.manage')) {
                 return $this->failTo($origin, $purpose, OAuthError::Failed);
             }
         }
@@ -332,7 +333,7 @@ final readonly class OAuthController
         }
 
         return match ($purpose) {
-            'email' => $this->finishEmail($origin, $provider, $tokens, $info),
+            'email' => $this->finishEmail($origin, $provider, $tokens, $info, $userId, $account),
             'connect' => $this->finishConnect($origin, $provider, $info, $userId, $account),
             default => $this->finishLogin($origin, $provider, $info, $nonceHash),
         };
@@ -404,10 +405,14 @@ final readonly class OAuthController
     }
 
     /**
+     * The website's sender becomes the mailbox just connected, written with the row of the member who
+     * began it locked and only while $account, the fingerprint taken at the start, is still theirs
+     * (as finishConnect(): the provider was asked in between).
+     *
      * @param  array<string, mixed>  $tokens
      * @param  array<string, mixed>  $info
      */
-    private function finishEmail(string $origin, string $provider, array $tokens, array $info): RedirectResponse
+    private function finishEmail(string $origin, string $provider, array $tokens, array $info, int $userId, string $account): RedirectResponse
     {
         $refresh = $tokens['refresh_token'] ?? null;
         if (! is_string($refresh) || $refresh === '') {
@@ -417,16 +422,26 @@ final readonly class OAuthController
         $field = Cast::string(config("oauth.providers.$provider.email_field"), 'email');
         $connectedEmail = is_string($info[$field] ?? null) ? $info[$field] : null;
 
-        $cfg = $this->tenant->get('email') ?? [];
-        $cfg['method'] = 'oauth2';
-        $cfg['provider'] = $provider;
-        $cfg['oauth'] = array_merge(Cast::arr($cfg['oauth'] ?? null), [
-            'provider' => $provider,
-            'refresh_token' => SecretCipher::encrypt($refresh),
-            'email' => $connectedEmail,
-        ]);
-        $cfg['from_address'] ??= $connectedEmail;
-        $this->tenant->put('email', 'config', $cfg);
+        $stored = DB::transaction(function () use ($provider, $refresh, $connectedEmail, $userId, $account): bool {
+            if (! $this->lockedMember($userId, $account) instanceof User) {
+                return false;
+            }
+            $cfg = $this->tenant->get('email') ?? [];
+            $cfg['method'] = 'oauth2';
+            $cfg['provider'] = $provider;
+            $cfg['oauth'] = array_merge(Cast::arr($cfg['oauth'] ?? null), [
+                'provider' => $provider,
+                'refresh_token' => SecretCipher::encrypt($refresh),
+                'email' => $connectedEmail,
+            ]);
+            $cfg['from_address'] ??= $connectedEmail;
+            $this->tenant->put('email', 'config', $cfg);
+
+            return true;
+        });
+        if (! $stored) {
+            return $this->failTo($origin, 'email', OAuthError::Failed);
+        }
         app(TenantMailer::class)->forgetOwnOutboxFailing();
 
         return redirect()->away($this->originPath($origin, 'settings/email').'?oauth=connected');
