@@ -255,7 +255,7 @@ final readonly class Tenancy
             }
         }
 
-        if ($first !== null) {
+        if ($first !== null && $failed !== []) {
             throw new SitesFailed($failed, $done, $first);
         }
 
@@ -275,18 +275,21 @@ final readonly class Tenancy
     {
         /** @var ArrayObject<int, TReturn> $committed the work's result, once its transaction has committed */
         $committed = new ArrayObject;
+        /** @var ArrayObject<int, TReturn> $held the same, before that */
+        $held = new ArrayObject;
         $fault = null;
 
         try {
-            $this->enter($siteId, function () use ($siteId, $callback, $committed): mixed {
-                $result = null;
+            $this->enter($siteId, function () use ($siteId, $callback, $committed, $held): void {
                 // registered before the work's own after-commit callbacks, so a fault in one of those
                 // does not hide that the work was kept
-                $this->db->connection()->afterCommit(static function () use (&$result, $committed): void {
-                    $committed[] = $result;
+                $this->db->connection()->afterCommit(static function () use ($held, $committed): void {
+                    foreach ($held as $result) {
+                        $committed[] = $result;
+                    }
                 });
 
-                return $result = $callback($siteId);
+                $held[] = $callback($siteId);
             });
         } catch (Throwable $e) {
             // a fault before the work began leaves the site set
@@ -309,7 +312,9 @@ final readonly class Tenancy
         }
 
         if ($kept !== null) {
-            $kept($committed[0], $siteId);
+            foreach ($committed as $result) {
+                $kept($result, $siteId);
+            }
         }
 
         return $fault;
