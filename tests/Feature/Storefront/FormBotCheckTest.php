@@ -90,7 +90,7 @@ it('counts a post Turnstile refused apart, and one it passed with the others', f
     expect(formChecksCounted())->toEqual($counted);
 })->with([
     'refused' => [false, ['turnstile_refused' => 1]],
-    'passed' => [true, ['missing' => 1, 'turnstile_only' => 1]],
+    'passed' => [true, ['missing' => 1, 'turnstile_passed' => 1, 'turnstile_only' => 1]],
 ]);
 
 it('takes a second lead that brings a used answer', function (): void {

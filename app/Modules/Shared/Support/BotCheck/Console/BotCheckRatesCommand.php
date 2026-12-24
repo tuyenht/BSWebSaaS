@@ -24,7 +24,7 @@ final class BotCheckRatesCommand extends Command
     #[\Override]
     protected $description = 'How the background bot check would have judged the last days (nobody is refused by it)';
 
-    private const array COLUMNS = ['Website', 'Page', 'Issued', 'Checked', 'Would refuse', 'Still solving', 'Failed', 'Turnstile passed', 'Turnstile refused', 'p95 phone', 'p95 desktop'];
+    private const array COLUMNS = ['Website', 'Page', 'Issued', 'Asked too often', 'Checked', 'Would refuse', 'Still solving', 'Failed', 'Turnstile passed, would refuse', 'Turnstile refused', 'p95 phone', 'p95 desktop'];
 
     public function handle(BotCheckCounts $counts): int
     {
@@ -46,7 +46,7 @@ final class BotCheckRatesCommand extends Command
         foreach ($websites as $website => $pages) {
             $perWebsite = [...$perWebsite, ...$this->rows((string) $website, $pages)];
         }
-        usort($perWebsite, static fn (array $a, array $b): int => $b[3] <=> $a[3]);
+        usort($perWebsite, static fn (array $a, array $b): int => $b[4] <=> $a[4]);
 
         $this->line("Last {$days} days, today included. Sign-ins: only those with a right password.");
         $this->table(self::COLUMNS, $this->rows('all', $totals));
@@ -58,8 +58,8 @@ final class BotCheckRatesCommand extends Command
         }
         $this->line('Still solving, Failed: parts of «Would refuse»; the browser was not done yet, or got no answer (our address, or a browser that cannot).');
         $this->line('Both, and p95, are what the sender said. Where Turnstile is not asked, do not take them off «Would refuse»: a script can send the same words.');
-        $this->line('Issued: the reset page asks for its challenges at the sign-in\'s address, so they are in the sign-in\'s number.');
-        $this->line('Turnstile passed: a part of «Would refuse» as well. Turnstile refused: posts it turned away itself, not in «Checked». Not counted for sign-in and reset (-).');
+        $this->line('Issued, Asked too often: the reset page asks for its challenges at the sign-in\'s address, so they are in the sign-in\'s numbers. Asked too often: no challenge was given; on a domain behind its own Cloudflare all visitors share one limit, so one sender can use it up, and everyone after that is in «Failed».');
+        $this->line('Turnstile passed, would refuse: of the posts Turnstile passed, those this check would have refused; the forms\' number to decide on. Turnstile refused: posts it turned away itself, not in «Checked». Not counted for sign-in and reset (-).');
         $this->line('Turnstile is asked only on the platform\'s own addresses. On any other domain nothing tells bots from people there: `missing` holds both bots and people whose script did not run.');
         $this->line('p95: solving only; the time to fetch the script, the worker and the challenge comes on top.');
         foreach ($totals as $page => $numbers) {
@@ -85,7 +85,7 @@ final class BotCheckRatesCommand extends Command
 
     /**
      * @param  array<string, array<string, int>>  $pages
-     * @return list<array{string, string, int|string, int, string, string, string, int|string, int|string, string, string}>
+     * @return list<array{string, string, int|string, int|string, int, string, string, string, string, int|string, string, string}>
      */
     private function rows(string $website, array $pages): array
     {
@@ -94,9 +94,9 @@ final class BotCheckRatesCommand extends Command
             $rates = BotCheckCounts::rates($page, $numbers);
             $byTurnstile = $page === BotCheckScope::Contact->value;
             $rows[] = [
-                $website, $page, $page === 'reset' ? '-' : ($numbers['issued'] ?? 0), $rates['checked'],
+                $website, $page, $page === 'reset' ? '-' : ($numbers['issued'] ?? 0), $page === 'reset' ? '-' : ($numbers['limited'] ?? 0), $rates['checked'],
                 $this->share($rates['refused'], $rates['checked']), $this->share($rates['waiting'], $rates['checked']), $this->share($rates['failed'], $rates['checked']),
-                $byTurnstile ? $rates['turnstile_only'] : '-', $byTurnstile ? $rates['turnstile_refused'] : '-', $this->band($rates['p95']['phone']), $this->band($rates['p95']['desktop']),
+                $byTurnstile ? $this->share($rates['turnstile_only'], $rates['turnstile_passed']) : '-', $byTurnstile ? $rates['turnstile_refused'] : '-', $this->band($rates['p95']['phone']), $this->band($rates['p95']['desktop']),
             ];
         }
 

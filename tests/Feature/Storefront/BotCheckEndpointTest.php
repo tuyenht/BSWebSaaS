@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Shared\Contracts\BotChallenge;
+use App\Modules\Shared\Support\BotCheck\BotCheckCounts;
 use App\Modules\Shared\Support\BotCheck\BotCheckOutcome;
 use App\Modules\Shared\Support\BotCheck\BotCheckScope;
 use App\Modules\Shared\Support\ClientAddress;
@@ -10,6 +11,7 @@ use App\Modules\Storefront\Http\Controllers\IssueBotCheck;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Redis;
 use Tests\Fixtures\BotCheckBrowser;
 
 /*
@@ -53,6 +55,8 @@ it('knows no other use, host or oversized form name', function (string $url): vo
 ]);
 
 it('stops a visitor who asks too often, and answers nothing it could keep', function (): void {
+    $counts = app(BotCheckCounts::class);
+    Redis::del('botcheck:'.$counts->day(), 'botcheck:'.$counts->day().':all');
     foreach (range(1, IssueBotCheck::MAX_ATTEMPTS) as $i) {
         RateLimiter::hit('bot-check:1:'.ClientAddress::bucket('127.0.0.1'), 60);
     }
@@ -60,6 +64,8 @@ it('stops a visitor who asks too often, and answers nothing it could keep', func
     $this->get('http://a.test/_check/contact?form=contact')->assertStatus(429)->assertExactJson([])
         ->assertHeader('Cache-Control', 'no-store, private');
     $this->get('http://b.test/_check/contact?form=contact')->assertOk(); // another website's count is its own
+
+    expect($counts->perWebsite($counts->day()))->toEqual([1 => ['contact' => ['limited' => 1]], 2 => ['contact' => ['issued' => 1]]]);
 });
 
 it('answers without a challenge when the driver sets none, or on a fault of ours', function (): void {

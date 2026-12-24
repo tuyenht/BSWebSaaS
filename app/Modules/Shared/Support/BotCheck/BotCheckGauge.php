@@ -54,8 +54,11 @@ final readonly class BotCheckGauge
         if ($result->failed) {
             $counters[] = 'failed';
         }
-        if ($turnstile === true && $result->outcome !== BotCheckOutcome::Verified) {
-            $counters[] = 'turnstile_only';
+        if ($turnstile === true && $result->outcome !== BotCheckOutcome::StoreError) {
+            $counters[] = 'turnstile_passed';
+            if ($result->outcome !== BotCheckOutcome::Verified) {
+                $counters[] = 'turnstile_only';
+            }
         }
         if ($result->solveMs !== null) {
             $device = preg_match('/Mobi|Android|iPhone|iPad|iPod/i', (string) $userAgent) === 1 ? 'phone' : 'desktop';
@@ -85,6 +88,12 @@ final readonly class BotCheckGauge
     public function issued(BotCheckScope $scope, ?int $website): void
     {
         $this->add($website, $scope->value, ['issued']);
+    }
+
+    /** No challenge was given: too many were asked for in a minute. */
+    public function limited(BotCheckScope $scope, ?int $website): void
+    {
+        $this->add($website, $scope->value, ['limited']);
     }
 
     /**

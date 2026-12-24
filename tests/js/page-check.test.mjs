@@ -210,6 +210,18 @@ test('Enter alone, on a page left open, does not send the answer that is over', 
     assert.equal(field.value, 'wait');
 });
 
+test('a sign-in field whose page is gone asks for nothing more', async () => {
+    const { w, doc, module, asked } = await page('<form><input type="hidden" data-bs-check="/_check/login"><input id="email"></form>', () => json({ ...challenge, ttl: 120 }));
+    module.signIn(doc.querySelector('[data-bs-check]'));
+    await settle();
+    solved();
+    await settle();
+    doc.body.innerHTML = '<input id="search">';
+    Date.now = () => now() + 121_000;
+    doc.getElementById('search').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+    assert.equal(asked.length, 1);
+});
+
 test('a used answer never leaves the field waiting for nothing', async () => {
     const { doc, module } = await page(leadForm, () => json({ ...challenge, ttl: 300 }));
     const form = doc.querySelector('form');

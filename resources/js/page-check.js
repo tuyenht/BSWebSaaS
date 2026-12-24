@@ -111,7 +111,8 @@ addEventListener('pageshow', (e) => {
 
 /** The sign-in page and the reset request: the field is in the page, with the address to ask in data-bs-check. */
 export function signIn(field) {
-    const ready = () => prepare(field, field.dataset.bsCheck);
+    // Another page may be opened in this one's place without a load: its touches ask for nothing.
+    const ready = () => field.isConnected && prepare(field, field.dataset.bsCheck);
     for (const type of ['focusin', 'pointerdown', 'keydown', 'input']) {
         document.addEventListener(type, ready, { passive: true });
     }

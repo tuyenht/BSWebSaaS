@@ -17,7 +17,7 @@ use Throwable;
  * A challenge for the background bot check, asked by the page's own script when a visitor starts on a contact
  * form (`?form={key}`) or a sign-in page. A page may come from a cache, so the challenge is never printed in it.
  * It is bound to the host's website (the platform's own host has none) and carries no id. No session, no cookie,
- * never stored; past VisitorLimit the answer is 429. The page goes on without a challenge whatever this answers.
+ * never stored; past VisitorLimit the answer is 429, and that is counted. The page goes on without a challenge whatever this answers.
  */
 final readonly class IssueBotCheck
 {
@@ -40,6 +40,8 @@ final readonly class IssueBotCheck
 
         try {
             if (VisitorLimit::wait($request, 'bot-check:'.($website ?? 'platform').':', self::MAX_ATTEMPTS) > 0) {
+                $gauge->limited($scope, $website);
+
                 return $this->answer([], 429);
             }
             $issued = $challenge->issue($scope, $website, $scope === BotCheckScope::Contact ? $form : '');
