@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire\Forms;
 
+use App\Modules\Admin\Livewire\Concerns\TranslatesWithAi;
 use App\Modules\Admin\Livewire\Forms\Concerns\AsksToDeleteForm;
 use App\Modules\Admin\Livewire\Forms\Concerns\GatesFormScreens;
+use App\Modules\Admin\Support\Ai\AiTranslatable;
+use App\Modules\Admin\Support\Forms\FormAiItem;
 use App\Modules\Admin\Support\LangBar;
 use App\Modules\Admin\Support\MailNotifyTo;
 use App\Modules\Admin\Support\Search\SearchQuery;
@@ -31,6 +34,7 @@ use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Theme\Chrome\StorefrontChrome;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Js;
@@ -54,7 +58,10 @@ use Livewire\Component;
  * under the shared language bar: in the main language everything is edited (SaveForm::handle, the
  * other languages kept as they are); in another one only its texts — name, labels, choices, thanks —
  * with the main language's words as the examples, and what every language shares (switch, emails,
- * fields, their kinds, order and settings) shown locked with «Chung» (SaveForm::translate).
+ * fields, their kinds, order and settings) shown locked with «Chung» (SaveForm::translate). The bar's
+ * «Dịch sang N ngôn ngữ» / «Dịch bản X» (TranslatesWithAi, Support\Forms\FormAiItem) fills by AI the texts
+ * another language misses, stored at once, never over a text it has; while the plan gives no AI words the
+ * bar draws the board's lock.
  * A file field («Tệp đính kèm») picks one of the platform's kinds of file and how many (1 to 5);
  * the kind is offered only while the website may newly add it (FormFieldTypes::addableFileKinds: the
  * platform's forms.file_kinds, and for drawings and pictures the plan's forms.attachments, asked even
@@ -71,6 +78,7 @@ final class FormEditor extends Component
 {
     use AsksToDeleteForm;
     use GatesFormScreens;
+    use TranslatesWithAi;
 
     /** The kinds of field a member can add, in the board's order, with their icons. */
     public const array KINDS = ['text' => 'ri-text', 'email' => 'ri-mail', 'tel' => 'ri-phone', 'textarea' => 'ri-file-text', 'number' => 'ri-hashtag', 'date' => 'ri-calendar', 'select' => 'ri-list-check', 'radio' => 'ri-radio-button', 'checkboxes' => 'ri-checkbox-multiple', 'checkbox' => 'ri-checkbox', FormFieldTypes::FILE => 'ri-attachment-2'];
@@ -86,6 +94,9 @@ final class FormEditor extends Component
     /** @var array<string, array{state: string, entry: Entry|null}> the pages looked up in this request, by ulid */
     private array $pageStates = [];
 
+    /** The stored form this request changes or sends to the AI, read once by its gate (storedForm()). */
+    private ?Form $stored = null;
+
     #[Locked]
     public ?string $ulid = null;
 
@@ -99,7 +110,7 @@ final class FormEditor extends Component
 
     /** Whether the site writes in more than one language (the fields' language chips). */
     #[Locked]
-    public bool $multiLang = false;
+    public bool $multiLocale = false;
 
     /**
      * The main language's texts, the examples and fallbacks while another language is open.
@@ -219,7 +230,7 @@ final class FormEditor extends Component
     {
         $languages = app(SiteLocale::class);
         $this->source = $languages->default();
-        $this->multiLang = count($languages->enabled()) > 1;
+        $this->multiLocale = count($languages->enabled()) > 1;
         $requested = $locale ?? request()->query('locale');
         $this->locale = $ulid !== null && is_string($requested) && in_array($requested, $languages->enabled(), true) ? $requested : $this->source;
         if (! $this->entitled() || ! Gate::allows('viewAny', Form::class)) {
@@ -541,6 +552,8 @@ final class FormEditor extends Component
         }
         $this->saved = $draft;
         $this->readSourceTexts($form);
+        // saved by a member: the version of this language is no longer «AI vừa dịch — chưa kiểm»
+        FormAiItem::forget($form->ulid, $this->locale);
         $this->readLangBar($form);
         $this->savedAt = app(SiteTime::class)->forDisplay(now())?->format('H:i');
         // a line typed for a choice the main language has removed meanwhile is not kept: say so
@@ -1075,7 +1088,7 @@ final class FormEditor extends Component
     /**
      * The language bar of a saved form on a site with more than one language: each language's state
      * from what $form (its fields loaded) has written in it (FormLangStates), each opening this editor
-     * in that language (the main one without `?locale=`).
+     * in that language (the main one without `?locale=`); with the AI button and the words it would use.
      */
     private function readLangBar(Form $form): void
     {
@@ -1083,6 +1096,8 @@ final class FormEditor extends Component
         $enabled = $languages->enabled();
         if (count($enabled) < 2) {
             $this->langBar = [];
+            $this->aiBar = [];
+            $this->aiMarks = [];
 
             return;
         }
@@ -1093,8 +1108,75 @@ final class FormEditor extends Component
         }
         $ulid = $form->ulid;
         $source = $this->source;
+        $others = array_values(array_diff($enabled, [$source]));
+        $this->aiMarks = FormAiItem::marks($ulid, $others);
         $this->langBar = LangBar::items($rows, $enabled, $source, $languages->public(), $this->locale, $states['total'],
-            static fn (string $code): string => route('admin.form-builder.edit', ['ulid' => $ulid] + ($code !== $source ? ['locale' => $code] : [])));
+            static fn (string $code): string => route('admin.form-builder.edit', ['ulid' => $ulid] + ($code !== $source ? ['locale' => $code] : [])),
+            array_keys($this->aiMarks));
+        // for who may change this form (asked only while AI is on)
+        $this->aiBar = $this->readAiBar(fn (): bool => Gate::allows('update', $form), $this->langBar, missing: FormAiItem::costs($form, $source, $others));
+    }
+
+    /** The form open in this editor as stored in the current website (404 when it is not there), its fields too. */
+    private function storedForm(): Form
+    {
+        return $this->stored ??= Form::query()->where('ulid', (string) $this->ulid)->with('fields')->firstOrFail();
+    }
+
+    /** «Dịch bằng AI» (TranslatesWithAi): the gate of a save of the stored form. */
+    private function aiAuthorize(): void
+    {
+        abort_unless($this->entitled(), 403);
+        $this->ulid === null ? $this->authorize('create', Form::class) : $this->authorize('update', $this->storedForm());
+    }
+
+    private function aiClosed(): null
+    {
+        return null; // a plan opens or closes the forms as a whole: aiAuthorize() asks it
+    }
+
+    private function aiItem(): AiTranslatable
+    {
+        return new FormAiItem($this->storedForm());
+    }
+
+    private function aiUnsaved(): bool
+    {
+        return $this->changeCount() > 0;
+    }
+
+    private function aiEditUrl(string $code): string
+    {
+        return route('admin.form-builder.edit', ['ulid' => $this->ulid, 'locale' => $code]);
+    }
+
+    private function aiRefreshBar(): void
+    {
+        // read again: the run just wrote it
+        $this->stored = null;
+        $this->readLangBar($this->storedForm());
+    }
+
+    /** Board 15 draws «Dịch — đang khóa» while the plan gives no AI words and no paid lot is live. */
+    private function aiLockable(): bool
+    {
+        return true;
+    }
+
+    /** A form has no «Dịch lại bản X»: AI fills only what a language misses. */
+    private function aiAgainEffect(string $code, ?Model $item = null): string
+    {
+        return '';
+    }
+
+    private function aiAgainNote(bool $done, string $effect): string
+    {
+        return '';
+    }
+
+    private function aiAgainNoteIcon(string $effect): string
+    {
+        return '';
     }
 
     private function toast(string $message, string $tone = 'success'): void

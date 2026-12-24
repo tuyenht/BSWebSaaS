@@ -1,8 +1,12 @@
 {{-- The language bar of an editor in several languages, with «Dịch bằng AI» (Concerns\TranslatesWithAi):
-     the content editor (board 07) and the product editor (board 09) draw the same bar, run and job card.
-     Takes $langBar, $langManage, $focus (the field a version opens on), $aiBar, $aiMarks, $locale, $glyph
-     and $planOn (whether «Xem gói nâng cấp» is offered under the locked button). --}}
+     the content editor (board 07), the product editor (board 09) and the form editor (board 15) draw the same
+     bar, run and job card.
+     Takes $langBar, $langManage, $focus (the field a version opens on), $aiBar, $aiMarks, $locale, $glyph,
+     $planOn (whether «Xem gói nâng cấp» is offered beside the locked button) and $lockUnder (true: the plan's
+     lock as board 15 draws it, one band under the bar; else board 09's, a band above it and a line under
+     the button). --}}
 @php
+    $lockUnder ??= false;
     // why «Dịch sang N ngôn ngữ» is off (Concerns\TranslatesWithAi), or null while it may run
     $aiWhy = $aiBar['why'] ?? null;
     // the button that runs (not drawn for a member who may not edit, nor while the plan locks it)
@@ -15,7 +19,7 @@
      confirmation ($bsConfirm): the version's text is replaced, using the plan's words; only a confirmed
      run is sent, with `replace` and the plan's fingerprint of the version (refused once it changed). The wrapper only shares the run's state between the card and the button. --}}
 <div class="contents" wire:key="ai-bar-{{ md5(($aiBar['ask']['note'] ?? '').'|'.$locale) }}" @if ($aiRuns) x-data="{
-         aiBusy: false, aiAsking: false, aiAskText: '', aiAskDone: null, aiPending: [], aiStop: false, aiMany: false, aiTitle: '', aiWords: 0, aiTotal: 0, aiDone: 0, aiCharged: 0, aiLeft: null,
+         aiBusy: false, aiAsking: false, aiAskText: '', aiAskDone: null, aiPending: [], aiStop: false, aiMany: false, aiTitle: '', aiWords: 0, aiSum: 0, aiTotal: 0, aiDone: 0, aiCharged: 0, aiLeft: null,
          aiBar: {{ Js::from(['targets' => $aiBar['targets'] ?? [], 'names' => $aiBar['names'] ?? [], 'label' => $aiBar['label'] ?? '', 'many' => $aiBar['many'] ?? false, 'replace' => $aiBar['replace'] ?? false, 'ask' => $aiBar['ask'] ?? [], 'job' => $aiBar['job'] ?? []]) }},
          aiNum(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.') },
          aiFill(text, values) { return Object.entries(values).reduce((s, [k, v]) => s.replaceAll(':' + k, v), String(text ?? '')) },
@@ -28,15 +32,15 @@
          aiAskEnd(ok) { this.aiAsking = false; const done = this.aiAskDone; this.aiAskDone = null; if (done) done(ok) },
          aiBack() { this.$nextTick(() => this.$refs.aiBtn && this.$refs.aiBtn.focus()) },
          aiDrop(codes) { this.aiPending = this.aiPending.filter((c) => ! codes.includes(c)) },
-         aiToast(text, error) { $dispatch('bs-toast', error ? { text, icon: 'error', stay: true } : { text }) },
+         aiToast(text, error) { $dispatch('bs-toast', error ? { text, icon: 'error', stay: true, close: this.aiBar.job.close } : { text }) },
          aiUnit() {
              return this.aiMany
-                 ? this.aiFill(this.aiBar.job.unitMany, { done: this.aiDone, total: this.aiTotal, words: this.aiNum(this.aiWords * this.aiTotal) })
+                 ? this.aiFill(this.aiBar.job.unitMany, { done: this.aiDone, total: this.aiTotal, words: this.aiNum(this.aiSum) })
                  : this.aiFill(this.aiBar.job.unitOne, { words: this.aiNum(this.aiWords) });
          },
          async aiStart() {
              if (this.aiBusy) return;
-             Object.assign(this, { aiBusy: true, aiStop: false, aiMany: this.aiBar.many, aiTitle: this.aiBar.label, aiDone: 0, aiCharged: 0, aiLeft: null });
+             Object.assign(this, { aiBusy: true, aiStop: false, aiMany: this.aiBar.many, aiTitle: this.$refs?.aiBtn?.getAttribute('aria-label') || this.aiBar.label, aiDone: 0, aiCharged: 0, aiLeft: null });
              let plan = null;
              try { plan = await $wire.aiTranslatePlan(this.aiBar.targets, this.aiBar.replace) } catch (e) {}
              if (! plan || ! plan.ok) { this.aiToast(plan ? plan.message : this.aiBar.job.failed, true); this.aiBusy = false; return }
@@ -51,7 +55,7 @@
                  if (! ok || this.aiBusy) return;
                  this.aiBusy = true;
              }
-             this.aiWords = plan.words; this.aiTotal = plan.codes.length; this.aiPending = [...plan.codes];
+             this.aiWords = plan.words; this.aiTotal = plan.codes.length; this.aiSum = plan.total ?? plan.words * plan.codes.length; this.aiPending = [...plan.codes];
              if (! this.aiMany) {
                  const code = plan.codes[0];
                  this.aiToast(this.aiFill(this.aiBar.job.startOne, { lang: this.aiBar.names[code] ?? code }));
@@ -91,7 +95,7 @@
              this.aiPending = [];
          },
      }" @endif>
-    @if ($aiBar['locked'] ?? false)
+    @if (($aiBar['locked'] ?? false) && ! $lockUnder)
         {{-- board 09 #spe-ai-lock: above the bar while the plan gives no AI words and no paid lot is live, what the assistant does and that the
              plan has none; «Xem gói nâng cấp» for a member who manages the website (the platform's support mailbox, as
              every plan lock leads today) --}}
@@ -135,7 +139,16 @@
 {{-- The language bar (boards 07 and 09): the version open and the state of every other; another version
      opens in this editor with its own link, through the unsaved-changes question, its first field focused. --}}
 <x-bs-admin::lang-bar :langs="$langBar" :manage="$langManage" :focus="$focus" :ai-lines="$aiMarks[$locale]['lines'] ?? []" :busy="$aiRuns">
-    @if ($aiBar['locked'] ?? false)
+    @if (($aiBar['locked'] ?? false) && $lockUnder)
+        {{-- board 15 «Dịch — đang khóa»: the band under the bar says why; pressed, a message that stays until it is closed does --}}
+        <x-slot:actions>
+            <x-bs-admin::button variant="outline" color="secondary" size="sm" class="whitespace-nowrap" data-ai-locked
+                                aria-label="{{ __('catalog.ai.lock_aria') }}" title="{{ __('catalog.ai.lock_aria') }}" aria-describedby="lb-ai-lock" aria-disabled="true"
+                                x-on:click="$dispatch('bs-toast', { text: {{ Js::from(__($planOn ? 'form_builder.ai.lock_toast' : 'form_builder.ai.lock_note')) }}, icon: {{ Js::from(\Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon name="ri-lock" class="size-4" />')) }}, stay: true, close: {{ Js::from(__('admin.close')) }} })">
+                <x-bs-admin::icon name="ri-lock" :class="$glyph" />{{ __('catalog.ai.short') }}
+            </x-bs-admin::button>
+        </x-slot:actions>
+    @elseif ($aiBar['locked'] ?? false)
         {{-- board 09 «Dịch — đang khóa»: the plan gives no AI words and no paid lot is live; the line under it says so, with «Xem gói
              nâng cấp» for a member who manages the website (where a website asks for a higher plan today: the
              platform's support mailbox, as every plan lock does). Pressed, it says why in a message that stays
@@ -180,6 +193,17 @@
         </x-slot:actions>
     @endif
 </x-bs-admin::lang-bar>
+@if (($aiBar['locked'] ?? false) && $lockUnder)
+    {{-- board 15 #bm-tr-lock: what the translation does and that the plan has none, with «Xem gói nâng cấp» for a
+         member who manages the website (the platform's support mailbox, as every plan lock leads today) --}}
+    <div id="lb-ai-lock" role="note" class="flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface-muted px-3 py-2 text-small leading-normal text-text" data-ai-lock-band>
+        <x-bs-admin::icon name="ri-translate-2" :class="$glyph.' text-text-muted'" />
+        <span class="min-w-0 flex-[1_1_200px]">{{ __('form_builder.ai.lock_band') }}</span>
+        @if ($planOn)
+            <x-bs-admin::plan-lock icon="ri-vip-crown" data-ai-lock-plan />
+        @endif
+    </div>
+@endif
 @if (($aiBar['quota'] ?? null) !== null)
     {{-- AI is on: what the button sends, and where (the owner's privacy wording goes here) --}}
     <p class="m-0 text-caption text-text-muted">{{ $aiBar['privacy'] }}</p>

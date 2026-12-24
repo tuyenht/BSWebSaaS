@@ -1,0 +1,569 @@
+<?php
+
+use App\Modules\Admin\Livewire\Forms\FormEditor;
+use App\Modules\Admin\Support\Ai\AiWordQuota;
+use App\Modules\Forms\Models\Form;
+use App\Modules\Forms\Support\FormDraft;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Shared\Ai\TextTranslationAgent;
+use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Models\SiteLocale;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Livewire\Features\SupportTesting\Testable;
+use Livewire\Livewire;
+
+/*
+ * «Dịch sang N ngôn ngữ» / «Dịch bản X» of the form editor (board 15): AI (laravel/ai, faked here, never
+ * a real call) fills the texts another language misses — the form's name, its thank-you sentence, each
+ * label and each choice — from the SAVED main language, stored at once the way a save in that language
+ * stores them. A text that is there is never written over, a colleague's written while the AI worked
+ * included; the month's AI words are charged for exactly the texts filled; the consent sentence is never
+ * sent. Every endpoint sits behind the gate of a save. While the plan gives no AI words the editor draws
+ * the board's lock.
+ */
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy();
+    resetAiLedger();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app()->setLocale('vi');
+    Cache::flush();
+    DB::connection('pgsql_admin')->table('site_modules')->insert([
+        ['site_id' => 1, 'module_key' => 'contacts', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()],
+        ['site_id' => 2, 'module_key' => 'contacts', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()],
+    ]);
+});
+
+/** The provider's key set, and the AI answering each text with $answer (by default "EN: <text>"); null leaves it out. */
+function faiOn(?Closure $answer = null, ?Closure $meanwhile = null): void
+{
+    config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key']);
+    $answer ??= fn (string $text): string => 'EN: '.$text;
+    TextTranslationAgent::fake(function (string $prompt) use ($answer, $meanwhile): array {
+        if ($meanwhile !== null) {
+            $meanwhile();
+        }
+
+        return ['translations' => array_map($answer, json_decode($prompt, true))];
+    });
+}
+
+/** @param  list<string>  $permissions */
+function faiMember(array $permissions = ['forms.view', 'forms.manage'], int $site = 1): User
+{
+    $user = User::factory()->create();
+    app(Tenancy::class)->enter($site, fn () => grantRole($user, 'fai-'.md5(implode(',', $permissions)), $permissions));
+
+    return $user->fresh() ?? $user;
+}
+
+function faiLanguages(string ...$codes): void
+{
+    foreach ($codes as $code) {
+        SiteLocale::query()->updateOrCreate(['locale' => $code], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+    }
+    app(SiteLanguages::class)->forget();
+}
+
+/** A form whose English version has its name, one label and one choice of three; the consent box in Vietnamese only. */
+function faiForm(string $key = 'bao-gia'): Form
+{
+    $form = Form::query()->create(['key' => $key, 'name' => ['vi' => 'Yêu cầu báo giá', 'en' => 'Quote request'],
+        'success_message' => ['vi' => "Cảm ơn bạn!\nChúng tôi gọi lại ngay."], 'status' => 'active', 'notify_emails' => ['kinhdoanh@congty.vn']]);
+    $form->fields()->create(['key' => 'name', 'type' => 'text', 'label' => ['vi' => 'Họ tên', 'en' => 'Name'], 'is_required' => true, 'sort_order' => 1]);
+    $form->fields()->create(['key' => 'material', 'type' => 'select', 'label' => ['vi' => 'Vật liệu'], 'is_required' => false, 'sort_order' => 2,
+        'options' => ['choices' => [['value' => 'inox', 'label' => ['vi' => 'Thép không gỉ']], ['value' => 'nhom', 'label' => ['vi' => 'Nhôm', 'en' => 'Aluminium']], ['value' => 'dong', 'label' => ['vi' => 'Đồng đỏ']]]]]);
+    $form->fields()->create(['key' => 'consent', 'type' => 'checkbox', 'label' => ['vi' => 'Tôi đồng ý xử lý dữ liệu'], 'is_required' => true, 'sort_order' => 3]);
+
+    return $form;
+}
+
+/** @return list<string> what faiForm()'s English version misses */
+function faiGaps(): array
+{
+    return ["Cảm ơn bạn!\nChúng tôi gọi lại ngay.", 'Vật liệu', 'Thép không gỉ', 'Đồng đỏ'];
+}
+
+/** @return list<string> every text of faiForm() a language with nothing misses */
+function faiAll(): array
+{
+    return ['Yêu cầu báo giá', "Cảm ơn bạn!\nChúng tôi gọi lại ngay.", 'Họ tên', 'Vật liệu', 'Thép không gỉ', 'Nhôm', 'Đồng đỏ'];
+}
+
+function faiOpen(User $member, Form $form, string $locale = 'vi'): Testable
+{
+    return Livewire::actingAs($member)->test(FormEditor::class, ['ulid' => $form->ulid, 'locale' => $locale]);
+}
+
+function faiReturned(Testable $c): mixed
+{
+    return $c->effects['returns'][0] ?? null;
+}
+
+/** The status a JSON action that threw answers with (the browser reads it as a failure), or null. */
+function faiThrew(Testable $c): ?int
+{
+    return faiReturned($c) === null ? ($c->effects['returnsMeta'][0]['status'] ?? null) : null;
+}
+
+/** @return array{name: string, success: string, labels: array<string, string>, choices: list<string>} the version of $locale as stored */
+function faiVersion(Form $form, string $locale): array
+{
+    $form = Form::query()->with('fields')->findOrFail($form->id);
+    $labels = [];
+    $choices = [];
+    foreach ($form->fields as $field) {
+        $labels[$field->key] = FormDraft::own($field->label, $locale);
+        foreach ($field->options['choices'] ?? [] as $choice) {
+            $choices[] = FormDraft::own($choice['label'], $locale);
+        }
+    }
+
+    return ['name' => FormDraft::own($form->name, $locale), 'success' => FormDraft::own($form->success_message, $locale), 'labels' => $labels, 'choices' => $choices];
+}
+
+/** The AI words of the current site's customer (tenant 1), read in the test's own transaction. */
+function faiUsed(): int
+{
+    return (int) DB::table('ai_usage_monthly')->where('tenant_id', 1)->sum('words_used');
+}
+
+/** What the browser draws for a language of the bar. */
+function faiKind(Testable $c, string $code): string
+{
+    return collect($c->get('langBar'))->firstWhere('code', $code)['kind'];
+}
+
+it('fills only the texts a partly written language misses, stores them at once and charges exactly those', function (): void {
+    faiOn();
+    $member = faiMember();
+
+    $form = app(Tenancy::class)->enter(1, function () use ($member): Form {
+        faiLanguages('en');
+        $form = faiForm();
+        $words = AiWordQuota::words(faiGaps());
+
+        $c = faiOpen($member, $form, 'en');
+        expect($c->get('aiBar')['label'])->toBe('Dịch bản Tiếng Anh')
+            ->and($c->get('aiBar')['why'])->toBeNull()
+            ->and($c->get('aiBar')['replace'])->toBeFalse()
+            ->and($c->get('aiBar')['tip'])->toStartWith('Dùng khoảng '.$words.' từ AI')
+            ->and($c->get('aiBar')['tip'])->toEndWith('Chỉ điền ô còn trống.')
+            ->and($c->html())->toContain('data-ai-translate');
+        $c->call('aiTranslate', 'en');
+        $result = faiReturned($c);
+        expect($result['ok'] ? 'ok' : $result['message'])->toBe('ok')
+            ->and($result['words'])->toBe($words)
+            ->and($result['message'])->toStartWith('Đã dịch bản Tiếng Anh — dùng '.$words.' từ AI')
+            ->and($result['lines'])->toBe(['Bản Tiếng Anh: dịch 4 đoạn chữ']);
+        $c->assertRedirect(route('admin.form-builder.edit', ['ulid' => $form->ulid, 'locale' => 'en']));
+
+        expect(faiVersion($form, 'en'))->toBe([
+            'name' => 'Quote request',
+            'success' => "EN: Cảm ơn bạn!\nChúng tôi gọi lại ngay.",
+            'labels' => ['name' => 'Name', 'material' => 'EN: Vật liệu', 'consent' => ''],
+            'choices' => ['EN: Thép không gỉ', 'Aluminium', 'EN: Đồng đỏ'],
+        ])
+            ->and(faiVersion($form, 'vi')['choices'])->toBe(['Thép không gỉ', 'Nhôm', 'Đồng đỏ'])
+            ->and(Form::query()->findOrFail($form->id)->notify_emails)->toBe(['kinhdoanh@congty.vn'])
+            ->and(faiUsed())->toBe($words);
+        // one call with those texts alone: never the consent sentence, nor a text the version has
+        TextTranslationAgent::assertPromptedTimes(1);
+        TextTranslationAgent::assertPrompted(fn ($prompt): bool => array_values(json_decode($prompt->prompt, true)) === faiGaps());
+
+        return $form;
+    });
+
+    // marked until a member saves that language; the main language's save leaves the mark
+    app(Tenancy::class)->enter(1, function () use ($member, $form): void {
+        $main = faiOpen($member, $form);
+        expect(faiKind($main, 'en'))->toBe('ai')
+            ->and($main->get('aiBar')['why'])->toBe(__('form_builder.ai.none'))
+            ->and($main->html())->toContain(__('form_builder.ai.none'));
+        $main->set('success', 'Cảm ơn!')->call('save')->assertHasNoErrors();
+        expect(faiKind(faiOpen($member, $form), 'en'))->toBe('ai');
+
+        // nothing is missing: asked anyway, nothing is called or charged
+        $used = faiUsed();
+        expect(faiReturned(faiOpen($member, $form, 'en')->call('aiTranslatePlan', ['en']))['message'])->toBe(__('form_builder.ai.none'))
+            ->and(faiReturned(faiOpen($member, $form, 'en')->call('aiTranslate', 'en'))['ok'])->toBeFalse()
+            ->and(faiUsed())->toBe($used);
+        TextTranslationAgent::assertPromptedTimes(1);
+
+        $c = faiOpen($member, $form, 'en');
+        expect($c->get('success'))->toBe("EN: Cảm ơn bạn!\nChúng tôi gọi lại ngay.")->and(array_keys($c->get('aiMarks')))->toBe(['en']);
+        $c->set('success', 'Thank you!')->call('save')->assertHasNoErrors();
+        expect($c->get('aiMarks'))->toBe([])->and(faiKind($c, 'en'))->not->toBe('ai');
+    });
+});
+
+it('plans every language that misses a text, each with its own words, and runs them as parts', function (): void {
+    faiOn();
+    // a part's slot is let go when its request commits: two parts in one test transaction need two
+    config(['bs-ai.translate.platform' => 3]);
+    $member = faiMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        faiLanguages('en', 'ja');
+        $form = faiForm();
+        [$en, $ja] = [AiWordQuota::words(faiGaps()), AiWordQuota::words(faiAll())];
+
+        $c = faiOpen($member, $form);
+        expect($c->get('aiBar')['label'])->toBe('Dịch sang 2 ngôn ngữ')
+            ->and($c->get('aiBar')['many'])->toBeTrue()
+            ->and($c->get('aiBar')['tip'])->toStartWith('Dùng khoảng '.($en + $ja).' từ AI');
+        $plan = faiReturned($c->call('aiTranslatePlan', ['en', 'ja']));
+        expect($plan['ok'])->toBeTrue()
+            ->and($plan['codes'])->toBe(['en', 'ja'])
+            ->and($plan['words'])->toBe(max($en, $ja))
+            ->and($plan['total'])->toBe($en + $ja)
+            ->and(faiUsed())->toBe(0);
+        TextTranslationAgent::assertNeverPrompted();
+
+        foreach (['en' => $en, 'ja' => $ja] as $code => $words) {
+            $part = faiReturned(faiOpen($member, $form)->call('aiTranslatePart', $code));
+            expect($part['ok'] ? 'ok' : $part['message'])->toBe('ok')->and($part['words'])->toBe($words);
+        }
+        expect(faiUsed())->toBe($en + $ja)
+            ->and(faiVersion($form, 'en')['name'])->toBe('Quote request')
+            ->and(faiVersion($form, 'ja')['name'])->toBe('EN: Yêu cầu báo giá')
+            ->and(faiVersion($form, 'ja')['choices'])->toBe(['EN: Thép không gỉ', 'EN: Nhôm', 'EN: Đồng đỏ'])
+            ->and(faiVersion($form, 'ja')['labels']['consent'])->toBe('');
+
+        // the main language gains a label: the open page's button asks for every language, the plan keeps those missing it
+        $form->fields()->where('key', 'name')->firstOrFail()->update(['label' => ['vi' => 'Họ và tên', 'en' => 'Full name']]);
+        $c = faiOpen($member, $form);
+        expect($c->get('aiBar')['targets'])->toBe(['en', 'ja'])
+            ->and($c->get('aiBar')['label'])->toBe('Dịch sang 1 ngôn ngữ')
+            ->and(faiReturned($c->call('aiTranslatePlan', ['en', 'ja']))['codes'])->toBe(['ja']);
+    });
+});
+
+it('never writes over a text a colleague filled while the AI worked, and never charges for it', function (): void {
+    $member = faiMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        faiLanguages('en');
+        $form = faiForm();
+        faiOn(meanwhile: function () use ($form): void {
+            // a colleague writes the label and removes the last choice, and the main language's first choice changes
+            $form->fields()->where('key', 'material')->firstOrFail()->update(['label' => ['vi' => 'Vật liệu', 'en' => 'Material'],
+                'options' => ['choices' => [['value' => 'inox', 'label' => ['vi' => 'Inox 316']], ['value' => 'nhom', 'label' => ['vi' => 'Nhôm', 'en' => 'Aluminium']]]]]);
+        });
+
+        $result = faiReturned(faiOpen($member, $form, 'en')->call('aiTranslate', 'en'));
+        $words = AiWordQuota::words([faiGaps()[0]]);
+        expect($result['ok'] ? 'ok' : $result['message'])->toBe('ok')
+            ->and($result['words'])->toBe($words)
+            ->and(faiUsed())->toBe($words)
+            ->and(faiVersion($form, 'en'))->toBe([
+                'name' => 'Quote request',
+                'success' => "EN: Cảm ơn bạn!\nChúng tôi gọi lại ngay.",
+                'labels' => ['name' => 'Name', 'material' => 'Material', 'consent' => ''],
+                'choices' => ['', 'Aluminium'],
+            ]);
+    });
+});
+
+it('writes nothing and charges nothing when no text sent is still missing, or the form went away', function (Closure $meanwhile, string $message): void {
+    $member = faiMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member, $meanwhile, $message): void {
+        faiLanguages('en');
+        $form = Form::query()->create(['key' => 'goi-lai', 'name' => ['vi' => 'Gọi lại cho tôi'], 'status' => 'active']);
+        faiOn(meanwhile: fn () => $meanwhile($form));
+
+        $result = faiReturned(faiOpen($member, $form, 'en')->call('aiTranslate', 'en'));
+        expect($result['ok'])->toBeFalse()
+            ->and($result['message'])->toBe(__($message, ['lang' => 'Tiếng Anh']))
+            ->and(faiUsed())->toBe(0);
+        TextTranslationAgent::assertPromptedTimes(1);
+        expect(FormDraft::own(Form::query()->find($form->id)?->name, 'en'))->not->toStartWith('EN:');
+    });
+})->with([
+    'a colleague translated it' => [fn (Form $form) => $form->update(['name' => ['vi' => 'Gọi lại cho tôi', 'en' => 'Call me back']]), 'entries.ai.err_filled'],
+    'the main language changed' => [fn (Form $form) => $form->update(['name' => ['vi' => 'Gọi cho tôi']]), 'entries.ai.err_changed'],
+    'the form was deleted' => [fn (Form $form) => Form::query()->whereKey($form->id)->delete(), 'entries.ai.err_changed'],
+]);
+
+it('charges nothing when the AI fails, and only for what came back when some texts did not', function (): void {
+    $member = faiMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        faiLanguages('en');
+        $form = faiForm();
+        $before = faiVersion($form, 'en');
+
+        config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key']);
+        TextTranslationAgent::fake(fn () => throw new RuntimeException('The provider is down.'));
+        $result = faiReturned(faiOpen($member, $form, 'en')->call('aiTranslate', 'en'));
+        expect($result['ok'])->toBeFalse()
+            ->and($result['message'])->toBe(__('entries.ai.err_failed'))
+            ->and(faiVersion($form, 'en'))->toBe($before)
+            ->and(faiUsed())->toBe(0);
+
+        // a choice answered with nothing to read did not come back: its box stays empty, in its place
+        faiOn(fn (string $text): string => $text === 'Thép không gỉ' ? "\u{200B}" : 'EN: '.$text);
+        $result = faiReturned(faiOpen($member, $form, 'en')->call('aiTranslate', 'en'));
+        $words = AiWordQuota::words(array_values(array_diff(faiGaps(), ['Thép không gỉ'])));
+        expect($result['ok'] ? 'ok' : $result['message'])->toBe('ok')
+            ->and($result['tone'])->toBe('warn')
+            ->and($result['lines'])->toContain(__('entries.ai.r_left', ['count' => 1, 'lang' => 'Tiếng Việt']))
+            ->and(faiVersion($form, 'en')['choices'])->toBe(['', 'Aluminium', 'EN: Đồng đỏ'])
+            ->and(faiUsed())->toBe($words);
+    });
+});
+
+it('keeps an answer on one line and within a box\'s length, and says what it shortened', function (): void {
+    faiOn(fn (string $text): string => $text === 'Vật liệu' ? "Material\nof the part" : str_repeat('long answer ', 60));
+    $member = faiMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        faiLanguages('en');
+        $form = faiForm();
+        $result = faiReturned(faiOpen($member, $form, 'en')->call('aiTranslate', 'en'));
+        $en = faiVersion($form, 'en');
+        expect($result['ok'] ? 'ok' : $result['message'])->toBe('ok')
+            ->and($result['lines'])->toContain(__('form_builder.ai.r_cut', ['count' => 3]))
+            ->and($en['labels']['material'])->toBe('Material of the part')
+            ->and(mb_strlen($en['success']))->toBeLessThanOrEqual(FormDraft::MAX_SUCCESS)->toBeGreaterThan(100)
+            ->and(mb_strlen($en['choices'][0]))->toBeLessThanOrEqual(FormDraft::MAX_NAME)->toBeGreaterThan(50)
+            ->and($en['choices'][1])->toBe('Aluminium');
+    });
+});
+
+it('turns the button off with the words needed when the month has too few, and refuses, charging nothing', function (): void {
+    faiOn();
+    $member = faiMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        faiLanguages('en');
+        aiWordsPlan(3);
+        $form = faiForm();
+        $before = faiVersion($form, 'en');
+
+        $c = faiOpen($member, $form, 'en');
+        expect($c->get('aiBar')['why'])->toBe(__('form_builder.ai.short', ['words' => AiWordQuota::words(faiGaps()), 'left' => 3]))
+            ->and($c->html())->toContain('Còn 3 từ AI');
+        expect(faiReturned($c->call('aiTranslate', 'en'))['message'])->toContain('chỉ còn 3 từ')
+            ->and(faiReturned(faiOpen($member, $form)->call('aiTranslatePlan', ['en']))['message'])->toContain('chỉ còn 3 từ')
+            ->and(faiReturned(faiOpen($member, $form)->call('aiTranslatePart', 'en'))['message'])->toContain('chỉ còn 3 từ')
+            ->and(faiVersion($form, 'en'))->toBe($before)
+            ->and(faiUsed())->toBe(0);
+        TextTranslationAgent::assertNeverPrompted();
+    });
+});
+
+it('draws the board\'s lock while the plan gives no AI words, and refuses, calling and charging nothing', function (): void {
+    faiOn();
+    $member = faiMember();
+    $owner = faiMember(['forms.view', 'forms.manage', 'settings.manage']);
+
+    app(Tenancy::class)->enter(1, function () use ($member, $owner): void {
+        faiLanguages('en');
+        aiWordsPlan(0);
+        $form = faiForm();
+
+        $c = faiOpen($member, $form);
+        expect($c->get('aiBar')['locked'])->toBeTrue()->and($c->get('aiBar')['quota'])->toBeNull();
+        expect($c->html())->toContain('data-ai-locked')
+            ->toContain('aria-describedby="lb-ai-lock"')
+            ->toContain('id="lb-ai-lock"')
+            ->toContain(e(__('form_builder.ai.lock_band')))
+            ->not->toContain('id="spe-ai-lock"')
+            ->not->toContain('data-ai-translate')
+            // «Xem gói nâng cấp» only for who manages the website
+            ->not->toContain('data-ai-lock-plan');
+        expect(faiOpen($owner, $form)->html())->toContain('data-ai-lock-plan');
+
+        expect(faiReturned($c->call('aiTranslate', 'en'))['message'])->toBe(__('catalog.ai.locked'))
+            ->and(faiReturned(faiOpen($member, $form)->call('aiTranslatePlan', ['en']))['message'])->toBe(__('catalog.ai.locked'))
+            ->and(faiReturned(faiOpen($member, $form)->call('aiTranslatePart', 'en'))['message'])->toBe(__('catalog.ai.locked'))
+            ->and(faiUsed())->toBe(0);
+        TextTranslationAgent::assertNeverPrompted();
+    });
+});
+
+it('says why while AI is not set up, and refuses', function (): void {
+    config(['ai.providers.anthropic.key' => null]);
+    $member = faiMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        faiLanguages('en');
+        $form = faiForm();
+        $c = faiOpen($member, $form);
+        expect($c->get('aiBar')['why'])->toBe(__('entries.ai.off'))
+            ->and(faiReturned($c->call('aiTranslate', 'en'))['message'])->toBe(__('entries.ai.off'));
+    });
+});
+
+it('refuses while the form holds unsaved changes, and any language or replacement the button never asks for', function (): void {
+    faiOn();
+    $member = faiMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        faiLanguages('en');
+        $form = faiForm();
+        $before = faiVersion($form, 'en');
+
+        $c = faiOpen($member, $form)->set('name', 'Chưa lưu');
+        expect(faiReturned($c->call('aiTranslatePlan', ['en']))['message'])->toBe(__('entries.ai.err_unsaved'));
+        $c->call('aiTranslate', 'en')
+            ->assertDispatched('bs-toast', text: __('entries.ai.err_unsaved'), icon: 'error', stay: true, close: __('admin.close'));
+
+        foreach (['vi', 'fr', '', null, 7, ['en']] as $code) {
+            expect(faiReturned(faiOpen($member, $form)->call('aiTranslate', $code))['message'])->toBe(__('entries.ai.err_language'))
+                ->and(faiReturned(faiOpen($member, $form)->call('aiTranslatePart', $code))['message'])->toBe(__('entries.ai.err_language'));
+        }
+        foreach (['en', null, [], [['en']], ['en', 'fr']] as $codes) {
+            expect(faiReturned(faiOpen($member, $form)->call('aiTranslatePlan', $codes))['message'])->toBe(__('entries.ai.err_language'));
+        }
+        // a form has no «Dịch lại»: asked with a made-up fingerprint, a text it has is never replaced
+        expect(faiReturned(faiOpen($member, $form)->call('aiTranslatePlan', ['en'], true))['ok'])->toBeFalse()
+            ->and(faiReturned(faiOpen($member, $form, 'en')->call('aiTranslate', 'en', true, 'made-up'))['ok'])->toBeFalse()
+            ->and(faiVersion($form, 'en'))->toBe($before)
+            ->and(faiUsed())->toBe(0);
+        TextTranslationAgent::assertNeverPrompted();
+    });
+});
+
+it('refuses a member who may only read forms, and draws no button for them', function (): void {
+    faiOn();
+    $reader = faiMember(['forms.view']);
+
+    app(Tenancy::class)->enter(1, function () use ($reader): void {
+        faiLanguages('en');
+        $form = faiForm();
+        $before = faiVersion($form, 'en');
+        $c = faiOpen($reader, $form);
+        expect($c->get('aiBar'))->toBe([])->and($c->html())->not->toContain('data-ai-translate');
+        $c->call('aiTranslate', 'en')->assertForbidden();
+        expect(faiThrew(faiOpen($reader, $form)->call('aiTranslatePart', 'en')))->toBe(500)
+            ->and(faiThrew(faiOpen($reader, $form)->call('aiTranslatePlan', ['en'])))->toBe(500)
+            ->and(faiVersion($form, 'en'))->toBe($before)
+            ->and(faiUsed())->toBe(0);
+        faiOpen($reader, $form)->call('aiTranslateShow', 'en')->assertForbidden();
+        TextTranslationAgent::assertNeverPrompted();
+    });
+});
+
+it('refuses once the website no longer has the forms', function (): void {
+    faiOn();
+    $member = faiMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        faiLanguages('en');
+        $form = faiForm();
+        [$a, $b, $c] = [faiOpen($member, $form), faiOpen($member, $form), faiOpen($member, $form)];
+        DB::connection('pgsql_admin')->table('site_modules')->where('site_id', 1)->update(['enabled' => false]);
+        app()->forgetInstance(Entitlement::class);
+
+        $a->call('aiTranslate', 'en')->assertForbidden();
+        expect(faiThrew($b->call('aiTranslatePart', 'en')))->toBe(403)
+            ->and(faiThrew($c->call('aiTranslatePlan', ['en'])))->toBe(403)
+            ->and(faiUsed())->toBe(0);
+        TextTranslationAgent::assertNeverPrompted();
+    });
+});
+
+it('never reaches another website\'s form', function (): void {
+    faiOn();
+    $member = faiMember();
+    app(Tenancy::class)->enter(2, fn () => grantRole($member, 'fai-b', ['forms.view', 'forms.manage']));
+    $member = $member->fresh() ?? $member;
+
+    [$form, $c, $d, $e] = app(Tenancy::class)->enter(1, function () use ($member): array {
+        faiLanguages('en');
+        $form = faiForm();
+
+        return [$form, faiOpen($member, $form), faiOpen($member, $form), faiOpen($member, $form)];
+    });
+
+    // the same page sent while the member works in the other website: its form is not there
+    app(Tenancy::class)->enter(2, function () use ($c, $d, $e): void {
+        faiLanguages('en');
+        app(TeamContext::class)->forget();
+        $c->call('aiTranslate', 'en')->assertNotFound();
+        expect(faiThrew($d->call('aiTranslatePart', 'en')))->toBe(500)
+            ->and(faiThrew($e->call('aiTranslatePlan', ['en'])))->toBe(500);
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($form): void {
+        expect(faiVersion($form, 'en')['labels']['material'])->toBe('')->and(faiUsed())->toBe(0);
+    });
+    TextTranslationAgent::assertNeverPrompted();
+});
+
+it('translates one form into one language once at a time', function (): void {
+    faiOn();
+    $member = faiMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        faiLanguages('en');
+        $form = faiForm();
+        $running = Cache::lock('ai-translate:job:1:form:'.$form->id.':en', 60);
+        expect($running->get())->toBeTrue();
+        try {
+            expect(faiReturned(faiOpen($member, $form)->call('aiTranslate', 'en'))['message'])->toBe(__('entries.ai.err_busy'))
+                ->and(faiUsed())->toBe(0);
+            TextTranslationAgent::assertNeverPrompted();
+        } finally {
+            $running->release();
+        }
+
+        // the same button pressed twice: the second finds nothing missing and pays nothing
+        $c = faiOpen($member, $form);
+        expect(faiReturned($c->call('aiTranslate', 'en'))['ok'])->toBeTrue()
+            ->and($c->get('aiBar')['why'])->toBe(__('form_builder.ai.none'))
+            ->and(faiReturned($c->call('aiTranslate', 'en'))['ok'])->toBeFalse()
+            ->and(faiUsed())->toBe(AiWordQuota::words(faiGaps()));
+        TextTranslationAgent::assertPromptedTimes(1);
+    });
+});
+
+it('fills the system contact form by the right of saving it, and logs it as that save', function (): void {
+    faiOn();
+    $member = faiMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        faiLanguages('en');
+        $form = faiForm('contact');
+        expect(faiReturned(faiOpen($member, $form, 'en')->call('aiTranslate', 'en'))['ok'])->toBeTrue()
+            ->and(faiVersion($form, 'en')['labels']['material'])->toBe('EN: Vật liệu');
+        $log = DB::table('audit_logs')->where('action', 'forms.form.saved')->orderByDesc('id')->first();
+        expect($log)->not->toBeNull()->and(json_decode((string) $log->meta, true)['locale'])->toBe('en');
+    });
+});
+
+it('asks nothing of the AI ledger on a website in one language, and the same number of queries whatever the languages', function (): void {
+    faiOn();
+    $member = faiMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        $form = faiForm();
+        $count = function () use ($member, $form): array {
+            faiOpen($member, $form); // the shared caches are warm
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            faiOpen($member, $form);
+            $log = array_column(DB::getQueryLog(), 'query');
+            DB::disableQueryLog();
+
+            return [count($log), count(array_filter($log, fn (string $sql): bool => str_contains($sql, 'ai_usage')))];
+        };
+
+        $one = faiOpen($member, $form);
+        expect($one->get('langBar'))->toBe([])->and($one->get('aiBar'))->toBe([])->and($one->get('aiMarks'))->toBe([])
+            ->and($count()[1])->toBe(0);
+        faiLanguages('en');
+        $two = $count();
+        faiLanguages('ja', 'zh');
+        expect($count())->toBe($two)->and($two[1])->toBeGreaterThan(0);
+    });
+});
