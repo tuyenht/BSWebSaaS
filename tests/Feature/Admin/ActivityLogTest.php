@@ -20,6 +20,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\OwnershipProof;
 use App\Modules\Tenancy\Jobs\ProbeDomain;
 use App\Modules\Tenancy\Models\Site;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -642,9 +643,9 @@ it('still names a member for their own work after they joined the platform’s s
     app(PlatformAccess::class)->forgetMemo();
 
     actScreen($reader, function (Testable $page) use ($row): void {
-        $page->assertDontSee('Nền Tảng Thử');
+        $page->assertDontSee('Nền Tảng Thử')->assertSee('Bùi Văn Bờ');
         expect($page->set('q', 'nen tang thu')->viewData('rows')->count())->toBe(0)
-            ->and($page->set('q', '')->viewData('rows')->pluck('ulid')->all())->toBe([$row->ulid]);
+            ->and($page->set('q', 'bui van bo')->viewData('rows')->pluck('ulid')->all())->toBe([$row->ulid]);
     });
 });
 
@@ -667,7 +668,12 @@ it('names the platform on rows from before the mark too, once they are marked', 
     }, ['support', 'billing']);
 
     $migration = require database_path('migrations/2172_01_01_000000_mark_what_the_platforms_staff_did_on_websites.php');
+    $sent = [];
+    DB::connection('pgsql_admin')->listen(function (QueryExecuted $query) use (&$sent): void {
+        $sent[] = $query->sql;
+    });
     $migration->up();
+    expect($sent[0] ?? null)->toBe("SET LOCAL lock_timeout = '5s'");   // no month of the log is held up by a wait
     $migration->up();   // repeating it changes nothing
 
     foreach ($colleagues as $row) {
@@ -687,6 +693,35 @@ it('names the platform on rows from before the mark too, once they are marked', 
     app(PlatformAccess::class)->forgetMemo();
     actHoldsWithout($reader, [$named->ulid, $empty->ulid], ['Phan Kỹ Thuật', $staff->email, '10.77.7.7', AuditService::BY_PLATFORM]);
 });
+
+it('marks what the staff did while a release was under way, from the time given on', function (): void {
+    $reader = actMember(1, 'Ngọc Anh');
+    $staff = actStaff('Phan Kỹ Thuật');
+    $by = ['actor_id' => $staff->id, 'actor_label' => $staff->email];
+    $before = actRow('cms.menu.saved', 1, ['created_at' => now()->subHours(3)] + $by);
+    $during = actRow('cms.menu.saved', 1, ['created_at' => now()->subHour()] + $by);
+    $named = actRow('cms.menu.saved', 1, ['created_at' => now()->subHour(), 'meta' => ['name' => 'Menu chính']] + $by);
+    $support = actRow('support.session.issued', 1, ['created_at' => now()->subHour(), 'meta' => ['minutes' => 30]] + $by);
+    $platform = actRow('cms.menu.saved', null, ['created_at' => now()->subHour()] + $by);
+    $member = actRow('cms.menu.saved', 1, ['created_at' => now()->subHour(), 'actor_id' => $reader->id]);
+    $since = ['--since' => now()->subHours(2)->setTimezone('Asia/Ho_Chi_Minh')->toIso8601String()];
+
+    $this->artisan('audit:mark-staff-rows', $since + ['--dry-run' => true])->expectsOutput('2')->assertSuccessful();
+    expect($during->fresh()?->meta)->toBe([]);
+    $this->artisan('audit:mark-staff-rows', $since)->expectsOutput('Marked 2 row(s).')->assertSuccessful();
+    $this->artisan('audit:mark-staff-rows', $since + ['--dry-run' => true])->expectsOutput('0')->assertSuccessful();
+
+    expect($during->fresh()?->meta)->toBe([AuditService::BY_PLATFORM => true])
+        ->and($named->fresh()?->meta)->toEqual(['name' => 'Menu chính', AuditService::BY_PLATFORM => true])
+        ->and($support->fresh()?->meta)->toBe(['minutes' => 30]);
+    foreach ([$before, $platform, $member] as $row) {
+        expect($row->fresh()?->meta)->toBe([]);
+    }
+});
+
+it('refuses to mark rows without a time and its zone', function (array $since): void {
+    $this->artisan('audit:mark-staff-rows', $since)->assertFailed();
+})->with([[[]], [['--since' => '2026-12-24T09:00:00']], [['--since' => '2026-13-44T09:00:00Z']], [['--since' => 'yesterday']]]);
 
 it('still says who from the platform worked on the website in a support session, on its own rows only', function (): void {
     $reader = actMember(1, 'Ngọc Anh');

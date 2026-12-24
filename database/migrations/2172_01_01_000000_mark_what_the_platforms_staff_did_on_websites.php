@@ -11,8 +11,8 @@ use Illuminate\Support\Facades\DB;
  *
  * An empty detail is stored as a list ([]), which takes no key: it becomes an object.
  *
- * Not marked: a support session's rows, which name the staff member as the website was told. Running it
- * again changes nothing, so the statement may be repeated for rows written before the new code answers.
+ * Not marked: a support session's rows, which name the staff member as the website was told. Rows written
+ * between this and the new code's first answer are marked by audit:mark-staff-rows, run after the reload.
  *
  * One statement over the whole log (kept 25 months); it holds up no new row. lock_timeout stops it from
  * waiting behind a month being added or removed: it fails after 5 s and is run again.

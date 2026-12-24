@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Livewire\Login;
 use App\Modules\Admin\Livewire\Platform\Staff\Accept;
+use App\Modules\Admin\Support\SignedInDevices;
 use App\Modules\Admin\Support\Staff\PlatformStaffInvitationMail;
 use App\Modules\Admin\Support\Staff\PlatformStaffWords;
 use App\Modules\Audit\Models\AuditLog;
@@ -91,6 +92,26 @@ it('joins an account that is signed in as the invited address', function (): voi
 
     expect(app(PlatformStaffRoster::class)->roleOf($user))->toBe('support');
 });
+
+it('signs the account out of every other place once it joins the staff', function (bool $signedIn): void {
+    $user = User::factory()->create(['email' => 'nhung@example.test']);
+    $devices = app(SignedInDevices::class);
+    $handler = app('session.store')->getHandler();
+    $older = str_repeat('a', 40);
+    $here = session()->getId();
+    foreach ([$older, $here] as $sid) {
+        $handler->write($sid, 'x');
+        $devices->record($user, $sid, 'Mozilla Windows Chrome/1', 1);
+    }
+
+    $page = $signedIn ? Livewire::actingAs($user) : Livewire::withQueryParams([]);
+    $page->test(Accept::class, ['token' => $this->token])->call('join')->assertHasNoErrors();
+
+    expect(app(PlatformStaffRoster::class)->roleOf($user))->toBe('support')
+        ->and($handler->read($older))->toBe('')
+        ->and($devices->ended($user->id, SignedInDevices::keyOf($older)))->toBeTrue()
+        ->and($devices->ended($user->id, SignedInDevices::keyOf($here)))->toBe(! $signedIn);
+})->with(['accepted while signed in' => true, 'accepted from the link' => false]);
 
 it('lets an account taken off the staff earlier come back, and asks for its own sign-in', function (): void {
     $user = User::factory()->withAuthenticatorApp()->create(['email' => 'nhung@example.test']);

@@ -25,6 +25,7 @@ use App\Modules\Admin\Http\Middleware\RequireConsoleAuthenticator;
 use App\Modules\Admin\Http\Middleware\ResolveLivewireContext;
 use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
 use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
+use App\Modules\Admin\Listeners\EndOlderSessionsOfNewStaff;
 use App\Modules\Admin\Listeners\EndRemovedStaffSessions;
 use App\Modules\Admin\Listeners\NoteAutomaticPrimaryDomain;
 use App\Modules\Admin\Listeners\RecordTenantMail;
@@ -104,6 +105,7 @@ use App\Modules\Admin\Theme\AdminChromeResolver;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Forms\Events\LeadReceived;
 use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Events\PlatformStaffJoined;
 use App\Modules\Rbac\Events\PlatformStaffRemoved;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Contracts\AiUsageBook;
@@ -394,6 +396,7 @@ final class AdminServiceProvider extends ServiceProvider
 
         // A website's own domain needs its managers (design.md §28): bell + mail.
         Event::listen(PlatformStaffRemoved::class, EndRemovedStaffSessions::class);
+        Event::listen(PlatformStaffJoined::class, EndOlderSessionsOfNewStaff::class);
         Event::listen(DomainNeedsAttention::class, TellSiteAboutDomain::class);
         // A primary the platform chose on its own goes on the site's trail like one chosen by hand.
         Event::listen(DomainMadePrimary::class, NoteAutomaticPrimaryDomain::class);

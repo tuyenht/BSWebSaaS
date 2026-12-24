@@ -42,12 +42,13 @@ it('refuses a second open row for an address, a role outside the platform and tw
     expect($insert([]))->toBe('ok');   // a closed row no longer holds the address
 });
 
-it('lets the app answer a row but never delete it or move it to another address', function (): void {
+it('lets the app answer a row and remove an old one, but never move one to another address', function (): void {
     DB::table('platform_invitations')->insert(platformInvitationRow());
 
-    expect(platformInvitationState(fn () => DB::table('platform_invitations')->delete()))->toBe('42501')
-        ->and(platformInvitationState(fn () => DB::table('platform_invitations')->update(['email' => 'x@example.test'])))->toBe('42501')
-        ->and(platformInvitationState(fn () => DB::table('platform_invitations')->update(['revoked_at' => now()])))->toBe('ok');
+    expect(platformInvitationState(fn () => DB::table('platform_invitations')->update(['email' => 'x@example.test'])))->toBe('42501')
+        ->and(platformInvitationState(fn () => DB::statement('truncate platform_invitations')))->toBe('42501')
+        ->and(platformInvitationState(fn () => DB::table('platform_invitations')->update(['revoked_at' => now()])))->toBe('ok')
+        ->and(platformInvitationState(fn () => DB::table('platform_invitations')->delete()))->toBe('ok');
 });
 
 it('goes down and up again', function (): void {

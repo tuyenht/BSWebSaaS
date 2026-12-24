@@ -7,6 +7,7 @@ namespace App\Modules\Rbac\Actions;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Rbac\Events\PlatformStaffJoined;
 use App\Modules\Rbac\Exceptions\PlatformStaffRejectedException;
 use App\Modules\Rbac\Models\PlatformInvitation;
 use App\Modules\Rbac\Support\PlatformStaffRoster;
@@ -165,5 +166,6 @@ final readonly class AcceptPlatformInvitation
             'auditable_id' => $user->getKey(),
             'meta' => ['email' => $user->email, 'role' => $invitation->role, 'invited_by' => $invitation->invited_by, ...($signedIn ? [] : ['via' => 'link'])],
         ]);
+        event(new PlatformStaffJoined($user));   // delivered after the commit
     }
 }
