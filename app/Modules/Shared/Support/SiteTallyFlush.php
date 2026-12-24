@@ -23,10 +23,10 @@ use Throwable;
  * writes nothing: they are written once, by the run that claimed them.
  *
  * A website whose rows cannot be written gets its taken counts back in its working key and is
- * marked dirty again after the run, so the next run tries again and nothing is lost; one failing
+ * marked dirty again after the run, so the next run tries again and nothing is lost (unless Valkey fails at that moment too); one failing
  * website never stops the others. A failed write is read as not committed; a connection lost during the
- * commit is the exception: the rows may be there all the same, and its counts are then written twice. A website that no longer exists has its counts dropped, once. A
- * tally changes nothing a visitor sees: the write runs inside EdgeCachePause.
+ * commit is the exception: the rows may be there all the same, and its counts are then written twice. A website that no longer
+ * exists has its counts dropped, once. A tally changes nothing a visitor sees: the write runs inside EdgeCachePause.
  */
 final class SiteTallyFlush
 {

@@ -3,10 +3,12 @@
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Support\EntryTags;
+use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Storefront\Http\Controllers\RecordEntryView;
 use App\Modules\Storefront\Http\Controllers\RecordPageView;
 use App\Modules\Storefront\Models\PageViewDaily;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteSetting;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
@@ -17,7 +19,7 @@ use Tests\Fixtures\StorefrontCards;
  * A website's page views per day also count its category pages, post and product lists, tag pages and
  * products: each names POST /_view in <meta name="sf-view">, and a post to it adds one to the day of the
  * host's website and to nothing else. A page or post keeps its own address. A missing page, a search's
- * results and a closed website name none; a crawler, a visitor past the limit the two addresses share
+ * results and a suspended or paused website name none; during maintenance only a signed-in member's page does; a crawler, a visitor past the limit the two addresses share
  * and a post another website sends are not counted.
  */
 
@@ -181,7 +183,7 @@ it('names no view address on a missing page or on a search’s results', functio
         ->and($address('/tin-tuc', 200))->toBe('/_view');            // the same list with nothing searched
 });
 
-it('names no view address on a closed website, and counts nothing there', function (string $status): void {
+it('names no view address on a suspended or paused website, and counts nothing there', function (string $status): void {
     $pages = pvlSite();
     DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => $status]);
 
@@ -193,6 +195,26 @@ it('names no view address on a closed website, and counts nothing there', functi
 
     expect(pvlBuffered(1))->toBe(0);
 })->with(['suspended', 'paused']);
+
+it('names the view address during maintenance only to a signed-in member, whose view counts', function (): void {
+    truncateRbac();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    $pages = pvlSite();
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'maintenance', 'value' => ['on' => true, 'messages' => ['vi' => 'Bảo trì'], 'reopens_at' => null]]));
+
+    foreach ($pages as $kind => $path) {
+        pvlFresh();
+        expect(pvlAddress((string) $this->get(PVL_HOST.$path)->assertStatus(503)->getContent()))->toBeNull($kind);
+    }
+
+    pvlFresh();
+    $page = $this->actingAs(blockLibraryUser(1, 'editor'))->withCookie((string) config('session.cookie'), 'member')->get(PVL_HOST.$pages['a post list'])->assertOk();
+    expect(pvlAddress((string) $page->getContent()))->toBe('/_view');
+    pvlSend()->assertNoContent();
+
+    expect(pvlBuffered(1))->toBe(1);
+});
 
 it('does not count crawlers, link previews or a request with no browser name', function (string $agent): void {
     pvlSite();
@@ -206,7 +228,7 @@ it('does not count crawlers, link previews or a request with no browser name', f
     'nothing' => [''],
 ]);
 
-it('counts only what the website’s own pages send, at both addresses', function (array $headers, int $counted): void {
+it('does not count a view another website sends, at both addresses', function (array $headers, int $counted): void {
     pvlSite();
     pvlSite('Xưởng Khác', 'khac.platform.test');
     DB::connection('pgsql_admin')->table('domains')->insert([
