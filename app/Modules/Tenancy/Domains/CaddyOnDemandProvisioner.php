@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Tenancy\Domains;
 
 use App\Modules\Shared\Contracts\DomainProvisioner;
+use App\Modules\Shared\Http\SafeHttp;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Support\Facades\Http;
 use Throwable;
@@ -17,33 +18,35 @@ use Throwable;
  * there is — the request verifies the certificate like any browser would.
  *
  * Any HTTP answer counts (a redirect to the primary domain, a 404): the TLS handshake is what is
- * being tested, so redirects are not followed. `tls_endpoint` (host:port) sends the request
- * straight to the web server while keeping the customer's host as SNI — for a server that cannot
- * reach its own public address from inside.
+ * being tested, so redirects are not followed and no body is read. The request goes to the domain's
+ * public address through SafeHttp, like every request to an address that is not ours: a name that
+ * points anywhere else than the public internet gets no request and no certificate. `tls_endpoint`
+ * (host:port, set by the platform) sends the request straight to the web server instead, the
+ * customer's host kept as SNI — for a server that cannot reach its own public address from inside.
  *
  * The connection itself gets the whole `tls_timeout`, not the client's short default: while the
  * web server gets a certificate it holds the TLS handshake open — the part of the request that counts
  * as connecting — so a shorter limit gives up on a certificate that is on its way.
  */
-final class CaddyOnDemandProvisioner implements DomainProvisioner
+final readonly class CaddyOnDemandProvisioner implements DomainProvisioner
 {
+    public function __construct(private SafeHttp $http) {}
+
     #[\Override]
     public function ensureCertificate(string $host): ?string
     {
-        $options = ['allow_redirects' => false];
         $endpoint = Cast::string(config('tenancy.custom_domains.tls_endpoint'));
-
-        if ($endpoint !== '') {
-            $options['curl'] = [CURLOPT_CONNECT_TO => ["{$host}:443:{$endpoint}"]];
-        }
-
         $seconds = max(5, Cast::int(config('tenancy.custom_domains.tls_timeout'), 45));
 
         try {
-            Http::withOptions($options)
-                ->connectTimeout($seconds)
-                ->timeout($seconds)
-                ->get("https://{$host}/");
+            if ($endpoint === '') {
+                $this->http->status("https://{$host}/", $seconds);
+            } else {
+                Http::withOptions(['allow_redirects' => false, 'curl' => [CURLOPT_CONNECT_TO => ["{$host}:443:{$endpoint}"]]])
+                    ->connectTimeout($seconds)
+                    ->timeout($seconds)
+                    ->get("https://{$host}/");
+            }
         } catch (Throwable $e) {
             report($e);
 

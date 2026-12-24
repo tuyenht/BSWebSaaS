@@ -13,7 +13,8 @@ use Illuminate\Support\Facades\Http;
 
 /**
  * The SSRF choke point for every request the APP makes to an address it does not own (an image
- * link an admin pasted, a site's own public address for the SEO check). Every hop is validated:
+ * link an admin pasted, a site's own public address for the SEO check, a domain whose certificate is
+ * asked for). Every hop is validated:
  * http(s) only, no private/reserved IPs (literal or DNS-resolved, IPv6 with an IPv4 inside
  * included), the connection made only to the verified IP (PinnedTransport), redirects followed by
  * hand and re-validated, the whole call held to one time and one size, body included. Answers of
@@ -65,19 +66,7 @@ class SafeHttp
                 throw new SafeHttpException('fetch_unreachable');
             }
 
-            try {
-                $response = Http::setHandler(new PinnedTransport($conn['ip'], $conn['port'], $maxBytes))
-                    ->withOptions(['allow_redirects' => false])
-                    ->timeout($left)->connectTimeout(min($connectTimeout, $left))
-                    ->withHeaders($headers)
-                    ->get($url);
-            } catch (HttpClientException) {
-                // A timeout, a refused connection or an answer cut short is the address's problem,
-                // not a server error.
-                throw new SafeHttpException('fetch_unreachable');
-            } catch (MalformedUriException) {
-                throw new SafeHttpException('url_invalid');    // an address no request can be written for
-            }
+            $response = $this->send($conn, $url, $headers, $left, min($connectTimeout, $left), $maxBytes);
 
             if ($response->redirect()) {
                 $location = (string) $response->header('Location');
@@ -98,6 +87,21 @@ class SafeHttp
         }
 
         throw new SafeHttpException('too_many_redirects');
+    }
+
+    /**
+     * The status of the one answer the address itself gives: a redirect is an answer and is not
+     * followed, and no body is taken. For a caller that wants to know whether the address answers at
+     * all, its certificate verified. `$timeout` seconds hold the connection and the answer together.
+     *
+     * @throws SafeHttpException
+     */
+    public function status(string $url, float $timeout = 10): int
+    {
+        $response = $this->send($this->safeConnection($url), $url, [], $timeout, $timeout, 0);
+        self::discard($response);
+
+        return $response->status();
     }
 
     /**
@@ -162,6 +166,29 @@ class SafeHttp
     protected function resolveHostIps(string $host): array
     {
         return $this->resolver !== null ? ($this->resolver)($host) : self::lookup($host);
+    }
+
+    /**
+     * One request to an address that passed safeConnection(), and to that address alone.
+     *
+     * @param  array{port: int, ip: string}  $conn
+     * @param  array<string, string>  $headers
+     */
+    private function send(array $conn, string $url, array $headers, float $timeout, float $connectTimeout, int $maxBytes): Response
+    {
+        try {
+            return Http::setHandler(new PinnedTransport($conn['ip'], $conn['port'], $maxBytes))
+                ->withOptions(['allow_redirects' => false])
+                ->timeout($timeout)->connectTimeout($connectTimeout)
+                ->withHeaders($headers)
+                ->get($url);
+        } catch (HttpClientException $e) {
+            // A timeout, a refused connection or an answer cut short is the address's problem,
+            // not a server error.
+            throw new SafeHttpException('fetch_unreachable', previous: $e);
+        } catch (MalformedUriException $e) {
+            throw new SafeHttpException('url_invalid', previous: $e);    // an address no request can be written for
+        }
     }
 
     /**

@@ -184,6 +184,22 @@ it('waits for no body when only the status and headers are wanted', function ():
         ->and((hrtime(true) - $started) / 1e9)->toBeLessThan(2.5);
 });
 
+it('gives the status of the address itself: a redirect is the answer and no body is waited for', function (string $path, int $status): void {
+    $port = $this->server->ports['http'];
+    $started = hrtime(true);
+
+    expect(loopbackGuard(['vi-du.test' => ['127.0.0.2']])->status("http://vi-du.test:{$port}{$path}", 5))->toBe($status)
+        ->and($this->server->received())->toHaveCount(1)
+        ->and((hrtime(true) - $started) / 1e9)->toBeLessThan(2.5);
+})->with(['a redirect' => ['/redirect?to=/ok', 302], 'a slow body' => ['/drip', 200]]);
+
+it('gives no status for a certificate that does not verify', function (): void {
+    $port = $this->server->ports['https'];
+
+    expect(connectionRefusal(fn () => loopbackGuard(['vi-du.test' => ['127.0.0.2']])->status("https://vi-du.test:{$port}/ok", 5)))->toBe('fetch_unreachable')
+        ->and($this->server->received())->toBe([]);
+});
+
 it('reads the final answer, not an early one', function (int $maxBytes): void {
     $port = $this->server->ports['http'];
 
