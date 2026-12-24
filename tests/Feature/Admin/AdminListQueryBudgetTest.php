@@ -323,7 +323,7 @@ it('keeps the catalog list flat with every cell and column drawn, on a second pa
     $this->actingAs($viewer)->get($url)->assertOk();
     $past = countQueries(fn () => $this->actingAs($viewer)->get($url)->assertOk());
     // +1: the top bar's bell reads the unread count (one bounded query on every admin page).
-    expect($past)->toBe(18); // +1: the account menu's security reminder (one passkey lookup on this address)
+    expect($past)->toBe(19); // +1: the account menu's security reminder (one passkey lookup on this address); +1: who else is editing the products shown, read once for the page
 });
 
 it('reads the category chain of a full-path address in a fixed number of queries, with a three-level tree, whatever the number of rows', function (): void {
