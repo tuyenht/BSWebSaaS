@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Route;
 use Laravel\Octane\Contracts\OperationTerminated;
 use Laravel\Octane\Events\RequestReceived;
 use Laravel\Octane\Events\RequestTerminated;
+use Laravel\Octane\Events\TaskReceived;
 use Laravel\Octane\Events\TaskTerminated;
 use Laravel\Octane\Events\TickReceived;
 use Laravel\Octane\Events\TickTerminated;
@@ -162,6 +163,8 @@ it('releases on a worker error, before it is reported, everything the configurat
     $beforeReport = array_slice($onError, 0, (int) array_search(ReportException::class, $onError, true));
 
     expect($listeners[RequestReceived::class])->toContain(FlushOnce::class)
+        ->and($listeners[TaskReceived::class])->toContain(FlushOnce::class)
+        ->and($listeners[TickReceived::class])->toContain(FlushOnce::class)
         ->and($beforeReport)->toContain(ReleaseFailedOperation::class, ...$atNormalEnd);
 });
 
