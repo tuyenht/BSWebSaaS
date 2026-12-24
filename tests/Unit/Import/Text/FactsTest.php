@@ -120,6 +120,8 @@ it('keeps two things apart', function (string $a, string $b): void {
     'direct and alternating current' => ['24VDC', '24VAC'],
     'sizes of memory' => ['256GB', '256TB'],
     'a turning force and a force' => ['60Nm', '60N'],
+    'a small and a large pressure' => ['5 mPa', '5 MPa'],
+    'speeds counted in bits and in bytes' => ['5 Gb', '5 GB'],
     'large and small resistance' => ['5MΩ', '5kΩ'],
     'thousands' => ['500k', '500'],
     'endings of a part number' => ['6205-2RS', '6205-2Z'],

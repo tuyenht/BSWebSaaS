@@ -63,11 +63,11 @@ final readonly class Facts
 
     private const string CURRENCY_CODES = 'USD|EUR|VND|VNĐ|JPY|CNY|RMB';
 
-    /** Units read whatever their capitals, in the spelling they are listed with. */
+    /** Units read whatever their capitals: in the spelling as written if it is listed, else in the first one listed. */
     private const array UNITS = [
         'kWh', 'kW', 'kVA', 'MW', 'mW', 'HP', 'mAh', 'kHz', 'MHz', 'GHz', 'Hz', 'mm2', 'mm', 'cm2', 'cm3', 'cm', 'km2', 'km',
-        'm2', 'm3', 'µm', 'inch', 'kg', 'mg', 'tấn', 'lít', 'ml', '°C', '°F', 'bar', 'MPa', 'kPa', 'Pa', 'psi', 'rpm', 'dB',
-        'VDC', 'VAC', 'kV', 'kVAr', 'MVA', 'Wh', 'MWh', 'kN', 'kNm', 'kgf', 'mbar', 'kcal', 'KB', 'MB', 'GB', 'TB', 'Mbps', 'Gbps',
+        'm2', 'm3', 'µm', 'inch', 'kg', 'mg', 'tấn', 'lít', 'ml', '°C', '°F', 'bar', 'MPa', 'mPa', 'kPa', 'Pa', 'psi', 'rpm', 'dB',
+        'VDC', 'VAC', 'kV', 'kVAr', 'MVA', 'Wh', 'MWh', 'kN', 'kNm', 'kgf', 'mbar', 'kcal', 'KB', 'MB', 'Mb', 'GB', 'Gb', 'TB', 'Mbps', 'Gbps',
         'ppm', 'dpi', 'lux', 'cc', 'cfm', 'ft', 'lbs', 'pcs', 'tr',
         'năm', 'tháng', 'tuần', 'ngày', 'giờ', 'phút', 'giây', 'đồng', 'đ', 'VNĐ', 'VND', 'USD', 'EUR', 'JPY', 'CNY', 'RMB',
     ];

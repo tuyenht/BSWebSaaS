@@ -97,7 +97,7 @@ final readonly class TextComparer
     private static function short(array $facts): array
     {
         return array_map(
-            static fn (string $fact): string => mb_substr($fact, 0, TextDifference::MAX_LENGTH),
+            TextDifference::short(...),
             array_slice($facts, 0, self::MAX_FACTS),
         );
     }
@@ -671,14 +671,14 @@ final readonly class TextComparer
     /** @param list<string> $words */
     private static function join(array $words): string
     {
-        // enough words to fill what is kept; no space beside a Chinese or Japanese sign
-        $text = implode(' ', array_slice($words, 0, TextDifference::MAX_LENGTH));
+        // enough words to fill what is listed and to tell that there are more; no space beside a Chinese or Japanese sign
+        $text = implode(' ', array_slice($words, 0, TextDifference::MAX_LENGTH + 1));
 
         return (string) preg_replace('/(?<=[\p{Han}\p{Hiragana}\p{Katakana}\x{30FC}]) | (?=[\p{Han}\p{Hiragana}\p{Katakana}\x{30FC}])/u', '', $text);
     }
 
     private static function difference(string $kind, string $old, string $new): TextDifference
     {
-        return new TextDifference($kind, mb_substr($old, 0, TextDifference::MAX_LENGTH), mb_substr($new, 0, TextDifference::MAX_LENGTH));
+        return new TextDifference($kind, TextDifference::short($old), TextDifference::short($new));
     }
 }

@@ -78,6 +78,7 @@ it('is not fooled by tags that only look closed', function (string $unit): void 
     'a cell in no table, for a second table ended the first' => ['<table><tr><table></table><td><b></td></table>'],
     'formatting in a table but in no cell' => ['<table><b></table>'],
     'formatting around a table, ended in a cell' => ['<b><table><tr><td></b></td></tr></table>'],
+    'a cell in no table, ended by nothing' => ['<i><td></p>'],
     'formatting crossed by a block' => ['<b><div></b></div>'],
     'a tag that is text in one reading only' => ['<svg><title><b></title></svg>'],
 ]);

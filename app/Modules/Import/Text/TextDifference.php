@@ -29,4 +29,10 @@ final readonly class TextDifference
         public string $old,
         public string $new,
     ) {}
+
+    /** The text as it is listed: a longer one ends with «…» in place of the rest. */
+    public static function short(string $text): string
+    {
+        return mb_strlen($text) > self::MAX_LENGTH ? mb_substr($text, 0, self::MAX_LENGTH - 1).'…' : $text;
+    }
 }

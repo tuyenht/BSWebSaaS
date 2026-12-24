@@ -198,12 +198,12 @@ it('lists no more differences than its limit, and says there are more', function
         ->and($over->differences)->toHaveCount(20)->and($over->more)->toBeTrue();
 });
 
-it('cuts each side of a difference at its length limit', function (): void {
-    [$difference] = TextComparer::compare('', '<p>'.str_repeat('a', 160).'</p>')->differences;
-    [$cut] = TextComparer::compare('', '<p>'.str_repeat('ă', 161).'</p>')->differences;
+it('cuts each side of a difference at its length limit, and shows that it is cut', function (string $sign): void {
+    [$whole] = TextComparer::compare('', '<p>'.str_repeat($sign, 160).'</p>')->differences;
+    [$cut] = TextComparer::compare('', '<p>'.str_repeat($sign, 161).'</p>')->differences;
 
-    expect(mb_strlen($difference->new))->toBe(160)->and(mb_strlen($cut->new))->toBe(160);
-});
+    expect($whole->new)->toBe(str_repeat($sign, 160))->and($cut->new)->toBe(str_repeat($sign, 159).'…');
+})->with(['one long word' => 'ă', 'words of one sign' => '字']);
 
 it('lists no more facts than its limit, and says there are more', function (): void {
     $numbers = static fn (int $n): string => '<p>'.implode(' kg, ', range(100, 99 + $n)).' kg</p>';
