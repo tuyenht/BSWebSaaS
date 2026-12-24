@@ -1816,7 +1816,7 @@ final class Index extends Component
                 return 'done';
             });
             if (is_int($outcome)) {
-                $this->refuse($this->heldBelow($outcome));
+                $this->refuse($this->heldBelow($entry->id, $outcome));
 
                 return;
             }
@@ -2019,7 +2019,7 @@ final class Index extends Component
             waits: fn (array $rows): array => $this->waitsToGo($rows, $user),
         );
         $this->reportBulk($run, 'entries.bulk_destroyed', 'entries.bulk_skipped_trash',
-            held: isset($run['held']) ? $this->heldBelow($run['held']['for']) : null);
+            held: isset($run['held']) ? $this->heldBelow($run['held']['row'], $run['held']['for']) : null);
     }
 
     /*
@@ -2146,9 +2146,13 @@ final class Index extends Component
     /**
      * Why a page is not deleted for good: the scheduled page under it. One that is itself in the Trash has
      * no «Hủy hẹn giờ» there, so its sentence says what helps; it is named to whoever finds it in their Trash.
+     * A page with too many below it to read waits for scheduled pages that may be elsewhere: none is named then.
      */
-    private function heldBelow(int $scheduledId): string
+    private function heldBelow(int $pageId, int $scheduledId): string
     {
+        if (! app(ScheduledSubPages::class)->isUnder($scheduledId, $pageId)) {
+            return Cast::string(__('entries.err_too_many_below'));
+        }
         $sub = Entry::onlyTrashed()->whereKey($scheduledId)->first(['id', 'author_id']);
         if ($sub === null) {
             return $this->heldSentence($scheduledId);

@@ -4567,6 +4567,7 @@
     "entries.err_scheduled_later": "Scheduled — locked for editing until it goes live. To change it, ask someone who can publish to press «Cancel schedule» first.",
     "entries.err_scheduled_parent": "Scheduled, but the page above it is still in the Trash. Restore the page above first, or select both and restore them together. If the page above belongs to someone else, ask someone who can publish to restore it.",
     "entries.err_scheduled_sub_trashed": "A scheduled sub-page is in the Trash too. Delete that sub-page for good first, or select both and delete them together. If it belongs to someone else, ask someone who can publish to delete it.",
+    "entries.err_too_many_below": "This page has too many sub-pages to check all the scheduled ones. Delete some of its sub-pages first, or ask someone who can publish to delete it.",
     "entries.move.done": "Moved to :section · :category.",
     "entries.move.done_address": "The old address now leads to the new one.",
     "entries.move.done_pending": "The post is waiting for review.",

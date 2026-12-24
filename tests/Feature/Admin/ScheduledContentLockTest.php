@@ -196,7 +196,10 @@ it('says the sentence in every admin language', function (string $locale): void 
         ->toContain((string) trans('entries.unsched', [], $locale))
         // a row in the Trash has no such button: that sentence says what brings the page back
         ->and(trans('entries.err_scheduled_parent', [], $locale))->not->toBe('entries.err_scheduled_parent')
-        ->not->toContain((string) trans('entries.unsched', [], $locale));
+        ->not->toContain((string) trans('entries.unsched', [], $locale))
+        ->and(trans('entries.err_scheduled_sub_trashed', [], $locale))->not->toBe('entries.err_scheduled_sub_trashed')
+        ->not->toContain((string) trans('entries.unsched', [], $locale))
+        ->and(trans('entries.err_too_many_below', [], $locale))->not->toBe('entries.err_too_many_below');
 })->with(['vi', 'en', 'zh', 'ja']);
 
 it('opens scheduled content locked for a member who may not publish it: the reason, no save and no «Hủy hẹn giờ»', function (string $type): void {
@@ -873,6 +876,39 @@ describe('the Trash of a website that nests page addresses', function (): void {
             expect($page->fresh())->toBeNull()->and($kid->fresh()->parent_id)->toBeNull();
         });
     })->with(['in the Trash', 'out of the Trash']);
+
+    it('names a scheduled sub-page in the Trash only to a member whose Trash lists it', function (bool $any) use ($said): void {
+        $writer = $any ? sclMember(['entries.view', 'entries.edit.any', 'entries.delete.any']) : sclDeleter();
+        $colleague = sclWriter();
+        $publisher = sclPublisher();
+
+        app(Tenancy::class)->enter(1, function () use ($writer, $colleague, $publisher, $any, $said): void {
+            sclPageAddresses('nested');
+            $page = sclDraft($writer, 'gioi-thieu', 'page');
+            $sub = sclScheduled($colleague, $publisher, 'doi-ngu', 'page', $page);
+            $sub->delete();
+            $page->delete();
+            Livewire::actingAs($writer)->test(Index::class)->call('forceDelete', $page->ulid)
+                ->assertDispatched('bs-toast', $said(($any ? '«Bài doi-ngu»: ' : '').__('entries.err_scheduled_sub_trashed')));
+            expect($page->fresh())->not->toBeNull();
+        });
+    })->with(['their own only' => false, 'everyone’s' => true]);
+
+    it('names no page when the ones below are too many to read and the scheduled one is elsewhere', function () use ($said): void {
+        $writer = sclDeleter();
+        $publisher = sclPublisher();
+
+        app(Tenancy::class)->enter(1, function () use ($writer, $publisher, $said): void {
+            sclPageAddresses('nested');
+            $page = sclDraft($writer, 'gioi-thieu', 'page');
+            sclRows(PageRules::WALK_SIZE + 1, $page, $writer);
+            sclScheduled($writer, $publisher, 'noi-khac', 'page', sclDraft($writer, 'bon', 'page'));
+            $page->delete();
+            Livewire::actingAs($writer)->test(Index::class)->call('forceDelete', $page->ulid)
+                ->assertDispatched('bs-toast', $said(__('entries.err_too_many_below')));
+            expect($page->fresh())->not->toBeNull();
+        });
+    });
 
     it('leaves a page with a scheduled page under it out of «Xóa vĩnh viễn», naming that page', function () use ($trashed, $contains): void {
         $writer = sclDeleter();

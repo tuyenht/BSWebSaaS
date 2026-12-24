@@ -209,6 +209,22 @@ final readonly class ScheduledSubPages
         return $out;
     }
 
+    /** Whether the page $id stands under the page $above, at any level, the Trash included: one query per level. */
+    public function isUnder(int $id, int $above): bool
+    {
+        $seen = [];
+        $parent = $id;
+        while (! isset($seen[$parent])) {
+            $seen[$parent] = true;
+            $parent = Entry::withTrashed()->whereKey($parent)->first(['id', 'site_id', 'parent_id'])?->parent_id;
+            if ($parent === null || $parent === $above) {
+                return $parent === $above;
+            }
+        }
+
+        return false;
+    }
+
     /** The page's name in the website's default language, as sentence() takes it. */
     public function nameOf(int $id): string
     {
