@@ -74,9 +74,9 @@ final readonly class EntryGridComponent implements Component
             'variant' => ['type' => 'enum', 'options' => SectionProps::ENTRY_GRID_VARIANTS, 'default' => 'list'],
             'tabs' => ['type' => 'enum', 'options' => SectionProps::ENTRY_GRID_TABS, 'default' => 'off'],
             // What a news card shows beside its picture, date and title (ListDisplay::newsCard says what a
-            // block without them draws). A new block has neither key.
-            'show_category' => ['type' => 'bool'],
-            'show_excerpt' => ['type' => 'bool'],
+            // block without them draws). A new block starts with both on.
+            'show_category' => ['type' => 'bool', 'default' => true],
+            'show_excerpt' => ['type' => 'bool', 'default' => true],
             'description' => ['type' => 'textarea'],
             'link_label' => ['type' => 'text'],
             'view_all_label' => ['type' => 'text'],

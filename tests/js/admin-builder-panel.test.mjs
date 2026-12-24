@@ -238,6 +238,8 @@ function slow(t, blocks) {
             moveDown: (i) => lands('moveDown', [i], (all) => { swap(all, i, i + 1); }),
             removeBlock: (i) => lands('removeBlock', [i], (all) => { all.splice(i, 1); }),
             duplicateBlock: (i) => lands('duplicateBlock', [i], (all) => { all.splice(i + 1, 0, structuredClone(all[i])); return i + 1; }),
+            pasteBlock: () => lands('pasteBlock', [], (all) => { all.unshift(letters('cta', '')); return 0; }),
+            addBlock: (type) => lands('addBlock', [type], (all) => { all.unshift(letters(type, '')); return 0; }),
             restoreLayout: (json, base) => lands('restoreLayout', [], (all) => (base === b.$wire.layoutVersion ? { ok: all.splice(0, all.length, ...JSON.parse(json)) } : null)),
         },
     });
@@ -257,6 +259,8 @@ for (const [what, act, want] of [
     ['a block moved', (b) => b.move(0, 1), ['faq:1234 features:BACD', 'moveDown(0)']],
     ['a block removed', (b) => b.remove(0), ['faq:1234', 'removeBlock(0)']],
     ['a block copied above it', (b) => b.dup(0), ['features:BACD features:BACD faq:1234', 'duplicateBlock(0)']],
+    ['a block pasted above it', (b) => b.paste(), ['cta: features:BACD faq:1234', 'pasteBlock()']],
+    ['a block added above it', (b) => b.add('cta'), ['cta: features:BACD faq:1234', 'addBlock(cta)']],
 ]) {
     test(`a press waiting behind another is dropped after ${what}: no other item is removed`, async (t) => {
         const { b, calls, show } = slow(t, [letters('features', 'ABCD'), letters('faq', '1234')]);

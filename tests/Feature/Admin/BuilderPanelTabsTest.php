@@ -252,12 +252,12 @@ it('ticks what a news card shows as the page draws it, and keeps the older look 
     });
 });
 
-it('adds an article list with no tick saved, unticked for its short card', function (): void {
+it('adds an article list with its category and its excerpt ticked, as the board draws it', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $props = bptOpen([])->call('addBlock', 'entry_grid')->get('blocks.0.props');
 
-        expect($props)->toHaveKey('layout')->not->toHaveKey('show_excerpt')->not->toHaveKey('show_category')
-            ->and(array_column(LookRows::ticks('entry_grid', app(ComponentRegistry::class)->schemaFor('entry_grid'), ['variant' => 'news-cards'] + $props), 'on'))->toBe([false, false]);
+        expect($props)->toHaveKey('layout')->toMatchArray(['show_category' => true, 'show_excerpt' => true])
+            ->and(array_column(LookRows::ticks('entry_grid', app(ComponentRegistry::class)->schemaFor('entry_grid'), ['variant' => 'news-cards'] + $props), 'on'))->toBe([true, true]);
     });
 });
 

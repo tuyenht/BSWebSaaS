@@ -2015,6 +2015,7 @@ export function builder(cfg) {
             if (Number.isInteger(at)) {
                 this.track();
                 this.count = this.liveCount();
+                this.itemFollow((k) => (k >= at ? k + 1 : k));
                 this.sel = at;
                 this.showNext = true;
             }
@@ -2042,6 +2043,7 @@ export function builder(cfg) {
             if (Number.isInteger(at)) {
                 this.track();
                 this.count = this.liveCount();
+                this.itemFollow((k) => (k >= at ? k + 1 : k));
                 this.sel = at;
                 this.showNext = true;
             }

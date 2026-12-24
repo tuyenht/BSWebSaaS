@@ -1023,8 +1023,8 @@ trait EditsBlockList
     {
         $props = [];
         foreach ($schema as $prop => $spec) {
-            // a tick nobody has pressed is not saved: the block draws its own default
-            if (is_array($spec) && ($spec['type'] ?? null) === 'bool') {
+            // a tick with no starter value is not saved: the block draws its own default
+            if (is_array($spec) && ($spec['type'] ?? null) === 'bool' && ! is_bool($spec['default'] ?? null)) {
                 continue;
             }
             $props[(string) $prop] = $this->defaultForSpec($spec);
