@@ -18,6 +18,7 @@ use App\Modules\Admin\Livewire\Concerns\TranslatesWithAi;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
 use App\Modules\Admin\Support\Ai\AiTranslatable;
 use App\Modules\Admin\Support\Builder\ClientLayout;
+use App\Modules\Admin\Support\Builder\PreflightPanel;
 use App\Modules\Admin\Support\Categories\CategorySections;
 use App\Modules\Admin\Support\Entries\EntryAiTranslation;
 use App\Modules\Admin\Support\Entries\EntryLangStates;
@@ -52,6 +53,7 @@ use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Exceptions\ExpiredContentException;
 use App\Modules\Cms\Exceptions\HomePageLockedException;
 use App\Modules\Cms\Exceptions\PageMoveRejectedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\SchedulePastException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
@@ -65,6 +67,7 @@ use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Queries\EntryRevisions;
+use App\Modules\Cms\Queries\PublishChecklist;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\BlockIds;
@@ -250,6 +253,15 @@ final class Editor extends Component
      */
     #[Locked]
     public bool $builderOpen = false;
+
+    /**
+     * What the browser already shows under «Kiểm tra trước khi đăng» (a print of its items), so an answer
+     * that changes none of them carries none of them; empty while no list is on the screen.
+     */
+    #[Locked]
+    public string $preflightShown = '';
+
+    private string $preflightDrawn = '';
 
     /**
      * How many changes of the layout were refused in «Trình dựng» (refuseBlocks): the reason shown over
@@ -1650,6 +1662,43 @@ final class Editor extends Component
     }
 
     /**
+     * «Kiểm tra trước khi đăng» of «Trình dựng» (board 27), read only while the builder is open: the layout
+     * being edited in this language, every other language as it would go live (its pending change's
+     * bodies when one is open).
+     *
+     * @return array{state: 'ok'|'err'|'warn', title: string, badge: array{n: int, label: string, err: bool}|null, items: list<array{err: bool, tag: string, text: string, pick: int|null, href: string|null}>, print: string, shown: bool}|null
+     */
+    private function preflightPanel(?Entry $row): ?array
+    {
+        $this->preflightDrawn = '';
+        if (! $this->builderOpen || $this->ulid === null) {
+            return null;
+        }
+        $entry = $row ?? Entry::query()->where('ulid', $this->ulid)->first();
+        if (! $entry instanceof Entry) {
+            return null;
+        }
+        $bodies = PublishChecklist::bodiesOf($entry, $this->pendingChange($entry));
+        // a text page as typed, built as the save builds it
+        $bodies[$this->locale] = PublishChecklist::blocksIn(['blocks' => $this->prose ? $this->writtenBody()['blocks'] : $this->blocks]);
+        $builders = [];
+        foreach ($this->langBar as $lang) {
+            $builders[$lang['code']] = $lang['href'].(str_contains($lang['href'], '?') ? '&' : '?').'builder=1';
+        }
+
+        $panel = PreflightPanel::view(app(PublishChecklist::class)->check($bodies), $this->locale, $builders);
+        $this->preflightDrawn = $panel['items'] === [] ? '' : md5((string) json_encode($panel['items']));
+
+        return $panel + ['print' => $this->preflightDrawn, 'shown' => $this->preflightDrawn !== '' && $this->preflightDrawn === $this->preflightShown];
+    }
+
+    /** The page was drawn and is on its way to the browser: from now on it holds this list. */
+    public function rendered(): void
+    {
+        $this->preflightShown = $this->preflightDrawn;
+    }
+
+    /**
      * «Thu nhỏ», «Lưu & thu nhỏ», Back: the builder closed, its copy of every block's form is no longer
      * drawn. A layout that is text only again is written in «Soạn thảo» again (design 07).
      */
@@ -1998,13 +2047,28 @@ final class Editor extends Component
      */
     private function proseBlocks(): array
     {
-        $written = app(EntryProseBody::class)->write(PlainText::lines($this->bodyHtml, trim: false), $this->proseLook);
+        $written = $this->writtenBody();
         if ($written['foreign'] > 0) {
             throw ValidationException::withMessages(['bodyHtml' => __('entries.ed.body_foreign_images', ['n' => $written['foreign']])]);
         }
 
-        // a text-only page's band, as it is, in front of its text
-        return $this->proseHead !== null ? [$this->proseHead, ...$written['blocks']] : $written['blocks'];
+        return $written['blocks'];
+    }
+
+    /**
+     * The written body as blocks, a text-only page's band, as it is, in front of its text, and how many
+     * pictures are not this site's.
+     *
+     * @return array{blocks: list<array<string, mixed>>, foreign: int}
+     */
+    private function writtenBody(): array
+    {
+        $written = app(EntryProseBody::class)->write(PlainText::lines($this->bodyHtml, trim: false), $this->proseLook);
+        if ($this->proseHead !== null) {
+            $written['blocks'] = [$this->proseHead, ...$written['blocks']];
+        }
+
+        return $written;
     }
 
     /**
@@ -2368,11 +2432,29 @@ final class Editor extends Component
         } catch (ExpiredContentException $refused) {
             // past its end time: saved, not put back up; the end time is moved or cleared first
             $this->addError('workflow', $refused->getMessage());
+        } catch (PublishBlockedException $blocked) {
+            // saved as it was (a draft stays a draft), not put live: «Chưa đăng được» names the errors
+            $this->blocked($blocked);
         } catch (WorkflowGovernedException) {
             // A tab that still shows the tier-1 button after the flow was switched on: the
             // draft is saved, and the next render swaps in the approval block.
             $this->addError('workflow', __('entries.workflow_governed'));
         }
+    }
+
+    /**
+     * «Chưa đăng được» (board 07 `_builderBlock`): the content still holds errors of «Kiểm tra trước khi
+     * đăng»; the first three, each with its language, and where to see them all.
+     */
+    private function blocked(PublishBlockedException $blocked): void
+    {
+        $shown = array_map(static fn (array $e): string => strtoupper($e['locale']).' · '.$e['text'], array_slice($blocked->errors, 0, 3));
+        $this->refusal = [
+            'title' => Cast::string(__('entries.pf.dlg_title')),
+            'text' => Cast::string(__('entries.pf.dlg_text', ['n' => count($blocked->errors)]))."\n".implode("\n", $shown)
+                .(count($blocked->errors) > 3 ? "\n…" : '')."\n".Cast::string(__('entries.pf.dlg_where')),
+            'reload' => false,
+        ];
     }
 
     /**
@@ -2487,6 +2569,10 @@ final class Editor extends Component
             return;
         } catch (ExpiredContentException $refused) {
             $this->addError('workflow', $refused->getMessage());   // a step that publishes, past the end time
+
+            return;
+        } catch (PublishBlockedException $blocked) {
+            $this->blocked($blocked);   // a step that publishes or sends for review, its content not ready
 
             return;
         } catch (AuthorizationException $refused) {
@@ -3390,6 +3476,8 @@ final class Editor extends Component
                 'library' => Gate::allows('create', ContentBlock::class) ? route('admin.blocks.index') : null,
             ] : null,
             'refs' => $this->placedSharedBlocks(),
+            // «Kiểm tra trước khi đăng» atop «Bố cục» and its count on the tab (board 27), while the builder is open
+            'preflight' => $this->preflightPanel($row),
             'prosePreview' => $this->prose ? EntryProseBody::preview($this->bodyHtml) : '',
             'localeLabel' => Locales::label($this->locale),
             // «Quản lý ngôn ngữ» on the language bar: the site's languages, for a member who may change them
@@ -3953,7 +4041,8 @@ final class Editor extends Component
     /**
      * «Chuyển sang mục khác…» in the ⋮: opens «Chuyển bài sang mục khác?» on the first section the member's
      * move takes this post into. A post the member may not move anywhere (or that no section takes) opens
-     * «Chưa chuyển được» with the sentence of the reason instead, as the move itself would refuse it.
+     * «Chưa chuyển được» instead: the sentence of the reason, as the move itself would refuse it (moveChoices),
+     * or, when it has none to give, that no other section takes the post.
      */
     public function askMove(): void
     {
@@ -3966,7 +4055,7 @@ final class Editor extends Component
         }
         $offer = $this->moveChoices();
         if ($offer['refused'] !== null || $offer['targets'] === []) {
-            $this->moveWhy = $offer['why'] ?? Cast::string(__('entries.move.err_forbidden'));
+            $this->moveWhy = $offer['why'] ?? Cast::string(__('entries.move.err_no_target'));
         } else {
             $this->moveOffer = ['from' => $offer['from'] ?? null, 'status' => $offer['status'] ?? '', 'targets' => $offer['targets']];
             $this->moveSection = $offer['targets'][0]['key'];
@@ -5369,6 +5458,21 @@ final class Editor extends Component
             }
             // not held back: no change is open (one put on the website in another tab is gone from the bar too)
             $this->changeSeen = null;
+            // live content written straight onto the website: an error of «Kiểm tra trước khi đăng» refuses
+            // it before anything is written, the form kept as typed (owner 01/12: «Cập nhật» is publishing)
+            // (this language goes live with the save, in the page's status; another one still a draft is
+            // not shown to visitors and is not judged)
+            try {
+                PublishBlockedException::guardLive($entry, $this->locale, $proseBody ?? $layoutBody);
+            } catch (PublishBlockedException $blocked) {
+                if ($filled) {
+                    $this->slug = '';
+                }
+                $this->saveFailed = true;
+                $this->blocked($blocked);
+
+                return null;
+            }
             // the picture before anything is written (the page's move below included): one gone from the
             // library since the pick writes nothing
             $cover = $this->coverToStore($entry->cover_media_id, Cast::arr($entry->meta), $this->coverStoredSame);
@@ -5726,7 +5830,7 @@ final class Editor extends Component
             $why = Cast::string(__('entries.sched_err_past'));   // the time passed while the save waited
         } catch (WorkflowGovernedException) {
             $why = Cast::string(__('entries.workflow_governed'));
-        } catch (HomePageLockedException|ExpiredContentException $refused) {
+        } catch (HomePageLockedException|ExpiredContentException|PublishBlockedException $refused) {
             $why = $refused->getMessage();
         } catch (AuthorizationException $refused) {
             $why = SectionReadOnlyException::said($refused) ?? EntryRefusal::for($this->user(), $entry, 'status');
@@ -5923,7 +6027,7 @@ final class Editor extends Component
             $why = Cast::string(__('entries.sched_err_past'));   // the time passed while the save waited
         } catch (WorkflowGovernedException) {
             $why = Cast::string(__('entries.workflow_governed'));
-        } catch (HomePageLockedException|ExpiredContentException $refused) {
+        } catch (HomePageLockedException|ExpiredContentException|PublishBlockedException $refused) {
             $why = $refused->getMessage();
         } catch (EntryDraftRejectedException $refused) {
             $why = $refused->userMessage();   // a schedule while a pending change is open

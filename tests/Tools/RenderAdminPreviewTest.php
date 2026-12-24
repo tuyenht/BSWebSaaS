@@ -113,6 +113,7 @@ use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Exceptions\ModuleNotEnabled;
 use App\Modules\Tenancy\Http\Middleware\SetCurrentSite;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\Plan;
@@ -382,6 +383,14 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($insert)->not->toBeNull()
         ->and($openDoc->saveHtml($insert))->toContain('data-ins-type="hero"', 'data-ins-preset=', e(__('entries.ins.ready')));
     file_put_contents($dir.'/editor-insert.html', str_replace('</body>', $openDoc->saveHtml($insert).'</body>', $html));
+    // «Kiểm tra trước khi đăng» atop «Bố cục» (board 27): drawn while the builder is open, in a pane its own
+    // script shows; the same way, so axe reads its items and the count on the tab.
+    $preflight = $openDoc->querySelector('.pb-pf');
+    $badge = $openDoc->querySelector('.pb-pf-badge');
+    expect($preflight)->not->toBeNull()
+        ->and($badge)->not->toBeNull()
+        ->and($openDoc->saveHtml($preflight))->toContain('data-pf-item=');
+    file_put_contents($dir.'/editor-preflight.html', str_replace('</body>', '<div class="w-[340px] p-3">'.$openDoc->saveHtml($preflight).'<p>'.$openDoc->saveHtml($badge).'</p></div></body>', $html));
 
     // Khách liên hệ: the inbox and one quote lead, whose answers sit under the form's labels and
     // whose ticked consent box shows the sentence stored with the lead.
@@ -990,6 +999,35 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $tplPage = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/email?tab=tpl')->assertOk()->getContent();
     expect($tplPage)->toContain(e(__('admin.mt_n_pwchanged')))->toContain(e(__('admin.mt_b_edited')));
     file_put_contents($dir.'/email-tpl.html', $tplPage);
+    // the same tab on a website in two languages with AI on, words left and used up: the chip and «Dịch N mẫu còn thiếu»
+    $tplDb = DB::connection('pgsql_admin');
+    $tplPlans = [$tplDb->table('tenants')->where('id', 1)->value('plan_id'), $tplDb->table('sites')->where('tenant_id', 1)->pluck('plan_id', 'id')->all()];
+    $tplKey = config('ai.providers.anthropic.key');
+    $tplEnglish = $tplDb->table('site_locales')->where('site_id', 1)->where('locale', 'en')->doesntExist();
+    try {
+        if ($tplEnglish) {
+            $tplDb->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
+        }
+        app(Tenancy::class)->enter(1, fn () => app(App\Modules\Tenancy\Context\SiteLocale::class)->forget());
+        config(['ai.providers.anthropic.key' => 'preview-not-a-key']);
+        foreach (['email-tpl-ai' => 20000, 'email-tpl-ai-out' => 0] as $shot => $words) {
+            aiWordsPlan($words);
+            $aiPage = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/email?tab=tpl')->assertOk()->getContent();
+            expect($aiPage)->toContain(e(__($words > 0 ? 'entries.ai.quota' : 'entries.ai.quota_out', ['left' => number_format($words, 0, ',', '.')])))->toContain('data-mt-ai');
+            file_put_contents($dir.'/'.$shot.'.html', $aiPage);
+        }
+    } finally {
+        config(['ai.providers.anthropic.key' => $tplKey]);
+        $tplDb->table('tenants')->where('id', 1)->update(['plan_id' => $tplPlans[0]]);
+        foreach ($tplPlans[1] as $siteId => $planId) {
+            $tplDb->table('sites')->where('id', $siteId)->update(['plan_id' => $planId]);
+        }
+        $tplDb->table('plans')->where('name', 'like', 'AI words %')->delete();
+        if ($tplEnglish) {
+            $tplDb->table('site_locales')->where('site_id', 1)->where('locale', 'en')->delete();
+        }
+        app(Tenancy::class)->enter(1, fn () => app(App\Modules\Tenancy\Context\SiteLocale::class)->forget());
+    }
     foreach (['email-tpl-edit' => 'pwchanged', 'email-tpl-system' => 'ntf_contact'] as $shot => $key) {
         $lw = app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(EmailTemplates::class, ['fromName' => 'Công ty Demo', 'fromAddress' => 'hop@congtydemo.vn'])
             ->call('open', $key)->assertSet('editing', $key));
@@ -2191,6 +2229,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         ->prefix('admin/_preview-fault')->group(function (): void {
             Route::get('/boom', fn () => throw new RuntimeException('preview fault'));
             Route::get('/busy', fn () => throw new ThrottleRequestsException('Too Many Attempts.', null, ['Retry-After' => 30]));
+            Route::get('/locked', fn () => throw new ModuleNotEnabled('catalog'));
         });
     $viewer = User::factory()->create(['name' => 'Lê Văn Xem']);
     app(Tenancy::class)->enter(1, fn () => grantRole($viewer, 'media-viewer', ['media.view']));
@@ -2205,6 +2244,20 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $html = $this->actingAs($who)->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertStatus($status)->getContent();
         expect($html)->toContain('data-te-page=');
         file_put_contents($dir.'/'.$name.'.html', $html);
+    }
+    // A section outside the plan while the platform invites upgrades: the lock, its benefit and «Xem gói nâng cấp»
+    $invited = app(UpgradeInvitation::class)->isOn();
+    $mailbox = config('support.mailbox');
+    try {
+        app(UpgradeInvitation::class)->set(true);
+        config(['support.mailbox' => 'help@example.test']);
+        $this->flushSession();
+        $html = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/_preview-fault/locked')->assertForbidden()->getContent();
+        expect($html)->toContain('data-te-page="lock"', e(__('admin.plan_lock.cta')));
+        file_put_contents($dir.'/error-lock-offer.html', $html);
+    } finally {
+        app(UpgradeInvitation::class)->set($invited);
+        config(['support.mailbox' => $mailbox]);
     }
     // "Nhờ cấp quyền" pressed: the button reads "Đã gửi yêu cầu" and the green line says who was told
     $this->flushSession();
