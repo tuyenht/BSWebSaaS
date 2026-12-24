@@ -7,6 +7,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -549,6 +550,23 @@ it('never says visitors see a price on a website that shows none', function (): 
         ->assertDontSee('Khách thấy:')
         ->assertDontSee('Đang áp dụng')
         ->assertSee('Có — không kèm giá, nút “Yêu cầu báo giá”');
+});
+
+it('quotes the button of the language being edited', function (): void {
+    $user = priceManager();
+    $ulid = app(Tenancy::class)->enter(1, function (): string {
+        SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+        priceDisplay(['contact_label' => ['vi' => 'Hỏi giá', 'en' => 'Ask us']]);
+
+        return priceProduct(['status' => 'published', 'published_at' => now()])->ulid;
+    });
+
+    $this->actingAs($user)->get("http://a.test/admin/catalog/{$ulid}/edit")->assertOk()
+        ->assertSee(__('catalog.ed.seen_ask', ['button' => 'Hỏi giá']));
+    $this->flushSession();
+    $this->actingAs($user)->get("http://a.test/admin/catalog/{$ulid}/edit?locale=en")->assertOk()
+        ->assertSee(__('catalog.ed.seen_ask', ['button' => 'Ask us']))
+        ->assertDontSee(__('catalog.ed.seen_ask', ['button' => 'Hỏi giá']));
 });
 
 it('says under the stock what the website does with it', function (array $display, array $shown): void {

@@ -8437,7 +8437,7 @@
     "catalog.ed.fold_keep": "切换模式时，已输入的价格会保留。",
     "catalog.ed.fold_settings": "打开 设置 › 产品",
     "catalog.ed.fold_open": "展开价格栏",
-    "catalog.ed.fold_intro": "展示模式：在此输入的价格会保留，网站切换到销售模式后访客才能看到。",
+    "catalog.ed.fold_intro": "展示模式：在此输入的价格会保留，网站显示参考价格或切换到销售模式后访客才能看到。",
     "catalog.ed.fold_close": "收起",
     "catalog.copy_path": "复制地址",
     "catalog.menu_trash": "移入回收站",

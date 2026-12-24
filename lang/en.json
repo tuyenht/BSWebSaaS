@@ -8437,7 +8437,7 @@
     "catalog.ed.fold_keep": "Prices entered are kept when the mode changes.",
     "catalog.ed.fold_settings": "Open Settings › Products",
     "catalog.ed.fold_open": "Show the price fields",
-    "catalog.ed.fold_intro": "Showcase mode: prices entered here are kept; visitors see them once the website switches to Selling.",
+    "catalog.ed.fold_intro": "Showcase mode: prices entered here are kept; visitors see them once the website shows a reference price or switches to Selling.",
     "catalog.ed.fold_close": "Fold",
     "catalog.copy_path": "Copy the address",
     "catalog.menu_trash": "Move to the Trash",

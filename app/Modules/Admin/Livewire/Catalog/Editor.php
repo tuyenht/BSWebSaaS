@@ -433,7 +433,7 @@ final class Editor extends Component
         $catalog = app(CatalogMode::class);
         $this->selling = ! $catalog->isBrochure();
         $this->priced = $catalog->showsPrice();
-        $this->button = $catalog->buttonWords(app(SiteLocale::class)->default());
+        $this->button = $catalog->buttonWords($this->locale);
         $this->stockWords = $this->stockHints($catalog);
         $this->multiLocale = count(app(SiteLocale::class)->enabled()) > 1;
         $this->open($ulid);

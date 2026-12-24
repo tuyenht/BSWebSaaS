@@ -294,12 +294,19 @@ it('prints the second language\'s own button words on that language\'s page', fu
         ->and(offerGet('/khuon-con'))->toContain('>Hỏi giá</a>')->not->toContain('Ask us');
 });
 
-it('leads to no product list when every product is sold out and hidden', function (): void {
+it('gives no link to a product list that would be empty, and the list itself says it has no products', function (): void {
     $site = offerSite();
-    app(Tenancy::class)->enter($site, fn () => Product::query()->update(['stock' => 0]));
+    app(Tenancy::class)->enter($site, function (): void {
+        Product::query()->update(['stock' => 0]);
+        StorefrontCards::category('Khuôn dập', 'khuon-dap', Taxonomy::query()->whereHas('translations', fn ($q) => $q->where('slug', 'san-pham'))->firstOrFail());
+    });
+    $link = fn (): ?string => app(Tenancy::class)->enter($site, fn (): ?string => app(ProductIndexLink::class)->for('vi'));
     offerSettings($site, 'commerce', ['out_of_stock' => 'show']);
-    app(Tenancy::class)->enter($site, fn () => expect(app(ProductIndexLink::class)->hasPublishedProducts())->toBeTrue());
+    expect($link())->toEndWith('/san-pham');
 
     offerSettings($site, null, ['out_of_stock' => 'hide']);
-    app(Tenancy::class)->enter($site, fn () => expect(app(ProductIndexLink::class)->hasPublishedProducts())->toBeFalse());
+    expect($link())->toBeNull();
+    foreach (['/san-pham', '/khuon-dap'] as $path) {
+        expect(offerGet($path))->toContain(__('storefront.no_products'))->not->toContain('<article class="sf-card');
+    }
 });

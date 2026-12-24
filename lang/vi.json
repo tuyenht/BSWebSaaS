@@ -8437,7 +8437,7 @@
     "catalog.ed.fold_keep": "Giá đã nhập vẫn được giữ khi đổi chế độ.",
     "catalog.ed.fold_settings": "Mở Cài đặt › Sản phẩm",
     "catalog.ed.fold_open": "Mở khối giá",
-    "catalog.ed.fold_intro": "Chế độ Giới thiệu: giá nhập ở đây được giữ, khách chỉ thấy khi website chuyển sang Bán hàng.",
+    "catalog.ed.fold_intro": "Chế độ Giới thiệu: giá nhập ở đây được giữ, khách chỉ thấy khi website hiện giá tham khảo hoặc chuyển sang Bán hàng.",
     "catalog.ed.fold_close": "Gập lại",
     "catalog.copy_path": "Sao chép đường dẫn",
     "catalog.menu_trash": "Chuyển vào Thùng rác",

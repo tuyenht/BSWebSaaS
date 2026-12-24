@@ -8437,7 +8437,7 @@
     "catalog.ed.fold_keep": "入力した価格はモードを変えても保持されます。",
     "catalog.ed.fold_settings": "設定 › 商品を開く",
     "catalog.ed.fold_open": "価格欄を開く",
-    "catalog.ed.fold_intro": "紹介モード: ここで入力した価格は保持され、サイトが販売モードになるとお客様に表示されます。",
+    "catalog.ed.fold_intro": "紹介モード: ここで入力した価格は保持され、サイトで参考価格を表示するか、販売モードに切り替えるとお客様に表示されます。",
     "catalog.ed.fold_close": "折りたたむ",
     "catalog.copy_path": "アドレスをコピー",
     "catalog.menu_trash": "ごみ箱に移動",
