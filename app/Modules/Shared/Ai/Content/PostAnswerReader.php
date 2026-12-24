@@ -63,10 +63,10 @@ final class PostAnswerReader
     {
         $list = self::fields($answer, ['rows'])['rows'] ?? null;
         if (! is_array($list) || ! array_is_list($list)) {
-            return new PostReading(null, ['Answer with `rows`, a list, and nothing else.']);
+            return PostReading::refused(['Answer with `rows`, a list, and nothing else.']);
         }
         if (count($list) < PostOutline::MIN_ROWS || count($list) > PostOutline::MAX_ROWS) {
-            return new PostReading(null, ['The outline has '.count($list).' rows: write '.PostOutline::MIN_ROWS.' to '.PostOutline::MAX_ROWS.'.']);
+            return PostReading::refused(['The outline has '.count($list).' rows: write '.PostOutline::MIN_ROWS.' to '.PostOutline::MAX_ROWS.'.']);
         }
         $problems = [];
         $rows = [];
@@ -77,7 +77,7 @@ final class PostAnswerReader
             }
         }
         if ($problems !== []) {
-            return new PostReading(null, $problems);
+            return PostReading::refused($problems);
         }
 
         // every ticked part has its one row, and no other part has any
@@ -101,7 +101,7 @@ final class PostAnswerReader
 
         return $problems === []
             ? new PostReading(new WrittenOutline($outline, $figures = PostFigures::unsupported($brief->material(), $texts)), [], $figures)
-            : new PostReading(null, $problems);
+            : PostReading::refused($problems);
     }
 
     /**
@@ -112,10 +112,10 @@ final class PostAnswerReader
     {
         $list = self::fields($answer, ['blocks'])['blocks'] ?? null;
         if (! is_array($list) || ! array_is_list($list) || $list === []) {
-            return new PostReading(null, ['Answer with `blocks`, a list that is not empty, and nothing else.']);
+            return PostReading::refused(['Answer with `blocks`, a list that is not empty, and nothing else.']);
         }
         if (count($list) > self::BLOCKS) {
-            return new PostReading(null, ['The section has '.count($list).' blocks: write at most '.self::BLOCKS.'.']);
+            return PostReading::refused(['The section has '.count($list).' blocks: write at most '.self::BLOCKS.'.']);
         }
         $row = $outline->rows[$index];
         $allowed = self::kinds($brief, $row);
@@ -128,7 +128,7 @@ final class PostAnswerReader
             }
         }
         if ($problems !== []) {
-            return new PostReading(null, $problems);
+            return PostReading::refused($problems);
         }
         $has = static fn (PostBlockKind $kind): bool => array_filter($blocks, static fn (PostBlock $block): bool => $block->kind === $kind) !== [];
         if ($row->extra !== null && ! $has($row->extra->block())) {
@@ -152,7 +152,7 @@ final class PostAnswerReader
 
         return $problems === []
             ? new PostReading(new WrittenSection($blocks, $figures = PostFigures::unsupported($material, $texts)), [], $figures)
-            : new PostReading(null, $problems);
+            : PostReading::refused($problems);
     }
 
     /**
@@ -166,7 +166,7 @@ final class PostAnswerReader
         $titles = $fields === null ? null : self::texts($fields['titles'], 'Title', self::TITLE_MAX, $problems);
         $excerpt = $fields === null ? null : self::text($fields['excerpt'], 'The excerpt', self::EXCERPT_MAX, $problems);
         if ($titles === null || $excerpt === null) {
-            return new PostReading(null, $problems !== [] ? $problems : ['Answer with `titles`, a list of '.self::TITLES.' texts, and `excerpt`, a text, and nothing else.']);
+            return PostReading::refused($problems !== [] ? $problems : ['Answer with `titles`, a list of '.self::TITLES.' texts, and `excerpt`, a text, and nothing else.']);
         }
         if (count(array_unique(array_map(mb_strtolower(...), $titles))) !== self::TITLES || count($titles) !== self::TITLES) {
             $problems[] = 'Write exactly '.self::TITLES.' titles, each different.';
@@ -185,7 +185,7 @@ final class PostAnswerReader
 
         return $problems === []
             ? new PostReading(new WrittenFinish($titles, $excerpt, $figures = PostFigures::unsupported($material, $texts)), [], $figures)
-            : new PostReading(null, $problems);
+            : PostReading::refused($problems);
     }
 
     /**

@@ -48,7 +48,12 @@ final readonly class PostOutline
         }
         $words = array_map(static fn (PostOutlineRow $row): int => self::bounded(intdiv($row->words * $asked, $sum)), $this->rows);
         // what rounding and the bounds left over goes to the longest row
-        $longest = array_search(max($words), $words, true);
+        $longest = 0;
+        foreach ($words as $i => $count) {
+            if ($count > $words[$longest]) {
+                $longest = $i;
+            }
+        }
         $words[$longest] = self::bounded($words[$longest] + $asked - array_sum($words));
 
         return new self(array_map(static fn (PostOutlineRow $row, int $count): PostOutlineRow => $row->withWords($count), $this->rows, $words));
