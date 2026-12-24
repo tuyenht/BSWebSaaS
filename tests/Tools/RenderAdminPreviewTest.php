@@ -401,12 +401,13 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
             'name' => 'Phạm Thị Lan', 'phone' => '0915 668 383', 'company' => 'Công ty TNHH Cơ khí Bình Minh', 'service' => 'cnc',
             'details' => "Trục inox 304, 40 cái.\nCần giao trong tháng 12.", 'consent' => 'Tôi đồng ý cho website lưu thông tin liên hệ.',
         ]]);
-        // «Tệp đính kèm»: two drawings kept and a file whose bytes are not what its name says
+        // «Tệp đính kèm»: two drawings kept, a file whose bytes are not what its name says, and a CV with the day it goes
         Storage::fake('leads');
         $store = app(StoreLeadFile::class);
         $store->handle($lead, 'drawing', 'cad', UploadedFile::fake()->createWithContent('truc-inox-304.step', "ISO-10303-21;\n".str_repeat('x', 2_500_000)));
         $store->handle($lead, 'drawing', 'cad', UploadedFile::fake()->createWithContent('ban-ve-lap-rap.pdf', "%PDF-1.4\n".str_repeat('x', 880_000)));
         $store->handle($lead, 'drawing', 'cad', UploadedFile::fake()->createWithContent('bang-gia.dwg', 'MZ'));
+        $store->handle($lead, 'drawing', 'cv', UploadedFile::fake()->createWithContent('cv-pham-thi-lan.pdf', "%PDF-1.4\n".str_repeat('x', 420_000)), 6);
 
         return $lead;
     });
@@ -419,7 +420,8 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $erase = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($owner)->test(Inbox::class, ['ulid' => $lead->ulid])
         ->call('askErase', $lead->ulid)->assertSet('eraseOpen', true)->html());
     expect($erase)->toContain('role="alertdialog"', e(__('leads.erase_title', ['name' => 'Phạm Thị Lan'])));
-    expect($leadPage)->toContain(e(__('leads.files_title', ['n' => 3])), 'truc-inox-304.step', e(__('leads.file_bad')), e(__('leads.file_download')));
+    expect($leadPage)->toContain(e(__('leads.files_title', ['n' => 4])), 'truc-inox-304.step', e(__('leads.file_bad')), e(__('leads.file_download')),
+        e(__('leads.file_delete_ask')), e(__('leads.file_delete_aria', ['name' => 'cv-pham-thi-lan.pdf'])));
     file_put_contents($dir.'/lead-erase.html', str_replace('</body>', $erase.'</body>', $leadPage));
     // «Chuyển vào Thùng rác» on the lead being read: the message with «Hoàn tác»; then the Trash tab
     // (each row with its days left) and a lead in it, with its band and «Khôi phục».
@@ -456,6 +458,18 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         ->call('addField', 'file')->html());
     expect($fileField)->toContain(e(__('form_builder.file_accept')), e(__('form_builder.file_bigger')));
     file_put_contents($dir.'/form-builder-file.html', str_replace('</body>', $fileField.'</body>', (string) file_get_contents($dir.'/form-builder-edit.html')));
+    // A field that takes CVs, saved without the keeping period it asks for: the select with its message.
+    $kinds = config('forms.file_kinds');
+    config(['forms.file_kinds' => ['cad', 'cv', 'img']]);
+    $cvField = app(Tenancy::class)->enter(1, function () use ($owner, $quote): string {
+        $page = Livewire::actingAs($owner)->test(FormEditor::class, ['ulid' => $quote->ulid])->call('addField', 'file');
+        $i = count($page->get('fields')) - 1;
+
+        return $page->set("fields.{$i}.label", 'CV của bạn')->set("fields.{$i}.accept", 'cv')->call('save')->html();
+    });
+    config(['forms.file_kinds' => $kinds]);
+    expect($cvField)->toContain(e(__('form_builder.cv_keep_label')), e(__('form_builder.cv_keep_error')), e(__('form_builder.cv_kept_none')));
+    file_put_contents($dir.'/form-builder-cv.html', str_replace('</body>', $cvField.'</body>', (string) file_get_contents($dir.'/form-builder-edit.html')));
     // «Xóa» on the quote form: the question with its leads and «Tắt biểu mẫu» instead.
     $formsPage = (string) file_get_contents($dir.'/form-builder.html');
     $ask = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($owner)->test(FormList::class)
@@ -2536,5 +2550,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 242);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 243);
 });
