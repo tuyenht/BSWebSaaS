@@ -134,9 +134,9 @@ final class Billing extends Component
     }
 
     /**
-     * Asked while a save is under way: how it ended, or, past the last moment it could have, that it did not. Once
-     * the answer would not be kept any more, that is read from the stored details, and nothing is said when they do
-     * not tell it.
+     * Asked while a save is under way: how it ended. With no answer past the last moment it could have come, that is
+     * read from the stored details, and nothing is said when they do not tell it. A save told as failed is looked up
+     * there too: it may have broken once the details were stored.
      */
     public function answer(BuyerSave $saves): void
     {
@@ -150,7 +150,10 @@ final class Billing extends Component
             if ($waited <= BuyerSave::ANSWER_WITHIN) {
                 return;
             }
-            $outcome = $waited < BuyerSave::ANSWER_KEPT ? BuyerSave::FAILED : $this->traced($user);
+            $outcome = $this->traced($user);
+        } elseif ($outcome === BuyerSave::FAILED && $this->traced($user) === BuyerSave::SAVED) {
+            // it broke after the details were stored
+            $outcome = BuyerSave::SAVED;
         }
         $this->saving = null;
         $this->saved = $outcome;
