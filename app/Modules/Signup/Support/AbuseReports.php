@@ -6,6 +6,7 @@ namespace App\Modules\Signup\Support;
 
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Signup\Models\AbuseReport;
 use App\Modules\Signup\Notifications\AbuseReportNotification;
 use App\Modules\Tenancy\Context\SiteResolver;
@@ -137,12 +138,12 @@ final readonly class AbuseReports
     }
 
     /**
-     * Where the staff read about reports: the support mailbox, else the platform's own address. Null when
+     * Where the staff read about reports: the support address they set, else the server's mailbox or own address. Null when
      * neither is set, or when the platform has no outbox set up: a mail queued then could only fail.
      */
     public function mailbox(): ?string
     {
-        $to = trim(Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address')));
+        $to = app(PlatformBrand::class)->helpMailbox();
 
         return $to === '' || ! $this->mailer->canSendWith(null) ? null : $to;
     }

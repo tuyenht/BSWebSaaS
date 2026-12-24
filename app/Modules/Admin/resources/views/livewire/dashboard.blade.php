@@ -106,6 +106,9 @@
     // (a brand-new website finds «Gắn tên miền riêng» there first); put away, «Cần giúp?» brings it back.
     $ggOn = $google !== null && ! $startShow;
     $ggAway = $ggOn && $google['data'] !== null && $google['data']['put_away'];
+    // With no support channel set «Cần giúp?» promises none: it stays only for its «show again» buttons.
+    $helpSet = \App\Modules\Admin\Errors\SupportChannels::any($help);
+    $helpCard = $helpSet || ($start !== null && $startHidden) || $ggAway;
     $ringC = 2 * M_PI * 26;
     $ringDash = $steps === [] ? 0 : $ringC * $stepsDone / count($steps);
 
@@ -122,10 +125,10 @@
     $tileTone = ['draft' => '', 'pending' => 'warn', 'scheduled' => 'info', 'published' => 'ok'];
     $tileIcon = ['draft' => 'ri-draft', 'pending' => 'ri-inbox-unarchive', 'scheduled' => 'ri-calendar-schedule', 'published' => 'ri-global'];
 
-    // The guide's steps: the cards this member sees (the help card always), so it never names a hidden one.
+    // The guide's steps: the cards this member sees (help only with a way to reach it), so it never names a hidden one.
     $guideSteps = array_keys(array_filter([
         'todo' => $todoItems !== [] || $todoFailed, 'start' => $startShow, 'review' => $review !== null,
-        'returned' => $wr !== null && $wr['returned'] !== [], 'mine' => $mine !== null, 'quick' => $quick !== [], 'help' => true,
+        'returned' => $wr !== null && $wr['returned'] !== [], 'mine' => $mine !== null, 'quick' => $quick !== [], 'help' => $helpSet,
     ]));
 
     // The line under the name: today's picture of the website, its name in bold.
@@ -138,13 +141,22 @@
         :desc="$headDesc"
         :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('dashboard', __('admin.dashboard'), $guideSteps, $guideWorkflows)" />
 
+    {{-- The member's sign-in opened the paused website again (SiteReopenedNotice): said on one visit, until «Đã hiểu». --}}
+    @if ($reopened)
+        <x-bs-admin::alert color="success" role="status" data-state="site-reopened" class="border border-success-base/25"><div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <x-bs-admin::icon name="ri-checkbox-circle" class="size-ic shrink-0" />
+            <span class="min-w-0 flex-[1_1_15rem]"><b>{{ __('dash.reopened') }}</b> {{ __('dash.reopened_text') }}@if ($reopenedIdleDays !== null) {{ __('dash.reopened_idle', ['days' => $reopenedIdleDays]) }}@endif</span>
+            <x-bs-admin::button variant="outline" color="neutral" wire:click="ackReopened" class="max-w-full shrink-0"><span>{{ __('admin.hint.ok') }}</span></x-bs-admin::button>
+        </div></x-bs-admin::alert>
+    @endif
+
     {{-- The free trial near or at a limit (Support\Dashboard\TrialRoom). Every meter the member may see, each with its own state. --}}
     @if ($room !== null)
         @php
             $roomWord = $room['full'] ? 'full' : 'near';
             // Who runs the website but is offered no plan now is told only what they can do themselves.
             $roomWay = $roomManage && ! ($roomOffer && $help['mailto'] !== '') ? '_own' : '';
-            $roomLabels = ['entries' => __('dash.tr_entries'), 'products' => __('dash.m_prod'), 'storage' => __('dash.tr_storage')];
+            $roomLabels = ['entries' => __('dash.tr_entries'), 'products' => __('dash.m_prod'), 'storage' => __('dash.st_label')];
             $roomBar = ['ok' => 'bg-primary', 'warn' => 'bg-warning', 'full' => 'bg-danger'];
         @endphp
         <section class="{{ $card }}" aria-labelledby="tq-h-tr" data-state="trial-room" data-k="{{ $roomWord }}">
@@ -157,9 +169,8 @@
                 <div class="grid w-full grid-cols-[repeat(auto-fit,minmax(min(100%,12.5rem),1fr))] gap-x-5 gap-y-3">
                     @foreach ($room['rows'] as $row)
                         @php
-                            $unit = $row['key'] === 'storage' ? '_mb' : '';
-                            $rowValue = __('dash.tr_value'.$unit, ['used' => $row['used'], 'limit' => $row['limit']]);
-                            $rowSay = $row['state'] === 'full' ? __('dash.tr_row_full') : __('dash.tr_left'.$unit, ['left' => $row['left']]);
+                            $rowValue = __('dash.tr_value', ['used' => $row['used'], 'limit' => $row['limit']]);
+                            $rowSay = $row['state'] === 'full' ? __('dash.tr_row_full') : __($row['key'] === 'storage' ? 'dash.tr_left_size' : 'dash.tr_left', ['left' => $row['left']]);
                         @endphp
                         <div class="flex min-w-0 flex-col gap-1.5" data-meter="{{ $row['key'] }}" data-k="{{ $row['state'] }}">
                             <div class="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-body">
@@ -260,12 +271,12 @@
     @if ($ggOn && ! $ggAway)
         @include('admin::partials.google-steps', [
             'gg' => $google['data'], 'ggId' => 'tq-h-gg', 'ggHidMsg' => __('admin.gsteps.hidden_text_dash'),
-            'ggSeoUrl' => route('admin.settings.seo'), 'ggDomainUrl' => $google['domains'], 'ggRestoreHere' => false,
+            'ggSeoUrl' => route('admin.settings.seo'), 'ggSitemapUrl' => route('admin.settings.seo', ['open' => 'sitemap']), 'ggDomainUrl' => $google['domains'], 'ggRestoreHere' => false,
         ])
     @endif
 
     {{-- Thẻ số liệu (board 02's figure row): «Trang», «Bài viết», «Sản phẩm», «Khách liên hệ · 7 ngày»
-         for whoever may open their lists, then «Dung lượng thư viện» for whoever runs the website's
+         for whoever may open their lists, then «Dung lượng đã dùng» for whoever runs the website's
          settings. A card is locked while the website lacks its module; a failed read shows «Thử lại».
          The columns follow the number of cards, as the board's `tq-stats[data-n]` does. --}}
     @php
@@ -410,6 +421,7 @@
     @endif
 
     {{-- Làm nhanh · Cần giúp? --}}
+    @if ($quick !== [] || $helpCard)
     <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16.25rem),1fr))] items-start gap-4">
         @if ($quick !== [])
             <section class="{{ $card }}" aria-labelledby="tq-h-quick" data-guide="dash-quick">
@@ -423,20 +435,14 @@
                 </div>
             </section>
         @endif
-        <section class="{{ $card }}" aria-labelledby="tq-h-help" data-guide="dash-help">
+        @if ($helpCard)
+        <section class="{{ $card }}" aria-labelledby="tq-h-help" @if ($helpSet) data-guide="dash-help" @endif>
             <div class="{{ $ch }}"><h2 id="tq-h-help" class="{{ $h2 }}">{{ __('dash.help_title') }}</h2></div>
             <div class="flex min-w-0 flex-col gap-2 p-4">
-                <p class="{{ $ts }}">{{ __('dash.help_text') }}</p>
-                @foreach ([['tel', 'phone', 'ri-phone', 'dash.help_call', false], ['zaloHref', 'zalo', 'ri-chat-3', 'dash.help_zalo', true], ['mailto', 'email', 'ri-mail', 'dash.help_mail', false]] as [$href, $value, $icon, $label, $blank])
-                    @if ($help[$href] !== '')
-                        <a href="{{ $help[$href] }}" @if ($blank) target="_blank" rel="noopener" @endif
-                           class="flex min-h-hit min-w-0 items-center gap-2.5 rounded-md border border-border px-3 py-2 text-text transition-colors hover:bg-surface-hover hover:text-text-strong">
-                            <x-bs-admin::icon :name="$icon" class="size-[calc(1.0625rem+var(--user-text-boost))] shrink-0 text-primary-text" />
-                            <span class="min-w-0 flex-auto">{{ __($label) }}</span>
-                            <strong class="text-right font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $help[$value] }}</strong>
-                        </a>
-                    @endif
-                @endforeach
+                @if ($helpSet)
+                    <p class="{{ $ts }}">{{ __('dash.help_text') }}</p>
+                    <x-bs-admin::support-rows :help="$help" />
+                @endif
                 @if ($start !== null && $startHidden)
                     <button type="button" wire:click="showStart" wire:loading.attr="disabled" wire:target="showStart"
                             class="min-h-hit self-start px-1 text-body font-semibold text-primary-text underline underline-offset-2">{{ __('dash.start_show') }}</button>
@@ -447,7 +453,9 @@
                 @endif
             </div>
         </section>
+        @endif
     </div>
+    @endif
 
     {{-- Duyệt bài · Bài của tôi · Nội dung gần đây --}}
     @if ($review !== null || $mine !== null || $recent !== null)

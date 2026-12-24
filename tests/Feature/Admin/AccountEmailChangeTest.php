@@ -4,9 +4,14 @@ use App\Modules\Admin\Livewire\Account;
 use App\Modules\Admin\Notifications\EmailChangeCodeNotification;
 use App\Modules\Admin\Notifications\EmailChangedNotification;
 use App\Modules\Admin\Support\EmailChange;
+use App\Modules\Admin\Support\EmailChangeReversals;
 use App\Modules\Admin\Support\EmailOtp;
+use App\Modules\Admin\Support\MailHostGuard;
+use App\Modules\Admin\Support\PlatformSettings;
+use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\SignedInDevices;
+use App\Modules\Identity\Models\EmailChangeReversal;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\TwoFactor\TwoFactorService;
@@ -18,6 +23,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Cache\RateLimiter as CacheRateLimiter;
 use Illuminate\Http\Request;
 use Illuminate\Notifications\AnonymousNotifiable;
+use Illuminate\Notifications\ChannelManager;
 use Illuminate\Redis\RedisManager;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
@@ -31,6 +37,7 @@ use Illuminate\Support\Str;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
 use PragmaRX\Google2FA\Google2FA;
+use Tests\Fixtures\RecordingQueue;
 
 /*
  * Changing the sign-in email from My account. Besides the password the member passes the second
@@ -160,6 +167,52 @@ it('changes the email after the password, a code to the current address and a co
         ->and($rows[0]->actor_label)->toBe($old)
         ->and(json_decode((string) $rows[0]->meta, true))->toBe(['fields' => ['email']])
         ->and(json_encode($rows[0]))->not->toContain($new);
+
+    // the old address's right to undo the change is stored with it
+    $reversal = EmailChangeReversal::query()->where('user_id', $user->id)->sole();
+    expect($reversal->old_email)->toBe($old)
+        ->and($reversal->new_email)->toBe($new)
+        ->and($reversal->used_at)->toBeNull();
+});
+
+it('keeps the first address\'s right alone when the member moves the account back on this page', function (): void {
+    $user = emMember();
+    $old = $user->email;
+    $new = emNewAddress();
+    $move = function (User $user, string $to): void {
+        Notification::fake();
+        app(Tenancy::class)->enter(1, fn () => emToLastStep($user, $to)->set('emailCode', emCode($to))->call('confirmEmailChange')
+            ->assertHasNoErrors()->assertSet('emailStep', 0));
+    };
+
+    $move($user, $new);
+    expect($user->fresh()->email)->toBe($new);
+    $move($user->fresh(), $old);
+
+    $request = EmailChangeReversal::query()->where('user_id', $user->id)->sole();
+    expect($user->fresh()->email)->toBe($old)
+        ->and($request->old_email)->toBe($old)
+        ->and($request->used_at)->toBeNull()
+        ->and(emAudit('identity.email.changed', $user))->toHaveCount(2);
+});
+
+it('changes the email, and puts it on record, when the notice to the old address cannot be queued', function (): void {
+    Exceptions::fake();
+    $user = emMember();
+    $new = emNewAddress();
+
+    app(Tenancy::class)->enter(1, function () use ($user, $new): void {
+        $page = emToLastStep($user, $new);
+        $code = emCode($new);
+        Notification::swap(new ChannelManager(app())); // the real one again: the notice must reach the queue
+        RecordingQueue::install()->fault = new RuntimeException('the queue is down');
+
+        $page->set('emailCode', $code)->call('confirmEmailChange')->assertHasNoErrors()->assertSet('emailStep', 0);
+    });
+
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'the queue is down');
+    expect($user->fresh()->email)->toBe($new)
+        ->and(emAudit('identity.email.notice_failed', $user))->toHaveCount(1);
 });
 
 it('masks the new address in the notice to the old one and says how to reach support', function (): void {
@@ -174,12 +227,73 @@ it('masks the new address in the notice to the old one and says how to reach sup
         ->and($notice->via(new AnonymousNotifiable))->toBe(['mail']);
 });
 
-it('asks for the authenticator app instead of a mailed code when it is on, and takes a recovery code once', function (): void {
+it('never gives a sender\'s address as the way to reach support', function (string $phone, string $sentence): void {
+    // no support mailbox set, and the worker still holds the sender of another website's mail
+    config(['support.mailbox' => '', 'support.phone' => $phone, 'mail.from.address' => 'info@another-website.test']);
+    $notice = new EmailChangedNotification('15/11/2026 09:30', 'n***@congty.vn');
+    $lines = app(Tenancy::class)->enter(1, fn () => $notice->toMail(new AnonymousNotifiable))->introLines;
+
+    expect(implode("\n", $lines))->toContain($sentence)->not->toContain('@another-website.test');
+})->with([
+    'a support phone is set' => ['0912 345 678', 'liên hệ hỗ trợ ngay: 0912 345 678.'],
+    'nothing is set' => ['', 'hãy báo ngay cho quản trị website.'],
+]);
+
+it('puts the undo button in the notice, with its hours, and leaves both out without a link', function (): void {
+    // the button goes only into a mail a stored outbox carries (UnsentMailLogTest has the other half)
+    config(['admin.encryption_key' => 'base64:'.base64_encode('0123456789abcdef0123456789abcdef')]);
+    app()->instance(MailHostGuard::class, new MailHostGuard(fn (string $host): array => ['93.184.216.34']));
+    app(PlatformSettings::class)->put('email', 'config', [
+        'method' => 'smtp_password', 'from_address' => 'no-reply@nen-tang.test',
+        'smtp' => ['host' => 'smtp.nen-tang.test', 'port' => 587, 'encryption' => 'tls', 'username' => 'relay', 'password' => SecretCipher::encrypt('pw')],
+    ]);
+    $notice = new EmailChangedNotification('09:30 15/11/2026', 'n***@congty.vn');
+    $draw = fn () => app(Tenancy::class)->enter(1, fn () => $notice->toMail(new AnonymousNotifiable));
+    $without = $draw();
+    $notice->notMeUrl = 'https://site.test/admin/email/not-me?token=abc';
+    $with = $draw();
+
+    expect($without->actionUrl)->toBeNull()
+        ->and($with->actionUrl)->toBe($notice->notMeUrl)
+        ->and($with->actionText)->toBe('Không phải tôi')
+        ->and(implode("\n", $with->introLines))->toContain(EmailChangeReversals::TTL_HOURS.' giờ')
+        ->and((string) $with->render())->toContain('token=abc');
+    DB::connection('pgsql_admin')->statement('truncate platform_settings restart identity cascade');
+});
+
+it('writes the notice in the language the member saved, not the one this browser is switched to', function (): void {
+    $user = emMember(['preferences' => ['locale' => 'ja']]);
+    $new = emNewAddress();
+    emToLastStep($user, $new)->set('emailCode', emCode($new))->call('confirmEmailChange')->assertSet('emailStep', 0);
+
+    expect(Notification::sent(new AnonymousNotifiable, EmailChangedNotification::class)->sole()->locale)->toBe('ja');
+});
+
+it('mails each change its own working link, and leaves the token out of the audit log', function (): void {
+    $user = emMember();
+    foreach ([1, 2] as $turn) {
+        $new = emNewAddress();
+        emToLastStep($user->fresh(), $new)->set('emailCode', emCode($new))->call('confirmEmailChange')->assertSet('emailStep', 0);
+    }
+
+    $links = Notification::sent(new AnonymousNotifiable, EmailChangedNotification::class)->pluck('notMeUrl')->unique();
+    expect($links)->toHaveCount(2);
+    foreach ($links as $link) {
+        parse_str((string) parse_url((string) $link, PHP_URL_QUERY), $query);
+        expect(app(EmailChangeReversals::class)->find((string) ($query['token'] ?? '')))->not->toBeNull()
+            ->and(DB::connection('pgsql_admin')->table('audit_logs')->whereRaw('meta::text like ?', ['%'.$query['token'].'%'])->exists())->toBeFalse();
+    }
+});
+
+it('asks for the authenticator app instead of a mailed code when it is on, and takes a recovery code once', function (int $hours, bool $known): void {
     $user = emWithApp(emMember());
+    // turned on long ago; the app of today was put in place $hours hours ago
+    $user->forceFill(['two_factor_confirmed_at' => now()->subDays(100), 'two_factor_secret_set_at' => now()->subHours($hours)])->save();
     $secret = (string) $user->two_factor_secret;
     $recovery = $user->two_factor_recovery_codes[0];
+    $new = emNewAddress();
 
-    app(Tenancy::class)->enter(1, function () use ($user, $secret, $recovery): void {
+    app(Tenancy::class)->enter(1, function () use ($user, $secret, $recovery, $new): void {
         $page = emPage($user)->call('openEmailChange')
             ->set('newEmail', emNewAddress())->set('emailPassword', 'old-password-123')
             ->call('startEmailChange')
@@ -192,13 +306,19 @@ it('asks for the authenticator app instead of a mailed code when it is on, and t
 
         // again, with a recovery code: it is used up
         $page->call('cancelEmailChange')->assertSet('emailStep', 0)->call('openEmailChange')
-            ->set('newEmail', emNewAddress())->set('emailPassword', 'old-password-123')->call('startEmailChange')
+            ->set('newEmail', $new)->set('emailPassword', 'old-password-123')->call('startEmailChange')
             ->set('emailUseRecovery', true)->set('emailFactorCode', ' '.Str::lower($recovery).' ')->call('verifyEmailFactor')
             ->assertHasNoErrors()->assertSet('emailStep', 3);
+        $page->set('emailCode', emCode($new))->call('confirmEmailChange')->assertHasNoErrors()->assertSet('emailStep', 0);
     });
 
-    expect($user->fresh()->two_factor_recovery_codes)->not->toContain($recovery);
-});
+    expect($user->fresh()->two_factor_recovery_codes)->not->toContain($recovery)
+        ->and($user->fresh()->email)->toBe($new)
+        // which app the account had is stored with the right to undo the change, as a hash, unless it
+        // was put in place too shortly before
+        ->and(EmailChangeReversal::query()->where('user_id', $user->id)->sole()->authenticator_hash)
+        ->toBe($known ? hash('sha256', 'email-change-authenticator|'.$secret) : null);
+})->with(['an app in place for 73 hours' => [73, true], 'an app moved here an hour ago' => [1, false]]);
 
 it('takes a recovery code issued before the 8-character form once, however it is typed', function (): void {
     $user = emWithApp(emMember());
@@ -320,10 +440,14 @@ it('refuses at the last step an address another account took meanwhile', functio
 
         $page->set('emailCode', emCode($new))->call('confirmEmailChange')
             ->assertHasErrors(['emailCode' => 'Không đổi được sang địa chỉ này. Nếu đó là tài khoản khác của bạn, hãy nhờ hỗ trợ.']);
+        // the signed-in account keeps nothing of the refused address
+        expect(auth()->user()?->email)->not->toBe($new)
+            ->and(auth()->user()?->isDirty())->toBeFalse();
     });
 
     expect(User::query()->where('email', $new)->count())->toBe(1)
-        ->and($user->fresh()->email)->not->toBe($new);
+        ->and($user->fresh()->email)->not->toBe($new)
+        ->and(EmailChangeReversal::query()->where('user_id', $user->id)->count())->toBe(0);
 });
 
 // ── the codes ─────────────────────────────────────────────────────────
@@ -1319,9 +1443,9 @@ it('drops the notice once the hour it named has come, and never says a code went
     app(Tenancy::class)->enter(1, function () use ($other): void {
         $page = emStart($other, emNewAddress())->assertSet('emailCap', 'entry');
         $this->travel(3)->minutes();
-        $page->call('$refresh')->assertSee('tạm chưa gửi được mã mới')->assertDontSee('đã gửi mã 6 số')
+        $page->call('$refresh')->assertSee('chưa có mã nào gửi tới email hiện tại')->assertDontSee('đã gửi mã 6 số')
             ->assertSet('emailCap', 'entry');
-        expect(emHint($page, 'ac-em-f-h'))->toBe(['text' => 'Không thấy thư? Xem thư mục Quảng cáo hoặc Thư rác, rồi bấm Gửi lại mã.', 'icon' => false]);
+        expect(emHint($page, 'ac-em-f-h'))->toBe(['text' => 'Chưa có mã nào để nhập. Bấm Gửi lại mã để nhận mã mới.', 'icon' => false]);
 
         $page->call('resendEmailCode')->assertSet('emailCap', '')->assertSee('đã gửi mã 6 số');
     });
@@ -1334,11 +1458,12 @@ it('does not make the code already mailed last longer when a resend is refused',
 
     app(Tenancy::class)->enter(1, function () use ($user, $new): void {
         $page = emToLastStep($user, $new);
+        $code = emCode($new); // read while it works: a mail past its time is no longer written
         emFillCap('account', $user, 3600);
         $this->travel(9)->minutes();
         $page->call('resendEmailCode')->assertSet('emailCap', 'resend');
         $this->travel(61)->seconds();
-        $page->set('emailCode', emCode($new))->call('confirmEmailChange')->assertSet('emailStep', 1);
+        $page->set('emailCode', $code)->call('confirmEmailChange')->assertSet('emailStep', 1);
     });
 
     expect($user->fresh()->email)->not->toBe($new);
@@ -1464,3 +1589,30 @@ it('draws «Đổi email» disabled, with the reason, while support staff are si
         expect(emTag($page, 'ac-em-open'))->toMatch('/\sdisabled(="[^"]*")?[\s>]/')->toContain('aria-describedby="ac-lockwhy"');
     });
 });
+
+it('says no code was mailed, never that one was, once a code can be asked for again', function (int $step): void {
+    $this->freezeSecond();
+    $user = emMember();
+    $new = emNewAddress();
+    $field = $step === 2 ? 'emailFactorCode' : 'emailCode';
+    if ($step === 2) {
+        emFillCap('account', $user, 600);
+        $page = emStart($user, $new);
+    } else {
+        $page = emStart($user, $new);
+        emFillCap('account', $user, 600);
+        $page->set('emailFactorCode', emCode($user->email))->call('verifyEmailFactor');
+    }
+    $page->assertSet('emailStep', $step)->assertSet('emailCap', 'entry');
+
+    $this->travel(590)->seconds();
+    $page->call('$refresh')->assertDontSee('Chưa có mã nào để nhập');
+    $this->travel(70)->seconds();
+    $page->call('$refresh');
+    $none = 'Chưa có mã nào để nhập. Bấm Gửi lại mã để nhận mã mới.';
+    expect(emHint($page, $step === 2 ? 'ac-em-f-h' : 'ac-em-code-h'))->toBe(['text' => $none, 'icon' => false]);
+    $page->assertSee($step === 2
+        ? 'Bước 2/3 · Xác nhận là bạn: chưa có mã nào gửi tới email hiện tại '.$user->email.'.'
+        : 'Bước 3/3 · Chưa có mã nào gửi tới email mới '.$new.'.')
+        ->call($step === 2 ? 'verifyEmailFactor' : 'confirmEmailChange')->assertHasErrors($field)->assertSee($none);
+})->with(['the current address' => 2, 'the new address' => 3]);

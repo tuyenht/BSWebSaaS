@@ -33,4 +33,59 @@ return [
         ],
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Past due days
+    |--------------------------------------------------------------------------
+    |
+    | How many days after its period ended the customer of a website's plan has to pay its renewal: the day
+    | they are told the plan ends (Billing\Actions\RollPeriod). It is promised when the plan falls past due
+    | and kept on the subscription: a new number here reaches only the promises made after it, never a day
+    | already told. The day moves later only when its reminder goes out late, and is taken back when the
+    | customer cannot pay from that day on; they are promised a new one once they can.
+    |
+    | An unpaid plan ends some days after the day told, once staff have had the time to confirm a transfer
+    | made before it (RollPeriod::STAFF_DAYS, 7); the mails do not mention these days. The two together stay
+    | under 28 days, the shortest month, so a plan payable from the start never owes two periods. Fixed here,
+    | changed by a reviewed change only: it is a rule of the platform, not a setting.
+    |
+    */
+
+    'past_due_days' => 14,
+
+    /*
+    |--------------------------------------------------------------------------
+    | Promotions
+    |--------------------------------------------------------------------------
+    |
+    | The platform's own promotions on what it sells (Billing\Actions\SubmitPromotion). Percents are in basis
+    | points (5000 = 50 %).
+    |
+    | - approval_over_bp, approval_over_budget_vnd: a promotion with a benefit of more than this percent (an
+    |   amount counts as ceiling_bp, the most it can take off), with a budget above this amount, or with no
+    |   budget waits for a super admin who neither created nor submitted it, nor last set its terms. One at
+    |   exactly these numbers runs at once.
+    | - ceiling_bp: the most a discount may take off without a legal basis on file. A percent above it is
+    |   approved only with that basis written down. Above approval_over_bp, every amount waits too.
+    |   A running promotion follows today's number: a percent without a legal basis on file, and every amount,
+    |   never passes this percent of what it is taken off, whoever approved it. A percent with a legal basis
+    |   does not follow it. Lowering approval_over_bp changes no running percent (it says who approves at
+    |   submission); an amount that needed no approval never passes it either, so raising the ceiling does
+    |   not widen one.
+    | - code_attempts, code_window_seconds: how many codes that do not work may be typed within how long.
+    |
+    | A number missing here reads as 0, the strict side: every promotion then waits, and a discount held to
+    | the number gives nothing. Fixed here, changed by a reviewed change only: these are rules of the platform,
+    | not settings.
+    |
+    */
+
+    'promotions' => [
+        'approval_over_bp' => 5000,
+        'approval_over_budget_vnd' => 50_000_000,
+        'ceiling_bp' => 5000,
+        'code_attempts' => 10,
+        'code_window_seconds' => 900,
+    ],
+
 ];

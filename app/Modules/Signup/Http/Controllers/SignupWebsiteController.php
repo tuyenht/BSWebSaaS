@@ -8,11 +8,13 @@ use App\Modules\Admin\Support\Sites\SiteWizard;
 use App\Modules\Admin\Theme\AdminBrandColor;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Signup\Actions\CompleteSignup;
 use App\Modules\Signup\Actions\RetrySignupWebsite;
 use App\Modules\Signup\Data\SignupCompletion;
 use App\Modules\Signup\Data\SignupWebsite;
+use App\Modules\Signup\Http\Middleware\GuardSignupHost;
 use App\Modules\Signup\Support\PendingSignups;
 use App\Modules\Signup\Support\SignupHandoff;
 use App\Modules\Signup\Support\SignupMade;
@@ -164,7 +166,16 @@ final readonly class SignupWebsiteController
         $hostname = $record['hostname'] ?? null;
         $ready = $state === SignupProgress::READY && is_string($hostname);
         $fresh = $made['at'] !== null && $made['at'] > now()->subMinutes(SignupHandoff::ISSUE_MINUTES)->getTimestamp();
+        $handoff = $ready && $fresh && $notice !== 'handoff_refused';
+        if ($handoff) {
+            // the form of «Mở trang quản trị» is answered by a redirect to the new website
+            $request->attributes->set(GuardSignupHost::FORM_TARGETS, ['https://'.$hostname]);
+        }
         $prefix = trim(Cast::string(config('admin.prefix', 'admin')), '/');
+        // 4b names the account's email in its text, 4d and 4h in the header
+        $named = $state === SignupProgress::FAILED && in_array($reason, ['trial_used', 'account_gone'], true);
+        $user = $ready || $named ? User::query()->whereKey($made['user'])->first(['id', 'email', 'password']) : null;
+        $email = $ready || $named ? Cast::string($user?->email) : null;
 
         // the page shows the account's email and its website's address: never kept by a browser or a cache
         $page = response()->view('signup::progress', [
@@ -173,10 +184,13 @@ final readonly class SignupWebsiteController
             'retryable' => $state === SignupProgress::FAILED && in_array($reason, SignupProgress::RETRYABLE, true) && $input !== null,
             'input' => $input,
             'hostname' => $hostname,
-            'email' => $ready ? Cast::string(User::query()->whereKey($made['user'])->value('email')) : null,
+            'email' => $ready ? $email : null,
+            'accountEmail' => $named && $email !== '' ? $email : null,
             // «Mở trang quản trị» signs in by a one-time link while one may still be issued; after that
             // (or once it was refused) it leads to the website's own sign-in page
-            'handoff' => $ready && $fresh && $notice !== 'handoff_refused',
+            'handoff' => $handoff,
+            // 4k: refused, for an account made with Google (it has no password): sign in with Google instead
+            'unopened' => $ready && $notice === 'handoff_refused' && $user?->getAuthPassword() === '',
             'signInAt' => $ready ? 'https://'.$hostname.'/'.$prefix.'/login' : null,
             'notice' => is_string($notice) ? $notice : null,
             'base' => SiteWizard::base(),
@@ -184,7 +198,7 @@ final readonly class SignupWebsiteController
             'supportTel' => SafeLink::tel(config('signup.support_phone')),
             'supportUrl' => SignupController::url('signup.support_url'),
             'accountSignInUrl' => SignupController::url('signup.sign_in_url'),
-            'brand' => Cast::string(config('admin.brand.name')),
+            'brand' => app(PlatformBrand::class)->name(),
             'brandTokens' => AdminBrandColor::cssVariables(config('admin.brand.color')),
             // the header of step 4 has no «Đã có tài khoản? Đăng nhập» (board 4a–4c)
             'signInUrl' => null,
@@ -244,7 +258,7 @@ final readonly class SignupWebsiteController
      * «Mở trang quản trị»: sends the browser to its new website with a one-time sign-in link (a GET on the
      * website's host, which the link leaves at once), bound to this browser. Refused unless the website is
      * ready and is the customer's, the account is the session's own and may be handed off, and it was
-     * made less than SignupHandoff::ISSUE_MINUTES ago (later, the customer signs in with their password).
+     * made less than SignupHandoff::ISSUE_MINUTES ago (later, the customer signs in the way they signed up).
      */
     public function handoff(Request $request): RedirectResponse
     {

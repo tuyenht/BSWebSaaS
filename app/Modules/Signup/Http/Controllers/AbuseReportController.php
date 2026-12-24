@@ -7,6 +7,7 @@ namespace App\Modules\Signup\Http\Controllers;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Admin\Theme\AdminBrandColor;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Signup\Support\AbuseReportKind;
 use App\Modules\Signup\Support\AbuseReportResult;
 use App\Modules\Signup\Support\AbuseReports;
@@ -68,7 +69,7 @@ final readonly class AbuseReportController
             'state' => in_array($state, [self::SENT, self::FAILED, self::LIMIT, self::WEBSITE_LIMIT, self::TOO_FAST], true) ? $state : null,
             'action' => route('signup.report.send', self::address($request)),
             'kinds' => AbuseReportKind::cases(),
-            'brand' => Cast::string(config('admin.brand.name')),
+            'brand' => app(PlatformBrand::class)->name(),
             'brandTokens' => AdminBrandColor::cssVariables(config('admin.brand.color')),
             'turnstileKey' => $state !== self::SENT && $this->turnstile->active() ? Cast::string(config('services.turnstile.site_key')) : null,
             'signInUrl' => null,

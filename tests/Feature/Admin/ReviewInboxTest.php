@@ -252,8 +252,19 @@ it('says plainly when there is nothing to review', function (): void {
 
         Livewire::actingAs($reviewer->fresh())
             ->test(ReviewInbox::class)->set('tab', 'queue')
+            ->assertSee(__('admin.inbox.empty_title'))
             ->assertSee(__('admin.inbox.empty_queue'))
-            ->assertDontSee(__('admin.inbox.no_match'));
+            ->assertDontSee(__('admin.inbox.no_match'))
+            // An empty tab shows the way to the other one, and a search with no match shows how to clear it.
+            ->assertSee(__('admin.inbox.see_mine'))
+            ->assertSeeHtml("wire:click=\"setTab('mine')\"")
+            ->call('setTab', 'mine')
+            ->assertSee(__('admin.inbox.empty_mine'))
+            ->assertSee(__('admin.inbox.see_queue'))
+            ->assertSeeHtml("wire:click=\"setTab('queue')\"")
+            ->set('search', 'không có bài này')
+            ->assertSee([__('admin.inbox.no_match'), __('admin.inbox.empty_pick_title')])
+            ->assertDontSee(__('admin.inbox.see_queue'));
     });
 });
 
@@ -948,6 +959,21 @@ it('opens on «Giao cho tôi», with that tab before «Hàng chờ duyệt», an
     });
 });
 
+it('opens «Giao cho tôi» for a tab it does not know, in the address or from the page', function (): void {
+    $reviewer = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($reviewer): void {
+        grantRole($reviewer, 'reviewer', ['entries.review', 'entries.approve']);
+
+        Livewire::withQueryParams(['tab' => 'khac'])->actingAs($reviewer->fresh())->test(ReviewInbox::class)
+            ->assertSet('tab', 'mine')
+            ->assertSee(__('admin.inbox.empty_mine'))
+            ->assertDontSee('admin.inbox.')
+            ->set('tab', 'queue')->assertSee(__('admin.inbox.empty_queue'))
+            ->set('tab', 'khac')->assertSet('tab', 'mine')->assertDontSee('admin.inbox.');
+    });
+});
+
 it('never cuts a long title with an ellipsis in the list or the reader', function (): void {
     $author = User::factory()->create();
     $reviewer = User::factory()->create();
@@ -1083,7 +1109,23 @@ it('opens the first post by itself, covers the screen below the two-pane width o
 
         // A tab change starts again from the top of the new list, with the list showing.
         $inbox->call('open', $a->ulid)->call('setTab', 'mine')->assertSet('detail', false)->assertSet('current', null)
-            ->assertSee(__('admin.inbox.empty_pick_title'));
+            ->assertSeeHtml('data-inbox-empty')->assertDontSee(__('admin.inbox.empty_pick_title'));
+    });
+});
+
+it('sends the keyboard to the open tab when the control just used is gone', function (): void {
+    $reviewer = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($reviewer): void {
+        grantRole($reviewer, 'reviewer', ['entries.review', 'entries.approve']);
+        $inbox = Livewire::actingAs($reviewer->fresh())->test(ReviewInbox::class);
+        $script = fn (): string => (string) json_encode($inbox->effects['xjs'] ?? [], JSON_UNESCAPED_SLASHES);
+
+        // a search takes the keyboard away only with an empty tab; «Xóa lọc» always goes itself
+        $inbox->set('search', 'bai');
+        expect($script())->toContain('[data-inbox-tabs] [aria-pressed=true]')->toContain('[data-inbox-empty]');
+        $inbox->call('clearFilters');
+        expect($script())->toContain('[data-inbox-tabs] [aria-pressed=true]')->not->toContain('[data-inbox-empty]');
     });
 });
 

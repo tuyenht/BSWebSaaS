@@ -8,6 +8,7 @@ use App\Modules\Admin\Notifications\EmailChangeCodeNotification;
 use App\Modules\Admin\Notifications\EmailChangedNotification;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passwords\PasswordReplaced;
 use App\Modules\Identity\TwoFactor\TwoFactorService;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ClientAddress;
@@ -235,25 +236,35 @@ final class EmailChange
         $old = $record['old'];
         $new = $record['new'];
         try {
-            $outcome = DB::transaction(function () use ($user, $old, $new): string {
-                $now = User::query()->whereKey($user->getKey())->lockForUpdate()->value('email');
+            $undo = null;
+            $outcome = DB::transaction(function () use ($user, $old, $new, &$undo): string {
+                $locked = $user->lockUnderSamePassword();
                 // changed some other way meanwhile, or by a second request with the same code
-                if (Str::lower(Cast::string($now)) !== Str::lower($old)) {
+                if (Str::lower($locked->email) !== Str::lower($old)) {
                     return self::GONE;
                 }
                 $user->forceFill(['email' => $new, 'email_verified_at' => now()])->save();
                 DB::table(Cast::string(config('auth.passwords.users.table'), 'password_reset_tokens'))
                     ->whereIn('email', [$old, $new])
                     ->delete();
+                // The old address's right to undo this change, stored with it and with the app the
+                // locked row has now (none when the change itself moves the account back to an address
+                // that still has such a right). Its token is known only here: it goes into the notice below.
+                $undo = app(EmailChangeReversals::class)->issue($locked, $old, $new);
 
                 return self::CHANGED;
             });
+        } catch (PasswordReplaced) {
+            // the account got another password while this change was on its way: it was taken back or secured
+            $outcome = self::GONE;
         } catch (UniqueConstraintViolationException) {
             $outcome = self::TAKEN;
         }
 
         if ($outcome !== self::CHANGED) {
-            $user->refresh();
+            // Only what was not stored is dropped, never read again: this is the signed-in account, and
+            // its session would take over the hash of a password it did not sign in with and stay open.
+            $user->discardChanges();
 
             return $outcome;
         }
@@ -268,14 +279,36 @@ final class EmailChange
             'meta' => ['fields' => ['email']],
         ]);
 
-        $notice = (new EmailChangedNotification(app(SiteTime::class)->now()->format('d/m/Y H:i'), self::mask($new)))->forCurrentSite();
+        $notice = (new EmailChangedNotification(app(SiteTime::class)->now()->format('H:i d/m/Y'), self::mask($new)))->forCurrentSite();
+        $notice->notMeUrl = self::notMeUrl($undo);
         $notice->actorId = Cast::int($user->getKey());
-        $notice->locale(app()->getLocale());
+        $notice->locale(self::readerLocale($user));
         // after the commit: the old address never hears of a change that was rolled back
-        $notice->afterCommit();
-        Notification::route('mail', $old)->notify($notice);
+        $notice->tellAfterCommit(Notification::route('mail', $old));
 
         return self::CHANGED;
+    }
+
+    /** The language the member saved on their account, whatever this browser is switched to; else this page's. */
+    private static function readerLocale(User $user): string
+    {
+        $saved = $user->preferences['locale'] ?? null;
+
+        return is_string($saved) && in_array($saved, Locales::codes(), true) ? $saved : app()->getLocale();
+    }
+
+    /**
+     * The page where the old address takes the account back, on the plane this request is on: built here,
+     * as the worker has no request, and on the platform's own address for a website (accountRoute()).
+     * Null without a token, or when there is no such address (reported): the notice still goes out.
+     */
+    private static function notMeUrl(#[\SensitiveParameter] ?string $token): ?string
+    {
+        try {
+            return $token === null ? null : AdminPlane::accountRoute('email.not-me', ['token' => $token]);
+        } catch (AccountHostMissing) {
+            return null;
+        }
     }
 
     /** The new address of the change pending in this session, or null. */
@@ -297,6 +330,12 @@ final class EmailChange
         if (is_array($value) && hash_equals(Cast::string($value['sid'] ?? null), hash('sha256', $sessionId))) {
             Cache::forget($this->key($user));
         }
+    }
+
+    /** Drop whatever change is pending for the account, whichever browser session began it. */
+    public function drop(User $user): void
+    {
+        Cache::forget($this->key($user));
     }
 
     /**

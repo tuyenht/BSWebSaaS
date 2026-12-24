@@ -2,12 +2,15 @@
 
 declare(strict_types=1);
 
+use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\TenantMailer;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Signup\Console\SendAbuseReportDigest;
 use App\Modules\Signup\Notifications\AbuseReportDigestNotification;
 use App\Modules\Signup\Notifications\AbuseReportNotification;
 use App\Modules\Signup\Support\AbuseReportDigestMark;
 use App\Modules\Signup\Support\AbuseReportKind;
+use App\Modules\Signup\Support\AbuseReports;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
@@ -43,7 +46,8 @@ afterEach(fn () => ardClear());
 function ardClear(): void
 {
     DB::connection('pgsql_admin')->statement('truncate abuse_reports restart identity');
-    DB::connection('pgsql_admin')->table('platform_settings')->whereIn('group_name', ['abuse_reports', 'email'])->delete();
+    DB::connection('pgsql_admin')->table('platform_settings')->whereIn('group_name', ['abuse_reports', 'email', PlatformBrand::GROUP])->delete();
+    app(PlatformBrand::class)->forget();
 }
 
 /** @param  array<string, mixed>  $overrides */
@@ -187,6 +191,12 @@ it('waits while the mark is being moved, the very first time included, and a sec
     expect(ardRun())->toHaveCount(1);
     $this->artisan('abuse-reports:digest')->expectsOutput('Told already.')->assertSuccessful();
 });
+
+it('goes to the support address staff set, and to the server\'s mailbox while they hide theirs', function (string $set, string $to): void {
+    app(PlatformSettings::class)->put(PlatformBrand::GROUP, PlatformBrand::KEY, ['support_email' => $set]);
+
+    expect(app(AbuseReports::class)->mailbox())->toBe($to);
+})->with([['cham-soc@platform.test', 'cham-soc@platform.test'], ['', 'hotro@platform.test']]);
 
 it('keeps them for the next run while there is no address or outbox, or while the queue takes no mail', function (): void {
     ardReport('2026-12-23 03:00:00+00:00');

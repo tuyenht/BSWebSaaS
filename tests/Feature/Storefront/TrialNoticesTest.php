@@ -3,8 +3,9 @@
 declare(strict_types=1);
 
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Storefront\EdgeCache\PageEndTime;
-use App\Modules\Storefront\EdgeCache\PurgeSiteEdgeCache;
+use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
 use App\Modules\Tenancy\Actions\SetSitePlan;
 use App\Modules\Tenancy\Context\ResolvedHost;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -44,6 +45,8 @@ beforeEach(function (): void {
 
 afterEach(function (): void {
     DB::connection('pgsql_admin')->statement('truncate tenant_history restart identity cascade');
+    DB::connection('pgsql_admin')->table('platform_settings')->where('group_name', PlatformBrand::GROUP)->delete();
+    Cache::flush();
     deleteAllPlans();
 });
 
@@ -104,6 +107,14 @@ describe('the footer line', function (): void {
             ->and(substr_count($html, 'class="sf-trl"'))->toBe(1)
             ->and(strpos($html, 'class="sf-trl"'))->toBeGreaterThan(strpos($html, 'site-footer__bottom'))
             ->toBeLessThan(strpos($html, '</footer>'));
+    });
+
+    it('says the name staff set on the console, not the server’s configuration', function (): void {
+        DB::connection('pgsql_admin')->table('platform_settings')->insert(['group_name' => PlatformBrand::GROUP, 'key' => PlatformBrand::KEY,
+            'value' => json_encode(['name' => 'Tên Mới']), 'created_at' => now(), 'updated_at' => now()]);
+        tnOn(tnPlan(true));
+
+        expect(tnGet($this)->assertOk()->getContent())->toContain('>Tên Mới</a>')->not->toContain('Nền Tảng Thử');
     });
 
     it('reads the platform’s name and address where the installation keeps them', function (): void {
@@ -308,11 +319,12 @@ describe('kept copies', function (): void {
         expect(tnGet($this)->getContent())->toContain('class="sf-trl"')->toContain('sf-ad');
 
         edgeCacheRecorder();
-        Bus::fake([PurgeSiteEdgeCache::class]);
+        Bus::fake([PurgeEdgeLine::class]); // the website stays in the line, to be read
         app(SetSitePlan::class)->handle(1, $paid, 'Website trả gói');
 
-        Bus::assertDispatched(PurgeSiteEdgeCache::class, fn (PurgeSiteEdgeCache $job): bool => $job->siteId === 1);
-        expect(tnGet($this)->getContent())->not->toContain('class="sf-trl"')->not->toContain('sf-ad');
+        Bus::assertDispatched(PurgeEdgeLine::class);
+        expect(edgeLineSites())->toBe([1])
+            ->and(tnGet($this)->getContent())->not->toContain('class="sf-trl"')->not->toContain('sf-ad');
     });
 });
 
@@ -327,6 +339,7 @@ it('asks the database nothing more on a trial website', function (string $moment
     };
     $this->travelTo(CarbonImmutable::parse($moment));
     $count($paid); // what only the first request at this moment reads is warmed
+    warmPlatformBrand(); // the platform's name comes from a copy every website shares
 
     $onPaid = $count($paid);
 

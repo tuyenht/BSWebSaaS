@@ -15,7 +15,12 @@
     $or = fn (string $text, string $fallback): string => trim($text) !== '' ? trim($text) : trim($fallback);
     $shownName = $translating ? $or($name, $src['name']) : trim($name);
 @endphp
-<div class="flex flex-col gap-4" x-on:bm-focus.window="requestAnimationFrame(() => document.getElementById($event.detail.id)?.focus())"
+{{-- After «Lên»/«Xuống» (`back`) the moved rows are put in again and lose the focus: it goes back to the button,
+     or to what the member entered since. A focus that was not lost stays (the search of the top bar). Some
+     browsers give a pressed button or box no focus, so the press counts too. --}}
+<div class="flex flex-col gap-4" x-data="{ at: null, seen(el) { this.at = el.closest('button, a, input, select, textarea') ?? this.at } }"
+     x-on:focusin="seen($event.target)" x-on:click="seen($event.target)"
+     x-on:bm-focus.window="requestAnimationFrame(() => { const to = document.getElementById($event.detail.id); if (! $event.detail.back) { to?.focus() } else if (document.activeElement === document.body) { (at?.isConnected ? at : to)?.focus() } })"
      x-on:bm-first-error.window="$wire.openFirstError()">
     <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
         {{-- the way back sits on its own line on a phone, beside the title from 640 --}}
@@ -24,7 +29,25 @@
                 <x-bs-admin::icon name="ri-arrow-left" class="size-4" /> {{ __('form_builder.title') }}
             </x-bs-admin::button>
         </div>
-        <h1 class="m-0 min-w-0 flex-auto text-[calc(1.25rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong [overflow-wrap:anywhere]">{{ $title }}</h1>
+        <div class="flex min-w-0 flex-auto items-start gap-2">
+            <h1 class="m-0 min-w-0 flex-auto text-[calc(1.25rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong [overflow-wrap:anywhere]">{{ $title }}</h1>
+            @if ($ulid !== null)
+                @php $formName = $translating ? $src['name'] : trim($saved['name']); @endphp
+                <x-bs-admin::list.actions head name="" :label="__('admin.list.more_for', ['name' => __('form_builder.editing_form')])" :title="__('form_builder.more_aria', ['name' => $formName])">
+                    <x-slot:menu>
+                        @if ($pagePath !== null)
+                            <x-bs-admin::list.menu-item icon="ri-external-link" :href="$pagePath" target="_blank" rel="noopener">{{ __('form_builder.view_page') }}</x-bs-admin::list.menu-item>
+                        @else
+                            {{-- the «Đặt biểu mẫu vào trang» card below says how --}}
+                            <x-bs-admin::list.menu-item icon="ri-layout-masonry" x-on:click="$dispatch('bm-focus', { id: 'bm-s4-h' })">{{ __('form_builder.place_on_page') }}</x-bs-admin::list.menu-item>
+                        @endif
+                        @if ($canDelete)
+                            @include('admin::livewire.forms.partials.delete-item', ['ulid' => $ulid])
+                        @endif
+                    </x-slot:menu>
+                </x-bs-admin::list.actions>
+            @endif
+        </div>
     </div>
 
     @if (count($langBar) > 1)
@@ -70,6 +93,8 @@
                     <span class="text-small text-text-muted">{{ trans_choice('form_builder.fields_n', count($fields) + 1, ['n' => count($fields) + 1]) }}</span>
                 </div>
                 <div class="flex min-w-0 flex-col gap-4 p-4">
+                    {{-- always on the page, so a screen reader hears what is put into it; a new element each move --}}
+                    <p class="sr-only" role="status" aria-live="polite" data-moved>@if ($said !== '')<span wire:key="bm-said-{{ $saidSeq }}">{{ $said }}</span>@endif</p>
                     <p class="m-0 text-small text-text-muted">{{ __('form_builder.fields_hint_drag') }} <x-bs-admin::icon name="ri-draggable" class="inline size-4 align-text-bottom" /> {{ __('form_builder.fields_hint_rest', ['n' => count($kinds)]) }}</p>
                     @if ($translating)
                         <p class="m-0 flex items-start gap-1.5 text-small text-text-muted"><x-bs-admin::icon name="ri-lock" class="mt-0.5 size-4 shrink-0" />{{ __('form_builder.shared_fields_hint') }}</p>
@@ -84,6 +109,8 @@
                                 $fe = $err('f:'.$key);
                                 $labelBad = $fe !== null && ($shown['f:'.$key]['id'] ?? '') === 'bm-l-'.$key;
                                 $choicesBad = $fe !== null && ! $labelBad;
+                                $keepErr = $err('k:'.$key);
+                                $rowErr = $fe ?? $keepErr;
                             @endphp
                             <div role="listitem" wire:key="bm-f-{{ $key }}" @unless ($translating) wire:sort:item="{{ $key }}" @endunless @class(['flex flex-col bg-surface', 'border-t border-border' => $i > 0])>
                                 <div class="flex min-h-13 flex-wrap items-center gap-2 py-1.5 pe-2 ps-1">
@@ -96,16 +123,16 @@
                                             <span class="inline-flex items-center gap-1"><x-bs-admin::icon :name="$icons[$f['type']] ?? 'ri-text'" class="size-4" /> {{ __('form_builder.type.'.$f['type']) }}</span>
                                             @if ($f['required'])<span class="font-semibold text-danger-text">* {{ __('form_builder.required') }}</span>@endif
                                             @if ($missing)<span class="inline-flex items-center gap-1 text-warning-text"><span class="lb-dot" data-k="partial" aria-hidden="true"></span>{{ __('form_builder.field_missing_lang', ['lang' => $langName]) }}</span>@endif
-                                            @if ($fe !== null && ! $open)<span class="inline-flex items-center gap-1 text-danger-text"><x-bs-admin::icon name="ri-error-warning" class="size-4" />{{ $fe }}</span>@endif
+                                            @if ($rowErr !== null && ! $open)<span class="inline-flex items-center gap-1 text-danger-text"><x-bs-admin::icon name="ri-error-warning" class="size-4 shrink-0" />{{ $rowErr }}</span>@endif
                                         </span>
                                     </div>
                                     <div class="flex shrink-0 items-center gap-1" wire:sort:ignore>
-                                        <x-bs-admin::button size="sm" variant="outline" color="secondary" wire:click="move({{ Js::from($key) }}, -1)" data-repeat :disabled="$translating"
+                                        <x-bs-admin::button size="sm" variant="outline" color="secondary" id="bm-up-{{ $key }}" wire:click="move({{ Js::from($key) }}, -1)" data-repeat :disabled="$translating"
                                             :aria-disabled="$i === 0 ? 'true' : 'false'" class="aria-disabled:opacity-50"
                                             :aria-label="__('form_builder.up_aria', ['label' => $label])" :title="__('form_builder.up_aria', ['label' => $label])">
                                             <x-bs-admin::icon name="ri-arrow-up" class="size-4" /><span class="max-[599.98px]:sr-only">{{ __('form_builder.up') }}</span>
                                         </x-bs-admin::button>
-                                        <x-bs-admin::button size="sm" variant="outline" color="secondary" wire:click="move({{ Js::from($key) }}, 1)" data-repeat :disabled="$translating"
+                                        <x-bs-admin::button size="sm" variant="outline" color="secondary" id="bm-dn-{{ $key }}" wire:click="move({{ Js::from($key) }}, 1)" data-repeat :disabled="$translating"
                                             :aria-disabled="$i === $last ? 'true' : 'false'" class="aria-disabled:opacity-50"
                                             :aria-label="__('form_builder.down_aria', ['label' => $label])" :title="__('form_builder.down_aria', ['label' => $label])">
                                             <x-bs-admin::icon name="ri-arrow-down" class="size-4" /><span class="max-[599.98px]:sr-only">{{ __('form_builder.down') }}</span>
@@ -174,6 +201,31 @@
                                                     <span class="text-small text-text-muted">{{ __('form_builder.file_bigger') }}</span>
                                                 </p>
                                             </div>
+                                            @if (isset($cvPeriods[$key]))
+                                                {{-- «Thời hạn giữ CV»: never chosen for the member. Once one is chosen, picking the empty
+                                                     line again puts the chosen one back (the server takes the four periods only). The
+                                                     select grows with the member's text size so its words are not cut. --}}
+                                                <div class="flex flex-col gap-1.5"
+                                                    x-on:change.capture="if ($event.target.value === '') { $event.stopPropagation(); $event.target.value = $wire.fields[{{ $i }}]?.keep_months ?? '' }">
+                                                    <label for="bm-k-{{ $key }}" class="{{ $lab }}">{{ __('form_builder.cv_keep_label') }} <span class="text-danger-text" aria-hidden="true">*</span></label>
+                                                    <select id="bm-k-{{ $key }}" class="field {{ $in }} max-w-[calc(16rem+var(--user-text-boost)*12)] disabled:opacity-60" wire:model.live="fields.{{ $i }}.keep_months" wire:blur="touchPeriod({{ Js::from($key) }})" @disabled($translating)
+                                                        aria-required="true" aria-describedby="{{ $keepErr !== null ? 'bm-kh-'.$key.' ' : '' }}bm-kh2-{{ $key }}" @if ($keepErr !== null) aria-invalid="true" @endif>
+                                                        <option value="">{{ __('form_builder.cv_keep_choose') }}</option>
+                                                        @foreach (\App\Modules\Forms\Support\CvKeepingPeriod::MONTHS as $months)
+                                                            <option value="{{ $months }}">{{ trans_choice('form_builder.cv_keep_n', $months, ['count' => $months]) }}</option>
+                                                        @endforeach
+                                                    </select>
+                                                    @if ($keepErr !== null)
+                                                        <x-bs-admin::field-error id="bm-kh-{{ $key }}">{{ $keepErr }}</x-bs-admin::field-error>
+                                                    @endif
+                                                    <p id="bm-kh2-{{ $key }}" class="{{ $hint }}">{{ __('form_builder.cv_keep_hint') }}</p>
+                                                    {{-- said politely by the live line, which is there from the start; the drawn one is for the eye --}}
+                                                    <x-bs-admin::sr-live>{{ $cvPeriods[$key] ? __('form_builder.cv_keep_changed') : '' }}</x-bs-admin::sr-live>
+                                                    @if ($cvPeriods[$key])
+                                                        <p aria-hidden="true" class="m-0 flex items-start gap-1.5 text-small text-info-text"><x-bs-admin::icon name="ri-information" class="mt-0.5 size-4 shrink-0" /><span class="min-w-0 [overflow-wrap:anywhere]">{{ __('form_builder.cv_keep_changed') }}</span></p>
+                                                    @endif
+                                                </div>
+                                            @endif
                                         @endif
                                         @if (\App\Modules\Forms\Support\FormFieldTypes::isChoice($f['type']))
                                             <div>
@@ -200,7 +252,7 @@
                         <div role="listitem" @class(['flex items-start gap-2.5 bg-surface-muted p-3', 'border-t border-border' => $fields !== []])>
                             <x-bs-admin::icon name="ri-lock" class="mt-0.5 size-5 shrink-0 text-text-muted" />
                             <div class="flex min-w-0 flex-col gap-1.5">
-                                <b class="font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $consentLabel }} <span class="text-primary-text underline">{{ __('form_builder.privacy') }}</span></b>
+                                <b class="font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $consentText }} <span class="text-primary-text underline">{{ __('form_builder.privacy') }}</span></b>
                                 <span class="flex flex-wrap gap-1.5">
                                     <span class="inline-flex min-h-5.5 items-center gap-1 rounded-full bg-danger-soft px-2 py-0.5 text-caption font-semibold text-danger-text"><x-bs-admin::icon name="ri-checkbox" class="size-3.5" />{{ __('form_builder.consent_chip_required') }}</span>
                                     <span class="inline-flex min-h-5.5 items-center gap-1 rounded-full bg-surface-hover px-2 py-0.5 text-caption font-semibold text-text"><x-bs-admin::icon name="ri-lock" class="size-3.5" />{{ __('form_builder.consent_chip_locked') }}</span>
@@ -314,7 +366,7 @@
                                 <span role="listitem" wire:key="bm-em-{{ $j }}-{{ md5($email) }}" class="inline-flex min-h-8 max-w-full items-center gap-1 rounded-full bg-surface-hover pe-1 ps-2.5 text-small text-text-strong [overflow-wrap:anywhere]">
                                     {{ $email }}
                                     <button type="button" class="hit-area inline-flex size-6 shrink-0 items-center justify-center rounded-full text-text-muted hover:bg-surface hover:text-text"
-                                        aria-label="{{ __('form_builder.email_remove', ['email' => $email]) }}" title="{{ __('form_builder.email_remove', ['email' => $email]) }}" wire:click="removeEmail({{ $j }})" @disabled($translating)>
+                                        aria-label="{{ __('form_builder.email_remove', ['email' => $email]) }}" title="{{ __('form_builder.email_remove', ['email' => $email]) }}" wire:click="removeEmail({{ \Illuminate\Support\Js::from($j) }})" @disabled($translating)>
                                         <x-bs-admin::icon name="ri-close" class="size-4" />
                                     </button>
                                 </span>
@@ -340,7 +392,7 @@
 
             {{-- Đặt biểu mẫu vào trang: how a form reaches the website, and where it is already --}}
             <section id="bm-s4" class="{{ $card }} scroll-mt-4" aria-labelledby="bm-s4-h">
-                <div class="{{ $head }}"><h2 id="bm-s4-h" class="{{ $h2 }}">{{ __('form_builder.place_title') }}</h2></div>
+                <div class="{{ $head }}"><h2 id="bm-s4-h" tabindex="-1" class="{{ $h2 }}">{{ __('form_builder.place_title') }}</h2></div>
                 <div class="flex min-w-0 flex-col items-start gap-3 p-4">
                     <p class="m-0 text-body text-text [overflow-wrap:anywhere]">{{ __('form_builder.place_text', ['name' => $translating ? $src['name'] : (trim($name) !== '' ? trim($name) : trim($saved['name']))]) }}</p>
                     @if ($pagePath !== null)
@@ -398,7 +450,7 @@
                                 </span>
                             @endif
                         @endforeach
-                        <span class="flex items-start gap-2 text-small font-semibold text-text-strong"><span class="mt-0.5 size-4 shrink-0 rounded-sm border border-border-input bg-surface"></span><span class="[overflow-wrap:anywhere]">{{ $consentLabel }} <u>{{ $privacyLabel }}</u> *</span></span>
+                        <span class="flex items-start gap-2 text-small font-semibold text-text-strong"><span class="mt-0.5 size-4 shrink-0 rounded-sm border border-border-input bg-surface"></span><span class="[overflow-wrap:anywhere]">{{ $consentText }} <u>{{ $privacyLabel }}</u> *</span></span>
                         <span class="inline-flex min-h-10 items-center self-start rounded bg-primary px-4.5 font-semibold text-white">{{ $sendLabel }}</span>
                     @endif
                 </div>
@@ -409,5 +461,8 @@
     <x-bs-admin::save-bar :changes="$changes" :invalid="$invalid" live first-error="bm-first-error" />
     <x-bs-admin::unsaved-dialog :count="$changes" :label="$title" save="save" discard="resetChanges" :body="$leave"
         :save-label="__('form_builder.leave_save')" :discard-label="__('form_builder.leave_discard')" />
-    <x-bs-admin::toast :message="$toastMsg" :tone="$toastTone" :seq="$toastSeq" :sticky="$toastTone === 'info'" dismiss="closeToast" :undo="$removed !== null ? 'undoLast' : null" />
+    <x-bs-admin::toast :message="$toastMsg" :tone="$toastTone" :seq="$toastSeq" :sticky="$toastTone === 'info'" dismiss="closeToast" :undo="$removed !== null || $switchUndo !== null ? 'undoLast' : null" />
+    @if ($ulid !== null)
+        @include('admin::livewire.forms.partials.delete-dialog')
+    @endif
 </div>

@@ -212,7 +212,9 @@ final class ProductListQuery
         $bindings = [];
         foreach ($needles as $i => $needle) {
             [$range, $values] = ProductSearchWords::range('word', $needle);
-            $select[] = "(select count(*) from (select 1 from product_search_words where site_id = ? and {$range} limit ?) as bounded) as c{$i}";
+            // in the order of the primary key (site_id, word, product_id): a bare limit lets the planner read the whole
+            // table when a website has far more matches than the limit
+            $select[] = "(select count(*) from (select 1 from product_search_words where site_id = ? and {$range} order by word limit ?) as bounded) as c{$i}";
             $bindings = [...$bindings, $this->siteId, ...$values, $this->gather + 1];
         }
         $row = (array) DB::selectOne('select '.implode(', ', $select), $bindings);

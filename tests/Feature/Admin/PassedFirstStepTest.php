@@ -14,6 +14,8 @@ use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\TwoFactor\TwoFactorService;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Rbac\Support\PlatformStaffRoster;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -68,6 +70,12 @@ function pfPassPassword(User $user, string $host = 'a.test'): void
     expect(session('2fa.user_id'))->toBe($user->getKey());
 }
 
+function pfJoinStaff(User $user): void
+{
+    app(PlatformStaffRoster::class)->setRole($user, 'super_admin');
+    app(PlatformAccess::class)->forgetMemo();
+}
+
 /** Makes the waiting step end in one of the ways it can. */
 function pfEnd(string $how, User $user): void
 {
@@ -75,6 +83,7 @@ function pfEnd(string $how, User $user): void
         'its time is up' => test()->travel(15)->minutes(),
         'another host' => pfOnHost('b.test'),
         'the password changed' => $user->fresh()?->forceFill(['password' => Hash::make('new-password-456')])->save(),
+        'they joined the staff' => pfJoinStaff($user),
     };
 }
 
@@ -113,7 +122,7 @@ function pfSentBack(Testable $page, string $how): void
     $how === 'another host' ? $page->assertStatus(404) : $page->assertRedirectContains('/admin/login');
 }
 
-const PF_ENDS = ['its time is up', 'another host', 'the password changed'];
+const PF_ENDS = ['its time is up', 'another host', 'the password changed', 'they joined the staff'];
 
 it('sends the member back to the sign-in page once the step has ended', function (string $how, bool $app): void {
     [$user] = pfMember($app);
@@ -187,7 +196,7 @@ it('hands out no passkey options and counts no passkey try once the step has end
 
 it('ends the step a Google sign-in passed in the same ways', function (string $how): void {
     [$user] = pfMember(true);
-    Cache::put('oauth-login:tok', ['uid' => $user->getKey(), 'nonce' => hash('sha256', 'n'), 'provider' => 'google', 'trusted' => true], 120);
+    Cache::put('oauth-login:tok', ['uid' => $user->getKey(), 'nonce' => hash('sha256', 'n'), 'account' => $user->signInFingerprint(), 'provider' => 'google', 'trusted' => true], 120);
     $this->withCookie('oauth_login_nonce', 'n')->get('http://a.test/admin/oauth/finish?token=tok')->assertRedirect('http://a.test/admin/two-factor/challenge');
     pfOnHost('a.test');
     Livewire::test(TwoFactorChallenge::class)->assertNoRedirect();

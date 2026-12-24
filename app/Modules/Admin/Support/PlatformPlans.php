@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Support;
 
 use App\Modules\Admin\Support\Plans\PlanCatalog;
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Billing\Support\Promotions;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
@@ -157,11 +158,11 @@ final readonly class PlatformPlans
                 throw new PlanChangeRejectedException('plan_changed');
             }
             $name = $locked->name;
-            // the bare sales item the catalog made for the copy goes with it; one with a price or cost is in
-            // use, and so is the custom plan's (the catalog's own row, never a copy)
+            // the bare sales item the catalog made for the copy goes with it; one with a price or cost, or named
+            // by a promotion, is in use, and so is the custom plan's (the catalog's own row, never a copy)
             $item = DB::table('billing_items')->where('plan_id', $locked->id)->lockForUpdate()->first(['id', 'is_composition']);
             if ($item !== null && ((bool) $item->is_composition || DB::table('billing_item_prices')->where('item_id', $item->id)->exists()
-                || DB::table('billing_item_costs')->where('item_id', $item->id)->exists())) {
+                || DB::table('billing_item_costs')->where('item_id', $item->id)->exists() || Promotions::namesItem(Cast::int($item->id)))) {
                 throw new PlanChangeRejectedException('plan_in_use');
             }
             DB::table('billing_items')->where('plan_id', $locked->id)->delete();
@@ -199,13 +200,15 @@ final readonly class PlatformPlans
             return;
         }
 
-        // the websites paying for a plan of their own kept it: the trail names them
+        // the websites paying for a plan of their own kept it, those nobody pays for stayed on the free one:
+        // the trail names both
         $this->audit($actor, 'tenancy.customer.plan_changed', array_filter([
             'customer' => $customer->ulid,
             'from' => $was === null ? null : Plan::query()->whereKey($was)->value('key'),
             'to' => $plan?->key,
             'reason' => $reason,
             'kept_sites' => $change->keptSites === [] ? null : $change->keptSites,
+            'free_sites' => $change->freeSites === [] ? null : $change->freeSites,
         ], fn (mixed $v): bool => $v !== null));
     }
 

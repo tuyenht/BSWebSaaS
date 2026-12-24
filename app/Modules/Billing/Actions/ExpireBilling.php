@@ -35,6 +35,9 @@ use Throwable;
  *    it again at the new plan's price), and once the renewal is paid the change's money waits for staff
  *    (ConfirmPayment). The customer's own new change replaces it at once (ChangeSitePlan). Confirmed after
  *    the cancellation, it waits for staff (a transfer item).
+ *    An order of services that used a promotion is cancelled the same way, as long after its time to pay ended:
+ *    until then a late transfer still pays it at its price, and then its use and its money go back to the
+ *    promotion. An order of services without one waits, as before, until it is paid or staff cancel it.
  *  - pendingSubscriptions(): a website's first plan never paid: a `pending` subscription made PENDING_DAYS
  *    days ago or more, none of whose checkouts (open or expired) had its time to pay end less than
  *    LATE_DAYS days ago, becomes `expired`: a transfer sent on the last day and confirmed a few days later
@@ -71,9 +74,17 @@ final readonly class ExpireBilling
 
     /**
      * How many days after a checkout's time to pay ended a late transfer may still reach it before the
-     * platform cancels it (a pending plan's, with its subscription; a plan change's).
+     * platform cancels it (a pending plan's, with its subscription; a plan change's). An unpaid renewal's plan
+     * is kept as long after the day its customer was told (RollPeriod::STAFF_DAYS).
      */
     public const int LATE_DAYS = 7;
+
+    /** The checkouts changeCheckouts() ends: a plan change's, and an order of services that holds a promotion's use. */
+    private const string ENDS_UNPAID = <<<'SQL'
+        (purpose in ('upgrade', 'addon') or (purpose = 'service' and exists (
+            select 1 from billing_promotion_redemptions r where r.checkout_id = billing_checkouts.id
+        )))
+        SQL;
 
     /** How many rows are read at a time. */
     public const int PAGE = 200;
@@ -118,20 +129,20 @@ final readonly class ExpireBilling
 
     /**
      * @param  (Closure(string, int, Throwable): void)|null  $failed  as checkouts()
-     * @return int how many plan change checkouts were cancelled
+     * @return int how many plan change checkouts, and orders of services that used a promotion, were cancelled
      */
     public function changeCheckouts(int $page = self::PAGE, ?Closure $failed = null): int
     {
         $after = ['1970-01-01 00:00:00+00', 0];
         $cancelled = 0;
         do {
-            $rows = DB::select(<<<'SQL'
+            $rows = DB::select(sprintf(<<<'SQL'
                 select id, subscription_id, expires_at from billing_checkouts
-                where purpose in ('upgrade', 'addon') and status in ('open', 'expired')
+                where %s and status in ('open', 'expired')
                     and expires_at < now() - make_interval(days => ?) and (expires_at, id) > (?::timestamptz, ?)
                 order by expires_at, id
                 limit ?
-                SQL, [self::LATE_DAYS, ...$after, $page]);
+                SQL, self::ENDS_UNPAID), [self::LATE_DAYS, ...$after, $page]);
             foreach ($rows as $row) {
                 if (! $row instanceof stdClass) {
                     continue;
@@ -142,7 +153,7 @@ final readonly class ExpireBilling
                     $checkout = $locks->checkout(Cast::int($row->id));
                     // read again under the locks: paid or cancelled meanwhile → nothing
                     $due = $checkout !== null && DB::table('billing_checkouts')->where('id', Cast::int($row->id))
-                        ->whereIn('purpose', ['upgrade', 'addon'])->whereIn('status', ['open', 'expired'])
+                        ->whereRaw(self::ENDS_UNPAID)->whereIn('status', ['open', 'expired'])
                         ->whereRaw('expires_at < now() - make_interval(days => ?)', [self::LATE_DAYS])->exists();
                     if (! $due) {
                         return null;

@@ -10,6 +10,7 @@ use App\Modules\Notifications\Channels\SiteDatabaseChannel;
 use App\Modules\Notifications\Contracts\ToSiteDatabase;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\MailText;
+use App\Modules\Shared\Support\PlatformBrand;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -82,7 +83,10 @@ final class SupportSignInNotification extends Notification implements ShouldBeEn
         return (new MailMessage)
             ->subject(__('notifications.mail.support_sign_in_subject'))
             ->greeting(__('rbac.invitation.mail_greeting'))
-            ->line(__('notifications.mail.support_sign_in_intro', array_map(MailText::plain(...), $this->facts())))
+            ->line(__('notifications.mail.support_sign_in_intro', array_map(MailText::plain(...), [
+                ...$this->facts(),
+                'staff' => $this->staff !== '' ? $this->staff : Cast::string(__('admin.support.staff')),
+            ])))
             ->line(__('notifications.mail.support_sign_in_action'));
     }
 
@@ -93,7 +97,7 @@ final class SupportSignInNotification extends Notification implements ShouldBeEn
     {
         return [
             'staff' => $this->staff,
-            'platform' => Cast::string(config('admin.brand.name')),
+            'platform' => app(PlatformBrand::class)->name(),
             'member' => $this->member,
             'reason' => $this->reason,
             'at' => $this->at,

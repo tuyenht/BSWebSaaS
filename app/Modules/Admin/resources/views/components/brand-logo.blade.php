@@ -4,7 +4,7 @@
     // white-label install (no logo files, no env override) never shows a broken <img>.
     $logo = config('admin.brand.logo');
     $hasLogo = filled($logo['dark'] ?? null) || filled($logo['light'] ?? null);
-    $brandName = config('admin.brand.name');
+    $brandName = app(\App\Modules\Shared\Support\PlatformBrand::class)->name();
     $brandInitials = collect(explode(' ', (string) $brandName))
         ->map(fn ($w) => mb_strtoupper(mb_substr($w, 0, 1)))
         ->take(2)
@@ -33,6 +33,6 @@
     {{-- White-label fallback: initials chip + name (mirrors the old shell). --}}
     <span class="grid size-9 shrink-0 place-items-center rounded bg-sidebar-hover text-sm font-bold">{{ $brandInitials }}</span>
     @if ($context !== 'topbar' && $context !== 'ring')
-        <span class="sidebar-label text-base font-semibold tracking-tight text-sidebar-brand">{{ $brandName }}</span>
+        <span class="sidebar-label text-body font-semibold tracking-tight text-sidebar-brand">{{ $brandName }}</span>
     @endif
 @endif

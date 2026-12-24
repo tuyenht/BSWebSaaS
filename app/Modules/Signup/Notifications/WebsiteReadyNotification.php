@@ -4,8 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Signup\Notifications;
 
-use App\Modules\Admin\Support\TenantMailer;
+use App\Modules\Admin\Notifications\Concerns\PlatformOutboxMail;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Signup\Support\MailSafeText;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
@@ -26,6 +27,7 @@ use RuntimeException;
  */
 final class WebsiteReadyNotification extends Notification implements ShouldBeEncrypted, ShouldQueue
 {
+    use PlatformOutboxMail;
     use Queueable;
 
     public int $tries = 3;
@@ -50,20 +52,21 @@ final class WebsiteReadyNotification extends Notification implements ShouldBeEnc
 
     public function toMail(object $notifiable): MailMessage
     {
-        if (! app(TenantMailer::class)->applyPlatform()) {
+        if (! $this->setUpPlatformOutbox()) {
             throw new RuntimeException('The platform has no outbox set up; the website guide was not sent.');
         }
 
         $name = MailSafeText::of($this->name);
         $site = MailSafeText::of($this->siteName, 120);
-        $brand = Cast::string(config('admin.brand.name'));
+        $brand = app(PlatformBrand::class)->name();
 
         return (new MailMessage)
             ->subject(__('signup.ready_mail.subject', ['brand' => $brand]))
             ->greeting($name === null ? __('signup.code_mail.greeting_plain') : __('signup.code_mail.greeting', ['name' => $name]))
             ->line($site === null ? __('signup.ready_mail.ready_plain', ['host' => $this->hostname]) : __('signup.ready_mail.ready', ['site' => $site, 'host' => $this->hostname]))
             ->line(__('signup.ready_mail.first_steps'))
-            ->action(__('signup.ready_mail.action'), $this->signInUrl());
+            ->action(__('signup.ready_mail.action'), $this->signInUrl())
+            ->line(__('signup.ready_mail.action_note'));
     }
 
     /** The website's admin sign-in page, on its own address. */

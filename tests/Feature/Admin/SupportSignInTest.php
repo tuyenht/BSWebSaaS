@@ -155,6 +155,17 @@ it('names the staff member and the platform in the owner notice', function (): v
         ->toContain('Staff support')->toContain('Nền tảng X')->toContain('Sửa menu')->not->toContain(':platform');
 });
 
+it('stores no name for a staff member without one, so each reader reads the words in their own language', function (): void {
+    $owner = supportMember(1, 'owner');
+    $staff = platformStaff('support');
+    $staff->forceFill(['name' => ' '])->save();
+
+    enterSupport($this, supportToken($staff, supportMember(1, 'editor')))->assertStatus(303);
+
+    Notification::assertSentTo($owner, SupportSignInNotification::class,
+        fn (SupportSignInNotification $notice): bool => $notice->toSiteDatabase($owner)['data']['staff'] === '');
+});
+
 it('lets each link work once, within a minute, in the browser it was made for, on its own site', function (string $case): void {
     $owner = supportMember(1, 'owner');
     $staff = platformStaff('support');
@@ -587,7 +598,7 @@ it('switches only the session\'s language for support staff, never the member\'s
     $owner = supportMember(1, 'owner');
 
     enterSupport($this, supportToken(platformStaff('support'), $owner))->assertStatus(303);
-    $this->get('http://a.test/admin/locale?set=en')->assertRedirect();
+    $this->get('http://a.test/admin/locale?set=en', ['X-Livewire-Navigate' => '1'])->assertRedirect();
 
     expect($owner->fresh()->preferences['locale'] ?? null)->toBeNull()
         ->and(session('locale'))->toBe('en');
@@ -738,7 +749,7 @@ it('lets only the website owner (or a platform operator) switch support sign-in,
     expect(app(Tenancy::class)->enter(1, fn (): bool => app(SupportAccess::class)->allowed()))->toBeTrue();
 });
 
-it('locks the support switch on «Bảo mật & Nâng cao» during a support session, even for the owner', function (): void {
+it('locks the support switch and the passkey switch on «Bảo mật & Nâng cao» during a support session, even for the owner', function (): void {
     $owner = supportMember(1, 'owner');
     enterSupport($this, supportToken(platformStaff('support'), $owner))->assertStatus(303);
 
@@ -747,16 +758,19 @@ it('locks the support switch on «Bảo mật & Nâng cao» during a support ses
         ->assertSee('Không làm được việc này khi nhân viên hỗ trợ đang đăng nhập thay thành viên.')
         ->assertSeeHtml('data-adv-support-locked')
         ->assertDontSeeHtml('wire:click="toggleSupport"')
+        ->assertSeeHtml('data-passkey-switch')->assertDontSeeHtml('wire:click="togglePasskey"')
         ->getContent();
 
     // the action itself is refused too, whatever the page draws
     expect(preg_match('/wire:snapshot="([^"]*advanced-settings[^"]*)"/', $page, $m))->toBe(1);
-    $refused = $this->withHeader('User-Agent', SUPPORT_UA)->withHeader('X-Livewire', '1')->postJson('http://a.test/livewire/update', ['components' => [[
-        'snapshot' => html_entity_decode($m[1]), 'updates' => [],
-        'calls' => [['method' => 'toggleSupport', 'params' => [], 'metadata' => []]],
-    ]]])->assertForbidden();
-    // refused by the support lock itself, not by an ended session (which is a 403 too)
-    expect($refused->exception?->getMessage())->toBe(__('admin.support.locked'));
+    foreach (['toggleSupport', 'togglePasskey', 'allowPasskey'] as $method) {
+        $refused = $this->withHeader('User-Agent', SUPPORT_UA)->withHeader('X-Livewire', '1')->postJson('http://a.test/livewire/update', ['components' => [[
+            'snapshot' => html_entity_decode($m[1]), 'updates' => [],
+            'calls' => [['method' => $method, 'params' => [], 'metadata' => []]],
+        ]]])->assertForbidden();
+        // refused by the support lock itself, not by an ended session (which is a 403 too)
+        expect($refused->exception?->getMessage())->toBe(__('admin.support.locked'), $method);
+    }
     expect(fn () => asMember($owner, true, fn () => app(SupportAccess::class)->set($owner, false)))
         ->toThrow(AuthorizationException::class);
     expect(app(Tenancy::class)->enter(1, fn (): bool => app(SupportAccess::class)->allowed()))->toBeTrue()

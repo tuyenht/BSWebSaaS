@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire\Forms;
 
+use App\Modules\Admin\Livewire\Forms\Concerns\AsksToDeleteForm;
 use App\Modules\Admin\Livewire\Forms\Concerns\GatesFormScreens;
 use App\Modules\Admin\Support\LangBar;
 use App\Modules\Admin\Support\MailNotifyTo;
@@ -12,8 +13,10 @@ use App\Modules\Admin\Support\ThanksPageSearch;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\FormPagePaths;
 use App\Modules\Forms\Actions\SaveForm;
+use App\Modules\Forms\Actions\SetFormStatus;
 use App\Modules\Forms\Exceptions\NotifyEmailRefused;
 use App\Modules\Forms\Models\Form;
+use App\Modules\Forms\Support\CvKeepingPeriod;
 use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Forms\Support\FormLangStates;
@@ -21,12 +24,14 @@ use App\Modules\Forms\Support\FormTemplates;
 use App\Modules\Forms\Support\LeadFileStorage;
 use App\Modules\Forms\Support\NotifyRecipients;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Contracts\PageLinks;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Theme\Chrome\StorefrontChrome;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Js;
 use Illuminate\View\View;
@@ -42,6 +47,8 @@ use Livewire\Component;
  * changes the board's way (each of name, thanks, emails and switch is one; each field changed, added
  * or removed is one; a new order is one), fields are checked as they are left, and leaving with
  * changes asks first. The consent box is the platform's: shown locked, last, never part of the draft.
+ * A move is said to screen readers with the field's new place. The head's ⋮ of a saved form leads to
+ * the pages showing it and deletes it the way the list does (AsksToDeleteForm), then leaves for the list.
  *
  * A saved form on a site with several languages opens in one of them (`?locale=`, else the main one)
  * under the shared language bar: in the main language everything is edited (SaveForm::handle, the
@@ -52,7 +59,9 @@ use Livewire\Component;
  * the kind is offered only while the website may newly add it (FormFieldTypes::addableFileKinds: the
  * platform's forms.file_kinds, and for drawings and pictures the plan's forms.attachments, asked even
  * while config('forms.attachments_by_plan') is off), and the type not at all when it may add none. A
- * field keeps a kind it may no longer add, shown as picked.
+ * field keeps a kind it may no longer add, shown as picked. While the platform takes CVs, a CV field
+ * also asks how long a CV is kept (CvKeepingPeriod): never chosen for the member, required to save, and
+ * said after the consent box's sentence the way the website says it.
  *
  * @phpstan-import-type Draft from FormDraft
  * @phpstan-import-type DraftField from FormDraft
@@ -60,6 +69,7 @@ use Livewire\Component;
 #[Layout('admin::layouts.app')]
 final class FormEditor extends Component
 {
+    use AsksToDeleteForm;
     use GatesFormScreens;
 
     /** The kinds of field a member can add, in the board's order, with their icons. */
@@ -129,6 +139,21 @@ final class FormEditor extends Component
     #[Locked]
     public bool $isNew = false;
 
+    /** The website's own contact form, which is never deleted. */
+    #[Locked]
+    public bool $system = false;
+
+    /** The last move as said to screen readers, and its number: the same words again are said again. */
+    #[Locked]
+    public string $said = '';
+
+    #[Locked]
+    public int $saidSeq = 0;
+
+    /** After «Tắt biểu mẫu»: what «Hoàn tác» sets the draft's switch to, with the form turned on again. */
+    #[Locked]
+    public ?bool $switchUndo = null;
+
     #[Locked]
     public string $consentLabel = '';
 
@@ -173,7 +198,7 @@ final class FormEditor extends Component
     #[Locked]
     public array $saved = ['name' => '', 'success' => '', 'active' => true, 'emails' => [], 'fields' => [], 'redirect' => null];
 
-    /** @var array<string, true> what the member has left or tried to save: 'name', 'success', 'f:<key>' */
+    /** @var array<string, true> what the member has left or tried to save: 'name', 'success', 'redirect', 'f:<key>' (a field's texts), 'k:<key>' (its keeping period) */
     #[Locked]
     public array $touched = [];
 
@@ -204,6 +229,7 @@ final class FormEditor extends Component
         if ($ulid !== null) {
             $form = Form::query()->where('ulid', $ulid)->with('fields')->firstOrFail();
             $this->ulid = $form->ulid;
+            $this->system = $form->isSystem();
             $draft = $this->translating() ? FormDraft::translation($form, $this->locale, $this->source) : FormDraft::fromForm($form, $this->locale);
             $this->readSourceTexts($form);
             $this->readLangBar($form);
@@ -231,22 +257,23 @@ final class FormEditor extends Component
     {
         // in another language than the main one only its texts change; what every language shares is locked
         $shared = $this->translating() && ($property === 'newEmail' || $property === 'active' || $property === 'afterPage' || $property === 'thanksPage' || $property === 'thanksSearch'
-            || preg_match('/^fields\.\d+\.(type|required|accept|max_files)$/', $property) === 1);
+            || preg_match('/^fields\.\d+\.(type|required|accept|max_files|keep_months)$/', $property) === 1);
         $scalar = $shared ? false : match ($property) {
             'name', 'success', 'newEmail' => is_string($value),
-            'active', 'showThanks', 'afterPage' => is_bool($value),
+            'active', 'showThanks', 'afterPage', 'confirmOpen' => is_bool($value),
             'thanksPage' => is_string($value) && strlen($value) <= 64,
             'thanksSearch' => is_string($value) && mb_strlen($value) <= SearchQuery::MAX_LENGTH,
             'openKey' => $value === null || is_string($value),
             default => null,
         };
-        if (! $shared && $scalar === null && preg_match('/^fields\.(\d+)\.(label|type|required|choices|accept|max_files)$/', $property, $m) === 1) {
+        if (! $shared && $scalar === null && preg_match('/\Afields\.(0|[1-9]\d*)\.(label|type|required|choices|accept|max_files|keep_months)\z/', $property, $m) === 1) {
             // only a row the draft has, with a value of the column's own kind
             $scalar = isset($this->fields[(int) $m[1]]) && match ($m[2]) {
                 'required' => is_bool($value),
                 'type' => is_string($value) && (array_key_exists($value, $this->kinds()) || ($value === FormFieldTypes::FILE && $this->keepsFile($this->fields[(int) $m[1]]))),
                 'accept' => is_string($value) && (in_array($value, FormFieldTypes::addableFileKinds(), true) || $value === ($this->savedKind($this->fields[(int) $m[1]]['key']) ?? '')),
                 'max_files' => (is_int($value) || (is_string($value) && ctype_digit($value))) && (int) $value >= 1 && (int) $value <= FormFieldTypes::MAX_FILES,
+                'keep_months' => CvKeepingPeriod::months($value) !== null,
                 default => is_string($value),
             };
         }
@@ -260,13 +287,13 @@ final class FormEditor extends Component
     {
         if ($property === 'name' || $property === 'success') {
             $this->touched[$property] = true;
-        } elseif (preg_match('/^fields\.(\d+)\.(label|choices)$/', $property, $m) === 1 && isset($this->fields[(int) $m[1]])) {
+        } elseif (preg_match('/\Afields\.(0|[1-9]\d*)\.(label|choices)\z/', $property, $m) === 1 && isset($this->fields[(int) $m[1]])) {
             $this->touched['f:'.$this->fields[(int) $m[1]]['key']] = true;
         } elseif ($property === 'thanksPage') {
             $this->touched['redirect'] = true;
         } elseif ($property === 'newEmail') {
             $this->emailError = '';
-        } elseif (preg_match('/^fields\.(\d+)\.(type|max_files)$/', $property, $m) === 1 && isset($this->fields[(int) $m[1]])) {
+        } elseif (preg_match('/\Afields\.(0|[1-9]\d*)\.(type|max_files)\z/', $property, $m) === 1 && isset($this->fields[(int) $m[1]])) {
             $this->fields[(int) $m[1]] = $this->fileSettings($this->fields[(int) $m[1]]);
         }
     }
@@ -277,29 +304,65 @@ final class FormEditor extends Component
         $this->touched['redirect'] = true;
     }
 
+    /** A CV field's keeping period is left: its message shows from then on while none is chosen. */
+    public function touchPeriod(string $key): void
+    {
+        if ($this->indexOf($key) !== null && ! $this->translating()) {
+            $this->touched['k:'.$key] = true;
+        }
+    }
+
     public function toggleField(string $key): void
     {
         $this->openKey = $this->openKey === $key ? null : $key;
     }
 
-    /** «Lên» / «Xuống». */
+    /** «Lên» / «Xuống»; the focus stays on the button pressed. */
     public function move(string $key, int $step): void
     {
         $i = $this->indexOf($key);
-        if ($i !== null) {
-            $this->sortField($key, $i + ($step < 0 ? -1 : 1));
+        if ($i === null) {
+            return;
+        }
+        $place = $this->reorder($key, $i + ($step < 0 ? -1 : 1));
+        if ($place !== null) {
+            $this->say($step < 0 ? 'form_builder.moved_up' : 'form_builder.moved_down', $place);
+            // `back`: only while the focus is still there, not once the member went on to another field
+            $this->dispatch('bm-focus', id: ($step < 0 ? 'bm-up-' : 'bm-dn-').$key, back: true);
         }
     }
 
     /** A field dropped at $position (wire:sort). */
     public function sortField(string $key, int $position): void
     {
+        $place = $this->reorder($key, $position);
+        if ($place !== null) {
+            $this->say('form_builder.moved_to', $place);
+        }
+    }
+
+    /** The index the field $key now has, or null when nothing moved. */
+    private function reorder(string $key, int $position): ?int
+    {
         $i = $this->indexOf($key);
         if ($i === null || $this->sharedRefused()) {
-            return;
+            return null;
+        }
+        $position = max(0, min($position, count($this->fields) - 1));
+        if ($position === $i) {
+            return null;
         }
         $row = array_splice($this->fields, $i, 1);
-        array_splice($this->fields, max(0, min($position, count($this->fields))), 0, $row);
+        array_splice($this->fields, $position, 0, $row);
+
+        return $position;
+    }
+
+    private function say(string $sentence, int $index): void
+    {
+        $label = trim($this->fields[$index]['label']);
+        $this->said = (string) __($sentence, ['label' => $label !== '' ? $label : __('form_builder.field_unnamed'), 'n' => $index + 1]);
+        $this->saidSeq++;
     }
 
     /** «Thêm ô»: a new empty field of $type, opened, its name field focused. */
@@ -318,7 +381,7 @@ final class FormEditor extends Component
                 $key = $type.'_'.base_convert((string) $n++, 10, 36);
             } while ($this->indexOf($key) !== null || ! FormFieldTypes::isUsableKey($key));
         }
-        $this->fields[] = $this->fileSettings(['key' => $key, 'type' => $type, 'label' => '', 'required' => false, 'choices' => '', 'accept' => '', 'max_files' => 0]);
+        $this->fields[] = $this->fileSettings(['key' => $key, 'type' => $type, 'label' => '', 'required' => false, 'choices' => '', 'accept' => '', 'max_files' => 0, 'keep_months' => null]);
         $this->openKey = $key;
         $this->dispatch('bm-focus', id: 'bm-l-'.$key);
     }
@@ -335,13 +398,24 @@ final class FormEditor extends Component
         if ($this->openKey === $key) {
             $this->openKey = null;
         }
-        $this->removed = ['field' => $field, 'index' => $i];
         $label = trim($field['label']) !== '' ? $field['label'] : __('form_builder.type.'.$field['type']);
         $this->toast(__('form_builder.toast_field_removed', ['label' => $label]));
+        $this->removed = ['field' => $field, 'index' => $i];
     }
 
     public function undoLast(): void
     {
+        if ($this->switchUndo !== null) {
+            // the switch set by hand since then stays as the member set it
+            $draft = $this->active === $this->saved['active'] ? $this->switchUndo : $this->active;
+            $this->switchUndo = null;
+            $this->toastMsg = '';
+            if ($this->setStatus((string) $this->ulid, true) !== null) {
+                $this->active = $draft;
+            }
+
+            return;
+        }
         $op = $this->removed;
         $this->removed = null;
         $this->toastMsg = '';
@@ -355,6 +429,7 @@ final class FormEditor extends Component
         if ($seq === 0 || $seq === $this->toastSeq) {
             $this->toastMsg = '';
             $this->removed = null;
+            $this->switchUndo = null;
         }
     }
 
@@ -394,7 +469,7 @@ final class FormEditor extends Component
             return;
         }
         $this->touched[$first] = true;
-        if (str_starts_with($first, 'f:')) {
+        if (str_starts_with($first, 'f:') || str_starts_with($first, 'k:')) {
             $this->openKey = substr($first, 2);
             $this->dispatch('bm-focus', id: $this->errorsByKey()[$first]['id']);
 
@@ -545,6 +620,13 @@ final class FormEditor extends Component
             'fileRows' => array_flip(array_column(array_filter($this->fields, $this->keepsFile(...)), 'key')),
             'fileKinds' => FormFieldTypes::addableFileKinds(),
             'fileMaxMb' => LeadFileStorage::maxBytes() / (1024 * 1024),
+            // the CV fields asking for a keeping period: key => whether the saved one is being changed
+            'cvPeriods' => $this->cvPeriods(),
+            'consentText' => $this->consentText(),
+            // the head's ⋮ and its «Xóa» question
+            'canDelete' => ! $this->system && Gate::allows('delete', Form::class),
+            'support' => app(SupportSession::class)->active(),
+            'cap' => FormList::LEAD_CAP,
             'sendLabel' => __('forms.submit_button', [], $this->locale),
             'privacyLabel' => __('forms.privacy_link', [], $this->locale),
             'thanksDefault' => __('form_builder.thanks_default', [], $this->locale),
@@ -601,6 +683,9 @@ final class FormEditor extends Component
             if ($msg !== null) {
                 $out['f:'.$f['key']] = $msg;
             }
+            if ($this->needsPeriod($f)) {
+                $out['k:'.$f['key']] = ['msg' => __('form_builder.cv_keep_error'), 'id' => 'bm-k-'.$f['key']];
+            }
         }
         if (mb_strlen(trim($this->success)) > FormDraft::MAX_SUCCESS) {
             $out['success'] = ['msg' => __('form_builder.too_long', ['max' => FormDraft::MAX_SUCCESS]), 'id' => 'bm-thx'];
@@ -637,6 +722,7 @@ final class FormEditor extends Component
                     : FormDraft::lines(Cast::string($f['choices']), unique: false)), // repeats kept: two choices can show the same words
                 'accept' => Cast::string($f['accept']),
                 'max_files' => Cast::int($f['max_files']),
+                'keep_months' => CvKeepingPeriod::months($f['keep_months'] ?? null),
             ]), $this->fields),
         ];
     }
@@ -814,8 +900,8 @@ final class FormEditor extends Component
 
     /**
      * $field with its file settings made whole: a file field gets a kind it may have (unless it has one,
-     * the kind it was saved with, else the first the website takes) and 1 to 5 files (3 unless set); any
-     * other field '' and 0.
+     * the kind it was saved with, else the first the website takes) and 1 to 5 files (3 unless set), a CV
+     * field the keeping period chosen for it, if any; any other field '', 0 and none.
      *
      * @param  DraftField  $field
      * @return DraftField
@@ -823,7 +909,7 @@ final class FormEditor extends Component
     private function fileSettings(array $field): array
     {
         if ($field['type'] !== FormFieldTypes::FILE) {
-            return [...$field, 'accept' => '', 'max_files' => 0];
+            return [...$field, 'accept' => '', 'max_files' => 0, 'keep_months' => null];
         }
         $kinds = FormFieldTypes::addableFileKinds();
         $saved = $this->savedKind($field['key']);
@@ -832,7 +918,66 @@ final class FormEditor extends Component
             : ($saved ?? $kinds[0] ?? FormFieldTypes::DEFAULT_KIND);
         $max = (int) $field['max_files'];
 
-        return [...$field, 'accept' => $accept, 'max_files' => $max >= 1 && $max <= FormFieldTypes::MAX_FILES ? $max : FormFieldTypes::DEFAULT_MAX_FILES];
+        return [
+            ...$field,
+            'accept' => $accept,
+            'max_files' => $max >= 1 && $max <= FormFieldTypes::MAX_FILES ? $max : FormFieldTypes::DEFAULT_MAX_FILES,
+            'keep_months' => $accept === CvKeepingPeriod::KIND ? CvKeepingPeriod::months($field['keep_months'] ?? null) : null,
+        ];
+    }
+
+    /**
+     * Whether $field takes CVs and has no keeping period chosen: such a form is not saved (SaveForm).
+     *
+     * @param  DraftField  $field
+     */
+    private function needsPeriod(array $field): bool
+    {
+        return $field['type'] === FormFieldTypes::FILE && $field['accept'] === CvKeepingPeriod::KIND
+            && CvKeepingPeriod::required() && CvKeepingPeriod::months($field['keep_months'] ?? null) === null;
+    }
+
+    /**
+     * The fields that show «Thời hạn giữ CV», none while the platform takes no CV: key => whether the
+     * period now chosen is another one than the form was saved with.
+     *
+     * @return array<string, bool>
+     */
+    private function cvPeriods(): array
+    {
+        if (! CvKeepingPeriod::required()) {
+            return [];
+        }
+        $saved = array_column($this->saved['fields'], 'keep_months', 'key');
+        $out = [];
+        foreach ($this->fields as $f) {
+            if ($f['type'] === FormFieldTypes::FILE && $f['accept'] === CvKeepingPeriod::KIND) {
+                $months = CvKeepingPeriod::months($f['keep_months'] ?? null);
+                $before = $saved[$f['key']] ?? null;
+                $out[$f['key']] = $months !== null && $before !== null && $months !== $before;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * The consent box's sentence as the website shows it for this draft, in the language open: with a CV
+     * field, how long a CV is kept follows it (the shortest period of its CV fields), or where to choose it.
+     */
+    private function consentText(): string
+    {
+        $keys = $this->cvPeriods();
+        if ($keys === []) {
+            return $this->consentLabel;
+        }
+        $months = CvKeepingPeriod::shortest(array_map(
+            fn (array $f): ?int => isset($keys[$f['key']]) ? CvKeepingPeriod::months($f['keep_months'] ?? null) : null,
+            $this->fields,
+        ));
+        $kept = $months === null ? (string) __('form_builder.cv_kept_none', [], $this->locale) : CvKeepingPeriod::sentence($months, $this->locale);
+
+        return trim($this->consentLabel.' '.$kept);
     }
 
     private function indexOf(string $key): ?int
@@ -954,12 +1099,80 @@ final class FormEditor extends Component
 
     private function toast(string $message, string $tone = 'success'): void
     {
-        if ($tone === 'error') {
-            $this->removed = null;
-        }
+        // «Hoàn tác» belongs to the message on the screen: the caller that offers it says so after this
+        $this->removed = null;
+        $this->switchUndo = null;
         $this->toastMsg = $message;
         $this->toastTone = $tone;
         $this->toastSeq++;
+    }
+
+    private function mayAskToDelete(string $ulid): bool
+    {
+        return $ulid === $this->ulid; // this editor deletes only the form it has open
+    }
+
+    private function deleted(string $message, bool $later): void
+    {
+        // «Đang xóa…» tells what goes on after this: it stays until it is read
+        $this->leaveForList(['text' => $message] + ($later ? $this->untilClosed() : []));
+    }
+
+    private function formGone(): void
+    {
+        $this->leaveForList([
+            'text' => (string) __('form_builder.toast_gone'),
+            'icon' => Blade::render('<x-bs-admin::icon name="ri-error-warning" class="size-4" />'),
+        ] + $this->untilClosed());
+    }
+
+    /** @return array{stay: true, close: string} a message on the next screen that stays until it is closed */
+    private function untilClosed(): array
+    {
+        return ['stay' => true, 'close' => (string) __('admin.close')];
+    }
+
+    /**
+     * To the list, where the message is shown. The draft goes with the form, so the unsaved-changes
+     * guard lets go (bsLeaveTo).
+     *
+     * @param  array{text: string, icon?: string, stay?: bool, close?: string}  $toast
+     */
+    private function leaveForList(array $toast): void
+    {
+        $this->skipRender();
+        $this->js('window.bsLeaveTo('.Js::encode(route('admin.form-builder.index')).', '.Js::encode($toast).')');
+    }
+
+    private function switchOff(string $ulid): void
+    {
+        // a switch the member had not touched comes back on; an unsaved one comes back as it was drawn
+        $draft = $this->active === $this->saved['active'] || $this->active;
+        if ($this->setStatus($ulid, false) === true) {
+            $this->switchUndo = $draft;
+        }
+    }
+
+    /**
+     * The form's switch written at once, as on the list; the draft's switch follows, so nothing counts as
+     * changed. Returns what the switch was, or null when nothing was written.
+     */
+    private function setStatus(string $ulid, bool $active): ?bool
+    {
+        $form = $this->writable($ulid);
+        if ($form === null) {
+            return null;
+        }
+        $before = $form->status === 'active';
+        if (! app(SetFormStatus::class)->handle($form, $active)) {
+            $this->formGone();
+
+            return null;
+        }
+        $this->active = $this->saved['active'] = $active;
+        $this->toast((string) __($active ? 'form_builder.toast_on' : 'form_builder.toast_off', ['name' => $this->nameOf($form)]));
+
+        return $before;
     }
 
     private function titled(View $view, ?string $title = null): View

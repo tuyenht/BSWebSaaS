@@ -115,6 +115,17 @@ foreach ([...$namespacesExcept(['Monitoring']), 'App\\Http', 'App\\Console', 'Ap
         ->not->toUse('App\\Modules\\Monitoring');
 }
 
+// Mcp lets an outside application work in one website through the same actions the admin uses, so it
+// sits on top: it may use the modules below, and nothing may use it. One rule per namespace, as above.
+arch('Mcp uses only Import, Cms, Rbac, Identity, Tenancy and Shared')
+    ->expect('App\\Modules\\Mcp')
+    ->not->toUse($namespacesExcept(['Mcp', 'Import', 'Cms', 'Rbac', 'Identity', 'Tenancy', 'Shared']));
+foreach ([...$namespacesExcept(['Mcp']), 'App\\Http', 'App\\Console', 'App\\Providers'] as $namespace) {
+    arch("{$namespace} does not depend on Mcp")
+        ->expect($namespace)
+        ->not->toUse('App\\Modules\\Mcp');
+}
+
 // The two public delivery planes are independent: the storefront never reaches into admin.
 arch('Storefront module does not depend on Admin')
     ->expect('App\\Modules\\Storefront')
