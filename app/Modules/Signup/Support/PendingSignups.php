@@ -36,9 +36,13 @@ use SensitiveParameter;
  *  - each network address may start config(signup.per_ip_per_hour) sign-ups an hour, have
  *    config(signup.mails_per_ip_per_hour) codes mailed an hour, and send
  *    config(signup.posts_per_ip_per_minute) form posts a minute (mayPost()): an IPv4 address counts
- *    alone, an IPv6 address by its /64 (what one line or one machine is given). The mail cap is what
- *    stops one address from spending someone else's five codes a day by starting sign-ups for their
- *    email;
+ *    alone, an IPv6 address by its /64 (what one line or one machine is given). The mail cap keeps
+ *    one address from mailing many people; it does not keep it from using up the five codes a day of
+ *    one email it names, which the five-a-day rule allows;
+ *  - when the codes mailed in a one-hour window, over all networks and people, reach
+ *    config(signup.mail_alert_per_hour), that is reported once for the window (SignupMailSurge) and
+ *    they are still sent: these codes leave through the same outbox as the sign-in codes and password
+ *    links of every website;
  *  - each code takes at most 5 checks of its own (a count kept beside it and dropped with it), so
  *    however the person's count lapses and restarts while a code is out, no code is guessed at more
  *    than five times.
@@ -165,6 +169,10 @@ final class PendingSignups
         $mail = new SignupCodeNotification(Cast::string($record['name']), $code, self::CODE_MINUTES);
         $mail->locale(app()->getLocale());
         Notification::route('mail', Cast::string($record['email']))->notify($mail);
+
+        if ($this->limiter()->hit('signup:mail-all', 3600) === Cast::int(config('signup.mail_alert_per_hour'), 100)) {
+            report(new SignupMailSurge);
+        }
 
         return null;
     }

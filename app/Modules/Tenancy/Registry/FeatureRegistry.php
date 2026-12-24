@@ -90,6 +90,7 @@ final class FeatureRegistry
             // (invitations, domain notices) are held back to the next day only past ten times this
             // (config mail.quota.abuse_multiplier); security mails and contact-form notices are never
             // held, and mail through the website's own outbox is counted, never limited (MailQuotaGate).
+            // An invitation always leaves through the shared outbox, and 0 does not stop it.
             'mail.platform_daily' => ['name' => 'Số thư qua hộp thư chung mỗi ngày', 'kind' => 'limit', 'default' => 30, 'scope' => 'site'],
             // AI words per calendar month (Asia/Ho_Chi_Minh), one pool shared by all the customer's
             // websites (ai_usage_monthly). A plan's value is what one purchased plan brings (owner
