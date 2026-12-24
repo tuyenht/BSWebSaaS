@@ -498,6 +498,7 @@ describe('products in a plan without them', function (): void {
             expect(ProductTranslationDraft::query()->where('product_id', $product->id)->where('locale', 'en')->exists())->toBeTrue()
                 ->and($used())->toBeGreaterThan(0);
         });
+        resetAiLedger();   // counted for the whole platform, so it would stay for the next test
     });
 
     it('opens no form for a new product', function (): void {

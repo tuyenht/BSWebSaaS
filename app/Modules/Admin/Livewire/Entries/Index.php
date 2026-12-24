@@ -2307,12 +2307,14 @@ final class Index extends Component
         return $this->shut = $section instanceof ContentSection && $writes->closed($section->key) ? $section->localizedLabel() : null;
     }
 
-    /** Whether the workflow's move with this key leads off the website. */
+    /** Whether the workflow's move with this key leads off the website: from a stage visitors see to one they do not. */
     private static function offMove(Workflow $flow, string $key): bool
     {
-        $to = $flow->states->firstWhere('key', $flow->transitions->firstWhere('key', $key)?->to_state);
+        $move = $flow->transitions->firstWhere('key', $key);
+        $from = $flow->states->firstWhere('key', $move?->from_state);
+        $to = $flow->states->firstWhere('key', $move?->to_state);
 
-        return $to instanceof WorkflowState && ! $to->is_published && ! $to->is_initial;
+        return $from instanceof WorkflowState && $from->is_published && $to instanceof WorkflowState && ! $to->is_published;
     }
 
     /**
@@ -3326,8 +3328,7 @@ final class Index extends Component
             foreach ($rows->items() as $item) {
                 $ulid = $item['entry']->ulid;
                 if (isset($rowMoves[$ulid])) {
-                    $live = $item['entry']->status === EntryStatus::Published->value;
-                    $rowMoves[$ulid] = array_values(array_filter($rowMoves[$ulid], static fn (array $move): bool => $live && self::offMove($flow, $move['key'])));
+                    $rowMoves[$ulid] = array_values(array_filter($rowMoves[$ulid], static fn (array $move): bool => $move['off']));
                 }
             }
         }
