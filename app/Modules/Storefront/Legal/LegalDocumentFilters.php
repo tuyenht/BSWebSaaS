@@ -22,7 +22,9 @@ final readonly class LegalDocumentFilters
 
     /**
      * @param  string  $text  the words typed, spaces squeezed and cut to the field's length
+     * @param  string|null  $after  the document the page goes on after, as the address gives it (nothing says yet that there is one)
      * @param  bool  $asked  the address names a filter, set or empty: it is not the plain list's own address
+     * @param  bool  $placed  the address names a document to go on after, real or not
      */
     private function __construct(
         public string $text,
@@ -32,6 +34,7 @@ final readonly class LegalDocumentFilters
         public ?LegalDocumentState $state,
         public ?string $after,
         public bool $asked,
+        public bool $placed,
         public bool $invalid,
     ) {}
 
@@ -61,6 +64,7 @@ final readonly class LegalDocumentFilters
             str_replace("\0", '', SearchText::from($raw['q'])->text),
             $kind, $year, $issuer, $state, $after,
             array_intersect(self::KEYS, array_map('strval', array_keys($request->query->all()))) !== [],
+            ! in_array($request->query('sau'), [null, ''], true),
             $invalid,
         );
     }

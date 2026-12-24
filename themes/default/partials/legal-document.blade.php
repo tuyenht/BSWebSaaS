@@ -21,8 +21,8 @@
     // the two days, as machines read them
     $sfDays = ['issued' => $sfDoc['issuedAt'], 'effective' => $sfDoc['fromAt']];
 @endphp
-    <main class="sf-legal" id="noi-dung" tabindex="-1">
-        <div class="sf-legal__cols">
+    <main id="noi-dung" tabindex="-1">
+        <div class="sf-legal"><div class="sf-legal__cols">
             <article class="sf-legal__main">
                 @include('theme::partials.sf-breadcrumb', ['crumbs' => $crumbsShown ?? $breadcrumb ?? []])
                 <h1 class="sf-legal__h1">{{ $title }}</h1>
@@ -55,8 +55,8 @@
                 {!! $slotHtml['post_aside'] !!}
 @endif
             </aside>
-        </div>
-    </main>
+        </div></div>
 @if (trim((string) (($slotHtml ?? [])['after_post'] ?? '')) !== '')
-    <div class="slot-band">{!! $slotHtml['after_post'] !!}</div>
+        <div class="slot-band">{!! $slotHtml['after_post'] !!}</div>
 @endif
+    </main>

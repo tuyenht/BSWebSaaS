@@ -81,7 +81,8 @@ final readonly class LegalDocumentListPage
                 'none' => $rows === [] && ! $filters->on() && ! $filters->invalid && $filters->after === null,
                 'text' => $filters->text,
                 'open' => $filters->chosen(),
-                'choices' => $this->choices($locale, $kinds, $taxonomy, $root, $filters),
+                // a page that goes on after no document costs no read of the years and issuers
+                'choices' => $this->choices($locale, $kinds, $page === null && $filters->placed ? [] : $all, $taxonomy, $root, $filters),
             ],
         ];
     }
@@ -91,12 +92,12 @@ final readonly class LegalDocumentListPage
      * those of the whole section.
      *
      * @param  array<int, LegalDocumentKind>  $kinds
+     * @param  list<int>  $within  the categories whose documents give the years and the issuers (none: no such choice)
      * @return list<array{name: string, label: string, options: list<array{value: string, label: string, on: bool}>}>
      */
-    private function choices(string $locale, array $kinds, Taxonomy $taxonomy, ?int $root, LegalDocumentFilters $filters): array
+    private function choices(string $locale, array $kinds, array $within, Taxonomy $taxonomy, ?int $root, LegalDocumentFilters $filters): array
     {
         $kind = $filters->kind ?? ($taxonomy->id === $root || $filters->asked ? null : ($kinds[$taxonomy->id]->slug ?? null));
-        $all = array_keys($kinds);
         $option = static fn (string $value, string $label, bool $on): array => ['value' => $value, 'label' => $label, 'on' => $on];
         $named = [];
         foreach ($kinds as $one) {
@@ -110,9 +111,9 @@ final readonly class LegalDocumentListPage
         return [
             ['name' => 'loai', 'label' => __('storefront.legal_documents.kind'), 'options' => $named],
             ['name' => 'nam', 'label' => __('storefront.legal_documents.year'), 'options' => array_map(
-                static fn (int $year): array => $option((string) $year, (string) $year, $year === $filters->year), $all === [] ? [] : $this->reader->years($locale, $all))],
+                static fn (int $year): array => $option((string) $year, (string) $year, $year === $filters->year), $within === [] ? [] : $this->reader->years($locale, $within))],
             ['name' => 'co_quan', 'label' => __('storefront.legal_documents.issuer'), 'options' => array_map(
-                static fn (string $name): array => $option($name, $name, mb_strtolower($name) === $issuer), $all === [] ? [] : $this->reader->issuers($locale, $all))],
+                static fn (string $name): array => $option($name, $name, mb_strtolower($name) === $issuer), $within === [] ? [] : $this->reader->issuers($locale, $within))],
             ['name' => 'hieu_luc', 'label' => __('storefront.legal_documents.validity'), 'options' => array_map(
                 static fn (LegalDocumentState $state): array => $option($state->value, $state->label(), $state === $filters->state), LegalDocumentState::cases())],
         ];

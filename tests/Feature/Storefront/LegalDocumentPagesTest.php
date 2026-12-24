@@ -14,12 +14,17 @@ use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Storefront\Http\Controllers\SearchController;
+use App\Modules\Storefront\Search\SearchText;
+use App\Modules\Storefront\Search\SiteSearch;
+use App\Modules\Storefront\Support\SlotContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\ContentSectionCategory;
 use App\Modules\Tenancy\Models\SiteLocale;
+use App\Modules\Tenancy\Models\SiteSetting;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Tests\Fixtures\StorefrontCards;
 
@@ -354,6 +359,30 @@ it('counts every address with a filter, not only a search, against the limit of 
     lpGet('/van-ban')->assertOk();
 });
 
+it('counts an address that goes on after no document against the same limit, and one that does not at all', function (): void {
+    $siteId = lpFour();
+    $real = app(Tenancy::class)->enter($siteId, fn () => LegalDocumentDetail::query()->where('doc_number', '15/2026/QĐ-TP')->firstOrFail()->entry->ulid);
+    for ($i = 0; $i < SearchController::MAX_PER_MINUTE; $i++) {
+        lpGet('/van-ban?sau='.($i % 2 === 0 ? '01ARZ3NDEKTSV4RRFFQ69G5FAV' : 'zzz'))->assertNotFound();
+    }
+    lpGet('/van-ban?sau=01ARZ3NDEKTSV4RRFFQ69G5FAV')->assertTooManyRequests();
+    lpGet('/van-ban?sau=zzz')->assertTooManyRequests();
+    lpGet('/van-ban?nam=2026')->assertTooManyRequests();
+    lpGet('/van-ban?sau='.$real)->assertOk();
+});
+
+it('reads no choices of the filters for a page that goes on after no document', function (string $after, int $reads): void {
+    lpFour();
+    app()->forgetScopedInstances();
+    DB::enableQueryLog();
+    lpGet('/van-ban?sau='.$after)->assertNotFound();
+    $documents = array_filter(array_column(DB::getQueryLog(), 'query'), fn (string $sql): bool => str_contains($sql, 'legal_document_details'));
+    DB::disableQueryLog();
+
+    // looking for the document itself, and nothing else
+    expect($documents)->toHaveCount($reads);
+})->with(['no document' => ['01ARZ3NDEKTSV4RRFFQ69G5FAV', 1], 'no such thing' => ['zzz', 0]]);
+
 it('leads nowhere in the section while it is off: menu, search, suggestions, blocks, lists and tags', function (bool $on): void {
     $siteId = lpSite();
     app(Tenancy::class)->enter($siteId, function (): void {
@@ -413,6 +442,92 @@ it('leaves what another section takes below it open while the section is off', f
     lpGet('/nghi-dinh/nha-may-moi')->assertOk();
 });
 
+it('leaves the section\'s own category out of the breadcrumb of what another section takes below it, while it is off', function (bool $on): void {
+    $siteId = lpSite(function (Taxonomy $decision, Taxonomy $decree): void {
+        ContentSection::query()->create(['key' => 'handbook', 'label' => 'Sổ tay', 'entry_type' => 'post', 'taxonomy_id' => $decree->id, 'permission_prefix' => 'entries', 'sort_order' => 3]);
+        StorefrontCards::post($decree, 'Nhà máy mới', 'nha-may-moi');
+    });
+    lpSwitch($siteId, $on);
+
+    foreach (['/nghi-dinh', '/nghi-dinh/nha-may-moi'] as $path) {
+        $html = lpGet($path)->assertOk()->getContent();
+        preg_match_all('#<script type="application/ld\+json"[^>]*>(.*?)</script>#s', $html, $data);
+        $trail = str_replace('\\/', '/', implode('', $data[1]));
+        expect(str_contains($html, 'href="/van-ban"'))->toBe($on, $path)
+            ->and(str_contains($trail, 'http://mau.platform.test/van-ban"'))->toBe($on, $path)
+            ->and($trail)->toContain('"BreadcrumbList"')->toContain('http://mau.platform.test/nghi-dinh"');
+    }
+})->with(['on' => [true], 'off' => [false]]);
+
+it('finds the other posts past any number of newer documents while the section is off: search, suggestions, newest posts', function (): void {
+    $kind = null;
+    $siteId = lpSite(function (Taxonomy $decision) use (&$kind): void {
+        $kind = $decision->id;
+        StorefrontCards::post(StorefrontCards::news(), 'Quy trình đo', 'quy-trinh-do');
+    });
+    // more documents with the words than the search ranks, or walks, all newer than the one other post
+    app(Tenancy::class)->enter($siteId, function () use ($siteId, &$kind): void {
+        $own = ['site_id' => $siteId];
+        $stamps = ['created_at' => now(), 'updated_at' => now()];
+        $rows = [];
+        foreach (range(1, SiteSearch::EXAMINE + 5) as $n) {
+            $rows[] = $own + ['ulid' => (string) Str::ulid(), 'type' => 'post', 'status' => 'published', 'published_at' => CarbonImmutable::parse('2026-12-01 08:00', 'UTC')->subMinutes($n), 'meta' => '{}'] + $stamps;
+        }
+        foreach (array_chunk($rows, 500) as $chunk) {
+            DB::table('entries')->insert($chunk);
+        }
+        foreach (DB::table('entries')->whereIn('ulid', array_column($rows, 'ulid'))->pluck('id')->chunk(500) as $ids) {
+            DB::table('entry_translations')->insert($ids->map(fn (int $id): array => $own + ['entry_id' => $id, 'locale' => 'vi', 'title' => 'Quy trình chung', 'slug' => 'chung-'.$id, 'status' => 'published', 'body' => '{}'] + $stamps)->all());
+            DB::table('entry_taxonomies')->insert($ids->map(fn (int $id): array => $own + ['entry_id' => $id, 'taxonomy_id' => $kind, 'position' => 0])->all());
+            foreach (['quy', 'trinh'] as $word) {
+                DB::table('entry_search_words')->insert($ids->map(fn (int $id): array => $own + ['locale' => 'vi', 'word' => $word, 'entry_id' => $id, 'weight' => 1])->all());
+            }
+        }
+    });
+    lpSwitch($siteId, false);
+    app()->forgetScopedInstances();
+
+    [$count, $latest] = app(Tenancy::class)->enter($siteId, fn (): array => [
+        app(SiteSearch::class)->countUpTo(SearchText::from('quy trinh'), 'vi', 5)['count'],
+        array_column(app(LatestPostsComponent::class)->data(['locale' => 'vi', 'limit' => 1])['posts'], 'title'),
+    ]);
+    expect($count)->toBe(1)
+        ->and($latest)->toBe(['Quy trình đo'])
+        ->and(lpGet('/tim-kiem?q=quy+trinh')->assertOk()->getContent())->toContain('href="/tin-tuc/quy-trinh-do"')->not->toContain('Quy trình chung')
+        ->and(lpGet('/tim-kiem/goi-y?q=quy+trinh')->assertOk()->getContent())->toContain('quy-trinh-do')->not->toContain('Quy trình chung');
+});
+
+it('keeps the section out of a side column\'s categories and of a grid\'s tabs and job cards while it is off', function (bool $on): void {
+    $siteId = lpSite();
+    $above = app(Tenancy::class)->enter($siteId, function (): Taxonomy {
+        $all = Taxonomy::query()->whereHas('translations', fn ($t) => $t->where('slug', 'van-ban'))->firstOrFail();
+        $above = StorefrontCards::category('Tài liệu', 'tai-lieu');
+        $all->update(['parent_id' => $above->id]);
+        app(TaxonomyPaths::class)->refreshBranch($all->id);
+        lpDoc($all, '1/2026/QĐ', 'Nội quy nhà xưởng', 'noi-quy');
+        StorefrontCards::post(StorefrontCards::category('Bản vẽ', 'ban-ve', $above, position: 1), 'Bản vẽ khuôn', 'ban-ve-khuon');
+        StorefrontCards::post(StorefrontCards::category('Hướng dẫn', 'huong-dan', $above, position: 2), 'Cách đo', 'cach-do');
+
+        return $above;
+    });
+    lpSwitch($siteId, $on);
+    app()->forgetScopedInstances();
+
+    [$side, $tabs, $jobs] = app(Tenancy::class)->enter($siteId, fn (): array => [
+        app(SlotContext::class)->context(['post_aside' => [['type' => 'category_list', 'props' => []]]], $above, 'vi', null)['categories'],
+        app(EntryGridComponent::class)->data(['locale' => 'vi', 'taxonomy_slug' => 'tai-lieu', 'variant' => 'news-cards', 'tabs' => 'auto'])['tabs'] ?? [],
+        app(EntryGridComponent::class)->data(['locale' => 'vi', 'taxonomy_slug' => 'tai-lieu', 'variant' => 'job', 'count_label' => '{n} tin']),
+    ]);
+
+    $names = array_column($side, 'name');
+    sort($names);
+    expect($names)->toBe($on ? ['Bản vẽ', 'Hướng dẫn', 'Nghị định', 'Quyết định', 'Văn bản'] : ['Bản vẽ', 'Hướng dẫn'])
+        ->and(array_column($tabs, 'name'))->toBe($on ? ['Văn bản', 'Bản vẽ', 'Hướng dẫn'] : ['Bản vẽ', 'Hướng dẫn'])
+        ->and(in_array('Nội quy nhà xưởng', array_column($jobs['items'], 'title'), true))->toBe($on)
+        ->and($jobs['items'])->toHaveCount($on ? 3 : 2)
+        ->and($jobs['jobs']['count'])->toBe($on ? '3 tin' : '2 tin');
+})->with(['on' => [true], 'off' => [false]]);
+
 it('answers as a missing page while the section is off: the list, a kind and a document', function (): void {
     $siteId = lpFour();
     lpSwitch($siteId, false);
@@ -469,6 +584,21 @@ it('shows a document\'s heading, facts, state and the others of its kind', funct
         ->and($html)->not->toContain('NĐ-CP')
         ->and($html)->toContain('"BreadcrumbList"')
         ->and($html)->toContain('<link rel="canonical" href="http://mau.platform.test/quyet-dinh/qd-15">');
+});
+
+it('prints the band after a post inside the page\'s main landmark, on a document as on any post', function (): void {
+    $siteId = lpFour();
+    app(Tenancy::class)->enter($siteId, function (): void {
+        StorefrontCards::post(StorefrontCards::news(), 'Tham quan', 'tham-quan');
+        SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'layout_blocks'], ['value' => ['after_post' => ['vi' => ['blocks' => [['type' => 'cta', 'props' => ['heading' => 'Báo giá sau bài']]]]]]]);
+    });
+
+    foreach (['/quyet-dinh/qd-15', '/tin-tuc/tham-quan'] as $path) {
+        $html = lpGet($path)->assertOk()->getContent();
+        expect(preg_match_all('#<main\b[^>]*\bid="noi-dung"[^>]*>(.*?)</main>#s', $html, $main))->toBe(1, $path)
+            ->and($main[1][0])->toMatch('#<div class="slot-band">.*Báo giá sau bài#s')
+            ->and(substr_count($html, 'Báo giá sau bài'))->toBe(1, $path);
+    }
 });
 
 it('says what a document no longer, or only partly, in force still tells, by whether the page has a text', function (): void {

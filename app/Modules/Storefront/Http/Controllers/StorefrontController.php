@@ -473,16 +473,21 @@ final readonly class StorefrontController
     private function renderLegalDocuments(ResolvedCategory $resolved, string $locale, string $path, array $chrome): Response
     {
         $request = request();
-        if (LegalDocumentFilters::from($request)->asked) {
-            // no cache keeps an address with a filter: one count with the search page, as a news list's own search
-            $wait = VisitorLimit::wait($request, 'site-search:'.$resolved->taxonomy->site_id.'|', SearchController::MAX_PER_MINUTE);
-            if ($wait > 0) {
-                return app(SearchBusyPage::class)->respond($chrome, $this->paths->publicUrl($path, $locale), $wait);
-            }
+        $filters = LegalDocumentFilters::from($request);
+        // no cache keeps an address with a filter, nor a page not found: one count with the search page, as a news list's own search
+        $wait = fn (): int => VisitorLimit::wait($request, 'site-search:'.$resolved->taxonomy->site_id.'|', SearchController::MAX_PER_MINUTE);
+        $busy = fn (int $seconds): Response => app(SearchBusyPage::class)->respond($chrome, $this->paths->publicUrl($path, $locale), $seconds);
+        $counted = $filters->asked || $filters->invalid;
+        if ($counted && ($seconds = $wait()) > 0) {
+            return $busy($seconds);
         }
 
         // asked for at the call: it reads the request's site
         $list = app(LegalDocumentListPage::class)->read($request, $resolved, $locale, $path);
+        // whether a document stands where the page goes on after is known only now
+        if (! $counted && ! $list['found'] && ($seconds = $wait()) > 0) {
+            return $busy($seconds);
+        }
         $extra = $chrome;
         $extra['legalDocuments'] = $list['view'] + ['lead' => trim((string) $resolved->translation->description)];
         $extra['listSearch'] = ['on' => $list['filtered'] || ! $list['found']];

@@ -92,6 +92,18 @@ final readonly class LegalDocumentSection
     }
 
     /**
+     * Whether the current website has the section and may not use it now, as a value for the select of a
+     * read the caller already makes: it tells a reader that walks the newest posts to put openEntry()
+     * inside the walk too, a cost no other website needs to pay.
+     *
+     * @return array{0: literal-string, 1: list<int|string>} the select expression (a boolean) and its bindings
+     */
+    public function hiddenNow(): array
+    {
+        return app(CurrentSite::class)->hasId() ? $this->off() : ['false', []];
+    }
+
+    /**
      * Whether a post is a document of the section, and whether the website may use the section, as one
      * value read with the post's own row (STATE).
      *

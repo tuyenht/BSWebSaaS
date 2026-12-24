@@ -56,7 +56,7 @@ final readonly class SiteSuggest
 
         return [
             'categories' => $plan['categories'],
-            'entries' => $this->entries($q, $locale, $plan['entries']),
+            'entries' => $this->entries($q, $locale, $plan['entries'], $plan['hidden']),
             'products' => $this->products($q, $locale, $plan['products']),
         ];
     }
@@ -74,9 +74,10 @@ final readonly class SiteSuggest
 
     /**
      * How many rows each word has in each table (up to GATHER + 1, any weight: an upper bound of its
-     * title rows, read from the primary key alone), and the categories matched, in one statement.
+     * title rows, read from the primary key alone), and the categories matched, in one statement; `hidden`:
+     * the website has a section of posts it may not show now (LegalDocumentSection).
      *
-     * @return array{entries: list<int>, products: list<int>, categories: list<int>}
+     * @return array{entries: list<int>, products: list<int>, categories: list<int>, hidden: bool}
      */
     private function plan(SearchText $q, string $locale): array
     {
@@ -109,10 +110,12 @@ final readonly class SiteSuggest
         $cats .= ' and exists (select 1 from routes r where r.site_id = ? and r.locale = ? and r.taxonomy_id = w.taxonomy_id) and '.$open
             .' group by w.taxonomy_id, t.position order by t.position, w.taxonomy_id limit ?) as categories';
         $select[] = $cats;
-        $b = [...$b, $site, $locale, ...$openBindings, self::ROWS];
+        [$hidden, $hiddenBindings] = $this->documents->hiddenNow();
+        $select[] = "{$hidden} as hidden";
+        $b = [...$b, $site, $locale, ...$openBindings, self::ROWS, ...$hiddenBindings];
 
         $row = (array) DB::selectOne('select '.implode(', ', $select), $b);
-        $plan = ['entries' => [], 'products' => [], 'categories' => self::intArray($row['categories'] ?? null)];
+        $plan = ['entries' => [], 'products' => [], 'categories' => self::intArray($row['categories'] ?? null), 'hidden' => (bool) ($row['hidden'] ?? false)];
         foreach (array_keys($q->words) as $i) {
             $plan['entries'][] = Cast::int($row["e{$i}"] ?? 0);
             $plan['products'][] = Cast::int($row["p{$i}"] ?? 0);
@@ -125,9 +128,10 @@ final readonly class SiteSuggest
      * The newest posts and pages whose title holds every word typed.
      *
      * @param  list<int>  $counts  each word's rows (plan)
+     * @param  bool  $hidden  some posts are not to be shown (plan)
      * @return list<array{id: int, type: string, title: string, path: string, at: string|null, day: string|null, root: int, image: string}>
      */
-    private function entries(SearchText $q, string $locale, array $counts): array
+    private function entries(SearchText $q, string $locale, array $counts, bool $hidden): array
     {
         if ($counts === [] || min($counts) === 0) {
             return [];
@@ -135,13 +139,16 @@ final readonly class SiteSuggest
         $site = $this->current->id();
         $rarest = (int) array_search(min($counts), $counts, true);
         $b = [];
+        [$open, $openBindings] = $this->documents->openEntry('e.id');
         if ($counts[$rarest] > SiteSearch::GATHER) {
             // the newest visible posts and pages, as ONE stream in one order (the posts list index read backwards)
             $streams = [];
+            // stepping over the posts of a section the website may not show, as SiteSearch walks
+            [$shown, $shownBindings] = $hidden ? [' and '.$open, $openBindings] : ['', []];
             foreach (['post', 'page'] as $type) {
                 $streams[] = "(select e.id, e.published_at from entries e where e.site_id = ? and e.type = '{$type}' and e.deleted_at is null and e.status = 'published'"
-                    .' and e.published_at <= now() order by e.published_at desc nulls last, e.id desc limit ?)';
-                $b = [...$b, $site, SiteSearch::EXAMINE];
+                    ." and e.published_at <= now(){$shown} order by e.published_at desc nulls last, e.id desc limit ?)";
+                $b = [...$b, $site, ...$shownBindings, SiteSearch::EXAMINE];
             }
             $source = '(select s.id, s.published_at from ('.implode(' union all ', $streams).') as s order by s.published_at desc nulls last, s.id desc limit ?) as c';
             $b[] = SiteSearch::EXAMINE;
@@ -153,7 +160,6 @@ final readonly class SiteSuggest
             $order = 'e.published_at desc nulls last, e.id desc';
         }
 
-        [$open, $openBindings] = $this->documents->openEntry('e.id');
         $inner = 'select e.id, e.type, e.published_at, '.EntryCover::valueSql('e')." as image, e.meta->>'display_date' as shown_day, t.title from {$source} join entries e on e.site_id = ? and e.id = c.id"
             ." join entry_translations t on t.entry_id = e.id and t.site_id = ? and t.locale = ? and t.status = 'published'"
             ." where e.deleted_at is null and e.status = 'published' and e.type in ('page', 'post')"
