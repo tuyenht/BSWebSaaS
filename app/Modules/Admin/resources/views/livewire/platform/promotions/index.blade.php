@@ -25,7 +25,8 @@
             <x-bs-admin::count-tabs :tabs="$tabs" :active="$tab" action="setTab" :label="__('admin.promo_tabs')" panel="km-panel" ids="km-tab" />
         @endif
 
-        <section id="km-panel" class="{{ $card }} @container/km" @if ($counts['all'] > 0 || $failed) role="tabpanel" aria-labelledby="km-tab-{{ $tab }}" @else aria-labelledby="km-list-h" @endif>
+        {{-- text-body: the width from which the list is a table is counted in the reader's own text size --}}
+        <section id="km-panel" class="{{ $card }} text-body @container/km" @if ($counts['all'] > 0 || $failed) role="tabpanel" aria-labelledby="km-tab-{{ $tab }}" @else aria-labelledby="km-list-h" @endif>
             <div class="border-b border-border px-4 py-3">
                 <h2 id="km-list-h" class="m-0 text-[calc(1rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong">{{ __('admin.promo_list') }}</h2>
             </div>
@@ -64,7 +65,7 @@
                             @endif
                         </div>
                     @else
-                        <table class="hidden w-full border-collapse text-body @min-[52rem]/km:table [&_td]:border-b [&_td]:border-border [&_td]:p-3 [&_td]:align-top [&_th]:border-b [&_th]:border-border [&_th]:px-3 [&_th]:py-2.5 [&_th]:text-start [&_th]:text-caption [&_th]:font-semibold [&_th]:text-text-muted">
+                        <table class="hidden w-full border-collapse text-body @min-[64em]/km:table [&_td]:border-b [&_td]:border-border [&_td]:p-3 [&_td]:align-top [&_th]:border-b [&_th]:border-border [&_th]:px-3 [&_th]:py-2.5 [&_th]:text-start [&_th]:text-caption [&_th]:font-semibold [&_th]:text-text-muted">
                             <thead>
                                 <tr>
                                     @foreach (['name', 'offer', 'uses', 'budget', 'period', 'state'] as $col)
@@ -93,7 +94,7 @@
                             </tbody>
                         </table>
 
-                        <ul class="m-0 flex list-none flex-col gap-3 p-0 @min-[52rem]/km:hidden">
+                        <ul class="m-0 flex list-none flex-col gap-3 p-0 @min-[64em]/km:hidden">
                             @foreach ($rows as $row)
                                 <li wire:key="km-c-{{ $row['ulid'] }}" class="flex flex-col gap-2 rounded-md border border-border bg-surface p-3.5 text-body">
                                     <div class="flex items-start justify-between gap-2">
