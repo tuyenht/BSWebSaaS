@@ -719,9 +719,20 @@ it('marks what the staff did while a release was under way, from the time given 
     }
 });
 
-it('refuses to mark rows without a time and its zone', function (array $since): void {
-    $this->artisan('audit:mark-staff-rows', $since)->assertFailed();
-})->with([[[]], [['--since' => '2026-12-24T09:00:00']], [['--since' => '2026-13-44T09:00:00Z']], [['--since' => 'yesterday']]]);
+it('refuses to mark rows from a time that is missing, unclear, long ago or still to come', function (Closure $since): void {
+    $staff = actStaff('Phan Kỹ Thuật');
+    $row = actRow('cms.menu.saved', 1, ['actor_id' => $staff->id, 'created_at' => now()->subHour()]);
+
+    $this->artisan('audit:mark-staff-rows', ['--since' => $since()])->assertFailed();
+    expect($row->fresh()?->meta)->toBe([]);
+})->with([
+    'missing' => [fn () => null],
+    'no zone' => [fn () => now()->subHours(2)->format('Y-m-d\TH:i:s')],
+    'no such date' => [fn () => '2026-13-44T09:00:00Z'],
+    'words' => [fn () => 'yesterday'],
+    'long ago' => [fn () => now()->subDays(8)->toIso8601String()],
+    'still to come' => [fn () => now()->addMinutes(5)->toIso8601String()],
+]);
 
 it('still says who from the platform worked on the website in a support session, on its own rows only', function (): void {
     $reader = actMember(1, 'Ngọc Anh');

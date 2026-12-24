@@ -17,13 +17,16 @@ use Throwable;
  * person to the website. Run once after the workers are reloaded, from the time the release began; the
  * preview (--dry-run) must then say 0.
  *
- * --since is asked for on purpose: a member who joined the staff later keeps their name on the work they
- * did before, so this never runs over the whole log.
+ * --since is asked for, and at most MAX_DAYS back: a member who joined the staff later keeps their name
+ * on the work they did before, and a mark cannot be taken off again.
  *
- * Runs on the privileged connection: the app may only add audit rows, never change one.
+ * Runs on the privileged connection (the app may only add audit rows, never change one), which the web
+ * container does not have: in production it goes through the service that runs the migrations.
  */
 final class MarkStaffRows extends Command
 {
+    public const int MAX_DAYS = 7;
+
     #[\Override]
     protected $signature = 'audit:mark-staff-rows
         {--since= : When the release began, with its time zone (2026-12-24T09:00:00+07:00)}
@@ -43,12 +46,18 @@ final class MarkStaffRows extends Command
         }
 
         try {
-            $rows = $this->unmarked(Carbon::parse($since)->utc());
+            $from = Carbon::parse($since)->utc();
         } catch (Throwable) {
             $this->error('--since is not a date and time.');
 
             return self::FAILURE;
         }
+        if ($from->isFuture() || $from->isBefore(now()->subDays(self::MAX_DAYS))) {
+            $this->error('--since must lie in the last '.self::MAX_DAYS.' days.');
+
+            return self::FAILURE;
+        }
+        $rows = $this->unmarked($from);
 
         if ($this->option('dry-run')) {
             $this->info('Rows to mark:');
