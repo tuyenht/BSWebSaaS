@@ -40,10 +40,10 @@
 # NOT deployed by this engine: deploy/media-worker (pictures 768 wide), a step of its own. The app asks for no such width.
 # The engine's own change in this range concerns releases that change the permission list: this one does not.
 #
-# !! FROM STEP 5 TO THE RELOAD IN STEP 7 (about 45 seconds in the release before this one) the old workers draw the new
-#   views. Two of these ask for what only the new code has: the slider's (its buttons) and the cookie bar's (the pixels).
-#   A visitor who opens a page with a slider, or any page of a website with a cookie bar, may get the error page
-#   in that time. It ends with the reload; nothing is stored wrong. Pick a quiet hour.
+# From step 5 to the reload in step 7 the old workers keep drawing the views they had (the engine's hold_views, in the
+#   same commit as this file on main). Without it a page with a slider and every page of a website with a cookie bar could
+#   answer an error in that time: both views ask for what only the new code has. What is left is the moment between
+#   view:clear and the reload, a second or two.
 #
 # One-offs: none. Nothing stored is removed or rewritten by the release.
 # Rollback to 3c8e9560 (code only; the table and the column stay) is safe at any time:
@@ -202,7 +202,7 @@ rel_no_band_buttons() { # proves that no page, draft, saved version or shared bl
 release_guard() { # lines in the plan; then only step 5, whose first act puts the new code there
     if [ "$MODE" = plan ]; then
         note "!! $REL_BACK"
-        note "!! Từ bước 5 tới lúc nạp lại ở bước 7 (lần trước khoảng 45 giây): trang có băng chuyển ảnh và website có thanh cookie có thể hiện trang lỗi với khách. Chọn giờ vắng"
+        note "Từ bước 5 tới lúc nạp lại ở bước 7: worker cũ vẽ tiếp giao diện cũ; chỉ còn một hai giây ngay trước lúc nạp lại trang có thể lỗi"
         note "!! Không chạy lúc 03:10–05:20, 06:55–07:15, 09:35–10:55 (giờ Việt Nam)"
         return 0
     fi

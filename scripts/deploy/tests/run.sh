@@ -297,6 +297,7 @@ fresh() { # fresh <target>: a new fake prod at OLD, its fake DB files, profile a
     echo 'col|sites|extra|text|null' > "$FAKE/catalog-add-2100_01_01_000000_add_col"
     echo 'idx|sites|sites_extra_idx|valid' > "$FAKE/catalog-add-2100_01_01_000100_add_idx"
     echo 1 > "$FAKE/oneoff-count"; echo 2 > "$FAKE/pre-count"
+    mkdir -p "$PROD/storage/framework/views"; echo old > "$PROD/storage/framework/views/page.php"   # a view the serving workers compiled
     mkdir -p "$PROD/storage/logs"   # an old line of each kind: from before the run, never counted
     printf '[2026-01-01 00:00:00] production.ERROR: cached plan must not change result type\n[2026-01-01 00:00:00] production.CRITICAL: The superuser database password is loaded\n' > "$PROD/storage/logs/laravel.log"
     printf '/bai-1\n/bai-2\n' > "$FAKE/pages"; echo 404 > "$FAKE/code_bai-1"   # release_pages keeps the first that opens
@@ -432,7 +433,7 @@ ok '[ ! -s "$FAKE/calls.log" ]' "plan called no docker, gh or pnpm"
 ok 'grep -q "2100_01_01_000000_add_col: \[table\] PgBouncer: restart" "$PLAN"' "add_col flagged table only (down() and comments ignored), restart"
 ok 'grep -q "add_idx: \[raw nonadd table concurrent\] PgBouncer: no-restart (PGB_SKIP: index only)" "$PLAN"' "add_idx raw + concurrent, restart narrowed"
 ok 'grep -qF "launch $ECOMMIT $EBLOB $REL $(sha256sum "$REL" | cut -d" " -f1)" "$PLAN"' "the owner line carries commit, engine blob and release sha256"
-ok 'grep -q "một lần trước khi nạp lại.*: early" "$PLAN" && grep -q "optimize (trừ view), một lần trước khi nạp lại (code mới, worker cũ còn phục vụ): early, octane:reload, view:clear" "$PLAN"' "the plan names the pre-reload one-off between optimize and octane:reload"
+ok 'grep -q "một lần trước khi nạp lại.*: early" "$PLAN" && grep -q "optimize (trừ view), một lần trước khi nạp lại (code mới, worker cũ còn phục vụ): early, view:clear, octane:reload, view:clear" "$PLAN"' "the plan names the pre-reload one-off between optimize and octane:reload"
 release 'unset "MIG_OK[2100_01_01_000100_add_idx]"'
 ( export PATH="$STUB:$PATH" FAKE; bash "$SRC/scripts/deploy/deploy.sh" plan "$REL" ) > "$PLAN" 2>&1; RC=$?
 ok '[ "$RC" = 1 ] && grep -q "MIG_OK" "$PLAN"' "raw SQL migration without a reviewed reason stops"
@@ -517,7 +518,8 @@ ok '[ -n "$O" ] && [ -n "$V2" ] && [ -n "$V3" ] && [ -n "$C" ] && [ "$(calls "ar
 L=$(line_of "artisan octane:reload"); E=$(line_of "artisan storefront:purge-edge --all")
 ok '[ -n "$E" ] && [ "$L" -lt "$E" ] && [ "$(calls "artisan storefront:purge-edge --all")" = 1 ]' "the edge purge is queued once, after the reload ($L < $E)"
 S1=$(line_of "docker stop fake_deploy_scheduler"); V1=$(line_of "artisan view:clear"); O=$(line_of "artisan optimize --except=views"); L=$(line_of "artisan octane:reload"); R=$(line_of "docker restart fake_deploy_horizon fake_deploy_scheduler")
-ok '[ -n "$S1" ] && [ -n "$R" ] && [ "$S1" -lt "$V1" ] && [ "$V1" -lt "$O" ] && [ "$O" -lt "$L" ] && [ "$L" -lt "$R" ] && [ "$(calls "docker stop fake_deploy_scheduler")" = 1 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 0 ]' "the scheduler is stopped before the caches are cleared and started by the restart after the reload ($S1 < $V1 < $O < $L < $R)"
+ok '[ -n "$S1" ] && [ -n "$R" ] && [ "$S1" -lt "$V1" ] && [ "$S1" -lt "$O" ] && [ "$O" -lt "$V1" ] && [ "$V1" -lt "$L" ] && [ "$L" -lt "$R" ] && [ "$(calls "docker stop fake_deploy_scheduler")" = 1 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 0 ]' "the scheduler is stopped before the caches are cleared and started by the restart after the reload; the views the old workers draw go only right before it ($S1 < $O < $V1 < $L < $R)"
+ok '[ "$(calls "VIEWS held")" = 1 ]' "the compiled views of the serving code are kept in use when the new files land"
 ok '! says "Bỏ qua xoá trang lưu ở Cloudflare"' "a long command list (the writer cut off by an early reader) does not make the purge look missing"
 ok '[ -s "$PROD/public/build/assets/served-before.css" ] && [ -s "$PROD/public/build/assets/storefront.css-${FULL:0:7}" ]' "the previous build's files stay beside the new build"
 ok '[ ! -e "$PROD/public/build/assets/kept-from-older.css" ]' "a file the serving manifest does not name is not carried into the next build"
@@ -544,6 +546,7 @@ touch "$FAKE/no-purge-command"; release; launch rollback
 ok 'says "Bỏ qua xoá trang lưu ở Cloudflare: bản code này chưa có storefront:purge-edge" && [ "$(calls "artisan storefront:purge-edge --all")" = 1 ]' "a rollback to code without the purge command skips it and goes on"
 rm -f "$FAKE/no-purge-command"
 ok '[ "$RC" = 0 ] && head_is "$OLD"' "rollback puts the code back on OLD"
+ok '[ "$(calls "VIEWS held")" = 2 ]' "a rollback keeps the compiled views of the outgoing code in use too"
 ok '[ "$(calls "MIGRATED")" = 2 ]' "rollback ran no migration"
 ok '[ "$(calls "artisan fake:pre")" = 1 ] && [ "$(calls "artisan octane:reload")" = 2 ]' "rollback reloads without the pre-reload one-off"
 B=$PROD/public/build/assets
