@@ -47,11 +47,11 @@ final readonly class PostBlock
     }
 
     /**
-     * The block as plain values: its kind and the fields that kind has.
+     * The block as it is stored: its kind and the fields that kind has.
      *
      * @return array<string, mixed>
      */
-    public function toArray(): array
+    public function toStorage(): array
     {
         $values = [
             'text' => $this->text,
@@ -59,9 +59,42 @@ final readonly class PostBlock
             'head' => $this->head,
             'rows' => $this->rows,
             'pairs' => $this->pairs,
-            'links' => array_map(static fn (PostLink $link): array => ['title' => $link->title, 'url' => $link->url], $this->links),
+            'links' => array_map(static fn (PostLink $link): array => $link->toStorage(), $this->links),
         ];
 
         return ['kind' => $this->kind->value, ...array_intersect_key($values, array_flip($this->kind->fields()))];
+    }
+
+    /**
+     * The block toStorage() gave.
+     *
+     * @throws PostStorageException
+     */
+    public static function fromStorage(mixed $value): self
+    {
+        $kind = StoredValue::choice(is_array($value) ? $value['kind'] ?? null : null, 'a block', PostBlockKind::class);
+        $fields = StoredValue::fields($value, 'a block', ['kind', ...$kind->fields()]);
+        // the fields its kind has not are empty; one its kind has is read as it stands, null included
+        $of = static fn (string $name, string|array $empty): mixed => array_key_exists($name, $fields) ? $fields[$name] : $empty;
+        $block = new self(
+            $kind,
+            text: StoredValue::text($of('text', ''), 'the text of a block'),
+            items: StoredValue::texts($of('items', []), 'the entries of a block'),
+            head: StoredValue::texts($of('head', []), 'the columns of a table'),
+            rows: StoredValue::list($of('rows', []), 'the rows of a table', static fn (mixed $row): array => StoredValue::texts($row, 'a row of a table')),
+            pairs: StoredValue::list($of('pairs', []), 'the questions of a block', static function (mixed $pair): array {
+                $pair = StoredValue::fields($pair, 'a question', ['question', 'answer']);
+
+                return ['question' => StoredValue::text($pair['question'], 'a question'), 'answer' => StoredValue::text($pair['answer'], 'an answer')];
+            }),
+            links: StoredValue::list($of('links', []), 'the links of a block', PostLink::fromStorage(...)),
+        );
+        foreach ($block->rows as $row) {
+            if (count($row) !== count($block->head)) {
+                throw new PostStorageException('a row of a table');
+            }
+        }
+
+        return $block;
     }
 }

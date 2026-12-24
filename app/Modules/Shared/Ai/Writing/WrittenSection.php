@@ -16,6 +16,23 @@ final readonly class WrittenSection
      */
     public function __construct(public array $blocks, public array $toRead = []) {}
 
+    /** @return array{blocks: list<array<string, mixed>>, to_read: list<array{kind: string, words: string, place: int}>} */
+    public function toStorage(): array
+    {
+        return [
+            'blocks' => array_map(static fn (PostBlock $block): array => $block->toStorage(), $this->blocks),
+            'to_read' => array_map(static fn (PostFigure $figure): array => $figure->toStorage(), $this->toRead),
+        ];
+    }
+
+    /** @throws PostStorageException */
+    public static function fromStorage(mixed $value): self
+    {
+        $fields = StoredValue::fields($value, 'a section', ['blocks', 'to_read']);
+
+        return new self(StoredValue::list($fields['blocks'], 'the blocks', PostBlock::fromStorage(...)), StoredValue::list($fields['to_read'], 'the figures to read', PostFigure::fromStorage(...)));
+    }
+
     /** Every text of the section, in order, one per line. */
     public function text(): string
     {

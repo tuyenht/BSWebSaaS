@@ -40,6 +40,60 @@ final readonly class PostBrief
         public array $about = [],
     ) {}
 
+    /**
+     * The brief as it is stored, every field of it: payload() is what is sent, and is no form to store.
+     *
+     * @return array<string, mixed>
+     */
+    public function toStorage(): array
+    {
+        return [
+            'topic' => $this->topic,
+            'kind' => $this->kind->value,
+            'audience' => $this->audience->value,
+            'tone' => $this->tone->value,
+            'length' => $this->length->value,
+            'language' => $this->language,
+            'keyword' => $this->keyword,
+            'further_keywords' => $this->furtherKeywords,
+            'extras' => array_column($this->extras, 'value'),
+            'rules' => array_column($this->rules, 'value'),
+            'notes' => $this->notes,
+            'links' => array_map(static fn (PostLink $link): array => $link->toStorage(), $this->links),
+            'references' => $this->references,
+            'brand' => $this->brand,
+            'about' => $this->about,
+        ];
+    }
+
+    /**
+     * The brief toStorage() gave.
+     *
+     * @throws PostStorageException
+     */
+    public static function fromStorage(mixed $value): self
+    {
+        $fields = StoredValue::fields($value, 'the brief', ['topic', 'kind', 'audience', 'tone', 'length', 'language', 'keyword', 'further_keywords', 'extras', 'rules', 'notes', 'links', 'references', 'brand', 'about']);
+
+        return new self(
+            topic: StoredValue::text($fields['topic'], 'the topic'),
+            kind: StoredValue::choice($fields['kind'], 'the kind', PostKind::class),
+            audience: StoredValue::choice($fields['audience'], 'the audience', PostAudience::class),
+            tone: StoredValue::choice($fields['tone'], 'the tone', PostTone::class),
+            length: StoredValue::choice($fields['length'], 'the length', PostLength::class),
+            language: StoredValue::text($fields['language'], 'the language'),
+            keyword: StoredValue::text($fields['keyword'], 'the keyword'),
+            furtherKeywords: StoredValue::texts($fields['further_keywords'], 'the further keywords'),
+            extras: StoredValue::list($fields['extras'], 'the parts', static fn (mixed $extra): PostExtra => StoredValue::choice($extra, 'a part', PostExtra::class)),
+            rules: StoredValue::list($fields['rules'], 'the rules', static fn (mixed $rule): StyleRule => StoredValue::choice($rule, 'a rule', StyleRule::class)),
+            notes: StoredValue::text($fields['notes'], 'the notes'),
+            links: StoredValue::list($fields['links'], 'the links', PostLink::fromStorage(...)),
+            references: StoredValue::texts($fields['references'], 'the references'),
+            brand: $fields['brand'] === null ? null : StoredValue::text($fields['brand'], 'the brand'),
+            about: StoredValue::texts($fields['about'], 'the lines about the website'),
+        );
+    }
+
     /** The words asked for. */
     public function words(): int
     {

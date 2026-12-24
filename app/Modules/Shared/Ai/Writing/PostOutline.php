@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Shared\Ai\Writing;
 
+use App\Modules\Shared\Ai\Content\PostFigure;
+use App\Modules\Shared\Ai\Content\PostFigures;
+use App\Modules\Shared\Ai\Content\PostText;
+
 /** The rows a post is written from, in order. Holds values only. */
 final readonly class PostOutline
 {
@@ -36,46 +40,99 @@ final readonly class PostOutline
     }
 
     /**
-     * The outline with its words adding up to $asked: as it is when it fits already, else every row's
-     * share kept and the total set right, each row inside MIN_WORDS and MAX_WORDS. With too few or too
-     * many rows for the length the result still does not fit; the caller asks fits().
+     * The outline with its words adding up to $asked: as it is when it fits and every row is inside MIN_WORDS
+     * and MAX_WORDS already, else every row's share kept, held to those bounds, and what the bounds and
+     * rounding leave over shared by the rows that still have room. Only when no row has any left does the
+     * result not fit (too few or too many rows for the length); the caller asks fits().
      */
     public function fittedTo(int $asked): self
     {
         $sum = $this->words();
-        if ($sum < 1 || $this->fits($asked)) {
+        $inBounds = array_filter($this->rows, static fn (PostOutlineRow $row): bool => $row->words !== self::bounded($row->words)) === [];
+        if ($sum < 1 || ($inBounds && $this->fits($asked))) {
             return $this;
         }
-        $words = array_map(static fn (PostOutlineRow $row): int => self::bounded(intdiv($row->words * $asked, $sum)), $this->rows);
-        // what rounding and the bounds left over goes to the longest row
-        $longest = 0;
-        foreach ($words as $i => $count) {
-            if ($count > $words[$longest]) {
-                $longest = $i;
+        $words = array_map(static fn (PostOutlineRow $row): int => self::bounded((int) round($row->words * $asked / $sum)), $this->rows);
+        while (($left = $asked - array_sum($words)) !== 0) {
+            $open = array_filter($words, static fn (int $count): bool => $left > 0 ? $count < self::MAX_WORDS : $count > self::MIN_WORDS);
+            if ($open === []) {
+                break;
+            }
+            $total = array_sum($open);
+            $shares = array_filter(array_map(static fn (int $count): int => intdiv($left * $count, $total), $open));
+            if ($shares === []) {
+                // less than a word for each: one word to the longest that has room
+                $shares = [array_keys($open, max($open), true)[0] => $left <=> 0];
+            }
+            foreach ($shares as $i => $share) {
+                $words[$i] = self::bounded($words[$i] + $share);
             }
         }
-        $words[$longest] = self::bounded($words[$longest] + $asked - array_sum($words));
 
         return new self(array_map(static fn (PostOutlineRow $row, int $count): PostOutlineRow => $row->withWords($count), $this->rows, $words));
     }
 
-    /** @return list<array{heading: string, question: string, points: list<string>, words: int, part: string}> */
-    public function toArray(): array
+    /**
+     * The outline $now, as the customer left it, with the customer's own words marked in each row: every
+     * heading, question or point that stands nowhere in $written, the outline as the AI answered it (always
+     * that one, however often it was edited since). A text the customer changed but that still holds a figure
+     * of the AI's vouches for its new figures only, so an invented «30%» never becomes the customer's by a
+     * word added beside it. A row moved, or left as it was, has no own words.
+     */
+    public static function edited(self $written, self $now): self
     {
-        return array_map(static fn (PostOutlineRow $row): array => $row->toArray(), $this->rows);
-    }
-
-    /** The words of the rows the customer wrote or changed. */
-    public function ownText(): string
-    {
-        $texts = [];
-        foreach ($this->rows as $row) {
-            if ($row->edited) {
-                array_push($texts, ...$row->texts());
+        $answered = array_merge(...array_map(static fn (PostOutlineRow $row): array => array_map(PostText::clean(...), $row->texts()), $written->rows));
+        $material = implode("\n", $answered);
+        $rows = [];
+        foreach ($now->rows as $row) {
+            $own = [];
+            foreach ($row->texts() as $text) {
+                if (in_array(PostText::clean($text), $answered, true)) {
+                    continue;
+                }
+                $new = PostFigures::unsupported($material, [$text]);
+                array_push($own, ...(count($new) === count(PostFigures::unsupported('', [$text])) ? [$text] : array_map(static fn (PostFigure $figure): string => $figure->words, $new)));
             }
+            $rows[] = $row->withOwn($own);
         }
 
-        return implode("\n", $texts);
+        return new self($rows);
+    }
+
+    /**
+     * The rows as they are sent to the provider.
+     *
+     * @return list<array{heading: string, question: string, points: list<string>, words: int, part: string}>
+     */
+    public function payload(): array
+    {
+        return array_map(static fn (PostOutlineRow $row): array => $row->payload(), $this->rows);
+    }
+
+    /**
+     * The outline as it is stored.
+     *
+     * @return array{rows: list<array{heading: string, question: string, points: list<string>, words: int, extra: string|null, own: list<string>}>}
+     */
+    public function toStorage(): array
+    {
+        return ['rows' => array_map(static fn (PostOutlineRow $row): array => $row->toStorage(), $this->rows)];
+    }
+
+    /**
+     * The outline toStorage() gave.
+     *
+     * @throws PostStorageException
+     */
+    public static function fromStorage(mixed $value): self
+    {
+        return new self(StoredValue::list(StoredValue::fields($value, 'the outline', ['rows'])['rows'], 'the outline', PostOutlineRow::fromStorage(...)));
+    }
+
+    /** What the customer wrote in the rows (PostOutlineRow::$own). */
+    public function ownText(): string
+    {
+        return implode("\n", array_merge(...array_map(static fn (PostOutlineRow $row): array => $row->own, $this->rows)));
     }
 
     private static function bounded(int $words): int

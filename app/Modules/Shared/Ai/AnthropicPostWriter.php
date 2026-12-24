@@ -72,18 +72,21 @@ final readonly class AnthropicPostWriter implements PostWriter
         );
     }
 
-    public function section(PostBrief $brief, PostOutline $outline, int $index, string $endOfPrevious = '', ?AiUsageMeter $meter = null): WrittenSection
+    public function section(PostBrief $brief, PostOutline $outline, int $index, string $endOfPrevious = '', string $digest = '', string $replaced = '', ?AiUsageMeter $meter = null): WrittenSection
     {
         $limits = PostBriefLimits::configured();
-        self::refuse($limits->problem($brief) ?? $limits->outlineProblem($brief, $outline) ?? $limits->previousProblem($endOfPrevious));
+        self::refuse($limits->problem($brief) ?? $limits->outlineProblem($brief, $outline) ?? $limits->previousProblem($endOfPrevious)
+            ?? ($digest === '' ? null : $limits->digestProblem($digest)) ?? $limits->replacedProblem($replaced));
         $row = $outline->rows[$index] ?? null;
         if ($row === null) {
-            throw new PostWriterException(PostWriterFailure::Refused, new PostBriefProblem('outline.row', PostBriefFault::Invalid));
+            throw new PostWriterException(PostWriterFailure::Refused, new PostBriefProblem('outline.row', PostBriefFault::Invalid, row: $index));
         }
-        $payload = ['customer' => $brief->payload(), 'outline' => $outline->toArray(), 'section' => $row->toArray()];
-        if (trim($endOfPrevious) !== '') {
-            $payload['previous_section_end'] = $endOfPrevious;
-        }
+        $payload = ['customer' => $brief->payload(), 'outline' => $outline->payload(), 'section' => $row->payload()];
+        // what the answer may take a figure from is the brief alone: the reader is given none of these
+        $payload += array_filter(
+            ['previous_section_end' => $endOfPrevious, 'digest' => $digest, 'replaced_text' => $replaced],
+            static fn (string $text): bool => trim($text) !== '',
+        );
 
         return $this->write(
             PostStep::Section,

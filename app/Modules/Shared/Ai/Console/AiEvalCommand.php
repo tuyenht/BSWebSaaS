@@ -15,6 +15,7 @@ use App\Modules\Shared\Ai\TranslationScore;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Console\Command;
 use JsonException;
+use Symfony\Component\Console\Exception\MissingInputException;
 use Throwable;
 
 /**
@@ -35,8 +36,10 @@ use Throwable;
  * printed, not stored (P1 keeps them in `ai_eval_runs`).
  *
  * `php artisan ai:eval write_post`: writes a whole post for each brief of made-up companies and prints its
- * words, tokens, cost and failed steps (WritePostEval), a line per run. It needs the provider's key but not
- * the job's switch: the job is measured before it is switched on. A post is 5 to 28 provider calls.
+ * words, tokens, cost and failed steps (WritePostEval), each run's line as it ends, so a run that stops
+ * keeps what was paid for. It needs the provider's key but not the job's switch: the job is measured before it
+ * is switched on. A post is 5 to 28 provider calls, so it says how many posts and calls it is about to pay for
+ * and asks first; `--force` starts without asking, and without it a run nobody can answer does not start.
  */
 final class AiEvalCommand extends Command
 {
@@ -45,6 +48,7 @@ final class AiEvalCommand extends Command
         {--model=* : a model to compare (repeatable); default: the job\'s model and bs-ai.eval.models}
         {--repeat=1 : runs of each sample and language (reports how often the navigation page title is the expected label)}
         {--no-repair : skip the repair call, to see the first answers only}
+        {--force : write_post: start without asking}
         {--fixtures= : the folder of sample files; default tests/Fixtures/ai-eval/<task>}';
 
     /** @var string */
@@ -174,17 +178,36 @@ final class AiEvalCommand extends Command
 
             return self::FAILURE;
         }
-        $rows = [];
-        foreach ($this->models(AiTask::WritePost) as $model) {
+        $models = $this->models(AiTask::WritePost);
+        $repeat = max(1, Cast::int($this->option('repeat'), 1));
+        $repair = $this->option('no-repair') !== true;
+        $posts = count($briefs) * count($models) * $repeat;
+        $this->line(count($briefs).' brief(s) × '.count($models).' model(s) × '.$repeat." run(s) = {$posts} post(s), at most ".($posts * WritePostEval::mostCalls($repair)).' paid provider calls. Models: '.implode(', ', $models).'.');
+        if ($this->option('force') !== true && ! $this->agreed()) {
+            $this->error('Nothing was written and nothing paid for. Confirm the question, or add --force.');
+
+            return self::FAILURE;
+        }
+        $this->line('| '.implode(' | ', WritePostEval::HEAD).' |');
+        foreach ($models as $model) {
             foreach ($briefs as $name => $brief) {
-                for ($run = 0; $run < max(1, Cast::int($this->option('repeat'), 1)); $run++) {
-                    $rows[] = WritePostEval::run((string) $name, $brief, $model, $this->option('no-repair') !== true);
+                for ($run = 0; $run < $repeat; $run++) {
+                    $this->line('| '.implode(' | ', WritePostEval::run((string) $name, $brief, $model, $repair)).' |');
                 }
             }
         }
-        $this->table(WritePostEval::HEAD, $rows);
 
         return self::SUCCESS;
+    }
+
+    /** Whether a person at the terminal says yes; where nobody can answer the answer is no. */
+    private function agreed(): bool
+    {
+        try {
+            return $this->input->isInteractive() && $this->confirm('Start?');
+        } catch (MissingInputException) {
+            return false;
+        }
     }
 
     /**

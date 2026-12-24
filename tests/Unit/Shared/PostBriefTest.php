@@ -1,5 +1,7 @@
 <?php
 
+use App\Modules\Shared\Ai\Content\FigureKind;
+use App\Modules\Shared\Ai\Content\PostFigure;
 use App\Modules\Shared\Ai\Writing\PostAudience;
 use App\Modules\Shared\Ai\Writing\PostBlock;
 use App\Modules\Shared\Ai\Writing\PostBlockKind;
@@ -14,7 +16,10 @@ use App\Modules\Shared\Ai\Writing\PostLength;
 use App\Modules\Shared\Ai\Writing\PostLink;
 use App\Modules\Shared\Ai\Writing\PostOutline;
 use App\Modules\Shared\Ai\Writing\PostOutlineRow;
+use App\Modules\Shared\Ai\Writing\PostStorageException;
 use App\Modules\Shared\Ai\Writing\PostTone;
+use App\Modules\Shared\Ai\Writing\StyleRule;
+use App\Modules\Shared\Ai\Writing\WrittenFinish;
 use App\Modules\Shared\Ai\Writing\WrittenSection;
 
 /* A brief for a post and what it may hold, the outline's arithmetic, the links and the pieces sent on. */
@@ -86,12 +91,15 @@ it('takes an outline the customer cut to one row, and refuses one it cannot writ
 it('brings an outline to the length asked, and says when it cannot', function (array $words, int $asked, array $fitted, bool $fits): void {
     $outline = pbOutline($words)->fittedTo($asked);
 
-    expect(array_column($outline->toArray(), 'words'))->toBe($fitted)->and($outline->fits($asked))->toBe($fits);
+    expect(array_column($outline->payload(), 'words'))->toBe($fitted)->and($outline->fits($asked))->toBe($fits);
 })->with([
     'a tenth short is kept' => [[180, 180, 180], 600, [180, 180, 180], true],
     'more than a tenth short is shared out' => [[100, 100, 200], 600, [150, 150, 300], true],
     'too long' => [[1000, 1000], 1000, [500, 500], true],
     'too many rows for the length' => [array_fill(0, 12, 50), 150, array_fill(0, 12, 20), false],
+    'a sum that fits, a row that does not' => [[300, 295, 5], 600, [292, 288, 20], true],
+    'a row over its bound, the sum fits' => [[1500, 1300, 1200, 100], 4000, [1200, 1200, 1200, 400], true],
+    'what one row cannot take goes to all the others' => [[2000, 500, 500, 500], 4000, [1200, 934, 933, 933], true],
     'too few rows for the length' => [[100, 100], 4000, [1200, 1200], false],
 ]);
 
@@ -134,4 +142,73 @@ it('hands on the end of a section from a whole word, and a digest with every row
         ->and($section->ending(1000))->toBe($section->text())
         ->and(PostDigest::of(pbOutline([100, 100, 100]), [0 => $section], 60))->toStartWith("Mục\nthép")->toEndWith("Mục\nMục")
         ->and(mb_strlen(PostDigest::of(pbOutline(array_fill(0, 12, 100)), array_fill(0, 12, $section), 600)))->toBeLessThanOrEqual(600);
+});
+
+it('names the row and the bound an outline breaks', function (): void {
+    $problem = static fn (int $words): ?PostBriefProblem => (new PostBriefLimits)->outlineProblem(pbBrief(), pbOutline([100, $words, 100]));
+
+    expect($problem(15))->toEqual(new PostBriefProblem('outline.words', PostBriefFault::Invalid, 20, 15, 1))
+        ->and($problem(1300))->toEqual(new PostBriefProblem('outline.words', PostBriefFault::Invalid, 1200, 1300, 1))
+        ->and($problem(20))->toBeNull();
+});
+
+it('marks as the customer\'s own what stands nowhere in the outline the AI wrote', function (): void {
+    $written = new PostOutline([new PostOutlineRow('Thép', 'Vì sao?', ['Bền', 'Rẻ hơn 30%'], 100), new PostOutlineRow('Cắt', '', [], 100)]);
+    $now = new PostOutline([new PostOutlineRow('Cắt', '', ['Bền'], 200), new PostOutlineRow('Thép tốt', 'Vì sao?', ['Rẻ hơn 30%', 'Giao 48 giờ'], 100)]);
+    $edited = PostOutline::edited($written, $now);
+
+    expect(array_map(static fn (PostOutlineRow $row): array => $row->own, $edited->rows))->toBe([[], ['Thép tốt', 'Giao 48 giờ']])
+        ->and($edited->payload())->toBe($now->payload())
+        // asked again with the same outline of the AI: the same words, not fewer
+        ->and(PostOutline::edited($written, $edited))->toEqual($edited);
+});
+
+it('gives back what it stored, after a trip through JSON', function (): void {
+    $brief = pbBrief(['keyword' => 'thép', 'furtherKeywords' => ['inox'], 'extras' => [PostExtra::Summary], 'rules' => [StyleRule::NoHype], 'notes' => "Dòng 1\nDòng 2",
+        'links' => [new PostLink('https://example.com/a', 'Bài')], 'references' => ['Tài liệu'], 'brand' => 'Bảo Sơn', 'about' => ['Xưởng']]);
+    $outline = new PostOutline([new PostOutlineRow('Mục', 'Vì sao?', ['Ý'], 100, PostExtra::Summary, ['Mục'])]);
+    $section = new WrittenSection([
+        new PostBlock(PostBlockKind::Heading, text: 'Mục nhỏ'), new PostBlock(PostBlockKind::List, items: ['a', 'b']),
+        new PostBlock(PostBlockKind::Table, head: ['A', 'B'], rows: [['1', '']]), new PostBlock(PostBlockKind::Questions, pairs: [['question' => 'Vì sao?', 'answer' => 'Bền']]),
+        new PostBlock(PostBlockKind::Sources, links: [new PostLink('https://example.com', 'Nguồn')]),
+    ], [new PostFigure(FigureKind::Percentage, '30%', 1)]);
+    $finish = new WrittenFinish(['Một', 'Hai', 'Ba'], 'Mô tả', [new PostFigure(FigureKind::Year, '1998', 3)]);
+
+    foreach ([$brief, pbBrief(), $outline, $section, $finish] as $value) {
+        $stored = json_decode((string) json_encode($value->toStorage()), true);
+        expect($value::fromStorage($stored))->toEqual($value)
+            // a jsonb column gives the fields back in another order
+            ->and($value::fromStorage(array_reverse($stored, true)))->toEqual($value);
+    }
+});
+
+it('refuses a stored value of another shape instead of filling it in', function (string $class, mixed $value): void {
+    expect(static fn (): object => $class::fromStorage($value))->toThrow(PostStorageException::class);
+})->with(function (): array {
+    $brief = pbBrief()->toStorage();
+    $row = pbOutline([100])->toStorage()['rows'][0];
+
+    return [
+        'nothing' => [PostBrief::class, null],
+        'a field missing' => [PostBrief::class, array_diff_key($brief, ['notes' => 1])],
+        'a field more' => [PostBrief::class, [...$brief, 'x' => 1]],
+        'a kind that is none' => [PostBrief::class, [...$brief, 'kind' => 'poem']],
+        'a number for a text' => [PostBrief::class, [...$brief, 'topic' => 5]],
+        'the outline as it is sent' => [PostOutline::class, pbOutline([100])->payload()],
+        'a row with no own words said' => [PostOutline::class, ['rows' => [array_diff_key($row, ['own' => 1])]]],
+        'words as a text' => [PostOutline::class, ['rows' => [[...$row, 'words' => '100']]]],
+        'a block with the field of another' => [PostBlock::class, ['kind' => 'paragraph', 'items' => ['a']]],
+        'a block of null' => [PostBlock::class, ['kind' => 'paragraph', 'text' => null]],
+        'a table with a cell missing' => [PostBlock::class, ['kind' => 'table', 'head' => ['A', 'B'], 'rows' => [['1']]]],
+        'a section with no list of figures' => [WrittenSection::class, ['blocks' => []]],
+    ];
+});
+
+it('knows the parts that sum up a post, and holds the text to replace to the digest\'s limit', function (): void {
+    $limits = new PostBriefLimits(digest: 10);
+
+    expect(array_values(array_filter(PostExtra::cases(), static fn (PostExtra $extra): bool => $extra->sumsUp())))->toEqualCanonicalizing([PostExtra::Summary, PostExtra::KeyPoints])
+        ->and($limits->replacedProblem(''))->toBeNull()
+        ->and($limits->replacedProblem(str_repeat('a', 10)))->toBeNull()
+        ->and($limits->replacedProblem(str_repeat('a', 11)))->toEqual(new PostBriefProblem('replaced', PostBriefFault::TooLong, 10, 11));
 });

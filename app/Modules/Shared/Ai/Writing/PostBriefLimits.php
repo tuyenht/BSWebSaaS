@@ -103,20 +103,29 @@ final readonly class PostBriefLimits
             return new PostBriefProblem('outline', PostBriefFault::Missing);
         }
         $problem = self::tooMany('outline', $outline->rows, PostOutline::MAX_ROWS);
-        foreach ($outline->rows as $row) {
-            $problem ??= match (true) {
-                ! PlainText::hasVisible($row->heading) => new PostBriefProblem('outline.heading', PostBriefFault::Missing),
-                $row->words < PostOutline::MIN_WORDS || $row->words > PostOutline::MAX_WORDS => new PostBriefProblem('outline.words', PostBriefFault::Invalid, PostOutline::MAX_WORDS, $row->words),
-                $row->extra !== null && ! in_array($row->extra, $brief->rowExtras(), true) => new PostBriefProblem('outline.part', PostBriefFault::Invalid),
-                default => null,
-            }
-            ?? self::tooLong('outline.heading', [$row->heading], self::HEADING)
-            ?? self::tooLong('outline.question', [$row->question], self::QUESTION)
-            ?? self::tooMany('outline.points', $row->points, self::POINTS)
-            ?? self::tooLong('outline.points', $row->points, self::POINT);
+        foreach ($outline->rows as $i => $row) {
+            $problem ??= self::rowProblem($brief, $row, $i);
         }
 
         return $problem;
+    }
+
+    /** What is wrong with row $index (from 0) of an outline, the row and the bound it broke named. */
+    private static function rowProblem(PostBrief $brief, PostOutlineRow $row, int $index): ?PostBriefProblem
+    {
+        $problem = match (true) {
+            ! PlainText::hasVisible($row->heading) => new PostBriefProblem('outline.heading', PostBriefFault::Missing),
+            $row->words < PostOutline::MIN_WORDS => new PostBriefProblem('outline.words', PostBriefFault::Invalid, PostOutline::MIN_WORDS, $row->words),
+            $row->words > PostOutline::MAX_WORDS => new PostBriefProblem('outline.words', PostBriefFault::Invalid, PostOutline::MAX_WORDS, $row->words),
+            $row->extra !== null && ! in_array($row->extra, $brief->rowExtras(), true) => new PostBriefProblem('outline.part', PostBriefFault::Invalid),
+            default => null,
+        }
+        ?? self::tooLong('outline.heading', [$row->heading], self::HEADING)
+        ?? self::tooLong('outline.question', [$row->question], self::QUESTION)
+        ?? self::tooMany('outline.points', $row->points, self::POINTS)
+        ?? self::tooLong('outline.points', $row->points, self::POINT);
+
+        return $problem === null ? null : new PostBriefProblem($problem->field, $problem->fault, $problem->limit, $problem->given, $index);
     }
 
     /** What is wrong with the end of the section before, sent so the next one follows on. */
@@ -125,7 +134,13 @@ final readonly class PostBriefLimits
         return self::tooLong('previous', [$previous], $this->previous);
     }
 
-    /** What is wrong with the digest of the written post, sent for its titles and excerpt. */
+    /** What is wrong with the text a row is written anew from: it may hold as much as a digest. */
+    public function replacedProblem(string $replaced): ?PostBriefProblem
+    {
+        return self::tooLong('replaced', [$replaced], $this->digest);
+    }
+
+    /** What is wrong with the digest of the written post, sent for its titles and excerpt or a row that sums it up. */
     public function digestProblem(string $digest): ?PostBriefProblem
     {
         return PlainText::hasVisible($digest)

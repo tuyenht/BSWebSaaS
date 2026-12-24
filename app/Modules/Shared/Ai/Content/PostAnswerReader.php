@@ -47,6 +47,9 @@ final class PostAnswerReader
 
     public const int EXCERPT_MAX = 255;
 
+    /** The most words an answered row may plan before they are fitted: over twice the longest post, so no plan at all. */
+    private const int ROW_WORDS = 10_000;
+
     /** A section may be this much shorter or longer than its row planned (sources are not measured). */
     private const float LEAST = 0.4;
 
@@ -68,10 +71,12 @@ final class PostAnswerReader
         if (count($list) < PostOutline::MIN_ROWS || count($list) > PostOutline::MAX_ROWS) {
             return PostReading::refused(['The outline has '.count($list).' rows: write '.PostOutline::MIN_ROWS.' to '.PostOutline::MAX_ROWS.'.']);
         }
+        $material = $brief->material();
+        $given = self::given($brief);
         $problems = [];
         $rows = [];
         foreach ($list as $i => $value) {
-            $row = self::row($value, 'Row '.($i + 1), $problems);
+            $row = self::row($value, 'Row '.($i + 1), $given, $problems);
             if ($row !== null) {
                 $rows[] = $row;
             }
@@ -97,10 +102,10 @@ final class PostAnswerReader
             $problems[] = "The rows cannot add up to {$brief->words()} words with ".PostOutline::MIN_WORDS.' to '.PostOutline::MAX_WORDS.' each: write '.($outline->words() > $brief->words() ? 'fewer' : 'more').' rows.';
         }
         $texts = array_map(static fn (PostOutlineRow $row): string => implode("\n", $row->texts()), $outline->rows);
-        array_push($problems, ...self::said($brief, $texts, $texts, $brief->material()));
+        array_push($problems, ...self::said($brief, $texts, $texts, $material));
 
         return $problems === []
-            ? new PostReading(new WrittenOutline($outline, $figures = PostFigures::unsupported($brief->material(), $texts)), [], $figures)
+            ? new PostReading(new WrittenOutline($outline, $figures = PostFigures::unsupported($material, $texts)), [], $figures)
             : PostReading::refused($problems);
     }
 
@@ -118,11 +123,13 @@ final class PostAnswerReader
             return PostReading::refused(['The section has '.count($list).' blocks: write at most '.self::BLOCKS.'.']);
         }
         $row = $outline->rows[$index];
+        $material = $brief->material()."\n".$outline->ownText();
+        $given = self::given($brief, $outline);
         $allowed = self::kinds($brief, $row);
         $problems = [];
         $blocks = [];
         foreach ($list as $i => $value) {
-            $block = self::block($value, 'Block '.($i + 1), $brief, $allowed, $problems);
+            $block = self::block($value, 'Block '.($i + 1), $brief, $allowed, $given, $problems);
             if ($block !== null) {
                 $blocks[] = $block;
             }
@@ -144,7 +151,6 @@ final class PostAnswerReader
                 $problems[] = "The section has {$words} words: write about {$row->words}.";
             }
         }
-        $material = $brief->material()."\n".$outline->ownText();
         $texts = array_map(static fn (PostBlock $block): string => implode("\n", $block->texts()), $blocks);
         // a source keeps its own title, in whatever language it is
         $prose = array_map(static fn (PostBlock $block): string => implode("\n", $block->texts()), array_values(array_filter($blocks, static fn (PostBlock $block): bool => $block->kind !== PostBlockKind::Sources)));
@@ -161,10 +167,12 @@ final class PostAnswerReader
      */
     public static function finish(PostBrief $brief, PostOutline $outline, array $answer): PostReading
     {
+        $material = $brief->material()."\n".$outline->ownText();
+        $given = self::given($brief, $outline);
         $fields = self::fields($answer, ['titles', 'excerpt']);
         $problems = [];
-        $titles = $fields === null ? null : self::texts($fields['titles'], 'Title', self::TITLE_MAX, $problems);
-        $excerpt = $fields === null ? null : self::text($fields['excerpt'], 'The excerpt', self::EXCERPT_MAX, $problems);
+        $titles = $fields === null ? null : self::texts($fields['titles'], 'Title', self::TITLE_MAX, $given, $problems);
+        $excerpt = $fields === null ? null : self::text($fields['excerpt'], 'The excerpt', self::EXCERPT_MAX, $given, $problems);
         if ($titles === null || $excerpt === null) {
             return PostReading::refused($problems !== [] ? $problems : ['Answer with `titles`, a list of '.self::TITLES.' texts, and `excerpt`, a text, and nothing else.']);
         }
@@ -179,7 +187,6 @@ final class PostAnswerReader
         if (mb_strlen($excerpt) < self::EXCERPT_MIN) {
             $problems[] = 'The excerpt is too short: write one or two whole sentences.';
         }
-        $material = $brief->material()."\n".$outline->ownText();
         $texts = [...$titles, $excerpt];
         array_push($problems, ...self::said($brief, $texts, $texts, $material));
 
@@ -212,6 +219,15 @@ final class PostAnswerReader
     }
 
     /**
+     * Where an address written in an answer must stand: what the customer wrote, the links with it. Not the
+     * pasted references: they are other people's texts, whose addresses are not the customer's to hand on.
+     */
+    private static function given(PostBrief $brief, ?PostOutline $outline = null): string
+    {
+        return implode("\n", [$brief->topic, $brief->keyword, ...$brief->furtherKeywords, (string) $brief->brand, ...$brief->about, $brief->notes, ...array_map(static fn (PostLink $link): string => $link->title."\n".$link->url, $brief->links), $outline?->ownText() ?? '']);
+    }
+
+    /**
      * What is wrong with the words themselves: the language, an AI service named.
      *
      * @param  list<string>  $texts
@@ -221,7 +237,7 @@ final class PostAnswerReader
     private static function said(PostBrief $brief, array $texts, array $prose, string $material): array
     {
         $problems = [];
-        if (PostText::wrongLanguage($prose, $brief->language, $brief->brand)) {
+        if (PostText::wrongLanguage($prose, $brief->language, $brief->brand, $material)) {
             $problems[] = 'The answer is not in the language asked for.';
         }
         if (PostText::namesService(implode("\n", $texts), $material)) {
@@ -232,7 +248,7 @@ final class PostAnswerReader
     }
 
     /** @param  list<string>  $problems */
-    private static function row(mixed $value, string $name, array &$problems): ?PostOutlineRow
+    private static function row(mixed $value, string $name, string $given, array &$problems): ?PostOutlineRow
     {
         $fields = self::fields($value, ['heading', 'question', 'points', 'words', 'part']);
         if ($fields === null) {
@@ -245,18 +261,18 @@ final class PostAnswerReader
         if ($part !== 'none' && $extra === null) {
             $problems[] = "{$name} has an unknown `part`.";
         }
-        if (! is_int($fields['words']) || $fields['words'] < 1) {
-            $problems[] = "{$name}: `words` must be a whole number above 0.";
+        if (! is_int($fields['words']) || $fields['words'] < 1 || $fields['words'] > self::ROW_WORDS) {
+            $problems[] = "{$name}: `words` must be a whole number from 1 to ".self::ROW_WORDS.'.';
         }
-        $heading = self::text($fields['heading'], "{$name}, `heading`", PostBriefLimits::HEADING, $problems);
-        $points = $fields['points'] === [] ? [] : self::texts($fields['points'], "{$name}, point", PostBriefLimits::POINT, $problems);
+        $heading = self::text($fields['heading'], "{$name}, `heading`", PostBriefLimits::HEADING, $given, $problems);
+        $points = $fields['points'] === [] ? [] : self::texts($fields['points'], "{$name}, point", PostBriefLimits::POINT, $given, $problems);
         if ($points !== null && count($points) > PostBriefLimits::POINTS) {
             $problems[] = "{$name} has too many points: write at most ".PostBriefLimits::POINTS.'.';
         }
         // a row that carries a part of its own (a summary, the sources) may answer no question
         $question = $fields['question'] === '' && $extra !== null && $extra !== PostExtra::Table
             ? ''
-            : self::text($fields['question'], "{$name}, `question`", PostBriefLimits::QUESTION, $problems);
+            : self::text($fields['question'], "{$name}, `question`", PostBriefLimits::QUESTION, $given, $problems);
 
         return $heading === null || $points === null || $question === null || ! is_int($fields['words'])
             ? null
@@ -267,7 +283,7 @@ final class PostAnswerReader
      * @param  list<PostBlockKind>  $allowed
      * @param  list<string>  $problems
      */
-    private static function block(mixed $value, string $name, PostBrief $brief, array $allowed, array &$problems): ?PostBlock
+    private static function block(mixed $value, string $name, PostBrief $brief, array $allowed, string $given, array &$problems): ?PostBlock
     {
         $kind = is_array($value) && is_string($value['kind'] ?? null) ? PostBlockKind::tryFrom($value['kind']) : null;
         if ($kind === null || ! in_array($kind, $allowed, true)) {
@@ -283,21 +299,21 @@ final class PostAnswerReader
         }
         $before = count($problems);
         $block = match ($kind) {
-            PostBlockKind::Heading => new PostBlock($kind, text: self::text($fields['text'], $name, PostBriefLimits::HEADING, $problems) ?? ''),
-            PostBlockKind::Paragraph, PostBlockKind::Definition, PostBlockKind::CallToAction => new PostBlock($kind, text: self::text($fields['text'], $name, self::TEXT, $problems) ?? ''),
-            PostBlockKind::List, PostBlockKind::Checklist, PostBlockKind::Summary, PostBlockKind::KeyPoints => new PostBlock($kind, items: self::texts($fields['items'], "{$name}, item", self::TEXT, $problems) ?? []),
-            PostBlockKind::Table => self::table($fields['head'], $fields['rows'], $name, $problems),
-            PostBlockKind::Questions => new PostBlock($kind, pairs: self::pairs($fields['pairs'], $name, $problems)),
-            PostBlockKind::Sources => new PostBlock($kind, links: self::links($fields['links'], $name, $brief, $problems)),
+            PostBlockKind::Heading => new PostBlock($kind, text: self::text($fields['text'], $name, PostBriefLimits::HEADING, $given, $problems) ?? ''),
+            PostBlockKind::Paragraph, PostBlockKind::Definition, PostBlockKind::CallToAction => new PostBlock($kind, text: self::text($fields['text'], $name, self::TEXT, $given, $problems) ?? ''),
+            PostBlockKind::List, PostBlockKind::Checklist, PostBlockKind::Summary, PostBlockKind::KeyPoints => new PostBlock($kind, items: self::texts($fields['items'], "{$name}, item", self::TEXT, $given, $problems) ?? []),
+            PostBlockKind::Table => self::table($fields['head'], $fields['rows'], $name, $given, $problems),
+            PostBlockKind::Questions => new PostBlock($kind, pairs: self::pairs($fields['pairs'], $name, $given, $problems)),
+            PostBlockKind::Sources => new PostBlock($kind, links: self::links($fields['links'], $name, $brief, $given, $problems)),
         };
 
         return count($problems) === $before ? $block : null;
     }
 
     /** @param  list<string>  $problems */
-    private static function table(mixed $head, mixed $rows, string $name, array &$problems): PostBlock
+    private static function table(mixed $head, mixed $rows, string $name, string $given, array &$problems): PostBlock
     {
-        $columns = self::texts($head, "{$name}, column", PostBriefLimits::HEADING, $problems) ?? [];
+        $columns = self::texts($head, "{$name}, column", PostBriefLimits::HEADING, $given, $problems) ?? [];
         if (count($columns) < 2 || count($columns) > self::COLUMNS) {
             $problems[] = "{$name}: a table has 2 to ".self::COLUMNS.' columns.';
         }
@@ -309,7 +325,7 @@ final class PostAnswerReader
         $cells = [];
         foreach ($rows as $i => $row) {
             // an empty cell is one with nothing to say, not a fault
-            $cells[] = self::texts($row, "{$name}, row ".($i + 1).', cell', self::TEXT, $problems, mayBeEmpty: true) ?? [];
+            $cells[] = self::texts($row, "{$name}, row ".($i + 1).', cell', self::TEXT, $given, $problems, mayBeEmpty: true) ?? [];
             if (count($cells[$i]) !== count($columns)) {
                 $problems[] = "{$name}, row ".($i + 1).': give one cell for each column.';
             }
@@ -322,7 +338,7 @@ final class PostAnswerReader
      * @param  list<string>  $problems
      * @return list<array{question: string, answer: string}>
      */
-    private static function pairs(mixed $value, string $name, array &$problems): array
+    private static function pairs(mixed $value, string $name, string $given, array &$problems): array
     {
         if (! is_array($value) || ! array_is_list($value) || $value === [] || count($value) > self::ENTRIES) {
             $problems[] = "{$name}: give 1 to ".self::ENTRIES.' questions.';
@@ -338,8 +354,8 @@ final class PostAnswerReader
                 continue;
             }
             $pairs[] = [
-                'question' => self::text($fields['question'], "{$name}, question ".($i + 1), PostBriefLimits::QUESTION, $problems) ?? '',
-                'answer' => self::text($fields['answer'], "{$name}, answer ".($i + 1), self::TEXT, $problems) ?? '',
+                'question' => self::text($fields['question'], "{$name}, question ".($i + 1), PostBriefLimits::QUESTION, $given, $problems) ?? '',
+                'answer' => self::text($fields['answer'], "{$name}, answer ".($i + 1), self::TEXT, $given, $problems) ?? '',
             ];
         }
 
@@ -353,32 +369,32 @@ final class PostAnswerReader
      * @param  list<string>  $problems
      * @return list<PostLink>
      */
-    private static function links(mixed $value, string $name, PostBrief $brief, array &$problems): array
+    private static function links(mixed $value, string $name, PostBrief $brief, string $given, array &$problems): array
     {
         if (! is_array($value) || ! array_is_list($value) || $value === []) {
             $problems[] = "{$name}: list at least one source.";
 
             return [];
         }
-        $given = [];
+        $sources = [];
         foreach ($brief->links as $link) {
             $key = PostLink::key($link->url);
             if ($key !== null) {
-                $given[$key] ??= $link;
+                $sources[$key] ??= $link;
             }
         }
         $links = [];
         foreach ($value as $i => $source) {
             $fields = self::fields($source, ['title', 'url']);
             $key = $fields !== null && is_string($fields['url']) ? PostLink::key($fields['url']) : null;
-            if ($fields === null || $key === null || ! isset($given[$key])) {
+            if ($fields === null || $key === null || ! isset($sources[$key])) {
                 $problems[] = "{$name}, source ".($i + 1).': use only a `title` and a `url` from the links given.';
 
                 continue;
             }
-            $title = self::text($fields['title'], "{$name}, source ".($i + 1), PostBriefLimits::HEADING, $problems);
+            $title = self::text($fields['title'], "{$name}, source ".($i + 1), PostBriefLimits::HEADING, $given, $problems);
             if ($title !== null) {
-                $links[$key] ??= new PostLink(trim($given[$key]->url), $title);
+                $links[$key] ??= new PostLink(trim($sources[$key]->url), $title);
             }
         }
 
@@ -391,7 +407,7 @@ final class PostAnswerReader
      * @param  list<string>  $problems
      * @return list<string>|null
      */
-    private static function texts(mixed $value, string $name, int $max, array &$problems, bool $mayBeEmpty = false): ?array
+    private static function texts(mixed $value, string $name, int $max, string $given, array &$problems, bool $mayBeEmpty = false): ?array
     {
         if (! is_array($value) || ! array_is_list($value) || $value === [] || count($value) > self::ENTRIES) {
             $problems[] = "{$name}s: give a list of 1 to ".self::ENTRIES.' texts.';
@@ -401,7 +417,7 @@ final class PostAnswerReader
         $texts = [];
         $whole = true;
         foreach ($value as $i => $text) {
-            $read = $mayBeEmpty && $text === '' ? '' : self::text($text, $name.' '.($i + 1), $max, $problems);
+            $read = $mayBeEmpty && $text === '' ? '' : self::text($text, $name.' '.($i + 1), $max, $given, $problems);
             $whole = $whole && $read !== null;
             $texts[] = $read ?? '';
         }
@@ -414,9 +430,9 @@ final class PostAnswerReader
      *
      * @param  list<string>  $problems
      */
-    private static function text(mixed $value, string $name, int $max, array &$problems): ?string
+    private static function text(mixed $value, string $name, int $max, string $given, array &$problems): ?string
     {
-        $flaw = is_string($value) ? PostText::flaw($value) : null;
+        $flaw = is_string($value) ? PostText::flaw($value, $given) : null;
         $text = is_string($value) ? PostText::clean($value) : '';
         $problem = match (true) {
             ! is_string($value) => 'must be a text.',

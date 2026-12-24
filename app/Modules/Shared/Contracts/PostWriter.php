@@ -35,13 +35,17 @@ interface PostWriter
     public function outline(PostBrief $brief, ?AiUsageMeter $meter = null): WrittenOutline;
 
     /**
-     * The blocks of row $index (from 0) of $outline, which the customer may have edited.
+     * The blocks of row $index (from 0) of $outline, which the customer may have edited. No figure of
+     * $endOfPrevious, $digest or $replaced counts as the customer's: one the brief lacks is listed again. Both
+     * $digest and $replaced are held to the digest's limit, so a longer text is shortened by the caller.
      *
      * @param  string  $endOfPrevious  how the section before ends (WrittenSection::ending), so this one follows on
+     * @param  string  $digest  the rows written so far in short (PostDigest::of), for a row that sums them up (PostExtra::sumsUp), which is written after them
+     * @param  string  $replaced  the row's text so far, when it is written anew
      *
      * @throws PostWriterException
      */
-    public function section(PostBrief $brief, PostOutline $outline, int $index, string $endOfPrevious = '', ?AiUsageMeter $meter = null): WrittenSection;
+    public function section(PostBrief $brief, PostOutline $outline, int $index, string $endOfPrevious = '', string $digest = '', string $replaced = '', ?AiUsageMeter $meter = null): WrittenSection;
 
     /**
      * Three titles and one excerpt for the written post.

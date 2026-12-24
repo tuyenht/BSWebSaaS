@@ -27,6 +27,12 @@ enum PostExtra: string
         return $this !== self::ShortAnswer;
     }
 
+    /** Whether its row sums up the others: it is written after them, from a digest of what they say. */
+    public function sumsUp(): bool
+    {
+        return $this === self::Summary || $this === self::KeyPoints;
+    }
+
     /** The kind of block it is written as. */
     public function block(): PostBlockKind
     {

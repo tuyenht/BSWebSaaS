@@ -9,7 +9,8 @@ use Normalizer;
 
 /**
  * The checks every text of a written post passes, whatever its block: plain text only, in the language
- * asked, naming no AI service. Deterministic, no AI. Pure and stateless.
+ * asked, naming no AI service, no address the customer did not give. Deterministic, no AI. Pure and
+ * stateless.
  */
 final class PostText
 {
@@ -22,7 +23,32 @@ final class PostText
     /** The share of Chinese, Japanese or Korean letters a text in those languages has at least, and one in another at most. */
     private const float CJK_SHARE = 0.3;
 
-    private const string LINK = '~(?<![\p{L}\d])(?:[a-z][a-z0-9+.\-]{1,20}://|www\.|(?:mailto|javascript|vbscript|tel|data):(?=\S)|(?:[a-z0-9\-]+\.)+(?:com|vn|net|org|info|biz|io|edu|gov|shop|store)/[^\s])~iu';
+    /**
+     * The least share of words with a Vietnamese letter that makes a text, or one clause of it, Vietnamese
+     * whatever names stand in it: English with Vietnamese names and dishes stays under it. A language that
+     * writes some of those letters itself is told by the rest alone, which Vietnamese has fewer of.
+     */
+    private const float IN_VIETNAMESE = 0.6;
+
+    private const float IN_VIETNAMESE_STRONG = 0.5;
+
+    /** A clause of fewer words may be a name or a dish. */
+    private const int CLAUSE_WORDS = 6;
+
+    /** The share of a text's words that may stand in Vietnamese clauses (the full name of a company, an address). */
+    private const float VIETNAMESE_CLAUSES = 0.4;
+
+    /** An address of any other scheme than the web's. */
+    private const string SCHEME = '~(?<![\p{L}\d])(?:(?!https?://)[a-z][a-z0-9+.\-]{1,20}://|(?:mailto|javascript|vbscript|tel|data):(?=\S))~iu';
+
+    /**
+     * A web address: with its scheme or www, or a name with a path, port or query behind it, whatever its
+     * ending. An ending of NO_ADDRESS is none («Node.js/React», «TP.HCM/Bình Dương»).
+     */
+    private const string ADDRESS = '~(?<![\p{L}\d\-]|[\p{L}\d]\.)(?:https?://\S|www\.\S|(?!tp\.)(?:[\p{L}\d\-]++\.)+(?!(?:'.self::NO_ADDRESS.')(?![a-z\d\-]))(?:[a-z]{2,24}|xn--[a-z\d\-]+)(?:/\S|:\d{2,5}(?!\d)|[?#][\p{L}\d]))[^\s<>"«»“”()]*~iu';
+
+    /** Endings of files, abbreviations and units that no website's name has. */
+    private const string NO_ADDRESS = 'jsx?|tsx?|css|php|json|xml|html?|pdf|docx?|xlsx?|pptx?|csv|txt|jpe?g|png|gif|svg|webp|mp[34]|rar|dwg|dxf|stp|stl|psd|cpp|sql|hcm|tnhh|cki{1,2}|cp|kd|min';
 
     private const string HTML = '~<[a-z!/?]|&(?:#\d{2,7}|#x[0-9a-f]{2,6}|[a-z]{2,8}\d{0,2});~i';
 
@@ -34,22 +60,64 @@ final class PostText
 
     private const string SERVICE = '/(?<![\p{L}\d])(?:Anthropic|Claude|OpenAI|ChatGPT)(?![\p{L}\d])/iu';
 
-    /** The AI speaking of itself. */
-    private const string SELF = '/(?<![\p{L}])(?:as an? (?:AI|(?:large )?language model)|I(?:\'m| am) an? (?:AI|(?:large )?language model)|(?:tôi )?là (?:một )?(?:mô hình ngôn ngữ|trợ lý AI|AI được)|với tư cách là (?:một )?(?:AI|trợ lý AI|mô hình))/iu';
+    /** What an AI calls itself. A material that holds one of these is about such a product. */
+    private const string AI_NOUN = '(?:mô hình ngôn ngữ|mô hình AI|trợ lý (?:ảo )?AI|(?:large )?language model|AI (?:language )?model|AI (?:assistant|chatbot))';
 
-    /** What stands in a text that plain text does not hold, in English for the repair call; null for none. */
-    public static function flaw(string $text): ?string
+    /**
+     * The AI speaking of itself, in the first person: «Tôi là một trợ lý AI», "As an AI, I cannot". What a
+     * text says of a product («Minh Trí là một trợ lý AI») and of people ("I am an AI engineer") is not.
+     */
+    private const string SELF = '/(?<![\p{L}])(?:'
+        .'as an? (?:'.self::AI_NOUN.'|AI),?\s+(?:I|it|my)(?![\p{L}])'
+        .'|I(?:[\'’]m| am) (?:just |only )?an? (?:'.self::AI_NOUN.'|AI(?=\s*(?:[.,;!?\n]|\z)|\s(?:and|that|created|trained|developed|made)(?![\p{L}])))'
+        .'|(?:tôi|chúng tôi|mình|em)\s+(?:chỉ\s+)?là\s+(?:một\s+)?(?:'.self::AI_NOUN.'|AI(?=\s*(?:[.,;!?\n]|\z)|\s(?:được|do|nên|và)(?![\p{L}])))'
+        .'|(?:là|với tư cách là|với tư cách)\s+(?:một\s+)?(?:'.self::AI_NOUN.'(?:\slớn)?|AI),?\s+(?:tôi|mình|em)(?![\p{L}])'
+        .')/iu';
+
+    /**
+     * What stands in a text that plain text does not hold, in English for the repair call; null for none.
+     * Both the text as it came and the one clean() hands on are read, as a person or a browser would: control
+     * characters and invisible ones, the joiners included, hide no mark. A web address is one unless $given,
+     * the customer's own texts and links, holds it.
+     */
+    public static function flaw(string $text, string $given = ''): ?string
     {
-        // read as a person sees it: an invisible character never hides a mark
-        $text = preg_replace('/(?![\x{200C}\x{200D}])\p{Cf}/u', '', mb_scrub($text, 'UTF-8')) ?? $text;
+        $text = mb_scrub($text, 'UTF-8');
+        foreach (array_unique([$text, self::clean($text)]) as $view) {
+            $view = preg_replace('/(?:[^\P{Cc}\t\n\r\x{0B}\x{0C}\x{85}]|\p{Cf})+/u', '', $view) ?? $view;
+            $flaw = match (true) {
+                preg_match(self::HTML, $view) === 1 => 'HTML',
+                self::holdsLink($view, $given) => 'a link',
+                preg_match(self::MARKDOWN, $view) === 1 => 'Markdown marks',
+                preg_match(self::BLANK, $view) === 1 => 'a blank to fill in',
+                default => null,
+            };
+            if ($flaw !== null) {
+                return $flaw;
+            }
+        }
 
-        return match (true) {
-            preg_match(self::HTML, $text) === 1 => 'HTML',
-            preg_match(self::LINK, $text) === 1 => 'a link',
-            preg_match(self::MARKDOWN, $text) === 1 => 'Markdown marks',
-            preg_match(self::BLANK, $text) === 1 => 'a blank to fill in',
-            default => null,
-        };
+        return null;
+    }
+
+    /** Whether a text holds a web address that $given does not, or an address of any other kind. */
+    private static function holdsLink(string $text, string $given): bool
+    {
+        if (preg_match(self::SCHEME, $text) === 1) {
+            return true;
+        }
+        preg_match_all(self::ADDRESS, $text, $found);
+        foreach (array_unique($found[0]) as $address) {
+            $address = (string) preg_replace('~\A(?:https?://)?(?:www\.)?|[.,;:!?…\'’]+\z~iu', '', $address);
+            $host = substr($address, 0, strcspn($address, '/?#:'));
+            // the host in any case, the rest letter for letter: «bit.ly/a» and «bit.ly/A» are two places
+            $same = '~(?:(?<![\p{L}\d.\-@/])|(?<=://)|(?<=www\.))(?i:'.preg_quote($host, '~').')'.preg_quote(substr($address, strlen($host)), '~').'(?![\p{L}\d\-_/%?=&#@:]|\.[\p{L}\d])~u';
+            if ($host === '' || preg_match($same, $given) !== 1) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** A text without a flaw as it is passed on: one line, composed letters, no control or invisible characters. */
@@ -72,10 +140,13 @@ final class PostText
         return count(preg_grep('/[\p{L}\p{N}]/u', preg_split('/[\s\x{00A0}\x{3000}]+/u', $spaced, -1, PREG_SPLIT_NO_EMPTY) ?: []) ?: []);
     }
 
-    /** Whether a text names an AI service the customer's own texts do not, or speaks as an AI. */
+    /**
+     * Whether a text names an AI service the customer's own texts do not, or speaks as an AI. A customer
+     * whose own texts are about an AI assistant or model may have a post in which it speaks for itself.
+     */
     public static function namesService(string $text, string $material): bool
     {
-        if (preg_match(self::SELF, $text) === 1) {
+        if (preg_match(self::SELF, $text) === 1 && preg_match('/'.self::AI_NOUN.'/iu', $material) !== 1) {
             return true;
         }
         preg_match_all(self::SERVICE, $text, $found);
@@ -91,12 +162,14 @@ final class PostText
     /**
      * Whether the texts are plainly not in $language, as far as letters can tell: Vietnamese without its
      * letters, Chinese, Japanese or Korean without theirs (or the other way round), Vietnamese left in any
-     * other language (TranslationLint::wrongLanguage). Two languages of the same letters, such as English
-     * and French, are not told apart.
+     * other language. That last one is judged over the whole answer: enough words that $material, the
+     * customer's own texts, does not hold (TranslationLint::wrongLanguage), or whole clauses of Vietnamese,
+     * wherever their words come from; the customer's own names, dishes and addresses are neither. Two
+     * languages of the same letters, such as English and French, are not told apart.
      *
      * @param  list<string>  $texts
      */
-    public static function wrongLanguage(array $texts, string $language, ?string $brand = null): bool
+    public static function wrongLanguage(array $texts, string $language, ?string $brand = null, string $material = ''): bool
     {
         $text = Normalizer::normalize(mb_scrub(implode("\n", $texts), 'UTF-8'), Normalizer::FORM_C);
         if (! is_string($text) || self::words($text) < self::LANGUAGE_WORDS) {
@@ -107,16 +180,40 @@ final class PostText
         $kana = preg_match_all('/[\p{Hiragana}\p{Katakana}]/u', $text) / $letters;
         $hangul = preg_match_all('/\p{Hangul}/u', $text) / $letters;
         if (TranslationRules::isVietnamese($language)) {
-            $marked = preg_match_all('/[\p{L}\p{M}]*(?:'.TranslationRules::STRONG_LETTERS.'|'.TranslationRules::SHARED_LETTERS.')[\p{L}\p{M}]*/u', $text);
-
-            return $marked < self::VIETNAMESE_SHARE * self::words($text);
+            return self::vietnameseWords($text) < self::VIETNAMESE_SHARE * self::words($text);
         }
 
         return match (TranslationRules::base($language)) {
             'ja' => $share < self::CJK_SHARE || $kana === 0 || $hangul > 0.1,
             'zh' => $share < self::CJK_SHARE || $kana > 0.1 || $hangul > 0.1,
             'ko' => $hangul < self::CJK_SHARE,
-            default => $share > self::CJK_SHARE || TranslationLint::wrongLanguage('', $texts, $language, $brand),
+            default => $share > self::CJK_SHARE || self::staysVietnamese($text, $language) || TranslationLint::wrongLanguage('', [$text], $language, $brand."\n".$material),
         };
+    }
+
+    /** Whether a text is Vietnamese as a whole, or too much of it stands in Vietnamese clauses. */
+    private static function staysVietnamese(string $text, string $language): bool
+    {
+        $strong = TranslationRules::sharesLetters($language);
+        $least = $strong ? self::IN_VIETNAMESE_STRONG : self::IN_VIETNAMESE;
+        $words = self::words($text);
+        if (self::vietnameseWords($text, $strong) >= $least * $words) {
+            return true;
+        }
+        $within = 0;
+        foreach (preg_split('/[.,;:!?()\n–—]+/u', $text) ?: [] as $clause) {
+            $count = self::words($clause);
+            $within += $count >= self::CLAUSE_WORDS && self::vietnameseWords($clause, $strong) >= $least * $count ? $count : 0;
+        }
+
+        return $within >= self::VIETNAMESE_CLAUSES * $words;
+    }
+
+    /** The words with a Vietnamese letter; with $strong only the letters no other Latin script has count. */
+    private static function vietnameseWords(string $text, bool $strong = false): int
+    {
+        $letters = $strong ? TranslationRules::STRONG_LETTERS : '(?:'.TranslationRules::STRONG_LETTERS.'|'.TranslationRules::SHARED_LETTERS.')';
+
+        return (int) preg_match_all('/(?<![\p{L}\p{M}])[\p{L}\p{M}]*?'.$letters.'[\p{L}\p{M}]*/u', $text);
     }
 }

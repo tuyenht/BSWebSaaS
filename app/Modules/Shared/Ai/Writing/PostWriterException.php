@@ -11,6 +11,6 @@ final class PostWriterException extends RuntimeException
 {
     public function __construct(public readonly PostWriterFailure $failure, public readonly ?PostBriefProblem $problem = null)
     {
-        parent::__construct('The post writer wrote nothing: '.$failure->value.($problem === null ? '' : ' ('.$problem->field.' '.$problem->fault->value.')'));
+        parent::__construct('The post writer wrote nothing: '.$failure->value.($problem === null ? '' : ' ('.$problem->field.' '.$problem->fault->value.($problem->row === null ? '' : ', row '.($problem->row + 1)).')'));
     }
 }

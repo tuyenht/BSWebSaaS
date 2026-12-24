@@ -148,7 +148,8 @@ return [
             'total' => 16000,
             // the last paragraph or two of the section before, enough to follow on from
             'previous' => 1200,
-            // 12 rows of about 650 characters, for the titles and the excerpt
+            // 12 rows of about 650 characters, for the titles, the excerpt and a row that sums the post up;
+            // also the most a row's text may hold when it is sent to be written anew
             'digest' => 8000,
         ],
     ],

@@ -11,6 +11,20 @@ final readonly class PostLink
 {
     public function __construct(public string $url, public string $title = '') {}
 
+    /** @return array{title: string, url: string} */
+    public function toStorage(): array
+    {
+        return ['title' => $this->title, 'url' => $this->url];
+    }
+
+    /** @throws PostStorageException */
+    public static function fromStorage(mixed $value): self
+    {
+        $fields = StoredValue::fields($value, 'a link', ['title', 'url']);
+
+        return new self(StoredValue::text($fields['url'], 'a link'), StoredValue::text($fields['title'], 'a link'));
+    }
+
     /**
      * What two spellings of one address share, null when the text is no web address (http or https, a host,
      * no user name or password): the scheme and host in lower case, the scheme's own port, an empty path

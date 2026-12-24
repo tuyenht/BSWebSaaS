@@ -131,20 +131,28 @@ Mỗi lần gọi đi đúng một đường:
 
 ### 2.5 Viết bài (`WritePost`) — phần lõi đã có, đang tắt
 - **Có trong code**: contract `Shared\Contracts\PostWriter` (bản Anthropic `Shared\Ai\AnthropicPostWriter`; tắt hoặc
-  thiếu khoá thì là `NoPostWriter`), ba bước: `outline` (dàn ý 3–12 mục, tổng số từ lệch tối đa 10%), `section` (một
+  thiếu khoá thì là `NoPostWriter`), ba bước: `outline` (dàn ý 3–12 mục, mỗi mục 20–1.200 từ, tổng số từ lệch tối đa 10%), `section` (một
   mục, trả về khối có kiểu), `finish` (3 tiêu đề + 1 mô tả ngắn). Mỗi bước là một lần gọi, thêm tối đa một lần sửa.
+  Mục tóm tắt và mục điểm chính (`PostExtra::sumsUp`) viết sau cùng, gửi kèm bản rút gọn của bài (`digest`); viết lại một
+  mục thì gửi kèm đoạn đang có (`replaced`). Hai thứ này không làm chứng cho con số nào.
   Qua điều phối: `AiGateway::writeOutline` / `writeSection` / `finishPost`. **Chưa có** màn hình, đường dẫn, hàng đợi,
   bảng, trừ từ.
 - **Bật**: cần cả khoá của nhà cung cấp và `AI_WRITE_POST_ENABLED=true` (`config/bs-ai.php`, `write_post`; giới hạn độ dài
   từng ô nằm ở `limits`, vượt thì từ chối kèm tên ô và con số, không tự cắt).
-- **Kiểm câu trả lời** (`Shared\Ai\Content\PostAnswerReader`): sai khuôn, có HTML / Markdown / đường dẫn, sai ngôn ngữ,
-  nhắc tên dịch vụ AI, nguồn không phải của khách → sửa một lần rồi báo lỗi, không đưa ra. Con số, giá, năm, tiêu chuẩn,
+- **Kiểm câu trả lời** (`Shared\Ai\Content\PostAnswerReader`): sai khuôn, có HTML / Markdown, địa chỉ web khách không
+  đưa, sai ngôn ngữ, nhắc tên dịch vụ AI (trừ khi khách viết về nó), nguồn không phải của khách → sửa một lần rồi báo lỗi, không đưa ra. Con số, giá, năm, tiêu chuẩn,
   chứng nhận, số điện thoại không có trong dữ liệu của khách (`PostFigures`) → sửa một lần; còn sót thì trả kèm đúng cụm
-  từ ở `toRead` để người đọc lại.
+  từ ở `toRead` để người đọc lại. Phân vân thì đánh dấu; những gì chưa đọc được ghi ở đầu lớp `PostFigures`.
+- **Khách sửa dàn ý**: gọi `PostOutline::edited(dàn ý AI trả về, dàn ý khách để lại)`; chỉ chữ khách tự viết (`own` của
+  từng mục) làm chứng cho con số, chữ AI viết thì không.
+- **Lưu để chạy tiếp**: `toStorage()` / `fromStorage()` của đề bài, dàn ý, mục đã viết và phần kết; sai khuôn thì ném
+  `PostStorageException`. `payload()` là phần gửi cho AI, không dùng để lưu.
 - **Mỗi bước một slot**: khoá của slot giữ tối đa 265 giây, từ giữ tối đa 385 giây (với `timeout` 90, `budget` 150), nên
   chạy trong hàng đợi có thời gian chờ dài hơn, không chạy trong một request.
 - **Đo trước khi bật**: `php artisan ai:eval write_post` viết trọn bài cho 10 đề bài của công ty ví dụ
-  (`tests/Fixtures/ai-eval/write_post`), in số từ, token, giá vốn, con số cần đọc lại và bước lỗi; chỉ cần khoá.
+  (`tests/Fixtures/ai-eval/write_post`), in số từ, token, giá vốn, con số cần đọc lại và bước lỗi, mỗi bài một dòng
+  ngay khi xong; chỉ cần khoá. Lệnh báo số bài và số lần gọi tối đa rồi hỏi trước khi chạy; chạy bằng script thì thêm
+  `--force`.
 
 ## 3. Giá vốn — ước tính để chọn hướng (tra 06/12; đo thật sau P1)
 

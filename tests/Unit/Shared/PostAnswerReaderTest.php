@@ -4,6 +4,7 @@ use App\Modules\Shared\Ai\Content\PostAnswerReader;
 use App\Modules\Shared\Ai\Content\PostText;
 use App\Modules\Shared\Ai\Writing\PostAudience;
 use App\Modules\Shared\Ai\Writing\PostBrief;
+use App\Modules\Shared\Ai\Writing\PostBriefLimits;
 use App\Modules\Shared\Ai\Writing\PostExtra;
 use App\Modules\Shared\Ai\Writing\PostKind;
 use App\Modules\Shared\Ai\Writing\PostLength;
@@ -89,7 +90,7 @@ it('accepts each kind of block with its own fields and gives them back typed', f
     $reading = parSection([$block, ['kind' => 'paragraph', 'text' => PAR_TEXT]], $extra);
 
     expect($reading->problems)->toBe([])
-        ->and($reading->value->blocks[0]->toArray())->toBe($block)
+        ->and($reading->value->blocks[0]->toStorage())->toBe($block)
         ->and($reading->figures)->toBe([]);
 })->with([
     'table' => [PostExtra::Table, ['kind' => 'table', 'head' => ['Loại thép', 'Hợp với'], 'rows' => [['Thép tấm', 'Khung máy'], ['Thép ống', '']]]],
@@ -173,6 +174,25 @@ it('passes plain text only', function (string $text, ?string $flaw): void {
     'a tag' => ['Xem <b>ngay</b>', 'HTML'],
     'a script' => ['<script>alert(1)</script>', 'HTML'],
     'a tag behind an invisible character' => ["<\u{200B}b>", 'HTML'],
+    'a script behind control characters' => ["<\x01script>alert(1)<\x01/script>", 'HTML'],
+    'a script behind a joiner' => ["<\u{200D}script>", 'HTML'],
+    'an entity composed by cleaning' => ["&#60\u{037E}b", 'HTML'],
+    'a link behind a control character' => ["Xem http\x01s://example.com", 'a link'],
+    'a script address behind one' => ["java\x01script:alert(1)", 'a link'],
+    'a shortened link' => ['Xem bit.ly/thep-re', 'a link'],
+    'a chat link' => ['Nhắn zalo.me/xuong', 'a link'],
+    'a link of one letter' => ['Xem t.me/a', 'a link'],
+    'a link of any ending' => ['Xem evil.ru/a', 'a link'],
+    'a link with a question' => ['Xem evil.ru?a=1', 'a link'],
+    'a link with a port' => ['Xem evil.ru:8080', 'a link'],
+    'a mail link' => ['mailto:a@example.com', 'a link'],
+    'a call link' => ['tel:0912345678', 'a link'],
+    'a city' => ['Giao ở TP.HCM/Bình Dương', null],
+    'a library' => ['Viết bằng Node.js/React', null],
+    'and so on' => ['Thép, nhôm, v.v/đồng', null],
+    'decimals' => ['Dày 1.5/2.5 mm', null],
+    'a file' => ['Gửi tệp ban-ve.pdf/dwg', null],
+    'a colon' => ['Lưu ý:đo trước khi cắt', null],
     'an entity' => ['Thép &amp; gỗ', 'HTML'],
     'a link' => ['Xem https://example.com', 'a link'],
     'www' => ['Xem www.example.com', 'a link'],
@@ -212,6 +232,8 @@ it('refuses an answer in another language than the one asked', function (string 
     'Chinese' => ['zh', '选择合适的钢材可以延长零件寿命', false],
     'Japanese for Chinese' => ['zh', '適切な鋼材を選ぶと部品が長持ちします。', true],
     'Korean' => ['ko', '알맞은 강재를 고르면 부품이 오래 가고 가공도 한결 쉬워집니다', false],
+    'English with names and streets' => ['en', 'Bao Son Company makes precision parts for factories in Hà Nội, Bình Dương and Đồng Nai, and its workshop stands on Phạm Văn Đồng street near the city.', false],
+    'Vietnamese clauses in an English answer' => ['en', 'Chọn đúng loại thép giúp chi tiết bền hơn trong xưởng. Then cut the part.', true],
     'too short to tell' => ['vi', 'Precision CNC', false],
 ]);
 
@@ -220,6 +242,9 @@ it('refuses a text that names an AI service or speaks as one, unless the custome
 })->with([
     ['Bài này do Claude viết', '', true], ['Dùng ChatGPT để hỏi', '', true], ['Dùng ChatGPT để hỏi', 'Cách dùng chatgpt trong xưởng', false],
     ['As an AI, I cannot say', '', true], ['Tôi là mô hình ngôn ngữ lớn', '', true], ['Trí tuệ nhân tạo trong xưởng', '', false],
+    ['Minh Trí là một trợ lý AI giúp cửa hàng trả lời khách.', '', false], ['Our product is built as an AI model for shops', '', false], ['I am an AI engineer in Hanoi', '', false],
+    ['Tôi là một trợ lý AI', '', true], ["I'm just an AI assistant", '', true], ['Là một mô hình ngôn ngữ, tôi không biết', '', true],
+    ['Tôi là một trợ lý AI của cửa hàng', 'Minh Trí là một trợ lý AI cho cửa hàng', false], ['Tôi là ChatGPT', 'Minh Trí là một trợ lý AI', true],
 ]);
 
 it('counts words as the AI word book does', function (): void {
@@ -233,4 +258,85 @@ it('refuses a whole answer for its language or for naming an AI service, and rea
         ->and(parSection([['kind' => 'paragraph', 'text' => PAR_TEXT.' Theo ChatGPT.']])->problems)->toBe(['The answer names an AI service or speaks as an AI: write as the website.'])
         ->and(parOutlineProblems(['rows' => array_fill(0, 3, parRow(200, with: ['heading' => 'Choosing steel for a part', 'question' => 'Which steel should be chosen?', 'points' => []]))]))->toBe(['The answer is not in the language asked for.'])
         ->and(parSection([['kind' => 'sources', 'links' => [['title' => $english, 'url' => 'https://example.com']]]], PostExtra::Sources, brief: parBrief([PostExtra::Sources], links: [new PostLink('https://example.com')]))->problems)->toBe([]);
+});
+
+it('takes an address only as the customer gave it, in the notes, the outline or a link', function (string $text, bool $taken): void {
+    $brief = new PostBrief('Chọn thép', PostKind::Guide, PostAudience::Retail, PostTone::Plain, PostLength::Short, 'vi',
+        notes: 'Nhắn zalo.me/xuong hoặc xem https://vidu.vn/bao-gia.', links: [new PostLink('https://example.com/thep')], references: ['Theo evil.ru/a thì thép tốt.']);
+    $outline = new PostOutline([new PostOutlineRow('Mục', '', [], 20, own: ['Đặt lịch ở lich.example.org/dat'])]);
+
+    expect(PostAnswerReader::section($brief, $outline, 0, ['blocks' => [['kind' => 'paragraph', 'text' => PAR_TEXT.' '.$text]]])->value !== null)->toBe($taken);
+})->with([
+    'as given' => ['Nhắn zalo.me/xuong nhé.', true],
+    'at the end of a sentence' => ['Xem https://vidu.vn/bao-gia.', true],
+    'without its scheme' => ['Xem vidu.vn/bao-gia', true],
+    'a link of the brief' => ['Xem example.com/thep', true],
+    'from the outline' => ['Đặt ở lich.example.org/dat', true],
+    'another path' => ['Nhắn zalo.me/khac', false],
+    'a longer path' => ['Nhắn zalo.me/xuong/khac', false],
+    'the beginning of a path' => ['Nhắn zalo.me/xuo', false],
+    'another host before it' => ['Nhắn zalo.me.evil.ru/xuong', false],
+    'the end of a host' => ['Xem du.vn/bao-gia', false],
+    'from a pasted reference' => ['Xem evil.ru/a', false],
+]);
+
+it('writes for a customer whose own product is an AI assistant', function (): void {
+    $brief = new PostBrief('Minh Trí, trợ lý AI cho cửa hàng', PostKind::Guide, PostAudience::Retail, PostTone::Plain, PostLength::Short, 'vi');
+    $text = 'Minh Trí là một trợ lý AI giúp cửa hàng trả lời khách ngay cả khi bạn đang bận việc khác.';
+
+    expect(parSection([['kind' => 'paragraph', 'text' => $text]], brief: $brief)->problems)->toBe([])
+        ->and(parSection([['kind' => 'paragraph', 'text' => $text.' Theo ChatGPT.']], brief: $brief)->value)->toBeNull();
+});
+
+it('takes an English post with the Vietnamese names of the customer, not one left in Vietnamese', function (string $text, bool $taken): void {
+    $brief = new PostBrief('Bún chả, phở bò, bánh mì and nem rán for visitors', PostKind::Guide, PostAudience::Retail, PostTone::Plain, PostLength::Short, 'en',
+        notes: 'Quán ở 12 Nguyễn Văn Cừ, Long Biên, Hà Nội. Có cà phê sữa đá. '.PAR_TEXT, brand: 'Bảo Sơn');
+
+    expect(parSection([['kind' => 'paragraph', 'text' => $text]], brief: $brief)->problems === [])->toBe($taken);
+})->with([
+    'dishes' => ['Bún chả, phở bò, bánh mì and nem rán are the dishes our visitors order most often when they come to eat.', true],
+    'an address' => ['Visit Bảo Sơn at 12 Nguyễn Văn Cừ, Long Biên, Hà Nội for a cup of cà phê sữa đá or a bowl of phở bò.', true],
+    'the notes copied' => [PAR_TEXT, false],
+]);
+
+it('accepts no outline that the next step then refuses, and none that is far from the length', function (): void {
+    mt_srand(20_261_224);
+    $limits = new PostBriefLimits;
+    $accepted = 0;
+    for ($i = 0; $i < 600; $i++) {
+        $kind = PostKind::cases()[mt_rand(0, count(PostKind::cases()) - 1)];
+        $brief = new PostBrief('Chọn thép', $kind, PostAudience::Retail, PostTone::Plain, PostLength::cases()[mt_rand(0, 2)], 'vi');
+        $most = [30, 300, 2_000, 10_000][mt_rand(0, 3)];
+        $reading = PostAnswerReader::outline($brief, ['rows' => array_map(static fn (): array => parRow(mt_rand(1, $most)), range(1, mt_rand(3, 12)))]);
+        if ($reading->value === null) {
+            continue;
+        }
+        $accepted++;
+        expect($limits->outlineProblem($brief, $reading->value->outline))->toBeNull()
+            ->and($reading->value->outline->fits($brief->words()))->toBeTrue();
+    }
+    expect($accepted)->toBeGreaterThan(400);
+});
+
+it('fits a row outside the bounds of a row, though the words together fit', function (): void {
+    $outline = PostAnswerReader::outline(parBrief(), ['rows' => [parRow(300), parRow(295), parRow(5)]])->value->outline;
+
+    expect((new PostBriefLimits)->outlineProblem(parBrief(), $outline))->toBeNull()->and($outline->rows[2]->words)->toBe(20);
+});
+
+it('refuses a word count that is no plan, and does not fail on it', function (int|float $words): void {
+    expect(parOutlineProblems(['rows' => [parRow(200), parRow(200), ['words' => $words, ...array_diff_key(parRow(1), ['words' => 1])]]]))
+        ->toBe(['Row 3: `words` must be a whole number from 1 to 10000.']);
+})->with([PHP_INT_MAX, 1e17, 10_001, 0, -5]);
+
+it('lets no figure of the AI\'s outline vouch for itself when the customer edits beside it', function (): void {
+    $row = static fn (string $heading, array $points): PostOutline => new PostOutline([new PostOutlineRow($heading, '', $points, 20)]);
+    $written = $row('Vì sao chọn thép', ['Tiết kiệm 30% chi phí']);
+    $left = static fn (PostOutline $now, string $text): array => array_column(PostAnswerReader::section(parBrief(), PostOutline::edited($written, $now), 0,
+        ['blocks' => [['kind' => 'paragraph', 'text' => PAR_TEXT.' '.$text]]])->figures, 'words');
+
+    expect($left($row('Thép nào bền', ['Tiết kiệm 30% chi phí']), 'Tiết kiệm 30%.'))->toBe(['30%'])
+        ->and($left($row('Vì sao chọn thép', ['Tiết kiệm 30% chi phí, giao trong 48 giờ']), 'Tiết kiệm 30%, giao trong 48 giờ.'))->toBe(['30%'])
+        ->and($left($row('Vì sao chọn thép', ['Tiết kiệm 25% chi phí']), 'Tiết kiệm 25%.'))->toBe([])
+        ->and($left($row('Giao trong 48 giờ', []), 'Giao trong 48 giờ.'))->toBe([]);
 });

@@ -324,13 +324,13 @@ final readonly class AiGateway
     }
 
     /**
-     * One row of a post's outline, written.
+     * One row of a post's outline, written; $digest and $replaced as PostWriter::section takes them.
      *
      * @throws PostWriterException
      */
-    public function writeSection(PostBrief $brief, PostOutline $outline, int $index, string $endOfPrevious, AiSlot $slot): WrittenSection
+    public function writeSection(PostBrief $brief, PostOutline $outline, int $index, string $endOfPrevious, AiSlot $slot, string $digest = '', string $replaced = ''): WrittenSection
     {
-        return $this->writer->section($brief, $outline, $index, $endOfPrevious, $slot->usage);
+        return $this->writer->section($brief, $outline, $index, $endOfPrevious, $digest, $replaced, $slot->usage);
     }
 
     /**

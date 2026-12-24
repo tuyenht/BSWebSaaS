@@ -22,7 +22,7 @@ final readonly class NoPostWriter implements PostWriter
         throw new PostWriterException(PostWriterFailure::Off);
     }
 
-    public function section(PostBrief $brief, PostOutline $outline, int $index, string $endOfPrevious = '', ?AiUsageMeter $meter = null): WrittenSection
+    public function section(PostBrief $brief, PostOutline $outline, int $index, string $endOfPrevious = '', string $digest = '', string $replaced = '', ?AiUsageMeter $meter = null): WrittenSection
     {
         throw new PostWriterException(PostWriterFailure::Off);
     }

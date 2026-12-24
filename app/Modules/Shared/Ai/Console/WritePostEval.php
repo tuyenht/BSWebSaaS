@@ -15,6 +15,8 @@ use App\Modules\Shared\Ai\Writing\PostExtra;
 use App\Modules\Shared\Ai\Writing\PostKind;
 use App\Modules\Shared\Ai\Writing\PostLength;
 use App\Modules\Shared\Ai\Writing\PostLink;
+use App\Modules\Shared\Ai\Writing\PostOutline;
+use App\Modules\Shared\Ai\Writing\PostOutlineRow;
 use App\Modules\Shared\Ai\Writing\PostTone;
 use App\Modules\Shared\Ai\Writing\PostWriterException;
 use App\Modules\Shared\Ai\Writing\StyleRule;
@@ -30,6 +32,12 @@ use JsonException;
 final class WritePostEval
 {
     public const array HEAD = ['Model', 'Brief', 'Words (written / asked)', 'Calls', 'Repairs', 'Tokens in (cache read)', 'Tokens out', 'Cost (USD)', 'Figures to read again', 'Failed steps'];
+
+    /** The most provider calls one post may take: the outline, every row and the titles, each with its repair. */
+    public static function mostCalls(bool $repair): int
+    {
+        return (1 + PostOutline::MAX_ROWS + 1) * ($repair ? 2 : 1);
+    }
 
     /** @return list<string> one line of the table, under HEAD */
     public static function run(string $name, PostBrief $brief, string $model, bool $repair): array
@@ -47,12 +55,14 @@ final class WritePostEval
             $outline = $written->outline;
             $toRead += count($written->toRead);
             $sections = [];
-            $previous = '';
-            foreach (array_keys($outline->rows) as $i) {
+            // the rows that sum the post up come last, with what they sum up
+            $summing = array_filter($outline->rows, static fn (PostOutlineRow $row): bool => $row->extra?->sumsUp() === true);
+            foreach ([...array_keys(array_diff_key($outline->rows, $summing)), ...array_keys($summing)] as $i) {
                 $steps++;
+                $digest = isset($summing[$i]) ? PostDigest::of($outline, $sections, $limits->digest) : '';
+                $previous = isset($sections[$i - 1]) ? $sections[$i - 1]->ending($limits->previous) : '';
                 try {
-                    $sections[$i] = $writer->section($brief, $outline, $i, $previous, $meter);
-                    $previous = $sections[$i]->ending($limits->previous);
+                    $sections[$i] = $writer->section($brief, $outline, $i, $previous, $digest, meter: $meter);
                     $words += $sections[$i]->words();
                     $toRead += count($sections[$i]->toRead);
                 } catch (PostWriterException $e) {

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Shared\Ai\Writing;
 
-/** The written post in short, for its titles and excerpt: each row's heading and the start of its text. */
+/** The written post in short, for its titles, its excerpt and the rows that sum it up: each row's heading and the start of its text. */
 final readonly class PostDigest
 {
     /**
