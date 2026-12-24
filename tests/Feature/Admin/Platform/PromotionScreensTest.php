@@ -727,3 +727,24 @@ it('has its words in each language of the console', function (string $locale): v
             ->and($words)->not->toMatch('/:(names?|off|limit|budget|percent|why|date|by|at|n|max|code)\b/');
     }
 })->with(['vi', 'en', 'ja', 'zh']);
+
+it('fills the same blanks in each language of the console', function (string $locale): void {
+    $blanks = static function (string $language): array {
+        /** @var array<string, string> $all */
+        $all = json_decode((string) file_get_contents(lang_path("{$language}.json")), true, flags: JSON_THROW_ON_ERROR);
+        $found = [];
+        foreach ($all as $key => $words) {
+            if (str_starts_with($key, 'admin.promo_')) {
+                preg_match_all('/:[a-z_]+/', $words, $names);
+                $names = array_unique($names[0]);
+                sort($names);
+                $found[$key] = $names;
+            }
+        }
+        ksort($found);
+
+        return $found;
+    };
+
+    expect($blanks($locale))->toBe($blanks('vi'))->not->toBeEmpty();
+})->with(['en', 'ja', 'zh']);
