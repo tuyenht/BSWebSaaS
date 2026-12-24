@@ -51,7 +51,7 @@ final class AuditCatalog
         'menus' => [
             'cms.menu.saved', 'cms.menu.assigned', 'cms.menu.followed', 'cms.menu.deleted', 'cms.menu_item.saved', 'cms.menu_item.moved',
             'cms.menu_item.deleted', 'cms.menu_item.restored', 'cms.taxonomy.created', 'cms.taxonomy.updated', 'cms.taxonomy.moved',
-            'cms.taxonomy.deleted',
+            'cms.taxonomy.deleted', 'cms.legal_documents.section_opened',
             'cms.menu.duplicated', 'cms.menu.draft_saved', 'cms.menu.auto_add', 'cms.menu_item.duplicated', 'cms.menu_item.auto_added', 'cms.tag.created',
         ],
         'domains' => [
@@ -172,6 +172,7 @@ final class AuditCatalog
         'cms.taxonomy.updated' => [],
         'cms.taxonomy.moved' => [],
         'cms.taxonomy.deleted' => [],
+        'cms.legal_documents.section_opened' => [],
         'tenancy.domain.attached' => ['hostnames'],
         'tenancy.domain.verified' => ['hostname'],
         'tenancy.domain.primary_changed' => ['hostname'],
