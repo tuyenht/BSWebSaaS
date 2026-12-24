@@ -127,7 +127,8 @@ final readonly class OpenCheckout
 
     /**
      * A ready plan for the website $siteUlid, paid monthly or for a year ahead. $shownVnd: the amount due the
-     * buyer was shown; priced at any other under the item locks, nothing is written (total_changed).
+     * buyer was shown, after the promotion of the code typed; priced at any other under the item locks, nothing
+     * is written (total_changed).
      *
      * @throws AuthorizationException
      * @throws CheckoutRefused
@@ -138,12 +139,17 @@ final readonly class OpenCheckout
         $site = $this->authorizedSite($actor, $siteUlid);
         $offer = PromotionCodes::find($actor, $site['tenant'], $promotionCode);
 
-        return $this->open($actor, $site, [$planCode], fn (): Quote => self::shown($this->plans->plan($planCode, $cycle, $locale), $shownVnd),
+        return $this->open($actor, $site, [$planCode], fn (): Quote => self::shown($this->plans->plan($planCode, $cycle, $locale), $offer === null ? $shownVnd : null),
             static function (BillingLocks $locks, Quote $quote) use ($actor, $site, $cycle): array {
                 $line = $quote->lines[0] ?? throw new LogicException('A plan quote has its plan line.');
 
                 return [...self::holdPending($locks, $actor, $site, $line->itemId, $line->priceId, $cycle, null), 'set' => null];
-            }, $returnUrl, $locale, $offer === null ? null : static fn (Quote $quote): PromotionPrice => PromotionBill::of($offer, $quote, $cycle));
+            }, $returnUrl, $locale, $offer === null ? null : static function (Quote $quote) use ($offer, $cycle, $shownVnd): PromotionPrice {
+                $price = PromotionBill::of($offer, $quote, $cycle);
+                self::shown($price->quote, $shownVnd);
+
+                return $price;
+            });
     }
 
     /**
