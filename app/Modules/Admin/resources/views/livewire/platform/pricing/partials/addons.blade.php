@@ -58,8 +58,8 @@
                         <td><x-bs-admin::badge soft :color="$tone[$fk]">{{ $flL }}</x-bs-admin::badge>@if ($fl !== null)<br><small class="{{ $sub }} tabular-nums">{{ Index::money($fl) }}</small>@endif</td>
                         <td>
                             <span class="inline-flex items-center gap-2">
-                                <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $sold ? 'true' : 'false' }}" aria-label="{{ __('admin.pricing_ad_sold_aria', ['name' => $name]) }}"
-                                    @disabled($ro) wire:click="toggleAddon(@js($code), 'sold')"></button>
+                                <x-bs-admin::switch :checked="$sold" aria-label="{{ __('admin.pricing_ad_sold_aria', ['name' => $name]) }}"
+                                    :disabled="$ro" wire:click="toggleAddon({{ \Illuminate\Support\Js::from($code) }}, 'sold')" />
                                 <span class="{{ $sub }}">{{ $sold ? __('admin.pricing_ad_sold_on') : __('admin.pricing_off_sale') }}</span>
                             </span>
                         </td>

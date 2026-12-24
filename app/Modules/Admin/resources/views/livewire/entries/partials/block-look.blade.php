@@ -123,10 +123,10 @@
             </div>
         @endif
         <div>
-            <button type="button" role="switch" class="switch-row" wire:click="toggleLookSplit({{ $i }})" aria-checked="{{ $look['split'] ? 'true' : 'false' }}">{{ __('entries.look_split') }}</button>
+            <x-bs-admin::switch row wire:click="toggleLookSplit({{ $i }})" :checked="$look['split']">{{ __('entries.look_split') }}</x-bs-admin::switch>
             @foreach (['corner', 'shadow'] as $prop)
                 @php $on = ($props[$prop] ?? 'none') === 'soft'; @endphp
-                <button type="button" role="switch" class="switch-row" wire:click="setLook({{ $i }}, '{{ $prop }}', '{{ $on ? 'none' : 'soft' }}')" aria-checked="{{ $on ? 'true' : 'false' }}">{{ __('entries.look_'.$prop) }}</button>
+                <x-bs-admin::switch row wire:click="setLook({{ $i }}, '{{ $prop }}', '{{ $on ? 'none' : 'soft' }}')" :checked="$on">{{ __('entries.look_'.$prop) }}</x-bs-admin::switch>
             @endforeach
         </div>
     </fieldset>

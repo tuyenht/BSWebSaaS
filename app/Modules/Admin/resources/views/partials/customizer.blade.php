@@ -3,7 +3,8 @@
     (partials/topbar-user). No floating launcher: it sat on the pages' sticky save bars. Per-USER overrides only — instant
     attribute flip via the `adminTheme` Alpine store, persisted through the plane's
     theme-preference endpoint. The platform console's launcher renders just the
-    Scheme axis (its sidebar size is the topbar menu button's, not a launcher axis).
+    text size and the Scheme axis (its sidebar size is the topbar menu button's, not a launcher axis).
+    Text size and scheme are the same stored choices as My account «Giao diện».
 
     State lives in the global Alpine store (survives wire:navigate morphs); this
     partial is pure template.
@@ -30,12 +31,36 @@
         </header>
 
         <div class="flex-1 space-y-5 overflow-y-auto p-4">
+            <div data-look-text-size>
+                <h3 id="ct-fs-h" class="m-0 text-small font-semibold uppercase tracking-wider text-text-muted">{{ __('admin.account.text_size') }}</h3>
+                <p id="ct-fs-d" class="mb-2 mt-0.5 text-caption text-text-muted">{{ __('admin.theme_text_size_desc') }}</p>
+                <div class="seg" role="radiogroup" aria-labelledby="ct-fs-h" aria-describedby="ct-fs-d"
+                     x-on:keydown="const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[$event.key]; if (! step) return; const all = [...$el.querySelectorAll('[role=radio]')], next = all[(all.indexOf($event.target) + step + all.length) % all.length]; $event.preventDefault(); next.focus(); next.click()">
+                    {{-- one row for the four sizes, as the choices below: this panel is on every admin page --}}
+                    <template x-for="opt in @js([['md', '0.875rem', __('admin.account.fs_md')], ['lg', '1rem', __('admin.account.fs_lg')], ['xl', '1.125rem', __('admin.account.fs_xl')], ['xxl', '1.25rem', __('admin.account.fs_xxl')]])" :key="opt[0]">
+                        <button type="button" role="radio" :data-size="opt[0]" :style="{ fontSize: opt[1] }"
+                                :aria-checked="$store.adminTheme.state.text_size === opt[0] ? 'true' : 'false'"
+                                :tabindex="$store.adminTheme.state.text_size === opt[0] ? 0 : -1"
+                                @click="$store.adminTheme.set('text_size', opt[0])"
+                                x-text="opt[2] + ($store.adminTheme.ownTextSize || $store.adminTheme.state.text_size !== opt[0] ? '' : @js("\u{00A0}".__('admin.account.fs_site')))"></button>
+                    </template>
+                </div>
+                {{-- The button leaves with the member's own size: focus goes to the size now chosen, not out of the panel. --}}
+                <div x-show="$store.adminTheme.ownTextSize" x-cloak class="mt-2"
+                     x-init="$watch('$store.adminTheme.ownTextSize', (own) => { if (! own && $el.contains(document.activeElement)) $nextTick(() => $el.parentElement.querySelector('[aria-checked=true]')?.focus()) })">
+                    <x-bs-admin::button variant="ghost" x-on:click="$store.adminTheme.resetTextSize()">
+                        <x-bs-admin::icon name="ri-arrow-go-back" class="size-4" />{{ __('admin.account.fs_reset') }}
+                    </x-bs-admin::button>
+                </div>
+            </div>
+
             <fieldset>
                 <legend class="text-small font-semibold uppercase tracking-wider text-text-muted">{{ __('admin.theme_scheme') }}</legend>
                 <p class="mb-2 mt-0.5 text-caption text-text-muted">{{ __('admin.theme_scheme_desc') }}</p>
-                <div class="grid grid-cols-2 gap-3">
+                <div class="grid grid-cols-3 gap-3">
                     <x-bs-admin::theme-option axis="scheme" value="light" name="ct-scheme" :label="__('admin.theme_light')" store />
                     <x-bs-admin::theme-option axis="scheme" value="dark" name="ct-scheme" :label="__('admin.theme_dark')" store />
+                    <x-bs-admin::theme-option axis="scheme" value="auto" name="ct-scheme" :label="__('admin.account.scheme_auto')" store />
                 </div>
             </fieldset>
 
