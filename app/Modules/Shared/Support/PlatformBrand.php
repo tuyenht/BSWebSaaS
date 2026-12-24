@@ -19,8 +19,9 @@ use Throwable;
  * A field saved blank: the name and the tagline are never blank there (blank is "back to the
  * server's value"), while a blank support channel means the channel is not shown.
  *
- * Nothing is read until a value is asked for, so a page that shows none of them (every storefront
- * page) costs nothing. The row is remembered for one request or queued job (bound scoped) and shared
+ * Nothing is read until a value is asked for, so a page that shows none of them (every storefront page
+ * but a trial website's, whose footer names the platform) costs nothing. A trial website's pages already
+ * kept at the edge show a new name at their next midnight at the latest: a rename purges no website. The row is remembered for one request or queued job (bound scoped) and shared
  * between processes in the cache, "nothing saved yet" included: used as it is for FRESH seconds, then
  * read again. A write drops the shared copy once committed (AdminServiceProvider), so FRESH only bounds
  * a read that raced the write. The copy is kept for KEEP seconds, so while the database does not answer
