@@ -9122,6 +9122,7 @@
     "admin.account.mv_codes_left_used": "恢复码保持不变，无需重新生成：还剩 :count/8 个未使用（您在第 1 步输入的恢复码已计为已用）。",
     "admin.account.mv_toast": "已转移到新手机。",
     "admin.account.mv_gone": "转移到新手机超过 10 分钟或账号已有变动，因此没有做任何更改。请点击“转移到新手机”重新开始。",
+    "admin.account.tfa_gone": "开启两步验证超过 10 分钟或账号已有变动，因此没有做任何更改。请点击“开启两步验证”重新开始。",
     "admin.account.tfa_plat_chip": "平台人员必须开启",
     "admin.account.tfa_plat_need_body": "平台人员必须开启。按照下方「两步验证」卡片中的 3 个步骤操作，约需 2 分钟。",
     "admin.account.tfa_plat_need_title": "在平台上工作前，请先开启两步验证。",

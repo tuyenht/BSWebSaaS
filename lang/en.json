@@ -9122,6 +9122,7 @@
     "admin.account.mv_codes_left_used": "Your recovery codes stay the same, no need to make new ones: :count/8 codes left unused (the code you entered in step 1 now counts as used).",
     "admin.account.mv_toast": "Moved to your new phone.",
     "admin.account.mv_gone": "Moving to a new phone took longer than 10 minutes or the account changed meanwhile, so nothing was changed. Press \"Move to a new phone\" to start again.",
+    "admin.account.tfa_gone": "Turning on two-step verification took longer than 10 minutes or the account changed meanwhile, so nothing was changed. Press \"Turn on two-step verification\" to start again.",
     "admin.account.tfa_plat_chip": "Required for platform staff",
     "admin.account.tfa_plat_need_body": "Platform staff must use it. Follow the 3 steps in the \"Two-step verification\" card below; it takes about 2 minutes.",
     "admin.account.tfa_plat_need_title": "Turn on two-step verification before working on the platform.",

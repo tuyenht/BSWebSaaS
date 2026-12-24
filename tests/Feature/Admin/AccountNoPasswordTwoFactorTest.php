@@ -311,12 +311,40 @@ it('never shows nor finishes a setup that another account started in the same se
             ->call('startTwoFactor')->call('twoFactorNext')->assertSet('tfaStep', 2);
         $secret = (string) session('account.tfa_secret');
         session()->put('account.tfa_secret_user', $other->id);
-        $page->set('tfaCode', totpCode($secret))->call('confirmTwoFactor')->assertSet('recoveryCodes', []);
+        $page->set('tfaCode', totpCode($secret))->call('confirmTwoFactor')->assertSet('recoveryCodes', [])
+            ->assertSet('tfaStep', 0)->assertSet('toast', __('admin.account.tfa_gone'));
         expect(session('account.tfa_secret'))->toBeNull();
     });
 
     expect($user->fresh()->two_factor_confirmed_at)->toBeNull()
         ->and($other->fresh()->two_factor_confirmed_at)->toBeNull();
+});
+
+it('closes a setup left open too long, on either step, and says how to start again', function (int $step): void {
+    $user = nopwMember(false);
+    nopwOnSite(function () use ($user, $step): void {
+        $page = nopwPage($user)->call('openDialog', 'enable')->set('confirmPassword', NOPW_PASSWORD)->call('startTwoFactor');
+        if ($step === 2) {
+            $page->call('twoFactorNext');
+        }
+        $page->assertSet('tfaStep', $step);
+        $this->travel(11)->minutes();
+        $page->call('$refresh')->assertSet('tfaStep', 0)->assertSet('toastTone', 'info')->assertSet('toast', __('admin.account.tfa_gone'));
+        $button = nopwButton(nopwCard(nopwDom($page), 'ac-h-tfa'), __('admin.account.tfa_start'));
+        expect($button->hasAttribute('disabled'))->toBeFalse();
+        $this->travelBack();
+    });
+})->with([1, 2]);
+
+it('closes a setup without a word when two-step sign-in was turned on elsewhere meanwhile', function (): void {
+    $user = nopwMember(false);
+    nopwOnSite(function () use ($user): void {
+        $page = nopwPage($user)->call('openDialog', 'enable')->set('confirmPassword', NOPW_PASSWORD)->call('startTwoFactor');
+        $service = app(TwoFactorService::class);
+        $secret = $service->generateSecret();
+        $service->enable($user, $secret, totpCode($secret));
+        $page->call('$refresh')->assertSet('tfaStep', 0)->assertSet('toast', '');
+    });
 });
 
 it('refuses platform staff without a password on the console with the same sentence', function (): void {

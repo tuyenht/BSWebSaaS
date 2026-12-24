@@ -1601,6 +1601,14 @@ final class Account extends Component
         $readOnly = app(SupportSession::class)->active();
         $twoFactorOn = $user->two_factor_confirmed_at !== null;
         $secret = $this->tfaStep === 1 || $this->tfaStep === 2 ? $this->pendingSecret() : null;
+        // A setup on screen whose record is gone (expired, or another account's): closed, never an empty step.
+        if (in_array($this->tfaStep, [1, 2], true) && ($secret === null || $twoFactorOn)) {
+            $this->cancelTwoFactor();
+            $secret = null;
+            if (! $twoFactorOn) {
+                $this->notify(__('admin.account.tfa_gone'), 'info');
+            }
+        }
         // A step 2 or 3 on screen whose record is gone (expired, or another account's): closed, as a step would.
         $move = in_array($this->mvStep, [2, 3], true) ? $this->pendingMove() : null;
         if (in_array($this->mvStep, [2, 3], true) && $move === null) {
