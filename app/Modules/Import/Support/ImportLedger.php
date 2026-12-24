@@ -133,14 +133,16 @@ final readonly class ImportLedger
 
     /**
      * The picture these addresses stand for came in from another one: a failure written down at them is no
-     * longer true, so their rows become `skipped`, without a reason. The next import may try them again.
+     * longer true, so their rows become `skipped`, without a reason. The next import may try them again. A
+     * row another call holds is left to that call: this one holds a row itself, and two would wait for each other.
      *
      * @param  list<string>  $keys  SourceAddress keys
      */
     public function passOver(int $runId, array $keys): void
     {
         if ($keys !== []) {
-            $this->pictures($keys)->where('status', 'failed')->update(['status' => 'skipped', 'problem' => null, 'last_run_id' => $runId]);
+            $free = $this->pictures($keys)->where('status', 'failed')->select('id')->lock('for update skip locked');
+            ImportItem::query()->whereIn('id', $free)->update(['status' => 'skipped', 'problem' => null, 'last_run_id' => $runId]);
         }
     }
 

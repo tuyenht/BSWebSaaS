@@ -71,6 +71,8 @@ use Throwable;
  *    without a failure on its row (one row for every size of a picture) is left, which the next call takes
  *    before those that have one. Both can happen only once for a picture, so a caller who sends the call
  *    again as long as `goesOn` is true comes to an end, however many pictures fail each time.
+ *  - The copy on disk is gone when the picture is done. One left by a process that was killed is removed by
+ *    a later call on the same machine.
  *  - No room left, the member's right taken away meanwhile, the website closed or the database connection
  *    lost ends the call: nothing more is downloaded.
  *  - A refusal is kept on the picture's row (status `failed`) with its sentence. No row is written for what
@@ -94,6 +96,9 @@ final readonly class ImportImages
 
     /** Seconds for one picture, every address it is tried at included. */
     public const int SECONDS = 10;
+
+    /** How the name of a picture's copy on disk begins. */
+    private const string COPY = 'import-picture-';
 
     public function __construct(
         private ImportContext $context,
@@ -135,6 +140,7 @@ final readonly class ImportImages
             $stopped = ImportProblem::NotReached;
         }
 
+        self::dropOldCopies();
         $results = $left = [];
         $taken = 0;
         // whether a limit ended the call; whether it brought a picture in; whether one failed for the first time
@@ -348,7 +354,7 @@ final readonly class ImportImages
     private static function onDisk(string $bytes, string $name, string $ext): UploadedFile
     {
         $name = SourceAddress::readable($name) ? Str::beforeLast($name, '.') : 'anh';
-        $path = tempnam(sys_get_temp_dir(), 'import-');
+        $path = tempnam(sys_get_temp_dir(), self::COPY);
         if ($path === false) {
             throw new RuntimeException('A downloaded picture has no place on disk.');
         }
@@ -403,6 +409,16 @@ final readonly class ImportImages
         $this->ledger->passOver($runId, array_values(array_diff(array_column($picture->candidates, 'key'), [$from['key']])));
 
         return $result;
+    }
+
+    /** Remove the copies a killed process left behind: no call works on a picture for an hour. */
+    private static function dropOldCopies(): void
+    {
+        foreach (glob(sys_get_temp_dir().'/'.self::COPY.'*') ?: [] as $path) {
+            if ((int) @filemtime($path) < time() - 3600) {
+                @unlink($path);
+            }
+        }
     }
 
     /** The library's file with the same content that UploadMedia found in the Trash. */

@@ -365,7 +365,7 @@ describe('which file', function (): void {
         $away = Http::response('', 302, ['Location' => 'http://169.254.169.254/x.png']);
         ipxOld(['may.png' => 403, 'may.png?w=300' => fn () => $away, 'http://169.254.169.254/x.png' => ipxPng()]);
 
-        expect(ipxSaid(ipxImport(['may.png?w=300'], ipxMember())))->toBe(['failed fields_invalid'])
+        expect(ipxSaid(ipxImport(['may.png?w=300'], ipxMember())))->toBe(['failed fetch_failed'])
             ->and($this->asked)->toBe(['may.png', 'may.png?w=300']);
     });
 
@@ -557,19 +557,23 @@ describe('what is refused', function (): void {
             ->and(ipxRows('import_runs')[0]->failed_count)->toBe(4);
     });
 
-    it('never goes to a private address, another port or an address with a user name, by a redirect either', function (string $to): void {
+    it('never goes to a private address, another port or an address with a user name, by a redirect either', function (string $to, string $code, string $sentence): void {
         $away = Http::response('', 302, ['Location' => $to]);
         ipxOld(['a.png' => fn () => $away, $to => ipxPng()]);
 
         $report = ipxImport(['a.png', $to], ipxMember());
 
-        expect(array_unique(ipxSaid($report)))->toBe(['failed fields_invalid'])
-            ->and($report->items[0]->problem)->toBe(__('import.picture_address_refused'))
+        expect(array_unique(ipxSaid($report)))->toBe(['failed '.$code])
+            ->and($report->items[0]->problem)->toBe(__($sentence))
             ->and($this->asked)->toBe(['a.png'])
             ->and(ipxRows('media'))->toBe([]);
     })->with([
-        'loopback' => 'http://127.0.0.1/x.png', 'metadata' => 'http://169.254.169.254/x.png', 'a port' => 'https://93.184.216.34:8443/x.png',
-        'http on the port of https' => 'http://93.184.216.34:443/x.png', 'a user name' => 'https://a:b@93.184.216.34/x.png',
+        // answered as a website that cannot be reached: nobody learns which inner names exist
+        'loopback' => ['http://127.0.0.1/x.png', 'fetch_failed', 'import.picture_fetch_failed'],
+        'metadata' => ['http://169.254.169.254/x.png', 'fetch_failed', 'import.picture_fetch_failed'],
+        'a port' => ['https://93.184.216.34:8443/x.png', 'fields_invalid', 'import.picture_address_refused'],
+        'http on the port of https' => ['http://93.184.216.34:443/x.png', 'fields_invalid', 'import.picture_address_refused'],
+        'a user name' => ['https://a:b@93.184.216.34/x.png', 'fields_invalid', 'import.picture_address_refused'],
     ]);
 
     it('answers an address that is none, and keeps no row for it', function (string $address): void {
@@ -893,6 +897,19 @@ describe('what ends a call', function (): void {
             ->and($this->asked)->toBe(['a.png', 'b.png'])
             ->and(ipxRows('import_items'))->toHaveCount(1)
             ->and(ipxStored())->toHaveCount(1);
+    });
+
+    it('removes the copy a killed process left, and none that may still be in use', function (): void {
+        ipxOld(['a.png' => ipxPng()]);
+        $old = (string) tempnam(sys_get_temp_dir(), 'import-picture-');
+        $new = (string) tempnam(sys_get_temp_dir(), 'import-picture-');
+        touch($old, time() - 3700);
+
+        ipxImport(['a.png'], ipxMember());
+
+        $kept = array_map(is_file(...), [$old, $new]);
+        @unlink($new);
+        expect($kept)->toBe([false, true]);
     });
 
     it('stores nothing on a website closed during the download', function (): void {

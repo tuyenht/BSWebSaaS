@@ -10,6 +10,7 @@ use App\Modules\Media\Exceptions\MediaRejectedException;
 /**
  * Why a picture was not brought in, as the import tells it. What the connection met (a private address, a
  * name without an answer, a status) is not repeated: the member can act on no more than the sentence says.
+ * A private address answers as a website that cannot be reached, so nobody learns which inner names exist.
  */
 final class PictureRefusal
 {
@@ -24,7 +25,7 @@ final class PictureRefusal
         return match ($refused->reason) {
             'not_an_image', 'unsupported_type' => new DraftRefusal(ImportProblem::TypeRefused, (string) __('import.picture_type')),
             'too_large', 'image_too_large' => new DraftRefusal(ImportProblem::TooLarge, (string) __('import.picture_too_large')),
-            'url_invalid', 'private_address' => new DraftRefusal(ImportProblem::FieldsInvalid, (string) __('import.picture_address_refused')),
+            'url_invalid' => new DraftRefusal(ImportProblem::FieldsInvalid, (string) __('import.picture_address_refused')),
             'storage_full' => self::storageFull(),
             'storage_failed' => new DraftRefusal(ImportProblem::Fault, (string) __('import.fault')),
             default => in_array($refused->status(), self::GONE, true)
