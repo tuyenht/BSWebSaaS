@@ -46,16 +46,21 @@ final class TwoFactorDisabledNotification extends Notification implements Should
 
     private string $host = '';
 
+    /** The passkey added signs in without the password on $host (its switch was on then). Plain, like $moved. */
+    private bool $passkeyAlone = false;
+
     public function __construct(
         private readonly string $disabledAt,
         private readonly bool $turnedOn = false,
         bool $moved = false,
         ?bool $passkeyAdded = null,
         string $host = '',
+        bool $passkeyAlone = false,
     ) {
         $this->moved = $moved;
         $this->passkeyAdded = $passkeyAdded;
         $this->host = $host;
+        $this->passkeyAlone = $passkeyAlone;
     }
 
     /** Which event this notice tells: 'disabled', 'enabled', 'moved', 'passkey_added' or 'passkey_removed'. */
@@ -113,11 +118,12 @@ final class TwoFactorDisabledNotification extends Notification implements Should
         $this->applyPlatformMailer();
 
         $mail = 'two_factor_'.$this->event();
+        $intro = $this->passkeyAdded === true && $this->passkeyAlone ? $mail.'_intro_first' : $mail.'_intro';
 
         return (new MailMessage)
             ->subject(__("notifications.mail.{$mail}_subject"))
             ->greeting(__('rbac.invitation.mail_greeting'))
-            ->line(__("notifications.mail.{$mail}_intro", ['at' => $this->disabledAt, 'host' => $this->host]))
+            ->line(__("notifications.mail.{$intro}", ['at' => $this->disabledAt, 'host' => $this->host]))
             ->line(__("notifications.mail.{$mail}_action"));
     }
 }

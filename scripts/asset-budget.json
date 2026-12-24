@@ -274,6 +274,10 @@
       "js": 735,
       "css": 0
     },
+    "resources/js/admin-passkey-first.js": {
+      "js": 3228,
+      "css": 0
+    },
     "resources/js/admin-passkey.js": {
       "js": 1845,
       "css": 0

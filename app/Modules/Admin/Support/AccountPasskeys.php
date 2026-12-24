@@ -193,6 +193,8 @@ final readonly class AccountPasskeys
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
             passkeyAdded: $added,
             host: $host,
+            // on a website whose switch is on, the mail says the new passkey signs in alone
+            passkeyAlone: $added && ! AdminPlane::isPlatform() && app(PasskeyFirstSwitch::class)->on(),
         ))->forCurrentSite());
     }
 }

@@ -1,0 +1,273 @@
+<?php
+
+use App\Modules\Admin\Livewire\Account;
+use App\Modules\Admin\Livewire\AdvancedSettings;
+use App\Modules\Admin\Livewire\Login;
+use App\Modules\Admin\Livewire\LoginSecuritySettings;
+use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
+use App\Modules\Admin\Support\AccountPasskeys;
+use App\Modules\Admin\Support\AdminAddressLimit;
+use App\Modules\Admin\Support\PasskeyFirstResult;
+use App\Modules\Admin\Support\PasskeyFirstSwitch;
+use App\Modules\Admin\Support\PlatformSettings;
+use App\Modules\Admin\Support\SettingsRepository;
+use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\URL;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
+use Livewire\Livewire;
+use Tests\Fixtures\SoftPasskey;
+
+/*
+ * The screens of signing in with a passkey instead of the password: the button and its lines on the sign-in
+ * card, the switch on a website's «Bảo mật & Nâng cao» and on the console's «Bảo mật đăng nhập», and the
+ * words that say what a passkey is for. The calls behind the button: PasskeyFirstSignInTest.
+ */
+
+const PFS_CONSOLE = 'website.baoson.net';
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy();
+    DB::connection('pgsql_admin')->statement('truncate platform_settings, audit_logs restart identity cascade');
+    DB::connection('pgsql_admin')->table('user_passkeys')->delete();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    config([
+        'services.turnstile.site_key' => '',
+        'services.turnstile.secret_key' => '',
+        'tenancy.base_domains' => ['baoson.net'],
+        'tenancy.primary_base' => 'baoson.net',
+        'tenancy.platform_host' => PFS_CONSOLE,
+    ]);
+    app()->setLocale('vi');
+});
+
+function pfsOn(string $host, Closure $work): mixed
+{
+    URL::forceRootUrl('https://'.$host);
+    app()->instance('request', Request::create('https://'.$host.'/admin/login'));
+
+    return $host === PFS_CONSOLE ? $work() : app(Tenancy::class)->enter($host === 'b.test' ? 2 : 1, $work);
+}
+
+function pfsStore(bool $on, string $host = 'a.test'): void
+{
+    pfsOn($host, fn () => $host === PFS_CONSOLE
+        ? app(PlatformSettings::class)->put('security', 'passkey_first', ['enabled' => $on])
+        : app(SettingsRepository::class)->put('admin_access', 'passkey_first', ['enabled' => $on]));
+}
+
+/** @return list<array{action: string, actor: int|null, meta: array<string, mixed>}> the switches turned, on record */
+function pfsAudit(): array
+{
+    return DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'like', '%passkey_first%')->orderBy('id')->get()
+        ->map(fn (object $row): array => ['action' => $row->action, 'actor' => $row->actor_id, 'meta' => json_decode($row->meta, true)])->all();
+}
+
+function pfsSuperAdmin(): User
+{
+    $user = User::factory()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole('super_admin'));
+    app(PlatformAccess::class)->forgetMemo();
+
+    return $user;
+}
+
+// ── the sign-in card ──────────────────────────────────────────────────────────────────
+
+it('shows the button, the browser’s own offer and every line where the switch is on', function (string $host): void {
+    pfsStore(true, $host);
+    $html = pfsOn($host, fn (): string => Livewire::test(Login::class)->html());
+
+    preg_match_all('/data-pk-line="([a-z_]+)"/', $html, $lines);
+    // each answer of the server has its line, but the ones that show none
+    $silent = ['ready', 'signed_in', 'switched_off', 'removed_key', ...($host === PFS_CONSOLE ? [] : ['synced_key'])];
+    $expected = array_diff(array_column(PasskeyFirstResult::cases(), 'value'), $silent);
+
+    expect($lines[1])->toEqualCanonicalizing(['cancel', ...$expected])
+        ->and($html)->toContain('autocomplete="username webauthn"')->toContain('data-bs-lazy="bsPasskeyFirst"')
+        ->toContain('Đăng nhập bằng khóa truy cập')->toContain('Đang chờ khóa truy cập…')->toContain(e(__('auth.step2_pk_hint_wait')))
+        ->toContain('Khóa vừa chọn không dùng được cho tài khoản này trên '.$host.'.')
+        ->and(substr_count($html, 'Nhập mật khẩu</button>'))->toBe($host === PFS_CONSOLE ? 6 : 5);
+})->with(['a website' => ['a.test'], 'the console' => [PFS_CONSOLE]]);
+
+it('shows none of it where the switch is off, whatever the other switches say', function (): void {
+    pfsStore(true, PFS_CONSOLE);
+    pfsStore(true, 'b.test');
+    $html = pfsOn('a.test', fn (): string => Livewire::test(Login::class)->html());
+
+    expect($html)->not->toMatch('/pk\.|asskey|webauthn|auth-note/')->toContain('autocomplete="username"')->toContain('<form wire:submit="login" class="auth-form">');
+});
+
+it('keeps one message at a time: the password form’s own line gives way to the passkey’s', function (): void {
+    pfsStore(true);
+    $html = pfsOn('a.test', fn (): string => Livewire::test(Login::class)->set('email', 'nobody@example.test')->set('password', 'wrong')->call('login')->html());
+
+    expect($html)->toMatch('/<div class="auth-alert auth-alert--error" x-show="! pk\.msg">'.preg_quote(e(__('auth.invalid_credentials')), '/').'/');
+});
+
+it('draws the same card whoever’s address was typed', function (): void {
+    pfsStore(true);
+    $known = User::factory()->create();
+    $card = fn (string $email): string => (string) preg_replace('/ wire:(snapshot|effects|id)="[^"]*"/', '', pfsOn('a.test', fn (): string => Livewire::test(Login::class)->set('email', $email)->html()));
+
+    expect($card($known->email))->toBe($card('nobody@example.test'));
+});
+
+it('has every sentence in the four languages', function (): void {
+    $texts = array_map(fn (string $locale): array => array_filter(
+        json_decode((string) file_get_contents(lang_path($locale.'.json')), true),
+        fn (string $key): bool => preg_match('/^(auth\.pk_first_|admin\.adv\.pw\.|admin\.passkey_console\.|.*_intro_first$|admin\.adv\.help\.[qa]5$)/', $key) === 1,
+        ARRAY_FILTER_USE_KEY,
+    ), ['vi' => 'vi', 'en' => 'en', 'ja' => 'ja', 'zh' => 'zh']);
+
+    expect($texts['vi'])->toHaveCount(27);
+    foreach ($texts['vi'] as $key => $vi) {
+        $all = array_column($texts, $key);
+        expect(array_unique($all))->toHaveCount(4, $key);
+        foreach ($all as $text) {
+            expect(substr_count($text, ':host'))->toBe(substr_count($vi, ':host'));
+        }
+    }
+});
+
+// ── the switch of a website ───────────────────────────────────────────────────────────
+
+it('asks before the owner turns a website’s switch on, saves it with the save bar, and never asks to turn it off', function (): void {
+    $owner = blockLibraryUser(1, 'site_owner');
+    $on = fn (): bool => app(Tenancy::class)->enter(1, fn (): bool => app(PasskeyFirstSwitch::class)->onWebsite());
+
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        app(SettingsRepository::class)->put(AdminAddressLimit::GROUP, AdminAddressLimit::KEY, ['on' => false, 'entries' => []]);
+        Livewire::actingAs($owner)->test(AdvancedSettings::class)
+            ->assertSeeHtml('data-passkey-chip="off"')->assertSee(__('admin.adv.pw.lead'))->assertSee(__('admin.adv.pw.hint'))
+            ->call('togglePasskey')->assertSet('askPasskey', true)->assertSet('passkeyOn', false)
+            ->assertSee(__('admin.adv.pw.ask_title'))->assertSee(__('admin.adv.pw.ask_once'))
+            ->set('askPasskey', false)->assertSet('passkeyOn', false) // «Hủy»
+            ->call('togglePasskey')->call('allowPasskey')->assertSet('askPasskey', false)->assertSet('passkeyOn', true)
+            ->assertSeeHtml('data-passkey-chip="off"'); // nothing is saved yet
+    });
+    expect($on())->toBeFalse()->and(pfsAudit())->toBe([]);
+
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        Livewire::actingAs($owner)->test(AdvancedSettings::class)
+            ->call('togglePasskey')->call('allowPasskey')->call('save')->assertHasNoErrors()
+            ->assertSeeHtml('data-passkey-chip="on"')->assertSet('passkeySavedOn', true);
+    });
+    expect($on())->toBeTrue()
+        ->and(app(Tenancy::class)->enter(2, fn (): bool => app(PasskeyFirstSwitch::class)->onWebsite()))->toBeFalse()
+        ->and(app(Tenancy::class)->enter(1, fn (): ?array => app(SettingsRepository::class)->get(AdminAddressLimit::GROUP, AdminAddressLimit::KEY)))->toBe(['on' => false, 'entries' => []]);
+
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        Livewire::actingAs($owner)->test(AdvancedSettings::class)->call('togglePasskey')
+            ->assertSet('askPasskey', false)->assertSet('passkeyOn', false)->call('save')->assertSeeHtml('data-passkey-chip="off"');
+    });
+    $row = fn (bool $enabled): array => ['action' => 'settings.passkey_first.changed', 'actor' => $owner->id, 'meta' => ['enabled' => $enabled, 'was' => ! $enabled]];
+    expect($on())->toBeFalse()->and(pfsAudit())->toBe([$row(true), $row(false)]);
+});
+
+it('leaves the passkey switch alone when another part is saved', function (): void {
+    $owner = blockLibraryUser(1, 'site_owner');
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        $page = Livewire::actingAs($owner)->test(AdvancedSettings::class);
+        app(SettingsRepository::class)->put('admin_access', 'passkey_first', ['enabled' => true]); // another tab
+        $page->call('toggleSupport')->call('save')->assertHasNoErrors();
+        expect(app(PasskeyFirstSwitch::class)->onWebsite())->toBeTrue();
+    });
+    expect(pfsAudit())->toBe([]);
+});
+
+it('shows the switch locked to whoever may not turn it, and refuses the browser that says otherwise', function (string $who): void {
+    $member = blockLibraryUser(1, $who === 'a support session' ? 'site_owner' : 'admin');
+
+    app(Tenancy::class)->enter(1, function () use ($member, $who): void {
+        $session = app('session')->driver();
+        $session->flush();
+        request()->setLaravelSession($session);
+        auth()->login($member);
+        if ($who === 'a support session') {
+            app(SupportSession::class)->start(pfsSuperAdmin(), $member, 1, 'Kiểm tra', now()->addMinutes(30));
+        }
+
+        $page = Livewire::test(AdvancedSettings::class);
+        expect($page->html())->toMatch('/aria-labelledby="pw-first-h" aria-describedby="pw-first-d"\s+disabled aria-disabled="true"/')->not->toContain('togglePasskey');
+        $page->call('togglePasskey')->assertForbidden();
+        Livewire::test(AdvancedSettings::class)->call('allowPasskey')->assertForbidden();
+        expect(fn () => Livewire::test(AdvancedSettings::class)->set('passkeyOn', true))->toThrow(CannotUpdateLockedPropertyException::class);
+        $session->flush();
+    });
+    expect(pfsAudit())->toBe([]);
+})->with(['another administrator', 'a support session']);
+
+// ── the switch of the console ─────────────────────────────────────────────────────────
+
+it('asks before a super admin turns the console’s switch on, and records only the switch that changed', function (): void {
+    $admin = pfsSuperAdmin();
+
+    pfsOn(PFS_CONSOLE, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(LoginSecuritySettings::class)
+            ->assertSee(__('admin.passkey_console.lead'))->assertSeeHtml('data-passkey-chip="off"')
+            ->call('togglePasskey')->assertSet('askPasskey', true)->assertSet('passkeyOn', false)->assertSee(__('admin.passkey_console.ask_lead'))
+            ->call('allowPasskey')->assertSet('passkeyOn', true)->assertSeeHtml('data-passkey-chip="off"')
+            ->call('save')->assertHasNoErrors()->assertSeeHtml('data-passkey-chip="on"');
+        expect(app(PasskeyFirstSwitch::class)->onConsole())->toBeTrue()
+            ->and(app(PlatformSettings::class)->get('security'))->toBeNull(); // the bot check's row is not written
+
+        Livewire::actingAs($admin)->test(LoginSecuritySettings::class)->set('turnstileLogin', false)->call('save');
+        expect(app(PasskeyFirstSwitch::class)->onConsole())->toBeTrue();
+
+        Livewire::actingAs($admin)->test(LoginSecuritySettings::class)->call('togglePasskey')->assertSet('askPasskey', false)
+            ->call('resetChanges')->assertSet('passkeyOn', true)->call('togglePasskey')->call('save');
+        expect(app(PasskeyFirstSwitch::class)->onConsole())->toBeFalse();
+    });
+
+    $row = fn (bool $enabled): array => ['action' => 'platform.security.passkey_first', 'actor' => $admin->id, 'meta' => ['enabled' => $enabled, 'was' => ! $enabled]];
+    expect(pfsAudit())->toBe([$row(true), $row(false)])
+        ->and(DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'platform.security.turnstile_login')->count())->toBe(1);
+});
+
+it('refuses the console’s switch to anyone but a super admin, on every call', function (): void {
+    $admin = pfsSuperAdmin();
+    pfsOn(PFS_CONSOLE, function () use ($admin): void {
+        foreach (['togglePasskey', 'allowPasskey', 'save'] as $call) {
+            $page = Livewire::actingAs($admin)->test(LoginSecuritySettings::class);
+            Livewire::actingAs(User::factory()->create());
+            app(PlatformAccess::class)->forgetMemo();
+            $page->call($call)->assertForbidden();
+            app(PlatformAccess::class)->forgetMemo();
+        }
+        expect(fn () => Livewire::actingAs($admin)->test(LoginSecuritySettings::class)->set('passkeyOn', true))->toThrow(CannotUpdateLockedPropertyException::class);
+    });
+    expect(pfsAudit())->toBe([]);
+});
+
+// ── the words ─────────────────────────────────────────────────────────────────────────
+
+it('says on the account page and in the mail what a passkey is for, by the website’s switch', function (bool $on): void {
+    Notification::fake();
+    $member = blockLibraryUser(1, 'site_owner');
+    pfsStore($on);
+    pfsStore(true, 'b.test');
+
+    pfsOn('a.test', function () use ($member, $on): void {
+        [$shown, $not] = $on ? ['pk_intro_first', 'pk_intro'] : ['pk_intro', 'pk_intro_first'];
+        Livewire::actingAs($member)->test(Account::class)->set('tab', 'sec')->assertSee(__('admin.account.'.$shown))->assertDontSee(__('admin.account.'.$not));
+
+        $key = new SoftPasskey('a.test');
+        app(AccountPasskeys::class)->add($member, $key->create((string) app(AccountPasskeys::class)->options($member, 'password')), 'Điện thoại');
+    });
+
+    Notification::assertSentTo($member, function (TwoFactorDisabledNotification $notice) use ($member, $on): bool {
+        $intro = $notice->toMail($member)->introLines[0];
+
+        return str_contains($intro, 'Từ nay khóa này đăng nhập thẳng trên a.test, không cần mật khẩu.') === $on
+            && str_contains($intro, 'dùng được ở bước 2') === ! $on;
+    });
+})->with(['switched on' => [true], 'switched off' => [false]]);

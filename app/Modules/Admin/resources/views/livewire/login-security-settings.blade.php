@@ -23,4 +23,15 @@
             <div class="rounded border border-admin-info/30 bg-admin-info/10 px-4 py-3 text-xs text-admin-info-text">{{ __('admin.turnstile_login_note') }}</div>
         </div>
     </form>
+
+    @include('admin::partials.passkey-switch', [
+        'cardClass' => 'flex min-w-0 flex-col gap-4 rounded-md border border-border bg-surface p-[1.375rem] shadow-card',
+        'locked' => false,
+        'lead' => __('admin.passkey_console.lead'),
+        'hint' => null,
+    ])
+    @include('admin::partials.passkey-switch-ask', [
+        'lead' => __('admin.passkey_console.ask_lead'),
+        'points' => [__('admin.passkey_console.ask_device'), __('admin.passkey_console.ask_once'), __('admin.adv.pw.ask_off')],
+    ])
 </x-bs-admin::settings-shell>
