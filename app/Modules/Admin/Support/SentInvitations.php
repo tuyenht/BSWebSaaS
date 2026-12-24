@@ -14,6 +14,7 @@ use App\Modules\Shared\Support\ConcurrencyError;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Context\TenantContextMismatch;
 use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Support\Facades\DB;
@@ -280,7 +281,8 @@ final readonly class SentInvitations
 
     /**
      * $work, or $otherwise when it fails (reported). A lock conflict inside the request's transaction has
-     * aborted that transaction, so it is thrown on.
+     * aborted that transaction, so it is thrown on. So is a query that would run for another website than
+     * the one entered: nothing may go on after it.
      *
      * @template T
      *
@@ -293,7 +295,7 @@ final readonly class SentInvitations
         try {
             return $work();
         } catch (Throwable $e) {
-            if (ConcurrencyError::is($e) && DB::transactionLevel() > 0) {
+            if ($e instanceof TenantContextMismatch || (ConcurrencyError::is($e) && DB::transactionLevel() > 0)) {
                 throw $e;
             }
             report($e);
