@@ -504,7 +504,7 @@ if (nonce && window.parent !== window && error) {
         } else if (d.type === 'select' && (d.i === null || whole(d.i))) {
             // the editor asked: it always hears where the block is seen, nothing included (a new page)
             told = '';
-            choose(d.i, d.show === true, Number.isInteger(d.over) && d.over >= 0 && d.over <= 300 ? d.over : 0);
+            choose(d.i, d.show === true, Number.isInteger(d.over) && d.over >= 0 ? Math.min(300, d.over) : 0);
         } else if (d.type === 'focus' && Number.isInteger(d.i) && d.i >= 0 && d.i <= count) {
             // back to a block's own button, or to «Chèn khối vào đây» at that place (`ins`)
             const to = layer.querySelector(`.${d.ins === true ? 'pbx-ins' : 'pbx-pick'}[data-i="${d.i}"]`);

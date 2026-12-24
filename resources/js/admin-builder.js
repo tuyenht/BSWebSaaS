@@ -1376,6 +1376,7 @@ export function builder(cfg) {
             const p = this.at;
             if (this.fresh && e.detail > 0 && (e.detail > 1 || (e.timeStamp - p.timeStamp < 500 && Math.hypot(e.clientX - p.clientX, e.clientY - p.clientY) < 20))) {
                 e.stopPropagation();
+                p.target?.closest?.('button')?.focus({ preventScroll: true }); // its mousedown moved the focus there
             } else {
                 this.fresh = false;
                 this.at = e;

@@ -2893,8 +2893,11 @@ test('the second press of a double-click that chose a row is dropped, whatever l
     assert.equal(b.sel, 2);
     assert.deepEqual(did, []);
 
-    press(() => b.pick(3), { timeStamp: 3000 });
+    let focused = 0;
+    const row = { closest: (q) => (q === 'button' ? { focus: () => (focused += 1) } : null) };
+    press(() => b.pick(3), { timeStamp: 3000, target: row });
     assert.equal(press(button, { timeStamp: 3300, clientX: 96 }), false, 'a double tap: a finger\'s taps are not counted');
+    assert.equal(focused, 1, 'the focus goes back to the row: Enter straight after presses no button under the pointer');
     assert.equal(press(button, { timeStamp: 3600 }), true, 'the same place later');
 
     press(() => b.pick(1), { timeStamp: 5000 });
