@@ -239,7 +239,7 @@ docker exec bsweb_prod_app php artisan bot-check:rates --days=7 --sites=50
 It reads counters only. The sums are kept 35 days, the numbers per website 14. Days before every kept page was drawn
 again by the new code (`storefront:purge-edge --all`, step 5) count forms that could not ask yet: leave them out. To
 stop the check, set `driver` to `off` in `config/botcheck.php` and deploy: the server gives out and judges nothing
-more (the pages still ask once and are told there is none), and the lead forms, the sign-in and the reset request
+more (the pages still ask and are told there is none), and the lead forms, the sign-in and the reset request
 work as they did before.
 
 ## Loading a site's content pack
