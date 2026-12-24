@@ -1033,10 +1033,10 @@ try {
             await until(`!(${shown})(${askBox})`, 'the question closing');
             await sleep(300);
             await idle();
-            const after = await evaluate(`(()=>{const a=document.activeElement;return {back:a===document.querySelector('[data-tpl-open]'),undo:document.querySelector('[data-pb-undo]').getAttribute('aria-disabled')}})()`);
+            const after = await evaluate(`(()=>{const a=document.activeElement;return {back:a===document.querySelector('[data-tpl-open]'),undo:document.querySelector('[data-pb-undo]').getAttribute('aria-disabled'),sel:${HOST}.sel}})()`);
             sent = (await calls()).filter(([m]) => m === 'applyPageTemplate');
-            check(`«${words}» sends the template once with '${mode}' and the version asked on, the focus back on «Mẫu trang», «Hoàn tác» on at ${w}`,
-                Number.isInteger(v) && JSON.stringify(sent) === JSON.stringify([['applyPageTemplate', [key, null, null]], ['applyPageTemplate', [key, mode, v]]]) && after.back && after.undo === 'false', { v, sent, after });
+            check(`«${words}» sends the template once with '${mode}' and the version asked on, the focus back on «Mẫu trang», «Hoàn tác» on, no block chosen at ${w}`,
+                Number.isInteger(v) && JSON.stringify(sent) === JSON.stringify([['applyPageTemplate', [key, null, null]], ['applyPageTemplate', [key, mode, v]]]) && after.back && after.undo === 'false' && after.sel === null, { v, sent, after });
             await evaluate(`(()=>{window.__calls.length=0;${HOST}.toast=null;return true})()`);
             await chord('z', ['ctrl']);
             await sleep(300);

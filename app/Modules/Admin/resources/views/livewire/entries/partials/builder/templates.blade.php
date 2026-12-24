@@ -10,7 +10,7 @@
      editor answers with the question, which takes the dialog's place (board 27, the shared
      confirm-dialog): «Huỷ» (focused first; Escape too) changes nothing and the focus goes back to the
      button that opened the dialog, «Thêm vào cuối trang» adds the template's blocks after the page's,
-     «Thay toàn bộ N khối» puts them in place of the page's; each answer names the layout's version it
+     «Thay toàn bộ N khối» puts them in place of the page's, and no block is chosen after either; each answer names the layout's version it
      was asked on, and a page changed since is asked again with its blocks counted anew. While an answer
      is on its way the three buttons are aria-busy and aria-disabled and «Đang chèn mẫu…» shows. When
      nothing was applied the dialog stays open and says why in plain words. Under the cards, «Áp nhầm? …»
@@ -36,7 +36,10 @@
         .__($builder['count'] > 0 ? 'entries.tpl.sub_append' : 'entries.tpl.sub_empty'));
 @endphp
 @php
-    $tplCfg = ['rows' => $tplRows, 'say' => ['none' => __('entries.tpl.none'), 'hits' => __('entries.tpl.hits'), 'going' => __('entries.tpl.going'), 'failed' => __('entries.tpl.err_title'),
+    $tplCfg = ['rows' => $tplRows, 'say' => ['none' => __('entries.tpl.none'), 'hits' => __('entries.tpl.hits'), 'going' => __('entries.tpl.going'),
+        // a call that did not come back, in the builder's own words (lostKey)
+        'call_lost' => __('entries.pb.call_lost'), 'call_error' => __('entries.pb.call_error'), 'err_419' => __('entries.pb.err_419'),
+        'err_403' => __('entries.pb.err_403', ['unit' => mb_strtolower($unit)]), 'err_404' => __('entries.pb.err_404', ['unit' => mb_strtolower($unit)]),
         'ask_title' => __('entries.tpl.ask_title'), 'ask_text' => __('entries.tpl.ask_text'), 'ask_text_some' => __('entries.tpl.ask_text_some'),
         'ask_replace' => __('entries.tpl.ask_replace'), 'ask_stale' => __('entries.tpl.ask_stale')]];
 @endphp

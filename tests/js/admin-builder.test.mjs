@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { askFor, blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fill, fit, fold, followSort, formsKeeper, freshFrame, history, insPick, itemOf, makeNonce, markHint, markItem, matchField, moved, pacer, pageCode, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+import { askFor, blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fill, fit, fold, followSort, formsKeeper, freshFrame, history, insPick, itemOf, lostKey, makeNonce, markHint, markItem, matchField, moved, pacer, pageCode, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
 
 const ORIGIN = 'https://admin.example.test';
 const shownWin = { name: 'shown' };
@@ -549,7 +549,7 @@ test('ranks by the whole search in the name, then words starting a word, then wo
 });
 
 test('closes the dialog when the editor inserted the template, keeps it open with the reason when not', async () => {
-    const cfg = { rows: libRows(), say: { none: 'none :q', hits: ':n', going: 'going', failed: 'failed' } };
+    const cfg = { rows: libRows(), say: { none: 'none :q', hits: ':n', going: 'going', call_lost: 'LOST', call_error: 'ERROR', err_403: 'E403', err_404: 'E404', err_419: 'E419' } };
     const part = tplPick(cfg);
     part.$watch = () => {};
     part.$wire = { applyPageTemplate: async () => ({ at: 3 }) };
@@ -564,10 +564,24 @@ test('closes the dialog when the editor inserted the template, keeps it open wit
     assert.equal(part.error, 'Ảnh trong Thùng rác');
     assert.equal(part.live(), 'Ảnh trong Thùng rác');
 
-    part.$wire = { applyPageTemplate: async () => { throw new Error('offline'); } };
+    // a call that did not come back says why in the builder's own words, never the box's title again
+    for (const [err, said] of [[new Error('offline'), 'LOST'], [{ status: 0 }, 'LOST'], [{ status: 500 }, 'ERROR'], [{ status: 403 }, 'E403'], [{ status: 404 }, 'E404'], [{ status: 419 }, 'E419'], [undefined, 'LOST']]) {
+        part.$wire = { applyPageTemplate: async () => { throw err; } };
+        await part.apply(keyOf('Nha khoa'));
+        assert.equal(part.error, said);
+        assert.equal(part.live(), said);
+        assert.equal(part.busy, null);
+        assert.equal(part.tp, true);
+    }
+    // answered with nothing it can read
+    part.$wire = { applyPageTemplate: async () => null };
     await part.apply(keyOf('Nha khoa'));
-    assert.equal(part.error, 'failed');
-    assert.equal(part.busy, null);
+    assert.equal(part.error, 'ERROR');
+});
+
+test('names the words for a call that did not come back by its status', () => {
+    assert.deepEqual([null, undefined, 'x', {}, { status: 0 }, { status: '500' }, { status: 403 }, { status: 404 }, { status: 419 }, { status: 422 }, { status: 500 }].map(lostKey),
+        ['call_lost', 'call_lost', 'call_lost', 'call_lost', 'call_lost', 'call_lost', 'err_403', 'err_404', 'err_419', 'call_error', 'call_error']);
 });
 
 test('fills a sentence in one pass, a name holding a placeholder staying as written', () => {
@@ -595,7 +609,7 @@ test('asks on a page that has blocks: Huỷ sends nothing, each answer sends its
     globalThis.window = new EventTarget();
     window.addEventListener('bs-ins-done', (e) => heard.push(e.detail.at));
     t.after(() => delete globalThis.window);
-    const cfg = { rows: libRows(), say: { none: 'none :q', hits: ':n', going: 'going', failed: 'failed', ask_title: 'Áp “:name” cho trang :page?', ask_text: 'Có :n khối, mẫu :m khối', ask_text_some: 'Có :n khối, các khối', ask_replace: 'Thay toàn bộ :n khối', ask_stale: 'Trang vừa thay đổi, nay có :n khối.' } };
+    const cfg = { rows: libRows(), say: { none: 'none :q', hits: ':n', going: 'going', call_lost: 'LOST', ask_title: 'Áp “:name” cho trang :page?', ask_text: 'Có :n khối, mẫu :m khối', ask_text_some: 'Có :n khối, các khối', ask_replace: 'Thay toàn bộ :n khối', ask_stale: 'Trang vừa thay đổi, nay có :n khối.' } };
     const part = tplPick(cfg);
     part.$watch = () => {};
     const order = [];
@@ -635,6 +649,7 @@ test('asks on a page that has blocks: Huỷ sends nothing, each answer sends its
     assert.deepEqual(calls.at(-1), [key, 'append', 2]);
     assert.notEqual(part.ask, null, 'a refusal stays in the question');
     assert.equal(part.error, 'Trang chứa tối đa 256 KB');
+    assert.deepEqual(heard, [null], 'nothing heard for a refusal');
 
     // an answer while the first is on its way: one call; «Huỷ» waits for it
     let release;
@@ -649,7 +664,7 @@ test('asks on a page that has blocks: Huỷ sends nothing, each answer sends its
     await first;
     assert.equal(part.ask, null);
     assert.equal(part.busy, null);
-    assert.deepEqual(heard, [null], 'nothing heard for a refusal, nor for blocks added at the end');
+    assert.deepEqual(heard, [null, null], 'after blocks added at the end no block is chosen either');
 
     // the page changed since the question: the editor asks again; the question shows the blocks it has
     // now, says the page changed, and the next answer names the new version
@@ -1064,6 +1079,24 @@ function undoRig(t) {
 
     return { b, calls, land };
 }
+
+test('a template added at the end leaves no block chosen, and «Hoàn tác» brings back the choice', async (t) => {
+    const { b, land } = undoRig(t);
+    b.open = true;
+    b.sel = 1;
+    b.hist.now.sel = 1;
+    b.committing = () => {};
+    land(() => {
+        b.$wire.blocks = [...b.$wire.blocks, { type: 'faq', props: {} }];
+    });
+    b.placed({ detail: { at: null }, preventDefault: () => {} });
+    assert.equal(b.sel, null);
+    assert.equal(b.count, 3);
+
+    assert.equal(await b.step(-1), true);
+    assert.equal(b.$wire.blocks.length, 2);
+    assert.equal(b.sel, 1);
+});
 
 test('a template in place of every block is a step of its own, leaves none chosen, and «Hoàn tác» brings back the layout with its choice', async (t) => {
     const { b, land } = undoRig(t);

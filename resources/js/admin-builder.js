@@ -681,8 +681,8 @@ export function builder(cfg) {
         },
 
         // a block went in from «Chọn khối để chèn» or the shared block picker opened from it: chosen, with the
-        // focus on its own button on the page once the page is drawn again. A template that took the place of
-        // every block (at: null) leaves none chosen (board 27 applyTemplate). The step is recorded first
+        // focus on its own button on the page once the page is drawn again. A template put on a page that has
+        // blocks (at: null) leaves none chosen (board 27 applyTemplate). The step is recorded first
         placed(e) {
             const at = e.detail?.at;
             if (!this.open || !(Number.isInteger(at) || at === null)) {
@@ -1466,9 +1466,7 @@ export function builder(cfg) {
         // A call of the editor that did not come back (Livewire rejects it: no connection, an expired
         // session, no right any more, a server fault): said at the bottom, in plain words, until closed
         lost(err) {
-            const code = err && typeof err === 'object' && Number.isInteger(err.status) ? err.status : null;
-            const key = code === null || code === 0 ? 'call_lost' : ([403, 404, 419].includes(code) ? 'err_' + code : 'call_error');
-            this.toast = { text: this.say(key), tone: 'error', seq: ++this.toastSeq };
+            this.toast = { text: this.say(lostKey(err)), tone: 'error', seq: ++this.toastSeq };
         },
 
         // the toolbar (board 27 tbKey): Escape, or Shift+Tab on its first button, back to the block's own
@@ -2308,6 +2306,13 @@ export function askFor(key, ask, say) {
     };
 }
 
+/** Which words say why a call of the editor did not come back: no answer, 403 / 404 / 419, or a fault there. */
+export function lostKey(err) {
+    const code = err?.status;
+
+    return !Number.isInteger(code) || code === 0 ? 'call_lost' : ([403, 404, 419].includes(code) ? 'err_' + code : 'call_error');
+}
+
 /**
  * The template dialog: open on bs-tpl-pick, a card applies its template through the editor
  * (applyPageTemplate) and the dialog closes; a refusal stays open with its reason. On a page that has
@@ -2315,7 +2320,8 @@ export function askFor(key, ask, say) {
  * focus back to the button that opened it (the question's own trap takes it from there and gives it
  * back there). «Thêm vào cuối trang» / «Thay toàn bộ N khối» apply it so, naming the layout's version
  * the question was asked on: when the page changed since, the editor applies nothing and asks again,
- * and the question shows the blocks counted anew and says the page changed. «Huỷ» and Escape change
+ * and the question shows the blocks counted anew and says the page changed. Either way no block is
+ * chosen after it (bs-ins-done with no place). «Huỷ» and Escape change
  * nothing; while an answer is on its way every button of the question shows it is busy (they wait for
  * it); a refusal stays in the question with its reason.
  */
@@ -2374,10 +2380,11 @@ export function tplPick(cfg) {
             this.busy = k;
             this.error = '';
             let r = null;
+            let lost = 'call_error';
             try {
                 r = await this.$wire.applyPageTemplate(k, mode, v);
-            } catch {
-                r = null;
+            } catch (err) {
+                lost = lostKey(err);
             } finally {
                 this.busy = null;
             }
@@ -2396,13 +2403,13 @@ export function tplPick(cfg) {
             if (r && typeof r.at === 'number') {
                 this.tp = false;
                 this.ask = null;
-                if (mode === 'replace') {
+                if (mode !== null) {
                     window.dispatchEvent(new CustomEvent('bs-ins-done', { detail: { at: null }, cancelable: true }));
                 }
 
                 return;
             }
-            this.error = r && typeof r.error === 'string' ? r.error : cfg.say.failed;
+            this.error = r && typeof r.error === 'string' ? r.error : cfg.say[lost];
         },
 
         // «Thêm vào cuối trang» ('append') / «Thay toàn bộ N khối» ('replace') in the question

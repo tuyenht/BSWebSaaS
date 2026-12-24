@@ -13,8 +13,8 @@ use Illuminate\Validation\ValidationException;
 
 /**
  * The editor's block list as it is stored: each formatted-text block names its library pictures by
- * id (EntryProseBody::forStorage). A picture that is not one of this site's library pictures refuses:
- * saving would drop it. One place for every path that turns the editor's form into a body — saving
+ * id (EntryProseBody::allForStorage, one lookup for all of them). A picture that is not one of this
+ * site's library pictures refuses: saving would drop it. One place for every path that turns the editor's form into a body — saving
  * (EditsBlockList) and the page builder's preview frame (BuilderPreviewController) — so the frame
  * shows exactly what a save would store. An article grid that names its category by key keeps no
  * old slug beside it (the key wins on the page; the slug would only mislead). Each block keeps its
@@ -39,7 +39,7 @@ final readonly class LayoutForStorage
             return $blocks;
         }
 
-        $prose = app(EntryProseBody::class);
+        $texts = app(EntryProseBody::class)->allForStorage(array_filter(array_map(self::html(...), $blocks), is_string(...)));
         $foreign = 0;
         foreach ($blocks as $index => $block) {
             if (is_array($block) && (array_key_exists('id', $block) || array_key_exists('src', $block))) {
@@ -47,13 +47,11 @@ final readonly class LayoutForStorage
                 $blocks[$index] = $block;
             }
             $props = is_array($block) ? ($block['props'] ?? null) : null;
-            $html = self::html($block);
-            if ($html !== null && is_array($props)) {
-                $stored = $prose->forStorage($html);
-                $props['html'] = $stored['html'];
+            if (isset($texts[$index]) && is_array($block) && is_array($props)) {
+                $props['html'] = $texts[$index]['html'];
                 $block['props'] = $props;
                 $blocks[$index] = $block;
-                $foreign += $stored['foreign'];
+                $foreign += $texts[$index]['foreign'];
             }
             if (is_array($block) && ($block['type'] ?? null) === GridCategoryKey::TYPE && is_array($props)
                 && array_key_exists('taxonomy_slug', $props) && GridCategoryKey::of($props['taxonomy_key'] ?? null) !== null) {

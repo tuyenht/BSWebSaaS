@@ -31,8 +31,9 @@ use App\Modules\Theme\Rendering\RichHtml;
  * forStorage() turns addresses of this site's library back into ids and sanitizes the result: the
  * ids it judges are those of the very HTML it returns, which is what is stored. A picture that is
  * not one of this site's library (another site, a pasted link) is counted, never dropped silently.
- * Each direction costs one media query whatever the number of pictures (forStorage a second one only
- * when a text names pictures both ways, by address and by id). Holds no state.
+ * Each direction costs one media query whatever the number of pictures, and of texts when they go
+ * together (allForEditor, allForStorage); storing takes a second one only when the texts name pictures
+ * both ways, by address and by id. Holds no state.
  *
  * It lives with the content module so that a content action (CreateEntryDraft) stores a written body
  * exactly as the editor does; the admin's own name for it (Admin\Support\EntryProseBody) extends it
@@ -174,7 +175,20 @@ readonly class EntryProseBody
      */
     public function forEditor(string $html): string
     {
-        $ids = RichHtml::imageIds($html);
+        return $this->allForEditor([$html])[0];
+    }
+
+    /**
+     * forEditor() for several texts at once (a layout's blocks): one lookup of all their pictures.
+     *
+     * @template TKey of array-key
+     *
+     * @param  array<TKey, string>  $htmls
+     * @return array<TKey, string>
+     */
+    public function allForEditor(array $htmls): array
+    {
+        $ids = array_values(array_unique(array_merge([], ...array_values(array_map(RichHtml::imageIds(...), $htmls)))));
         $keys = [];
         if ($ids !== []) {
             foreach (Media::withTrashed()->whereIn('id', $ids)->get(['id', 'storage_key']) as $media) {
@@ -182,6 +196,16 @@ readonly class EntryProseBody
             }
         }
 
+        return array_map(fn (string $html): string => $this->addressed($html, $keys), $htmls);
+    }
+
+    /**
+     * The text with each picture shown at its address, from the library rows read for it.
+     *
+     * @param  array<int, string>  $keys  id => storage key
+     */
+    private function addressed(string $html, array $keys): string
+    {
         $out = preg_replace_callback(self::IMG, function (array $match) use ($keys): string {
             $attributes = self::attributes($match[1]);
             $id = filter_var($attributes['data-media-id'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
@@ -208,19 +232,48 @@ readonly class EntryProseBody
      */
     public function forStorage(string $html): array
     {
-        if (self::tooLong($html)) {
-            return ['html' => $html, 'foreign' => 0];
+        return $this->allForStorage([$html])[0];
+    }
+
+    /**
+     * forStorage() for several texts at once (a layout's blocks), each judged on its own: one lookup of
+     * the pictures they name by address, one of those they name by id.
+     *
+     * @template TKey of array-key
+     *
+     * @param  array<TKey, string>  $htmls
+     * @return array<TKey, array{html: string, foreign: int}>
+     */
+    public function allForStorage(array $htmls): array
+    {
+        $judged = array_filter($htmls, static fn (string $html): bool => ! self::tooLong($html));
+        $ids = $this->idsByAddress($judged);
+
+        $stored = [];
+        $foreign = [];
+        $named = [];
+        $known = [];
+        foreach ($judged as $i => $html) {
+            [$byId, $own, $foreign[$i]] = $this->nameById($html, $ids);
+            $known += $own;
+            $stored[$i] = $this->sanitizer->cms($byId);
+            // The body casts sanitize once more: that pass finds these same tags when the HTML has purifier's
+            // own shape or comes out of it unchanged; anything else is not what was judged, so it is refused.
+            if (! RichHtml::looksSanitized($stored[$i]) && $this->sanitizer->cms($stored[$i]) !== $stored[$i]) {
+                $foreign[$i] = max(1, $foreign[$i]);
+            }
+            $named[$i] = self::idsIn($stored[$i]);
+        }
+        $known = self::ownPictures($named, $known);
+
+        $out = [];
+        foreach ($htmls as $i => $html) {
+            $out[$i] = isset($stored[$i], $named[$i], $foreign[$i])
+                ? ['html' => $stored[$i], 'foreign' => $foreign[$i] + count(array_filter($named[$i], static fn (?int $id): bool => $id === null || ! isset($known[$id])))]
+                : ['html' => $html, 'foreign' => 0];
         }
 
-        [$named, $known, $foreign] = $this->nameById($html);
-        $stored = $this->sanitizer->cms($named);
-        // The body casts sanitize once more: that pass finds these same tags when the HTML has purifier's
-        // own shape or comes out of it unchanged; anything else is not what was judged, so it is refused.
-        if (! RichHtml::looksSanitized($stored) && $this->sanitizer->cms($stored) !== $stored) {
-            $foreign = max(1, $foreign);
-        }
-
-        return ['html' => $stored, 'foreign' => $foreign + self::foreignIn($stored, $known)];
+        return $out;
     }
 
     /** Whether a text is longer than any body may hold; ValidPageJson refuses it, so it is not read. */
@@ -230,25 +283,38 @@ readonly class EntryProseBody
     }
 
     /**
+     * The library pictures of this site these texts name by address: storage key => id, in one lookup.
+     *
+     * @param  array<array-key, string>  $htmls
+     * @return array<array-key, mixed>
+     */
+    private function idsByAddress(array $htmls): array
+    {
+        $keys = [];
+        foreach ($htmls as $html) {
+            preg_match_all(self::IMG, $html, $matches);
+            foreach ($matches[1] as $raw) {
+                $key = $this->keyOf(self::attributes($raw));
+                if ($key !== null) {
+                    $keys[$key] = true;
+                }
+            }
+        }
+
+        return $keys === [] ? [] : Media::withTrashed()->whereIn('storage_key', array_keys($keys))->pluck('id', 'storage_key')->all();
+    }
+
+    /**
      * Each picture whose address is one of this site's library pictures named by its id, the address
-     * deciding over an id sent with it. A tag naming a picture by id alone is left for foreignIn(); any
+     * deciding over an id sent with it. A tag naming a picture by id alone is left for ownPictures(); any
      * other is taken out and counted. Reads the tags as the browser writes them: it converts, it does
      * not protect (a tag it cannot read is judged, like every other, in the sanitized HTML).
      *
+     * @param  array<array-key, mixed>  $ids  storage key => id (idsByAddress)
      * @return array{0: string, 1: array<int, true>, 2: int} the HTML, the ids put in, the pictures taken out
      */
-    private function nameById(string $html): array
+    private function nameById(string $html, array $ids): array
     {
-        preg_match_all(self::IMG, $html, $matches);
-        $keys = [];
-        foreach ($matches[1] as $raw) {
-            $key = $this->keyOf(self::attributes($raw));
-            if ($key !== null) {
-                $keys[$key] = true;
-            }
-        }
-        $ids = $keys === [] ? [] : Media::withTrashed()->whereIn('storage_key', array_keys($keys))->pluck('id', 'storage_key')->all();
-
         $known = [];
         $foreign = 0;
         $out = preg_replace_callback(self::IMG, function (array $match) use ($ids, &$known, &$foreign): string {
@@ -269,32 +335,50 @@ readonly class EntryProseBody
         }, $html);
 
         // A pattern that failed (backtrack limit): nothing was converted, so every picture is refused.
-        return $out === null ? [$html, [], max(1, count($matches[0]))] : [$out, $known, $foreign];
+        return $out === null ? [$html, [], max(1, (int) preg_match_all(self::IMG, $html))] : [$out, $known, $foreign];
     }
 
     /**
-     * How many pictures of $stored (RichTextSanitizer::cms output: every `<` opens a tag, every value is
-     * double-quoted and escaped) name no picture of this site's library, Trash included. The browser
-     * never gets an id (forEditor), so none is trusted: those not in $known, just read from the library,
-     * are looked up — the tenant scope and RLS read only this site's rows, and none without a site.
+     * What each picture of $stored (RichTextSanitizer::cms output: every `<` opens a tag, every value is
+     * double-quoted and escaped) names: a library id, or null for one that names none. A text that could
+     * not be read counts as one such picture.
      *
-     * @param  array<int, true>  $known
+     * @return list<int|null>
      */
-    private static function foreignIn(string $stored, array $known): int
+    private static function idsIn(string $stored): array
     {
-        $found = preg_match_all('~<img\b([^>]*)>~i', $stored, $matches);
-        if ($found === false) {
-            return 1;
+        if (preg_match_all('~<img\b([^>]*)>~i', $stored, $matches) === false) {
+            return [null];
         }
 
-        $named = array_map(static fn (string $raw): ?int => self::sentId(self::attributes($raw)), $matches[1]);
-        $unknown = array_values(array_unique(array_filter($named, static fn (?int $id): bool => $id !== null && ! isset($known[$id]))));
-        $own = $known + ($unknown === [] ? [] : array_fill_keys(
-            array_map(Cast::int(...), Media::withTrashed()->whereIn('id', $unknown)->pluck('id')->all()),
+        return array_map(static fn (string $raw): ?int => self::sentId(self::attributes($raw)), $matches[1]);
+    }
+
+    /**
+     * The ids among $named (idsIn, one list per text) that are pictures of this site's library, Trash
+     * included. The browser never gets an id (forEditor), so none is trusted: those not in $known, just
+     * read from the library, are looked up — the tenant scope and RLS read only this site's rows, and
+     * none without a site.
+     *
+     * @param  array<array-key, list<int|null>>  $named
+     * @param  array<int, true>  $known
+     * @return array<int, true>
+     */
+    private static function ownPictures(array $named, array $known): array
+    {
+        $unknown = [];
+        foreach ($named as $ids) {
+            foreach ($ids as $id) {
+                if ($id !== null && ! isset($known[$id])) {
+                    $unknown[$id] = true;
+                }
+            }
+        }
+
+        return $known + ($unknown === [] ? [] : array_fill_keys(
+            array_map(Cast::int(...), Media::withTrashed()->whereIn('id', array_keys($unknown))->pluck('id')->all()),
             true,
         ));
-
-        return count(array_filter($named, static fn (?int $id): bool => $id === null || ! isset($own[$id])));
     }
 
     /**

@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Js;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
+use Tests\Fixtures\StorefrontCards;
 
 /*
  * «Mẫu trang dựng sẵn» of «Trình dựng» (board 27) on a page that already has blocks: the editor asks
@@ -350,7 +351,7 @@ it('replaces a written body as well, and «Hoàn tác» brings the written text 
     });
 });
 
-it('leaves no form open after a replacement, and the form open before as it was after an addition', function (string $mode): void {
+it('leaves no block chosen and no form open after either answer', function (string $mode): void {
     app(Tenancy::class)->enter(1, function () use ($mode): void {
         $member = tasMember();
         $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => tasPage($member, tasOwnBlocks())->ulid])
@@ -358,7 +359,7 @@ it('leaves no form open after a replacement, and the form open before as it was 
             ->assertSet('openBlock', 1);
         $component->call('applyPageTemplate', tasWithPictures()['key'], $mode, $component->get('layoutVersion'))
             ->assertHasNoErrors()
-            ->assertSet('openBlock', $mode === 'append' ? 1 : null);
+            ->assertSet('openBlock', null);
     });
 })->with(['append', 'replace']);
 
@@ -385,6 +386,77 @@ it('still keeps the old text as a version at the next save when a template repla
             ->and(array_column($page->fresh()?->translationFor('vi')?->body['blocks'] ?? [], 'type'))->toBe(['cta']);
     });
 });
+
+it('still keeps the old text as a version when the replacement was edited, undone or redone before the save', function (bool $redo): void {
+    $key = tasLibrary($this, [['type' => 'cta', 'props' => ['heading' => 'Khối của mẫu']]]);
+
+    app(Tenancy::class)->enter(1, function () use ($key, $redo): void {
+        $member = tasMember();
+        $page = tasPage($member, [
+            ['type' => EntryProseBody::PLAIN_TYPE, 'props' => ['paragraphs' => ['Đoạn một']]],
+            ['type' => EntryProseBody::PLAIN_TYPE, 'props' => ['paragraphs' => ['Đoạn hai']]],
+        ]);
+        $json = fn (array $layout): string => (string) json_encode($layout, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])->assertSet('converted', true);
+        // the steps as the builder keeps them (snapNow): the written text, the template, the template edited
+        $written = $json([['type' => EntryProseBody::TYPE, 'props' => $component->get('proseLook') + ['html' => $component->get('bodyHtml')]]]);
+        $component->call('applyPageTemplate', $key, 'replace', $component->get('layoutVersion'))->assertHasNoErrors();
+        $template = $json($component->get('blocks'));
+        $component->set('blocks.0.props.heading', 'Đã sửa');
+        $edited = $json($component->get('blocks'));
+
+        foreach ($redo ? [$template, $written, $template, $edited] : [$template] as $step) {
+            $version = $component->get('layoutVersion');
+            $component->call('restoreLayout', $step, $version)->assertReturned($version + 1);
+        }
+        $component->assertSet('prose', false)->call('save')->assertHasNoErrors();
+
+        $kept = EntryRevision::query()->where('entry_id', $page->id)->where('kind', RevisionKind::Baseline->value)->sole();
+        expect(array_column($kept->snapshot['body']['blocks'], 'type'))->toBe([EntryProseBody::PLAIN_TYPE, EntryProseBody::PLAIN_TYPE])
+            ->and($page->fresh()?->translationFor('vi')?->body['blocks'][0]['props']['heading'] ?? null)->toBe($redo ? 'Đã sửa' : 'Khối của mẫu');
+
+        // kept once: the next save has nothing older to keep
+        $component->assertSet('converted', false)->set('blocks.0.props.heading', 'Lần sau')->call('save')->assertHasNoErrors();
+        expect(EntryRevision::query()->where('entry_id', $page->id)->where('kind', RevisionKind::Baseline->value)->count())->toBe(1);
+    });
+})->with(['undone' => [false], 'undone to the text and redone' => [true]]);
+
+it('replaces nothing on a page «Hoàn tác» could not bring back, saying so, and does once it can', function (string $body): void {
+    $key = tasLibrary($this, [['type' => 'cta', 'props' => ['heading' => 'Khối của mẫu']]]);
+
+    app(Tenancy::class)->enter(1, function () use ($key, $body): void {
+        $member = tasMember();
+        $written = $body === 'written text';
+        $page = tasPage($member, $written ? [['type' => EntryProseBody::TYPE, 'props' => ['html' => '<p>Cũ</p>']]] : tasOwnBlocks());
+        $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])->assertSet('prose', $written);
+        // typed since the last save, past what a page may hold
+        $field = $written ? 'bodyHtml' : 'blocks.0.props.heading';
+        $long = str_repeat('a', ValidPageJson::MAX_BYTES + 1000);
+        $component->set($field, $written ? "<p>{$long}</p>" : $long);
+        $version = $component->get('layoutVersion');
+        $blocks = $component->get('blocks');
+        $html = $component->get('bodyHtml');
+
+        // what the builder would keep as the step before: refused by «Hoàn tác»
+        $step = $written ? [['type' => EntryProseBody::TYPE, 'props' => ['html' => $html]]] : $blocks;
+        $component->call('restoreLayout', (string) json_encode($step, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $version)->assertReturned(null);
+
+        $component->call('applyPageTemplate', $key, 'replace', $version)
+            ->assertHasErrors('blocks')
+            ->assertReturned(['error' => __('entries.pb.undo_refused')])
+            ->assertNotDispatched('bs-toast');
+        expect($component->get('blocks'))->toBe($blocks)
+            ->and($component->get('bodyHtml'))->toBe($html)
+            ->and($component->get('prose'))->toBe($written)
+            ->and($component->get('layoutVersion'))->toBe($version);
+
+        $component->set($field, $written ? '<p>Ngắn</p>' : 'Ngắn');
+        $component->call('applyPageTemplate', $key, 'replace', $component->get('layoutVersion'))
+            ->assertHasNoErrors()
+            ->assertReturned(['at' => 0]);
+        expect(array_column($component->get('blocks'), 'type'))->toBe(['cta']);
+    });
+})->with(['blocks', 'written text']);
 
 it('gives each block of a template a block id of its own, and a number to an anchor the page already has, its buttons with it', function (string $mode): void {
     app(Tenancy::class)->enter(1, function () use ($mode): void {
@@ -429,23 +501,30 @@ it('counts the block ids a template\'s blocks get when it measures the page', fu
     });
 });
 
-it('applies a template with no more statements on a long page than on a short one', function (): void {
-    app(Tenancy::class)->enter(1, function (): void {
+it('applies a template with no more statements on a long page than on a short one, each text with a picture of its own', function (string $mode): void {
+    StorefrontCards::pinMediaConfig();
+    app(Tenancy::class)->enter(1, function () use ($mode): void {
         $member = tasMember();
         $template = tasWithPictures();
-        $cost = function (int $blocks) use ($member, $template): int {
-            $page = tasPage($member, array_fill(0, $blocks, ['type' => 'cta', 'props' => ['heading' => 'Gọi ngay']]));
-            $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid]);
+        $cost = function (int $texts) use ($member, $template, $mode): int {
+            // led by another block, so the texts stay blocks of a layout
+            $blocks = [['type' => 'cta', 'props' => ['heading' => 'Gọi ngay']]];
+            for ($i = 0; $i < $texts; $i++) {
+                $picture = StorefrontCards::media('anh-trong-bai-'.Str::lower(Str::random(10)));
+                $blocks[] = ['type' => EntryProseBody::TYPE, 'props' => ['html' => '<p>Đoạn</p><img data-media-id="'.$picture->id.'" alt="">']];
+            }
+            $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => tasPage($member, $blocks)->ulid])->assertSet('prose', false);
+            expect($component->get("blocks.{$texts}.props.html"))->toContain('src="');
             $version = $component->get('layoutVersion');
 
-            return countQueries(fn () => $component->call('applyPageTemplate', $template['key'], 'append', $version)->assertHasNoErrors());
+            return countQueries(fn () => $component->call('applyPageTemplate', $template['key'], $mode, $version)->assertHasNoErrors());
         };
         // the first one copies the pictures into the library; from then on they are only looked up
         $cost(2);
         $short = $cost(2);
         expect($cost(40))->toBeLessThanOrEqual($short);
     });
-});
+})->with(['append', 'replace']);
 
 it('measures a replacement on the template alone: a full page may still take one in place of its blocks', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
@@ -500,6 +579,14 @@ it('says a replacement is refused for the template alone, in words other than an
         foreach (['err_full', 'err_big'] as $key) {
             expect(__("entries.tpl.{$key}_replace", [], $locale))->not->toBe(__("entries.tpl.{$key}", [], $locale))
                 ->not->toBe("entries.tpl.{$key}_replace");
+        }
+    }
+});
+
+it('quotes the template\'s name the same way in every message of a language', function (): void {
+    foreach (['vi' => '“Spa”', 'en' => '“Spa”', 'ja' => '「Spa」', 'zh' => '“Spa”'] as $locale => $quoted) {
+        foreach (['ask_title', 'inserted', 'replaced', 'err_trash'] as $key) {
+            expect(__("entries.tpl.{$key}", ['name' => 'Spa', 'page' => 'X', 'n' => 2], $locale))->toContain($quoted);
         }
     }
 });
@@ -616,7 +703,9 @@ it('draws the question and the «Áp nhầm» line in the template dialog, still
             // the question's words go to the dialog's script, filled there from the editor's numbers
             ->assertSeeHtml('ask_title')
             ->assertSeeHtml('ask_text')
-            ->assertSeeHtml('ask_replace');
+            ->assertSeeHtml('ask_replace')
+            // a call that did not come back is said in the builder's words, under the box's title once
+            ->assertSeeHtml('call_lost');
         // «Đang chèn mẫu…» is read out by the shared live region, its words written into the script
         // (a Blade directive is not compiled inside a component's attribute: Alpine would get it raw)
         $html = $component->html();

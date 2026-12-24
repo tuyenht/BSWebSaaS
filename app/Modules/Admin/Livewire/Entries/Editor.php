@@ -2001,7 +2001,8 @@ final class Editor extends Component
     /**
      * The body as a block list, whatever its blocks are (no written-text reading). A block saved
      * without a block id gets one here (BlockIds::assign, by its place in this version), so the next
-     * save stores it; one put back by «Hoàn tác» keeps its own.
+     * save stores it; one put back by «Hoàn tác» keeps its own. `converted` is left as it is: it tells
+     * of the stored body, which only a load or a save changes.
      *
      * @param  list<array{type: string, props: array<string, mixed>}>  $blocks
      */
@@ -2015,14 +2016,15 @@ final class Editor extends Component
         $this->bodyHtml = '';
         $this->proseLook = [];
         $this->proseHead = null;
-        $this->converted = false;
     }
 
     /**
      * Which editor the body opens in (EntryProseBody::read): the rich editor for a written body, the
      * block list for a layout. Nothing is written: a converted body is saved by the person's save.
      *
-     * A body loaded whole in place starts «Hoàn tác» again ($whole); one put back by «Hoàn tác» does not.
+     * A body loaded whole in place starts «Hoàn tác» again ($whole); one put back by «Hoàn tác», or a paste
+     * of «Mã trang», does not: the stored body is still the one it was, so a mark that it was shown
+     * converted stays until the save that keeps a revision of it.
      *
      * @param  list<array{type: string, props: array<string, mixed>}>  $blocks
      */
@@ -2030,6 +2032,7 @@ final class Editor extends Component
     {
         if ($whole) {
             $this->layoutEpoch++;
+            $this->converted = false;
         }
         $this->openBlock = null;
         $prose = app(EntryProseBody::class)->read($blocks);
@@ -2045,7 +2048,7 @@ final class Editor extends Component
         $this->bodyHtml = $prose['html'];
         $this->proseLook = $prose['look'];
         $this->proseHead = $this->headWithId($prose['head']);
-        $this->converted = $prose['converted'];
+        $this->converted = $this->converted || $prose['converted'];
     }
 
     /**
@@ -2192,9 +2195,7 @@ final class Editor extends Component
         if (! is_int($baseVersion) || $baseVersion !== $this->layoutVersion || $changedHere) {
             return null;
         }
-        $stored = is_string($json) && strlen($json) <= 2 * ValidPageJson::MAX_BYTES && $this->ulid !== null
-            ? app(ClientLayout::class)->restorable($json)
-            : null;
+        $stored = is_string($json) ? $this->restorable($json) : null;
         if ($stored === null) {
             return null;
         }
@@ -2217,6 +2218,26 @@ final class Editor extends Component
         }
 
         return $this->layoutPrint() !== $this->layoutPrintIn ? $this->layoutVersion + 1 : $this->layoutVersion;
+    }
+
+    /**
+     * The blocks of a layout the browser kept, when «Hoàn tác» / «Làm lại» may put it back; else null.
+     *
+     * @return list<array{type: string, props: array<string, mixed>, id?: string, src?: string}>|null
+     */
+    private function restorable(string $json): ?array
+    {
+        return strlen($json) <= 2 * ValidPageJson::MAX_BYTES && $this->ulid !== null
+            ? app(ClientLayout::class)->restorable($json)
+            : null;
+    }
+
+    /** Whether «Hoàn tác» would take this layout back, as it is in the form now, once something took its place. */
+    private function canComeBack(): bool
+    {
+        $json = json_encode($this->prose ? $this->proseLayout() : $this->blocks, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        return $json !== false && $this->restorable($json) !== null;
     }
 
     /**

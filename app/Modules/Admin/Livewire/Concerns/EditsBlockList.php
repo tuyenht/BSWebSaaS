@@ -667,10 +667,17 @@ trait EditsBlockList
         }
         /** @var list<array{type: string, props: array<string, mixed>}> $blocks only a slider's props change */
         $blocks = SlideButtons::moveAll($blocks)['blocks'];
-        $prose = app(EntryProseBody::class);
+        $texts = [];
         foreach ($blocks as $index => $block) {
             if ($block['type'] === EntryProseBody::TYPE && is_string($block['props']['html'] ?? null)) {
-                $blocks[$index]['props']['html'] = $prose->forEditor($block['props']['html']);
+                $texts[$index] = $block['props']['html'];
+            }
+        }
+        // every formatted text at once: one lookup of their pictures, whatever the number of blocks
+        $texts = app(EntryProseBody::class)->allForEditor($texts);
+        foreach ($blocks as $index => $block) {
+            if (isset($texts[$index])) {
+                $blocks[$index]['props']['html'] = $texts[$index];
             }
         }
 

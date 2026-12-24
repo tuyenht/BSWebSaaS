@@ -25,9 +25,10 @@ use Illuminate\Support\Facades\Gate;
  * with the answer, say) gets the question again with its blocks counted anew, so what goes is always
  * what was asked about. Either way the layout changes in one request, so «Hoàn tác» takes it back as
  * one step. Its pictures are this website's library pictures (TemplateMedia: copied once, used again
- * after); the question copies nothing. The template is written in Vietnamese: in another language it
- * is still inserted, and the message says the text is to be translated; a template's legal note
- * («Lưu ý») is said too. Nothing is saved: the page is saved as any other edit.
+ * after); the question copies nothing. A layout «Hoàn tác» would not take back (more bytes than a page
+ * may hold, say) is never replaced: the question says why and the page stays. The template is written in
+ * Vietnamese: in another language it is still inserted, and the message says the text is to be translated;
+ * a template's legal note («Lưu ý») is said too. Nothing is saved: the page is saved as any other edit.
  *
  * @property string $title
  */
@@ -66,9 +67,11 @@ trait AppliesPageTemplates
             ]];
         }
 
-        // added at the end, the form open before stays the one open; in place of every block, none is
         $replace = $had > 0 && $mode === 'replace';
-        $open = $this->openBlock;
+        // the question promises «Hoàn tác»: a layout it would refuse to bring back is not taken away
+        if ($replace && ! $this->canComeBack()) {
+            return $this->templateRefused(Cast::string(__('entries.pb.undo_refused')));
+        }
         // a replacement is measured on the template alone: its refusals say so, never «delete some blocks»
         $at = $replace
             ? $this->placeLibraryBlocks($template['blocks'], null, 'entries.tpl.err_full_replace', 'entries.tpl.err_big_replace', true)
@@ -76,7 +79,8 @@ trait AppliesPageTemplates
         if (is_array($at)) {
             return $at;
         }
-        $this->openBlock = $replace ? null : $open;
+        // board 27 (applyTemplate): however it went in, no block is chosen after it
+        $this->openBlock = null;
         $blocks = array_slice($this->blocks, $at, count($template['blocks']));
 
         $lead = match (true) {
