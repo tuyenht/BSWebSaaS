@@ -876,9 +876,13 @@ rollback() { # CODE only: the schema stays (expand-only migrations; step 4 prove
     build
     reload
     MIXED=
-    if has_class permission && [ -s "$STATE/rbac-ok" ]; then
-        # the sync of step 7 may have removed grants the old code still uses: sync back to the old list
+    if has_class permission && { [ -s "$STATE/rbac-ok" ] || [ -s "$STATE/rbac-back" ]; }; then
+        # the sync of step 7 may have removed grants the old code still uses: sync back to the old list. The mark
+        # goes first: going forward again must sync the new list again, also when this stops half-way; its other
+        # name lets a second rollback finish the sync back
+        [ ! -s "$STATE/rbac-ok" ] || mv -f "$STATE/rbac-ok" "$STATE/rbac-back"
         art rbac:sync; art octane:reload; docker restart "${PREFIX}horizon"; wait_up
+        rm -f "$STATE/rbac-back"
     fi
     for p in / /admin/login; do expect "trang $p" "$(code "$p" '%{http_code}')" "200"; done
     pending; expect "migration còn chờ" "${PENDING:-không}" "không"
