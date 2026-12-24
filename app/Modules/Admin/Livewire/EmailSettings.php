@@ -307,7 +307,7 @@ final class EmailSettings extends Component
         $this->fromLocal = $this->scope === 'site' && str_contains($this->fromAddress, '@') ? Str::beforeLast($this->fromAddress, '@') : '';
 
         $smtp = Cast::arr($cfg['smtp'] ?? null);
-        $this->smtpHost = Cast::string($smtp['host'] ?? null);
+        $this->smtpHost = trim(Cast::string($smtp['host'] ?? null));
         $this->smtpPort = Cast::int($smtp['port'] ?? null, 587);
         $this->smtpEncryption = Cast::string($smtp['encryption'] ?? null, 'tls');
         $this->smtpUsername = Cast::string($smtp['username'] ?? null);
@@ -401,7 +401,7 @@ final class EmailSettings extends Component
             // back to the saved service: its saved fields again
             $cfg = Cast::arr($this->configRepo()->get('email'));
             $smtp = Cast::arr($cfg['smtp'] ?? null);
-            $this->smtpHost = Cast::string($smtp['host'] ?? null);
+            $this->smtpHost = trim(Cast::string($smtp['host'] ?? null));
             $this->smtpPort = Cast::int($smtp['port'] ?? null, 587);
             $this->smtpEncryption = Cast::string($smtp['encryption'] ?? null, 'tls');
             $this->smtpUsername = Cast::string($smtp['username'] ?? null);
@@ -525,7 +525,7 @@ final class EmailSettings extends Component
             $this->syncMethod();
         }
 
-        // The server name checked is the one stored: trimmed here as MailHostGuard trims it.
+        // The server name checked is the one stored: blanks trimmed.
         $this->smtpHost = trim($this->smtpHost);
 
         // Only what changed is checked and written: a signature or the notice addresses save

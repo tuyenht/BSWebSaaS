@@ -73,6 +73,16 @@ it('refuses IPv6 outside the block given out for public use', function (string $
     'local-use NAT64' => ['64:ff9b:1::93.184.216.34'],
     'just after the NAT64 form' => ['64:ff9b::1:0:0'],
     'with a zone' => ['fe80::1%eth0'],
+    'a public one with a zone' => ['2606:4700::1111%eth0'],
+    'a public one in the NAT64 form with a NUL after it' => ["64:ff9b::93.184.216.34\0"],
+]);
+
+it('refuses the special ranges inside the public IPv6 block', function (string $ip): void {
+    expect(SafeHttp::isPublicIp($ip))->toBeFalse();
+})->with([
+    '6to4' => ['2002:a00:1::1'],
+    'Teredo' => ['2001:0:a00:1::1'],
+    'the older documentation block' => ['2001:db8::1'],
 ]);
 
 it('takes public IPv6 addresses, and the NAT64 form of a public IPv4 one only', function (string $ip, bool $public): void {

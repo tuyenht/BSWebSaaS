@@ -270,14 +270,14 @@ class SafeHttp
      */
     public static function isPublicIp(string $ip): bool
     {
+        if (filter_var($ip, FILTER_VALIDATE_IP) === false) {
+            return false;    // not an address, or one with anything after it
+        }
         if (! str_contains($ip, ':')) {
             return self::isGlobal($ip);
         }
 
-        $packed = @inet_pton($ip);
-        if ($packed === false) {
-            return false;
-        }
+        $packed = (string) inet_pton($ip);
         if (str_starts_with($packed, "\x00\x64\xff\x9b".str_repeat("\x00", 8))) {
             $embedded = inet_ntop(substr($packed, 12));
 
