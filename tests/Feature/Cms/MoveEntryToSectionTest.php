@@ -426,10 +426,10 @@ it('names without moving the refusals the move makes whatever the target, and op
         }
         expect($move->refusalFor($free, $publisher))->toBeNull()
             ->and($move->refusalFor($free, $limited))->toBeNull()
-            ->and($move->openSections($free, $noSend, 'vi'))->toContain('du-an')->not->toContain('tuyen-dung')
-            ->and($move->openSections($free, $publisher, 'vi'))->toContain('tuyen-dung')
+            ->and($move->sectionsFor($free, $noSend, 'vi')['open'])->toContain('du-an')->not->toContain('tuyen-dung')
+            ->and($move->sectionsFor($free, $publisher, 'vi')['open'])->toContain('tuyen-dung')
             ->and(mtsRefusal(fn () => mtsMove($free, 'tuyen-dung', $governed, $noSend)))->toBe('target_forbidden')
-            ->and($move->openSections($free, $publisher, 'vi'))->not->toContain('khong-co')->not->toContain(LegalDocumentSection::KEY);
+            ->and($move->sectionsFor($free, $publisher, 'vi')['open'])->not->toContain('khong-co')->not->toContain(LegalDocumentSection::KEY);
     });
 });
 
@@ -576,7 +576,7 @@ it('refuses into a section with an approval workflow a post with another languag
             expect(mtsLanguages($post))->toBe(['en' => 'published', 'vi' => 'published'])
                 ->and(mtsRefusal(fn () => mtsMove($post, 'tuyen-dung', $jobs, $publisher)))->toBe('languages_live')
                 ->and([mtsState($post), mtsLanguages($post), mtsCategories($post)])->toBe($before)
-                ->and($move->openSections($post, $publisher, 'vi'))->toBe(['tin-tuc']);
+                ->and($move->sectionsFor($post, $publisher, 'vi'))->toBe(['open' => ['tin-tuc'], 'refused' => ['tuyen-dung'], 'refusal' => 'languages_live']);
         }
     });
 });
@@ -600,13 +600,13 @@ it('refuses into a section with an approval workflow a post taken off the websit
             expect(mtsLanguages($post))->toBe(['en' => 'draft', 'vi' => 'published'])
                 ->and(mtsRefusal(fn () => mtsMove($post, 'tuyen-dung', $jobs, $publisher)))->toBe('languages_live')
                 ->and([mtsState($post), mtsLanguages($post), mtsCategories($post)])->toBe($before)
-                ->and($move->openSections($post, $publisher, 'vi'))->toBe(['tin-tuc'])
-                ->and($move->openSections($post, $publisher, 'en'))->toBe(['tin-tuc']);
+                ->and($move->sectionsFor($post, $publisher, 'vi')['open'])->toBe(['tin-tuc'])
+                ->and($move->sectionsFor($post, $publisher, 'en')['open'])->toBe(['tin-tuc']);
         }
 
         // the editor's save gives the language it saves the post's status (draft, waiting, published or taken off)
         $archived->translations()->where('locale', 'vi')->update(['status' => EntryStatus::Archived->value]);
-        expect($move->openSections($archived, $publisher, 'vi'))->toBe(['tin-tuc', 'tuyen-dung'])
+        expect($move->sectionsFor($archived, $publisher, 'vi')['open'])->toBe(['tin-tuc', 'tuyen-dung'])
             ->and(mtsMove($archived, 'tuyen-dung', $jobs, $publisher))->toMatchArray(['status' => 'archived', 'submitted' => false])
             ->and(mtsLanguages($archived))->toBe(['en' => 'draft', 'vi' => 'archived'])
             ->and(WorkflowLog::query()->where('entry_id', $archived->id)->count())->toBe(0);
@@ -625,10 +625,10 @@ it('sends the one language a post has published whichever language the move is m
         app(TransitionEntryStatus::class)->handle($drafted, EntryStatus::Draft, $publisher);
         $move = app(MoveEntryToSection::class);
 
-        expect($move->openSections($live, $publisher, 'en'))->toBe(['tin-tuc', 'tuyen-dung'])
+        expect($move->sectionsFor($live, $publisher, 'en')['open'])->toBe(['tin-tuc', 'tuyen-dung'])
             ->and(mtsMove($live, 'tuyen-dung', $jobs, $publisher, 'en'))->toMatchArray(['status' => 'pending', 'submitted' => true])
             ->and(mtsLanguages($live))->toBe(['en' => 'draft', 'vi' => 'pending'])
-            ->and($move->openSections($drafted, $publisher, 'vi'))->toBe(['tin-tuc', 'tuyen-dung'])
+            ->and($move->sectionsFor($drafted, $publisher, 'vi')['open'])->toBe(['tin-tuc', 'tuyen-dung'])
             ->and(mtsMove($drafted, 'tuyen-dung', $jobs, $publisher, 'vi'))->toMatchArray(['status' => 'pending', 'submitted' => true])
             ->and(mtsLanguages($drafted))->toBe(['en' => 'pending', 'vi' => 'draft']);
     });
@@ -652,7 +652,7 @@ it('refuses into a section with an approval workflow a post with another languag
         foreach (['vi', 'en'] as $locale) {
             expect(mtsRefusal(fn () => mtsMove($post, 'tuyen-dung', $jobs, $publisher, $locale)))->toBe('languages_live')
                 ->and([mtsState($post), mtsLanguages($post), mtsCategories($post)])->toBe($before)
-                ->and($move->openSections($post, $publisher, $locale))->toBe(['tin-tuc']);
+                ->and($move->sectionsFor($post, $publisher, $locale)['open'])->toBe(['tin-tuc']);
         }
     });
 });
@@ -665,7 +665,7 @@ it('sends the one language a post has published into a section with an approval 
         $publisher = mtsPublisher();
         $post = mtsPublish(mtsPost([$news], $publisher, ['vi', 'en']), $publisher, ['vi']);
 
-        expect(app(MoveEntryToSection::class)->openSections($post, $publisher, 'vi'))->toBe(['tin-tuc', 'tuyen-dung'])
+        expect(app(MoveEntryToSection::class)->sectionsFor($post, $publisher, 'vi')['open'])->toBe(['tin-tuc', 'tuyen-dung'])
             ->and(mtsMove($post, 'tuyen-dung', $jobs, $publisher))->toMatchArray(['status' => 'pending', 'submitted' => true])
             ->and(mtsLanguages($post))->toBe(['en' => 'draft', 'vi' => 'pending']);
 
@@ -697,7 +697,7 @@ it('never takes a move to an end of the line for a send-for-review move: a membe
         $post = mtsPost([$news], $publisher);
         $before = mtsState($post);
 
-        expect(app(MoveEntryToSection::class)->openSections($post, $shelver, 'vi'))->toBe(['tin-tuc'])
+        expect(app(MoveEntryToSection::class)->sectionsFor($post, $shelver, 'vi'))->toBe(['open' => ['tin-tuc'], 'refused' => [], 'refusal' => null])
             ->and(mtsRefusal(fn () => mtsMove($post, 'tuyen-dung', $jobs, $shelver)))->toBe('target_forbidden')
             ->and(mtsState($post))->toBe($before);
     });
@@ -717,10 +717,10 @@ it('needs the publish right to take a waiting post into a section with an approv
 
         $before = mtsState($waiting);
         expect($move->refusalFor($waiting, $writer))->toBeNull()
-            ->and($move->openSections($waiting, $writer, 'vi'))->toBe(['tin-tuc', 'du-an'])
+            ->and($move->sectionsFor($waiting, $writer, 'vi'))->toBe(['open' => ['tin-tuc', 'du-an'], 'refused' => ['tuyen-dung'], 'refusal' => 'forbidden'])
             ->and(fn () => mtsMove($waiting, 'tuyen-dung', $jobs, $writer))->toThrow(AuthorizationException::class, __('entries.move.err_forbidden'))
             ->and(mtsState($waiting))->toBe($before)
-            ->and($move->openSections($waiting, $publisher, 'vi'))->toBe(['tin-tuc', 'tuyen-dung', 'du-an'])
+            ->and($move->sectionsFor($waiting, $publisher, 'vi')['open'])->toBe(['tin-tuc', 'tuyen-dung', 'du-an'])
             ->and(mtsMove($waiting, 'du-an', $projects, $writer)->categoryId)->toBe($projects->id);
     });
 });
@@ -742,7 +742,7 @@ it('keeps a scheduled post in its section for a member who may not publish it, w
             ->and(mtsRefusal(fn () => mtsMove($scheduled, 'tuyen-dung', $jobs, $writer)))->toBe('scheduled_later')
             ->and(mtsRefusal(fn () => mtsMove($scheduled, 'du-an', $projects, $writer)))->toBe('scheduled_later')
             ->and(mtsState($scheduled))->toBe($before)
-            ->and($move->openSections($scheduled, $publisher, 'vi'))->toBe(['tin-tuc', 'tuyen-dung', 'du-an'])
+            ->and($move->sectionsFor($scheduled, $publisher, 'vi')['open'])->toBe(['tin-tuc', 'tuyen-dung', 'du-an'])
             ->and(mtsMove($scheduled, 'du-an', $projects, $publisher)->categoryId)->toBe($projects->id)
             ->and($scheduled->fresh()?->status)->toBe('scheduled');
     });
@@ -762,7 +762,7 @@ it('reads the website\'s sections once for the sections a post may go to, howeve
             $reads += (int) str_contains($query->sql, 'from "content_sections"');
         });
 
-        expect(app(MoveEntryToSection::class)->openSections($post, $publisher, 'vi'))->toBe(['tin-tuc', 'du-an', 'dich-vu', 'tuyen-dung'])
+        expect(app(MoveEntryToSection::class)->sectionsFor($post, $publisher, 'vi')['open'])->toBe(['tin-tuc', 'du-an', 'dich-vu', 'tuyen-dung'])
             ->and($reads)->toBe(1);
     });
 });
