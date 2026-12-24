@@ -1807,7 +1807,7 @@ final class Index extends Component
                 if ($entry->type === 'page') {
                     PageRules::lock(app(CurrentSite::class)->id());
                 }
-                $trashed = Entry::onlyTrashed()->whereKey($entry->id)->first();
+                $trashed = Entry::onlyTrashed()->whereKey($entry->id)->lockForUpdate()->first();
                 if ($trashed === null) {
                     return 'gone';
                 }

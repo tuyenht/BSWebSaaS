@@ -12,6 +12,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Support\DisplayDate;
 use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\JobFacts;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Media\Services\MediaUrlResolver;
@@ -185,7 +186,9 @@ final readonly class ListPage
      */
     public function chips(Taxonomy $current, string $locale): array
     {
-        $parentId = $current->parent_id;
+        $hidden = app(HiddenSections::class);
+        // a section nested in one the website's plan hides stands on its own: its parent is not named
+        $parentId = $current->parent_id !== null && $hidden->hidesCategory((int) $current->parent_id) ? null : $current->parent_id;
         $family = Taxonomy::query()
             ->where(function (Builder $family) use ($current, $parentId): void {
                 $family->whereKey($current->id)->orWhere('parent_id', $current->id);
@@ -193,6 +196,7 @@ final readonly class ListPage
                     $family->orWhere('taxonomies.id', $parentId)->orWhere('parent_id', $parentId);
                 }
             })
+            ->tap(static fn (Builder $query) => $hidden->exceptCategories($query))
             ->with('translations')
             ->orderBy('position')
             ->orderBy('id')
