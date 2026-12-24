@@ -28,15 +28,16 @@
                 $press = "withdrawInvitation('{$row['ulid']}')";
                 $groups = implode(', ', array_map(static fn (array $g): string => \App\Modules\Rbac\Support\RoleLabel::forName($g['name'], $g['system']), $row['groups']));
                 $again = in_array($row['state'], ['failed', 'too_fast'], true);
+                $joined = $row['state'] === 'joined';
             @endphp
             <li class="rp-inv-row" wire:key="inv-row-{{ $row['ulid'] }}" @if ($loop->index >= 3) x-show="all" x-cloak @endif>
                 <div class="rp-inv-who">{{ $row['email'] }}<small>{{ $groups === ''
                     ? __('auth.not_me_inv_meta_no_group', ['site' => $row['site'], 'at' => $row['at']])
                     : __('auth.not_me_inv_meta', ['site' => $row['site'], 'groups' => $groups, 'at' => $row['at']]) }}</small></div>
-                @if ($row['state'] === 'withdrawn')
-                    <p class="rp-inv-ok" role="status" id="inv-{{ $row['ulid'] }}" tabindex="-1"><x-bs-admin::icon name="ri-checkbox-circle" /><span>{{ __('admin.members.inv_revoked', ['email' => $row['email']]) }}</span></p>
-                @elseif ($row['state'] === 'joined')
-                    <p class="rp-inv-note" role="status" id="inv-{{ $row['ulid'] }}" tabindex="-1"><x-bs-admin::icon name="ri-user-follow" /><span>{{ __('auth.not_me_inv_joined', ['email' => $row['email'], 'site' => $row['site']]) }}</span></p>
+                @if ($joined || $row['state'] === 'withdrawn')
+                    <p class="{{ $joined ? 'rp-inv-note' : 'rp-inv-ok' }}" role="status" id="inv-{{ $row['ulid'] }}" tabindex="-1"><x-bs-admin::icon :name="$joined ? 'ri-user-follow' : 'ri-checkbox-circle'" /><span>{{ $joined
+                        ? __('auth.not_me_inv_joined', ['email' => $row['email'], 'site' => $row['site']])
+                        : __('admin.members.inv_revoked', ['email' => $row['email']]) }}</span></p>
                 @else
                     <button type="button" class="rp-inv-btn" aria-busy="false" wire:click="{{ $press }}" wire:target="{{ $press }}" wire:loading.attr="aria-busy"
                             aria-label="{{ __($again ? 'auth.not_me_inv_retry_aria' : 'auth.not_me_inv_cancel_aria', ['email' => $row['email']]) }}">
