@@ -436,7 +436,7 @@ it('never leaves the website through a short spelling', function (string $asked,
         expect($response->headers->get('Location'))->toBe(PM_HOST.$target);
     }
 })->with([
-    ['//evil.test/x.md', null], ['/%2F%2Fevil.test/x.md', null], ['/%5Cevil.test.md', null], ['/https:/evil.test.md', null],
+    ['//evil.test/x.md', null], ['/vi//evil.test/x.md', null], ['/vi//bao-gia.md', '/bao-gia?format=markdown'], ['/%2F%2Fevil.test/x.md', null], ['/%5Cevil.test.md', null], ['/https:/evil.test.md', null],
     ['//evil.test?format=md', '/evil.test?format=markdown'], ['//evil.test/%2e%2e?format=md', '/evil.test/%2e%2e?format=markdown'],
 ]);
 
@@ -472,6 +472,8 @@ it('gives way to a redirect the website stored for that very address', function 
     Cache::flush();
 
     pmGet('/bao-gia.md')->assertRedirect(PM_HOST.'/tin-tuc');
+    // the same behind the default language's code, which changes nothing in front of an address
+    pmGet('/vi/bao-gia.md')->assertRedirect(PM_HOST.'/tin-tuc');
 });
 
 it('never turns a preview, whatever its address asks', function (): void {
