@@ -23,6 +23,7 @@ use App\Modules\Storefront\Legal\LegalDocumentPages;
 use App\Modules\Storefront\Support\DrawerProducts;
 use App\Modules\Storefront\Support\PrivacyPolicyLink;
 use App\Modules\Storefront\Support\SiteEmbedCode;
+use App\Modules\Storefront\Tracking\AdPixels;
 use App\Modules\Storefront\Tracking\Consent\ConsentBanner;
 use App\Modules\Storefront\Tracking\GoogleTag;
 use App\Modules\Storefront\Tracking\Webhook\HostResolver;
@@ -66,6 +67,8 @@ final class StorefrontServiceProvider extends ServiceProvider
         $this->app->scoped(SiteEmbedCode::class);
         // Per request: whether this response printed the website's Google tags (its CSP follows them).
         $this->app->scoped(GoogleTag::class);
+        // Per request: whether this response carries the ids of Meta Pixel or TikTok Pixel (likewise).
+        $this->app->scoped(AdPixels::class);
         // Per request: the consent banner this page shows, decided once for the bar and the footer link.
         $this->app->scoped(ConsentBanner::class);
         // Per request: the privacy page each language links, looked up once for the bar and the forms.

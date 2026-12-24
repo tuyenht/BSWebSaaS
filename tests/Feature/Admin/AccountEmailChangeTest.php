@@ -1334,11 +1334,12 @@ it('does not make the code already mailed last longer when a resend is refused',
 
     app(Tenancy::class)->enter(1, function () use ($user, $new): void {
         $page = emToLastStep($user, $new);
+        $code = emCode($new); // read while it works: a mail past its time is no longer written
         emFillCap('account', $user, 3600);
         $this->travel(9)->minutes();
         $page->call('resendEmailCode')->assertSet('emailCap', 'resend');
         $this->travel(61)->seconds();
-        $page->set('emailCode', emCode($new))->call('confirmEmailChange')->assertSet('emailStep', 1);
+        $page->set('emailCode', $code)->call('confirmEmailChange')->assertSet('emailStep', 1);
     });
 
     expect($user->fresh()->email)->not->toBe($new);

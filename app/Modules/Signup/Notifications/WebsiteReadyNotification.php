@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Signup\Notifications;
 
-use App\Modules\Admin\Support\TenantMailer;
+use App\Modules\Admin\Notifications\Concerns\PlatformOutboxMail;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Signup\Support\MailSafeText;
 use Illuminate\Bus\Queueable;
@@ -26,6 +26,7 @@ use RuntimeException;
  */
 final class WebsiteReadyNotification extends Notification implements ShouldBeEncrypted, ShouldQueue
 {
+    use PlatformOutboxMail;
     use Queueable;
 
     public int $tries = 3;
@@ -50,7 +51,7 @@ final class WebsiteReadyNotification extends Notification implements ShouldBeEnc
 
     public function toMail(object $notifiable): MailMessage
     {
-        if (! app(TenantMailer::class)->applyPlatform()) {
+        if (! $this->setUpPlatformOutbox()) {
             throw new RuntimeException('The platform has no outbox set up; the website guide was not sent.');
         }
 

@@ -8,7 +8,10 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PreviewMode;
 use App\Modules\Storefront\EdgeCache\PageEndTime;
 use App\Modules\Storefront\EdgeCache\PurgeSiteEdgeCache;
+use App\Modules\Storefront\Markdown\PageFormat;
+use App\Modules\Storefront\Support\RawQuery;
 use App\Modules\Storefront\Support\SiteEmbedCode;
+use App\Modules\Storefront\Tracking\AdPixels;
 use App\Modules\Storefront\Tracking\GoogleTag;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Theme\Theming\StorefrontSettings;
@@ -21,8 +24,9 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * Who may keep a public page. A finished 200 to GET or HEAD, for a visitor with no session, outside
  * a preview, with no cookie on the way out and a query string made of `storefront.edge_cache.query_allow`
- * keys only, is the same bytes for every visitor of that address: the edge may keep it for
- * `s_maxage` seconds (browsers always ask again), and serve it a while longer while it refetches.
+ * keys only (each spelled plainly and once: RawQuery), is the same bytes for every visitor of that
+ * address: the edge may keep it for `s_maxage` seconds (browsers always ask again), and serve it a while
+ * longer while it refetches.
  * Anything else that reaches here — a 404, a redirect, any other key, a page the controller already
  * marked private — answers `private, no-store`, so no shared cache ever stores it.
  *
@@ -30,7 +34,8 @@ use Symfony\Component\HttpFoundation\Response;
  * kept private too: the edge files the copy under Host, so a page built for any other address must
  * never land there (the app takes the host from Host alone; this holds even if that ever slips).
  *
- * The innermost storefront middleware: it sees the page as the controller made it, and
+ * The innermost storefront middleware: it sees the page as the controller made it (ServePageFormat,
+ * outside it, turns that page into Markdown and keeps these headers), and
  * ConditionalGet (outside it) turns a match into a 304 that keeps these headers. Answers made before
  * the route ran (redirects to the primary domain, an unknown host, a closed site) keep their own.
  *
@@ -67,7 +72,13 @@ final readonly class EdgeCacheHeaders
         // rules named but not configured: nothing is shared
         $known = $rules === null || is_array(config($config));
 
-        $shared = $known && $this->shareable($request, $response, Cast::strings(config($config.'.query_allow')));
+        $allow = Cast::strings(config($config.'.query_allow'));
+        // a page's Markdown reading is the same for every visitor too; `format` counts only with a value
+        // that names one, so no other spelling can fill the edge with copies of the HTML page
+        if ($rules === null && PageFormat::of($request) !== null) {
+            $allow[] = PageFormat::KEY;
+        }
+        $shared = $known && $this->shareable($request, $response, $allow);
         // the lifetime is worked out only for a page that is shared (it may read the site's settings)
         $lifetime = fn (): int => $rules === null ? $this->pageLifetime($request) : max(0, Cast::int(config($config.'.s_maxage'), 300));
         $response->headers->set('Cache-Control', match (true) {
@@ -75,7 +86,7 @@ final readonly class EdgeCacheHeaders
             // a page carrying the website's extra embed code or its tracking tags: a browser may never
             // show its kept copy without asking first (no stale window), so a visitor who has signed in
             // since gets the page drawn for a session, without them
-            app(SiteEmbedCode::class)->printed() || app(GoogleTag::class)->printed() => sprintf('public, max-age=0, must-revalidate, s-maxage=%d', $lifetime()),
+            app(SiteEmbedCode::class)->printed() || app(GoogleTag::class)->printed() || app(AdPixels::class)->printed() => sprintf('public, max-age=0, must-revalidate, s-maxage=%d', $lifetime()),
             default => sprintf('public, max-age=0, s-maxage=%d, stale-while-revalidate=%d', $lifetime(), $rules === null && app(PageEndTime::class)->secondsLeft() !== null ? 0 : max(0, Cast::int(config($config.'.stale_while_revalidate'), 60))),
         });
 
@@ -116,7 +127,7 @@ final readonly class EdgeCacheHeaders
             && $headers->get('Cache-Control') === self::UNSET
             && $headers->getCookies() === []
             && $this->cookies->getQueuedCookies() === []
-            && array_diff(array_map('strval', array_keys($request->query->all())), $queryAllow) === [];
+            && RawQuery::holdsOnly($request, $queryAllow);
     }
 
     /** Whether the proxy headers name another host, port or path prefix than Host itself. */
