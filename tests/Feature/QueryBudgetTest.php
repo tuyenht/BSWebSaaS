@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
 use App\Modules\Cms\Models\ContentBlock;
@@ -558,7 +559,7 @@ it('renders the admin "Tổng quan" with every card on a flat query budget', fun
 
     app(Tenancy::class)->enter(1, function () use ($member): void {
         grantRole($member, 'everything', ['entries.view', 'entries.create', 'entries.edit.own', 'entries.submit', 'entries.review', 'entries.approve',
-            'settings.manage', 'forms.view', 'domains.manage', 'media.upload', 'menus.manage']);
+            'settings.manage', 'forms.view', 'domains.manage', 'media.upload', 'menus.manage', 'activity.view']);
         SiteModule::query()->create(['module_key' => 'contacts', 'enabled' => true]);
         SiteModule::query()->create(['module_key' => 'media', 'enabled' => true]);
 
@@ -588,6 +589,11 @@ it('renders the admin "Tổng quan" with every card on a flat query budget', fun
             FormSubmission::query()->create(['form_id' => $form->id, 'data' => ['message' => 'x'], 'name' => "Khách {$i}", 'status' => 'new']);
         }
     });
+    // Every row of the log by someone else, each with a support person of its own.
+    foreach (User::factory()->count(12)->create() as $person) {
+        AuditLog::query()->create(['action' => 'cms.menu.saved', 'site_id' => 1, 'actor_id' => $person->id, 'actor_label' => $person->email,
+            'impersonator_id' => User::factory()->create()->id, 'meta' => ['name' => 'Đầu trang']]);
+    }
 
     $this->actingAs($member)->get('http://a.test/admin')->assertOk(); // the permission and settings caches fill on the first request
     $html = '';
@@ -598,14 +604,16 @@ it('renders the admin "Tổng quan" with every card on a flat query budget', fun
     expect($html)->toContain(__('dash.rev_title'))->toContain(__('dash.wr_title'))->toContain(__('dash.wr_returned_title'))
         ->toContain(__('dash.start_title'))->toContain(__('dash.todo_leads', ['n' => 12]))->toContain(__('dash.st_label'))->toContain('id="tq-m-storage"')
         ->toContain('id="tq-m-pages"')->toContain('id="tq-m-posts"')->toContain('id="tq-m-contacts"')
+        ->toContain('id="tq-h-act"')
         // The shell (tenancy, nav, entitlement) and one bounded read per card: the newest unread
         // leads, the domains, the first steps, the review queue (with its rows' relations), the
         // member's own posts counted up to 99+ in one statement, five recent pages and posts, and
         // the library's storage against the plan in one statement, and the figure cards (pages,
         // posts, leads of the last 7 days and the 7 before) in one more (measured 42 → 43 with them),
-        // and the website's views of the last 7 days in one (43 → 44).
-        // Every list is capped, so the count does not grow with the website's size.
-        ->and($count)->toBeLessThanOrEqual(44); // +1: the account menu's security reminder (one passkey lookup on this address)
+        // the website's views of the last 7 days in one (43 → 44), and the newest five rows of the log:
+        // the rows, the people's names in one, and the three statements that set and put back its time
+        // limit (44 → 49). Every list is capped, so the count does not grow with the website's size.
+        ->and($count)->toBeLessThanOrEqual(49); // +1: the account menu's security reminder (one passkey lookup on this address)
 });
 
 it('keeps the admin "Tổng quan" flat however many sub-categories its rows are filed under', function (): void {

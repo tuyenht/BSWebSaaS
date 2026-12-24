@@ -4,8 +4,10 @@ namespace App\Modules\Admin\Livewire;
 
 use App\Modules\Admin\Errors\SupportChannels;
 use App\Modules\Admin\Livewire\Concerns\ManagesGoogleSteps;
+use App\Modules\Admin\Support\AuditLogFilter;
 use App\Modules\Admin\Support\Dashboard\ChartDates;
 use App\Modules\Admin\Support\Dashboard\DashboardReader;
+use App\Modules\Admin\Support\Dashboard\RecentActivity;
 use App\Modules\Admin\Support\Dashboard\StatCards;
 use App\Modules\Admin\Support\Dashboard\TrialRoom;
 use App\Modules\Admin\Support\Dashboard\ViewsChart;
@@ -18,6 +20,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Media\Support\MediaStorage;
+use App\Modules\Shared\Support\BoundedRead;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -57,6 +60,7 @@ final class Dashboard extends Component
     private const array CARDS = [
         'todo' => 'tq-h-todo', 'start' => 'tq-h-start', 'pages' => 'tq-m-pages', 'posts' => 'tq-m-posts', 'catalog' => 'tq-m-catalog',
         'contacts' => 'tq-m-contacts', 'storage' => 'tq-m-storage', 'review' => 'tq-h-rev', 'mine' => 'tq-h-wr', 'recent' => 'tq-h-rec', 'chart' => 'tq-h-chart',
+        'activity' => 'tq-h-act',
     ];
 
     public string $toastMsg = '';
@@ -253,6 +257,11 @@ final class Dashboard extends Component
         $mine = $isWriter ? $this->read(fn (): array => $reader->mine($user, $workflowOn)) : null;
         $recent = $user->can('entries.view') ? $this->read(fn (): array => $reader->recent($user, $editor)) : null;
 
+        // 4 · Hoạt động gần đây — for whoever may open «Nhật ký hoạt động», asked as that screen asks it.
+        $activity = AuditLogFilter::mayReadSite($user)
+            ? $this->read(fn (): array => app(RecentActivity::class)->read(app(CurrentSite::class)->id()), quietTimeout: true)
+            : null;
+
         // «Website dùng thử sắp đầy / đã đầy»: nothing off the trial or under 80 %, and nothing when it cannot be read.
         $room = $trialRoom !== null && $site?->getAttribute(TrialRoom::ON_TRIAL) === true
             ? $this->read(fn (): ?array => $trialRoom->card($site->getAttributes(), $roomEntries, $roomProducts, $roomStorage, app()->getLocale()))['data']
@@ -262,7 +271,7 @@ final class Dashboard extends Component
         // keeps what it printed through redraws); null when they cannot be read, so the box says nothing of them.
         $guideWorkflows = Livewire::isLivewireRequest() ? null : $this->read(fn (): array => $reader->workflowNames())['data'];
 
-        $this->afterRetry(['todo' => $todo, 'start' => $start, 'storage' => $storage['read'] ?? null, 'review' => $review, 'mine' => $mine, 'recent' => $recent, 'chart' => $views['read'] ?? null]
+        $this->afterRetry(['todo' => $todo, 'start' => $start, 'storage' => $storage['read'] ?? null, 'review' => $review, 'mine' => $mine, 'recent' => $recent, 'chart' => $views['read'] ?? null, 'activity' => $activity]
             + array_fill_keys(array_column(array_filter($stats['cards'], fn (array $c): bool => ! $c['locked']), 'key'), $stats['read']), $editor);
 
         $view = view('admin::livewire.dashboard', [
@@ -285,6 +294,7 @@ final class Dashboard extends Component
             'workflowOn' => $workflowOn,
             'guideWorkflows' => $guideWorkflows,
             'recent' => $recent,
+            'activity' => $activity,
             'editor' => $editor,
             'canCreate' => $user->can('entries.create'),
             'quick' => $this->quickActions($user, $modules),
@@ -333,14 +343,17 @@ final class Dashboard extends Component
      * @template T
      *
      * @param  Closure(): T  $read
+     * @param  bool  $quietTimeout  a read with a time limit of its own: stopped by it, the card says so and nothing is reported
      * @return array{ok: bool, data: T|null}
      */
-    private function read(Closure $read): array
+    private function read(Closure $read, bool $quietTimeout = false): array
     {
         try {
             return ['ok' => true, 'data' => DB::transaction($read)];
         } catch (QueryException $e) {
-            report($e);
+            if (! $quietTimeout || ! BoundedRead::timedOut($e)) {
+                report($e);
+            }
 
             return ['ok' => false, 'data' => null];
         }
@@ -489,6 +502,7 @@ final class Dashboard extends Component
             'review' => __('dash.rev_title'),
             'mine' => __('dash.wr_title'),
             'chart' => __('dash.ch_title'),
+            'activity' => __('dash.act_title'),
             default => __($editor ? 'dash.rec_title_edit' : 'dash.rec_title_view'),
         };
         if ($cards[$card]['ok'] !== true) {
