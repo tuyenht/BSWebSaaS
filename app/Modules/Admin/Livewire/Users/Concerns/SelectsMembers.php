@@ -164,9 +164,11 @@ trait SelectsMembers
         $limits = app(SetMemberCategoryScopes::class);
         $axes = $limits->limitedAxes($actor);
         $open = [];
+        $name = '';
         try {
-            DB::transaction(function () use ($actor, $targets, $roles, $limits, $axes, &$open): void {
+            DB::transaction(function () use ($actor, $targets, $roles, $limits, $axes, &$open, &$name): void {
                 foreach ($targets->sortBy('id') as $target) {
+                    $name = $target->name;
                     $this->giveRoles($target, $roles);
                     if ($axes !== [] && $limits->axesLeftOpen($actor, $target, array_values($roles->all()), $axes) !== []) {
                         $open[] = $target->id;
@@ -182,9 +184,13 @@ trait SelectsMembers
             return;
         } catch (CategoryScopeRejectedException $e) {
             if ($e->reason === 'not_member') {
-                // one of them was removed from the website meanwhile: nobody was changed, the others stay ticked
+                // $name was removed from the website meanwhile: nobody was changed, the others stay ticked
                 $this->closePanel();
-                $this->say(__('admin.member_not_found'), 'error', reload: true);
+                if ($targets->count() === 1) {
+                    $this->say(__('admin.member_not_found'), 'error', reload: true);
+                } else {
+                    $this->say(__('admin.members.bulk_gone', ['name' => $name]), 'error');
+                }
 
                 return;
             }

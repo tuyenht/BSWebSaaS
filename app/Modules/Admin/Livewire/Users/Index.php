@@ -425,9 +425,16 @@ final class Index extends Component
         if ($undo === null || $this->refusedLocked()) {
             return;
         }
-        $target = $this->siteMember(Cast::string($undo['ulid'] ?? ''));
+        $ulid = Cast::string($undo['ulid'] ?? '');
+        $target = $this->siteMember($ulid);
         $roles = $this->siteRoles(Cast::strings(Cast::arr($undo['roles'] ?? [])));
         if (! $target instanceof User || ! $this->touchable($target) || $roles->isEmpty() || ! $this->applyRoles($target, $roles)) {
+            // someone removed from the website, before or while this was saved, has no roles to open again
+            if (! $target instanceof User || ! $this->siteMember($ulid) instanceof User) {
+                $this->say(__('admin.member_not_found'), 'error', reload: true);
+
+                return;
+            }
             $this->say(__('admin.members.undo_failed'), 'error');
 
             return;

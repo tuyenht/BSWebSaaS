@@ -226,6 +226,32 @@ it('leaves a member removed when someone was saving new roles for them at that m
         ->and($said)->toBe(__('admin.member_not_found'));
 })->with(['one member', 'ticked members']);
 
+it('says who was removed when several ticked members were to change, changes nobody and keeps the others ticked', function (): void {
+    enableMembers();
+    $other = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => $other->assignRole($this->roles['editor']));
+    $race = mrlRace([(string) $this->first->id, (string) $this->member->id, (string) $this->roles['editor']->id],
+        fn () => app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($this->second->fresh())->test(Index::class)
+            ->call('togglePick', [$this->member->ulid, $other->ulid])->call('openBulkPanel')->set('panelRoles', ['author'])->call('saveRoles')
+            ->assertSet('toast', __('admin.members.bulk_gone', ['name' => $this->member->name]))
+            ->assertSet('picked', [$other->ulid])));
+
+    expect($race)->toBe(['ours' => null, 'removal' => ['stopped' => null, 'held' => true]])
+        ->and(mrlRoles($this->member))->toBe([])
+        ->and(mrlRoles($other))->toBe(['editor']);
+});
+
+it('says the person is gone when «Hoàn tác» comes while they are being removed', function (): void {
+    enableMembers();
+    $race = mrlRace([(string) $this->first->id, (string) $this->member->id, (string) $this->roles['editor']->id],
+        fn () => app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($this->second->fresh())->test(Index::class)
+            ->set('undoRoles', ['ulid' => $this->member->ulid, 'roles' => ['viewer']])->call('undo')
+            ->assertSet('toast', __('admin.member_not_found'))));
+
+    expect($race)->toBe(['ours' => null, 'removal' => ['stopped' => null, 'held' => true]])
+        ->and(mrlRoles($this->member))->toBe([]);
+});
+
 it('gives back the roles the change really replaced, not those shown when it began', function (): void {
     enableMembers();
     $race = mrlRace([(string) $this->first->id, (string) $this->member->id, (string) $this->roles['editor']->id, (string) $this->roles['viewer']->id],

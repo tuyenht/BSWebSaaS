@@ -2591,6 +2591,7 @@
     "admin.members.bulk_clear": "Bỏ chọn",
     "admin.members.bulk_skip": "Bỏ qua :n người: :names.",
     "admin.members.bulk_sc_err_needs_limits": "Chưa lưu gì: bạn chỉ làm việc trong một số chuyên mục, nên không gán nhóm quyền này cho người chưa được giới hạn chuyên mục (:names). Mở từng người để chọn chuyên mục cho họ trước.",
+    "admin.members.bulk_gone": "Chưa đổi nhóm của ai: :name không còn là thành viên của website. Những người còn lại vẫn được chọn, bạn đổi nhóm lại cho họ nhé.",
     "admin.members.skip_you": ":name (là bạn)",
     "admin.members.skip_level": ":name (cùng cấp hoặc cao hơn bạn)",
     "admin.members.sel_all": "Chọn tất cả",
