@@ -42,7 +42,7 @@ final class SiteLocale
     /** @var array<int, list<string>> per site id (request-scoped) */
     private array $former = [];
 
-    /** @var array<int, CarbonImmutable|null> per site id (request-scoped) */
+    /** @var array<int, array{at: CarbonImmutable|null, codes: list<string>}> per site id (request-scoped) */
     private array $moved = [];
 
     public function __construct(private readonly CurrentSite $current) {}

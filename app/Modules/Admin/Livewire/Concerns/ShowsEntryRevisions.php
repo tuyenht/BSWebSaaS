@@ -485,10 +485,11 @@ trait ShowsEntryRevisions
             $current = is_array($held) && is_array($held['meta'] ?? null) ? $held['meta'] : $entry->meta;
             $content['meta'] = JobFacts::restored($current, $content['meta'], $this->locale, app(SiteLocale::class)->default());
             $shared = $writer->changesShared($entry, $content);
-            // a restore held back also replaces the picture the change holds
+            // a restore held back also replaces the picture, or the removal, the change holds
             $share = ! $keepsShare && ($writer->changesShare($entry, $this->locale, $content)
                 || ($setsShare && $heldBack && $change !== null
-                    && EntryShareImage::heldBy($change, $entry, $this->locale) !== $content['og_image_id']));
+                    && (is_string($change->content['shared']['share_from'] ?? null)
+                        || EntryShareImage::heldBy($change, $entry, $this->locale) !== $content['og_image_id'])));
         }
         $status = $entry->status;
 

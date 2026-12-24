@@ -837,6 +837,29 @@ it('takes a picked picture back out of the change when the restored version equa
     });
 });
 
+it('says every language changes when a held restore takes back a removal the change holds', function (): void {
+    [$publisher, $writer] = siePeople();
+    sieEnglishDefault();
+
+    app(Tenancy::class)->enter(1, function () use ($publisher, $writer): void {
+        $old = sieMedia('anh-a');
+        $page = sieLive($publisher, $old);
+        $bare = sieVersion($page, 'en', null, $publisher);
+        $form = Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])
+            ->call('useCoverForShare')->call('save')->assertHasNoErrors();
+        expect(sieChange($page)->content['shared']['share_from'])->toBe('en');
+
+        $form->call('askRestore', $bare->ulid);
+        expect($form->get('revAsk')['shared'])->toBeTrue();
+        app(RestoreEntryRevision::class)->handle($bare, $writer);
+
+        expect(sieChange($page)->content['shared']['share_from'])->toBeNull()
+            ->and(sieShareRows($page))->toBe([]);
+        sieApply($publisher, $page);
+        expect(sieShareOf($page, 'vi'))->toBe($old->id);
+    });
+});
+
 it('leaves every live picture when a change named before the default moved gets the new default\'s live version', function (): void {
     [$publisher, $writer] = siePeople();
     sieEnglish();
