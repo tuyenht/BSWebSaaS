@@ -14,8 +14,11 @@ use Dom\HTMLDocument;
  * what the console's search answers PlatformSearchTest's.
  */
 
-/** «Thông báo» on the console, a cold request on warm caches: the same number as before the bar had a search. */
-const CTS_BUDGET_PAGE = 3;
+/**
+ * «Thông báo» on the console, a cold request on warm caches: 3 for the frame, as before the bar had a search,
+ * and 2 for the page: its list, and its tab counts in one statement (the bell takes its number from them).
+ */
+const CTS_BUDGET_PAGE = 5;
 
 beforeEach(function (): void {
     truncateRbac();
@@ -129,7 +132,8 @@ it('shows no search to a member with no platform role, on the refusal page or in
     $frame = view('admin::layouts.platform', ['slot' => ''])->render();
 
     expect($frame)->toContain('<header')
-        ->and($refused.$frame)->not->toContain('bsTopSearch')->not->toContain('admin-search-trigger');
+        ->and($refused.$frame)->not->toContain('bsTopSearch')->not->toContain('admin-search-trigger')
+        ->and($frame)->toContain('data-bs-lazy="bsBell"')->not->toContain('admin.platform.notification-bell'); // the bell is still: it asks a server nothing
 });
 
 it('leaves a website\'s bar on the website\'s own addresses', function (): void {
