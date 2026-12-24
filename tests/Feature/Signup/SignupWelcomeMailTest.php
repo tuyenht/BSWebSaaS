@@ -1,0 +1,151 @@
+<?php
+
+use App\Modules\Admin\Support\PlatformSettings;
+use App\Modules\Admin\Support\SecretCipher;
+use App\Modules\Identity\Models\User;
+use App\Modules\Signup\Actions\RetrySignupWebsite;
+use App\Modules\Signup\Notifications\SignupWelcomeNotification;
+use App\Modules\Signup\Notifications\WebsiteReadyNotification;
+use App\Modules\Signup\Support\PendingSignups;
+use App\Modules\Signup\Support\SignupProgress;
+use App\Modules\Tenancy\Models\Tenant;
+use Illuminate\Notifications\AnonymousNotifiable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Queue;
+
+/*
+ * The welcome mail (board mail 2k), sent once when the account of a sign-up is made, and the closing
+ * words of the «website is ready» mail (4i).
+ */
+
+require_once __DIR__.'/SignupProvisionerHelpers.php';
+
+beforeEach(function (): void {
+    spSetUp();
+    config([
+        'admin.encryption_key' => 'base64:'.base64_encode('0123456789abcdef0123456789abcdef'),
+        'admin.brand.name' => 'Nền Tảng',
+        'signup.sign_in_url' => 'https://nen-tang.test/admin/login',
+    ]);
+    DB::connection('pgsql_admin')->statement('truncate platform_settings restart identity cascade');
+    app(PlatformSettings::class)->put('email', 'config', [
+        'method' => 'smtp_password',
+        'from_address' => 'khong-tra-loi@nen-tang.test',
+        'smtp' => ['host' => 'smtp.nen-tang.test', 'port' => 587, 'encryption' => 'tls', 'username' => 'relay', 'password' => SecretCipher::encrypt('pw')],
+    ]);
+});
+
+afterEach(function (): void {
+    DB::connection('pgsql_admin')->statement('truncate platform_settings restart identity cascade');
+    spReset();
+});
+
+it('mails the welcome once to the new account, in the sign-up page\'s language: not again on a second press, a website run or a retry', function (): void {
+    Queue::fake();
+    $email = spEmail();
+    $token = spProved($email);
+    app()->setLocale('ja');
+
+    $result = spComplete($token);
+    spComplete($token);
+    $user = User::query()->findOrFail($result->user);
+
+    Notification::assertSentTo($user, SignupWelcomeNotification::class, fn (SignupWelcomeNotification $mail): bool => $mail->locale === 'ja');
+    expect($user->email)->toBe($email);
+
+    app(SignupProgress::class)->failed((string) $result->customer, 'error');
+    expect(app(RetrySignupWebsite::class)->handle((string) $result->customer, $user->id, SP_IP))->toBe(RetrySignupWebsite::QUEUED);
+    spRun(spJob((string) $result->customer));
+
+    Notification::assertSentTo($user, WebsiteReadyNotification::class);
+    Notification::assertSentToTimes($user, SignupWelcomeNotification::class, 1);
+});
+
+it('mails the address the account was made with when the email was changed before the code', function (): void {
+    Queue::fake();
+    $signups = app(PendingSignups::class);
+    $old = spEmail();
+    $dropped = (string) $signups->start('An', $old, null, SP_PASSWORD, null, null, '1', false, SP_IP);
+    $signups->forget($dropped);
+    $new = spEmail();
+
+    $result = spComplete(spProved($new));
+
+    Notification::assertSentTo(
+        User::query()->findOrFail($result->user),
+        SignupWelcomeNotification::class,
+        fn (SignupWelcomeNotification $mail, array $channels, User $to): bool => $to->email === $new,
+    );
+    Notification::assertSentTimes(SignupWelcomeNotification::class, 1);
+});
+
+it('mails no welcome for an account that was rolled back', function (): void {
+    Queue::fake();
+    $token = spProved();
+    Tenant::creating(function (): void {
+        throw new RuntimeException('database hiccup');
+    });
+
+    expect(fn () => spComplete($token))->toThrow(RuntimeException::class, 'database hiccup');
+
+    Notification::assertSentTimes(SignupWelcomeNotification::class, 0);
+});
+
+it('finishes the sign-up and queues the website when the welcome mail cannot be queued', function (): void {
+    Queue::fake();
+    Exceptions::fake();
+    $token = spProved();
+    Notification::shouldReceive('send')->once()->andThrow(new RuntimeException('queue down'));
+
+    $result = spComplete($token);
+
+    expect($result->ok())->toBeTrue();
+    spJob((string) $result->customer);
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'queue down');
+});
+
+it('words the welcome in the reader\'s language, with the sign-in button', function (string $locale, string $subject): void {
+    app()->setLocale($locale);
+
+    $mail = (new SignupWelcomeNotification('Lan'))->toMail(new AnonymousNotifiable);
+
+    expect($mail->subject)->toBe($subject)
+        ->and($mail->greeting)->toBe(__('signup.code_mail.greeting', ['name' => 'Lan']))
+        ->and($mail->introLines)->toBe([__('signup.welcome_mail.account'), __('signup.welcome_mail.website_follows')])
+        ->and($mail->actionText)->toBe(__('signup.welcome_mail.action'))
+        ->and($mail->actionUrl)->toBe('https://nen-tang.test/admin/login');
+})->with([
+    ['vi', 'Chào mừng bạn đến với Nền Tảng'],
+    ['en', 'Welcome to Nền Tảng'],
+    ['ja', 'Nền Tảng へようこそ'],
+    ['zh', '欢迎使用 Nền Tảng'],
+]);
+
+it('greets plainly when the typed name could carry a link or markup', function (string $name): void {
+    $mail = (new SignupWelcomeNotification($name))->toMail(new AnonymousNotifiable);
+
+    expect($mail->greeting)->toBe(__('signup.code_mail.greeting_plain'))
+        ->and((string) $mail->render())->not->toContain('evil');
+})->with(['https://evil.test', 'evil.test', '[evil](x)', '<b>evil</b>']);
+
+it('has no button when no sign-in address is set', function (?string $url): void {
+    config(['signup.sign_in_url' => $url]);
+
+    expect((new SignupWelcomeNotification('Lan'))->toMail(new AnonymousNotifiable)->actionUrl)->toBeNull();
+})->with([null, '', '/admin/login', 'javascript:alert(1)']);
+
+it('says under the ready mail\'s button where it leads and that no password is ever asked by mail', function (string $locale, string $words): void {
+    app()->setLocale($locale);
+
+    $mail = (new WebsiteReadyNotification('Lan', 'An Vinh', 'anvinh.test'))->toMail(new AnonymousNotifiable);
+
+    expect($mail->outroLines)->toBe([__('signup.ready_mail.action_note')])
+        ->and($mail->outroLines[0])->toContain($words);
+})->with([
+    ['vi', 'không bao giờ hỏi mật khẩu qua email'],
+    ['en', 'never ask for your password by email'],
+    ['ja', 'メールでパスワードをお尋ねすることはありません'],
+    ['zh', '绝不会通过邮件向您索要密码'],
+]);
