@@ -11,7 +11,8 @@ use Illuminate\Support\Facades\DB;
  *
  *  - every time column is timestamptz (D11), and expires_at is NOT NULL on the code and both tokens:
  *    Passport always sets it, and a code or token without an end cannot be stored;
- *  - the references are real foreign keys;
+ *  - created_at and updated_at are NOT NULL with a default (Passport writes both by itself);
+ *  - the references are real foreign keys, and oauth_auth_codes.user_id has no index (reason below);
  *  - no device-code table: that sign-in is not offered. Passport's switch for it must be off
  *    (Passport::$deviceCodeGrantEnabled = false) before its purge command runs, or the command looks for
  *    that table.
@@ -54,12 +55,14 @@ use Illuminate\Support\Facades\DB;
  * be given another user, client, scope or end; on a client also its name, secret and addresses; DELETE on
  * codes and tokens, for the purge. No DELETE on oauth_clients: Passport only marks a client revoked, and
  * deleting one also deletes the website connection that names it, which app_user cannot see outside that
- * website, so a clean-up run as app_user could not tell a used client from an unused one.
+ * website, so a clean-up run as app_user could not tell a used client from an unused one. Personal access
+ * tokens are not offered: Passport names one after issuing it, and app_user may not change a token's name.
  *
  * Locks: four new, empty tables; their foreign keys take a brief SHARE ROW EXCLUSIVE lock on users until this
  * commits (reads go on, writes wait). lock_timeout keeps it from queueing behind a long transaction (the
- * migration fails after 5 s and is run again). down() drops all four and takes that lock again for a moment:
- * every application must be registered and allowed again. It needs 2154_01_01_000000 rolled back first
+ * migration fails after 5 s and is run again). down() drops all four under an ACCESS EXCLUSIVE lock on them
+ * and on users until it commits, so reads of users wait too: every application must be registered and
+ * allowed again. It needs 2154_01_01_000000 rolled back first
  * (mcp_grants references oauth_clients).
  */
 return new class extends Migration

@@ -28,12 +28,16 @@ use Illuminate\Support\Facades\DB;
  * newest first, keyset by (created_at, id), and deleting a website.
  *
  * RLS + FORCE, fail closed, like every website table. app_user: SELECT, INSERT, and UPDATE of only scopes,
- * last_used_at, revoked_at and revoked_by_id; no DELETE.
+ * last_used_at, revoked_at and revoked_by_id; no DELETE. A RESTRICTIVE policy on top lets it change only a
+ * connection that is not stopped, so a stop is final: a later write to that row changes 0 rows and raises
+ * nothing (whoever stops a connection reads the row count). WITH CHECK (true) is what lets the stop itself
+ * through: without it the USING condition would also be asked of the new row.
  *
  * Locks: a new, empty table; its foreign keys take a brief SHARE ROW EXCLUSIVE lock on sites, users and
  * oauth_clients until this commits (reads go on, writes wait). lock_timeout keeps it from queueing behind a
- * long transaction (the migration fails after 5 s and is run again). down() drops the table and takes those
- * locks again for a moment: every application loses its website and must be connected again.
+ * long transaction (the migration fails after 5 s and is run again). down() drops the table under an ACCESS
+ * EXCLUSIVE lock on it and on sites, users and oauth_clients until it commits, so reads of those wait too:
+ * every application loses its website and must be connected again.
  */
 return new class extends Migration
 {
@@ -75,6 +79,9 @@ return new class extends Migration
                 USING      (site_id = NULLIF(current_setting('app.current_site_id', true), '')::bigint)
                 WITH CHECK (site_id = NULLIF(current_setting('app.current_site_id', true), '')::bigint)
             SQL);
+
+        DB::statement('DROP POLICY IF EXISTS mcp_grants_stop_is_final ON mcp_grants');
+        DB::statement('CREATE POLICY mcp_grants_stop_is_final ON mcp_grants AS RESTRICTIVE FOR UPDATE USING (revoked_at IS NULL) WITH CHECK (true)');
 
         // the default privileges of the migrating role give app_user all four rights on a new table: take them
         // back first

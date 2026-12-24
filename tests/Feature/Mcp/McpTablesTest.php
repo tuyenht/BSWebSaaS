@@ -55,7 +55,7 @@ function mcpShape(): array
         $shape[$table] = [
             'exists' => $db->scalar('select to_regclass(?) is not null', ["public.{$table}"]),
             'rls' => (array) $db->selectOne("select relrowsecurity, relforcerowsecurity from pg_class where relname = ? and relkind = 'r'", [$table]),
-            'policies' => collect($db->select('select policyname, cmd, qual, with_check from pg_policies where tablename = ? order by policyname', [$table]))->map(fn ($r): array => (array) $r)->all(),
+            'policies' => collect($db->select('select policyname, permissive, cmd, qual, with_check from pg_policies where tablename = ? order by policyname', [$table]))->map(fn ($r): array => (array) $r)->all(),
             'grants' => collect($db->select("select privilege_type from information_schema.role_table_grants where table_name = ? and grantee = 'app_user' order by privilege_type", [$table]))->pluck('privilege_type')->all(),
             'updatable' => collect($db->select("select column_name from information_schema.role_column_grants where table_name = ? and grantee = 'app_user' and privilege_type = 'UPDATE' order by column_name", [$table]))->pluck('column_name')->all(),
             'constraints' => collect($db->select('select conname, pg_get_constraintdef(oid) as def from pg_constraint where conrelid = to_regclass(?) order by conname', ["public.{$table}"]))->pluck('def', 'conname')->all(),
@@ -188,7 +188,10 @@ it('builds mcp_grants as a website table whose rows the app can neither delete n
     $policy = "(site_id = (NULLIF(current_setting('app.current_site_id'::text, true), ''::text))::bigint)";
 
     expect($grants['rls'])->toBe(['relrowsecurity' => true, 'relforcerowsecurity' => true])
-        ->and($grants['policies'])->toBe([['policyname' => 'mcp_grants_site_isolation', 'cmd' => 'ALL', 'qual' => $policy, 'with_check' => $policy]])
+        ->and($grants['policies'])->toBe([
+            ['policyname' => 'mcp_grants_site_isolation', 'permissive' => 'PERMISSIVE', 'cmd' => 'ALL', 'qual' => $policy, 'with_check' => $policy],
+            ['policyname' => 'mcp_grants_stop_is_final', 'permissive' => 'RESTRICTIVE', 'cmd' => 'UPDATE', 'qual' => '(revoked_at IS NULL)', 'with_check' => 'true'],
+        ])
         ->and($grants['grants'])->toBe(['INSERT', 'SELECT'])
         ->and($grants['updatable'])->toBe(['last_used_at', 'revoked_at', 'revoked_by_id', 'scopes'])
         ->and($grants['constraints'])->toMatchArray([
@@ -287,6 +290,25 @@ it('gives an application to one website for good, a stopped one too', function (
         expect(fn () => app(Tenancy::class)->enter(1, $write))->toThrow(QueryException::class, 'permission denied for table mcp_grants');
     }
     expect(DB::connection('pgsql_admin')->table('mcp_grants')->pluck('site_id')->all())->toBe([1]);
+});
+
+it('changes a running connection but never a stopped one, so a stop is final', function (): void {
+    $user = mcpUser();
+    $grant = app(Tenancy::class)->enter(1, fn (): McpGrant => McpGrant::query()->create([
+        'user_id' => $user, 'oauth_client_id' => mcpClient()->id, 'scopes' => ['mcp:read'],
+    ]));
+    $write = fn (array $values): int => app(Tenancy::class)->enter(1, fn (): int => DB::table('mcp_grants')->where('id', $grant->id)->update($values));
+
+    expect($write(['last_used_at' => now()]))->toBe(1)
+        ->and($write(['revoked_at' => now(), 'revoked_by_id' => $user]))->toBe(1);
+
+    foreach ([['revoked_at' => null, 'revoked_by_id' => null], ['revoked_at' => now()->addYear()], ['scopes' => '{mcp:redirects}'], ['last_used_at' => now()]] as $values) {
+        expect($write($values))->toBe(0);
+    }
+
+    $row = DB::connection('pgsql_admin')->table('mcp_grants')->where('id', $grant->id)->first();
+    expect($row->revoked_at)->not->toBeNull()->and($row->scopes)->toBe('{mcp:read}')
+        ->and(app(Tenancy::class)->enter(1, fn (): ?McpGrant => McpGrant::query()->find($grant->id))?->revoked_by_id)->toBe($user);
 });
 
 it('shows a website only its own connections, none without a website, and refuses writing into another', function (): void {
