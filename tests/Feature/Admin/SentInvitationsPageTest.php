@@ -905,8 +905,8 @@ it('takes the account back though the accepted invitations cannot be counted, an
         ]);
     Exceptions::assertReported(DeadlockException::class);
 })->with(['on the console' => [null], 'on a website' => [1]])->with([
-    'of websites' => ['select count(*) as aggregate from "invitations"', 'website_invitations_accepted'],
-    'of the staff' => ['select count(*) as aggregate from "platform_invitations"', 'staff_invitations_accepted'],
+    'of websites' => ['select count(*) as "aggregate" from "invitations"', 'website_invitations_accepted'],
+    'of the staff' => ['select count(*) as "aggregate" from "platform_invitations"', 'staff_invitations_accepted'],
 ]);
 
 // ── what it costs ───────────────────────────────────────────────────────────────────────

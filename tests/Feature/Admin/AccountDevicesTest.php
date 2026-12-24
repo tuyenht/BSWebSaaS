@@ -643,6 +643,24 @@ it('ends the other devices when one support session meets a lock conflict, and o
         ->and(dvAlive($phone))->toBeFalse();
 })->with(['signed in under the password of now' => [false], 'signed in under an older password' => [true]]);
 
+it('says that it failed, and keeps the end rows of the sessions that did end, when the button meets a lock conflict on one', function (): void {
+    Exceptions::fake();
+    $user = dvMember();
+    dvThisSession();
+    $first = dvOtherDevice($user, DV_WINDOWS, 1, ['site_id' => 1, 'session_ulid' => $kept = dvSupportCode($user, 1)]);
+    $second = dvOtherDevice($user, DV_WINDOWS, 1, ['site_id' => 1, 'session_ulid' => $stuck = dvSupportCode($user, 1)]);
+    $met = lockConflictOnce('insert into "audit_logs"', [SupportSessions::ENDED, $stuck]);
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($user)->withQueryParams(['tab' => 'sessions'])->test(Account::class)
+        ->call('signOutOtherDevices')
+        ->assertSet('toast', __('admin.account.ses_failed'))->assertSet('toastTone', 'error'));
+
+    expect($met())->toBeTrue()
+        ->and(dvAlive($first))->toBeFalse()->and(dvEndRows($kept))->toHaveCount(1)
+        ->and(dvAlive($second))->toBeTrue()->and(dvEndRows($stuck))->toHaveCount(0);
+    Exceptions::assertReported(DeadlockException::class);
+});
+
 it('keeps the end row of a support session whose session the store could not drop', function (): void {
     $user = dvMember();
     $support = dvOtherDevice($user, DV_WINDOWS, 1, ['site_id' => 1, 'session_ulid' => $code = dvSupportCode($user, 1)]);
