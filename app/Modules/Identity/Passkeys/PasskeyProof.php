@@ -9,10 +9,14 @@ use App\Modules\Identity\Models\User;
 /** What PasskeyService::verifyPrimary() made of an answer: the member it proves, only when Passed. */
 final readonly class PasskeyProof
 {
-    /** @param  bool  $deviceBound  the passkey cannot be copied to another device, by the flag in this signed answer */
+    /**
+     * @param  bool  $deviceBound  the passkey cannot be copied to another device, by the flag in this signed answer
+     * @param  bool  $firstFactor  the passkey may replace the password (PasskeyService::requirePasswordFirst())
+     */
     public function __construct(
         public PasskeyCheck $check,
         public ?User $user = null,
         public bool $deviceBound = false,
+        public bool $firstFactor = false,
     ) {}
 }

@@ -7,6 +7,7 @@ use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
 use App\Modules\Admin\Support\ClientAddress;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passkeys\PasskeyService;
 use App\Modules\Identity\Passwords\OwnerInvites;
 use App\Modules\Identity\Passwords\ResetLinkGone;
 use App\Modules\Identity\Passwords\ResetLinks;
@@ -342,7 +343,8 @@ final class ResetPassword extends Component
     /**
      * Store the new password and take the link, in one transaction and in the order every other step
      * on the account locks: the member's row, then the link's. Nothing is written when $link, the
-     * hash its row had when it was checked, is not there any more.
+     * hash its row had when it was checked, is not there any more. No passkey of the member replaces
+     * the new password until it has passed step two under it.
      */
     private function setPassword(User $user, #[\SensitiveParameter] string $password, ?string $link): void
     {
@@ -356,6 +358,7 @@ final class ResetPassword extends Component
                 throw new ResetLinkGone('The set-password link is gone.');
             }
             $member->forceFill(['password' => $hash])->save();
+            app(PasskeyService::class)->requirePasswordFirst($member);
         });
     }
 

@@ -4,6 +4,7 @@ use App\Modules\Admin\Livewire\EmailTemplates;
 use App\Modules\Admin\Models\MailTemplate;
 use App\Modules\Admin\Notifications\MemberInvitationNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
+use App\Modules\Admin\Support\Mail\MailTemplateCatalog;
 use App\Modules\Admin\Support\Mail\MailTemplateMail;
 use App\Modules\Admin\Support\Mail\MailTemplateRenderer;
 use App\Modules\Admin\Support\Mail\MailTemplates;
@@ -46,6 +47,11 @@ beforeEach(function (): void {
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     app()->setLocale('vi');
+});
+
+// The platform's sender would stay for the next file, whose mails then try to leave through it.
+afterEach(function (): void {
+    DB::connection('pgsql_admin')->statement('truncate platform_settings restart identity cascade');
 });
 
 /** @param list<string> $permissions */
@@ -750,5 +756,25 @@ describe('the list on the board', function (): void {
                 ->assertSet('toast', __('admin.mt_discarded'))
                 ->assertSet('toastTone', 'success');
         });
+    });
+});
+
+it('keeps the platform\'s own mail to its staff off every website', function (): void {
+    $modules = array_values(array_filter(array_unique(array_column(MailTemplateCatalog::TEMPLATES, 'module'))));
+    mailTplModules('users', 'contacts');
+    $admin = mailTplAdmin();
+
+    expect(MailTemplateCatalog::visible($modules))->not->toContain('staff_invite')->toContain('team_invite')
+        ->and(MailTemplateCatalog::editable('staff_invite'))->toBeFalse()
+        ->and(MailTemplateCatalog::switchable('staff_invite'))->toBeFalse();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(EmailTemplates::class)
+            ->assertDontSee('staff_invite')
+            ->call('open', 'staff_invite')->assertSet('editing', null)
+            ->call('save', 'Mời', '<p><a href="{accept_url}">Nhận</a></p>')
+            ->call('toggle', 'staff_invite')
+            ->assertDontSee('staff_invite');
+        expect(MailTemplate::query()->count())->toBe(0);
     });
 });
