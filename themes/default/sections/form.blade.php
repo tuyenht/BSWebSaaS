@@ -292,7 +292,7 @@
 @if ($sfPreview) disabled @endif
                                aria-describedby="{{ trim($sfId.'--files '.$sfDescribed).(isset($sfLost[$field['key']]) ? ' '.$sfId.'--lost' : '') }}"
                                @if ($sfFirstBad === $field['key']) autofocus @endif>
-                            <label class="lead-form__drop" for="{{ $sfId }}"@if (! $sfPreview) hidden @endif><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96 6 6 0 0 1 11.6 1.5A3.8 3.8 0 0 1 17.5 18M12 20v-8M8.8 14.8 12 11.6l3.2 3.2"/></svg><span><b>{{ __($sfIsCv ? 'forms.file_pick_cv' : 'forms.file_pick') }}</b> {{ __('forms.file_or_drop') }}</span></label>
+                            <label class="lead-form__drop" for="{{ $sfId }}"@if (! $sfPreview) hidden @endif><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96 6 6 0 0 1 11.6 1.5A3.8 3.8 0 0 1 17.5 18M12 20v-8M8.8 14.8 12 11.6l3.2 3.2"/></svg><span><strong>{{ __($sfIsCv ? 'forms.file_pick_cv' : 'forms.file_pick') }}</strong> {{ __('forms.file_or_drop') }}</span></label>
                             <div class="lead-form__chosen" hidden>
                                 <ul class="lead-form__rows" role="list"></ul>
                                 <label class="lead-form__swap" for="{{ $sfId }}">{{ __('forms.file_change') }}</label>

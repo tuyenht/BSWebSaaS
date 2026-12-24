@@ -141,7 +141,7 @@ it('shows the frame in the admin\'s preview, where no script runs, with the box 
 it('heads the thank-you card with the CV received, only while the sentence is the platform\'s own and every file came through', function (?string $kind, ?string $own, int $missed, string $title, bool $required = true): void {
     ffbPage($kind, required: $required);
     $html = $this->withCookie((string) config('session.cookie'), 'visitor')
-        ->withSession(['form_success' => $own ?? __('forms.submit_success'), 'form_success_key' => 'ung-tuyen', 'form_files_missed' => $missed])
+        ->withSession(['form_success' => $own ?? __('forms.submit_success', locale: 'vi'), 'form_success_key' => 'ung-tuyen', 'form_files_missed' => $missed])
         ->get('http://a.test/tuyen-dung')->assertOk()->getContent();
 
     expect(ffbText(ffbSection((string) $html), '.lead-form__sent-title'))->toBe($title);

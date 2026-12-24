@@ -480,11 +480,13 @@
     border: 1px solid var(--lf-border);
 }
 
-:is(.lead-form__drop, .lead-form__chosen, .lead-form__field-error--wrong)[hidden] {
+.lead-form__drop[hidden],
+.lead-form__chosen[hidden],
+.lead-form__field-error--wrong[hidden] {
     display: none;
 }
 
-.lead-form__drop b,
+.lead-form__drop strong,
 .lead-form__swap {
     color: var(--color-primary-text);
     font-weight: 700;

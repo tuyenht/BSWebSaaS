@@ -28,7 +28,7 @@ const field = ({ id = 'cv', max = 1, required = true, cv = true, accept = '.pdf,
     <div class="lead-form__pick" ${cv ? 'data-cv' : ''} data-max="${max}" data-bytes="10485760" data-wrong="Tệp «:name» không hợp lệ."
          data-big="Tệp «:name» lớn quá." data-empty="Tệp «:name» trống." data-many="Tối đa ${max} tệp.">
         <input id="${id}" type="file" name="${id}[]" accept="${accept}" ${max > 1 ? 'multiple' : ''} ${required ? 'required' : ''} aria-describedby="${id}--files">
-        <label class="lead-form__drop" for="${id}" hidden><span><b>Chọn tệp</b> hoặc kéo thả</span></label>
+        <label class="lead-form__drop" for="${id}" hidden><span><strong>Chọn tệp</strong> hoặc kéo thả</span></label>
         <div class="lead-form__chosen" hidden><ul class="lead-form__rows"></ul><label class="lead-form__swap" for="${id}">Đổi tệp</label></div>
         <template><li class="lead-form__row"><svg></svg><span><span class="lead-form__row-name"></span><small></small></span></li></template>
     </div>
