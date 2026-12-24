@@ -51,7 +51,7 @@ final class EntryMark
         $state = Cast::string($entry->getAttribute(self::COLUMN));
         $entry->offsetUnset(self::COLUMN);
 
-        return substr(hash_hmac('sha256', $entry->ulid.'|'.$state, Cast::string(config('app.key'))), 0, 20);
+        return substr(hash_hmac('sha256', 'entry-mark|'.$entry->ulid.'|'.$state, Cast::string(config('app.key'))), 0, 20);
     }
 
     /** The mark as stored now, in one query. */

@@ -253,10 +253,11 @@ it('moves the mark with a save, another language\'s text and the filing, and thi
     $this->travel(2)->seconds();
     eepIn(fn () => $post->translations()->create(['locale' => 'en', 'title' => 'Lathe', 'slug' => 'lathe', 'status' => 'draft', 'body' => ['blocks' => []]]));
     $seen[] = eepBeatMark($hoa, $post);
-    // filed anew in the second the entry itself was written in: its own time stands still
+    // a category more in the second the entry itself was written in: no time moves, its texts' own neither
+    // (only another main category marks those as changed)
     eepIn(fn () => $post->fresh()->touch());
     $seen[] = eepBeatMark($hoa, $post);
-    eepIn(fn () => $post->assignCategories([eepCategory('su-kien')->id]));
+    eepIn(fn () => $post->assignCategories([...$post->taxonomies()->pluck('taxonomies.id')->all(), eepCategory('su-kien')->id]));
     $seen[] = eepBeatMark($hoa, $post);
     expect(array_unique($seen))->toHaveCount(5);
 
