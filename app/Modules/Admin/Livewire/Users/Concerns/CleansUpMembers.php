@@ -115,10 +115,6 @@ trait CleansUpMembers
             }
         }
 
-        // under a filter the parts are drawn only when something in them can be acted on, or there is another page to read
-        $actionable = in_array(null, array_column([...$members, ...$rows], 'why'), true)
-            || array_filter([$page['older'], $page['newer'], $waiting['older'], $waiting['newer']]) !== [];
-
         return [
             'members' => $members,
             'invitations' => $rows,
@@ -135,7 +131,8 @@ trait CleansUpMembers
             'invAll' => $filtered && $rows !== [] ? $invitations->matchCount('pending', '', []) : null,
             'nobody' => $filtered && $members === [] && $rows === [],
             'empty' => ! $filtered && self::onlyThemselves($page, $actor) && $rows === [],
-            'listed' => $filtered ? $actionable : ! (self::onlyThemselves($page, $actor) && $rows === []),
+            // under a filter every match is drawn, so who holds the role (and why they stay) can be read
+            'listed' => $filtered || ! (self::onlyThemselves($page, $actor) && $rows === []),
             'removeMember' => $this->confirmOpen && ! $this->removeBulk ? $this->siteMember($this->removeFor) : null,
             'revoking' => $this->revokeOpen ? $this->siteInvitation($this->revokeFor) : null,
         ];

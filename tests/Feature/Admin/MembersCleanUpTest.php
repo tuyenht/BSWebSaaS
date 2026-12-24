@@ -216,7 +216,7 @@ it('keeps to the holders of the role the roles screen asks about, says so and co
         $viewers->assertSeeHtmlInOrder(['id="members-clean-m"', '>1 / 3</span>', 'id="members-clean-i"', '>1 / 1</span>'])
             ->call('showAllCleanUp')->assertOk()->assertSet('groups', [])
             ->assertDontSee('Đang lọc theo nhóm')->assertDontSeeHtml(' / 3</span>');
-        expect($names($viewers))->toBe(['Trần Chủ', 'Đỗ Thu Hà', 'Lê Biên Tập']);
+        expect($names($viewers))->toBe(['Trần Chủ', 'Lê Biên Tập', 'Đỗ Thu Hà']);
     });
 });
 
@@ -236,15 +236,23 @@ it('says that no one matches once the role has nobody left, and «Xem tất cả
     });
 });
 
-it('draws the filter line alone when the reader is the only holder of the role', function (): void {
+it('shows the holders of the role even when none of them can be removed, each with why', function (): void {
     $owner = memberCleanUpUser('owner', ['name' => 'Trần Chủ']);
     memberCleanUpUser('viewer', ['name' => 'Đỗ Thu Hà']);
 
     app(Tenancy::class)->enter(1, function () use ($owner): void {
         Livewire::withQueryParams(['nhom' => ['owner']])->actingAs($owner->fresh())->test(Index::class)
             ->assertSee('Đang lọc theo nhóm “'.__('rbac.role.owner').'”')
-            ->assertDontSeeHtml('id="members-clean-m"')->assertDontSee('Đây là bạn.')
-            ->assertDontSee(__('admin.members.nomatch'))->assertDontSee(__('admin.members.clean_empty'));
+            ->assertSeeHtmlInOrder(['id="members-clean-m"', '>1 / 2</span>', 'Trần Chủ', __('admin.members.why_you')])
+            ->assertDontSee(__('admin.members.nomatch'))->assertDontSee(__('admin.members.clean_empty'))
+            ->call('showAllCleanUp')->assertSet('groups', [])->assertSee('Đỗ Thu Hà');
+    });
+
+    memberCleanUpUser('owner', ['name' => 'Phạm Đồng Chủ']);
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        Livewire::withQueryParams(['nhom' => ['owner']])->actingAs($owner->fresh())->test(Index::class)
+            ->assertSee('Phạm Đồng Chủ')->assertSee(__('admin.members.why_level'))->assertSee(__('admin.members.why_you'))
+            ->assertSeeHtml('>2 / 3</span>')->assertDontSeeHtml('wire:click="askRemove(');
     });
 });
 
