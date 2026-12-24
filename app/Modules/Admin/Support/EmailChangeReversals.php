@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support;
 
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Identity\Events\PasswordChanged;
 use App\Modules\Identity\Models\EmailChangeReversal;
 use App\Modules\Identity\Models\SocialIdentity;
 use App\Modules\Identity\Models\User;
@@ -127,6 +128,8 @@ final readonly class EmailChangeReversals
      *
      *  - the password stops working: it becomes the hash of random characters nobody sees, made by
      *    the configured hasher like any other;
+     *  - with the password ends what was given out in the member's name, such as the connections of
+     *    outside applications (PasswordChanged);
      *  - every session of the account ends, a support session included (on record), and the remember
      *    token changes. The new password hash alone signs every one of them out at its next request,
      *    so trouble in the device index never holds the rest back;
@@ -200,6 +203,7 @@ final readonly class EmailChangeReversals
             ]);
             $user->setRememberToken(Str::random(60));
             $user->save();
+            event(new PasswordChanged($user));
             $since = self::doubtfulSince($request->changed_at);
             $passkeys = $this->passkeys->removeAddedSince($user, $since);
             $links = $this->removeLinkedSince($user, $since);

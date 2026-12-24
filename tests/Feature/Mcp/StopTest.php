@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use App\Modules\Admin\Livewire\Account;
 use App\Modules\Admin\Livewire\ResetPassword;
+use App\Modules\Admin\Support\EmailChangeReversals;
+use App\Modules\Admin\Support\EmailReversalOutcome;
 use App\Modules\Identity\Events\PasswordChanged;
 use App\Modules\Identity\Models\User;
 use App\Modules\Mcp\Actions\StopConnection;
@@ -225,6 +227,24 @@ it('keeps the old password when the connections could not be ended', function (C
     expect(Hash::check('password', $this->user->fresh()->password))->toBeTrue();
     mcpWorks($this->a);
 })->with('ways to change a password');
+
+it('ends every connection of a person whose account goes back to its earlier address, and nobody else\'s', function (): void {
+    $other = mcpHeld(mcpStaff(1), MCP_SITE_A);
+    $reversals = app(EmailChangeReversals::class);
+    $user = $this->user->fresh();
+    $token = DB::transaction(function () use ($reversals, $user): ?string {
+        $from = $user->email;
+        $user->forceFill(['email' => 'moved-'.$from])->save();
+
+        return $reversals->issue($user, $from, $user->email);
+    });
+    mcpCall($this->a['token'])->assertOk();
+
+    expect($reversals->use((string) $token)?->outcome)->toBe(EmailReversalOutcome::Restored);
+    mcpEnded($this->a);
+    mcpEnded($this->b);
+    mcpWorks($other);
+});
 
 it('lets a person connect again after the password changed, with an application that registers anew', function (): void {
     event(new PasswordChanged($this->user));
