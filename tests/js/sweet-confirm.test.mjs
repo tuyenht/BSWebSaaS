@@ -105,6 +105,36 @@ test('a name with angle brackets is shown as typed, in the title, the text, the 
     }
 });
 
+test('every kind of box draws its buttons with the admin\'s own classes and no colour set from script', async () => {
+    const kinds = [
+        { opts: { icon: 'trash-danger' }, confirm: 'sx-ud-d' },
+        { opts: { icon: 'trash' }, confirm: 'sx-ud-d' },
+        { opts: { danger: false }, confirm: 'sx-ud-p' },
+        { opts: { icon: 'publish', danger: false }, confirm: 'sx-ud-p' },
+        { opts: { icon: 'logout' }, confirm: 'sx-ud-d' },
+        { opts: { danger: false, deny: 'Thoát không lưu' }, confirm: 'sx-ud-p', stack: true },
+    ];
+    for (const { opts, confirm, stack = false } of kinds) {
+        const kind = JSON.stringify(opts);
+        const answer = window.bsConfirm({ text: kind, confirm: 'Được', cancel: 'Hủy', ...opts });
+        await until(() => Swal.getPopup()?.textContent.includes(kind));
+        assert.ok(Swal.getContainer().classList.contains('bs-swal-scrim'), kind);
+        assert.ok(Swal.getPopup().classList.contains('bs-swal'), kind);
+        assert.equal(Swal.getActions().classList.contains('bs-swal-stack'), stack, kind);
+        const buttons = [[Swal.getConfirmButton(), confirm], [Swal.getCancelButton(), 'sx-ud-s'], [Swal.getDenyButton(), 'sx-ud-x']];
+        for (const [button, own] of buttons) {
+            assert.ok(button.classList.contains('sx-ud-b') && button.classList.contains(own), `${kind} ${own}`);
+            assert.ok(! button.classList.contains('swal2-styled'), kind);
+        }
+        for (const el of [Swal.getPopup(), Swal.getIcon(), ...buttons.map(([button]) => button)]) {
+            assert.doesNotMatch(el.getAttribute('style') ?? '', /color|background(?!-)|shadow/, kind);
+        }
+        Swal.clickCancel();
+        assert.equal(await answered(answer), false);
+        await until(() => ! Swal.isVisible());
+    }
+});
+
 test('a result message asked for with the error icon shows the warning glyph, not the word', async () => {
     window.bsToast({ text: 'Chưa dịch được', icon: 'error', stay: true });
     await until(() => Swal.getHtmlContainer()?.textContent.includes('Chưa dịch được'));
