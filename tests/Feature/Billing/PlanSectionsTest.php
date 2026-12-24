@@ -1037,6 +1037,7 @@ describe('the posts screens over a section the plan does not give', function ():
     });
 
     it('offer of a waiting change only reading, giving back and dropping it, and say why', function (): void {
+        pscIn(fn () => app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true));
         $mine = pscHeld($this->news, $this->member, sent: false);
         $sent = pscHeld($this->news, $this->member);
         $band = fn (Entry $post): array => pscIn(fn (): array => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $post->ulid])->viewData('changeBand'));
@@ -1046,8 +1047,9 @@ describe('the posts screens over a section the plan does not give', function ():
             ->and(array_column($band($sent)['acts'], 'do'))->toBe(['diff', 'return', 'discard']);
 
         $rows = fn () => pscIn(fn () => Livewire::actingAs($this->member)->test(ReviewChanges::class));
-        $rows()->assertSee(pscWords())->assertSeeHtml('data-chg-view')->assertSeeHtml('data-chg-return')->assertDontSeeHtml('data-chg-approve')
-            ->call('openChange', $sent->ulid, 'view')->assertSeeHtml('data-chg-dlg-return')->assertDontSeeHtml('data-chg-dlg-approve');
+        $rows()->assertSee(pscWords())->assertSeeHtml('data-chg-view')->assertSeeHtml('data-chg-return')->assertDontSeeHtml('data-chg-approve');
+        pscIn(fn () => Livewire::actingAs($this->member)->test(ReviewChanges::class)->call('openChange', $sent->ulid, 'view')
+            ->assertSeeHtml('data-chg-dlg-return')->assertDontSeeHtml('data-chg-dlg-approve'));
         config(['tenancy.writes_by_plan' => false]);
         $rows()->assertDontSee(pscWords())->assertSeeHtml('data-chg-approve')->assertSeeHtml('data-chg-return');
         expect(array_column($band($sent)['acts'], 'do'))->toContain('apply');
