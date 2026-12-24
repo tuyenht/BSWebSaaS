@@ -9,6 +9,7 @@ use App\Modules\Mcp\Actions\AllowConnection;
 use App\Modules\Mcp\Enums\StopScreen;
 use App\Modules\Mcp\Support\ConsentRequest;
 use App\Modules\Mcp\Support\ConsentRules;
+use App\Modules\Mcp\Support\MaskedEmail;
 use App\Modules\Mcp\Support\PendingConsents;
 use App\Modules\Tenancy\Context\SiteDirectory;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -96,7 +97,7 @@ final readonly class AuthorizeController
             'key' => $key,
             'failed' => $failed,
             'person' => $user->name,
-            'email' => $this->masked($user->email),
+            'email' => MaskedEmail::of($user->email),
         ], $failed ? 500 : 200);
     }
 
@@ -111,13 +112,5 @@ final readonly class AuthorizeController
     private function done(string $choice, ?array $site, string $next): Response
     {
         return response()->view('mcp::done', ['choice' => $choice, 'site' => $site, 'next' => $next]);
-    }
-
-    /** "ha.nguyen@anvinh.vn" → "h•••@anvinh.vn", as the sign-in's second step writes it. */
-    private function masked(string $email): string
-    {
-        $at = strrpos($email, '@');
-
-        return $at === false || $at === 0 ? '•••' : mb_substr(substr($email, 0, $at), 0, 1).'•••'.substr($email, $at);
     }
 }

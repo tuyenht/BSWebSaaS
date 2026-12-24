@@ -7,6 +7,7 @@ use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\ClientAddress;
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Identity\Events\PasswordChanged;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passwords\OwnerInvites;
 use App\Modules\Identity\Passwords\ResetLinks;
@@ -15,6 +16,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Auth\Passwords\PasswordBroker;
 use Illuminate\Contracts\Auth\CanResetPassword;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
@@ -231,7 +233,10 @@ final class ResetPassword extends Component
             ],
             function (CanResetPassword $user, string $password): void {
                 if ($user instanceof User) {
-                    $user->forceFill(['password' => $password])->save();
+                    DB::transaction(function () use ($user, $password): void {
+                        $user->forceFill(['password' => $password])->save();
+                        event(new PasswordChanged($user));
+                    });
 
                     // Security-sensitive event — parity with login/OTP/2FA, which all audit.
                     Audit::record('auth.password.reset', [

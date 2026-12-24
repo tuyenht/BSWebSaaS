@@ -1,5 +1,7 @@
 <?php
 
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Laravel\Passport\Passport;
 
@@ -52,6 +54,26 @@ it('answers not found while the signing keys are missing, and says so once an ho
 
     Log::shouldHaveReceived('critical')->once();
 })->with('mcp addresses');
+
+it('turns away a choice without the form\'s own token as every page does, on or off, and saves nothing', function (bool $on): void {
+    mcpOn();
+    $key = mcpKeyOn($this->actingAs(mcpStaff(1))->get(mcpConsentUrl(mcpRegistered())));
+    config(['mcp.connections.enabled' => $on]);
+    // the framework leaves this check out while tests run
+    app()->bind(PreventRequestForgery::class, fn ($app) => new class($app, $app['encrypter']) extends PreventRequestForgery
+    {
+        protected function runningUnitTests(): bool
+        {
+            return false;
+        }
+    });
+
+    mcpDecide($key)->assertStatus(419);
+    $sent = $this->post(mcpUrl('/mcp/oauth/authorize'), ['request' => $key, 'decision' => 'deny', '_token' => session()->token()]);
+
+    expect($sent->getStatusCode())->toBe($on ? 200 : 404)
+        ->and(DB::connection('pgsql_admin')->table('mcp_grants')->count())->toBe(0);
+})->with(['on' => true, 'off' => false]);
 
 it('leaves the rest of the platform as it was, on or off, with keys or without', function (Closure $state): void {
     $state();

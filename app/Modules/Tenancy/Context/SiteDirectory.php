@@ -19,7 +19,7 @@ use Illuminate\Support\Facades\DB;
  * page, rendered after Tenancy::enter has already cleared the context — and for the current site
  * inside one. Feature modules use this instead of reaching into Tenancy\Models
  * (app/Modules/README.md). Read-only, and it hands back names, never ids
- * (connectable() alone adds the id its caller enters the website with).
+ * (connectable() and named() alone add the id their caller enters the website with).
  */
 final readonly class SiteDirectory
 {
@@ -61,6 +61,21 @@ final readonly class SiteDirectory
             'status' => $site->status,
             'host' => Cast::string($site->getAttribute('host')),
         ];
+    }
+
+    /**
+     * The website an operator names on the command line, by its permanent code or a verified hostname.
+     * Null when there is none or it was removed. The id is for the caller's own Tenancy::enter.
+     *
+     * @return array{id: int, name: string}|null
+     */
+    public function named(string $codeOrHost): ?array
+    {
+        $given = mb_strtolower(trim($codeOrHost));
+        $site = Site::query()->where('code', $given)->first(['id', 'name'])
+            ?? Site::query()->find($this->sites->resolve($given)?->siteId, ['id', 'name']);
+
+        return $site === null ? null : ['id' => $site->id, 'name' => $site->name];
     }
 
     /**

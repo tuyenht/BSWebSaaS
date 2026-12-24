@@ -12004,5 +12004,6 @@
     "mcp.done.denied.line": "Claude Code did not receive any permission. You can close this page.",
     "admin.audit.act.mcp.connection.allowed": "Let Claude Code access the website",
     "admin.audit.act.mcp.connection.scopes_changed": "Changed what the Claude Code connection may do",
-    "admin.audit.act.mcp.connection.token_reused": "Claude Code access was used twice, ended"
+    "admin.audit.act.mcp.connection.token_reused": "Claude Code access was used twice, ended",
+    "admin.audit.act.mcp.connection.stopped": "Withdrew a Claude Code connection"
 }

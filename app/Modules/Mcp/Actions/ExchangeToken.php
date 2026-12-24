@@ -38,7 +38,7 @@ final readonly class ExchangeToken
     private const int NO_WEBSITE = 0;
 
     /** The server is made only when used: building it reads the signing key. */
-    public function __construct(private Tenancy $tenancy, private SiteDirectory $sites, private Container $container) {}
+    public function __construct(private Tenancy $tenancy, private SiteDirectory $sites, private EndTokens $tokens, private Container $container) {}
 
     /**
      * @param  array<string, string>  $given
@@ -112,10 +112,7 @@ final readonly class ExchangeToken
             return;
         }
 
-        $tokens = Passport::token()->newQuery()->where('client_id', $clientId);
-        $ended = Passport::refreshToken()->newQuery()->whereIn('access_token_id', (clone $tokens)->select('id'))->where('revoked', false)->update(['revoked' => true])
-            + (clone $tokens)->where('revoked', false)->update(['revoked' => true]);
-        if ($ended === 0) {
+        if ($this->tokens->of([$clientId]) === 0) {
             return;
         }
 

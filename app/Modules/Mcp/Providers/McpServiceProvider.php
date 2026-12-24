@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Mcp\Providers;
 
+use App\Modules\Identity\Events\PasswordChanged;
+use App\Modules\Mcp\Console\RevokeConnection;
+use App\Modules\Mcp\Listeners\StopConnectionsOfFormerMember;
+use App\Modules\Mcp\Listeners\StopConnectionsOnPasswordChange;
 use App\Modules\Mcp\OAuth\AccessTokenRepository;
 use App\Modules\Mcp\OAuth\AuthCodeRepository;
 use App\Modules\Mcp\OAuth\ClientRepository;
@@ -12,11 +16,13 @@ use App\Modules\Mcp\OAuth\RotatingRefreshTokenGrant;
 use App\Modules\Mcp\OAuth\S256AuthCodeGrant;
 use App\Modules\Mcp\OAuth\ScopeRepository;
 use App\Modules\Mcp\OAuth\TokenResponse;
+use App\Modules\Rbac\Events\SiteMembershipChanged;
 use App\Modules\Shared\Support\ClientAddress;
 use DateInterval;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Contracts\Encryption\Encrypter;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
@@ -88,8 +94,13 @@ final class McpServiceProvider extends ServiceProvider
         $this->loadRoutesFrom(__DIR__.'/../routes.php');
         View::addNamespace('mcp', __DIR__.'/../resources/views');
 
+        // Built by the request's own application when the event fires: named by class, the dispatcher would
+        // build them from the application Octane booted, which knows no website.
+        Event::listen(static fn (SiteMembershipChanged $event) => app(StopConnectionsOfFormerMember::class)->handle($event));
+        Event::listen(static fn (PasswordChanged $event) => app(StopConnectionsOnPasswordChange::class)->handle($event));
+
         if ($this->app->runningInConsole()) {
-            $this->commands([KeysCommand::class, PurgeCommand::class]);
+            $this->commands([KeysCommand::class, PurgeCommand::class, RevokeConnection::class]);
         }
     }
 

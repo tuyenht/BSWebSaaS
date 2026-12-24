@@ -12004,5 +12004,6 @@
     "mcp.done.denied.line": "Claude Code 没有获得任何权限。您可以关闭此页面。",
     "admin.audit.act.mcp.connection.allowed": "允许 Claude Code 访问网站",
     "admin.audit.act.mcp.connection.scopes_changed": "更改 Claude Code 连接的权限",
-    "admin.audit.act.mcp.connection.token_reused": "Claude Code 访问代码被重复使用，已作废"
+    "admin.audit.act.mcp.connection.token_reused": "Claude Code 访问代码被重复使用，已作废",
+    "admin.audit.act.mcp.connection.stopped": "撤销 Claude Code 连接"
 }

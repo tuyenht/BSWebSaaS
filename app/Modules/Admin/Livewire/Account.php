@@ -18,6 +18,7 @@ use App\Modules\Admin\Theme\AdminChromeResolver;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Actions\ConfirmIdentity;
 use App\Modules\Identity\Actions\IdentityCheck;
+use App\Modules\Identity\Events\PasswordChanged;
 use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
@@ -441,7 +442,10 @@ final class Account extends Component
 
         // Counted while the index still knows the old password; then the new one is saved.
         $others = $this->signOutOthersQuietly($user);
-        $user->forceFill(['password' => Hash::make($this->password)])->save();
+        DB::transaction(function () use ($user): void {
+            $user->forceFill(['password' => Hash::make($this->password)])->save();
+            event(new PasswordChanged($user));
+        });
         // A new session id with the new password: an id copied before the change is worth nothing.
         session()->regenerate(true);
         session()->put('password_hash_'.Cast::string(config('auth.defaults.guard')), $user->getAuthPassword());
