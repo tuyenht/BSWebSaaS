@@ -72,6 +72,9 @@ final class SiteSearch
     /** A weight that never matches (larger than any stored weight). */
     private const int NO_WEIGHT = 9;
 
+    /** @var array<string, list<int>> what openCounts() last counted, by website, language and words (this object lives for one request) */
+    private array $opened = [];
+
     public function __construct(
         private readonly CurrentSite $current,
         private readonly ThankYouPages $thankYou,
@@ -359,6 +362,11 @@ final class SiteSearch
         if ($open === '' || $counts === [] || min($counts) <= self::GATHER) {
             return $counts;
         }
+        // the suggestions ask for their rows, then for how many results the page lists
+        $asked = $this->current->id().'|'.$locale.'|'.implode(' ', $q->words);
+        if (isset($this->opened[$asked])) {
+            return $this->opened[$asked];
+        }
         $select = [];
         $bindings = [];
         foreach (array_keys($counts) as $i) {
@@ -368,7 +376,10 @@ final class SiteSearch
         }
         $row = (array) DB::selectOne('select '.implode(', ', $select), $bindings);
 
-        return array_map(static fn (int $i): int => Cast::int($row["n{$i}"] ?? 0), array_keys($counts));
+        $open = array_map(static fn (int $i): int => Cast::int($row["n{$i}"] ?? 0), array_keys($counts));
+        $this->opened = [$asked => $open];
+
+        return $open;
     }
 
     /**

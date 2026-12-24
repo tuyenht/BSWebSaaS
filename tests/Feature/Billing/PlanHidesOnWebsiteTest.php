@@ -37,6 +37,7 @@ use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteModule;
 use Carbon\CarbonInterface;
 use Illuminate\Bus\UniqueLock;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
@@ -584,6 +585,14 @@ it('finds the same open posts whichever of several common words is typed first',
             ->and(phwIn(fn (): array => app(SiteSearch::class)->countUpTo(SearchText::from($typed), 'vi', 51)))->toBe(['count' => 6, 'lower' => false])
             ->and(phwGet('/tim-kiem/goi-y?q='.urlencode($typed)))->toContain('/bai-cu-1"')->not->toContain(PHW_MARK);
     }
+
+    // the rows and their total are one request: the words are counted over the open posts once
+    $counted = 0;
+    DB::listen(static function (QueryExecuted $query) use (&$counted): void {
+        $counted += str_contains($query->sql, 'as bounded) as n0') ? 1 : 0;
+    });
+    expect(phwGet('/tim-kiem/goi-y?q='.urlencode('gamma delta')))->toContain('"total":6')
+        ->and($counted)->toBe(1);
 });
 
 it('walks a word common among open posts too past the newer hidden ones, page after page', function (): void {
