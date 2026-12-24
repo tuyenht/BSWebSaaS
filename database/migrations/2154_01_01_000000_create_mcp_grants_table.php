@@ -19,12 +19,6 @@ use Illuminate\Support\Facades\DB;
  *  - scopes: what it may do, a varchar[] like ai_models.capabilities (a short closed list, always read whole and
  *    never filtered on): one to three of `mcp:read`, `mcp:import`, `mcp:redirects` (CHECK; a NULL element is refused too);
  *  - created_at, last_used_at, revoked_at (timestamptz, D11);
- *  - code_traded_at: when the last one-time code of this connection was traded for tokens. Each consent gives
- *    one code, and trading it ends every token the application held before, so this is where the tokens in use
- *    now begin. A refresh token given out earlier belongs to an earlier consent: shown again, it is refused and
- *    nothing else ends (Mcp\Actions\ExchangeToken). Kept here because nothing else lasts as long as such a
- *    token can be shown, 365 days: the daily clean-up removes one-time codes a week after they end. NULL: no
- *    code was traded yet;
  *  - revoked_by_id: who stopped it, only on a stopped connection (CHECK), NULL when a command did, SET NULL
  *    should the account ever be deleted.
  *
@@ -34,7 +28,7 @@ use Illuminate\Support\Facades\DB;
  * newest first, keyset by (created_at, id), and deleting a website.
  *
  * RLS + FORCE, fail closed, like every website table. app_user: SELECT, INSERT, and UPDATE of only scopes,
- * code_traded_at, last_used_at, revoked_at and revoked_by_id; no DELETE. A RESTRICTIVE policy on top lets it change only a
+ * last_used_at, revoked_at and revoked_by_id; no DELETE. A RESTRICTIVE policy on top lets it change only a
  * connection that is not stopped, so a stop is final: a later UPDATE of that row changes 0 rows and raises
  * nothing (whoever stops a connection reads the row count), an upsert that meets it is an error, and SELECT
  * … FOR UPDATE does not return it. WITH CHECK (true) is what lets the stop itself through: without it the
@@ -60,7 +54,6 @@ return new class extends Migration
                 oauth_client_id uuid NOT NULL,
                 scopes          varchar(32)[] NOT NULL,
                 created_at      timestamptz NOT NULL DEFAULT now(),
-                code_traded_at  timestamptz NULL,
                 last_used_at    timestamptz NULL,
                 revoked_at      timestamptz NULL,
                 revoked_by_id   bigint NULL,
@@ -100,7 +93,7 @@ return new class extends Migration
                 IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
                     REVOKE ALL ON mcp_grants FROM app_user;
                     GRANT SELECT, INSERT ON mcp_grants TO app_user;
-                    GRANT UPDATE (scopes, code_traded_at, last_used_at, revoked_at, revoked_by_id) ON mcp_grants TO app_user;
+                    GRANT UPDATE (scopes, last_used_at, revoked_at, revoked_by_id) ON mcp_grants TO app_user;
                 END IF;
             END
             $do$;
