@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Mcp\Providers;
 
 use App\Modules\Identity\Events\PasswordChanged;
+use App\Modules\Mcp\Console\PruneApplications;
 use App\Modules\Mcp\Console\RevokeConnection;
 use App\Modules\Mcp\Listeners\StopConnectionsOfFormerMember;
 use App\Modules\Mcp\Listeners\StopConnectionsOnPasswordChange;
@@ -100,7 +101,7 @@ final class McpServiceProvider extends ServiceProvider
         Event::listen(static fn (PasswordChanged $event) => app(StopConnectionsOnPasswordChange::class)->handle($event));
 
         if ($this->app->runningInConsole()) {
-            $this->commands([KeysCommand::class, PurgeCommand::class, RevokeConnection::class]);
+            $this->commands([KeysCommand::class, PurgeCommand::class, RevokeConnection::class, PruneApplications::class]);
         }
     }
 
