@@ -459,6 +459,28 @@ it('saves the language picked in the top bar as the member\'s own', function ():
     expect($user->fresh()->preferences['locale'])->toBe('ja');
 });
 
+it('saves the language picked on the platform console too, and ignores a value that is no text', function (): void {
+    $user = accountMember();
+
+    $this->actingAs($user)->get('http://platform.bswebsaas.test/locale?set=zh', ['X-Livewire-Navigate' => '1'])->assertRedirect();
+    $this->actingAs($user)->get('http://platform.bswebsaas.test/locale?set[]=ja', ['X-Livewire-Navigate' => '1'])->assertRedirect();
+
+    expect($user->fresh()->preferences['locale'] ?? null)->toBe('zh')
+        ->and(session('locale'))->toBe('zh');
+});
+
+it('does not save a language for a session opened under a password the member no longer has', function (string $address): void {
+    $user = accountMember();
+    $old = $user->getAuthPassword();
+    $user->forceFill(['password' => 'A-new-password-261224'])->save();
+
+    $this->actingAs($user->fresh())->withSession(['password_hash_web' => $old])
+        ->get($address, ['X-Livewire-Navigate' => '1'])->assertRedirect();
+
+    expect($user->fresh()->preferences['locale'] ?? null)->toBeNull();
+    $this->assertGuest();
+})->with(['http://a.test/admin/locale?set=ja', 'http://platform.bswebsaas.test/locale?set=ja']);
+
 it('changes this session only when the language address is opened without the admin\'s own link', function (): void {
     // A plain GET can be fired from another site (an <img>), so it must not write the account.
     $user = accountMember(attributes: ['preferences' => ['locale' => 'en']]);

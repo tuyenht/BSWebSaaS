@@ -138,16 +138,20 @@ it('names the reader’s language on every mail sent to a bare address', functio
     $sends = 0;
     foreach (Finder::create()->files()->name('*.php')->in(app_path()) as $file) {
         $code = $file->getContents();
-        $here = substr_count($code, "Notification::route('mail'");
-        $sends += $here;
-        if ($here <= substr_count($code, '->locale(')) {
-            continue; // each send names it (or there is none)
-        }
-        preg_match_all('/new (\w+)\(/', $code, $made);
-        foreach (array_unique($made[1]) as $class) {
-            foreach (glob(app_path("Modules/*/Notifications/{$class}.php")) ?: [] as $path) {
-                if (! str_contains((string) file_get_contents($path), '$this->locale = ')) {
-                    $silent[] = $class;
+        // each send on its own: the statement itself, and the code that made its notice in the same method
+        foreach (array_slice(explode("Notification::route('mail'", $code), 1) as $n => $after) {
+            $sends++;
+            $before = implode("Notification::route('mail'", array_slice(explode("Notification::route('mail'", $code), 0, $n + 1));
+            $method = substr($before, (int) strrpos($before, ' function ')).substr($after, 0, (int) strpos($after, ';'));
+            if (str_contains($method, '->locale(')) {
+                continue;
+            }
+            preg_match_all('/new (\w+)\(/', $code, $made);
+            foreach (array_unique($made[1]) as $class) {
+                foreach (glob(app_path("Modules/*/Notifications/{$class}.php")) ?: [] as $path) {
+                    if (! str_contains((string) file_get_contents($path), '$this->locale = ')) {
+                        $silent[] = $file->getFilename().': '.$class;
+                    }
                 }
             }
         }

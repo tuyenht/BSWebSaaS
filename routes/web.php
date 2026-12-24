@@ -166,8 +166,10 @@ Route::domain((string) config('tenancy.platform_host'))
         })->name('platform.verification.verify');
 
         // Switch UI locale on the platform console — mirrors admin.locale so the shared auth
-        // layout's language switcher (AdminPlane::route('locale')) resolves on this plane too.
-        Route::get('/locale', LocaleSwitchController::class)->name('platform.locale');
+        // layout's language switcher (AdminPlane::route('locale')) resolves on this plane too. It saves a
+        // signed-in member's pick to their account, so a session that was ended may not use it.
+        Route::get('/locale', LocaleSwitchController::class)
+            ->middleware(['auth.session', TrackSignedInDevice::class])->name('platform.locale');
 
         // The console host's front page: a signed-in member goes on to the console; a visitor (and the
         // Google/Facebook app reviews, which need a public page saying what the app is) gets the intro.
@@ -384,8 +386,9 @@ Route::prefix(config('admin.prefix', 'admin'))
             return redirect()->route('admin.login')->with('status', __('auth.email_verified'));
         })->name('admin.verification.verify');
 
-        // Switch UI locale (the language switcher links here).
-        Route::get('/locale', LocaleSwitchController::class)->name('admin.locale');
+        // Switch UI locale (the language switcher links here); same guard as on the console.
+        Route::get('/locale', LocaleSwitchController::class)
+            ->middleware(['auth.session', TrackSignedInDevice::class])->name('admin.locale');
     });
 
 // ── Tenant admin plane — protected (auth + tenant context + site membership). A free trial paused as
