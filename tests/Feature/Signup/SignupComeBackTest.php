@@ -158,7 +158,7 @@ function sbBeforeProof(string $email): array
 {
     $GLOBALS['sbSession'] = null;
     sbSend('GET', '/dang-ky')->assertOk();
-    $mails = fn (): int => collect(Notification::sentNotifications())->flatten(2)->count();
+    $mails = fn (): int => collect(Notification::sentNotifications())->flatten(3)->count(); // by recipient's class, key, mail class
     $before = $mails();
     $told = [];
     $post = function (string $path, array $data) use (&$told, $email): TestResponse {
@@ -424,8 +424,8 @@ it('goes by the website there is when the run that failed was for another addres
         ->assertJsonPath('reason', ['provisioning' => 'error', 'active' => null, 'paused' => 'paused'][$status])
         ->assertJsonPath('hostname', $status === 'paused' ? null : 'tanphat-moi.platform.test');
     $page = sbPage();
-    // the owner, the websites, then the website there is and its address
-    expect(countQueries(fn () => sbPage()))->toBeLessThanOrEqual(6);
+    // the owner, the websites, the website there is, then (for a new run) it again with its address
+    expect(countQueries(fn () => sbPage()))->toBeLessThanOrEqual(5);
 
     if ($status === 'provisioning') {
         expect(sbText($page))->toContain('tanphat-moi.platform.test')->not->toContain('tanphat.platform.test')
@@ -669,8 +669,8 @@ it('counts the half hour of that link from the proof of the email, not from the 
     expect($made['at'])->toBe(now()->getTimestamp())
         ->and($made['at'] - $made['proved'])->toBeGreaterThanOrEqual(40 * 60)
         ->and(app(PendingSignups::class)->provedAt($left))->toBeNull();
-    // greeted as someone who came back all the same
-    expect(sbText(sbPage()))->toContain(__('signup.page.progress.back_lead'));
+    // greeted as someone who came back all the same; the run queued 34 minutes ago was lost on the way
+    expect(sbText(sbPage()))->toContain(__('signup.page.progress.back_failed'));
 
     spRun(spJob($customer));
     expect(sbPage()->getContent())->not->toContain('action="'.route('signup.handoff').'"')
