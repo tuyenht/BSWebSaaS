@@ -1,0 +1,18 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Identity\Passkeys;
+
+use App\Modules\Identity\Models\User;
+
+/** What PasskeyService::verifyPrimary() made of an answer: the member it proves, only when Passed. */
+final readonly class PasskeyProof
+{
+    /** @param  bool  $deviceBound  the passkey cannot be copied to another device, by its record and by this answer */
+    public function __construct(
+        public PasskeyCheck $check,
+        public ?User $user = null,
+        public bool $deviceBound = false,
+    ) {}
+}
