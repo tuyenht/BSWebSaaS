@@ -834,7 +834,7 @@ it('deletes from the editor\'s ⋮ with the list\'s question and message, unsave
 it('asks again in the editor when leads came in, and switches off instead with undo and nothing left unsaved', function (): void {
     $manager = blockLibraryUser(1, 'admin');
     $form = deletableForm(1, 'bao-gia', 'Yêu cầu báo giá', leads: 1);
-    $status = fn (): string => (string) DB::connection('pgsql_admin')->table('forms')->where('id', $form->id)->value('status');
+    $status = fn (): string => (string) Form::query()->whereKey($form->id)->value('status');
 
     app(Tenancy::class)->enter(1, function () use ($manager, $form, $status): void {
         $page = Livewire::actingAs($manager)->test(FormEditor::class, ['ulid' => $form->ulid])->call('askDelete', $form->ulid);
@@ -900,7 +900,7 @@ it('deletes only the form the editor has open, never the system form, and leaves
 it('keeps «Hoàn tác» in the editor to what the message on the screen says', function (): void {
     $manager = blockLibraryUser(1, 'admin');
     $form = deletableForm(1, 'bao-gia', 'Yêu cầu báo giá', leads: 1);
-    $status = fn (): string => (string) DB::connection('pgsql_admin')->table('forms')->where('id', $form->id)->value('status');
+    $status = fn (): string => (string) Form::query()->whereKey($form->id)->value('status');
 
     app(Tenancy::class)->enter(1, function () use ($manager, $form, $status): void {
         // a field taken out, then the question asked again: that message offers nothing to undo
