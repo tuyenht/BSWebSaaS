@@ -353,7 +353,7 @@ final readonly class ScheduledSubPages
         $ids = [];
         $reached = [$page->id => true];
         foreach (array_merge([], ...($levels ?? [])) as $sub) { // level by level: a page comes after its parent
-            if (! $sub->trashed() && isset($reached[$sub->parent_id])) {
+            if (! $sub->trashed() && $sub->parent_id !== null && isset($reached[$sub->parent_id])) {
                 $reached[$sub->id] = true;
             }
             if ($sub->status === 'scheduled' && ($sub->trashed() || isset($reached[$sub->id]))) {
