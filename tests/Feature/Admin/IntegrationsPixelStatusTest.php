@@ -84,7 +84,7 @@ it('counts no weight and no data for a pixel nobody gets, and explains a consent
     ipsPage(function (Testable $page): void {
         $board = $page->viewData('board');
 
-        expect([$board['kb'], $board['cats'], $board['marketingOn']])->toBe([0, [], false]);
+        expect([$board['kb'], $board['cats']])->toBe([0, []]);
         $page->assertSee('Website đang tắt hỏi đồng ý cookie nên mã Meta Pixel (Facebook) và TikTok Pixel không chạy với khách nào. Bật hỏi đồng ý để dùng các mã này.')
             ->assertSee(__('admin.int.sec_consent_idle'))->assertDontSee(__('admin.int.sec_consent_on'));
 
@@ -184,4 +184,18 @@ it('words the consent line and both boxes by what runs for a visitor who was not
     }
 
     return $cases;
+});
+
+it('says in the row of Google Ads that no visitor gets it while the website does not ask', function (): void {
+    $admin = ipsSaved(true, 'mode');
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        $page = Livewire::actingAs($admin)->test(IntegrationsSettings::class)->call('toggle', 'gads')->set('ids.gads', 'AW-123456789');
+
+        expect(ipsStatus($page, 'gads'))->toBe('Đã kết nối · chạy phía trình duyệt')
+            ->and(ipsStatus($page->set('consentMode', 'strict'), 'gads'))->toBe('Đã kết nối · chạy phía trình duyệt')
+            ->and(ipsStatus($page->set('consentMode', 'off'), 'gads'))->toBe('Đã lưu mã · chờ bật xin phép khách')
+            // its id is asked for first
+            ->and(ipsStatus($page->set('ids.gads', ''), 'gads'))->toBe(__('admin.int.status_wait'));
+    });
 });

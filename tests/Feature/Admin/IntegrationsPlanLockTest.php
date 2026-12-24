@@ -516,7 +516,7 @@ it('marks every saved tool as paused on a plan without the tools and leaves them
         expect(iplRow($page->html(), 'server'))->toContain('data-paused-chip')->not->toContain(e(__('admin.int.server_badge_title')));
 
         $board = $page->viewData('board');
-        expect([$board['kb'], $board['cats'], $board['origins'], $board['marketingOn'], $board['hint']])->toBe([0, [], [], false, null]);
+        expect([$board['kb'], $board['cats'], $board['origins'], $board['hint']])->toBe([0, [], [], null]);
 
         // asking is off and the plan lets no tool run: nothing to warn of
         $page->assertSee(__('admin.int.sec_consent_none'))->assertDontSee(__('admin.int.consent_ga_unasked'))->assertDontSee(__('admin.int.sec_consent_on'));
