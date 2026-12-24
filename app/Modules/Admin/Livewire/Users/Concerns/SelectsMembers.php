@@ -181,7 +181,8 @@ trait SelectsMembers
             });
         } catch (AuthorizationException) {
             $locked = $this->lockReason();
-            $left = $this->pickedTouchable()->pluck('ulid');
+            $members = $this->pickedMembers();
+            $left = $this->pickedTouchable($members)->pluck('ulid');
             if ($locked === null && $left->isEmpty()) {
                 // raised above the actor's reach meanwhile: nobody ticked is left for the panel to change
                 $this->closePanel();
@@ -189,7 +190,7 @@ trait SelectsMembers
 
                 return;
             }
-            $raised = $targets->whereNotIn('ulid', $left)->implode('name', ', ');
+            $raised = $targets->whereIn('ulid', $members->pluck('ulid'))->whereNotIn('ulid', $left)->implode('name', ', ');
             $this->panelError = $locked ?? ($raised !== '' ? __('admin.members.bulk_raised', ['names' => $raised]) : __('admin.role_change_denied'));
 
             return;
