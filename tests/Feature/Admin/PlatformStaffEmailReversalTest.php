@@ -6,7 +6,10 @@ use App\Modules\Admin\Support\SupportSessions;
 use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Actions\AcceptPlatformInvitation;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Exceptions\PlatformStaffRejectedException;
+use App\Modules\Rbac\Models\PlatformInvitation;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -22,6 +25,7 @@ use Illuminate\Support\Str;
  * Taking back the account of a platform staff member after its sign-in email was changed: the support
  * sessions it started as other people end with it, a support link it issued before opens nothing, and
  * without an authenticator app of its own the account is not handed to whoever reads the earlier mailbox.
+ * The invitations to the staff it sent around the change are withdrawn.
  */
 
 const PSER_UA = 'Mozilla/5.0 (support desk)';
@@ -29,7 +33,7 @@ const PSER_UA = 'Mozilla/5.0 (support desk)';
 beforeEach(function (): void {
     truncateRbac();
     seedTenancy();
-    DB::connection('pgsql_admin')->statement('truncate email_change_reversals, audit_logs, site_notifications restart identity cascade');
+    DB::connection('pgsql_admin')->statement('truncate email_change_reversals, audit_logs, site_notifications, platform_invitations restart identity cascade');
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     app(PlatformAccess::class)->forgetMemo();
@@ -241,4 +245,99 @@ it('decides about staff by the role the account has now, not by an earlier answe
     $platform->onPlatform(fn () => $user->fresh()->assignRole('support'));
 
     expect(app(EmailChangeReversals::class)->use((string) $token)?->outcome)->toBe(EmailReversalOutcome::StaffWithoutApp);
+});
+
+// ── invitations to the staff the account sent ────────────────────────────────
+
+/** An open invitation to the staff $by sent at $sentAt; its link's token is the address. */
+function pserInvite(User $by, string $to, mixed $sentAt, array $with = []): PlatformInvitation
+{
+    return PlatformInvitation::query()->create([
+        'email' => $to, 'role' => 'billing', 'token_hash' => PlatformInvitation::hashToken($to), 'invited_by' => $by->id,
+        'sent_at' => $sentAt, 'expires_at' => now()->addDays(7), ...$with,
+    ]);
+}
+
+/** @return list<string> the addresses whose invitation still waits for an answer */
+function pserOpenInvitations(): array
+{
+    return PlatformInvitation::query()->whereNull('accepted_at')->whereNull('revoked_at')->orderBy('email')->pluck('email')->all();
+}
+
+it('withdraws at once the invitations to the staff the account sent from the line on, in one statement and on one record', function (?int $appDays, EmailReversalOutcome $outcome): void {
+    $this->freezeSecond();
+    $staff = pserPerson('super_admin', $appDays);
+    $colleague = pserPerson('super_admin');
+    $line = now()->subHours(EmailChangeReversals::LOOKBACK_HOURS);
+    $first = $staff->email;
+    $token = (string) pserMove($staff, pserAddress());
+    pserInvite($staff, 'at-the-line@example.test', $line);
+    pserInvite($staff, 'after@example.test', now(), ['role' => 'support']);
+    pserInvite($staff, 'sent-again@example.test', now()->subHour(), ['created_at' => now()->subDays(20)]);
+    pserInvite($staff, 'expired@example.test', now()->subHours(2), ['expires_at' => now()->subHour()]);
+    pserInvite($staff, 'older@example.test', $line->copy()->subSecond());
+    pserInvite($colleague, 'of-a-colleague@example.test', now());
+    $joined = pserInvite($staff, 'joined@example.test', now(), ['accepted_at' => now()]);
+    $gone = pserInvite($staff, 'gone@example.test', now(), ['revoked_at' => now()->subHour()]);
+
+    $updates = 0;
+    DB::listen(function ($query) use (&$updates): void {
+        $updates += (int) str_starts_with(ltrim($query->sql), 'update platform_invitations');
+    });
+    expect(app(EmailChangeReversals::class)->use($token)?->outcome)->toBe($outcome);
+
+    expect(pserOpenInvitations())->toBe(['of-a-colleague@example.test', 'older@example.test'])
+        ->and($updates)->toBe(1)
+        ->and($joined->fresh()->revoked_at)->toBeNull()
+        ->and($gone->fresh()->revoked_at?->equalTo(now()->subHour()))->toBeTrue()
+        ->and(fn () => app(AcceptPlatformInvitation::class)->find('after@example.test'))->toThrow(PlatformStaffRejectedException::class, 'revoked');
+
+    $row = AuditLog::query()->where('action', 'platform.staff.invitation_revoked')->sole();
+    expect($row->site_id)->toBeNull()
+        ->and($row->actor_id)->toBe($staff->id)
+        ->and($row->actor_label)->toBe($outcome === EmailReversalOutcome::Restored ? $first : $staff->email)
+        ->and($row->auditable_id)->toEqual($staff->id)
+        ->and($row->meta['via'])->toBe('account_taken_back')
+        ->and(explode(', ', $row->meta['role']))->toEqualCanonicalizing(['billing', 'support'])
+        ->and(collect($row->meta['invitations'])->pluck('role', 'email')->sortKeys()->all())->toBe([
+            'after@example.test' => 'support', 'at-the-line@example.test' => 'billing',
+            'expired@example.test' => 'billing', 'sent-again@example.test' => 'billing',
+        ]);
+})->with([
+    'the address goes back' => [30, EmailReversalOutcome::Restored],
+    'the address is withheld' => [null, EmailReversalOutcome::StaffWithoutApp],
+]);
+
+it('writes nothing about invitations when the account sent none', function (): void {
+    pserInvite(pserPerson('super_admin'), 'of-a-colleague@example.test', now());
+
+    app(EmailChangeReversals::class)->use((string) pserMove(pserPerson('super_admin'), pserAddress()));
+
+    expect(pserOpenInvitations())->toBe(['of-a-colleague@example.test'])
+        ->and(AuditLog::query()->where('action', 'platform.staff.invitation_revoked')->exists())->toBeFalse();
+});
+
+it('withdraws them on a website\'s page too, as rows of no website', function (): void {
+    $staff = pserPerson('super_admin');
+    $token = (string) pserMove($staff, pserAddress());
+    pserInvite($staff, 'after@example.test', now());
+
+    app(Tenancy::class)->enter(1, fn () => app(EmailChangeReversals::class)->use($token));
+
+    expect(pserOpenInvitations())->toBe([])
+        ->and(AuditLog::query()->where('action', 'platform.staff.invitation_revoked')->sole()->site_id)->toBeNull();
+});
+
+it('leaves an account support gives an address again with its older invitations alone', function (): void {
+    $staff = pserPerson('super_admin');
+    $token = (string) pserMove($staff, pserAddress());
+    pserInvite($staff, 'after@example.test', now());
+    pserInvite($staff, 'older@example.test', now()->subHours(EmailChangeReversals::LOOKBACK_HOURS + 1));
+    app(EmailChangeReversals::class)->use($token);
+
+    $this->artisan('account:give-address', ['account' => $staff->ulid, 'email' => pserAddress(), '--by' => 'Support desk', '--reason' => 'checked on the phone', '--yes' => true])
+        ->assertSuccessful();
+
+    expect(pserOpenInvitations())->toBe(['older@example.test'])
+        ->and(AuditLog::query()->where('action', 'platform.staff.invitation_revoked')->count())->toBe(1);
 });
