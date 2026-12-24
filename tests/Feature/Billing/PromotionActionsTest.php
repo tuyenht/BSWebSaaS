@@ -512,7 +512,7 @@ it('says in words on the audit screen what state a promotion was in before a sav
     praSave($staff, $ulid, budgetVnd: null, code: 'MAMOI');
     app()->setLocale($locale);
     $line = AuditLog::query()->where('action', 'billing.promotion.updated')->sole();
-    $page = Livewire::actingAs($super)->test(AuditIndex::class)->call('openDetail', $line->ulid)->assertSeeInOrder([$label, $words]);
+    $page = Livewire::actingAs($super)->test(AuditIndex::class)->call('openDetail', $line->ulid)->assertSeeHtmlInOrder([$label, $words]);
     $text = preg_replace('/\s+/u', ' ', strip_tags(preg_replace('/<(script|style)\b.*?<\/\1>/su', '', $page->html())));
 
     expect($line->meta['was_status'])->toBe($was)
