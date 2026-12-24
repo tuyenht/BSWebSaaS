@@ -18,6 +18,7 @@ use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use Illuminate\Support\Js;
+use Illuminate\Support\Number;
 use Livewire\Livewire;
 
 /*
@@ -242,20 +243,63 @@ it('counts the page in «Trang này» from the form in hand and says when it is 
         $bytes = strlen((string) json_encode($blocks, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
 
         $c = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])
-            ->assertViewHas('builder', fn (array $b): bool => $b['count'] === 2 && $b['kb'] === (int) ceil($bytes / 1024) && $b['over'] === false
+            ->assertViewHas('builder', fn (array $b): bool => $b['count'] === 2 && $b['kb'] === (string) Number::format($bytes / 1024, precision: 1, locale: app()->getLocale()) && $b['over'] === false
                 && $b['maxBlocks'] === ValidPageJson::MAX_BLOCKS && $b['maxKb'] === 256)
             ->assertSeeHtml('data-pb-count="2"')
             ->assertSee('2 / 100')
-            ->assertDontSee(__('entries.pb.page_over', ['blocks' => 100, 'kb' => 256]));
+            ->assertDontSee(__('entries.pb.page_over'));
 
         // what is typed counts before it is saved
         $c->call('addBlock', 'hero')->assertViewHas('builder', fn (array $b): bool => $b['count'] === 3)->assertSee('3 / 100');
 
         $c->set('blocks', array_fill(0, ValidPageJson::MAX_BLOCKS + 1, ['type' => 'hero', 'props' => ['heading' => 'x']]))
             ->assertViewHas('builder', fn (array $b): bool => $b['over'] === true)
-            ->assertSee(__('entries.pb.page_over', ['blocks' => 100, 'kb' => 256]));
+            ->assertSee(__('entries.pb.page_over'));
 
-        $c->set('blocks', [])->assertViewHas('builder', fn (array $b): bool => $b['count'] === 0 && $b['kb'] === 0);
+        $c->set('blocks', [])->assertViewHas('builder', fn (array $b): bool => $b['count'] === 0 && $b['pct'] === 0);
+    });
+});
+
+it('draws how full the page is, amber from 80 % and red past what a save accepts', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.create', 'entries.edit.any']);
+        $page = pbPage($editor);
+        $c = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid]);
+        $filled = fn (float $share): array => [['type' => 'hero', 'props' => ['heading' => str_repeat('a', (int) (ValidPageJson::MAX_BYTES * $share))]]];
+
+        $c->set('blocks', $filled(0.79))
+            ->assertViewHas('builder', fn (array $b): bool => $b['pct'] === 79)
+            ->assertSee('Đã dùng 79%')
+            ->assertSeeHtml('aria-valuenow="79"')
+            ->assertSeeHtml('rounded-full bg-primary-text')
+            ->assertDontSeeHtml('rounded-full bg-warning-text');
+
+        $c->set('blocks', $filled(0.80))
+            ->assertSee('Đã dùng 80%')
+            ->assertSeeHtml('rounded-full bg-warning-text')
+            ->assertDontSee('Trang đã quá dài');
+
+        $c->set('blocks', $filled(1.01))
+            ->assertSee('Đã dùng 100%')
+            ->assertSeeHtml('rounded-full bg-danger-text')
+            ->assertSee('Trang đã quá dài nên chưa lưu được. Bớt vài khối hoặc rút ngắn chữ.');
+    });
+});
+
+it('says under each colour set whether its heading, text and button can be read', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.create', 'entries.edit.any']);
+        SiteSetting::create(['group_name' => 'theme', 'key' => 'tokens', 'value' => ['surface' => '#ffffff', 'ink' => '#111111', 'body' => '#cccccc']]);
+        $page = pbPage($editor, [['type' => 'cta', 'props' => ['heading' => 'Một']]]);
+
+        Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])
+            ->assertViewHas('schemeColours', fn (array $sets): bool => $sets['light']['readable'] === false && $sets['dark']['readable'] === true)
+            ->assertSee('Khó đọc')
+            ->assertSee('Dễ đọc');
     });
 });
 

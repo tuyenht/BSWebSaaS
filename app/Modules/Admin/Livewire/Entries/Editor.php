@@ -136,6 +136,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Lang;
 use Illuminate\Support\Js;
 use Illuminate\Support\MessageBag;
+use Illuminate\Support\Number;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -4942,7 +4943,7 @@ final class Editor extends Component
      * no query), the frame's address, and the theme link for a member who may change the website's look.
      *
      * @param  array{body: string, save: string, discard: string, method: string|null}  $leave
-     * @return array{host: string, address: string, note: string|null, live: bool, save: string|null, count: int, kb: int, over: bool, maxBlocks: int, maxKb: int, preview: string|null, theme: string|null}
+     * @return array{host: string, address: string, note: string|null, live: bool, save: string|null, count: int, kb: string, pct: int, over: bool, maxBlocks: int, maxKb: int, preview: string|null, theme: string|null}
      */
     private function builderShell(?Entry $liveRow, array $leave): array
     {
@@ -4963,7 +4964,8 @@ final class Editor extends Component
             'live' => $live,
             'save' => $leave['method'],
             'count' => count($body),
-            'kb' => $bytes === 0 ? 0 : max(1, (int) ceil($bytes / 1024)),
+            'kb' => (string) Number::format($bytes / 1024, precision: 1, locale: app()->getLocale()),
+            'pct' => min(100, (int) round($bytes * 100 / ValidPageJson::MAX_BYTES)),
             'over' => count($body) > ValidPageJson::MAX_BLOCKS || $bytes > ValidPageJson::MAX_BYTES,
             'maxBlocks' => ValidPageJson::MAX_BLOCKS,
             'maxKb' => intdiv(ValidPageJson::MAX_BYTES, 1024),
