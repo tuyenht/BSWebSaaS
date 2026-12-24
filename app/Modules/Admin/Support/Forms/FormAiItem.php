@@ -33,7 +33,8 @@ use InvalidArgumentException;
  * with its log entry), under the form's row lock: visitors read it at once, as they read any saved form.
  * A text the AI did not answer stays empty, so visitors keep reading the main language there. A version
  * that already holds a text over its box's limit is refused before the call (unstorable()). Until that
- * version is saved from the editor, with or without an edit, it is marked «AI vừa dịch — chưa kiểm».
+ * version is saved from an editor that shows all its texts, with or without an edit, it is marked «AI vừa
+ * dịch — chưa kiểm».
  *
  * @phpstan-import-type Saved from AiTranslatable
  * @phpstan-import-type Segment from AiTranslatable
@@ -47,6 +48,7 @@ final readonly class FormAiItem implements AiFillsMissing
         'size' => 'form_builder.ai.err_size',
         'filled' => 'form_builder.ai.none',
         'left' => 'form_builder.ai.r_left',
+        'cut' => 'form_builder.ai.r_cut',
     ];
 
     public function __construct(private Form $form) {}
@@ -232,7 +234,8 @@ final readonly class FormAiItem implements AiFillsMissing
         return [
             'head' => Cast::string(__('entries.ai.r_prose', ['lang' => LangBar::name($to), 'texts' => count($byId)])),
             'left' => count($saved['segments']) - count($byId),
-            'tail' => $cut > 0 ? [Cast::string(__('form_builder.ai.r_cut', ['count' => $cut]))] : [],
+            'tail' => [],
+            'cut' => $cut,
         ];
     }
 

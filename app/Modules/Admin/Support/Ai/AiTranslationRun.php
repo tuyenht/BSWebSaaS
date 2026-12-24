@@ -511,17 +511,24 @@ final readonly class AiTranslationRun
 
         $written = $item->write($from, $to, $saved, $values, $byId, $fieldsDone, $filled);
 
-        $lines = [$written['head']];
+        $cut += $written['cut'] ?? 0;
         $left = $written['left'] + (count($fields) - $fieldsDone);
-        if ($left > 0) {
-            $lines[] = Cast::string(__($item instanceof AiFillsMissing ? $item->words('left') : 'entries.ai.r_left', ['count' => $left, 'lang' => $fromName]));
-        }
-        if ($cut > 0) {
-            $lines[] = Cast::string(__($item->words('cut'), ['count' => $cut, 'max' => $max]));
-        }
-        array_push($lines, ...$written['tail']);
+        $locale = app()->getLocale(); // the member's own, also for the mark written after the commit
+        $report = static function (int $cut) use ($item, $written, $left, $fromName, $max, $locale): array {
+            $lines = [$written['head']];
+            if ($left > 0) {
+                $lines[] = Cast::string(__($item instanceof AiFillsMissing ? $item->words('left') : 'entries.ai.r_left', ['count' => $left, 'lang' => $fromName], $locale));
+            }
+            if ($cut > 0) {
+                $lines[] = Cast::string(__($item->words('cut'), ['count' => $cut, 'max' => $max], $locale));
+            }
+
+            return [...$lines, ...$written['tail']];
+        };
+        $lines = $report($cut);
         $key = $item->markKey(app(CurrentSite::class)->id(), $to);
-        DB::afterCommit(static fn () => self::putMark($key, $from, $lines));
+        $adds = $item instanceof AiFillsMissing;
+        DB::afterCommit(static fn () => self::putMark($key, $from, $report, $cut, $adds));
 
         $remaining = AiWordQuota::charged($state, $charged)['left'];
 
@@ -611,11 +618,20 @@ final readonly class AiTranslationRun
         return ($item->filled()[$locale] ?? 0) > 0;
     }
 
-    /** @param  list<string>  $lines */
-    private static function putMark(string $key, string $from, array $lines): void
+    /**
+     * Marks a version with its report. With $adds (AiFillsMissing) the texts shortened by earlier runs
+     * count too while their mark is still there: nobody has read them yet. What those runs left empty
+     * was sent again, so the last run's own line says it.
+     *
+     * @param  Closure(int): list<string>  $report  the lines of the report, from how many texts were shortened
+     */
+    private static function putMark(string $key, string $from, Closure $report, int $cut, bool $adds): void
     {
         try {
-            Cache::put($key, ['from' => $from, 'lines' => $lines], self::MARK_TTL);
+            if ($adds) {
+                $cut += Cast::int(Cast::arr(Cache::get($key))['cut'] ?? null);
+            }
+            Cache::put($key, ['from' => $from, 'lines' => $report($cut)] + ($adds ? ['cut' => $cut] : []), self::MARK_TTL);
         } catch (Throwable $e) {
             report($e);
         }

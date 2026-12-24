@@ -283,6 +283,112 @@ it('keeps the mark at «Lưu» when texts were added after the page opened, and 
     });
 });
 
+it('keeps the AI texts and their mark when a tab opened before the AI ran saves an edit', function (): void {
+    faiOn();
+    $member = faiMember();
+    [$form, $c] = app(Tenancy::class)->enter(1, function () use ($member): array {
+        faiLanguages('en');
+        $form = faiForm();
+        $c = faiOpen($member, $form, 'en');
+        faiOpen($member, $form)->call('aiTranslatePart', 'en');
+
+        return [$form, $c];
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($form, $c): void {
+        // what the open page shows: the three texts the version had, its other boxes empty
+        expect($c->get('success'))->toBe('')->and($c->get('aiMarks'))->toBe([])
+            ->and(faiVersion($form, 'en')['success'])->toStartWith('EN:');
+        $c->set('name', 'Ask for a quote')->set('fields.1.choices', "\nAluminum")->call('save')->assertHasNoErrors();
+
+        expect(faiVersion($form, 'en'))->toBe([
+            'name' => 'Ask for a quote',
+            'success' => "EN: Cảm ơn bạn!\nChúng tôi gọi lại ngay.",
+            'labels' => ['name' => 'Name', 'material' => 'EN: Vật liệu', 'consent' => ''],
+            'choices' => ['EN: Thép không gỉ', 'Aluminum', 'EN: Đồng đỏ'],
+        ])
+            ->and($c->get('toastMsg'))->toBe(__('form_builder.toast_read_new'))
+            ->and($c->get('toastTone'))->toBe('info')
+            ->and(array_keys($c->get('aiMarks')))->toBe(['en'])
+            ->and(faiKind($c, 'en'))->toBe('ai')
+            // the page shows what is stored
+            ->and($c->get('success'))->toBe("EN: Cảm ơn bạn!\nChúng tôi gọi lại ngay.")
+            ->and($c->get('fields')[1]['label'])->toBe('EN: Vật liệu')
+            ->and($c->get('fields')[1]['choices'])->toBe("EN: Thép không gỉ\nAluminum\nEN: Đồng đỏ")
+            ->and($c->instance()->changeCount())->toBe(0);
+
+        $c->call('save')->assertHasNoErrors();
+        expect($c->get('toastMsg'))->toBe(__('form_builder.toast_saved'))
+            ->and($c->get('aiMarks'))->toBe([])
+            ->and(array_keys(FormAiItem::marks($form->ulid, ['en'])))->toBe([]);
+    });
+});
+
+it('says both that a typed choice line was left out and that there are new texts to read', function (): void {
+    faiOn();
+    $member = faiMember();
+    [$form, $c] = app(Tenancy::class)->enter(1, function () use ($member): array {
+        faiLanguages('en');
+        $form = faiForm();
+        $c = faiOpen($member, $form, 'en')->set('fields.1.choices', "\nAluminium\nCopper");
+        faiOpen($member, $form)->set('fields.1.choices', "Thép không gỉ\nNhôm")->call('save')->assertHasNoErrors();
+        faiOpen($member, $form)->call('aiTranslatePart', 'en');
+
+        return [$form, $c];
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($form, $c): void {
+        $c->call('save')->assertHasNoErrors();
+        expect($c->get('toastMsg'))->toBe(trans_choice('form_builder.toast_saved_dropped', 1, ['n' => 1, 'lang' => 'Tiếng Việt']).' '.__('form_builder.toast_read_new'))
+            ->and($c->get('toastTone'))->toBe('info')
+            ->and(faiKind($c, 'en'))->toBe('ai')
+            ->and(faiVersion($form, 'en')['choices'])->toBe(['EN: Thép không gỉ', 'Aluminium']);
+    });
+});
+
+it('keeps saying what an earlier run shortened while nobody has read it, and no longer what a later run filled', function (): void {
+    $long = str_repeat('long answer ', 60);
+    $member = faiMember();
+    $form = app(Tenancy::class)->enter(1, function () use ($member, $long): Form {
+        faiLanguages('en');
+        $form = faiForm();
+        faiOn(fn (string $text): ?string => match ($text) {
+            'Thép không gỉ', 'Đồng đỏ' => $long,
+            'Vật liệu' => null,
+            default => 'EN: '.$text,
+        });
+        faiOpen($member, $form, 'en')->call('aiTranslate', 'en');
+
+        return $form;
+    });
+    $lines = fn (): array => FormAiItem::marks($form->ulid, ['en'])['en']['lines'] ?? [];
+
+    app(Tenancy::class)->enter(1, function () use ($member, $form, $long, $lines): void {
+        expect($lines())->toBe([
+            'Bản Tiếng Anh: dịch 3 đoạn chữ',
+            __('form_builder.ai.r_left', ['count' => 1, 'lang' => 'Tiếng Việt']),
+            __('form_builder.ai.r_cut', ['count' => 2]),
+        ]);
+        // the main language gains a field: the second run fills it and the label the first one left empty
+        $form->fields()->create(['key' => 'note', 'type' => 'text', 'label' => ['vi' => 'Ghi chú'], 'is_required' => false, 'sort_order' => 4]);
+        faiOn(fn (string $text): string => $text === 'Ghi chú' ? $long : 'EN: '.$text);
+        $result = faiReturned(faiOpen($member, $form, 'en')->call('aiTranslate', 'en'));
+        // its own report counts its own texts
+        expect($result['lines'])->toBe(['Bản Tiếng Anh: dịch 2 đoạn chữ', __('form_builder.ai.r_cut', ['count' => 1])]);
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($member, $form, $lines): void {
+        expect($lines())->toBe(['Bản Tiếng Anh: dịch 2 đoạn chữ', __('form_builder.ai.r_cut', ['count' => 3])]);
+
+        // read and confirmed: a later run starts its report anew
+        faiOpen($member, $form, 'en')->call('save')->assertHasNoErrors();
+        expect($lines())->toBe([]);
+        $form->fields()->create(['key' => 'size', 'type' => 'text', 'label' => ['vi' => 'Kích thước'], 'is_required' => false, 'sort_order' => 5]);
+        faiOpen($member, $form, 'en')->call('aiTranslate', 'en');
+    });
+    app(Tenancy::class)->enter(1, fn () => expect($lines())->toBe(['Bản Tiếng Anh: dịch 1 đoạn chữ']));
+});
+
 it('does not ask to press «Lưu» again for a version a colleague has saved meanwhile', function (): void {
     faiOn();
     $member = faiMember();

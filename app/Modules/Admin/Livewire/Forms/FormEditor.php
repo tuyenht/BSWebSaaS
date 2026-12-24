@@ -61,8 +61,9 @@ use Livewire\Component;
  * fields, their kinds, order and settings) shown locked with «Chung» (SaveForm::translate). The bar's
  * «Dịch sang N ngôn ngữ» / «Dịch bản X» (TranslatesWithAi, Support\Forms\FormAiItem) fills by AI the texts
  * another language misses, stored at once, never over a text it has, and marks that version «AI vừa dịch —
- * chưa kiểm» until «Lưu» there: a member who finds it right presses it with nothing changed. While the plan
- * gives no AI words the bar draws the board's lock.
+ * chưa kiểm» until «Lưu» there: a member who finds it right presses it with nothing changed. «Lưu» in another
+ * language writes only the texts changed on this page; one filled meanwhile stays, and keeps that mark
+ * until it has been shown. While the plan gives no AI words the bar draws the board's lock.
  * A file field («Tệp đính kèm») picks one of the platform's kinds of file and how many (1 to 5);
  * the kind is offered only while the website may newly add it (FormFieldTypes::addableFileKinds: the
  * platform's forms.file_kinds, and for drawings and pictures the plan's forms.attachments, asked even
@@ -492,8 +493,8 @@ final class FormEditor extends Component
 
     /**
      * «Lưu»: the draft is stored. With nothing changed nothing is written; only a version marked «AI vừa
-     * dịch — chưa kiểm» then loses its mark (unchecked()), by the same right, unless its stored texts
-     * are no longer those on the page: they are shown first.
+     * dịch — chưa kiểm» then loses its mark (unchecked()), by the same right. With a change or not, the
+     * mark stays when the texts now stored are not those that were on the page: they are shown first.
      */
     public function save(): void
     {
@@ -527,7 +528,7 @@ final class FormEditor extends Component
             if ($form !== null && $checked) {
                 // the AI's version is right as it is: nothing to write
             } elseif ($form !== null && $this->translating()) {
-                ['form' => $form, 'dropped' => $dropped] = app(SaveForm::class)->translate($form, $draft, $this->locale, $this->source, $this->choiceValues, $this->choiceSources);
+                ['form' => $form, 'dropped' => $dropped] = app(SaveForm::class)->translate($form, $draft, $this->locale, $this->source, $this->choiceValues, $this->choiceSources, $this->saved);
             } else {
                 $form = app(SaveForm::class)->handle($form, $draft, $this->locale);
             }
@@ -551,7 +552,7 @@ final class FormEditor extends Component
         $this->touched = [];
         $this->removed = null;
         $form->load('fields');
-        $held = $this->saved;
+        $shown = $draft;
         if ($this->translating()) {
             // this language as now stored: the main language's changes made since it opened come in,
             // so each line stays beside the choice it belongs to for the next save
@@ -562,27 +563,26 @@ final class FormEditor extends Component
         }
         $this->saved = $draft;
         $this->readSourceTexts($form);
-        // confirming: texts stored since the page opened have not been read, so the mark stays
-        // (unless somebody saved this version meanwhile: then it is no longer marked)
-        if ($checked && $this->writtenTexts($held) !== $this->writtenTexts($draft)) {
-            $this->readLangBar($form);
-            if (isset($this->aiMarks[$this->locale])) {
-                $this->toast(__('form_builder.toast_read_new'), 'info');
-
-                return;
-            }
+        // the member has seen every text now stored: this version is no longer «AI vừa dịch — chưa kiểm»
+        $seen = $this->writtenTexts($shown) === $this->writtenTexts($draft);
+        if ($seen) {
+            FormAiItem::forget($form->ulid, $this->locale);
         }
-        // saved by a member: the version of this language is no longer «AI vừa dịch — chưa kiểm»
-        FormAiItem::forget($form->ulid, $this->locale);
         $this->readLangBar($form);
-        $this->savedAt = app(SiteTime::class)->forDisplay(now())?->format('H:i');
+        // (a version somebody else saved meanwhile is not marked any more: nothing to read again)
+        $readNew = ! $seen && isset($this->aiMarks[$this->locale]);
+        if (! $checked || ! $readNew) {
+            $this->savedAt = app(SiteTime::class)->forDisplay(now())?->format('H:i');
+        }
+        $notes = [];
         // a line typed for a choice the main language has removed meanwhile is not kept: say so
         if ($dropped > 0) {
-            $this->toast(trans_choice('form_builder.toast_saved_dropped', $dropped, ['n' => $dropped, 'lang' => LangBar::name($this->source)]), 'info');
-
-            return;
+            $notes[] = trans_choice('form_builder.toast_saved_dropped', $dropped, ['n' => $dropped, 'lang' => LangBar::name($this->source)]);
         }
-        $this->toast(__('form_builder.toast_saved'));
+        if ($readNew) {
+            $notes[] = Cast::string(__('form_builder.toast_read_new'));
+        }
+        $notes === [] ? $this->toast(__('form_builder.toast_saved')) : $this->toast(implode(' ', $notes), 'info');
     }
 
     /** Whether the version open is one AI made, not saved since, with nothing changed: «Lưu» then says it was checked. */

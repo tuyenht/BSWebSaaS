@@ -16,6 +16,9 @@ namespace App\Modules\Admin\Support\Ai;
  * `left` (texts that did not come back, :count and the source's :lang); its `long` and `size` also take
  * :lang, the version whose texts are too many.
  *
+ * A version may be filled by several runs before anybody reads it: its mark then says how many texts were
+ * shortened in all of them (write()'s `cut`), and of the empty ones what the last run found.
+ *
  * @phpstan-import-type Saved from AiTranslatable
  */
 interface AiFillsMissing extends AiTranslatable

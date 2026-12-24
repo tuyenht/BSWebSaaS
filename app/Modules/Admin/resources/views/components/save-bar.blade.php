@@ -28,8 +28,9 @@
     // a "Lưu" that works without the part (a native button of the plain form after the bar, which
     // Livewire sends, typed text included) and "Thử lại", which never reloads the page here
     // (data-bs-lazy-keep), so nothing typed is lost.
-    // Enter in a one-line field of a form in the section is "Lưu" (go(): nothing to save or confirm does
-    // nothing, a save under way takes no second one); the section's forms never submit themselves.
+    // Enter in a one-line field of a form in the section is "Lưu" while something changed (go(): a save
+    // under way takes no second one), never the confirmation of an unchanged page: only the button says
+    // that. The section's forms never submit themselves.
     // Not while an input method is still composing a word (Vietnamese typing).
     $changes = max(0, (int) $changes);
     $invalid = max(0, (int) $invalid);
@@ -49,7 +50,7 @@
     $stat = 'sb-st-'.substr(md5($save.'|'.$discard), 0, 6);
 @endphp
 <div x-ignore wire:ignore.self data-bs-lazy="bsSaveBar" data-bs-lazy-keep x-data="bsSaveBar({{ json_encode($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR) }})" data-set-savebar
-     x-on:keydown.enter.document="if (! $event.isComposing && $event.keyCode !== 229 && ! $event.defaultPrevented && $event.target.form && $event.target.matches('input:not([type]),input:is([type=text],[type=search],[type=url],[type=tel],[type=email],[type=password],[type=number])') && ($root.closest('[data-set-shell]') || document).contains($event.target)) { $event.preventDefault(); go() }"
+     x-on:keydown.enter.document="if (! $event.isComposing && $event.keyCode !== 229 && ! $event.defaultPrevented && $event.target.form && $event.target.matches('input:not([type]),input:is([type=text],[type=search],[type=url],[type=tel],[type=email],[type=password],[type=number])') && ($root.closest('[data-set-shell]') || document).contains($event.target)) { $event.preventDefault(); if (dirty) go() }"
      role="region" aria-label="{{ __('admin.savebar.region') }}"
      class="sticky bottom-0 z-20 -mb-4 mt-4 flex flex-wrap items-center gap-x-3.5 gap-y-2.5 border-t border-border bg-surface pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] lg:-mb-6">
     <span hidden x-ref="state" data-sb-state data-changes="{{ $changes }}" data-invalid="{{ $invalid }}"

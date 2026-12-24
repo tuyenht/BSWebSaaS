@@ -14,7 +14,8 @@
 //    "Đã lưu HH:MM" follows only a save the page says it made (its save method answers true).
 //  - Enter in a one-line field of a section's form is "Lưu" too, with the same checks (a form
 //    with several fields and no submit button would otherwise ignore it): the bar's keydown
-//    listener in components/save-bar.blade.php calls go().
+//    listener in components/save-bar.blade.php calls go(), but only once something changed: Enter
+//    never confirms a page as it is, the button does.
 //  - The bar's height (--sb-h on <html>) keeps a focused field at the bottom of the page in view.
 
 const two = (n) => (n < 10 ? '0' : '') + n;
