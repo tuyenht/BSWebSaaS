@@ -49,7 +49,7 @@
         'full' => __('admin.rte.full'), 'fullExit' => __('admin.rte.full_exit'),
         'linkEmpty' => __('admin.rte.link_empty'), 'linkGood' => __('admin.rte.link_good'), 'linkBad' => __('admin.rte.link_bad'),
         'unlinkNone' => __('admin.rte.unlink_none'), 'linkChanged' => __('admin.rte.link_changed'), 'sizeNeed' => __('admin.rte.size_need'),
-        'pasted' => __('admin.rte.pasted'), 'cleared' => __('admin.rte.cleared'), 'indentNone' => __('admin.rte.indent_none'),
+        'pasted' => __('admin.rte.pasted'), 'cleared' => __('admin.rte.cleared'), 'clearedAll' => __('admin.rte.cleared_all'), 'clearNone' => __('admin.rte.clear_none'), 'indentNone' => __('admin.rte.indent_none'),
         'quoteNone' => __('admin.rte.quote_none'), 'quoteOn' => __('admin.rte.quote_on'), 'quoteOff' => __('admin.rte.quote_off'),
         'cell' => __('admin.rte.cell'),
         'minutes' => __('admin.rte.minutes'), 'pick' => __('admin.rte.block_pick'),
