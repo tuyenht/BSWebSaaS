@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Admin\Support\Leads\LeadListQuery;
+use App\Modules\Forms\Actions\StoreLeadFile;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Models\FormSubmissionFile;
@@ -10,6 +11,7 @@ use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Filesystem\FilesystemAdapter;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -18,6 +20,7 @@ use Illuminate\Support\Str;
  * A CV is kept for the period its sender was told. Once it has ended the file is out of a member's
  * reach at once, and the hourly sweeper takes it off its lead (the lead stays, one in the Trash too),
  * deletes the object, then the row, website by website. A file with no period stays as long as its lead.
+ * A refused CV has no object, but its row holds its sender's file name: it goes when a kept one goes.
  */
 
 beforeEach(function (): void {
@@ -93,6 +96,63 @@ it('deletes each website\'s CVs whose period has ended, a trashed lead\'s too, a
     // again: nothing more to delete, and nothing more in the log
     $this->artisan('forms:sweep-files')->expectsOutputToContain('Deleted 0 file(s)')->assertSuccessful();
     expect(DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'forms.lead_files.swept')->count())->toBe(2);
+});
+
+it('deletes the row of a refused CV with the kept ones, and leaves every other refused file with its lead', function (): void {
+    $this->freezeSecond();
+    $lead = cvkLead();
+    $pdf = fn (string $name): UploadedFile => UploadedFile::fake()->createWithContent($name, "%PDF-1.4\n");
+    [$kept, $wrong, $over, $untold, $drawing, $drawingOver] = app(Tenancy::class)->enter(1, function () use ($lead, $pdf): array {
+        $store = app(StoreLeadFile::class);
+
+        return [
+            $store->handle($lead, 'cv', 'cv', $pdf('CV Trần Văn Bình.pdf'), 3),
+            $store->handle($lead, 'cv', 'cv', $pdf('CV Trần Văn Bình.exe'), 3),
+            $store->refuse($lead, 'cv', 'cv', $pdf('CV Trần Văn Bình 2.pdf'), 3),
+            $store->handle($lead, 'cv', 'cv', $pdf('CV Trần Văn Bình 3.pdf')),
+            $store->handle($lead, 'ban_ve', 'cad', $pdf('ban-ve.exe'), 3),
+            $store->refuse($lead, 'ban_ve', 'cad', $pdf('ban-ve-2.pdf'), 3),
+        ];
+    });
+    $on = fn (): array => app(Tenancy::class)->enter(1, fn (): array => $lead->files()->pluck('id')->all());
+
+    expect(array_map(fn (?FormSubmissionFile $f): array => [$f?->status, $f?->keep_months], [$kept, $wrong, $over, $untold, $drawing, $drawingOver]))
+        ->toBe([['stored', 3], ['rejected', 3], ['rejected', 3], ['rejected', 1], ['rejected', null], ['rejected', null]])
+        ->and($wrong->delete_after?->equalTo($kept->delete_after))->toBeTrue()
+        ->and($over->delete_after?->equalTo($kept->delete_after))->toBeTrue()
+        ->and($on())->toBe([$kept->id, $wrong->id, $over->id, $untold->id, $drawing->id, $drawingOver->id]);
+
+    $this->travelTo($untold->delete_after);
+    $this->artisan('forms:sweep-files')->expectsOutputToContain('Deleted 1 file(s)')->assertSuccessful();
+    expect(cvkRow($untold))->toBeNull()->and($on())->toBe([$kept->id, $wrong->id, $over->id, $drawing->id, $drawingOver->id]);
+
+    $this->travelTo($kept->delete_after);
+    $this->artisan('forms:sweep-files')->expectsOutputToContain('Deleted 3 file(s) that had left their lead, 3 of them because their keeping period had ended.')->assertSuccessful();
+    expect(DB::connection('pgsql_admin')->table('form_submission_files')->orderBy('id')->pluck('id')->all())->toBe([$drawing->id, $drawingOver->id])
+        ->and($on())->toBe([$drawing->id, $drawingOver->id])
+        ->and(Storage::disk('leads')->allFiles())->toBe([]);
+});
+
+it('refuses an unknown kind of file, so that no CV is recorded without an end', function (): void {
+    $lead = cvkLead();
+
+    expect(fn () => app(Tenancy::class)->enter(1, fn () => app(StoreLeadFile::class)->refuse($lead, 'cv', 'resume', UploadedFile::fake()->create('cv.pdf'), 3)))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('counts as ended only the CVs it took off their lead, not one whose lead was deleted first', function (): void {
+    $this->freezeSecond();
+    $lead = cvkLead();
+    $ended = cvkFile($lead, now()->addHour());
+    $deletedLead = cvkLead();
+    $orphan = cvkFile($deletedLead, now()->addHour());
+    DB::connection('pgsql_admin')->table('form_submissions')->where('id', $deletedLead->id)->delete();
+
+    $this->travel(2)->hours(); // both periods have ended by now
+    $this->artisan('forms:sweep-files')->expectsOutputToContain('Deleted 2 file(s) that had left their lead, 1 of them because their keeping period had ended.')->assertSuccessful();
+
+    expect(cvkRow($ended))->toBeNull()->and(cvkRow($orphan))->toBeNull()
+        ->and(cvkAudits())->toBe([1 => ['count' => 2, 'expired' => 1, 'scheduled' => true]]);
 });
 
 it('takes more than one chunk of ended CVs off their lead in one run', function (): void {

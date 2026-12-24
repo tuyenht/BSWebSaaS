@@ -15,7 +15,8 @@ use Illuminate\Support\Facades\Gate;
 
 /**
  * Deletes one CV of a lead now, before its keeping period ends; the lead and its other files stay. Only
- * a file with a period (`delete_after`): any other goes with its lead. Who may erase a lead for good may
+ * a kept file with a period (`delete_after`) that has not ended: a refused CV has nothing stored and its
+ * row ends by itself, an ended one is the sweeper's, any other file goes with its lead. Who may erase a lead for good may
  * do it (LeadPolicy::delete, asked here); a support session never, as for an erase.
  *
  * The file is taken off its lead, which puts it out of every member's reach at once, and
@@ -35,7 +36,9 @@ final class DeleteLeadFile
             $file = FormSubmissionFile::query()
                 ->where('ulid', strtoupper($ulid))
                 ->whereNotNull('form_submission_id')
+                ->where('status', FormSubmissionFile::STORED)
                 ->whereNotNull('delete_after')
+                ->unexpired()
                 ->lockForUpdate()
                 ->first(['id', 'site_id', 'ulid', 'form_submission_id']);
             $lead = $file === null ? null : FormSubmission::query()->whereKey($file->form_submission_id)->first(['id', 'site_id', 'form_id', 'deleted_at']);

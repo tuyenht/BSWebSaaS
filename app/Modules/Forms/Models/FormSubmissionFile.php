@@ -19,7 +19,7 @@ use Illuminate\Support\Carbon;
  * when a member deletes it alone (DeleteLeadFile); forms:sweep-files then deletes the object, then the
  * row. From the moment `delete_after` is reached a member no longer sees or takes the file, swept or not:
  * every read for a screen goes through FormSubmission::files() or unexpired(). Addressed outside by its
- * ulid only (D2).
+ * ulid only (D2). A refused CV has a period like a kept one: its row holds its sender's file name.
  *
  * @property int $id
  * @property int $site_id
