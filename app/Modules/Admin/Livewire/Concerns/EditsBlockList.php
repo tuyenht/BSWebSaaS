@@ -122,6 +122,7 @@ trait EditsBlockList
     {
         $this->authorizeEditing();
         $this->openBlock = $this->openBlock === $index || ! array_key_exists($index, $this->blocks) ? null : $index;
+        $this->closeProductSearch();
     }
 
     public function moveUp(int $index): void

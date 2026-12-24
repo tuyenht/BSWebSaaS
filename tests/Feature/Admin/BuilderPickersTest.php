@@ -4,7 +4,7 @@ use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\Builder\FormPicker;
 use App\Modules\Admin\Support\Builder\ProductPicker;
 use App\Modules\Catalog\Models\Product;
-use App\Modules\Cms\Actions\CreateTaxonomy;
+use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
 use App\Modules\Cms\Data\TaxonomyData;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Forms\Models\Form;
@@ -72,9 +72,19 @@ it('searches products by name without accents and saves the chosen keys in order
 
         $c = pickerBuilder()->set('blocks', pickerGrid())
             ->assertSee('Chưa chọn sản phẩm nào')
-            ->set('productQuery.0', 'truc vit')
+            // the browser sends the whole list when the grid is the first block, one entry otherwise
+            ->call('openProductSearch', 0)
+            ->set('productQuery', ['truc vit'])
+            ->assertSet('productOpen', 0)
+            ->assertSet('productQuery', ['truc vit'])
             ->assertSee('Trục vít chính xác')
             ->assertDontSee('Bánh răng côn')
+            ->set('productQuery.0', 'banh rang')
+            ->assertSee('Bánh răng côn')
+            ->assertDontSee('Trục vít chính xác')
+            ->call('toggleBlock', 0)
+            ->assertSet('productOpen', null)
+            ->assertSet('productQuery', [])
             ->call('addPickedProduct', 0, $a->ulid)
             ->call('addPickedProduct', 0, $b->ulid)
             ->call('addPickedProduct', 0, $b->ulid)

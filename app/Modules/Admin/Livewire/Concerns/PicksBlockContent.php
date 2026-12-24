@@ -42,9 +42,17 @@ trait PicksBlockContent
         $this->productOpen = $index;
     }
 
-    /** Typing in a grid's search opens it and drops what was typed in any other. */
+    /**
+     * Typing in a grid's search opens it and drops what was typed in any other. The browser sends the
+     * whole list, with no key, when the grid is the first block (`['x']` in place of `[]`): the words are
+     * then those of the search that got the focus.
+     */
     public function updatedProductQuery(mixed $value, ?string $key = null): void
     {
+        if ($key === null && is_array($value)) {
+            $key = Cast::string(array_key_exists($this->productOpen ?? -1, $value) ? $this->productOpen : array_key_last($value));
+            $value = $value[$key] ?? null;
+        }
         if ($key === null || ! ctype_digit($key) || ! is_string($value)) {
             $this->closeProductSearch();
 
