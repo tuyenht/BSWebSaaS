@@ -382,7 +382,7 @@ it('treats a copy it cannot read as nothing copied', function (mixed $stored): v
     app(Tenancy::class)->enter(1, function () use ($stored): void {
         $member = espMember();
         Cache::put('builder-clip:1:'.$member->id, $stored, now()->addDay());
-        $c = espEditor($member, espPage($member, [espCta('A')]));
+        $c = espEditor($member, espPage($member, [espCta('A')]))->call('openBuilder');
 
         expect($c->get('hasClip'))->toBeFalse();
         $c->call('pasteBlock')->assertReturned(null)->assertHasErrors('blocks');
