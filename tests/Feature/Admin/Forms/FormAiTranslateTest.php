@@ -622,8 +622,8 @@ it('says on the main language to press Dịch while AI can be used, and that a t
     app(Tenancy::class)->enter(1, function () use ($member): void {
         faiLanguages('en', 'ja');
         $form = faiForm();
-        $line = 'Đây là bản nguồn — nhập đủ và chuẩn các ô có chip VI, rồi bấm Dịch để đổ sang 2 ngôn ngữ còn lại. Hiện còn 2 bản chưa đủ nội dung.';
-        $shared = __('admin.lb.n_source', ['code' => 'VI']);
+        $line = 'Đây là bản nguồn — nhập đủ và chuẩn các ô có chip Việt, rồi bấm Dịch để đổ sang 2 ngôn ngữ còn lại. Hiện còn 2 bản chưa đủ nội dung.';
+        $shared = __('admin.lb.n_source', ['lang' => 'Việt']);
 
         $main = faiOpen($member, $form)->html();
         expect($main)->toContain(e($line))->not->toContain(e($shared))
@@ -641,8 +641,8 @@ it('keeps the shared line on the main language while AI cannot be used', functio
     app(Tenancy::class)->enter(1, function () use ($member, $off): void {
         faiLanguages('en', 'ja');
         $off();
-        expect(faiOpen($member, faiForm())->html())->toContain(e(__('admin.lb.n_source', ['code' => 'VI'])))
-            ->not->toContain(e(trans_choice('form_builder.ai.n_source', 2, ['code' => 'VI', 'count' => 2])));
+        expect(faiOpen($member, faiForm())->html())->toContain(e(__('admin.lb.n_source', ['lang' => 'Việt'])))
+            ->not->toContain(e(trans_choice('form_builder.ai.n_source', 2, ['lang' => 'Việt', 'count' => 2])));
     });
 })->with([
     'the plan gives no AI words' => [fn () => aiWordsPlan(0)],

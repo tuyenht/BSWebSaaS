@@ -10,6 +10,7 @@ use App\Modules\Admin\Livewire\Forms\Concerns\GatesFormScreens;
 use App\Modules\Admin\Support\Ai\AiTranslatable;
 use App\Modules\Admin\Support\Forms\FormAiItem;
 use App\Modules\Admin\Support\LangBar;
+use App\Modules\Admin\Support\LangName;
 use App\Modules\Admin\Support\MailNotifyTo;
 use App\Modules\Admin\Support\Search\SearchQuery;
 use App\Modules\Admin\Support\ThanksPageSearch;
@@ -1172,7 +1173,7 @@ final class FormEditor extends Component
         $others = count($this->langBar) - 1;
         $short = count(array_filter($this->langBar, static fn (array $l): bool => ! $l['source'] && $l['done'] < $l['total']));
 
-        return trans_choice('form_builder.ai.n_source', $others, ['code' => strtoupper($this->source), 'count' => $others])
+        return trans_choice('form_builder.ai.n_source', $others, ['lang' => LangName::short($this->source), 'count' => $others])
             .($short > 0 ? ' '.Cast::string(__('admin.lb.n_source_missing', ['count' => $short])) : '');
     }
 

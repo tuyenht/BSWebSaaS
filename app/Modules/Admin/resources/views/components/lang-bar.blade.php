@@ -59,7 +59,7 @@
         $pend = fn (array $l): string => 'aiPending.includes('.$Js::from($l['code']).')';
         $when = fn (array $l, string $then, string $else): string => $pend($l).' ? '.$Js::from($then).' : '.$Js::from($else);
         $noteText = match ($cur['kind']) {
-            'source' => $sourceNote ?? __('admin.lb.n_source', ['code' => strtoupper($cur['code'])]).($short > 0 ? ' '.__('admin.lb.n_source_missing', ['count' => $short]) : ''),
+            'source' => $sourceNote ?? __('admin.lb.n_source', ['lang' => \App\Modules\Admin\Support\LangName::short($cur['code'])]).($short > 0 ? ' '.__('admin.lb.n_source_missing', ['count' => $short]) : ''),
             'stale' => __('admin.lb.n_stale', ['lang' => $cur['label']]),
             'ai' => __('admin.lb.n_ai', ['lang' => $cur['label'], 'source' => $source['label']]),
             'empty' => $cur['source'] ? __('admin.lb.n_partial', ['lang' => $cur['label'], 'count' => $cur['total']]) : __('admin.lb.n_empty', ['lang' => $cur['label'], 'source' => $source['label']]),
