@@ -213,9 +213,15 @@ it('goes on with the other websites when one fails, keeps what that one had, and
     $this->travel(1)->days();
     $this->artisan('sites:measure-limits')->assertFailed();
     expect(nearMeasuredAt())->toBe($at);
+    // a website in the Trash is passed over, not measured: it does not move the time either
+    $trash = fn (?string $when) => DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['deleted_at' => $when]);
+    $trash('2026-01-01 00:00:00+00');
+    $broken = [950];
+    $this->artisan('sites:measure-limits')->assertFailed();
+    expect(nearMeasuredAt())->toBe($at);
+    $trash(null);
 
     // a first measuring with a failure gives no time: the one that failed was never looked at
-    $broken = [950];
     DB::connection('pgsql_admin')->table('platform_settings')->where('group_name', 'site_limits')->delete();
     $this->artisan('sites:measure-limits')->assertFailed();
     expect(nearMeasuredAt())->toBeNull();

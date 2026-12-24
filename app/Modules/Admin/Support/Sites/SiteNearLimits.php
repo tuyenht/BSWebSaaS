@@ -36,9 +36,9 @@ final readonly class SiteNearLimits
 
     /**
      * Measure the current website and keep what it found; how many limits it is near to. A website that is
-     * not open, or in the Trash, is near none.
+     * not open, or in the Trash, is not measured (null) and is kept as near none.
      */
-    public function refresh(int $siteId): int
+    public function refresh(int $siteId): ?int
     {
         // the Trash is left out by the model's soft-delete scope
         $site = Site::query()->whereKey($siteId)->where('status', 'active')
@@ -56,7 +56,7 @@ final readonly class SiteNearLimits
             SiteNearLimit::query()->upsert($rows, ['site_id', 'feature_key'], ['used', 'limit_value', 'measured_at']);
         }
 
-        return count($near);
+        return $site === null ? null : count($near);
     }
 
     /** @return array<string, array{used: int, limit: int}> by feature key */
