@@ -50,10 +50,14 @@ use App\Modules\Admin\Livewire\Settings\PlanUsageLog;
 use App\Modules\Admin\Livewire\Settings\Redirects as RedirectSettings;
 use App\Modules\Admin\Livewire\Users\Index as MembersIndex;
 use App\Modules\Admin\Livewire\WorkflowSettings;
+use App\Modules\Admin\Models\Ai\AiModelChannel;
+use App\Modules\Admin\Models\Ai\AiTaskRoute;
 use App\Modules\Admin\Support\Ai\AiAttempt;
+use App\Modules\Admin\Support\Ai\AiQuotaBook;
 use App\Modules\Admin\Support\Ai\AiUsageLedger;
 use App\Modules\Admin\Support\Ai\AiUsageLog;
 use App\Modules\Admin\Support\Ai\AiWordQuota;
+use App\Modules\Admin\Support\Ai\Console\AiConsoleAccess;
 use App\Modules\Admin\Support\Builder\BuilderClipboard;
 use App\Modules\Admin\Support\Mail\MailTemplateStore;
 use App\Modules\Admin\Support\PlatformPlans;
@@ -138,6 +142,7 @@ use App\Modules\Tenancy\Services\SiteCounters;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Theming\AiCrawlerCheck;
 use Carbon\CarbonImmutable;
+use Database\Seeders\AiCatalogSeeder;
 use Database\Seeders\BillingCatalogSeeder;
 use Dom\HTMLDocument;
 use Illuminate\Database\QueryException;
@@ -843,6 +848,41 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $was?->replaceWith($page->importNode($now, true));
         file_put_contents($dir.'/'.$name.'.html', $page->saveHtml());
     }
+
+    // «Điều phối AI»: no provider yet, then the starting catalog with a month of cost (the shared connection's,
+    // a provider's and what the split cannot place): each tab, and figures that did not load
+    $aiConsoleWipe = fn () => DB::connection('pgsql_admin')->statement('truncate ai_usage_holds, ai_usage_events, ai_usage_monthly, ai_usage_daily, ai_eval_runs, ai_task_routes, ai_model_prices, ai_model_channels, ai_models, ai_provider_keys, ai_providers restart identity cascade');
+    $aiConsoleShot = function (string $name, string $tab, string $expect) use ($dir, $platform, $top): void {
+        $this->flushSession();
+        $html = $this->actingAs($top)->get($platform.'/ai'.($tab === AiConsoleAccess::OVERVIEW ? '' : '?tab='.$tab))->assertOk()->getContent();
+        expect($html)->toContain(e(__($expect)));
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    };
+    $aiConsoleWipe();
+    $aiConsoleShot('ai-console-empty', AiConsoleAccess::OVERVIEW, 'admin.aic.empty_title');
+    $this->seed(AiCatalogSeeder::class);
+    $aiConsoleChannel = AiModelChannel::query()->where('model_ref', 'claude-haiku-4-5-20251001')->sole();
+    foreach ([$aiConsoleChannel->model_id, AiModelChannel::query()->where('model_ref', 'gemini-3.6-flash')->sole()->model_id] as $i => $modelId) {
+        AiTaskRoute::query()->create(['task' => 'translate', 'position' => $i + 1, 'model_id' => $modelId, 'params' => ['max_tokens' => 1000]]);
+    }
+    $aiConsoleMonth = CarbonImmutable::now(AiQuotaBook::TIMEZONE)->startOfMonth()->toDateString();
+    DB::connection('pgsql_admin')->table('ai_usage_monthly')->insert(['tenant_id' => 1, 'period' => $aiConsoleMonth, 'cost_micro_usd' => 2_000_000, 'calls' => 3, 'created_at' => now(), 'updated_at' => now()]);
+    foreach ([[AiQuotaBook::ENV_CHANNEL, 'translate', 1_200_000], [$aiConsoleChannel->id, 'seo_pair', 300_000]] as [$channelId, $task, $micro]) {
+        DB::connection('pgsql_admin')->table('ai_usage_daily')->insert(['day' => $aiConsoleMonth, 'channel_id' => $channelId, 'task' => $task, 'stripe' => 0, 'calls' => 1, 'cost_micro_usd' => $micro]);
+    }
+    $aiConsoleShot('ai-console', AiConsoleAccess::OVERVIEW, 'admin.aic.split_rest');
+    $aiConsoleShot('ai-console-providers', AiConsoleAccess::PROVIDERS, 'admin.aic.keys_note');
+    $aiConsoleShot('ai-console-models', AiConsoleAccess::MODELS, 'admin.aic.price_note');
+    $aiConsoleShot('ai-console-routes', AiConsoleAccess::ROUTES, 'admin.aic.no_eval');
+    $aiConsoleFails = true;
+    DB::connection()->beforeExecuting(function (string $query, array $bindings) use (&$aiConsoleFails): void {
+        if ($aiConsoleFails && str_contains($query, 'ai_usage_monthly')) {
+            throw new QueryException('pgsql', $query, $bindings, new PDOException('server closed the connection'));
+        }
+    });
+    $aiConsoleShot('ai-console-error', AiConsoleAccess::OVERVIEW, 'admin.aic.error_title');
+    $aiConsoleFails = false;
+    $aiConsoleWipe();
 
     // «Nhân sự vận hành»: only yourself, then with people and invitations, nobody matching, what another
     // operator reads, each dialog and the undo message; then the invitation page's roads
