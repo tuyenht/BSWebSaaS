@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Mcp\Support;
 
 use App\Modules\Identity\Models\User;
+use App\Modules\Mcp\Enums\StopScreen;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Contracts\SupportStaffRule;
 use Spatie\Permission\Exceptions\PermissionDoesNotExist;
@@ -22,7 +23,17 @@ final readonly class StaffAccess
 
     public function allows(User $user): bool
     {
-        return $this->mayManageWebsites($user) && $this->support->allowed();
+        return $this->refusal($user) === null;
+    }
+
+    /** The first of the two that does not hold, as the screen that tells the person about it; null when both do. */
+    public function refusal(User $user): ?StopScreen
+    {
+        return match (true) {
+            ! $this->mayManageWebsites($user) => StopScreen::NoRight,
+            ! $this->support->allowed() => StopScreen::SupportOff,
+            default => null,
+        };
     }
 
     /**

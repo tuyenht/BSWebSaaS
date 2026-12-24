@@ -80,6 +80,21 @@ final readonly class ConsentRequest
         ];
     }
 
+    /** The same request as an address carries it, for fromQuery(). */
+    public function toQuery(): string
+    {
+        return http_build_query([
+            'response_type' => 'code',
+            'client_id' => $this->clientId,
+            'redirect_uri' => $this->redirectUri,
+            'code_challenge' => $this->challenge,
+            'code_challenge_method' => 'S256',
+            'state' => $this->state,
+            'scope' => implode(' ', $this->scopes),
+            'resource' => ResourceAddress::of($this->websiteUlid),
+        ]);
+    }
+
     /** @return list<non-empty-string>|null every scope when none is named; null when one is unknown */
     private static function scopes(string $given): ?array
     {
