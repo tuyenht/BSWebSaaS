@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Shared\Ai\Editing;
 
+use App\Modules\Shared\Ai\AiWords;
 use App\Modules\Shared\Ai\Content\PostAnswerReader;
 use App\Modules\Shared\Ai\Content\PostReading;
 use App\Modules\Shared\Ai\Content\PostText;
@@ -13,10 +14,10 @@ use App\Modules\Shared\Support\PlainText;
 /**
  * Reads what a text editor's provider answered, trusting none of it. An edit: the exact shape; a passage nobody
  * asked for is dropped; a new text has the tags of its source and no other, holds no mark, link or address the
- * request does not, is in the language asked, names no AI service, is of a sensible length, and keeps the
- * source's figures where the instruction says so. A text that fails fails alone. Figures the request does not
- * hold are listed beside the text. A verdict: closed codes and known numbers only. Deterministic, no AI. Pure
- * and stateless.
+ * request does not, is in the language asked, names no AI service, is of a sensible length, by itself and with
+ * all the others, and keeps the source's figures where the instruction says so. A text that fails fails alone.
+ * Figures the request does not hold, and those of the source that are gone, are listed beside the text. A
+ * verdict: closed codes and known numbers only. Deterministic, no AI. Pure and stateless.
  */
 final class TextAnswerReader
 {
@@ -33,14 +34,12 @@ final class TextAnswerReader
     /** The most words of a short answer: over the 60 it is asked for, under what a paragraph would be. */
     private const int ANSWER = 90;
 
-    /** Flaws a text may keep when its source has them: a customer's own bracket or star is not the model's. */
-    private const array CUSTOMERS_OWN = ['Markdown marks', 'a blank to fill in'];
-
     /**
      * @param  list<int>  $numbers  the passages asked for in this call
      * @param  array<array-key, mixed>  $answer
+     * @param  int  $written  the words of the texts taken from an earlier answer to the same request
      */
-    public static function edits(EditRequest $request, array $numbers, array $answer): EditReading
+    public static function edits(EditRequest $request, array $numbers, array $answer, int $written = 0): EditReading
     {
         $adds = $request->instruction->adds();
         $name = $adds ? 'added' : 'passages';
@@ -67,9 +66,17 @@ final class TextAnswerReader
         $unchanged = [];
         $problems = [];
         $headings = 0;
+        $words = 0;
+        $over = [];
+        $most = (int) ($request->most() * self::MOST) + self::SLACK;
         foreach ($numbers as $number) {
             $texts = $given[$number] ?? [];
             $passage = $asked[$number] ?? null;
+            if ($texts === [] && $passage !== null && $request->instruction->writesAll()) {
+                $problems[$number] = 'is missing from the answer: write it anew.';
+
+                continue;
+            }
             if ($texts === [] || $passage === null) {
                 $unchanged[] = $number; // nothing to say of it: it stays as it is
 
@@ -86,12 +93,19 @@ final class TextAnswerReader
                 $problems[$number] = $read;
             } elseif ($read === []) {
                 $unchanged[] = $number;
+            } elseif ($written + $words + ($more = AiWords::count(array_map(static fn (EditedPassage $edit): string => $edit->text, $read))) > $most) {
+                $over[] = $number;
+                $problems[$number] = '';
             } else {
                 $edits[$number] = $read;
+                $words += $more;
             }
         }
+        // told once the room the others left is known
+        $room = $most - $written - $words;
+        $problems = array_replace($problems, array_fill_keys($over, "goes past the {$most} words the whole answer may have: ".($room > 0 ? "write at most {$room} for all the passages still to do." : 'leave it as it is.')));
 
-        return new EditReading($edits, $unchanged, $problems, $dropped);
+        return new EditReading($edits, $unchanged, $problems, $words, $dropped);
     }
 
     /**
@@ -123,22 +137,39 @@ final class TextAnswerReader
         }
         // an entity is a character only where the passage is formatted text; elsewhere it would be shown as it is
         $plain = EditText::isFormatted($passage->text) ? EditText::plain($kept) : $kept;
-        $flaw = PostText::flaw($plain, $known);
-        $words = EditText::words($passage->text);
-        $new = EditText::words($kept);
+        $flaw = PostText::flaw($plain, $known, $source);
+        $words = AiWords::count([$passage->text]);
+        $new = AiWords::count([$kept]);
+        // a cut text is told by what a reader sees: tags would make it up again
+        $seen = AiWords::count([$source]);
+        $sees = AiWords::count([$plain]);
+        $least = (int) ceil($seen * self::LEAST * self::share($request));
+        $lost = EditFigures::lost($source, $plain);
         $most = (int) (max($words, $request->wanted()) * self::MOST) + self::SLACK;
 
         $problem = match (true) {
             ! PlainText::hasVisible($plain) => 'is empty.',
-            $flaw !== null && ! (in_array($flaw, self::CUSTOMERS_OWN, true) && PostText::flaw($source, $known) === $flaw) => "holds {$flaw} its source does not have.",
+            $flaw !== null => "holds {$flaw} its source does not have.",
             $passage->kind->isShort() && mb_strlen($plain) > max(PostBriefLimits::HEADING, mb_strlen($source)) => 'is a short text: write at most '.max(PostBriefLimits::HEADING, mb_strlen($source)).' characters.',
             $new > $most => "has {$new} words: write at most {$most}.",
-            $words >= self::SHORT && $new < $words * self::LEAST => "has {$new} words where its source has {$words}: leave out nothing it says.",
-            $request->instruction->keepsFigures() && EditFigures::lost($source, $plain) => 'leaves out a figure, certificate or standard of its source: keep every one as it is written there.',
+            $seen >= self::SHORT && $sees < $least => "has {$sees} words: write at least {$least} and leave out nothing it says.",
+            $request->instruction->keepsFigures() && $lost !== [] => 'leaves out a figure, certificate, standard or blank to fill in of its source: keep every one as it is written there.',
             default => self::said($request, $plain, $known, $source),
         };
 
-        return $problem ?? [new EditedPassage($passage->number, EditPlace::Instead, $passage->kind, $kept, EditFigures::added($known, $plain))];
+        return $problem ?? [new EditedPassage($passage->number, EditPlace::Instead, $passage->kind, $kept, EditFigures::added($known, $plain), $lost)];
+    }
+
+    /** The part of its words a passage may keep: an opening is written down to the words wanted when it has more. */
+    private static function share(EditRequest $request): float
+    {
+        $wanted = $request->wanted();
+        if ($request->instruction !== EditInstruction::Intro || $wanted === 0) {
+            return 1.0;
+        }
+        $now = AiWords::count(array_values(array_map(static fn (Passage $passage): string => EditText::plain($passage->text), $request->asked())));
+
+        return min(1.0, $wanted / max(1, $now));
     }
 
     /**
@@ -163,7 +194,7 @@ final class TextAnswerReader
             $flaw = PostText::flaw($fields['text'], $known);
             $text = PostText::clean($fields['text']);
             $most = $kind === PassageKind::Heading ? PostBriefLimits::HEADING : PostAnswerReader::TEXT;
-            $total += EditText::words($text);
+            $total += AiWords::count([$text]);
             $problem = match (true) {
                 ! PlainText::hasVisible($text) => 'has an empty text.',
                 $flaw !== null => "holds {$flaw}: plain text only.",

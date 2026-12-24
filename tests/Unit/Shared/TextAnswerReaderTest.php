@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Shared\Ai\AiWords;
 use App\Modules\Shared\Ai\Editing\CallVerdict;
 use App\Modules\Shared\Ai\Editing\CheckRequest;
 use App\Modules\Shared\Ai\Editing\EditedPassage;
@@ -9,10 +10,10 @@ use App\Modules\Shared\Ai\Editing\EditPlace;
 use App\Modules\Shared\Ai\Editing\EditReading;
 use App\Modules\Shared\Ai\Editing\EditRequest;
 use App\Modules\Shared\Ai\Editing\EditRequestFault;
-use App\Modules\Shared\Ai\Editing\EditText;
 use App\Modules\Shared\Ai\Editing\Passage;
 use App\Modules\Shared\Ai\Editing\PassageKind;
 use App\Modules\Shared\Ai\Editing\TextAnswerReader;
+use App\Modules\Shared\Ai\Editing\TextEditorFailure;
 
 /* What is taken of a text editor's answer and what is refused, passage by passage; what may be sent, and its price in words. */
 
@@ -142,7 +143,8 @@ it('keeps every figure of the source where only the wording may change', functio
 })->with([
     [EditInstruction::Polish, true], [EditInstruction::Intro, true], [EditInstruction::Rewrite, true],
     [EditInstruction::Rhythm, true], [EditInstruction::ShortSentences, true], [EditInstruction::LessRepetition, true],
-    [EditInstruction::Keyword, false], [EditInstruction::CallToAction, false], [EditInstruction::AnswerReader, false], [EditInstruction::NameSource, false], [EditInstruction::Longer, false],
+    [EditInstruction::Keyword, true], [EditInstruction::NameSource, true], [EditInstruction::Longer, true],
+    [EditInstruction::CallToAction, false], [EditInstruction::AnswerReader, false],
 ]);
 
 it('takes a claim of a certificate said in other words, and refuses one that is gone', function (): void {
@@ -223,10 +225,152 @@ it('counts the words that may be paid for: the passages asked for, or the words 
         ->and(tarRequest([$text], EditInstruction::Polish, words: 500)->most())->toBe(5)
         ->and(tarRequest([$text], EditInstruction::Longer, words: 90)->most())->toBe(90)
         ->and(tarRequest([$text], EditInstruction::Longer, words: 2)->most())->toBe(5)
-        ->and(tarRequest([$text], EditInstruction::Outro, words: 55)->most())->toBe(55)
-        ->and(EditText::words('<ul><li>một</li><li>hai</li></ul>'))->toBe(2)
-        ->and(EditText::words('お茶です'))->toBe(4)
-        ->and(EditText::words('สวัสดีครับ'))->toBe(3);
+        ->and(tarRequest([$text], EditInstruction::Outro, words: 55)->most())->toBe(55);
+});
+
+it('prices and limits a text by the count of the AI word book', function (string $text, int $words): void {
+    $request = tarRequest([$text, 'Đặt hàng.', $text], change: [1, 3]);
+
+    expect(tarRequest([$text])->most())->toBe($words)
+        ->and($request->most())->toBe(AiWords::count([$text, $text]))
+        ->and(tarRequest([$text])->fault(new EditLimits(words: $words)))->toBeNull()
+        ->and(tarRequest([$text])->fault(new EditLimits(words: $words - 1)))->toBe(EditRequestFault::Words);
+})->with([
+    'words joined by commas' => [rtrim(str_repeat('thép,', 4000), ','), 1250],
+    'a long address' => ['https://example.com/'.str_repeat('a', 2000), 127],
+    'mostly markup' => [str_repeat('<strong>a</strong> ', 300), 357],
+    'prose' => [str_repeat('Trục máy chịu tải trong suốt thời gian máy chạy. ', 20), 200],
+]);
+
+it('holds all the texts together to the words wanted, over every passage and both answers', function (): void {
+    $many = array_fill(0, 10, TAR_TEXT);
+    $sections = tarRequest($many, EditInstruction::Sections, words: 60);
+    $reading = tarAdd($sections, array_map(static fn (int $n): array => [$n, 'text', TAR_TEXT.' '.TAR_TEXT], range(1, 10)));
+    $words = AiWords::count([TAR_TEXT]);
+
+    // 60 wanted: at most 160, so four texts of 40
+    expect($words)->toBe(20)
+        ->and(array_keys($reading->edits))->toBe([1, 2, 3, 4])
+        ->and($reading->words)->toBe(160)
+        ->and(array_keys($reading->problems))->toBe([5, 6, 7, 8, 9, 10])
+        ->and($reading->problems[5])->toContain('the 160 words the whole answer may have');
+
+    $longer = tarRequest($many, EditInstruction::Longer, words: 300);
+    $answer = ['passages' => array_map(static fn (int $n): array => ['number' => $n, 'unchanged' => false, 'text' => trim(str_repeat(TAR_NEW.' ', $n === 2 ? 1 : 15))], range(1, 10))];
+    $reading = TextAnswerReader::edits($longer, range(1, 10), $answer);
+    $one = AiWords::count([$answer['passages'][0]['text']]);
+
+    // 300 wanted: at most 640. A short text after one that is refused still finds its room, and the numbers stay in order
+    expect($reading->words)->toBeLessThanOrEqual(640)
+        ->and(array_keys($reading->edits))->toBe([1, 2, 3])
+        ->and(array_keys($reading->problems))->toBe(range(4, 10))
+        ->and($reading->problems[4])->toContain('at most '.(640 - $reading->words).' for all')
+        // what the first answer took is no longer free in the second
+        ->and(TextAnswerReader::edits($longer, [4], ['passages' => [$answer['passages'][3]]])->edits)->toHaveKey(4)
+        ->and(TextAnswerReader::edits($longer, [4], ['passages' => [$answer['passages'][3]]], 641 - $one)->problems)->toHaveKey(4)
+        ->and(TextAnswerReader::edits($longer, [4], ['passages' => [$answer['passages'][3]]], 640 - $one)->edits)->toHaveKey(4);
+});
+
+it('puts an ending in one place, behind the last passage asked for', function (): void {
+    $all = tarRequest(array_fill(0, 4, TAR_TEXT), EditInstruction::Outro, words: 60);
+    $reading = tarAdd($all, array_map(static fn (int $n): array => [$n, 'text', TAR_TEXT], range(1, 4)));
+
+    expect(array_keys($all->asked()))->toBe([4])
+        ->and(array_keys($reading->edits))->toBe([4])
+        ->and($reading->dropped)->toBe(3)
+        ->and(array_keys(tarRequest(array_fill(0, 4, TAR_TEXT), EditInstruction::Outro, words: 60, change: [1, 3])->asked()))->toBe([3]);
+});
+
+it('excuses no mark or blank by another the source has', function (string $source, string $answer, string $flaw): void {
+    expect(tarOne($source, $answer))->toContain($flaw);
+})->with([
+    'a blank beside a star' => ['Thép *tốt* cho xưởng.', 'Thép *tốt* cho xưởng, gọi [số điện thoại] nhé.', 'a blank to fill in'],
+    'two more marks' => ['Thép *tốt* cho xưởng.', 'Thép *tốt* và **rất bền** cho xưởng, `x`.', 'Markdown marks'],
+    'the same mark once more' => ['Thép **tốt** cho xưởng.', 'Thép **tốt** và **bền** cho xưởng.', 'Markdown marks'],
+    'a blank of another kind' => ['Gọi [phòng bán hàng] để hỏi giá thép.', 'Gọi [phòng bán hàng] hoặc {{ten}} để hỏi giá thép.', 'a blank to fill in'],
+    'another name in the same braces' => ['Chào {{ten_khach}}, xưởng đã nhận đơn.', 'Chào {{so_dien_thoai}}, xưởng đã nhận đơn.', 'a blank to fill in'],
+    'a mark behind a line the source ends otherwise' => ["Xưởng nhận:\n- trục\n- bánh răng", "Xưởng nhận:\n- trục\n- bánh răng\n# Hết", 'Markdown marks'],
+]);
+
+it('takes every mark of the source again', function (string $source, string $answer): void {
+    expect(tarOne($source, $answer))->toBe($answer);
+})->with([
+    'a list and a star' => ["Xưởng *chỉ* nhận:\n- trục\n- bánh răng", "Xưởng *chỉ* gia công:\n- trục\n- bánh răng"],
+    'braces and a bracket' => ['Chào {{ten_khach}}, gọi [phòng bán hàng] nhé.', 'Xin chào {{ten_khach}}, hãy gọi [phòng bán hàng] nhé.'],
+]);
+
+it('compares the small counts of a passage too', function (string $source, string $answer): void {
+    expect(tarOne($source, $answer))->toContain('leaves out a figure');
+    $told = tarRead(tarRequest([$source], EditInstruction::AnswerReader, questions: ['Mấy bước?']), [1 => $answer])->edits[1][0];
+    expect($told->lost)->toHaveCount(1)->and($told->toRead)->toHaveCount(1);
+})->with([
+    'in digits' => ['Quy trình gồm 3 bước cho trục máy.', 'Quy trình cho trục máy gồm 5 bước.'],
+    'in words' => ['Quy trình gồm ba bước cho trục máy.', 'Quy trình cho trục máy gồm năm bước.'],
+    'before a word that counts nothing else' => ['Công ty có hai xưởng ở Bình Dương.', 'Công ty có bốn xưởng ở Bình Dương.'],
+    'in English words' => ['Quy trình có three steps cho trục máy.', 'Quy trình cho trục máy có four steps.'],
+]);
+
+it('takes a count written another way, and no word that only sounds like one', function (string $source, string $answer): void {
+    $reading = tarRead(tarRequest([$source]), [1 => $answer]);
+
+    expect($reading->problems)->toBe([])->and($reading->edits[1][0]->toRead)->toBe([])->and($reading->edits[1][0]->lost)->toBe([]);
+})->with([
+    'digits for words' => ['Quy trình gồm ba bước cho trục máy.', 'Quy trình cho trục máy gồm 3 bước.'],
+    'an article' => ['Đây là một loại thép dễ gia công.', 'Loại thép này dễ gia công.'],
+    'the year' => ['Mỗi năm xưởng nhận thêm khách mới.', 'Xưởng luôn nhận thêm khách mới.'],
+    'no' => ['Thép này không gỉ khi gặp nước.', 'Gặp nước, thép này vẫn sáng.'],
+    'ripe' => ['Nấu chín rồi để nguội trước khi dùng.', 'Nấu kỹ rồi để nguội trước khi dùng.'],
+    'father, and a rucksack' => ['Quà cho ba mẹ là chiếc ba lô nhẹ.', 'Quà cho cha mẹ là chiếc balo nhẹ.'],
+]);
+
+it('tells which figures and blanks a passage lost, where they may be left out', function (): void {
+    $source = 'Chào {{ten_khach}}, bảo hành 12 tháng, giá 500.000 đồng cho trục máy.';
+    $answer = 'Trục máy được bảo hành lâu dài cho mọi khách, gọi ngay hôm nay.';
+    $reading = tarRead(tarRequest([$source], EditInstruction::CallToAction), [1 => $answer]);
+
+    expect($reading->edits[1][0]->lost)->toBe(['12 tháng', '500.000 đồng', '{{ten_khach}}'])
+        ->and(tarOne($source, $answer, EditInstruction::Keyword, keyword: 'trục máy'))->toContain('leaves out a figure')
+        ->and(tarOne('Chào {{ten_khach}}, xưởng đã nhận đơn.', 'Chào bạn, xưởng đã nhận đơn rồi.'))->toContain('blank to fill in of its source');
+});
+
+it('lets an opening be as short as was asked, and no shorter', function (): void {
+    $long = trim(str_repeat('Trục máy chịu tải trong suốt thời gian máy chạy nên hãy chọn đúng loại thép ngay từ đầu nhé. ', 6));
+    $short = 'Trục máy chịu tải suốt lúc máy chạy, vì vậy chọn đúng loại thép ngay từ đầu giúp bạn đỡ tốn tiền sửa chữa về sau. Bài này chỉ cách chọn cho đúng.';
+    $read = static fn (string $text, int $words): EditReading => tarRead(tarRequest([$long, $long], EditInstruction::Intro, words: $words), [1 => $text, 2 => $text]);
+
+    expect($read($short, 80)->problems)->toBe([])
+        ->and($read('Chọn đúng thép ngay từ đầu.', 80)->problems[1])->toContain('write at least')
+        // no words asked, or more than it has: held to its own length
+        ->and($read($short, 0)->problems)->toHaveCount(2)
+        ->and($read($short, 500)->problems)->toHaveCount(2);
+});
+
+it('tells a cut text by what a reader sees, however much of it is markup', function (): void {
+    $link = '<a href="https://example.com/'.str_repeat('a', 600).'">bảng thép</a>';
+
+    expect(tarOne("{$link} ".TAR_TEXT.' '.TAR_TEXT, "Xem {$link}."))->toContain('leave out nothing');
+});
+
+it('asks again for a passage left out where every one is written anew', function (EditInstruction $as, bool $asks): void {
+    $reading = tarRead(tarRequest([TAR_TEXT, TAR_TEXT], $as, keyword: 'trục máy'), [2 => TAR_NEW.' Trục máy.']);
+
+    expect(array_keys($reading->problems))->toBe($asks ? [1] : [])
+        ->and($reading->unchanged)->toBe($asks ? [] : [1])
+        ->and(tarRead(tarRequest(as: $as, keyword: 'trục máy'), [1 => null])->unchanged)->toBe([1]);
+})->with([[EditInstruction::Rewrite, true], [EditInstruction::Intro, true], [EditInstruction::Polish, false], [EditInstruction::Keyword, false]]);
+
+it('refuses links that changed their places under their words', function (): void {
+    $source = 'Xem <a href="/a">thép A</a> và <a href="/b"><strong>thép</strong> B</a>.';
+
+    expect(tarOne($source, 'Xem <a href="/b">thép A</a> và <a href="/a"><strong>thép</strong> B</a> nhé.'))->toContain('exactly the HTML tags')
+        // other words, or the same words on both, say nothing of the place
+        ->and(tarOne($source, 'Hãy xem <a href="/a">loại A</a> và <a href="/b"><strong>loại</strong> B</a>.'))->toStartWith('Hãy xem')
+        ->and(tarOne('Xem <a href="/a">tại đây</a> hoặc <a href="/b">tại đây</a>.', 'Hãy xem <a href="/b">tại đây</a> hoặc <a href="/a">tại đây</a>.'))->toStartWith('Hãy xem');
+});
+
+it('counts toward the pause only what reached the AI', function (): void {
+    expect(array_map(static fn (TextEditorFailure $failure): bool => $failure->reachedAi(), [TextEditorFailure::Off, TextEditorFailure::Refused, TextEditorFailure::Provider, TextEditorFailure::Unusable]))
+        ->toBe([false, false, true, true]);
 });
 
 it('says what is wrong with a request before any call', function (EditRequest $request, EditRequestFault $fault): void {

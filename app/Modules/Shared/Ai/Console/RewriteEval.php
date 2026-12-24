@@ -40,7 +40,7 @@ final class RewriteEval
                 'unchanged' => count($edited->unchanged),
                 'refused' => count($edited->left),
                 'words' => AiGateway::editCost($request, $edited->edits),
-                'figures' => array_sum(array_map(static fn (EditedPassage $passage): int => count($passage->toRead), $edited->edits)),
+                'figures' => array_sum(array_map(static fn (EditedPassage $passage): int => count($passage->toRead) + count($passage->lost), $edited->edits)),
             ];
         } catch (TextEditorException $e) {
             $run['failed'] = $e->failure->value.($e->fault === null ? '' : ' ('.$e->fault->value.')');

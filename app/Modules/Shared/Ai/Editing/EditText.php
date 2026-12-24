@@ -4,14 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Shared\Ai\Editing;
 
-use App\Modules\Shared\Ai\Content\PostText;
 use App\Modules\Shared\Ai\TranslatedMarkup;
 use App\Modules\Shared\Support\PlainText;
 use Normalizer;
 
 /**
- * The text of a passage, which may hold inline tags: what a reader sees of it, how many words that is, and
- * whether an edited text still has the tags of its source. Pure and stateless.
+ * The text of a passage, which may hold inline tags: what a reader sees of it, whether that holds a word,
+ * and whether an edited text still has the tags of its source. Pure and stateless.
  */
 final class EditText
 {
@@ -22,9 +21,6 @@ final class EditText
 
     /** A pair of tags with nothing between them: a link or an emphasis that lost its words. */
     private const string EMPTY_PAIR = '~<([a-z][a-z0-9-]*)(?:\s[^<>]*)?>(?:\s|&nbsp;)*</\1\s*>~iu';
-
-    /** Letters of a script without spaces that count as one word, as the AI word book has it. */
-    private const string ABUGIDA = '/[\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}\p{Tibetan}\p{Javanese}\p{Balinese}\p{Tai_Viet}\p{Tai_Tham}]{1,4}/u';
 
     /** Whether a text is formatted text: it holds a tag or an entity. */
     public static function isFormatted(string $text): bool
@@ -43,10 +39,10 @@ final class EditText
         return html_entity_decode($bare, ENT_QUOTES | ENT_HTML5, 'UTF-8');
     }
 
-    /** The words of a text as a reader sees it, counted as the AI word book counts them. */
-    public static function words(string $text): int
+    /** Whether a reader sees a letter or a digit in a text: a picture alone has none. */
+    public static function hasWords(string $text): bool
     {
-        return PostText::words(preg_replace(self::ABUGIDA, ' $0 ', mb_scrub(self::plain($text), 'UTF-8')) ?? $text);
+        return preg_match('/[\p{L}\p{N}]/u', mb_scrub(self::plain($text), 'UTF-8')) === 1;
     }
 
     /**
@@ -65,7 +61,7 @@ final class EditText
 
     /**
      * $answer with the tags of $source, each with the attributes it has there; null when it does not hold
-     * exactly those tags in their order, or left one without its words.
+     * exactly those tags in their order, left one without its words, or put the words of one link on another.
      */
     public static function keepTags(string $source, string $answer): ?string
     {
@@ -79,7 +75,47 @@ final class EditText
         sort($has);
         sort($gives);
 
-        return $has === $gives && preg_match_all(self::EMPTY_PAIR, $kept) <= preg_match_all(self::EMPTY_PAIR, $source) ? $kept : null;
+        return $has === $gives && preg_match_all(self::EMPTY_PAIR, $kept) <= preg_match_all(self::EMPTY_PAIR, $source) && self::linksKeepWords($source, $kept) ? $kept : null;
+    }
+
+    /** Whether every link of $text whose words are those of a link of $source leads where that one does. */
+    private static function linksKeepWords(string $source, string $text): bool
+    {
+        $leads = [];
+        foreach (self::links($source) as [$tag, $words]) {
+            $leads[$words][] = $tag;
+        }
+        foreach (self::links($text) as [$tag, $words]) {
+            if (isset($leads[$words]) && ! in_array($tag, $leads[$words], true)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** @return list<array{string, string}> the opening tag of each link with words, and its words in small letters without their marks */
+    private static function links(string $text): array
+    {
+        $links = [];
+        $open = null;
+        $inside = '';
+        foreach (preg_split('/('.substr(TranslatedMarkup::TAG, 1, -2).')/i', $text, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [] as $i => $part) {
+            $name = $i % 2 === 1 ? (self::names($part)[0] ?? '') : '';
+            if ($name === '<a') {
+                [$open, $inside] = [$part, ''];
+            } elseif ($name !== '</a') {
+                $inside .= $part;
+            } elseif ($open !== null) {
+                $words = trim(mb_strtolower(preg_replace('/[^\p{L}\p{N}]+/u', ' ', self::plain($inside)) ?? $inside));
+                if ($words !== '') {
+                    $links[] = [$open, $words];
+                }
+                $open = null;
+            }
+        }
+
+        return $links;
     }
 
     /** @return list<string> */

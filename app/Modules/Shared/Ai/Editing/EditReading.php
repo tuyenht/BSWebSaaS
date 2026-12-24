@@ -14,12 +14,14 @@ final readonly class EditReading
      * @param  array<int, list<EditedPassage>>  $edits  by passage
      * @param  list<int>  $unchanged
      * @param  array<int, string>  $problems  by passage, in English for the repair call; never the text itself
+     * @param  int  $words  the words of the texts in `edits`
      * @param  int  $dropped  texts for passages nobody asked for
      */
     public function __construct(
         public array $edits = [],
         public array $unchanged = [],
         public array $problems = [],
+        public int $words = 0,
         public int $dropped = 0,
         public ?string $misshapen = null,
     ) {}

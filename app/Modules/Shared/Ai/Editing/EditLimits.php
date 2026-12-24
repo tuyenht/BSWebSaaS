@@ -47,7 +47,7 @@ final readonly class EditLimits
             count($passages) > $this->passages,
             count(array_unique($numbers)) !== count($numbers),
             array_filter($numbers, static fn (int $number): bool => $number < 1) !== [],
-            array_filter($passages, static fn (Passage $passage): bool => EditText::words($passage->text) > 0) === [] => EditRequestFault::Passages,
+            array_filter($passages, static fn (Passage $passage): bool => EditText::hasWords($passage->text)) === [] => EditRequestFault::Passages,
             default => null,
         };
     }

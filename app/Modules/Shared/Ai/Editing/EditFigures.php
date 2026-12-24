@@ -7,9 +7,11 @@ namespace App\Modules\Shared\Ai\Editing;
 use App\Modules\Shared\Ai\Content\FigureKind;
 use App\Modules\Shared\Ai\Content\PostFigure;
 use App\Modules\Shared\Ai\Content\PostFigures;
+use App\Modules\Shared\Ai\Content\PostText;
 
 /**
- * The figures an edit brought in or lost, as PostFigures reads them. A certificate or standard, which
+ * The figures an edit brought in or lost, as PostFigures reads them, the small counts («3 bước»,
+ * «ba cách») among them: here is a text to compare them with. A certificate or standard, which
  * PostFigures always lists, is told here by its name: one that stands in both texts is neither. Pure and
  * stateless.
  */
@@ -28,20 +30,27 @@ final class EditFigures
         $names = array_map(self::name(...), self::certificates($known));
 
         return array_values(array_filter(
-            PostFigures::unsupported($known, [$text]),
+            PostFigures::unsupported($known, [$text], counts: true),
             static fn (PostFigure $figure): bool => ! self::isCertificate($figure) || ! in_array(self::name($figure), $names, true),
         ));
     }
 
-    /** Whether a figure, certificate or standard of $source is gone from $text. A claim said in other words is still there. */
-    public static function lost(string $source, string $text): bool
+    /**
+     * The figures, certificates, standards and blanks to fill in of $source that are gone from $text, as they are
+     * written there. A claim said in other words is still there.
+     *
+     * @return list<string>
+     */
+    public static function lost(string $source, string $text): array
     {
         $claims = self::certificates($text) !== [];
 
-        return array_filter(
+        $figures = array_filter(
             self::added($text, $source),
             static fn (PostFigure $figure): bool => ! ($claims && $figure->kind === FigureKind::Certificate && preg_match(self::CLAIM, $figure->words) === 1),
-        ) !== [];
+        );
+
+        return [...array_values(array_map(static fn (PostFigure $figure): string => $figure->words, $figures)), ...array_values(array_diff(PostText::blanks($source), PostText::blanks($text)))];
     }
 
     /** @return list<PostFigure> */

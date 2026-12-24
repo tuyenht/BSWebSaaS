@@ -24,8 +24,8 @@ use Throwable;
  * check() by `check`, each with its own switch, model and times. A request over EditLimits is refused before any
  * call. What the first answer has right is kept; one repair call, inside the time left in the budget, asks again
  * only for the passages that failed and says why; what fails again is left alone. A call that throws is not
- * sent again. Every call that answered goes to the caller's AiUsageMeter. Logs hold counts, codes and the
- * provider's error, never the texts. Holds no state.
+ * sent again. Every call that answered goes to the caller's AiUsageMeter. Logs hold counts and codes, of a call
+ * that broke the kind of error and its code: a provider's message may repeat the texts. Holds no state.
  */
 final readonly class AnthropicTextEditor implements TextEditor
 {
@@ -64,6 +64,7 @@ final readonly class AnthropicTextEditor implements TextEditor
         $payload = $request->payload($waiting);
         $edits = [];
         $unchanged = [];
+        $written = 0;
         $failure = TextEditorFailure::Unusable;
         $started = microtime(true);
         for ($call = 1; $call <= 2 && $waiting !== [] && $this->mayCall($task, $call, $started); $call++) {
@@ -73,7 +74,7 @@ final readonly class AnthropicTextEditor implements TextEditor
 
                 break;
             }
-            $reading = self::read($task, $call, static fn (): EditReading => TextAnswerReader::edits($request, $waiting, $answer));
+            $reading = self::read($task, $call, static fn (): EditReading => TextAnswerReader::edits($request, $waiting, $answer, $written));
             if ($reading === null) {
                 break;
             }
@@ -82,6 +83,7 @@ final readonly class AnthropicTextEditor implements TextEditor
                 'unchanged' => count($reading->unchanged), 'refused' => count($reading->problems), 'dropped' => $reading->dropped, 'shape' => $reading->misshapen === null,
             ]);
             $edits += $reading->edits;
+            $written += $reading->words;
             $unchanged = [...$unchanged, ...$reading->unchanged];
             $waiting = $reading->misshapen === null ? array_keys($reading->problems) : $waiting;
             $payload = [...$request->payload($waiting), 'earlier_answer' => self::entries($answer, $waiting), 'fix' => $reading->misshapen !== null
@@ -170,7 +172,7 @@ final readonly class AnthropicTextEditor implements TextEditor
                 timeout: max(1, min($timeout, self::left($task, $started))),
             );
         } catch (Throwable $e) {
-            Log::warning('AI text edit failed', ['task' => $task->value, 'call' => $call, 'error' => $e::class, 'message' => mb_substr($e->getMessage(), 0, 300)]);
+            Log::warning('AI text edit failed', ['task' => $task->value, 'call' => $call, 'error' => $e::class, 'code' => $e->getCode()]);
 
             return null;
         }

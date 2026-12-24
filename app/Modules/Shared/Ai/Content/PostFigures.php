@@ -28,7 +28,9 @@ use RuntimeException;
  *
  * What is not: a whole number up to COUNT_MAX right before a counting word («3 bước», 3つ), the number of a
  * step or part where a heading has it («Bước 2: …», "Step 2 is" at the start of a line), an item's number at
- * the start of a line, a small number in words with no unit («ba cách») and a few names (B2B, 3D, CO2).
+ * the start of a line, a small number in words with no unit («ba cách») and a few names (B2B, 3D, CO2). Of
+ * these the counts are found too when asked for (unsupported(), $counts), as far as they are surely one: «một»
+ * and «không» never are, «năm» and «chín» only before a counting word.
  *
  * How it is compared: by value, however it is written: «1.500.000 đồng» and «1,5 triệu» are one price, «8h»
  * and «8:00» one time of day. A unit needs the same unit; none is converted («24 tháng», «2 năm»). A number
@@ -48,7 +50,7 @@ use RuntimeException;
  * a figure of the AI again when its value reads otherwise there: «24 tháng» made «2 năm», «tháng 5/2024» made
  * «5/24», «12/24 tháng» made «12/24», «SUS304» made «SUS 304» or «inox 304».
  *
- * @phpstan-type Figure array{kind: FigureKind, start: int, length: int, parts: list<array{string, string}>, pattern: string|null, counted: bool, also: list<array{string, string}>}
+ * @phpstan-type Figure array{kind: FigureKind, start: int, length: int, parts: list<array{string, string}>, pattern: string|null, counted: bool, count: bool, also: list<array{string, string}>}
  * @phpstan-type Known array{values: array<array-key, array<string, true>>, words: string, read: bool}
  */
 final class PostFigures
@@ -161,6 +163,9 @@ final class PostFigures
         .'|[\s\-](?:(?:simple|easy|common|key|main|basic|important|quick|practical|good|big|small|clear|different|most)\s){0,2}(?:steps?|ways?|reasons?|things?|questions?|signs?|types?|kinds?|groups?|parts?|tips?|mistakes?|criteria|factors?|stages?|phases?|principles?|options?|cases?|problems?|causes?|benefits?|lessons?|rules?|points?|ideas?|sections?|features?|habits?)(?![\p{L}])'
         .'|\s?(?:つ|個の|ステップ|種類|項目|个|种|步|点|项|条))';
 
+    /** What follows a «ba» that is no three: father, a rucksack, a cut of pork, a cart. */
+    private const string NO_THREE = '\s(?:mẹ|má|lô|rọi|gác)(?![\p{L}\p{M}])';
+
     /** The words that number a step or a part of a text; those of ORDINAL count nothing else. */
     private const string NUMBERED = '(?:bước|mục|phần|cách|mẹo|ý|câu|điều|lý do|lí do|giai đoạn|bài|chương|khâu|step|part|phase|stage|tip|section|chapter|option|method|reason)';
 
@@ -267,12 +272,12 @@ final class PostFigures
 
     /**
      * What a person has to read again in $texts, whose own material is $material: each once per text, in the
-     * order they stand.
+     * order they stand. With $counts the small counts as well, for a text made from another.
      *
      * @param  list<string>  $texts
      * @return list<PostFigure>
      */
-    public static function unsupported(string $material, array $texts): array
+    public static function unsupported(string $material, array $texts, bool $counts = false): array
     {
         $known = self::known($material);
         $found = [];
@@ -287,7 +292,7 @@ final class PostFigures
             }
             $seen = [];
             foreach ($figures as $figure) {
-                if ($figure['counted'] || self::holds($figure, $known)) {
+                if (($figure['counted'] && ! ($counts && $figure['count'])) || self::holds($figure, $known)) {
                     continue;
                 }
                 $words = trim(implode('', array_slice($chars, $figure['start'], min($figure['length'], self::WORDS_MAX))));
@@ -455,13 +460,13 @@ final class PostFigures
         [$text, $places] = self::read($text);
         $left = $text;
         $found = [];
-        $add = static function (FigureKind $kind, int $offset, string $words, array $parts, ?string $pattern = null, bool $counted = false, array $also = []) use (&$found, $places): void {
+        $add = static function (FigureKind $kind, int $offset, string $words, array $parts, ?string $pattern = null, bool $counted = false, array $also = [], bool $count = false) use (&$found, $places): void {
             /**
              * @var list<array{string, string}> $parts
              * @var list<array{string, string}> $also
              */
             $start = $places[$offset];
-            $found[$offset] = ['kind' => $kind, 'start' => $start, 'length' => $places[$offset + strlen($words) - 1] + 1 - $start, 'parts' => $parts, 'pattern' => $pattern, 'counted' => $counted, 'also' => $also];
+            $found[$offset] = ['kind' => $kind, 'start' => $start, 'length' => $places[$offset + strlen($words) - 1] + 1 - $start, 'parts' => $parts, 'pattern' => $pattern, 'counted' => $counted, 'count' => $count, 'also' => $also];
         };
         $unit = self::unitPattern();
 
@@ -595,7 +600,7 @@ final class PostFigures
      * measure («120 x 60 cm»), what multiplies them or follows as a part of them («3 trăm nghìn tỷ», «3tr5»,
      * «3 triệu 4», «1 triệu 200 nghìn», «1 triệu rưỡi», "2 and a half million", "$3M") and the unit.
      *
-     * @param  callable(FigureKind, int, string, list<array{string, string}>, string|null, bool, list<array{string, string}>=): void  $add
+     * @param  callable(FigureKind, int, string, list<array{string, string}>, string|null, bool, list<array{string, string}>=, bool=): void  $add
      */
     private static function digits(string &$left, string $unit, callable $add): void
     {
@@ -648,14 +653,14 @@ final class PostFigures
             };
             $counted = $name === null && $tens * $scale === 1 && array_filter($parts, static fn (array $part): bool => ! ctype_digit($part[0]) || (int) $part[0] > self::COUNT_MAX) === []
                 && preg_match('/\G'.self::COUNTED.'/iu', $text, offset: $after) === 1;
-            $add($kind, $offset, rtrim($m[0]), $parts, null, $counted, $also);
+            $add($kind, $offset, rtrim($m[0]), $parts, null, $counted, $also, $counted);
         }
     }
 
     /**
      * Numbers in Vietnamese or English words.
      *
-     * @param  callable(FigureKind, int, string, list<array{string, string}>, string|null, bool, list<array{string, string}>=): void  $add
+     * @param  callable(FigureKind, int, string, list<array{string, string}>, string|null, bool, list<array{string, string}>=, bool=): void  $add
      */
     private static function words(string $left, string $unit, callable $add): void
     {
@@ -693,7 +698,11 @@ final class PostFigures
             $figure = $states ? $value > 0 : ($name !== null ? $value > 1 : $value > self::COUNT_MAX);
             // below that it is a count or an article: kept for the material, never a figure of an answer
             [$own, $also] = $name === 'hour' ? self::hours([self::plain($value)], $written) : [$name ?? ($value < 1_000 ? self::BOUND : self::noUnit($left, $end)), []];
-            $add($kind, $from, substr($left, $from, $end - $from), [[self::plain($value), $own]], null, ! $figure, $also);
+            // the «ten» of «{{ten_khach}}» is no ten
+            $inName = in_array($left[$from - 1] ?? '', ['_', '{'], true) || in_array($left[$end] ?? '', ['_', '}'], true);
+            $count = ! $figure && $name === null && $value >= 2 && ! $inName && (preg_match('/\G'.self::COUNTED.'/iu', $left, offset: $end) === 1
+                || ! ($spoken === ['năm'] || $spoken === ['chín'] || ($spoken === ['ba'] && preg_match('/\G'.self::NO_THREE.'/iu', $left, offset: $end) === 1)));
+            $add($kind, $from, substr($left, $from, $end - $from), [[self::plain($value), $own]], null, ! $figure, $also, $count);
         }
     }
 

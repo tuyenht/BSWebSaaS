@@ -88,13 +88,22 @@ enum EditInstruction: string
         };
     }
 
-    /** Whether a figure of the passage may not be missing in its new text: what changes only how a thing is said. */
+    /**
+     * Whether a figure of the passage may not be missing in its new text. The two that change what a passage says
+     * may leave one out; the text then tells it (EditedPassage::$lost).
+     */
     public function keepsFigures(): bool
     {
         return match ($this) {
-            self::Polish, self::Intro, self::Rewrite, self::ShortSentences, self::LessRepetition, self::Rhythm => true,
-            default => false,
+            self::AnswerReader, self::CallToAction => false,
+            default => ! $this->adds(),
         };
+    }
+
+    /** Whether every passage asked for is written anew, so an answer that passes one over is not done. */
+    public function writesAll(): bool
+    {
+        return $this === self::Rewrite || $this === self::Intro;
     }
 
     /** Whether the request has to say how many words are wanted. */

@@ -5,11 +5,13 @@ use App\Modules\Shared\Ai\AiReserve;
 use App\Modules\Shared\Ai\AiSlot;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\AiUsageMeter;
+use App\Modules\Shared\Ai\AiWords;
 use App\Modules\Shared\Ai\Editing\CallVerdict;
 use App\Modules\Shared\Ai\Editing\CheckRequest;
 use App\Modules\Shared\Ai\Editing\EditedPassage;
 use App\Modules\Shared\Ai\Editing\EditedText;
 use App\Modules\Shared\Ai\Editing\EditInstruction;
+use App\Modules\Shared\Ai\Editing\EditLimits;
 use App\Modules\Shared\Ai\Editing\EditPlace;
 use App\Modules\Shared\Ai\Editing\EditRequest;
 use App\Modules\Shared\Ai\Editing\EditRequestFault;
@@ -61,13 +63,13 @@ function tedAnswer(array $texts): array
     return ['passages' => array_map(static fn (int $n, ?string $t): array => ['number' => $n, 'unchanged' => $t === null, 'text' => (string) $t], array_keys($texts), $texts)];
 }
 
-/** Fakes the answers of both agents in turn, a null breaking the call, and keeps every prompt sent, decoded. */
+/** Fakes the answers of both agents in turn, a null breaking the call with an error that repeats what was sent, and keeps every prompt sent, decoded. */
 function tedFake(?array ...$answers): ArrayObject
 {
     $sent = new ArrayObject;
     $fake = function (string $prompt, $attachments, $provider, string $model) use ($sent, $answers) {
         $sent[] = ['model' => $model, ...json_decode($prompt, true)];
-        $answer = $answers[count($sent) - 1] ?? throw new RuntimeException('provider down');
+        $answer = $answers[count($sent) - 1] ?? throw new RuntimeException('provider down: '.$prompt, 529);
 
         return new StructuredTextResponse($answer, (string) json_encode($answer), new TextUsage(1_000, 200), new Meta('anthropic', $model));
     };
@@ -264,7 +266,36 @@ it('logs counts and codes, never a text', function (): void {
 
     $clean = static fn (string $message, array $context): bool => ! preg_match('/thép|bền|30%/u', $message.json_encode($context, JSON_UNESCAPED_UNICODE));
     Log::shouldHaveReceived('info')->once()->withArgs($clean);
-    Log::shouldHaveReceived('warning')->once()->withArgs($clean);
+    // of the call that broke, the kind of error and its code: its message holds the texts
+    Log::shouldHaveReceived('warning')->once()->withArgs(static fn (string $message, array $context): bool => $clean($message, $context) && $context['error'] === RuntimeException::class && $context['code'] === 529);
+});
+
+it('counts the words of the first answer in the second', function (): void {
+    // 3 words, so at most 46 in both answers together
+    $long = trim(str_repeat('Chọn đúng thép ngay từ đầu nhé. ', 5));
+    $sent = tedFake(tedAnswer([1 => $long, 2 => 'Rất **bền**.']), tedAnswer([2 => $long]));
+    $edited = app(TextEditor::class)->edit(tedRequest(['Chọn thép.', 'Đặt.']));
+
+    expect(AiWords::count([$long]))->toBe(35)
+        ->and($sent)->toHaveCount(2)
+        ->and(array_map(static fn (EditedPassage $p): int => $p->number, $edited->edits))->toBe([1])
+        ->and($edited->left)->toBe([2]);
+});
+
+it('asks again for a passage a rewriting passed over, and fails when nothing comes', function (): void {
+    $sent = tedFake(['passages' => []], ['passages' => []]);
+
+    expect(tedFailure(fn () => app(TextEditor::class)->edit(tedRequest(as: EditInstruction::Rewrite)))->failure)->toBe(TextEditorFailure::Unusable)
+        ->and($sent)->toHaveCount(2)
+        ->and($sent[1]['change'])->toBe([1, 2, 3]);
+});
+
+it('prices a text without spaces by its length, as the word book does', function (): void {
+    $request = tedRequest([rtrim(str_repeat('thép,', 400), ',')]);
+    $edit = new EditedPassage(1, EditPlace::Instead, PassageKind::Text, rtrim(str_repeat('gang,', 200), ','));
+
+    expect(AiGateway::editWords($request))->toBe(125 * 6)
+        ->and(AiGateway::editCost($request, [$edit]))->toBe(63 * 6);
 });
 
 /**
@@ -275,6 +306,10 @@ it('logs counts and codes, never a text', function (): void {
  */
 function tedRun(EditRequest $request, callable $keep, ?callable $store = null): string
 {
+    if ($request->fault(EditLimits::configured(AiTask::Rewrite)) !== null) {
+        return 'refused';
+    }
+
     return app(Tenancy::class)->enter(1, function () use ($request, $keep, $store): string {
         $ai = app(AiGateway::class);
         $slot = $ai->acquire(AiTask::Rewrite, 1);
@@ -291,7 +326,9 @@ function tedRun(EditRequest $request, callable $keep, ?callable $store = null): 
             return 'stored';
         } catch (Throwable $e) {
             $slot->unsettled();
-            $ai->failed(AiTask::Rewrite, 1);
+            if (! $e instanceof TextEditorException || $e->failure->reachedAi()) {
+                $ai->failed(AiTask::Rewrite, 1);
+            }
             DB::transaction(fn () => $ai->settle($slot, 'failed', 0, 'text_edit'));
 
             return $e::class;
@@ -318,7 +355,7 @@ it('charges the words that come back and are used, six for one, and never more t
     resetAiLedger();
     // two are answered, one of them is still wanted
     $request = tedRequest();
-    $words = (new EditedPassage(1, EditPlace::Instead, PassageKind::Text, TED_NEW))->words();
+    $words = AiWords::count([TED_NEW]);
     tedFake(tedAnswer([1 => TED_NEW, 2 => TED_NEW, 3 => null]));
     expect(tedRun($request, static fn (EditedText $edited): array => [$edited->edits[0]]))->toBe('stored')
         ->and(tedBook())->toBe([[['rewrite', 'ok', $words * 6, true]], $words * 6, 0]);
@@ -348,6 +385,25 @@ it('charges nothing after a fault, records what the calls cost, and gives the sl
     expect(tedRun(tedRequest(), static fn (EditedText $edited): array => $edited->edits, static fn () => throw new DomainException('not stored')))->toBe(DomainException::class)
         ->and(tedBook())->toBe([[['rewrite', 'failed', 0, true]], 0, 0])
         ->and(app(AiGateway::class)->acquire(AiTask::Rewrite, 2))->not->toBeNull();
+});
+
+it('pauses a website only for calls that reached the AI', function (): void {
+    seedTenancy();
+    resetAiLedger();
+    $run = static fn (array $with = []): array => array_map(static fn (): string => tedRun(tedRequest(...$with), static fn (): array => []), range(1, 5));
+
+    // over a limit: nothing held, nothing recorded
+    expect($run(['material' => str_repeat('a', 30_000)]))->each->toBe('refused')
+        ->and(tedBook())->toBe([[], 0, 0]);
+    // switched off between the request and the call
+    config(['bs-ai.rewrite.enabled' => false]);
+    expect($run())->each->toBe(TextEditorException::class)
+        ->and(app(AiGateway::class)->pausedFor(AiTask::Rewrite, 1))->toBe(0);
+
+    config(['bs-ai.rewrite.enabled' => true]);
+    tedFake();
+    expect($run())->each->toBe(TextEditorException::class)
+        ->and(app(AiGateway::class)->pausedFor(AiTask::Rewrite, 1))->toBeGreaterThan(0);
 });
 
 it('records a check for nothing, under the name the ledger knows, and lets no part charge more than it held', function (): void {

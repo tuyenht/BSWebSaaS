@@ -18,4 +18,10 @@ enum TextEditorFailure: string
 
     /** The provider answered, its one repair included, and nothing of it could be used. */
     case Unusable = 'unusable';
+
+    /** Whether a call was made: only then does the failure count toward the website's pause. */
+    public function reachedAi(): bool
+    {
+        return $this === self::Provider || $this === self::Unusable;
+    }
 }

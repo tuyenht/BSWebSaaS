@@ -70,15 +70,18 @@ use Throwable;
  *    up), on every attempt it records — charged, failed or skipped. The customer's units never depend
  *    on how many calls it took nor on the tokens: they are the words.
  *  - An edit of a text (editText(), AiTask::Rewrite): what its caller does.
- *    1. acquire() a slot, reserve() editWords($request) for it, begin() it, then editText() with no database
- *       transaction open. A check (checkText(), AiTask::Check) is the same with 0 words.
+ *    1. Refuse a request whose fault() is not null. acquire() a slot, reserve() editWords($request) for it,
+ *       begin() it, then editText() with no database transaction open. A check (checkText(), AiTask::Check) is
+ *       the same with 0 words.
  *    2. In ONE transaction: lock the row the texts belong to; go on only while it still waits for this run; keep
  *       of the texts those whose passage has not changed since it was read; settle() `ok` with editCharge() of
  *       exactly the texts kept (0 when none is); store those texts, and no other, with the words charged. When
  *       settle() answers null the hold ran out: store nothing.
  *    3. When that transaction was rolled back: AiSlot::unsettled(). Then, as after a TextEditorException, a run
- *       that is gone or a hold that ran out: failed(), and settle() `failed` or `skipped` with 0 words in a
- *       transaction of its own, so the provider's cost is recorded and the customer pays nothing.
+ *       that is gone or a hold that ran out: settle() `failed` or `skipped` with 0 words in a transaction of its
+ *       own, so the provider's cost is recorded and the customer pays nothing; and failed(), but not after an
+ *       exception whose failure made no call (TextEditorFailure::reachedAi()): it says nothing of the AI, and
+ *       five of them would pause the website.
  *    4. release() the slot whatever happened, after the commit.
  *
  * Holds no state (a slot carries the locks and the hold of one part). The cache keeps only the slots'
@@ -427,7 +430,7 @@ final readonly class AiGateway
     /** @param  list<EditedPassage>  $used */
     private static function wordsOf(array $used): int
     {
-        return array_sum(array_map(static fn (EditedPassage $passage): int => $passage->words(), $used));
+        return AiWords::count(array_map(static fn (EditedPassage $passage): string => $passage->text, $used));
     }
 
     private static function wordsPerWord(): int

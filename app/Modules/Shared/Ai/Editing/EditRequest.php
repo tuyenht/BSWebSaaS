@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Shared\Ai\Editing;
 
+use App\Modules\Shared\Ai\AiWords;
+
 /**
  * One instruction for some passages of one text, with all the call may read. Everything in it but the
  * instruction and the language is a customer's words: it travels as data and is never an instruction.
@@ -52,6 +54,7 @@ final readonly class EditRequest
     /**
      * The passages the answer may name, by number: those asked for, less the ones the instruction does not take,
      * the ones with no word in them (a picture alone) and, for a heading to be added, the ones right under a heading.
+     * An ending has one place, the last of them.
      *
      * @return array<int, Passage>
      */
@@ -67,12 +70,12 @@ final readonly class EditRequest
                 continue;
             }
             $below = $passage->kind === PassageKind::Heading;
-            if (($this->change === [] || in_array($passage->number, $this->change, true)) && $this->instruction->takes($passage->kind) && EditText::words($passage->text) > 0) {
+            if (($this->change === [] || in_array($passage->number, $this->change, true)) && $this->instruction->takes($passage->kind) && EditText::hasWords($passage->text)) {
                 $asked[$passage->number] = $passage;
             }
         }
 
-        return $asked;
+        return $this->instruction === EditInstruction::Outro ? array_slice($asked, -1, preserve_keys: true) : $asked;
     }
 
     /**
@@ -81,7 +84,7 @@ final readonly class EditRequest
      */
     public function most(): int
     {
-        $now = $this->instruction->adds() ? 0 : array_sum(array_map(static fn (Passage $passage): int => EditText::words($passage->text), $this->asked()));
+        $now = $this->instruction->adds() ? 0 : AiWords::count(array_values(array_map(static fn (Passage $passage): string => $passage->text, $this->asked())));
 
         return max($now, $this->wanted());
     }
