@@ -7,6 +7,7 @@ use App\Modules\Cms\Support\EntryBytes;
 use App\Modules\Cms\Support\EntryTrash;
 use App\Modules\Media\Models\Media;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Tenancy\Services\SiteCounters;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Carbon;
@@ -165,6 +166,100 @@ it('removes everything hanging off a purged entry and nothing of a kept one', fu
     app(Tenancy::class)->enter(1, function () use ($categoryId, $countBefore): void {
         expect((int) Taxonomy::query()->whereKey($categoryId)->value('items_count'))->toBe($countBefore);
     });
+});
+
+it('keeps a page whose scheduled sub-page is still in the Trash until that one is due, where addresses are nested', function (): void {
+    $this->travelTo(Carbon::parse('2027-01-15 10:00:00', 'UTC'));
+    $pages = [];
+    foreach ([1 => 'nested', 2 => 'flat'] as $site => $pattern) {
+        $pages[$site] = app(Tenancy::class)->enter($site, function () use ($pattern): array {
+            SiteSetting::query()->updateOrCreate(['group_name' => 'permalinks', 'key' => 'pages'], ['value' => ['pattern' => $pattern]]);
+            $branch = function (int $parentDays, int $subDays): array {
+                $top = ptEntry('Trang trên', now()->subDays($parentDays), 'page');
+                $middle = ptEntry('Trang giữa', now()->subDays($parentDays), 'page', $top->id);
+                $sub = ptEntry('Trang hẹn giờ', now()->subDays($subDays), 'page', $middle->id);
+                Entry::withTrashed()->whereKey($sub->id)->toBase()->update(['status' => 'scheduled', 'published_at' => now()->addDays(60)]);
+
+                return [$top->id, $middle->id, $sub->id];
+            };
+
+            return ['waits' => $branch(40, 2), 'due' => $branch(40, 40)];
+        });
+    }
+    $left = fn (int $site): array => app(Tenancy::class)->enter($site, fn (): array => Entry::withTrashed()->orderBy('id')->pluck('id')->all());
+
+    $this->artisan('entries:purge-trash')->expectsOutputToContain('Purged 8 post(s) and page(s)')->assertSuccessful();
+    expect($left(1))->toBe($pages[1]['waits'])
+        ->and($left(2))->toBe([$pages[2]['waits'][2]])
+        ->and(DB::connection('pgsql_admin')->table('entries')->where('id', $pages[1]['waits'][2])->value('parent_id'))->toBe($pages[1]['waits'][1]);
+
+    $this->travel(29)->days();
+    $this->artisan('entries:purge-trash')->assertSuccessful();
+    expect($left(1))->toBe([])->and($left(2))->toBe([]);
+});
+
+it('keeps a page for one more run when its scheduled sub-page is due but read in a later chunk, one that fails included', function (bool $fails): void {
+    $this->travelTo(Carbon::parse('2027-01-15 10:00:00', 'UTC'));
+    [$parentId, $subId] = app(Tenancy::class)->enter(1, function (): array {
+        SiteSetting::query()->updateOrCreate(['group_name' => 'permalinks', 'key' => 'pages'], ['value' => ['pattern' => 'nested']]);
+        $parent = ptEntry('Trang trên', now()->subDays(60), 'page');
+        $old = now()->subDays(60)->utc()->toDateTimeString().'+00';
+        DB::table('entries')->insert(array_map(fn (int $i): array => ['ulid' => (string) Str::ulid(), 'site_id' => 1, 'type' => 'post', 'status' => 'draft',
+            'meta' => '{}', 'created_at' => $old, 'updated_at' => $old, 'deleted_at' => $old], range(1, 200)));
+        $sub = ptEntry('Trang hẹn giờ', now()->subDays(60), 'page', $parent->id);
+        Entry::withTrashed()->whereKey($sub->id)->toBase()->update(['status' => 'scheduled', 'published_at' => now()->addDays(60)]);
+
+        return [$parent->id, $sub->id];
+    });
+    $stuck = $fails ? $subId : 0;
+    Entry::deleting(function (Entry $entry) use (&$stuck): void {
+        throw_if($entry->id === $stuck, RuntimeException::class, 'the scheduled page cannot go');
+    });
+    $left = fn (): array => DB::connection('pgsql_admin')->table('entries')->where('site_id', 1)->orderBy('id')->pluck('parent_id', 'id')->all();
+
+    // the first chunk is the parent and 199 posts, the second the last post and the scheduled page
+    $run = $this->artisan('entries:purge-trash');
+    if ($fails) {
+        $run->expectsOutputToContain('Purged 199 post(s) and page(s)')->assertFailed()->run();
+        expect($left())->toHaveCount(3)->toHaveKey($parentId)
+            ->and($left()[$subId])->toBe($parentId);   // restored now, it still asks for the page above it
+        $stuck = 0;
+    } else {
+        $run->expectsOutputToContain('Purged 201 post(s) and page(s)')->assertSuccessful()->run();
+        expect($left())->toBe([$parentId => null]);
+    }
+
+    $this->artisan('entries:purge-trash')->assertSuccessful()->run();
+    expect($left())->toBe([]);
+})->with(['the later chunk goes' => false, 'the later chunk fails' => true]);
+
+it('takes a chain of scheduled sub-pages read in three chunks from its lowest page up, and all of it by the next run', function (): void {
+    $this->travelTo(Carbon::parse('2027-01-15 10:00:00', 'UTC'));
+    $chain = app(Tenancy::class)->enter(1, function (): array {
+        SiteSetting::query()->updateOrCreate(['group_name' => 'permalinks', 'key' => 'pages'], ['value' => ['pattern' => 'nested']]);
+        $old = now()->subDays(60)->utc()->toDateTimeString().'+00';
+        $chain = [];
+        foreach (['Trang trên', 'Trang hẹn giờ', 'Trang hẹn giờ dưới'] as $level => $title) {
+            $page = ptEntry($title, now()->subDays(60), 'page', $chain[$level - 1] ?? null);
+            if ($level > 0) {
+                Entry::withTrashed()->whereKey($page->id)->toBase()->update(['status' => 'scheduled', 'published_at' => now()->addDays(60)]);
+            }
+            $chain[] = $page->id;
+            if ($level < 2) {
+                DB::table('entries')->insert(array_map(fn (int $i): array => ['ulid' => (string) Str::ulid(), 'site_id' => 1, 'type' => 'post', 'status' => 'draft',
+                    'meta' => '{}', 'created_at' => $old, 'updated_at' => $old, 'deleted_at' => $old], range(1, 200)));
+            }
+        }
+
+        return $chain;
+    });
+    $left = fn (): array => DB::connection('pgsql_admin')->table('entries')->where('site_id', 1)->orderBy('id')->pluck('parent_id', 'id')->all();
+
+    $this->artisan('entries:purge-trash')->expectsOutputToContain('Purged 401 post(s) and page(s)')->assertSuccessful()->run();
+    expect($left())->toBe([$chain[0] => null, $chain[1] => $chain[0]]);
+
+    $this->artisan('entries:purge-trash')->expectsOutputToContain('Purged 2 post(s) and page(s)')->assertSuccessful()->run();
+    expect($left())->toBe([]);
 });
 
 it('deletes nothing twice, and leaves an entry restored before the run', function (): void {

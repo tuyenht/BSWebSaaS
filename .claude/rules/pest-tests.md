@@ -29,4 +29,8 @@ paths:
 - A new query, listener or job on a hot path: run the pinned query-count tests first and keep it to one batched statement.
 - A flow that gains a mail or a queued job: update the tests that count `mail_logs` or assert `Queue::assertNothingPushed`.
 - A test that reads shared settings state sets that state itself.
+- What a file leaves behind outside the tables it truncates reaches every later file of its CI lane, and the lanes change whenever the shards are balanced again, so the failure looks random.
+  - A test that travels in time and writes counters by day leaves them on that date: a test that sums a range of days clears every day of the range first, not only today.
+  - A test that writes platform settings (the platform's mail server above all) truncates `platform_settings` in `afterEach`: with a mail server left there, later files send their platform mail another way.
+  - Red in one lane only: run that lane's earlier files together with the failing one before calling it flaky; a rerun of the same shards gives the same order.
 - After merging main, recompute running counts (budgets) as main's value plus the branch's own raise, even on a clean merge. A new `RenderAdminPreviewTest` screen needs no list or count: the axe scan reads the folder.

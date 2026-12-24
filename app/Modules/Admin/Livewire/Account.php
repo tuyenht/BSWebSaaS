@@ -426,6 +426,8 @@ final class Account extends Component
      * are slow on purpose). Under the lock the account must still have the password that was checked:
      * when something else replaced it meanwhile (a reset, or an email change taken back), the one typed
      * here is no longer the account's, and it is refused as any wrong one.
+     *
+     * No passkey of the member replaces the new password until it has passed step two under it.
      */
     public function changePassword(): void
     {
@@ -461,6 +463,7 @@ final class Account extends Component
                 // Counted while the index still knows the old password; then the new one is saved.
                 $others = $this->signOutOthersQuietly($user);
                 $user->forceFill(['password' => $hash])->save();
+                app(PasskeyService::class)->requirePasswordFirst($user);
 
                 return $others;
             });
@@ -1217,7 +1220,8 @@ final class Account extends Component
     /**
      * The browser made a passkey (its JSON answer): kept under its suggested name, the member told
      * in the bell and by mail (AccountPasskeys), then step 3 names it. A refused answer (the
-     * challenge ran out, another add filled the ten) reads as a prompt that ended too late.
+     * challenge ran out, the password or address changed since, another add filled the ten) reads as a
+     * prompt that ended too late.
      */
     public function passkeyCreated(string $response): void
     {
