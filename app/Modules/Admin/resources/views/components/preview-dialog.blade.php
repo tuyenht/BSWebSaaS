@@ -36,7 +36,7 @@
                         <x-bs-admin::icon name="ri-smartphone" class="size-[1.15em] shrink-0" /> {{ __('entries.pv.phone') }}
                     </x-bs-admin::button>
                 </span>
-                <x-bs-admin::button variant="outline" color="neutral" data-site-preview-close :aria-label="__('entries.pv.close_aria')" x-on:click="hide()">
+                <x-bs-admin::button variant="outline" color="neutral" data-site-preview-close autofocus :aria-label="__('entries.pv.close_aria')" x-on:click="hide()">
                     <x-bs-admin::icon name="ri-close" class="size-[1.15em] shrink-0" /> {{ __('entries.pv.close') }}
                 </x-bs-admin::button>
             </div>

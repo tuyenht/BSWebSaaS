@@ -1,28 +1,50 @@
 // `x-trap="$drawn(open)"`: a focus trap starts once its box is drawn. x-show draws at the next animation
 // frame, which may come after x-trap has already tried to take the focus, and the focus is then lost.
-// False at once when the value is false; true two frames after it turned true, if the element is still on
-// the page and the value has not turned false meanwhile. Every element that asks has a state of its own,
-// kept across a Livewire morph.
+// True two frames after the value turned true, if the element is still on the page and the value has not
+// turned false meanwhile. False at once when the value is false, but for one case: x-trap takes the focus
+// 15 ms after it is told true and does not call that off, so a value that turns false inside that wait is
+// held true until the wait is over, else the trap stays on a box that is gone.
+// Every element that asks has a state of its own, kept across a Livewire morph.
+
+// longer than the 15 ms of x-trap, so its own timer has run first
+const TRAP_STARTS_IN = 25;
 
 /** @param {{ reactive: (o: object) => any }} Alpine */
 export function drawnMagic(Alpine) {
     const states = new WeakMap();
 
     return (el, { cleanup }) => (value) => {
+        // A Livewire morph runs the expression on its copy of the server's HTML, which is never drawn:
+        // it gets the value itself, so x-trap.inert keeps what is behind an open sheet hidden.
+        if (!el.isConnected) {
+            return !!value;
+        }
         let state = states.get(el);
         if (!state) {
-            state = { drawn: Alpine.reactive({ yes: false }), waiting: false, frame: 0 };
+            state = { drawn: Alpine.reactive({ yes: false }), waiting: false, frame: 0, toldAt: null, hold: 0 };
             states.set(el, state);
             cleanup(() => {
                 cancelAnimationFrame(state.frame);
+                clearTimeout(state.hold);
                 states.delete(el);
             });
         }
-        // written without being read on this path, and only read on the other: the effect that asks
-        // is never re-run by its own write
+        clearTimeout(state.hold);
+        // `drawn.yes` is only written on a path that does not read it, and the timer writes it from
+        // outside: the effect that asks is never re-run by its own write
         if (!value) {
             cancelAnimationFrame(state.frame);
             state.waiting = false;
+            const left = state.toldAt === null ? 0 : state.toldAt + TRAP_STARTS_IN - performance.now();
+            if (left > 0) {
+                state.hold = setTimeout(() => {
+                    state.toldAt = null;
+                    state.drawn.yes = false;
+                }, left);
+
+                return state.drawn.yes;
+            }
+            state.toldAt = null;
             state.drawn.yes = false;
 
             return false;
@@ -35,11 +57,28 @@ export function drawnMagic(Alpine) {
                 });
             });
         }
+        const yes = state.drawn.yes;
+        if (yes) {
+            state.toldAt ??= performance.now();
+        }
 
-        return state.drawn.yes;
+        return yes;
     };
 }
 
+/**
+ * At once when Alpine is already there: a page reached by wire:navigate after a release loads this
+ * script when `alpine:init` is long past, and every `$drawn` on it would be undefined.
+ */
+export function register(win, doc) {
+    const add = () => win.Alpine.magic('drawn', drawnMagic(win.Alpine));
+    if (win.Alpine) {
+        add();
+    } else {
+        doc.addEventListener('alpine:init', add);
+    }
+}
+
 if (typeof document !== 'undefined') {
-    document.addEventListener('alpine:init', () => window.Alpine.magic('drawn', drawnMagic(window.Alpine)));
+    register(window, document);
 }

@@ -2,14 +2,16 @@
 // drawn. `node --test tests/js/admin-drawn-trap.test.mjs`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { drawnMagic } from '../../resources/js/admin-drawn-trap.js';
+import { drawnMagic, register } from '../../resources/js/admin-drawn-trap.js';
 
 // frames asked for and cancelled, and every read and write of the reactive state
 function page(t) {
     let next = 0;
     const frames = new Map();
     const touched = [];
-    const kept = ['requestAnimationFrame', 'cancelAnimationFrame'].map((k) => [k, globalThis[k]]);
+    const timers = new Map();
+    let now = 1000;
+    const kept = ['requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout', 'performance'].map((k) => [k, globalThis[k]]);
     t.after(() => kept.forEach(([k, v]) => {
         globalThis[k] = v;
     }));
@@ -19,6 +21,13 @@ function page(t) {
         return next;
     };
     globalThis.cancelAnimationFrame = (n) => frames.delete(n);
+    globalThis.setTimeout = (f, ms) => {
+        timers.set(++next, { f, at: now + ms });
+
+        return next;
+    };
+    globalThis.clearTimeout = (n) => timers.delete(n);
+    Object.defineProperty(globalThis, 'performance', { configurable: true, writable: true, value: { now: () => now } });
     const magic = drawnMagic({
         reactive: (o) => new Proxy(o, {
             get: (on, k) => (touched.push('read'), on[k]),
@@ -29,6 +38,14 @@ function page(t) {
     return {
         touched,
         waiting: () => frames.size,
+        timers: () => timers.size,
+        pass(ms) {
+            now += ms;
+            [...timers].filter(([, due]) => due.at <= now).forEach(([n, due]) => {
+                timers.delete(n);
+                due.f();
+            });
+        },
         frame() {
             const due = [...frames];
             frames.clear();
@@ -60,7 +77,9 @@ test('true only two frames after the value turned true, false at once', (t) => {
     assert.equal(box.ask(true), false, 'one frame: the box may not be drawn yet');
     p.frame();
     assert.equal(box.ask(true), true);
+    p.pass(25);
     assert.equal(box.ask(false), false);
+    assert.equal(p.timers(), 0);
     assert.equal(box.ask(true), false, 'opened again: it waits again');
 });
 
@@ -94,6 +113,7 @@ test('each element waits for its own box', (t) => {
     p.frame();
     assert.equal(first.ask(true), true);
     assert.equal(second.ask(true), false);
+    p.pass(25);
     second.ask(false);
     assert.equal(first.ask(true), true);
 });
@@ -107,4 +127,71 @@ test('the asking effect never reads and writes the same state, so it does not ru
     p.touched.length = 0;
     box.ask(false);
     assert.deepEqual(p.touched, ['write']);
+});
+
+// open, two frames, and told true to x-trap
+function open(box, p) {
+    box.ask(true);
+    p.frame();
+    p.frame();
+    assert.equal(box.ask(true), true);
+}
+
+test('a morph\'s copy, which is not on the page, gets the value itself', (t) => {
+    const p = page(t);
+    const copy = p.element();
+    copy.el.isConnected = false;
+    assert.equal(copy.ask(true), true);
+    assert.equal(copy.ask(0), false);
+    assert.equal(p.waiting(), 0);
+});
+
+test('closed before x-trap has started, it stays true until it has, then turns false', (t) => {
+    const p = page(t);
+    const box = p.element();
+    open(box, p);
+    p.pass(10);
+    assert.equal(box.ask(false), true);
+    p.pass(14);
+    assert.equal(box.ask(false), true, 'asked again meanwhile: still waiting, with one timer');
+    assert.equal(p.timers(), 1);
+    p.touched.length = 0;
+    p.pass(1);
+    assert.deepEqual(p.touched, ['write']);
+    assert.equal(box.ask(false), false);
+    assert.equal(p.timers(), 0);
+});
+
+test('opened again inside that wait, it stays true', (t) => {
+    const p = page(t);
+    const box = p.element();
+    open(box, p);
+    box.ask(false);
+    assert.equal(box.ask(true), true);
+    assert.equal(p.timers(), 0);
+    p.pass(30);
+    assert.equal(box.ask(true), true);
+});
+
+test('the wait goes with the element', (t) => {
+    const p = page(t);
+    const box = p.element();
+    open(box, p);
+    box.ask(false);
+    box.remove();
+    assert.equal(p.timers(), 0);
+});
+
+test('registered at once where Alpine already runs, else when it starts', () => {
+    const names = [];
+    const Alpine = { magic: (name) => names.push(name) };
+    register({ Alpine }, { addEventListener: () => assert.fail('nothing left to wait for') });
+    assert.deepEqual(names, ['drawn']);
+
+    let start;
+    const win = {};
+    register(win, { addEventListener: (event, f) => (event === 'alpine:init' ? (start = f) : null) });
+    win.Alpine = Alpine;
+    start();
+    assert.deepEqual(names, ['drawn', 'drawn']);
 });

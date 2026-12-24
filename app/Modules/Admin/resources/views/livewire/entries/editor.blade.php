@@ -444,7 +444,7 @@
                                        measure() { const el = this.$refs.list; if (! el) { return; } const end = el.getBoundingClientRect().bottom; let n = 0;
                                            el.querySelectorAll('.ped-cr').forEach((r) => { const b = r.getBoundingClientRect(); if (b.height >= 1 && b.bottom > end + 1) { n++; } }); this.below = n; },
                                        phone() { return window.matchMedia('(max-width: 599.98px), (max-height: 500px)').matches; },
-                                       open() { this.adding = true; this.ask = false; this.$nextTick(() => (this.phone() ? this.$refs.casX : this.$refs.casIn)?.focus()); },
+                                       open() { this.adding = true; this.ask = false; requestAnimationFrame(() => requestAnimationFrame(() => (this.phone() ? this.$refs.casX : this.$refs.casIn)?.focus())); },
                                        close() { if (this.name.trim() !== '') { this.ask = true; this.$nextTick(() => this.$refs.casStay?.focus()); return; } this.end(); },
                                        end() { this.adding = false; this.name = ''; this.ask = false; this.$nextTick(() => this.$refs.casOpen?.focus()); },
                                        async add() { if (this.name.trim() === '') { this.$refs.casIn?.focus(); return; } if (await $wire.addCategory(this.name)) { this.end(); } else { this.$nextTick(() => this.$refs.casIn?.focus()); } } }"
