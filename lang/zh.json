@@ -4580,7 +4580,7 @@
     "entries.err_scheduled_later": "已定时发布 — 发布前锁定，不能编辑。如需修改，请先让有发布权限的人点击“取消定时”。",
     "entries.err_scheduled_parent": "已定时发布，但上级页面仍在回收站中。请先恢复上级页面，或同时选中两者一起恢复。如果上级页面属于他人，请让有发布权限的人恢复。",
     "entries.err_scheduled_sub_trashed": "还有已定时发布的子页面也在回收站中。请先彻底删除该子页面，或同时选中两者一起删除。如果子页面属于他人，请让有发布权限的人删除。",
-    "entries.err_too_many_below": "此页面的子页面过多，无法检查所有已定时发布的子页面。请先删除一部分子页面，或让有发布权限的人删除。",
+    "entries.err_too_many_below": "此页面的子页面过多，无法检查所有已定时发布的子页面。请先永久删除一部分子页面，或让有发布权限的人删除。",
     "entries.move.done": "已移至 :section · :category。",
     "entries.move.done_address": "旧地址会自动跳转到新地址。",
     "entries.move.done_pending": "文章正在等待审核。",

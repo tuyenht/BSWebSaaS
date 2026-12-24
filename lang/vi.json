@@ -4580,7 +4580,7 @@
     "entries.err_scheduled_later": "Đã hẹn giờ đăng — khóa sửa tới giờ đăng. Muốn sửa thì nhờ người có quyền đăng bấm «Hủy hẹn giờ» trước.",
     "entries.err_scheduled_parent": "Đã hẹn giờ đăng, mà trang cấp trên còn ở Thùng rác. Hãy khôi phục trang cấp trên trước, hoặc chọn cả hai rồi khôi phục cùng lúc. Trang cấp trên của người khác thì nhờ người có quyền đăng khôi phục giúp.",
     "entries.err_scheduled_sub_trashed": "Còn trang con đã hẹn giờ đăng, cũng đang ở Thùng rác. Hãy xóa vĩnh viễn trang con đó trước, hoặc chọn cả hai rồi xóa cùng lúc. Trang con của người khác thì nhờ người có quyền đăng xóa giúp.",
-    "entries.err_too_many_below": "Trang này có quá nhiều trang con nên chưa kiểm được hết trang con đã hẹn giờ. Hãy xóa bớt trang con trước, hoặc nhờ người có quyền đăng xóa giúp.",
+    "entries.err_too_many_below": "Trang này có quá nhiều trang con nên chưa kiểm được hết trang con đã hẹn giờ. Hãy xóa vĩnh viễn bớt trang con trước, hoặc nhờ người có quyền đăng xóa giúp.",
     "entries.move.done": "Đã chuyển sang :section · :category.",
     "entries.move.done_address": "Địa chỉ cũ tự chuyển sang địa chỉ mới.",
     "entries.move.done_pending": "Bài đang chờ duyệt.",
