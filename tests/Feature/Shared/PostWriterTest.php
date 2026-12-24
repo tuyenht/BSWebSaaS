@@ -111,6 +111,19 @@ it('writes nothing until it is switched on and has a key', function (): void {
     }
 });
 
+it('is switched on by a word that says so, and by no other', function (?string $word, bool $on): void {
+    $name = 'AI_WRITE_POST_ENABLED';
+    $before = getenv($name);
+    putenv($word === null ? $name : "{$name}={$word}");
+    try {
+        $enabled = (require config_path('bs-ai.php'))['write_post']['enabled'];
+    } finally {
+        putenv($before === false ? $name : "{$name}={$before}");
+    }
+
+    expect($enabled)->toBe($on);
+})->with([['off', false], ['false', false], ['no', false], ['0', false], ['', false], [null, false], ['true', true], ['1', true], ['on', true]]);
+
 it('writes an outline, a row and the titles, each with one call to the configured model', function (): void {
     config(['bs-ai.write_post.model' => 'model-x']);
     $titles = ['Chọn thép cho chi tiết máy', 'Thép nào hợp với chi tiết của bạn', 'Cách chọn thép không phải làm lại'];

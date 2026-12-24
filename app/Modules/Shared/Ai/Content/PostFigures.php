@@ -419,7 +419,7 @@ final class PostFigures
     {
         $plain = '';
         $places = [];
-        foreach (mb_str_split($text) as $i => $char) {
+        foreach (mb_str_split(PostText::dotted($text)) as $i => $char) {
             if (strlen($char) > 1 && preg_match(self::ODD, $char) === 1) {
                 $digit = IntlChar::charDigitValue($char);
                 $char = self::PLAIN[$char] ?? ($digit >= 0 ? (string) $digit : Cast::string(Normalizer::normalize($char, Normalizer::FORM_KC)));
