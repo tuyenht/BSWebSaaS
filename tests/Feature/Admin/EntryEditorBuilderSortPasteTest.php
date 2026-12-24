@@ -212,7 +212,8 @@ it('copies a block to the server, for this member on this website, and pastes it
             // kept on the server under the member and the website, never sent to the browser to keep
             ->and(Cache::get('builder-clip:1:'.$member->id))->toMatchArray(['name' => 'Hero / Banner', 'block' => ['type' => 'hero', 'props' => ['heading' => 'Chào mừng', 'image_url' => $picture->id, 'scheme' => 'dark', 'bg' => 'scheme']]]);
 
-        $other = espEditor($member, espPage($member, [espCta('X'), espCta('Y')], 'trang-khac'));
+        // what is copied is read as the builder opens
+        $other = espEditor($member, espPage($member, [espCta('X'), espCta('Y')], 'trang-khac'))->call('openBuilder');
         expect($other->get('hasClip'))->toBeTrue()
             ->and($other->get('clipName'))->toBe('Hero / Banner');
         $v = $other->get('layoutVersion');
@@ -252,7 +253,7 @@ it('pastes nothing another member copied, nor what the same member copied on ano
 
     // another member of the same website
     app(Tenancy::class)->enter(1, function () use ($other): void {
-        $c = espEditor($other, espPage($other, [espCta('A')], 'cua-nguoi-khac'));
+        $c = espEditor($other, espPage($other, [espCta('A')], 'cua-nguoi-khac'))->call('openBuilder');
         expect($c->get('hasClip'))->toBeFalse();
         $c->call('pasteBlock')->assertReturned(null)->assertHasErrors('blocks');
         expect(espHeadings($c))->toBe(['A']);
@@ -261,7 +262,7 @@ it('pastes nothing another member copied, nor what the same member copied on ano
     // the same member on another website
     app(Tenancy::class)->enter(2, function () use ($member): void {
         grantRole($member, 'esp-site2', ['entries.view', 'entries.create', 'entries.edit.any', 'media.view']);
-        $c = espEditor($member, espPage($member, [espCta('B')], 'site-hai'));
+        $c = espEditor($member, espPage($member, [espCta('B')], 'site-hai'))->call('openBuilder');
         expect($c->get('hasClip'))->toBeFalse();
         $c->call('pasteBlock')->assertReturned(null)->assertHasErrors('blocks');
         expect(espHeadings($c))->toBe(['B']);
@@ -275,10 +276,10 @@ it('forgets a copy after 24 hours', function (): void {
         espEditor($member, $page)->call('copyBlock', 0);
 
         $this->travel(23)->hours();
-        expect(espEditor($member, $page)->get('hasClip'))->toBeTrue();
+        expect(espEditor($member, $page)->call('openBuilder')->get('hasClip'))->toBeTrue();
 
         $this->travel(61)->minutes();
-        $c = espEditor($member, $page);
+        $c = espEditor($member, $page)->call('openBuilder');
         expect($c->get('hasClip'))->toBeFalse();
         $c->call('pasteBlock')->assertReturned(null)->assertHasErrors(['blocks' => 'Chưa có khối nào được sao chép, hoặc bản chép đã quá 24 giờ. Chọn một khối rồi bấm “Sao chép khối”.']);
         expect(espHeadings($c))->toBe(['A']);
@@ -381,7 +382,7 @@ it('treats a copy it cannot read as nothing copied', function (mixed $stored): v
     app(Tenancy::class)->enter(1, function () use ($stored): void {
         $member = espMember();
         Cache::put('builder-clip:1:'.$member->id, $stored, now()->addDay());
-        $c = espEditor($member, espPage($member, [espCta('A')]));
+        $c = espEditor($member, espPage($member, [espCta('A')]))->call('openBuilder');
 
         expect($c->get('hasClip'))->toBeFalse();
         $c->call('pasteBlock')->assertReturned(null)->assertHasErrors('blocks');
@@ -841,9 +842,10 @@ it('leads a pasted block\'s own button to the block\'s new anchor, and leaves a 
     });
 });
 
-it('copies and pastes no shared block for a member shared blocks are not offered to', function (): void {
+it('copies and pastes no shared block on a website without shared blocks', function (): void {
+    DB::connection('pgsql_admin')->table('site_modules')->where('site_id', 1)->where('module_key', 'blocks')->update(['enabled' => false]);
     app(Tenancy::class)->enter(1, function (): void {
-        $member = espMember(['entries.view', 'entries.create', 'entries.edit.any', 'media.view']);
+        $member = espMember();
         $ref = ['type' => BlockReference::TYPE, 'props' => [BlockReference::PROP => espShared('Chung')->ulid]];
         $c = espEditor($member, espPage($member, [espCta('A'), $ref]));
 

@@ -325,6 +325,9 @@ try {
     await open(1366, 900);
     await axe('builder 1366 light', '.pb-ov');
     await shot('builder-1366');
+    // a group's head in «Thêm Khối» is one line: chevron, name, how many at the right end
+    const heads = await evaluate(`(()=>[...document.querySelectorAll('#pb-pane-lib [aria-controls^="pb-grp-"]')].filter(${shown}).map(b=>{const r=b.getBoundingClientRect();const [c,n,k]=[...b.children].map(e=>e.getBoundingClientRect());const mid=e=>e.y+e.height/2;return {line:Math.abs(mid(c)-mid(n))<=3&&Math.abs(mid(k)-mid(n))<=3,start:Math.round(n.x-c.right),end:Math.round(r.right-k.right)}}))()`);
+    check('the group heads of «Thêm Khối» are one line each', heads.length > 0 && heads.every((h) => h.line && h.start <= 10 && h.end <= 10), heads);
     await open(1366, 900, { theme: 'dark' });
     await noScroll('at 1366 dark');
     await axe('builder 1366 dark', '.pb-ov');
@@ -407,8 +410,14 @@ try {
     const away = await evaluate(`(()=>{const f=${FRAME};const blk=f.contentDocument.querySelector('.pbx-pick[data-i="1"]').getBoundingClientRect();return {out:blk.bottom<=0||blk.top>=f.contentWindow.innerHeight,bar:(${shown})(document.querySelector('[data-pb-bar]'))}})()`);
     check('the toolbar goes with its block out of view', away.out && !away.bar, away);
 
+    // the opacity moves over time, longer on a busy machine: wait for it, and let the check below judge it
+    const pillsAt = (opacity) => until(`(()=>{const f=${FRAME};return [...f.contentDocument.querySelectorAll('.pbx-ins:not(.pbx-end):not([hidden]) .pbx-pill')].every(e=>Number(f.contentWindow.getComputedStyle(e).opacity)===${opacity})})()`, 'the insert buttons', 20).catch(() => false);
     // «Chèn khối» shows on the line only with the pointer over it (board 27:29-32); the end box is always there
-    const pills = await evaluate(`(()=>{const f=${FRAME};f.contentWindow.scrollTo({top:0,behavior:'instant'});const d=f.contentDocument;const o=(e)=>Number(f.contentWindow.getComputedStyle(e).opacity);const ins=[...d.querySelectorAll('.pbx-ins:not(.pbx-end) .pbx-pill')];const end=d.querySelector('.pbx-end');return {shown:ins.filter(e=>o(e)>0).length,text:ins[0]?.textContent,tip:ins[0]?.parentElement.title,endDashed:f.contentWindow.getComputedStyle(end,'::before').borderTopStyle,endText:end.textContent}})()`);
+    // the pointer rests outside the page, and a pill that was lit has faded, before anything is read
+    await evaluate(`(()=>{${FRAME}.contentWindow.scrollTo({top:0,behavior:'instant'});return true})()`);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 });
+    await pillsAt(0);
+    const pills = await evaluate(`(()=>{const f=${FRAME};const d=f.contentDocument;const o=(e)=>Number(f.contentWindow.getComputedStyle(e).opacity);const ins=[...d.querySelectorAll('.pbx-ins:not(.pbx-end) .pbx-pill')];const end=d.querySelector('.pbx-end');return {shown:ins.filter(e=>o(e)>0).length,text:ins[0]?.textContent,tip:ins[0]?.parentElement.title,endDashed:f.contentWindow.getComputedStyle(end,'::before').borderTopStyle,endText:end.textContent}})()`);
     check('«Chèn khối» hidden until pointed at, the end box shown', pills.shown === 0 && pills.text === 'Chèn khối' && pills.tip === 'Chèn khối vào đây' && pills.endDashed === 'dashed' && pills.endText === 'Thêm khối vào cuối trang', pills);
     // the end box sits in room under the last block, never over the page's footer (board 27; L16)
     const endRoom = await evaluate(`(()=>{const f=${FRAME};const d=f.contentDocument;const end=d.querySelector('.pbx-end').getBoundingClientRect();const gap=d.querySelector('.pbx-gap');const g=gap?.getBoundingClientRect();const foot=d.querySelector('footer');const ft=foot?foot.getBoundingClientRect():null;const blocks=[...d.querySelectorAll('[data-pb-i]')];const lb=blocks.at(-1).getBoundingClientRect();return {gap:!!gap,dTop:g?Math.round(end.top-g.top):null,dH:g?Math.round(end.height-g.height):null,afterBlock:Math.round(end.top-lb.bottom)>=-1,overFoot:ft?Math.round(end.bottom-ft.top):null}})()`);
@@ -428,7 +437,7 @@ try {
     await shot('insert-hover-phone-full');
     // on a screen with no pointer to rest (touch) every «Chèn khối» shows: nothing to tap that nobody sees
     await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-    await sleep(300);
+    await pillsAt(1);
     const coarse = await evaluate(`${FRAME}.contentWindow.matchMedia('(any-pointer: coarse)').matches`);
     const touch = await evaluate(`(()=>{const f=${FRAME};return [...f.contentDocument.querySelectorAll('.pbx-ins:not(.pbx-end):not([hidden]) .pbx-pill')].map(e=>Number(f.contentWindow.getComputedStyle(e).opacity))})()`);
     await send('Emulation.setTouchEmulationEnabled', { enabled: false });
@@ -817,6 +826,9 @@ try {
     // nothing to the browser's storage for them. The static copy answers no call: the calls are what is checked.
     stage = 'sort-copy';
     await open(1366, 900, { screen: 'editor-clip' });
+    // a field group's head in the panel: its name beside its icon, the summary under the name
+    const names = await evaluate(`(()=>[...document.querySelectorAll('.pb-grp__h')].filter(${shown}).map(b=>{const i=b.querySelector('.pb-grp__ic').getBoundingClientRect();const text=(e)=>{const g=document.createRange();g.selectNodeContents(e);return g.getBoundingClientRect()};const n=text(b.querySelector('.pb-grp__n'));const t=b.querySelector('.pb-grp__s');const s=t&&t.textContent.trim()!==''&&(${shown})(t)?text(t):null;return {gap:Math.round(n.x-i.right),under:s?Math.round(s.x-n.x):0}}))()`);
+    check('the field groups of the panel start at their icon', names.length > 0 && names.every((n) => n.gap >= 4 && n.gap <= 14 && Math.abs(n.under) <= 2), names);
     await evaluate(watchCalls);
     const storeBefore = await evaluate('JSON.stringify([Object.keys(localStorage).sort(),Object.keys(sessionStorage).sort()])');
     await evaluate(`(()=>{${HOST}.tab='outline';return true})()`);
