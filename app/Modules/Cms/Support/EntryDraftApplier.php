@@ -104,6 +104,10 @@ final readonly class EntryDraftApplier
         $sharedChanged = false;
         $written = [];
         $applied = [];
+        // the language whose picture is written (EntryShareImage::setBy); a named one drops the others' own
+        $shareFrom = EntryShareImage::setBy($change);
+        $named = is_string($shared['share_from'] ?? null);
+        $shareGone = false;
         $skipped = [];
         $dropped = 0;
 
@@ -137,8 +141,16 @@ final readonly class EntryDraftApplier
                 continue;
             }
 
+            // a language that writes no picture brings none, so a missing one is not counted
+            $setsShare = $locale === $shareFrom;
+            if (! $setsShare) {
+                $content['og_image_id'] = null;
+            }
+            $picked = $content['og_image_id'];
             [$content, $droppedHere] = $this->writer->withoutMissingMedia($content);
-            $result = $this->writer->write($entry, $locale, $content);
+            $gone = $picked !== null && $content['og_image_id'] === null;
+            $shareGone = $shareGone || $gone;
+            $result = $this->writer->write($entry, $locale, $content, $setsShare, $gone);
 
             if ($entry->status === 'published' && $result['translation']->status !== 'published') {
                 $result['translation']->update(['status' => 'published']);
@@ -151,6 +163,12 @@ final readonly class EntryDraftApplier
             $sharedChanged = $sharedChanged || $result['shared_changed'];
             $written[] = $result['translation'];
             $applied[] = $locale;
+        }
+
+        // set or removed, even to what that language already stored: the other versions drop their own
+        // (a picture that left the library is not a removal)
+        if ($named && ! $shareGone && in_array($shareFrom, $applied, true) && EntryShareImage::clearOthers($entry, (string) $shareFrom)) {
+            $sharedChanged = true;
         }
 
         // The post's address is composed under its primary category: a new category moves every

@@ -1151,7 +1151,8 @@ final class Index extends Component
         if ($changed && $target->id !== $actor->id) {
             $target->notify(new SiteNotice('member.role_changed', [
                 'actor' => $actor->name,
-                'roles' => implode(', ', $roles->sortByDesc('level')->map(fn (Role $role): string => RoleLabel::for($role))->all()),
+                // the roles' names, not their labels: the member reads them in their own language
+                'roles' => $roles->sortByDesc('level')->map(fn (Role $role): array => ['name' => $role->name, 'system' => (bool) $role->is_system])->values()->all(),
             ]));
         }
     }

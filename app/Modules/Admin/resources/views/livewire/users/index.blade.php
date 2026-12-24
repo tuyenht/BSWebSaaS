@@ -362,7 +362,7 @@
                                     <span class="text-body font-medium text-text-strong [overflow-wrap:anywhere]">{{ RoleLabel::for($role) }}</span>
                                     <span class="text-small text-text-muted">{{ $fixed ? __('admin.members.role_fixed') : $describe($role) }}</span>
                                 </label>
-                                <button type="button" class="inline-flex min-h-control-row items-center text-sm font-medium text-primary-text transition-colors hover:underline any-pointer-coarse:min-h-hit" aria-label="{{ __('admin.members.x_more_aria', ['role' => RoleLabel::for($role)]) }}"
+                                <button type="button" class="inline-flex min-h-control-row items-center text-body font-medium text-primary-text transition-colors hover:underline any-pointer-coarse:min-h-hit" aria-label="{{ __('admin.members.x_more_aria', ['role' => RoleLabel::for($role)]) }}"
                                     wire:click="openExplain({{ Js::from($role->name) }})">{{ __('admin.members.x_more') }}</button>
                             </span>
                         </x-bs-admin::option-row>
@@ -516,7 +516,7 @@
                                         <span class="text-body font-medium text-text-strong [overflow-wrap:anywhere]">{{ RoleLabel::for($role) }}</span>
                                         <span class="text-small text-text-muted">{{ $describe($role) }}</span>
                                     </label>
-                                    <button type="button" class="inline-flex min-h-control-row items-center text-sm font-medium text-primary-text transition-colors hover:underline any-pointer-coarse:min-h-hit" aria-label="{{ __('admin.members.x_more_aria', ['role' => RoleLabel::for($role)]) }}"
+                                    <button type="button" class="inline-flex min-h-control-row items-center text-body font-medium text-primary-text transition-colors hover:underline any-pointer-coarse:min-h-hit" aria-label="{{ __('admin.members.x_more_aria', ['role' => RoleLabel::for($role)]) }}"
                                         wire:click="openExplain({{ Js::from($role->name) }})">{{ __('admin.members.x_more') }}</button>
                                 </span>
                             </x-bs-admin::option-row>

@@ -205,6 +205,21 @@ test('"Lưu và …" saves, then goes on once nothing is unsaved', async () => {
     assert.deepEqual(went, ['https://a.test/admin/settings/seo']);
 });
 
+test('a page with no save to offer is asked about without one, read when the dialog opens', async () => {
+    const { c, calls } = page(1);
+    document.getElementById('count').setAttribute('data-unsaved-nosave', '');
+    await navigate('/elsewhere');
+    assert.equal(c.open, true);
+    assert.equal(c.nosave, true);
+    await c.saveGo();
+    assert.deepEqual(calls.filter((call) => call === 'save'), []);
+    assert.equal(c.open, true);
+    c.stay();
+    document.getElementById('count').removeAttribute('data-unsaved-nosave');
+    await navigate('/elsewhere');
+    assert.equal(c.nosave, false);
+});
+
 test('a save that fails stays on the page with its errors and the typed text', async () => {
     const { c, calls } = page(1, {
         save: () => document.getElementById('f').setAttribute('aria-invalid', 'true'),

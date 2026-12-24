@@ -153,3 +153,20 @@ it('hands the builder each block\'s own id, so the slide it shows follows the bl
         $c->assertSeeHtml('data-pb-ids="'.e(json_encode(array_reverse($ids), JSON_THROW_ON_ERROR)).'"');
     });
 });
+
+it('refuses an unsafe band address set on the form, checked as the slide button it becomes', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = bssMember();
+        $page = bssPage($member);
+        $before = bssStored($page);
+
+        bssOpen($member, $page)
+            ->set('blocks.0.props.slides', [['heading' => 'Một']])
+            ->set('blocks.0.props.cta_label', 'Xem')
+            ->set('blocks.0.props.cta_url', 'javascript:alert(1)')
+            ->call('save')
+            ->assertHasErrors('blocks');
+
+        expect(bssStored($page))->toBe($before);
+    });
+});
