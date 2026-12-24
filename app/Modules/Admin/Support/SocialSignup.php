@@ -45,7 +45,8 @@ final readonly class SocialSignup
     public function ready(): bool
     {
         return self::origin() !== null
-            && Cache::remember(self::READY_CACHE, self::READY_SECONDS, fn (): int => $this->credentials() === null ? 0 : 1) === 1;
+            // Valkey gives a stored number back as text
+            && Cast::int(Cache::remember(self::READY_CACHE, self::READY_SECONDS, fn (): int => $this->credentials() === null ? 0 : 1)) === 1;
     }
 
     /** Whether $origin is the sign-up host's, while sign-up is switched on: the whole value, scheme included. */

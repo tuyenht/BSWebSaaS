@@ -232,6 +232,13 @@ it('offers Google on step 1 only while the platform has its Google app ready, an
     expect(sgText(sgPage()))->toContain(__('signup.page.google.failed'))->not->toContain(__('signup.page.google.again'));
 });
 
+it('reads the kept answer as Valkey gives it back, a number as text', function (string $kept, bool $offered): void {
+    Cache::put(SocialSignup::READY_CACHE, $kept, 60);
+    $page = sgPage();
+    expect(str_contains(sgText($page), __('signup.page.google.button')))->toBe($offered)
+        ->and($page->headers->get('Content-Security-Policy') === StorefrontCsp::header())->toBe(! $offered);
+})->with(['ready' => ['1', true], 'not ready' => ['0', false]]);
+
 it('starts by a post only, inside the limits of the other sign-up posts and of the network', function (): void {
     expect(sgSend('GET', '/dang-ky/google')->getStatusCode())->toBeIn([404, 405]);
 
