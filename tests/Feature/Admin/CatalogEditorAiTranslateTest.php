@@ -958,7 +958,7 @@ it('never charges a product twice: a second tab is refused as busy before it pay
     });
 });
 
-it('lets the last save win when a tab that opened a language empty saves after another tab published its AI draft', function (): void {
+it('asks first when a tab that opened a language empty saves after another tab published its AI draft', function (): void {
     paitOn();
     paitFake();
     $member = paitMember();
@@ -975,10 +975,13 @@ it('lets the last save win when a tab that opened a language empty saves after a
         expect(paitVersion($product, 'en')?->name)->toBe('EN: Mũi khoan hợp kim')
             ->and(paitDraft($product, 'en'))->toBeNull();
 
-        // tab A then saves: it opened with no draft and finds none, so its save goes through and replaces
-        // the version tab B published (the editor's last-writer-wins between two tabs on one version)
+        // tab A then saves: it opened with no draft and finds none, but a version it never read is stored now,
+        // so nothing is written until the member chooses; «Giữ bản của tôi» then replaces what tab B published
         $tabA->set('name', 'Written in tab A')->set('slug', 'written-in-tab-a')->call('save')->assertHasNoErrors()
             ->assertNotDispatched('bs-toast', paitStaleToast());
+        expect($tabA->get('stale'))->not->toBeNull()
+            ->and(paitVersion($product, 'en')?->name)->toBe('EN: Mũi khoan hợp kim');
+        $tabA->call('keepMine')->assertHasNoErrors()->assertSet('stale', null);
         expect(paitVersion($product, 'en')?->name)->toBe('Written in tab A')
             ->and(paitVersion($product, 'en')?->slug)->toBe('written-in-tab-a')
             ->and(SiteRoute::query()->where('product_id', $product->id)->where('locale', 'en')->value('path'))->toBe('/written-in-tab-a')

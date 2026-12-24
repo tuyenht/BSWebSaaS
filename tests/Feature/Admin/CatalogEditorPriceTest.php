@@ -493,6 +493,10 @@ it('writes the sale start and end together, so another tab start cannot end up a
         // another tab moves the start to the 25th; this one moves the end to the 22nd (after its own start, the 20th)
         Product::query()->whereKey($product->id)->update(['sale_starts_at' => '2026-11-25 01:00:00+00']);
         $editor->set('saleEndsAt', '2026-11-22T08:00')->call('save')->assertHasNoErrors();
+        // the other tab's start would be replaced: asked first, then the pair is written as shown here
+        expect($editor->get('stale')['rows'][0]['label'] ?? null)->toBe(__('catalog.ed.sale_head'))
+            ->and($product->fresh()->sale_starts_at?->utc()->format('Y-m-d H:i'))->toBe('2026-11-25 01:00');
+        $editor->call('keepMine')->assertHasNoErrors();
 
         $stored = $product->fresh();
         expect($stored->sale_starts_at?->utc()->format('Y-m-d H:i'))->toBe('2026-11-20 01:00')

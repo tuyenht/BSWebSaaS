@@ -634,6 +634,11 @@
 
     <x-bs-admin::unsaved-dialog :count="$changes" :label="$frame['title']" save="save" discard="resetChanges" :body="$leave['body']" :save-label="$leave['save']" />
 
+    @if ($stale !== null)
+        {{-- Somebody else saved this product since the form was loaded: the post editor's question (design 07) --}}
+        @include('admin::partials.stale-question', ['item' => 'product', 'keptKey' => null])
+    @endif
+
     {{-- Shared library picker (WithMediaLibraryPicker): gallery mode marks already-attached
          images and stays open for multi-pick; editor mode inserts at the caret and closes. --}}
     @include('admin::partials.media-picker-modal')

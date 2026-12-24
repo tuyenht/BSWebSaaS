@@ -8,6 +8,8 @@ use App\Modules\Admin\Support\Ai\AiTranslatable;
 use App\Modules\Admin\Support\Catalog\LangDraftChanged;
 use App\Modules\Admin\Support\Catalog\ProductAiItem;
 use App\Modules\Admin\Support\Catalog\ProductLangStates;
+use App\Modules\Admin\Support\Catalog\ProductLastSave;
+use App\Modules\Admin\Support\Catalog\ProductVersion;
 use App\Modules\Admin\Support\CategoryTree;
 use App\Modules\Admin\Support\Guide\EditorGuide;
 use App\Modules\Admin\Support\LangBar;
@@ -38,6 +40,7 @@ use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EditTargetKind;
+use App\Modules\Cms\Support\EntryProseBody;
 use App\Modules\Cms\Validation\ExpiryTime;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
@@ -70,6 +73,7 @@ use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 use Livewire\Component;
 use Throwable;
 
@@ -122,6 +126,11 @@ use Throwable;
  * link's lock and its check in this language (a link taken leaves the draft as it was and says so on
  * the field), the version, the address in this language while the product is published, then the draft
  * deleted. A language the website no longer uses keeps its draft and cannot publish it.
+ *
+ * A save that would replace what somebody else saved since the form was loaded writes nothing and asks
+ * first, as the post editor does (askBeforeOverwrite; ProductVersion holds the rule): «Xem khác biệt»,
+ * «Lấy bản mới», «Giữ bản của tôi». The stock, the sale's dates, the end time and the labels are written
+ * only when changed here, so a sale that lowered the stock meanwhile is neither asked about nor undone.
  */
 #[Layout('admin::layouts.app')]
 final class Editor extends Component
@@ -206,6 +215,14 @@ final class Editor extends Component
      */
     #[Locked]
     public ?array $undoVideo = null;
+
+    /**
+     * What «Lấy bản mới» replaced and «Hoàn tác» puts back: the fields changed here and not saved, as typed.
+     *
+     * @var array<string, mixed>
+     */
+    #[Locked]
+    public array $undoTyped = [];
 
     /** The guide is printed with the first draw only (the browser keeps it; later round trips skip it). */
     private bool $guideDue = false;
@@ -350,6 +367,51 @@ final class Editor extends Component
     #[Locked]
     public array $saved = [];
 
+    /**
+     * What was stored when this form was loaded or last saved, one fingerprint per value a save writes
+     * (ProductVersion::print): a save compares it with what is stored by then, under the product's row lock.
+     * Empty for a product not saved yet.
+     *
+     * @var array<string, string>
+     */
+    #[Locked]
+    public array $storedPrint = [];
+
+    /** When the form was loaded or last saved (UTC, ISO 8601): only a save after it is named in the question. */
+    #[Locked]
+    public ?string $loadedAt = null;
+
+    /**
+     * The question «Sản phẩm vừa được … lưu lúc …» while it is open: its words, the values that differ (this
+     * form's and the ones just saved), the save it stopped, and the fingerprint of the version it showed.
+     *
+     * @var array{title: string, line: string, name: string|null, rows: list<array{label: string, mine: string, theirs: string}>, action: string, print: array<string, string>}|null
+     */
+    #[Locked]
+    public ?array $stale = null;
+
+    /** How many times the question was opened: the same one asked again shows as a new dialog. */
+    #[Locked]
+    public int $asked = 0;
+
+    /**
+     * «Giữ bản của tôi»: the version the member saw in the question and chose to write over. The next save
+     * may replace exactly that one; a newer one asks again.
+     *
+     * @var array<string, string>|null
+     */
+    #[Locked]
+    public ?array $overwrite = null;
+
+    /**
+     * The values the question was last opened for: a draft saving itself does not open it again for the same
+     * ones (a button does).
+     *
+     * @var array<string, string>
+     */
+    #[Locked]
+    public array $askedFor = [];
+
     /** How the last save of this visit went: 'saved' (a button) or 'auto' (by itself); null before one. */
     #[Locked]
     public ?string $savedKind = null;
@@ -423,6 +485,12 @@ final class Editor extends Component
 
     /** The stored product this request's checks were asked about (authorizeEdit), read once per request. */
     private ?Product $checked = null;
+
+    /** Set while saving: another save came first, so this one wrote nothing. */
+    private bool $overtaken = false;
+
+    /** Set while saving: the stock was not changed here, so the stored one stays and shows. */
+    private bool $stockKept = false;
 
     /** Set for the length of «Đăng» on a language's draft (publishDraft): the save writes the visible version. */
     private bool $publishingDraft = false;
@@ -538,8 +606,9 @@ final class Editor extends Component
     /**
      * «Hoàn tác» on the message at the bottom: after «Chuyển vào thùng rác» the product comes back
      * exactly as it was (its status kept, like the list's undo) and the form shows again with what was
-     * typed; after «Bỏ khỏi sản phẩm» the picture goes back where it stood. A message without one (or
-     * already closed) does nothing.
+     * typed; after «Bỏ khỏi sản phẩm» the picture goes back where it stood; after «Lấy bản mới» what was
+     * changed here and not saved comes back over the newer version. A message without one (or already
+     * closed) does nothing.
      */
     public function undoLast(): void
     {
@@ -549,9 +618,13 @@ final class Editor extends Component
         $image = $this->undoImage;
         $video = $this->undoVideo;
         $expiry = $this->undoExpiry;
+        $typed = $this->undoTyped;
         $this->clearToast();
         if ($undo === 'trash' && $this->screen === 'trash') {
             $this->bringBack(asDraft: false);
+        } elseif ($undo === 'taken' && $typed !== [] && $this->screen === 'form') {
+            $this->authorizeEdit();
+            $this->putBackTyped($typed);
         } elseif ($undo === 'expiry' && $this->screen === 'form') {
             $this->authorizeEdit();
             if (! $this->sharedRefused()) {
@@ -666,6 +739,7 @@ final class Editor extends Component
         $this->undoImage = null;
         $this->undoVideo = null;
         $this->undoExpiry = '';
+        $this->undoTyped = [];
     }
 
     /**
@@ -679,6 +753,7 @@ final class Editor extends Component
         $this->undo = $undo;
         $this->undoImage = $image;
         $this->undoVideo = $video;
+        $this->undoTyped = [];
     }
 
     /**
@@ -1256,7 +1331,8 @@ final class Editor extends Component
     /**
      * A draft saves itself a few seconds after the last change (the browser asks). A published or
      * archived product never does, nor a form with nothing changed; a form with a field still to fix
-     * is left as it is, the messages already shown kept.
+     * is left as it is, the messages already shown kept. Over somebody else's save it writes nothing: the
+     * question opens once for that version, and what was typed stays.
      */
     public function autosave(): void
     {
@@ -1264,7 +1340,7 @@ final class Editor extends Component
             return; // a timer left over from the form (the product just went to the Trash): nothing to save
         }
         $this->authorizeEdit();
-        if ($this->status !== 'draft' || $this->langStale || $this->changeCount() === 0) {
+        if ($this->status !== 'draft' || $this->langStale || $this->stale !== null || $this->changeCount() === 0) {
             return;
         }
 
@@ -1293,6 +1369,84 @@ final class Editor extends Component
         }
 
         $this->load($this->resolveOrFail($this->ulid));
+    }
+
+    /**
+     * «Giữ bản của tôi»: the member has seen the version just saved and keeps theirs. The save the question
+     * stopped runs again and may replace exactly that version (a newer one asks again). A draft's own save
+     * goes on as «Lưu nháp»: this is a press.
+     */
+    public function keepMine(): void
+    {
+        $this->authorizeEdit();
+        $stale = $this->stale;
+        if ($stale === null) {
+            return;
+        }
+
+        $this->stale = null;
+        $this->overwrite = $stale['print'];
+        match ($stale['action']) {
+            'publish' => $this->publish(),
+            'unpublish' => $this->unpublish(),
+            'toDraft' => $this->toDraft(),
+            'publishDraft' => $this->publishDraft(),
+            default => $this->save(),
+        };
+    }
+
+    /**
+     * «Lấy bản mới»: the form takes the version just saved. This editor keeps no copy on the device, so
+     * the message carries «Hoàn tác» while something was changed here.
+     */
+    public function takeNewer(): void
+    {
+        $this->authorizeEdit();
+        if ($this->stale === null || $this->ulid === null) {
+            return;
+        }
+        $name = $this->stale['name'];
+        $typed = [];
+        foreach ($this->tracked() as $field => $value) {
+            if (($this->saved[$field] ?? '') !== $value) {
+                $typed[$field] = $this->{$field};
+            }
+        }
+
+        $this->resetChanges();
+        $this->dispatch('admin-editor-set-html', target: 'description', html: $this->description);
+        $this->say(Cast::string($name !== null
+            ? __('catalog.ed.stale_taken', ['name' => $name])
+            : __('catalog.ed.stale_taken_anon')), $typed !== [] ? 'taken' : null);
+        $this->undoTyped = $typed;
+    }
+
+    /**
+     * The question closed without a choice (Escape, the backdrop): nothing saved, the next press of a save
+     * asks again. The browser has hidden it already and nothing else draws `stale`, so nothing is drawn.
+     */
+    #[Renderless]
+    public function closeStale(): void
+    {
+        $this->authorizeEdit();
+        $this->stale = null;
+    }
+
+    /**
+     * What «Lấy bản mới» replaced, back in the form and unsaved: only the fields the member had changed, so
+     * the rest stays the newer version's.
+     *
+     * @param  array<string, mixed>  $typed  kept by the server (takeNewer)
+     */
+    private function putBackTyped(array $typed): void
+    {
+        $this->fill($typed);
+        if (array_key_exists('categoryIds', $typed)) {
+            $this->categoryChanged();
+        }
+        if (array_key_exists('description', $typed)) {
+            $this->dispatch('admin-editor-set-html', target: 'description', html: $this->description);
+        }
     }
 
     /** How many of the tracked fields differ from the saved product. */
@@ -1881,6 +2035,10 @@ final class Editor extends Component
         $this->videos = ProductVideos::clean($product->meta['videos'] ?? []);
         $this->videoError = '';
         $this->saved = $this->tracked();
+        $this->storedPrint = ProductVersion::print($this->storedValues($product, $translation, $this->categoryIds, $this->imageMediaIds));
+        $this->loadedAt = self::iso(CarbonImmutable::now());
+        $this->stale = $this->overwrite = null;
+        $this->askedFor = [];
         // a language with no version yet, or only a draft, has no page on the website
         $this->liveUrl = $this->status === 'published' && $translation instanceof ProductTranslation ? $this->address['base'].$this->slug : null;
     }
@@ -1957,6 +2115,8 @@ final class Editor extends Component
 
             return false;
         }
+        $this->stale = null;
+        $asRead = ['description' => $this->description, 'imageMediaIds' => $this->imageMediaIds];
         $wasNew = $this->ulid === null;
         $wasLive = $this->liveUrl !== null;
         $wasStatus = $this->publishFrom ?? $this->status;
@@ -2014,6 +2174,20 @@ final class Editor extends Component
             return false;
         }
 
+        if ($this->overtaken) {
+            // Somebody else's save came first: nothing written, the form as it was (askBeforeOverwrite).
+            $this->fill($quiet ? $typed + $asRead : $typed);
+            if ($slugWasBlank) {
+                $this->slug = '';
+            }
+            $this->status = $wasStatus;
+            if (! $quiet) {
+                $this->saveFailed = false;
+            }
+
+            return false;
+        }
+
         if (! $product instanceof Product) {
             // The product was published or archived elsewhere while this page was open: a draft
             // saving itself writes nothing; the page learns the stored status, address and date.
@@ -2034,7 +2208,14 @@ final class Editor extends Component
         $this->savedKind = $quiet ? 'auto' : 'saved';
         $this->savedAt = self::iso($now);
         $this->publishedAt = self::iso($product->published_at);
+        if ($this->stockKept) {
+            unset($typed['stock']); // the field shows the stock as stored, never the number it held before
+        }
         $this->fill($typed);
+        $this->loadedAt = $this->savedAt;
+        $this->overwrite = null;
+        $this->askedFor = [];
+        app(ProductLastSave::class)->remember($product->ulid, $this->locale, $this->member()->id, $this->storedPrint);
         if ($this->publishingDraft) {
             // the draft is the version visitors see now (deleted by persistTranslation)
             $this->langDraft = false;
@@ -2365,13 +2546,14 @@ final class Editor extends Component
      * it is live — its public address; returns it. Runs inside commit()'s transaction.
      *
      * The status is the stored one (read under the row lock) unless this is the publish button; a
-     * draft saving itself finds a product no longer a draft and writes nothing (null).
+     * draft saving itself finds a product no longer a draft and writes nothing (null). Nor does a save
+     * that would replace somebody else's (`overtaken`, null).
      *
      * @throws RouteConflictException the composed path belongs to another page or category
      */
     private function persist(bool $quiet): ?Product
     {
-        $this->statusChangedElsewhere = false;
+        $this->statusChangedElsewhere = $this->overtaken = $this->stockKept = false;
         $this->skippedFor = null;
         $untouched = ['description' => $this->description, 'imageMediaIds' => $this->imageMediaIds];
         if ($this->ulid === null) {
@@ -2443,7 +2625,7 @@ final class Editor extends Component
             $this->status = $this->target;
         }
         if ($stored !== null && $this->translating()) {
-            return $this->persistTranslation($stored, $filled);
+            return $this->persistTranslation($stored, $filled, $quiet);
         }
         try {
             $this->validate();
@@ -2460,16 +2642,48 @@ final class Editor extends Component
 
         $price = ProductPrice::parse($this->price);
         $sale = ProductPrice::parse($this->salePrice);
+        // a sale's start and end are written together when either changed here (checked against each
+        // other above), so a stored instant with seconds is kept as it is when neither did
+        $timesChanged = $this->saleStartsAt !== ($this->saved['saleStartsAt'] ?? '') || $this->saleEndsAt !== ($this->saved['saleEndsAt'] ?? '');
+        // only the labels switched here: one another tab or the list changed meanwhile is not put back
+        $flags = [];
+        foreach (['featured' => 'featured', 'best' => 'bestseller'] as $flag => $field) {
+            if ($this->{$field} !== (($this->saved[$field] ?? '') === '1')) {
+                $flags[$flag] = $this->{$field};
+            }
+        }
         $stock = ProductPrice::parse($this->stock, ProductPrice::STOCK_DIGITS);
+        // only a stock changed here: what an order took meanwhile is never put back
+        $this->stockKept = $stored !== null && $stock === ProductPrice::parse($this->saved['stock'] ?? '', ProductPrice::STOCK_DIGITS);
+        $version = null;
+        if ($stored !== null) {
+            // Ask before writing over somebody else's save: read after the row lock, so a save of this
+            // editor, a rename or an order that came first is seen.
+            $version = $stored->translations()->where('locale', $this->locale)->first();
+            $held = $this->storedValues($stored, $version,
+                $this->normalizeIds($stored->taxonomies()->wherePivot('position', '<', Product::FACET_POSITION_BASE)->pluck('taxonomies.id')->all()),
+                $this->normalizeIds($stored->images()->pluck('media_id')->all()));
+            $untouched = array_values(array_diff(ProductVersion::ONLY_WHEN_CHANGED, array_keys(array_filter([
+                'stock' => ! $this->stockKept,
+                'sale_when' => $timesChanged,
+                'expires' => ($this->expiresAt ?? '') !== ($this->saved['expiresAt'] ?? ''),
+                'featured' => array_key_exists('featured', $flags),
+                'bestseller' => array_key_exists('best', $flags),
+            ]))));
+            if ($this->askBeforeOverwrite($stored, $version, $held, $this->formValues($price, $sale, $stock, $filing), $untouched, $quiet)) {
+                return null;
+            }
+        }
         $attributes = [
             'sku' => $this->sku,
             'price' => $price,
             'sale_price' => $sale,
-            'stock' => $stock,
         ];
-        // a sale's start and end are written together when either changed here (checked against each
-        // other above), so a stored instant with seconds is kept as it is when neither did
-        $timesChanged = $this->saleStartsAt !== ($this->saved['saleStartsAt'] ?? '') || $this->saleEndsAt !== ($this->saved['saleEndsAt'] ?? '');
+        if ($this->stockKept) {
+            $stock = $stored?->stock;
+        } else {
+            $attributes['stock'] = $stock;
+        }
         if ($timesChanged) {
             $attributes['sale_starts_at'] = $this->moment($this->saleStartsAt);
             $attributes['sale_ends_at'] = $this->moment($this->saleEndsAt);
@@ -2478,13 +2692,6 @@ final class Editor extends Component
         $this->price = $price !== null ? ProductPrice::format($price) : null;
         $this->salePrice = $sale !== null ? ProductPrice::format($sale) : null;
         $this->stock = $stock !== null ? (string) $stock : null;
-        // only the labels switched here: one another tab or the list changed meanwhile is not put back
-        $flags = [];
-        foreach (['featured' => 'featured', 'best' => 'bestseller'] as $flag => $field) {
-            if ($this->{$field} !== (($this->saved[$field] ?? '') === '1')) {
-                $flags[$flag] = $this->{$field};
-            }
-        }
 
         // where the product goes: inside the person's product limits (validated above; held here too)
         $this->authorize('fileUnder', [Product::class, $this->categoryId]);
@@ -2528,17 +2735,16 @@ final class Editor extends Component
         $this->expiresAt = app(SiteTime::class)->forDisplay($product->expires_at)?->format(self::MOMENT) ?? '';
 
         $summary = $keepSummary ? $this->summaryStored : $this->summary;
-        $product->translations()->updateOrCreate(
-            ['locale' => $this->locale],
-            [
-                'name' => $this->name,
-                'slug' => $this->slug,
-                'description' => $this->description !== '' ? $this->description : null,
-                'summary' => $summary !== '' ? $summary : null,
-                'seo_title' => $this->seoTitle !== '' ? $this->seoTitle : null,
-                'seo_description' => $this->seoDescription !== '' ? $this->seoDescription : null,
-            ],
-        );
+        // the row read above, under the lock: written without reading it again
+        $version ??= $product->translations()->make(['locale' => $this->locale]);
+        $version->fill([
+            'name' => $this->name,
+            'slug' => $this->slug,
+            'description' => $this->description !== '' ? $this->description : null,
+            'summary' => $summary !== '' ? $summary : null,
+            'seo_title' => $this->seoTitle !== '' ? $this->seoTitle : null,
+            'seo_description' => $this->seoDescription !== '' ? $this->seoDescription : null,
+        ])->save();
 
         $product->assignCategories($filing);
         if ($product->wasRecentlyCreated && in_array(true, $flags, true)) {
@@ -2571,8 +2777,222 @@ final class Editor extends Component
         }
         // the list shows what was stored (as on opening): a category dropped above leaves it
         $this->categoryIds = $filing;
+        $this->storedPrint = ProductVersion::print($this->storedValues($product, $version, $filing, $this->imageMediaIds));
 
         return $product;
+    }
+
+    /**
+     * What a save of this form writes, as it is stored, by ProductVersion's names: the open language's
+     * words, and in the website's default language the product's own fields too. Another language's save
+     * writes only its words, so two people saving two languages of one product never meet.
+     *
+     * @param  list<int>  $categoryIds
+     * @param  list<int>  $imageIds
+     * @return array<string, mixed>
+     */
+    private function storedValues(Product $product, ProductTranslation|ProductTranslationDraft|null $version, array $categoryIds, array $imageIds): array
+    {
+        $words = [
+            'name' => (string) $version?->name,
+            'slug' => (string) $version?->slug,
+            'summary' => (string) $version?->summary,
+            'description' => (string) $version?->description,
+            'seo_title' => (string) $version?->seo_title,
+            'seo_description' => (string) $version?->seo_description,
+        ];
+        if ($this->translating()) {
+            return $words;
+        }
+        $time = app(SiteTime::class);
+        $clock = static fn (?DateTimeInterface $at): string => $time->forDisplay($at)?->format(self::MOMENT) ?? '';
+
+        return $words + [
+            'price' => $product->price,
+            'sale_price' => $product->sale_price,
+            'sale_when' => [$clock($product->sale_starts_at), $clock($product->sale_ends_at)],
+            'stock' => $product->stock,
+            'categories' => $categoryIds,
+            'sku' => (string) $product->sku,
+            'featured' => (bool) $product->is_featured,
+            'bestseller' => (bool) $product->is_bestseller,
+            'pictures' => $imageIds,
+            'videos' => ProductVideos::clean($product->meta['videos'] ?? []),
+            'expires' => $clock($product->expires_at),
+        ];
+    }
+
+    /**
+     * The same values as this form would store them (its words already tidied by persist()).
+     *
+     * @param  list<int>  $filing
+     * @return array<string, mixed>
+     */
+    private function formValues(?int $price, ?int $sale, ?int $stock, array $filing): array
+    {
+        return $this->formWords() + [
+            'price' => $price,
+            'sale_price' => $sale,
+            'sale_when' => [(string) $this->saleStartsAt, (string) $this->saleEndsAt],
+            'stock' => $stock,
+            'categories' => $filing,
+            'sku' => (string) $this->sku,
+            'featured' => $this->featured,
+            'bestseller' => $this->bestseller,
+            'pictures' => $this->normalizeIds($this->imageMediaIds),
+            'videos' => ProductVideos::clean($this->videos),
+            'expires' => (string) $this->expiresAt,
+        ];
+    }
+
+    /** @return array<string, string> */
+    private function formWords(): array
+    {
+        return [
+            'name' => $this->name,
+            'slug' => $this->slug,
+            'summary' => (string) ($this->keepsStoredSummary() ? $this->summaryStored : $this->summary),
+            'description' => $this->description,
+            'seo_title' => $this->seoTitle,
+            'seo_description' => $this->seoDescription,
+        ];
+    }
+
+    /**
+     * Whether this save would replace what somebody else saved since the form was loaded, and is not the
+     * version the member chose to write over: then the question opens (board 07's dialog) and the caller
+     * writes nothing. A draft saving itself opens it once for the same values. The right to change the
+     * product is asked again first, on the row just locked: the question shows what is stored in it.
+     *
+     * @param  array<string, mixed>  $theirs  storedValues()
+     * @param  array<string, mixed>  $mine  formValues()
+     * @param  list<string>  $untouched
+     */
+    private function askBeforeOverwrite(Product $product, ProductTranslation|ProductTranslationDraft|null $version, array $theirs, array $mine, array $untouched, bool $quiet): bool
+    {
+        $stored = ProductVersion::print($theirs);
+        $names = ProductVersion::replaced($stored, $this->storedPrint, ProductVersion::print($mine), $untouched);
+        if ($names === [] || ($this->overwrite !== null && ProductVersion::same($names, $stored, $this->overwrite))) {
+            return false;
+        }
+        $this->authorize('update', $product);
+        $this->overtaken = true;
+        $this->overwrite = null;
+        $for = array_intersect_key($stored, array_flip($names));
+        if ($quiet && $for === $this->askedFor) {
+            return true;
+        }
+
+        $last = app(ProductLastSave::class)->of($product->ulid, $this->locale, $names, $stored, $this->loadedAt, $this->member());
+        $name = $last['name'] ?? null;
+        $times = array_filter([$product->updated_at, $version?->updated_at]);
+        $at = $last['at'] ?? ($times === [] ? null : max($times));
+        $time = app(SiteTime::class)->forDisplay($at)?->format('H:i') ?? '';
+        $what = Cast::string(__('entries.ed.stale_what_product'));
+        $this->askedFor = $for;
+        $this->asked++;
+        $this->stale = [
+            'title' => Cast::string($name !== null
+                ? __('entries.ed.stale_title', ['what' => $what, 'name' => $name, 'time' => $time])
+                : __('entries.ed.stale_title_anon', ['what' => $what, 'time' => $time])),
+            'line' => Cast::string($name !== null ? __('entries.ed.stale_line', ['name' => $name]) : __('entries.ed.stale_line_anon')),
+            'name' => $name,
+            'rows' => $this->staleRows($names, $mine, $theirs),
+            'action' => match (true) {
+                $quiet => 'autosave',
+                $this->publishingDraft => 'publishDraft',
+                $this->publishFrom === null => 'save',
+                $this->target === self::PRODUCT_LIVE => 'publish',
+                $this->target === 'archived' => 'unpublish',
+                default => 'toDraft',
+            },
+            'print' => $stored,
+        ];
+
+        return true;
+    }
+
+    /**
+     * «Xem khác biệt»: each of these values under its field's own label, this form's beside the stored one.
+     *
+     * @param  list<string>  $names
+     * @param  array<string, mixed>  $mine
+     * @param  array<string, mixed>  $theirs
+     * @return list<array{label: string, mine: string, theirs: string}>
+     */
+    private function staleRows(array $names, array $mine, array $theirs): array
+    {
+        $labels = [
+            'name' => 'catalog.name_label', 'slug' => 'catalog.card_opt_slug', 'summary' => 'catalog.ed.summary_label',
+            'description' => 'catalog.ed.card_desc', 'seo_title' => 'admin.seo.title_label', 'seo_description' => 'admin.seo.description_label',
+            'price' => 'catalog.ed.price_label', 'sale_price' => 'catalog.ed.sale_label', 'sale_when' => 'catalog.ed.sale_head',
+            'stock' => 'catalog.ed.stock_label', 'categories' => 'catalog.card_opt_cat', 'sku' => 'catalog.card_opt_sku',
+            'featured' => 'catalog.ed.flag_featured', 'bestseller' => 'catalog.ed.flag_best', 'pictures' => 'catalog.card_gallery',
+            'videos' => 'catalog.ed.video_chip', 'expires' => 'entries.ed.exp_label',
+        ];
+        $say = $this->staleWords(array_flip($names), $mine, $theirs);
+        $empty = Cast::string(__('entries.ed.stale_empty'));
+        $rows = [];
+        foreach ($labels as $name => $label) {
+            if (in_array($name, $names, true)) {
+                $rows[] = [
+                    'label' => Cast::string(__($label)),
+                    'mine' => $say($name, $mine[$name] ?? null) ?: $empty,
+                    'theirs' => $say($name, $theirs[$name] ?? null) ?: $empty,
+                ];
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * A value as the member knows it. The pictures' file names and the categories' names are read once for
+     * both sides; a category outside the member's product limits is not named to them.
+     *
+     * @param  array<string, int>  $asked  the values shown, as keys
+     * @param  array<string, mixed>  $mine
+     * @param  array<string, mixed>  $theirs
+     * @return \Closure(string, mixed): string
+     */
+    private function staleWords(array $asked, array $mine, array $theirs): \Closure
+    {
+        $ids = fn (string $name): array => isset($asked[$name]) ? $this->normalizeIds([...(array) ($mine[$name] ?? []), ...(array) ($theirs[$name] ?? [])]) : [];
+        $pictures = $ids('pictures') === [] ? collect() : Media::withTrashed()->whereIn('id', $ids('pictures'))->pluck('original_filename', 'id');
+        $tree = $ids('categories') === [] ? null : CategoryTree::products(app(CurrentSite::class)->id(), $this->locale);
+        $within = $tree === null ? null : app(CategoryScopes::class)->allowedTaxonomyIds($this->member(), CategoryScopes::PRODUCTS);
+        $day = static fn (string $moment): string => $moment === '' ? '' : (CarbonImmutable::createFromFormat('!'.self::MOMENT, $moment)?->format('d/m/Y H:i') ?? '');
+
+        return function (string $name, mixed $value) use ($pictures, $tree, $within, $day): string {
+            $list = is_array($value) ? array_values($value) : [];
+            $text = match ($name) {
+                'price', 'sale_price' => is_int($value) ? Cast::string(__('catalog.ed.amount', ['amount' => ProductPrice::format($value)])) : '',
+                'featured' => Cast::string(__($value === true ? 'catalog.ed.flag_featured_on' : 'catalog.ed.flag_off')),
+                'bestseller' => Cast::string(__($value === true ? 'catalog.ed.flag_best_on' : 'catalog.ed.flag_off')),
+                'expires' => $day(Cast::string($value)),
+                'sale_when' => implode(' · ', array_filter([
+                    ($list[0] ?? '') !== '' ? Cast::string(__('catalog.ed.sale_from')).': '.$day(Cast::string($list[0])) : '',
+                    ($list[1] ?? '') !== '' ? Cast::string(__('catalog.ed.sale_to')).': '.$day(Cast::string($list[1])) : '',
+                ])),
+                'pictures' => implode(', ', array_map(static fn (mixed $id): string => Cast::string($pictures->get(Cast::int($id))) ?: Cast::string(__('catalog.ed.img_unnamed')), $list)),
+                'videos' => implode(', ', array_map(static fn (mixed $video): string => (is_array($video) ? Cast::string($video['title'] ?? '') : '') ?: Cast::string(__('catalog.ed.video_unnamed')), $list)),
+                'categories' => implode(', ', array_map(static fn (mixed $id): string => $tree?->label(Cast::int($id)) ?? Cast::string(__('entries.unnamed')),
+                    array_filter($list, static fn (mixed $id): bool => $within === null || in_array(Cast::int($id), $within, true)))),
+                default => is_scalar($value) ? (string) $value : '',
+            };
+
+            // the description is HTML, and so is a summary the old rich editor wrote
+            return EntryProseBody::preview($name === 'description' || ($name === 'summary' && str_contains($text, '</')) ? $text : e($text), 160);
+        };
+    }
+
+    /** The signed-in member (every save is asked about one first: authorizeEdit). */
+    private function member(): User
+    {
+        $user = auth()->user();
+        abort_unless($user instanceof User, 403);
+
+        return $user;
     }
 
     /**
@@ -2608,13 +3028,14 @@ final class Editor extends Component
      * (the lock AI takes before it writes a draft): when it is not what the form opened with, another tab
      * published the draft or AI wrote one meanwhile, and nothing is written (LangDraftChanged). So a save
      * never leaves a draft beside a newer visible version, and «Đăng» never writes over a version another
-     * tab published.
+     * tab published. Words somebody else saved in the same draft or version are asked about first
+     * (askBeforeOverwrite; null: nothing written).
      *
      * @throws ValidationException|RouteConflictException|LangDraftChanged
      */
-    private function persistTranslation(Product $product, bool $filled): Product
+    private function persistTranslation(Product $product, bool $filled, bool $quiet): ?Product
     {
-        $draft = ProductTranslationDraft::query()->where('product_id', $product->id)->where('locale', $this->locale)->first(['id', 'site_id', 'product_id', 'description']);
+        $draft = ProductTranslationDraft::query()->where('product_id', $product->id)->where('locale', $this->locale)->first();
         if (($draft !== null) !== $this->langDraft) {
             throw new LangDraftChanged(Cast::string(__('catalog.ed.lang_changed', ['lang' => LangBar::name($this->locale)])));
         }
@@ -2626,6 +3047,11 @@ final class Editor extends Component
             }
 
             throw $e;
+        }
+        // the version the form showed: the language's draft, else the one visitors see
+        $version = $draft ?? $product->translations()->where('locale', $this->locale)->first();
+        if ($this->askBeforeOverwrite($product, $version, $this->storedValues($product, $version, [], []), $this->formWords(), [], $quiet)) {
+            return null;
         }
         $this->authorize('update', $product);
         // the product row before its translation, like every other write of a name
@@ -2640,14 +3066,18 @@ final class Editor extends Component
             'seo_title' => $this->seoTitle !== '' ? $this->seoTitle : null,
             'seo_description' => $this->seoDescription !== '' ? $this->seoDescription : null,
         ];
-        if ($this->langDraft && ! $this->publishingDraft) {
+        if ($draft !== null && ! $this->publishingDraft) {
             // a language's draft stays a draft until «Đăng»: no visible version, no address
-            ProductTranslationDraft::query()->updateOrCreate(['product_id' => $product->id, 'locale' => $this->locale], $words);
+            $draft->fill($words)->save();
+            $this->storedPrint = ProductVersion::print($this->storedValues($product, $draft, [], []));
 
             return $product;
         }
         // «Đăng» on a draft: the link was locked and checked free in this language above (persist, validate)
-        $product->translations()->updateOrCreate(['locale' => $this->locale], $words);
+        $visible = $draft === null ? $version : $product->translations()->where('locale', $this->locale)->first();
+        $visible ??= $product->translations()->make(['locale' => $this->locale]);
+        $visible->fill($words)->save();
+        $this->storedPrint = ProductVersion::print($this->storedValues($product, $visible, [], []));
         if ($product->status === self::PRODUCT_LIVE) {
             app(RouteSync::class)->syncProduct($product->id, $product->primaryCategory(), $this->locale, $this->slug);
         }
