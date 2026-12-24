@@ -490,15 +490,23 @@ it('still knows an AI text of an earlier run after another box of that language 
     maiFake();
     $user = maiUser();
     $file = maiFile();
-    app(Tenancy::class)->enter(1, function () use ($user, $file): void {
+    $tenancy = app(Tenancy::class);
+    // each request commits on its own: the lock of the first run goes with its commit
+    [$page, $first] = $tenancy->enter(1, function () use ($user, $file): array {
         maiLanguages('en');
         $page = maiOpen($user, $file);
-        $first = maiFill($page, $file->ulid, 'en')['texts'];
-        $page->set('detailAlt.en', '')->set('detailTitle.en', $first['title']);
-        $again = maiFill($page, $file->ulid, 'en')['texts'];
-        expect(array_keys($again))->toBe(['alt']);
-        $file->fresh()->update(['title' => ['vi' => MAI_TITLE, 'en' => 'Lan\'s title']]);
 
+        return [$page, maiFill($page, $file->ulid, 'en')['texts']];
+    });
+    $again = $tenancy->enter(1, function () use ($page, $first, $file): array {
+        $page->set('detailAlt.en', '')->set('detailTitle.en', $first['title']);
+
+        return maiFill($page, $file->ulid, 'en')['texts'];
+    });
+    expect(array_keys($again))->toBe(['alt']);
+
+    $tenancy->enter(1, function () use ($page, $again, $file): void {
+        $file->fresh()->update(['title' => ['vi' => MAI_TITLE, 'en' => 'Lan\'s title']]);
         $page->set('detailAlt.en', $again['alt'])->call('saveDetail');
         expect($file->fresh()->title['en'])->toBe('Lan\'s title')->and($file->fresh()->alt['en'])->toBe($again['alt']);
     });
