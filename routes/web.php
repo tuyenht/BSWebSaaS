@@ -56,6 +56,7 @@ use App\Modules\Admin\Livewire\LoginSecuritySettings;
 use App\Modules\Admin\Livewire\Media\Library as MediaLibrary;
 use App\Modules\Admin\Livewire\Menus\Index as MenusIndex;
 use App\Modules\Admin\Livewire\Notifications;
+use App\Modules\Admin\Livewire\Platform\Ai\Index as AiConsoleIndex;
 use App\Modules\Admin\Livewire\Platform\Audit\Index as AuditIndex;
 use App\Modules\Admin\Livewire\Platform\Notifications as PlatformNotifications;
 use App\Modules\Admin\Livewire\Platform\Plans\Edit as PlanEdit;
@@ -244,6 +245,8 @@ Route::domain((string) config('tenancy.platform_host'))
         // «Nhân sự vận hành»: the platform's own staff; needs platform.users.manage (checked by the
         // component on every request, actions included).
         Route::get('/staff', StaffIndex::class)->name('platform.staff.index');
+        // «Điều phối AI», read only; which tabs a staff group opens is checked by the component on every request.
+        Route::get('/ai', AiConsoleIndex::class)->name('platform.ai.index');
         // "Đăng nhập hỗ trợ": every support session, read out of the audit trail; needs
         // platform.sites.impersonate (checked by the component on every request, actions included).
         Route::get('/support', SupportSessionsIndex::class)->name('platform.support.index');

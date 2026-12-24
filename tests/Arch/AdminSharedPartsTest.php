@@ -77,6 +77,8 @@ const ADMIN_HAND_BUILT_PARTS = [
     'media/library-new-folder.blade.php' => [0, 1, 0],
     // + the screen's error state (heading, words, "Thử lại", as its board draws it, not a tinted alert)
     'menus/index.blade.php' => [0, 5, 0],
+    // the loading line and the error state, as the board draws them
+    'platform/ai/index.blade.php' => [0, 2, 0],
     'platform/audit/cleanup-dialog.blade.php' => [0, 2, 0],
     // + the list's error state
     'platform/audit/index.blade.php' => [0, 2, 0],

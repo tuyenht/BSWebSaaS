@@ -59,6 +59,7 @@ use App\Modules\Admin\Livewire\LoginSecuritySettings;
 use App\Modules\Admin\Livewire\Menus\Index as MenusIndex;
 use App\Modules\Admin\Livewire\NotificationBell;
 use App\Modules\Admin\Livewire\Placeholder;
+use App\Modules\Admin\Livewire\Platform\Ai\Index as PlatformAiIndex;
 use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog as PlatformAuditCleanupDialog;
 use App\Modules\Admin\Livewire\Platform\Audit\Index as PlatformAuditIndex;
 use App\Modules\Admin\Livewire\Platform\Plans\Edit as PlatformPlansEdit;
@@ -315,6 +316,7 @@ final class AdminServiceProvider extends ServiceProvider
         Livewire::component('admin.platform.audit.index', PlatformAuditIndex::class);
         Livewire::component('admin.platform.audit.cleanup-dialog', PlatformAuditCleanupDialog::class);
         Livewire::component('admin.platform.staff.index', PlatformStaffIndex::class);
+        Livewire::component('admin.platform.ai.index', PlatformAiIndex::class);
         Livewire::component('admin.platform.staff.accept', PlatformStaffAccept::class);
         Livewire::component('admin.platform.support.index', PlatformSupportIndex::class);
         Livewire::component('admin.platform.support.start-dialog', PlatformSupportStartDialog::class);
