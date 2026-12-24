@@ -243,7 +243,7 @@ it('changes nothing while staff are signed in as a customer', function (): void 
 it('takes from the browser only what the form shows', function (): void {
     $staff = psnStaff();
     $ulid = psnPromotion('NHAP', submit: false);
-    foreach ([['benefits', []], ['benefits.7.value', '1'], ['benefits.0.kind', 'x'], ['audience', 'all'], ['name', ['x']]] as [$property, $value]) {
+    foreach ([['benefits', []], ['benefits.7.value', '1'], ['benefits.00.value', '1'], ['benefits.0.kind', 'x'], ['audience', 'all'], ['name', ['x']]] as [$property, $value]) {
         Livewire::actingAs($staff)->test(Edit::class)->set($property, $value)->assertForbidden();
     }
     foreach (['ulid', 'readAt', 'picked', 'dropped'] as $locked) {
@@ -674,6 +674,25 @@ it('stops an approved promotion for good, with its dialog only while it can be s
         ->assertSet('stopOpen', false)->assertSee(__('admin.promo_state_stopped'))->assertDontSee(__('admin.promo_stop_title', ['name' => 'Chương trình CHAY']));
     expect(psnRow($ulid)->status)->toBe(Promotion::STOPPED);
     $page->call('stop')->assertSee(psnWords(PromotionRefused::NOT_APPROVED));
+});
+
+it('leaves a promotion that ended while its page was open as it is', function (): void {
+    $ulid = psnPromotion('CHAY');
+    $page = Livewire::actingAs(psnStaff())->test(Show::class, ['promotion' => $ulid])->set('stopOpen', true);
+    psnForce($ulid, ends_at: now()->subHour());
+
+    $page->call('stop')->assertSet('refused', ['page' => psnWords(PromotionRefused::NOT_APPROVED)])->assertSet('stopOpen', false);
+    expect(psnRow($ulid)->status)->toBe(Promotion::APPROVED);
+});
+
+it('says a text is too long where the page shows it', function (): void {
+    $ulid = psnPromotion('CHODUYET', by: psnStaff(), budgetVnd: null);
+    $page = Livewire::actingAs(psnStaff('super_admin'))->test(Show::class, ['promotion' => $ulid])->set('basis', str_repeat('x', Show::BASIS_MAX + 1));
+    $long = psnWords(PromotionRefused::TEXT_TOO_LONG);
+
+    $page->call('approve')->assertSet('refused', ['page' => $long])->assertSee($long);
+    $page->set('reason', str_repeat('x', Show::REASON_MAX + 1))->call('reject')->assertSet('refused', ['reason' => $long]);
+    expect(psnRow($ulid)->status)->toBe(Promotion::PENDING);
 });
 
 it('adds and removes customers of a running promotion, but keeps one who used it', function (): void {

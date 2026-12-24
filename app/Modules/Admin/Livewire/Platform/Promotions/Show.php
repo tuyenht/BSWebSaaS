@@ -130,6 +130,10 @@ final class Show extends Component
     public function stop(): void
     {
         $this->act(function (User $actor): void {
+            // over since the page was opened: there is nothing left to stop
+            if ((app(PromotionBoard::class)->one($actor, $this->ulid)['state'] ?? '') === 'over') {
+                throw new PromotionRefused(PromotionRefused::NOT_APPROVED);
+            }
             app(StopPromotion::class)->handle($actor, $this->ulid);
             $this->say(PromotionText::say('toast_stopped'));
         });
@@ -245,12 +249,22 @@ final class Show extends Component
             $this->refused[match ($e->reason) {
                 PromotionRefused::LEGAL_BASIS_REQUIRED => 'basis',
                 PromotionRefused::REASON_REQUIRED => 'reason',
-                PromotionRefused::TEXT_TOO_LONG => mb_strlen($this->basis) > self::BASIS_MAX ? 'basis' : 'reason',
+                PromotionRefused::TEXT_TOO_LONG => $this->tooLong($actor),
                 PromotionRefused::CUSTOMERS_INVALID, PromotionRefused::CUSTOMER_NOT_FOUND, PromotionRefused::CUSTOMER_HAS_USED,
                 PromotionRefused::LIST_FIXED, PromotionRefused::LIST_IS_THE_LIMIT, PromotionRefused::FOR_EVERYONE => 'customers',
                 default => 'page',
             }] = $e->text();
         }
+    }
+
+    /** The field that holds more than it may: the basis is asked for only above the ceiling, and drawn only then. */
+    private function tooLong(User $actor): string
+    {
+        return match (true) {
+            mb_strlen(trim($this->reason)) > self::REASON_MAX => 'reason',
+            app(PromotionBoard::class)->one($actor, $this->ulid)['over_ceiling'] ?? false => 'basis',
+            default => 'page',
+        };
     }
 
     private function say(string $text): void

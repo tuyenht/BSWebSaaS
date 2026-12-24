@@ -154,7 +154,7 @@ final class Edit extends Component
         $this->operator();
         $ok = is_string($value) && mb_strlen($value) <= 200 && match (true) {
             $property === 'audience' => in_array($value, [PromotionDesk::EVERYONE, PromotionDesk::ACCOUNTS], true),
-            preg_match('/\Abenefits\.(\d{1,2})\.(item|kind|value)\z/', $property, $m) === 1 => isset($this->benefits[(int) $m[1]])
+            preg_match('/\Abenefits\.(0|[1-9]\d?)\.(item|kind|value)\z/', $property, $m) === 1 => isset($this->benefits[(int) $m[1]])
                 && ($m[2] !== 'kind' || in_array($value, ['percent', 'amount'], true)),
             default => in_array($property, ['name', 'code', 'startsOn', 'endsOn', 'maxUses', 'perAccount', 'budget', 'customerSearch'], true),
         };
