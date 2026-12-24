@@ -31,6 +31,9 @@ final class OAuthNonces
 
     private const string SEPARATOR = '.';
 
+    /** Minutes, a year: a cookie that ended so long ago is dropped by the browser whatever its clock says. */
+    private const int LONG_AGO = 525_600;
+
     /**
      * Where cookies go out over HTTPS only, for the whole host and with no Domain (the session cookie's
      * settings, which this cookie follows), the name starts with "__Host-": browsers then accept the
@@ -63,7 +66,7 @@ final class OAuthNonces
             return null;
         }
 
-        return $others === [] ? self::sent(Cookies::forget(self::name())) : self::cookie(array_values($others), $minutes);
+        return self::cookie(array_values($others), $minutes);
     }
 
     /** @return list<string> oldest first */
@@ -74,17 +77,20 @@ final class OAuthNonces
         return array_values(array_filter(explode(self::SEPARATOR, $value), static fn (string $nonce): bool => $nonce !== ''));
     }
 
-    /** @param  list<string>  $nonces */
+    /**
+     * The cookie with these nonces, or the one that clears it when there are none. Under "__Host-" it is sent
+     * as that name asks (secure, for the whole host, with no Domain), whatever the other cookies are sent with.
+     *
+     * @param  list<string>  $nonces
+     */
     private static function cookie(array $nonces, int $minutes): Cookie
     {
-        return self::sent(Cookies::make(self::name(), implode(self::SEPARATOR, array_slice($nonces, -self::MAX)), $minutes, null, null, null, true, false, 'lax'));
-    }
+        $name = self::name();
+        $value = implode(self::SEPARATOR, array_slice($nonces, -self::MAX));
+        $minutes = $nonces === [] ? -self::LONG_AGO : $minutes;
 
-    /** The cookie as its name asks for: under "__Host-" secure, for the whole host, with no Domain. */
-    private static function sent(Cookie $cookie): Cookie
-    {
-        return str_starts_with($cookie->getName(), '__Host-')
-            ? $cookie->withSecure()->withPath('/')->withDomain(null)
-            : $cookie;
+        return str_starts_with($name, '__Host-')
+            ? new Cookie($name, $value, now()->addMinutes($minutes), '/', null, true, true, false, Cookie::SAMESITE_LAX)
+            : Cookies::make($name, $value, $minutes, null, null, null, true, false, Cookie::SAMESITE_LAX);
     }
 }
