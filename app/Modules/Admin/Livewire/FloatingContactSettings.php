@@ -14,6 +14,7 @@ use App\Modules\Media\Models\Mediable;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Storefront\Support\ContactClickStats;
 use App\Modules\Storefront\Support\ContactIconImages;
+use App\Modules\Storefront\Tracking\ContactEvents;
 use App\Modules\Tenancy\Context\SiteIdentity;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
@@ -137,6 +138,10 @@ final class FloatingContactSettings extends Component
     /** @var list<array{key: string, on: bool, value: string, color: string, icon: string, name: string, tips: array<string, string>, img: string}> */
     public array $channels = [];
 
+    /** @var list<string> the measuring tools the website's pages tell of a tap while $track is on, read once when the page opens */
+    #[Locked]
+    public array $sendsTo = [];
+
     /** The language whose hover labels are being edited. */
     public string $lang = '';
 
@@ -157,6 +162,7 @@ final class FloatingContactSettings extends Component
         $this->rememberSaved();
         $taps = app(ContactClickStats::class)->lastDays(30);
         $this->stats = ['total' => $taps['total'], 'channels' => $taps['channels']];
+        $this->sendsTo = app(ContactEvents::class)->toolNames();
     }
 
     public function toggleEnabled(): void
@@ -361,6 +367,13 @@ final class FloatingContactSettings extends Component
         if ($this->raiseUsable()) {
             $this->barRaiseCall = ! $this->barRaiseCall;
         }
+    }
+
+    /** Whether a tap is sent on to the site's measuring tools too; it is counted for «Hiệu quả» either way. */
+    #[Authorize('settings.manage')]
+    public function toggleTrack(): void
+    {
+        $this->track = ! $this->track;
     }
 
     public function toggleBuy(): void
