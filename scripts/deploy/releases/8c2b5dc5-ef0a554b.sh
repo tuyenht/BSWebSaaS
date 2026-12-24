@@ -8,9 +8,10 @@
 #     purpose: it belongs to the platform, not to a website. app_user adds, reads and deletes, and changes only read_at.
 #     Locks users for a moment (reads go on). Nothing in this range writes a row yet.
 #   2155 one column on `user_passkeys`, is_first_factor, false for every row and without a rewrite of the table. The old
-#     code never names it.
+#     code never names it. Locks that table alone, reads too, for an instant.
 #   2171 `platform_invitations`, empty: who is invited to the platform's staff. No row security and no site_id, for the
 #     same reason. app_user adds, reads and deletes, and changes ten named columns, never the address invited.
+#     Locks users for a moment (reads go on).
 #   2172 marks rows of the activity log, see below. No column changes.
 #   2174 `page_view_daily`, empty: page views per website and day. A website's table: site_id, row security on and
 #     forced, one policy. Its rows go with the website. Locks sites for a moment (reads go on).
@@ -21,6 +22,7 @@
 #   website says so itself from now on: `by_platform: true` in its details. The website's own log then names the platform,
 #   the platform's log still names the person. What this file holds to:
 #   - Steps 0 and 3 count the rows with the condition of 2172. Not exactly four: stop, before the first migration.
+#   - Step 4 looks once more before its first migration: the same four, and no older row beside them.
 #   - Step 3 keeps, in the state folder: the time, the four ids, a fingerprint of the four without the mark, and a
 #     fingerprint of every other row older than ten minutes.
 #   - Steps 4 and 8 compare: the four are marked, are otherwise the same and still lead to a person; no other row of that
@@ -288,7 +290,17 @@ oneoff_staff_rows() { # rows the staff wrote after 2172 while the old workers st
 }
 
 # ------------------------------------------------------------------------------------------------------- hooks
-release_guard() { # lines in the plan; then only step 5, before its first act puts the new code there
+rel_marking_guard() { # before step 4: step 3 counted, but a stop in between may have lasted; the count holds until 2172 ran
+    local n s since ids
+    n=$(rel_count "migration $REL_MARKING đã chạy" "select count(*) from migrations where migration = '$REL_MARKING'") || die "không đọc được bảng migrations"
+    [ "$n" = 0 ] || return 0
+    since=$(rel_kept 1) || die "không còn giờ bắt đầu của bản này"
+    ids=$(rel_kept 2) || die "thiếu số của các dòng sẽ đánh dấu"
+    s=$(q "select count(*) filter (where id in ($ids)) || ' ' || count(*) filter (where id not in ($ids) and created_at < '$since') || ' ' || count(*) filter (where id not in ($ids) and created_at >= '$since') from audit_logs where $REL_STAFF_WHERE") || die "không đếm lại được dòng nhật ký sẽ đánh dấu"
+    [[ "$s" =~ ^$REL_STAFF_ROWS\ 0\ ([0-9]+)$ ]] || die "các dòng nhật ký sẽ đánh dấu không còn đúng $REL_STAFF_ROWS dòng anh đã duyệt (dòng đã duyệt | dòng cũ khác | dòng mới = $s): từ bước 3 tới giờ có người vào hay rời nhóm nhân sự nền tảng. Chưa đánh dấu dòng nào, website vẫn chạy bản cũ. Nhắn AI"
+    echo "OK   vẫn đúng $REL_STAFF_ROWS dòng đã duyệt; dòng nhân sự nền tảng ghi từ lúc bắt đầu, sẽ đánh dấu cùng lúc: ${BASH_REMATCH[1]}"
+}
+release_guard() { # lines in the plan; then before step 4, and before step 5 while the old code is still there
     local since
     if [ "$MODE" = plan ]; then
         note "!! $REL_BACK"
@@ -297,6 +309,7 @@ release_guard() { # lines in the plan; then only step 5, before its first act pu
         note "!! Không chạy lúc 03:10–05:20, 06:55–07:15, 09:35–10:55 (giờ Việt Nam)"
         return 0
     fi
+    if [ "$CUR" = 4 ] && [ -s "$STATE/s3-ok" ]; then rel_marking_guard; return 0; fi   # without step 3, step 4 stops by itself
     [ "$CUR" = 5 ] && [ -s "$STATE/s4-ok" ] || return 0   # without a finished step 4, step 5 stops by itself
     [ "$(git -C "$PROD" rev-parse HEAD)" = "$OLD" ] || return 0
     # proves that step 7 can still mark what was written since step 3: the command refuses a time over seven days back
@@ -343,6 +356,7 @@ release_schema() { # what the migrations leave: step 4, right after them (old co
     # the first two carry no row security on purpose: they are the platform's, no website's
     rel_table platform_notifications '00|1|DELETE,INSERT,SELECT|read_at|0|4/4|5/5|7'
     rel_table platform_invitations '00|1|DELETE,INSERT,SELECT|name,role,token_hash,invited_by,expires_at,sent_at,accepted_at,accepted_user_id,revoked_at,updated_at|0|8/8|6/6|14'
+    rel_is "app_user thêm được dòng vào platform_notifications và platform_invitations (quyền trên bộ đếm số)" "select has_sequence_privilege('app_user', pg_get_serial_sequence('platform_notifications', 'id'), 'USAGE')::int || '|' || has_sequence_privilege('app_user', pg_get_serial_sequence('platform_invitations', 'id'), 'USAGE')::int" "1|1"
     rel_table page_view_daily '11|1|DELETE,INSERT,SELECT,UPDATE|none|0|4/4|2/2|5'
     rel_is "bảng page_view_daily chỉ cho thấy và ghi dòng của website đang mở" "$REL_POLICY_SQL" "$REL_POLICY_WANT"
     rel_is "cột user_passkeys.is_first_factor: kiểu, không để trống, mặc định, app_user đọc+thêm+sửa được" "$REL_COLUMN_SQL" "$REL_COLUMN_WANT"
