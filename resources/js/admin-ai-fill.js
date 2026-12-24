@@ -1,14 +1,17 @@
 // «Dịch sang N ngôn ngữ» / «Dịch bản X» of an editor that keeps every language of an item in one form
 // until «Lưu» (partials/ai-form-fill.blade.php, Livewire\Concerns\FillsFormWithAi): the part an editor's
-// own Alpine part takes in with a spread (the media library's drawer, admin-media-drawer.js).
+// own Alpine part takes in with a spread (the media library's drawer, admin-media-drawer.js; the category
+// panel, admin-categories.js).
 //
-// The boxes are the fields marked data-ai-box (its key) and data-ai-lang (its language); `ai.main` is the
-// box a language's state follows. A run asks the server for one language after another, and each answer
+// The boxes are the fields marked data-ai-box (its key) and data-ai-lang (its language), read by aiTexts() and
+// written by aiWrite(); a host that keeps its texts elsewhere has its own two. `ai.main` is the box a
+// language's state follows. A run asks the server for one language after another, and each answer
 // goes only into boxes still empty, as if typed (an `input` event), so the form, its counters and «Lưu»
 // follow. While a run lasts, the source's boxes and those still to come are read-only (aiHeld), so what
 // is charged is what lands in the form. Nothing is saved here. A language somebody else filled meanwhile is
 // said and passed over; any other refusal ends the run. While the person is asked whether to leave the form
-// ('bs-unsaved-question' of the shared dialog) no further language is asked; staying goes on, leaving ends it.
+// ('bs-unsaved-question') no further language is asked; staying goes on, leaving ends it. A host whose form
+// closes while its part stays on the page says so with aiDrop().
 //
 // The host has `lang`, `source`, `names` (by code) and `filled` (by code, a new object at each reading
 // of the fields, which is what makes the estimate follow what is typed).
@@ -39,9 +42,10 @@ const num = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 const put = (text, values) => Object.entries(values).reduce((s, [k, v]) => s.split(':' + k).join(String(v)), text);
 
 /**
- * @param {{ item: string, main: string, on: boolean, locked: boolean, left: number, w: Record<string, string> } | null} ai
- *   the open item, the main box's key, what the server drew (FillsFormWithAi::aiFormBar) and the words;
- *   null when the editor offers no translation.
+ * @param {{ item?: string, main: string, on: boolean, locked: boolean, left: number, per?: number, w: Record<string, string> } | null} ai
+ *   the open item (or the host's own aiItem()), the main box's key, what the server drew
+ *   (FillsFormWithAi::aiFormBar), the words one item takes (14 unless given) and the words; null when the
+ *   editor offers no translation.
  */
 export function aiFill(ai) {
     let wire = null; // the page's own: $wire finds nothing once this part is off the page
@@ -49,6 +53,8 @@ export function aiFill(ai) {
     let leaving = false;
     let asked = false;
     let wake = () => {};
+    let run = null; // the run going on: another one, or null, once its form was closed
+    let landed = Promise.resolve(); // the language asked last, once its texts are in the form
     const question = (e) => {
         asked = e.detail === 'ask';
         leaving = leaving || e.detail === 'leave';
@@ -87,13 +93,47 @@ export function aiFill(ai) {
             return boxes;
         },
 
+        /** The texts of a language in the form, by box. */
+        aiTexts(code) {
+            return Object.fromEntries(Object.entries(this.aiBoxes(code)).map(([key, box]) => [key, box.value]));
+        },
+
+        /** Put a text in a box, as if typed. */
+        aiWrite(code, key, text) {
+            const box = this.aiBoxes(code)[key];
+            box.value = text;
+            box.dispatchEvent(new window.Event('input', { bubbles: true }));
+        },
+
+        /** What the server is told of the open item. */
+        aiItem() {
+            return ai.item;
+        },
+
         aiFresh(code) {
-            return this.filled[code] && this.aiMade[code] !== undefined && this.aiBoxes(code)[ai.main].value.trim() === this.aiMade[code];
+            return this.filled[code] && this.aiMade[code] !== undefined && this.aiTexts(code)[ai.main].trim() === this.aiMade[code];
         },
 
         /** The person saved: nothing in the form is «chưa kiểm» any more. */
         aiSaved() {
             this.aiMade = {};
+        },
+
+        /** The form was closed: a run for it ends without a word, and what it still gets goes nowhere. */
+        aiDrop() {
+            run = null;
+            asked = false;
+            this.aiMade = {};
+            this.aiWait = [];
+            if (this.aiBusy) {
+                this.aiWorking(false);
+            }
+            wake();
+        },
+
+        /** Settled once the language being translated is in the form (at once when there is none). */
+        aiLanded() {
+            return landed;
         },
 
         aiHeld(code) {
@@ -107,11 +147,11 @@ export function aiFill(ai) {
         },
 
         aiCost() {
-            const from = this.aiBoxes(this.source);
+            const from = this.aiTexts(this.source);
 
             return this.aiTargets().reduce((n, code) => {
-                const to = this.aiBoxes(code);
-                const texts = Object.keys(from).filter((k) => to[k] && !to[k].value.trim()).map((k) => from[k].value.trim().replace(/\s+/g, ' ')).filter(Boolean);
+                const to = this.aiTexts(code);
+                const texts = Object.keys(from).filter((k) => to[k] !== undefined && !to[k].trim()).map((k) => from[k].trim().replace(/\s+/g, ' ')).filter(Boolean);
 
                 return n + aiWords([...new Set(texts)]);
             }, 0);
@@ -153,7 +193,7 @@ export function aiFill(ai) {
         },
 
         aiQuotaTip() {
-            return put(ai.w.quotaTip, { left: num(this.aiLeft), count: num(Math.floor(this.aiLeft / 14)) });
+            return put(ai.w.quotaTip, { left: num(this.aiLeft), count: num(Math.floor(this.aiLeft / (ai.per || 14))) });
         },
 
         async aiRun() {
@@ -172,33 +212,31 @@ export function aiFill(ai) {
             let words = 0;
             let error = '';
             leaving = false;
+            const mine = {};
+            run = mine;
+            const over = () => gone || run !== mine;
             this.aiWorking(true);
             while (queue.length && !error && !leaving) {
                 if (asked) {
                     await new Promise((go) => {
                         wake = go;
                     });
-                    if (gone) {
+                    if (over()) {
                         return;
                     }
                     continue;
                 }
                 this.aiWait = [...queue];
                 const code = queue.shift();
-                let answer = null;
-                try {
-                    answer = await wire.aiFill(ai.item, code, [...queue]);
-                } catch {
-                    // the request failed: said below in plain words
-                }
-                if (gone) {
+                const asking = this.aiAsk(code, [...queue], over);
+                landed = asking;
+                const answer = await asking;
+                if (over()) {
                     return;
                 }
                 if (answer && answer.ok) {
-                    this.aiPut(code, answer.texts);
                     done++;
                     words += answer.words;
-                    this.aiLeft = answer.left;
                     notes.push(...answer.lines);
                 } else if (answer && answer.tone === 'warn') {
                     notes.push(answer.message); // this language only
@@ -217,23 +255,39 @@ export function aiFill(ai) {
             toast(said, error ? { icon: 'error', ...stay } : !notes.length ? {} : done ? stay : { icon: 'error', ...stay });
         },
 
+        /** One language: asked, and its texts put in the form if that is still open. Null when the request failed. */
+        async aiAsk(code, after, over) {
+            let answer = null;
+            try {
+                answer = await wire.aiFill(this.aiItem(), code, after);
+            } catch {
+                // the request failed: said by the run in plain words
+            }
+            if (!gone && answer && answer.ok) {
+                this.aiLeft = answer.left;
+                if (!over()) {
+                    this.aiPut(code, answer.texts);
+                }
+            }
+
+            return answer;
+        },
+
         aiWorking(on) {
             this.aiBusy = on;
             window.dispatchEvent(new window.CustomEvent('bs-ai-fill', { detail: on }));
         },
 
         aiPut(code, texts) {
-            const boxes = this.aiBoxes(code);
+            const now = this.aiTexts(code);
             Object.entries(texts).forEach(([key, text]) => {
-                const box = boxes[key];
-                if (!box || box.value.trim()) {
+                if (now[key] === undefined || now[key].trim()) {
                     return;
                 }
-                box.value = text;
                 if (key === ai.main) {
                     this.aiMade = { ...this.aiMade, [code]: text };
                 }
-                box.dispatchEvent(new window.Event('input', { bubbles: true }));
+                this.aiWrite(code, key, text);
             });
         },
 

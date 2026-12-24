@@ -4,8 +4,10 @@
 // change (App\Modules\Admin\Livewire\Categories\Index); this part keeps what only the browser
 // holds: the search and quick filters, the editor drawer, the move / delete / merge dialogs, the
 // copy-link dialog and the message with its "Hoàn tác". A call resolves after the server's redraw,
-// so the rows are read again from the page after each one. Names, paths and descriptions are only
+// so the rows are read again from the page after each one. «Dịch» in the drawer fills the names of the
+// languages that have none (admin-ai-fill.js); nothing is stored before «Lưu». Names, paths and descriptions are only
 // ever shown as text.
+import { aiFill } from './admin-ai-fill.js';
 import { guardLeave } from './admin-leave.js';
 import { fill, makeHistory } from './admin-tree-dnd.js';
 
@@ -31,8 +33,13 @@ window.Alpine.data('bsCategories', (cfg) => {
     let offLeave = null;
     let askRun = null;
     let askAlt = null;
+    // Tells a translation going on that a question is open ('ask': it starts no further language) or answered ('stay').
+    const tell = (state) => window.dispatchEvent(new window.CustomEvent('bs-unsaved-question', { detail: state }));
+    const ai = aiFill(cfg.ai || null);
 
     return {
+        ...ai,
+        aiFrom: {}, // the source name each of the AI's names was made from, by language
         q: '',
         chip: 'all',
         fOpen: false,
@@ -50,6 +57,7 @@ window.Alpine.data('bsCategories', (cfg) => {
         langQ: '',
 
         init() {
+            this.aiStart();
             this.$watch('q', () => this.search());
             this.$watch('chip', () => this.applyFilter());
             // unsaved work in the drawer: closing the tab asks the browser's question, a link inside
@@ -84,6 +92,7 @@ window.Alpine.data('bsCategories', (cfg) => {
             if (offLeave) {
                 offLeave();
             }
+            this.aiEnd();
         },
 
         // A sentence with its :names filled in, for the markup (one pass: a name or a search that
@@ -465,6 +474,9 @@ window.Alpine.data('bsCategories', (cfg) => {
             askRun = run;
             askAlt = alt;
             this.ask = Object.assign({ danger: false, lines: [], lead: '', alt: '' }, q);
+            if (this.aiBusy) {
+                tell('ask');
+            }
         },
         askOk() {
             const run = askRun;
@@ -482,6 +494,7 @@ window.Alpine.data('bsCategories', (cfg) => {
         },
         askClose() {
             this.ask = null;
+            tell('stay');
         },
 
         // ---- delete and merge -------------------------------------------------------------------
@@ -735,7 +748,19 @@ window.Alpine.data('bsCategories', (cfg) => {
             if (!(d.names[c] || '').trim()) {
                 return c === cfg.main ? 'miss' : 'empty';
             }
+            // before the link: a name in Japanese or Chinese gets its link from the server, on saving
+            if (this.aiFresh(c)) {
+                return this.aiFrom[c] === (d.names[cfg.main] || '').trim() ? 'ai' : 'stale';
+            }
             return d.slugs[c] ? 'full' : 'miss';
+        },
+        // The language's dot (.lb-dot); nothing for one that has its name and link.
+        langDot(c) {
+            if (!this.pan) {
+                return 'partial';
+            }
+            const st = this.langSt(c);
+            return this.aiWait.includes(c) ? 'busy' : st === 'full' ? null : st === 'miss' ? 'partial' : st;
         },
         // The drawer's language pills: the source and the version open; the others are counted on
         // «+N», whose panel lists every version with its state, a search from six languages, and
@@ -747,13 +772,13 @@ window.Alpine.data('bsCategories', (cfg) => {
             return cfg.locales.filter((c) => !this.langShown(c)).length;
         },
         get langProg() {
-            return fill(t.langProg, { done: this.pan ? cfg.locales.filter((c) => this.langSt(c) === 'full').length : 0, total: cfg.locales.length });
+            return fill(t.langProg, { done: this.pan ? cfg.locales.filter((c) => ['full', 'ai'].includes(this.langSt(c))).length : 0, total: cfg.locales.length });
         },
         langState(c) {
             if (!this.pan) {
                 return '';
             }
-            return { full: t.stFull, empty: t.stEmpty, miss: t.stMiss }[this.langSt(c)];
+            return { full: t.stFull, empty: t.stEmpty, miss: t.stMiss, ai: t.stAi, stale: t.stStale }[this.langSt(c)];
         },
         langHit(c) {
             const q = fold(this.langQ.trim());
@@ -791,17 +816,22 @@ window.Alpine.data('bsCategories', (cfg) => {
             this.langClose(false);
             this.pickLang(c);
         },
-        // the line under the pills: the source's, or a warning while the open version lacks its name or link
+        // the line under the pills: the source's ('src', also for a version that has everything), the AI's
+        // ('ai'), or a warning ('warn') while the open version lacks its name or link or its source changed
+        get lineTone() {
+            const st = this.pan && this.cur !== cfg.main ? this.langSt(this.cur) : 'full';
+            return { full: 'src', ai: 'ai' }[st] || 'warn';
+        },
         get lineWarn() {
-            return !!this.pan && this.cur !== cfg.main && this.langSt(this.cur) !== 'full';
+            return this.lineTone === 'warn';
         },
         get lineText() {
             const c = this.cur;
             if (c === cfg.main) {
-                return t.lineSrc;
+                return cfg.aiLines ? fill(t.lineSrcAi, { n: cfg.locales.length - 1 }) : t.lineSrc;
             }
-            const st = this.langSt(c);
-            return fill(st === 'full' ? t.lineFull : t.lineEmpty, { lang: cfg.langNames[c] || c });
+            const text = { full: t.lineFull, ai: t.lineAi, stale: t.lineStale, empty: cfg.aiLines ? t.lineEmptyAi : t.lineEmpty }[this.langSt(c)] || t.lineEmpty;
+            return fill(text, { lang: cfg.langNames[c] || c, source: cfg.langNames[cfg.main] || cfg.main });
         },
         pickLang(c) {
             this.pullSeo();
@@ -833,14 +863,55 @@ window.Alpine.data('bsCategories', (cfg) => {
             return this.pan.d.names[this.cur] || '';
         },
         set fName(v) {
+            this.setName(this.cur, v);
+        },
+        // A language's name, typed or the AI's: its link follows while nobody wrote one.
+        setName(c, v) {
             const d = this.pan.d;
-            const c = this.cur;
             d.names[c] = v;
             if (d.auto[c]) {
                 d.slugs[c] = slugify(v, cfg.limits.slug);
-                this.$wire.seoSlug = d.slugs[c];
             }
-            this.$wire.seoName = v;
+            if (c === this.cur) {
+                this.$wire.seoSlug = d.slugs[c] || '';
+                this.$wire.seoName = v;
+            }
+        },
+
+        // ---- «Dịch» (admin-ai-fill.js): what it reads and writes here --------------------------------
+        get lang() {
+            return this.cur;
+        },
+        get source() {
+            return cfg.main;
+        },
+        get names() {
+            return cfg.langNames;
+        },
+        get filled() {
+            const names = this.pan ? this.pan.d.names : {};
+            return Object.fromEntries(cfg.locales.map((c) => [c, !!(names[c] || '').trim()]));
+        },
+        aiTexts(c) {
+            return { name: this.pan ? this.pan.d.names[c] || '' : '' };
+        },
+        aiWrite(c, key, text) {
+            this.aiFrom = { ...this.aiFrom, [c]: (this.pan.d.names[cfg.main] || '').trim() };
+            this.setName(c, text);
+        },
+        aiItem() {
+            const P = this.pan;
+            const texts = (map) => Object.fromEntries(cfg.locales.map((c) => [c, String((map && map[c]) || '')]));
+            return { section: cfg.section, key: P.key, parent: P.mode === 'add' ? P.d.parent || null : null, names: texts(P.d.names), read: texts(P.node && P.node.names) };
+        },
+        // a category outside the member's limits can be read here, not changed
+        aiWhy() {
+            return this.pan && this.pan.node && this.pan.node.editable === false && cfg.ai.on ? cfg.ai.limitWhy : ai.aiWhy.call(this);
+        },
+        // The names nobody touched since the AI gave them, each with the name the drawer read there.
+        aiRead() {
+            const P = this.pan;
+            return P.mode === 'edit' ? Object.fromEntries(cfg.locales.filter((c) => this.aiFresh(c)).map((c) => [c, String(P.node.names[c] || '')])) : {};
         },
         get fSlug() {
             return this.pan.d.slugs[this.cur] || '';
@@ -972,6 +1043,9 @@ window.Alpine.data('bsCategories', (cfg) => {
                 return false;
             }
             this.pullSeo();
+            if (this.aiBusy) {
+                return true; // names are on their way into the drawer
+            }
             return JSON.stringify(Object.assign({}, this.pan.d, { auto: this.pan.d.auto })) !== this.pan.base;
         },
         panClose() {
@@ -982,12 +1056,18 @@ window.Alpine.data('bsCategories', (cfg) => {
                 this.askUnsaved(() => {});
                 return;
             }
+            this.panShut();
+        },
+        // The drawer closes, and a translation going on for it ends.
+        panShut() {
+            this.aiDrop();
+            this.aiFrom = {};
             this.pan = null;
         },
         // The unsaved-changes question: leave the drawer without saving (then go()), or save.
         askUnsaved(go) {
             this.askOpen({ title: t.unsavedTitle, lead: t.unsavedText, ok: t.unsavedDrop, alt: t.unsavedSave, danger: true }, () => {
-                this.pan = null;
+                this.panShut();
                 go();
             }, () => this.save());
         },
@@ -1043,6 +1123,10 @@ window.Alpine.data('bsCategories', (cfg) => {
             if (!P || this.supportOnly() || !cfg.canManage) {
                 return;
             }
+            if (this.aiBusy) {
+                this.say(cfg.ai.w.busy, 'info');
+                return;
+            }
             const go = (key) => {
                 const name = (P.d.names[cfg.main] || '').trim();
                 this.say(fill(t.bandOpening, { label: name + ' · ' + (slot === 'before_list' ? t.bandTop : t.bandBot) }), 'info');
@@ -1054,7 +1138,7 @@ window.Alpine.data('bsCategories', (cfg) => {
             }
             if (this.panDirty) {
                 this.askOpen({ title: t.unsavedTitle, lead: t.unsavedText, ok: t.unsavedDrop, alt: t.unsavedSave, danger: true }, () => {
-                    this.pan = null;
+                    this.panShut();
                     go(P.key);
                 }, () => this.save(false, go));
                 return;
@@ -1098,6 +1182,17 @@ window.Alpine.data('bsCategories', (cfg) => {
             if (!P || P.saving || this.supportOnly()) {
                 return;
             }
+            if (this.aiBusy) {
+                // saved from the unsaved-changes question while «Dịch» works: the language on its way is
+                // paid for, so it is waited for and saved too; no further one is asked
+                tell('ask');
+                P.saving = true;
+                await this.aiLanded();
+                P.saving = false;
+                if (this.pan !== P) {
+                    return;
+                }
+            }
             this.pullSeo();
             P.touched = true;
             const d = P.d;
@@ -1105,6 +1200,7 @@ window.Alpine.data('bsCategories', (cfg) => {
                 P.lang = cfg.main;
                 this.pushSeo();
                 this.$nextTick(() => document.getElementById('cm-name')?.focus());
+                tell('stay');
                 return;
             }
             const cx = P.mode === 'edit' ? this.panCx : null;
@@ -1124,6 +1220,7 @@ window.Alpine.data('bsCategories', (cfg) => {
                 listTemplate: d.listTemplate || null, detailTemplate: d.detailTemplate || null,
                 cover: d.coverChanged ? (d.cover ? d.cover.key : '') : null,
                 bands: this.bandChanges(),
+                aiRead: this.aiRead(),
             };
             P.saving = true;
             P.err = null;
@@ -1134,19 +1231,27 @@ window.Alpine.data('bsCategories', (cfg) => {
                 P.saving = false;
                 P.err = 'network';
                 P.again = again;
+                tell('stay');
                 return;
             }
             P.saving = false;
             if (!r.ok) {
                 P.err = r.reason === 'taxonomy_invalid' ? 'gone' : 'refused';
                 P.errText = r.message;
+                tell('stay');
                 return;
             }
+            // a name somebody else gave meanwhile was kept instead of the AI's: said with the result
+            const kept = () => {
+                if (r.kept && this.toast && this.toast.tone !== 'error') {
+                    this.say(this.toast.text + ' ' + r.kept, this.toast.tone, { undo: this.toast.undo });
+                }
+            };
             const name = data.names[cfg.main];
             this.refreshed();
             if (P.mode === 'edit' && (d.parent || null) !== (P.node.parent || null) && !this.isRootNode) {
                 const pos = this.kidsOf(d.parent || null).filter((c) => c.key !== P.key).length;
-                this.pan = null;
+                this.panShut();
                 await this.$nextTick();
                 const moved = await this.doMove(P.key, d.parent || null, pos, !!P.confirmed);
                 if (then) {
@@ -1154,28 +1259,30 @@ window.Alpine.data('bsCategories', (cfg) => {
                 } else if (moved === null) {
                     this.say(fill(t.saved, { name }), 'success', { undo: true });
                 }
+                kept();
                 return;
             }
             if (then) {
-                this.pan = null;
+                this.panShut();
                 then(r.key);
                 return;
             }
             this.say(fill(P.mode === 'add' ? t.added : t.saved, { name }), 'success');
+            kept();
             if (again) {
                 const keep = d.parent;
-                this.pan = null;
+                this.panShut();
                 this.$nextTick(() => {
                     this.openAdd(keep, P.child);
                 });
                 return;
             }
-            this.pan = null;
+            this.panShut();
         },
         panRetry() {
             const P = this.pan;
             if (P.err === 'gone') {
-                this.pan = null;
+                this.panShut();
                 this.reload();
                 return;
             }

@@ -21,13 +21,13 @@ use Throwable;
 
 /**
  * «Dịch sang N ngôn ngữ» / «Dịch bản X» of an editor that keeps every language of an item in one form
- * until «Lưu» (board 12, the media library's file drawer). The browser (resources/js/admin-ai-fill.js,
+ * until «Lưu» (board 12, the media library's file drawer; board 10, the category panel). The browser (resources/js/admin-ai-fill.js,
  * drawn by partials/ai-form-fill) asks one language after another with aiFill(), which answers the
  * translated texts; the browser puts each in its box when that box is still empty, and nothing is
  * stored before the person saves. One after another because a Livewire action that runs beside the
  * others answers with the form as it was when it was sent.
  *
- * The endpoint asks aiFormAuthorize() first, takes only the item open in the editor (aiFormTexts())
+ * The endpoint asks aiFormAuthorize() first, takes only an item the editor lets this person change (aiFormTexts())
  * and the website's enabled languages other than the default one, and refuses without the provider's
  * key or while the plan gives no AI words and no paid lot is live. The holds, the charge and the
  * refusals are Ai\AiTranslationRun::fill.
@@ -38,7 +38,7 @@ trait FillsFormWithAi
 {
     /**
      * The empty boxes of $code translated from the source language of the form. $item is the item the
-     * browser asks for (another one may be open by now); $after are the languages it will ask next, so
+     * browser asks for, in the editor's own shape (aiFormTexts() checks it); $after are the languages it will ask next, so
      * a run whose words are not all there is refused before any is spent.
      *
      * @return Filled
@@ -53,9 +53,9 @@ trait FillsFormWithAi
         if (! is_string($code) || ! in_array($code, $targets, true) || in_array($code, $after, true) || array_diff($after, $targets) !== []) {
             return AiTranslationRun::unfilled(__('entries.ai.err_language'));
         }
-        $texts = is_string($item) ? $this->aiFormTexts($item) : null;
-        if ($texts === null) {
-            return AiTranslationRun::unfilled(__('admin.ai_form.gone'));
+        $texts = $this->aiFormTexts($item);
+        if (is_string($texts)) {
+            return AiTranslationRun::unfilled($texts);
         }
         if (! AiGateway::enabled(AiTask::Translate)) {
             return AiTranslationRun::unfilled(__('entries.ai.off'));
@@ -105,8 +105,11 @@ trait FillsFormWithAi
     /** The editor's gate of a change to the open item (403 / 404 otherwise). */
     abstract private function aiFormAuthorize(): void;
 
-    /** The form of the item the browser named, or null when it is not the one open, is gone, or takes no texts. */
-    abstract private function aiFormTexts(string $item): ?AiFormTexts;
+    /**
+     * The form of the item the browser named ($item as sent, not checked yet), or why it takes no texts,
+     * in plain words (`admin.ai_form.gone` when it is not open here or was deleted).
+     */
+    abstract private function aiFormTexts(mixed $item): AiFormTexts|string;
 
     /**
      * The texts just given for the boxes of $code; they are not saved.

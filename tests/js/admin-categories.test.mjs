@@ -290,3 +290,169 @@ test('back from the builder, the category\'s drawer opens again at the bands wit
     const none = screen([[R, 1]], {}, { ...bandCfg, open: '01X', flash: 'Đã lưu' }).c;
     assert.equal(none.pan, null, 'a category gone meanwhile opens nothing');
 });
+
+// ---- «Dịch»: the names of the empty languages (admin-ai-fill.js) ----------------------------------
+const names3 = { vi: 'Tiếng Việt', en: 'English', ja: '日本語' };
+const aiW = {
+    toMany: 'to :count', toOne: 'to :lang', busy: 'busy', off: 'off', failed: 'failed', quota: ':left left', quotaOut: 'none left', quotaTip: ':left for :count',
+    need: 'need source', full: 'all filled', short: 'needs :words of :left', tip: ':words for :count, :rest after', done: 'did :count for :words', locked: 'locked', close: 'close',
+};
+const toasts = [];
+document.addEventListener('bs-toast', (e) => toasts.push(e.detail));
+const gives = (code) => ({ ok: true, message: '', lines: [], words: 3, left: 900, texts: { name: code === 'ja' ? '会社ニュース' : 'Company news' } });
+
+/** The screen in three languages with «Dịch» on; `answer(code)` is what the AI call gives back. */
+function aiScreen(answer = gives, wire = {}, ai = {}, row = {}) {
+    toasts.length = 0;
+    const asked = [];
+    window.Livewire.find = () => ({ aiFill: (item, code, after) => { asked.push([item, code, after]); return Promise.resolve().then(() => answer(code)); } });
+    const made = screen([[R, 1], [node('01A', '01R', 'Tin công ty', row), 2]], wire, {
+        locales: ['vi', 'en', 'ja'], langNames: names3, bases: { vi: 'web.vn/', en: 'web.vn/en/', ja: 'web.vn/ja/' }, aiLines: true,
+        ai: { main: 'name', on: true, locked: false, left: 1000, per: 3, limitWhy: 'outside', w: aiW, ...ai },
+    });
+    return { ...made, asked };
+}
+const held = () => {
+    let go;
+    const gate = new Promise((r) => { go = r; });
+    return { gate, go };
+};
+
+test('a run fills the names of the empty languages in the drawer only, with their links as for a typed name', async () => {
+    const { c, calls, asked } = aiScreen();
+    c.openEdit('01A');
+    assert.equal(c.lineText, 'lineSrcAi');
+    assert.equal(c.aiLabel(), 'to 2');
+    assert.equal(c.aiTip(), '6 for 2, 994 after');
+    assert.equal(c.aiQuotaTip(), '1.000 for 333');
+    await c.aiRun();
+    const item = { section: 'posts', key: '01A', parent: null, names: { vi: 'Tin công ty', en: '', ja: '' }, read: { vi: 'Tin công ty', en: '', ja: '' } };
+    assert.deepEqual(asked, [[item, 'en', ['ja']], [{ ...item, names: { ...item.names, en: 'Company news' } }, 'ja', []]]);
+    assert.deepEqual(c.pan.d.names, { vi: 'Tin công ty', en: 'Company news', ja: '会社ニュース' });
+    assert.equal(c.pan.d.slugs.en, 'company-news');
+    assert.equal(c.pan.d.slugs.ja, '');
+    assert.deepEqual(calls.filter(([k]) => k === 'save'), []);
+    assert.deepEqual(toasts, [{ text: 'did 2 for 6' }]);
+    assert.equal(c.panDirty, true);
+    assert.equal(c.langProg, '3/3 phiên bản đủ');
+    c.pickLang('ja');
+    assert.deepEqual([c.langSt('ja'), c.langDot('ja'), c.langState('ja'), c.lineTone, c.lineText], ['ai', 'ai', 'stAi', 'ai', 'lineAi']);
+    c.destroy();
+});
+
+test('an AI name goes stale when the source name changes, and is the person\'s own once they touch it', async () => {
+    const { c } = aiScreen();
+    c.openEdit('01A');
+    await c.aiRun();
+    c.fName = 'Tin nội bộ';
+    c.pickLang('en');
+    assert.deepEqual([c.langSt('en'), c.langDot('en'), c.lineTone, c.lineText], ['stale', 'stale', 'warn', 'lineStale']);
+    assert.equal(c.langProg, '1/3 phiên bản đủ');
+    c.fName = 'Internal news';
+    assert.deepEqual([c.langSt('en'), c.langDot('en'), c.lineTone], ['full', null, 'src']);
+    assert.deepEqual(c.aiRead(), { ja: '' });
+    c.destroy();
+});
+
+test('a name already there is never sent as empty, and the button says why it is off', async () => {
+    const { c, asked } = aiScreen(gives, {}, {}, { names: { vi: 'Tin công ty', en: 'News', ja: 'ニュース' }, slugs: { vi: 'a', en: 'news', ja: 'n' } });
+    c.openEdit('01A');
+    assert.equal(c.aiWhy(), 'all filled');
+    c.fName = ' ';
+    assert.equal(c.aiWhy(), 'need source');
+    await c.aiRun();
+    assert.deepEqual([asked.length, toasts[0].text], [0, 'need source']);
+    c.destroy();
+    const poor = aiScreen(gives, {}, { left: 5 });
+    poor.c.openEdit('01A');
+    assert.equal(poor.c.aiWhy(), 'needs 6 of 5');
+    poor.c.destroy();
+    const limited = aiScreen(gives, {}, {}, { editable: false });
+    limited.c.openEdit('01A');
+    assert.equal(limited.c.aiWhy(), 'outside');
+    limited.c.destroy();
+    const off = aiScreen(gives, {}, { on: false });
+    off.c.openAdd('01R');
+    assert.equal(off.c.aiWhy(), 'off');
+    off.c.destroy();
+});
+
+test('a new category sends its place and no key', async () => {
+    const { c, asked } = aiScreen();
+    c.openAdd('01R');
+    c.fName = 'Tuyển dụng';
+    c.pickLang('en');
+    assert.equal(c.lineText, 'lineEmptyAi');
+    await c.aiRun();
+    assert.deepEqual(asked, [[{ section: 'posts', key: null, parent: '01R', names: { vi: 'Tuyển dụng', en: '', ja: '' }, read: { vi: '', en: '', ja: '' } }, 'en', []]]);
+    assert.equal(c.fName, 'Company news');
+    assert.equal(c.$wire.seoName, 'Company news');
+    assert.deepEqual(c.aiRead(), {});
+    c.destroy();
+});
+
+test('while it runs the drawer asks before it closes; leaving drops what is still on its way', async () => {
+    const { gate, go } = held();
+    const { c, asked } = aiScreen((code) => gate.then(() => gives(code)));
+    c.openEdit('01A');
+    const run = c.aiRun();
+    assert.deepEqual([c.aiHeld('vi'), c.langDot('en'), c.langDot('ja')], [true, 'busy', 'busy']);
+    c.panClose();
+    assert.equal(c.ask.title, 'unsavedTitle');
+    c.askOk();
+    assert.deepEqual([c.pan, c.aiBusy], [null, false]);
+    c.openEdit('01A');
+    go();
+    await run;
+    await wait(5);
+    assert.equal(asked.length, 1);
+    assert.deepEqual([c.pan.d.names.en, c.langSt('en'), toasts.length], [undefined, 'empty', 0]);
+    assert.equal(c.aiLeft, 900);
+    c.destroy();
+});
+
+test('staying goes on with the next language', async () => {
+    const { gate, go } = held();
+    const { c, asked } = aiScreen((code) => gate.then(() => gives(code)));
+    c.openEdit('01A');
+    const run = c.aiRun();
+    c.panClose();
+    go();
+    await wait(5);
+    assert.equal(asked.length, 1, 'no further language while the question is open');
+    c.askClose();
+    await run;
+    assert.equal(asked.length, 2);
+    c.destroy();
+});
+
+test('saving from the question waits for the language on its way, saves it and asks no further one', async () => {
+    const { gate, go } = held();
+    const { c, calls, asked } = aiScreen((code) => gate.then(() => gives(code)), { save: () => ({ ok: true, key: '01A', kept: 'kept theirs' }) });
+    c.openEdit('01A');
+    c.aiRun();
+    c.panClose();
+    c.askAltGo();
+    assert.equal(c.pan.saving, true);
+    assert.deepEqual(calls.filter(([k]) => k === 'save'), []);
+    go();
+    await wait(10);
+    const [name, , key, , data] = calls.find(([k]) => k === 'save');
+    assert.deepEqual([name, key, data.names, data.aiRead], ['save', '01A', { vi: 'Tin công ty', en: 'Company news' }, { en: '' }]);
+    assert.deepEqual([asked.length, c.pan, c.aiBusy], [1, null, false]);
+    assert.equal(c.toast.text, 'saved kept theirs');
+    c.destroy();
+});
+
+test('a refused save lets the run go on', async () => {
+    const { gate, go } = held();
+    const { c, asked } = aiScreen((code) => gate.then(() => gives(code)), { save: () => ({ ok: false, reason: 'name_invalid', message: 'no' }) });
+    c.openEdit('01A');
+    const run = c.aiRun();
+    c.panClose();
+    c.askAltGo();
+    go();
+    await run;
+    assert.deepEqual([asked.length, c.pan.errText, c.pan.d.names.ja], [2, 'no', '会社ニュース']);
+    c.destroy();
+});
