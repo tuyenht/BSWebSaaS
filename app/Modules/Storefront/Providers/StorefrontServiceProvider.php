@@ -8,8 +8,10 @@ use App\Modules\Shared\Contracts\EdgeCache;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\EdgeCachePause;
 use App\Modules\Storefront\Console\FlushContactClicks;
+use App\Modules\Storefront\Console\FlushPageViews;
 use App\Modules\Storefront\Console\PruneConsentRecords;
 use App\Modules\Storefront\Console\PruneContactClicks;
+use App\Modules\Storefront\Console\PrunePageViews;
 use App\Modules\Storefront\Console\PurgeEdgeCache;
 use App\Modules\Storefront\Console\PurgeEdgeWaiting;
 use App\Modules\Storefront\Console\RebuildSiteSearchWords;
@@ -21,6 +23,7 @@ use App\Modules\Storefront\EdgeCache\PageEndTime;
 use App\Modules\Storefront\EdgeCache\PurgeOnPublicChange;
 use App\Modules\Storefront\IndexNow\IndexNowNotices;
 use App\Modules\Storefront\Legal\LegalDocumentPages;
+use App\Modules\Storefront\Search\SiteSearch;
 use App\Modules\Storefront\Support\DrawerProducts;
 use App\Modules\Storefront\Support\PrivacyPolicyLink;
 use App\Modules\Storefront\Support\SiteEmbedCode;
@@ -76,6 +79,8 @@ final class StorefrontServiceProvider extends ServiceProvider
         $this->app->scoped(PrivacyPolicyLink::class);
         // Per request: the end time of the item the page shows, which caps how long the edge keeps it.
         $this->app->scoped(PageEndTime::class);
+        // The word counts of one request's search, asked by the suggestions and by their total.
+        $this->app->scoped(SiteSearch::class);
         // Per request: which categories belong to the «Văn bản» section, asked by the gate and the page.
         $this->app->scoped(LegalDocumentPages::class);
         // The webhook sender's lookup: stateless, the system resolver (tests swap in a fixed answer).
@@ -85,7 +90,7 @@ final class StorefrontServiceProvider extends ServiceProvider
     public function boot(): void
     {
         if ($this->app->runningInConsole()) {
-            $this->commands([FlushContactClicks::class, PruneConsentRecords::class, PruneContactClicks::class, PurgeEdgeCache::class, PurgeEdgeWaiting::class, RebuildSiteSearchWords::class, ReconcileConsentChoices::class]);
+            $this->commands([FlushContactClicks::class, FlushPageViews::class, PruneConsentRecords::class, PruneContactClicks::class, PrunePageViews::class, PurgeEdgeCache::class, PurgeEdgeWaiting::class, RebuildSiteSearchWords::class, ReconcileConsentChoices::class]);
         }
 
         // app(), not $this->app: under Octane each request runs in a clone of the booted app.

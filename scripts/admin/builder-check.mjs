@@ -19,6 +19,17 @@
 //     one removal, not two; «Nhân bản» gives the focus back to the button pressed; a block the editor
 //     answers without a place for (as a full page does) chooses no block; at 900px «Sửa nội dung» and
 //     «Thêm khối» in the editor open the builder with the matching drawer;
+//   - in «Bố cục» a row dragged by its handle, with the mouse and with a finger, sends one sortBlocks(from,
+//     to) and leaves a «Thả vào đây» gap while dragged; dragged onto the end slot (there only while a row
+//     is dragged) it goes last and the slot says «Thả vào cuối trang»; the handle is 44 × 44 on touch;
+//     «Sao chép khối» then «Dán khối đã sao chép» (editor-clip) send copyBlock and pasteBlock, and nothing
+//     is written to the browser's storage;
+//   - on a page like a member's own (editor-builder-panel) at 1536 with touch, 1366, 1024 and 390, at the
+//     default and the largest text size: the frame fits its column before and after the editor is drawn
+//     again, nothing in either panel is wider than it or cut, every name of «Bố cục» shows whole and the
+//     chosen row alone has its buttons; the frame leaves out the website's contact buttons and preview band,
+//     its header scrolls with the page, and a block's ring ends where the block drawn over it begins; a
+//     double-click on a row chooses it and presses none of its buttons;
 //   - text sizes Lớn and Cực lớn, the dark theme, and axe (WCAG 2 A/AA, contrast included) on the open
 //     layer and each dialog; a clean console all along.
 //
@@ -313,6 +324,9 @@ try {
     await open(1366, 900);
     await axe('builder 1366 light', '.pb-ov');
     await shot('builder-1366');
+    // a group's head in «Thêm Khối» is one line: name, how many beside it, chevron at the right end
+    const heads = await evaluate(`(()=>[...document.querySelectorAll('#pb-pane-lib [aria-controls^="pb-grp-"]')].filter(${shown}).map(b=>{const r=b.getBoundingClientRect();const [n,k,c]=[...b.children].map(e=>e.getBoundingClientRect());const mid=e=>e.y+e.height/2;return {line:Math.abs(mid(c)-mid(n))<=3&&Math.abs(mid(k)-mid(n))<=3,start:Math.round(n.x-r.x),count:Math.round(k.x-n.right),end:Math.round(r.right-c.right)}}))()`);
+    check('the group heads of «Thêm Khối» are one line each', heads.length > 0 && heads.every((h) => h.line && h.start <= 10 && h.count >= 0 && h.count <= 10 && h.end <= 10), heads);
     await open(1366, 900, { theme: 'dark' });
     await noScroll('at 1366 dark');
     await axe('builder 1366 dark', '.pb-ov');
@@ -371,8 +385,9 @@ try {
 
     // a click on a block in the frame chooses it, and its toolbar shows (board 27): with the page drawn
     // smaller (1366), at its real size over the frame's top right corner with the block's name (.pb3-sctb);
-    // at full size (390), its buttons alone in the block's top right corner, 6px in (.pb3-itb), going
-    // with the block when the page scrolls it out of view
+    // at full size (390), its buttons alone in the block's top right corner, 6px in (.pb3-itb) or, where it
+    // would cover «Chèn khối» of the block's top line, right under that; going with the block when the page
+    // scrolls it out of view
     const FRAME = `[...document.querySelectorAll('.pb-fr')].find(f=>f.dataset.on==='true')`;
     const clickBlock = async (i) => {
         const at = await evaluate(`(()=>{const f=${FRAME};const e=f.contentDocument.querySelector('.pbx-pick[data-i="${i}"]');e.scrollIntoView({block:'start',behavior:'instant'});const fr=f.getBoundingClientRect();const k=fr.width/f.contentWindow.innerWidth;const r=e.getBoundingClientRect();return {x:fr.x+(r.x+r.width/2)*k,y:fr.y+(r.y+Math.min(r.height/2,60))*k}})()`);
@@ -387,17 +402,24 @@ try {
     await clickBlock(1);
     await until(`(${shown})(document.querySelector('[data-pb-bar]'))`, 'the block toolbar at full size');
     await sleep(200);
-    const inBlock = await evaluate(`(()=>{const f=${FRAME};const d=Alpine.$data(document.querySelector('[data-pb-host]'));const bar=document.querySelector('[data-pb-bar]');const b=bar.getBoundingClientRect();const fr=f.getBoundingClientRect();const k=fr.width/f.contentWindow.innerWidth;const blk=f.contentDocument.querySelector('.pbx-pick[data-i="1"]').getBoundingClientRect();const top=fr.top+blk.top*k;const right=fr.left+blk.right*k;const name=bar.querySelector('.pb-btb__n');return {scale:d.scale,inner:bar.classList.contains('pb-btb--in'),dTop:Math.round(b.top-top),dRight:Math.round(right-b.right),nameShown:!!name&&name.getClientRects().length>0}})()`);
-    check('at full size the toolbar sits in the chosen block\'s top right corner, its buttons alone', inBlock.scale === 1 && inBlock.inner && Math.abs(inBlock.dTop - 6) <= 2 && Math.abs(inBlock.dRight - 6) <= 2 && !inBlock.nameShown, inBlock);
+    const inBlock = await evaluate(`(()=>{const f=${FRAME};const d=Alpine.$data(document.querySelector('[data-pb-host]'));const bar=document.querySelector('[data-pb-bar]');const b=bar.getBoundingClientRect();const fr=f.getBoundingClientRect();const k=fr.width/f.contentWindow.innerWidth;const blk=f.contentDocument.querySelector('.pbx-pick[data-i="1"]').getBoundingClientRect();const top=fr.top+blk.top*k;const right=fr.left+blk.right*k;const name=bar.querySelector('.pb-btb__n');const p=f.contentDocument.querySelector('.pbx-ins[data-i="1"] .pbx-pill').getBoundingClientRect();const meets=fr.left+p.right*k>b.left;const want=meets?Math.max(6,Math.round((p.bottom-blk.top)*k)):6;return {meets,want,over:meets&&fr.top+p.bottom*k>b.top+1,scale:d.scale,inner:bar.classList.contains('pb-btb--in'),dTop:Math.round(b.top-top),dRight:Math.round(right-b.right),nameShown:!!name&&name.getClientRects().length>0}})()`);
+    check('at full size the toolbar sits in the chosen block\'s top right corner, its buttons alone, never over «Chèn khối»', inBlock.scale === 1 && inBlock.inner && !inBlock.over && Math.abs(inBlock.dTop - inBlock.want) <= 2 && Math.abs(inBlock.dRight - 6) <= 2 && !inBlock.nameShown, inBlock);
     await shot('chosen-phone-full');
     await evaluate(`(()=>{const f=${FRAME};f.contentWindow.scrollTo({top:f.contentDocument.documentElement.scrollHeight,behavior:'instant'});return true})()`);
     await sleep(400);
     const away = await evaluate(`(()=>{const f=${FRAME};const blk=f.contentDocument.querySelector('.pbx-pick[data-i="1"]').getBoundingClientRect();return {out:blk.bottom<=0||blk.top>=f.contentWindow.innerHeight,bar:(${shown})(document.querySelector('[data-pb-bar]'))}})()`);
     check('the toolbar goes with its block out of view', away.out && !away.bar, away);
 
-    // «Chèn khối» shows on the line only with the pointer over it (board 27:29-32); the end box is always there
-    const pills = await evaluate(`(()=>{const f=${FRAME};f.contentWindow.scrollTo({top:0,behavior:'instant'});const d=f.contentDocument;const o=(e)=>Number(f.contentWindow.getComputedStyle(e).opacity);const ins=[...d.querySelectorAll('.pbx-ins:not(.pbx-end) .pbx-pill')];const end=d.querySelector('.pbx-end');return {shown:ins.filter(e=>o(e)>0).length,text:ins[0]?.textContent,tip:ins[0]?.parentElement.title,endDashed:f.contentWindow.getComputedStyle(end,'::before').borderTopStyle,endText:end.textContent}})()`);
-    check('«Chèn khối» hidden until pointed at, the end box shown', pills.shown === 0 && pills.text === 'Chèn khối' && pills.tip === 'Chèn khối vào đây' && pills.endDashed === 'dashed' && pills.endText === 'Thêm khối vào cuối trang', pills);
+    // the opacity moves over time, longer on a busy machine: wait for it, and let the check below judge it
+    const pillsAt = (opacity) => until(`(()=>{const f=${FRAME};return [...f.contentDocument.querySelectorAll('.pbx-ins:not(.pbx-end):not([hidden])${opacity === 0 ? ':not(.is-on)' : ''} .pbx-pill')].every(e=>Number(f.contentWindow.getComputedStyle(e).opacity)===${opacity})})()`, 'the insert buttons', 20).catch(() => false);
+    // «Chèn khối» shows on the line only with the pointer near it (board 27:29-32) and at the top and bottom of
+    // the chosen block (the second here); the end box is always there
+    // the pointer rests outside the page, and a pill that was lit has faded, before anything is read
+    await evaluate(`(()=>{${FRAME}.contentWindow.scrollTo({top:0,behavior:'instant'});return true})()`);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 });
+    await pillsAt(0);
+    const pills = await evaluate(`(()=>{const f=${FRAME};const d=f.contentDocument;const o=(e)=>Number(f.contentWindow.getComputedStyle(e).opacity);const ins=[...d.querySelectorAll('.pbx-ins:not(.pbx-end) .pbx-pill')];const end=d.querySelector('.pbx-end');return {shown:ins.filter(e=>o(e)>0).map(e=>e.parentElement.dataset.i).join(),taps:ins.filter(e=>f.contentWindow.getComputedStyle(e).pointerEvents!=='none').map(e=>e.parentElement.dataset.i).join(),text:ins[0]?.textContent,tip:ins[0]?.parentElement.title,endDashed:f.contentWindow.getComputedStyle(end,'::before').borderTopStyle,endText:end.textContent}})()`);
+    check('«Chèn khối» at the chosen block\'s top and bottom alone until another is pointed at, none unseen to press, the end box shown', pills.shown === '1,2' && pills.taps === '1,2' && pills.text === 'Chèn khối' && pills.tip === 'Chèn khối vào đây' && pills.endDashed === 'dashed' && pills.endText === 'Thêm khối vào cuối trang', pills);
     // the end box sits in room under the last block, never over the page's footer (board 27; L16)
     const endRoom = await evaluate(`(()=>{const f=${FRAME};const d=f.contentDocument;const end=d.querySelector('.pbx-end').getBoundingClientRect();const gap=d.querySelector('.pbx-gap');const g=gap?.getBoundingClientRect();const foot=d.querySelector('footer');const ft=foot?foot.getBoundingClientRect():null;const blocks=[...d.querySelectorAll('[data-pb-i]')];const lb=blocks.at(-1).getBoundingClientRect();return {gap:!!gap,dTop:g?Math.round(end.top-g.top):null,dH:g?Math.round(end.height-g.height):null,afterBlock:Math.round(end.top-lb.bottom)>=-1,overFoot:ft?Math.round(end.bottom-ft.top):null}})()`);
     check('the end box has its own room under the last block, the footer below it', endRoom.gap && Math.abs(endRoom.dTop) <= 1 && Math.abs(endRoom.dH) <= 1 && endRoom.afterBlock && (endRoom.overFoot === null || endRoom.overFoot <= 0), endRoom);
@@ -416,7 +438,7 @@ try {
     await shot('insert-hover-phone-full');
     // on a screen with no pointer to rest (touch) every «Chèn khối» shows: nothing to tap that nobody sees
     await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-    await sleep(300);
+    await pillsAt(1);
     const coarse = await evaluate(`${FRAME}.contentWindow.matchMedia('(any-pointer: coarse)').matches`);
     const touch = await evaluate(`(()=>{const f=${FRAME};return [...f.contentDocument.querySelectorAll('.pbx-ins:not(.pbx-end):not([hidden]) .pbx-pill')].map(e=>Number(f.contentWindow.getComputedStyle(e).opacity))})()`);
     await send('Emulation.setTouchEmulationEnabled', { enabled: false });
@@ -519,7 +541,9 @@ try {
     await sleep(300);
     await idle();
     await sleep(300);
-    // a row's buttons show with the focus in the row (Tab from its name, as a keyboard gets there)
+    // the chosen row's buttons follow its name with Tab, as a keyboard gets there; another row has none to stop at
+    const rowStops = await evaluate(`(async()=>{const h=Alpine.$data(document.querySelector('[data-pb-host]'));h.sel=1;await new Promise(r=>setTimeout(r,150));return [...document.querySelectorAll('.pb-rows .pb-row')].map(r=>[...r.querySelectorAll('button:not(:disabled)')].filter(b=>b.getClientRects().length).length).join()})()`);
+    check('in «Bố cục» only the chosen row\'s buttons are Tab stops', rowStops === '1,5,1,1,1,1,1', { rowStops });
     await evaluate(`(()=>{document.querySelector('[data-pb-pick="1"]').focus();document.querySelector('[data-pb-move="1:-1"]').focus();return true})()`);
     await chord('Backspace');
     await sleep(300);
@@ -668,6 +692,8 @@ try {
                 await evaluate(`(()=>{${HOST}.toast=null;return true})()`);
                 if (await evaluate(`(${shown})(document.querySelector('[data-ref-picker] [role=dialog]'))||(${shown})(document.querySelector('[data-tpl-picker] [role=dialog]'))`)) { await press('Escape'); await sleep(300); }
                 await evaluate(`(()=>{document.querySelector('#pb-tab-${tab}').click();return true})()`);
+                // a row's buttons are there on the chosen row alone
+                if (['Lên', 'Xuống', 'Nhân bản', 'Xóa'].includes(name)) { await evaluate(`(()=>{${HOST}.sel=${m};return true})()`); }
                 await sleep(250);
                 const took = await timeIt(cond, act);
                 ms.push(took);
@@ -697,29 +723,28 @@ try {
     const added = await evaluate(`({sel:${host}.sel,busy:${host}.busy})`);
     check('a block the editor gives no place for (a full page) chooses no block', before === null && added.sel === null && added.busy === false, { before, ...added });
 
-    // «Nhân bản» in «Bố cục» and on the toolbar: the button pressed has the focus again once the copy is made
-    // a row's buttons show while the pointer is over the row (or the row holds the focus), as for a member
-    const hoverRow = async (i) => {
-        const p = await center(`li.pb-row[wire\\:key="pb-row-${i}"] .pb-row__b`);
-        if (!p) {
-            throw new Error(`no row ${i} in «Bố cục»`);
-        }
-        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y });
+    // «Nhân bản» in «Bố cục» and on the toolbar, a copy the editor refused (this static copy answers null):
+    // the button pressed has the focus again. After a copy that went through the focus goes to the copy's own
+    // button, which only the script's own tests can show. A row's buttons are there on the chosen row alone
+    const chooseRow = async (i) => {
+        await evaluate(`(()=>{${host}.sel=${i};return true})()`);
         await sleep(150);
     };
     await click('#pb-tab-outline');
     await sleep(200);
-    await hoverRow(1);
+    await chooseRow(1);
     await click('[data-pb-dup="1"]');
     await sleep(800);
     const railDup = await evaluate(`(()=>{const a=document.activeElement;const b=document.querySelector('[data-pb-dup="1"]');return {on:a===b,label:a?.getAttribute('aria-label')??a?.tagName,busy:${host}.busy,disabled:b.disabled,sel:${host}.sel}})()`);
-    check('«Nhân bản» in «Bố cục» keeps the focus on the button pressed', railDup.on, railDup);
+    check('«Nhân bản» in «Bố cục», refused, keeps the focus on the button pressed', railDup.on, railDup);
+    // (a click on the block already chosen would let it go)
+    await chooseRow(null);
     await clickBlock(1);
     await until(`(${shown})(document.querySelector('[data-pb-bar]'))`, 'the block toolbar');
     await click('[data-pb-bar-dup]');
     await sleep(800);
     const barDup = await evaluate(`(()=>{const a=document.activeElement;return {on:a===document.querySelector('[data-pb-bar-dup]'),label:a?.getAttribute('aria-label')??a?.tagName}})()`);
-    check('«Nhân bản» on the toolbar keeps the focus on the button pressed', barDup.on, barDup);
+    check('«Nhân bản» on the toolbar, refused, keeps the focus on the button pressed', barDup.on, barDup);
 
     // a removal (no question in the builder), then the same row's «Xóa» pressed twice more while it is on
     // its way (the editor's update held back): the editor hears one removal, so no other block goes with it
@@ -752,11 +777,11 @@ try {
             await sleep(300);
         }
     };
-    await hoverRow(2);
+    await chooseRow(2);
     await click(del);
     await confirmIfAsked();
     await until(`${host}.busy === true`, 'the removal on its way');
-    await hoverRow(2);
+    await chooseRow(2);
     const twice = await center(del);
     for (const clickCount of [1, 2]) {
         for (const type of ['mousePressed', 'mouseReleased']) {
@@ -798,6 +823,266 @@ try {
         check(`at 900 ${opener} opens the ${side} drawer`, got.drawer === side && got.focus && got.panel && (side === 'right' ? got.sel === 1 : got.tab === 'lib'), got);
         await shot(`open-900-${side}`);
     }
+
+    // «Bố cục»: a row dragged by its handle, with the mouse and with a finger, is one sortBlocks(from, to);
+    // the gap it leaves while dragged says «Thả vào đây». «Sao chép khối» on the chosen block and «Dán khối
+    // đã sao chép» (shown while something is copied: editor-clip) are one call each, and the page writes
+    // nothing to the browser's storage for them. The static copy answers no call: the calls are what is checked.
+    stage = 'sort-copy';
+    await open(1366, 900, { screen: 'editor-clip' });
+    // a field group's head in the panel: its name beside its icon, the summary under the name
+    await clickBlock(0);
+    await until(`(()=>{const b=document.querySelector('.pb-grp__h');return !!b&&(${shown})(b)})()`, 'the panel of the chosen block', 40).catch(() => false);
+    const names = await evaluate(`(()=>[...document.querySelectorAll('.pb-grp__h')].filter(${shown}).map(b=>{const i=b.querySelector('.pb-grp__ic').getBoundingClientRect();const text=(e)=>{const g=document.createRange();g.selectNodeContents(e);return g.getBoundingClientRect()};const n=text(b.querySelector('.pb-grp__n'));const t=b.querySelector('.pb-grp__s');const s=t&&t.textContent.trim()!==''&&(${shown})(t)?text(t):null;return {gap:Math.round(n.x-i.right),under:s?Math.round(s.x-n.x):0}}))()`);
+    check('the field groups of the panel start at their icon', names.length > 0 && names.every((n) => n.gap >= 4 && n.gap <= 14 && Math.abs(n.under) <= 2), names);
+    await evaluate(watchCalls);
+    const storeBefore = await evaluate('JSON.stringify([Object.keys(localStorage).sort(),Object.keys(sessionStorage).sort()])');
+    await evaluate(`(()=>{${HOST}.tab='outline';return true})()`);
+    await until(`(${shown})(document.querySelector('[data-pb-pick="0"]'))`, 'the layout rows');
+    const handleAt = (i) => evaluate(`(()=>{const h=document.querySelectorAll('.pb-rows > .pb-row')[${i}].querySelector('.pb-row__h');h.scrollIntoView({block:'nearest',behavior:'instant'});const r=h.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,w:r.width,h:r.height}})()`);
+    const rowAt = (i) => evaluate(`(()=>{const r=document.querySelectorAll('.pb-rows > .pb-row')[${i}].getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,h:r.height}})()`);
+    const sortCalls = async () => (await calls()).filter((c) => c[0] === 'sortBlocks');
+    {
+        // a mouse drag is the browser's own drag and drop: the protocol hands it over (setInterceptDrags) and
+        // the drag is then carried to the drop as a real one is (dragEnter / dragOver / drop)
+        const from = await handleAt(0);
+        const to = await rowAt(2);
+        let dragData = null;
+        page.on((m) => { if (m.method === 'Input.dragIntercepted') { dragData = m.params.data; } });
+        await send('Input.setInterceptDrags', { enabled: true });
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y });
+        await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: from.x, y: from.y, button: 'left', buttons: 1, clickCount: 1 });
+        for (let k = 1; k <= 6 && !dragData; k++) {
+            await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y + 4 * k, button: 'left', buttons: 1 });
+            await sleep(40);
+        }
+        const drop = { x: to.x, y: to.y + to.h * 0.3 };
+        if (dragData) {
+            await send('Input.dispatchDragEvent', { type: 'dragEnter', x: drop.x, y: drop.y, data: dragData });
+            for (let k = 0; k < 4; k++) {
+                await send('Input.dispatchDragEvent', { type: 'dragOver', x: drop.x, y: drop.y - 2 + k, data: dragData });
+                await sleep(60);
+            }
+        }
+        const gap = await evaluate(`(()=>{const g=document.querySelector('.pb-rows .sortable-ghost');if(!g)return null;const r=g.getBoundingClientRect();const cs=getComputedStyle(g);return {text:getComputedStyle(g,'::after').content,border:cs.borderTopStyle,h:Math.round(r.height)}})()`);
+        await shot('drag-mouse-1366');
+        if (dragData) {
+            await send('Input.dispatchDragEvent', { type: 'drop', x: drop.x, y: drop.y, data: dragData });
+        }
+        await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: drop.x, y: drop.y, button: 'left', buttons: 0, clickCount: 1 });
+        await send('Input.setInterceptDrags', { enabled: false });
+        await sleep(600);
+        const sent = await sortCalls();
+        check('a row dragged with the mouse by its handle is one sortBlocks(from, to)', sent.length === 1 && sent[0][1][0] === 0 && sent[0][1][1] >= 1, { sent, handle: from, dragged: !!dragData });
+        check('while dragged, the gap says «Thả vào đây» in a dashed frame the size of a row', !!gap && /Thả vào đây/.test(gap.text) && gap.border === 'dashed' && gap.h >= 30, { gap });
+    }
+    // dragged onto the slot after the last row (27:538-541): there only while a row is dragged, it lights up
+    // with «Thả vào cuối trang» and the row goes last
+    await open(1366, 900, { screen: 'editor-clip' });
+    await evaluate(watchCalls);
+    await evaluate(`(()=>{${HOST}.tab='outline';return true})()`);
+    await until(`(${shown})(document.querySelector('[data-pb-pick="0"]'))`, 'the layout rows');
+    {
+        const rows = await evaluate(`document.querySelectorAll('.pb-rows > .pb-row').length`);
+        const endShown = () => evaluate(`(()=>{const e=document.querySelector('.pb-rows__end');if(!e)return null;const r=e.getBoundingClientRect();const cs=getComputedStyle(e);return {display:cs.display,x:r.x+r.width/2,y:r.y+r.height/2,h:Math.round(r.height),border:cs.borderTopStyle,borderColor:cs.borderTopColor,text:e.textContent.trim(),color:cs.color}})()`);
+        const idle = await endShown();
+        const from = await handleAt(0);
+        let dragData = null;
+        page.on((m) => { if (m.method === 'Input.dragIntercepted') { dragData = m.params.data; } });
+        await send('Input.setInterceptDrags', { enabled: true });
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y });
+        await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: from.x, y: from.y, button: 'left', buttons: 1, clickCount: 1 });
+        for (let k = 1; k <= 6 && !dragData; k++) {
+            await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y + 4 * k, button: 'left', buttons: 1 });
+            await sleep(40);
+        }
+        const slot = await endShown();
+        let lit = null;
+        if (dragData && slot) {
+            await send('Input.dispatchDragEvent', { type: 'dragEnter', x: slot.x, y: slot.y, data: dragData });
+            for (let k = 0; k < 4; k++) {
+                const at = await endShown();
+                await send('Input.dispatchDragEvent', { type: 'dragOver', x: at.x, y: at.y - 2 + k, data: dragData });
+                await sleep(60);
+            }
+            lit = await endShown();
+            await shot('drag-end-1366');
+            await send('Input.dispatchDragEvent', { type: 'drop', x: lit.x, y: lit.y, data: dragData });
+        }
+        await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: from.x, y: from.y, button: 'left', buttons: 0, clickCount: 1 });
+        await send('Input.setInterceptDrags', { enabled: false });
+        await sleep(600);
+        const after = await endShown();
+        const sent = await sortCalls();
+        check('the end slot shows only while a row is dragged', idle?.display === 'none' && slot?.display === 'flex' && slot.h >= 34 && after?.display === 'none', { idle, slot, after });
+        check('a row dragged onto the end slot lights it with «Thả vào cuối trang» and goes last', !!lit && lit.text === 'Thả vào cuối trang' && lit.border === 'dashed' && lit.color !== 'rgba(0, 0, 0, 0)' && sent.length === 1 && sent[0][1][0] === 0 && sent[0][1][1] === rows - 1, { lit, sent, rows, dragged: !!dragData });
+    }
+    // with a finger (touch events, as a phone sends them), at phone width
+    await open(390, 844, { screen: 'editor-clip' });
+    await evaluate(watchCalls);
+    await evaluate(`(()=>{${HOST}.tab='outline';return true})()`);
+    // the rows are in the left drawer at this width
+    await click('.pb-tb button[x-on\\:click^="openDrawer(\'left\'"]');
+    const leftOpen = await evaluate(`document.querySelector('.pb-ov').dataset.drawer ?? null`);
+    await until(`(${shown})(document.querySelector('[data-pb-pick="0"]'))`, 'the layout rows at 390', 40);
+    await sleep(400);
+    {
+        await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+        await sleep(200);
+        const from = await handleAt(3);
+        // the handle's whole 44 × 44 area is the handle's (its hit area reaches over the row's edges)
+        const hits = await evaluate(`(()=>{const h=document.querySelectorAll('.pb-rows > .pb-row')[3].querySelector('.pb-row__h');const r=h.getBoundingClientRect();const cx=r.x+r.width/2,cy=r.y+r.height/2;return [[-21.5,0],[21.5,0],[0,-21.5],[0,21.5],[-21.5,-21.5],[21.5,21.5]].map(([dx,dy])=>document.elementFromPoint(cx+dx,cy+dy)?.closest('.pb-row__h')===h)})()`);
+        const to = await rowAt(0);
+        await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: from.x, y: from.y }] });
+        for (let k = 1; k <= 12; k++) {
+            await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from.x, y: from.y + ((to.y - to.h * 0.2 - from.y) * k) / 12 }] });
+            await sleep(40);
+        }
+        await shot('drag-touch-390');
+        await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await sleep(600);
+        await send('Emulation.setTouchEmulationEnabled', { enabled: false });
+        const sent = await sortCalls();
+        check('a row dragged with a finger by its handle is one sortBlocks(from, to)', sent.length === 1 && sent[0][1][0] === 3 && sent[0][1][1] < 3, { sent, leftOpen, handle: from });
+        check('the drag handle takes a 44 × 44 touch', from.w >= 44 && hits.every(Boolean), { handle: from, hits });
+    }
+    // «Sao chép khối» on the chosen block, then «Dán khối đã sao chép»
+    await open(1366, 900, { screen: 'editor-clip' });
+    await evaluate(watchCalls);
+    await evaluate(`(()=>{${HOST}.sel=2;return true})()`);
+    await until(`(${shown})(document.querySelector('[data-pb-copy="2"]'))`, 'the copy button of the chosen block');
+    const copyBtn = await evaluate(`(()=>{const b=document.querySelector('[data-pb-copy="2"]');return {label:b.getAttribute('aria-label'),w:b.offsetWidth,h:b.offsetHeight}})()`);
+    await click('[data-pb-copy="2"]');
+    await sleep(500);
+    await evaluate(`(()=>{${HOST}.tab='lib';return true})()`);
+    await until(`(${shown})(document.querySelector('[data-pb-paste]'))`, 'the paste card');
+    const card = await evaluate(`(()=>{const b=document.querySelector('[data-pb-paste]');return {text:b.textContent.replace(/\\s+/g,' ').trim(),h:b.offsetHeight}})()`);
+    await shot('paste-card-1366');
+    await axe('paste card in «Thêm Khối»', '#pb-pane-lib');
+    await click('[data-pb-paste]');
+    await sleep(500);
+    const clipSent = (await calls()).filter((c) => ['copyBlock', 'pasteBlock'].includes(c[0]));
+    check('«Sao chép khối» then «Dán khối đã sao chép» are copyBlock(2) and pasteBlock()', clipSent.length === 2 && clipSent[0][0] === 'copyBlock' && clipSent[0][1][0] === 2 && clipSent[1][0] === 'pasteBlock', { clipSent });
+    check('«Sao chép khối» named on its button, 30px or more', copyBtn.label === 'Sao chép khối' && copyBtn.w >= 30 && copyBtn.h >= 30, copyBtn);
+    check('«Dán khối đã sao chép» shows the copied block\'s name', /Dán khối đã sao chép/.test(card.text) && /Kêu gọi/.test(card.text) && card.h >= 44, card);
+    const storeAfter = await evaluate('JSON.stringify([Object.keys(localStorage).sort(),Object.keys(sessionStorage).sort()])');
+    check('nothing of the copy kept in the browser\'s storage', storeAfter === storeBefore, { storeBefore, storeAfter });
+
+    // The two panels and the page's frame on a page like a member's own (editor-builder-panel), each form of
+    // the right panel in turn, at the default and the largest text size; the frame again after the editor
+    // is drawn anew: a real Livewire answer that carries the editor's own markup
+    const redraw = `(async()=>{
+        const root=document.querySelector('.pb-center').closest('[wire\\\\:id]');const id=root.getAttribute('wire:id');
+        const page=new DOMParser().parseFromString(await (await fetch(location.href)).text(),'text/html');
+        const html=page.querySelector('[wire\\\\:id="'+id+'"]').outerHTML;
+        const real=window.fetch;
+        window.fetch=async(...a)=>{const r=await real(...a);if(!r.url.includes('/livewire'))return r;const j=await r.json();
+            for(const c of j.components){if(JSON.parse(c.snapshot).memo.id===id)c.effects.html=html}
+            return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})};
+        document.querySelector('.pb-scl').setAttribute('data-before','1');
+        await window.Livewire.find(id).$refresh();
+        await new Promise(r=>setTimeout(r,300));
+        window.fetch=real;
+        return !document.querySelector('.pb-scl').hasAttribute('data-before')})()`;
+    const clip = `(()=>{const c=document.querySelector('.pb-center'),s=getComputedStyle(c);
+        return {clip:Math.round(document.querySelector('.pb-clip').getBoundingClientRect().width),room:Math.round(c.clientWidth-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight)),scale:c.style.getPropertyValue('--pb-s')}})()`;
+    const panel = (side) => `(()=>{const p=document.querySelector('.pb-${side}'),b=p.getBoundingClientRect(),bad=[];
+        for(const e of p.querySelectorAll('*')){
+            const r=e.getBoundingClientRect(),s=getComputedStyle(e);
+            if(!e.getClientRects().length||e.closest('.pb-vh,.sr-only,svg,.pb-form .block-look__scheme > .block-look__hint')||s.position==='absolute')continue;
+            const what=(e.className&&typeof e.className==='string'?'.'+e.className.split(' ')[0]:e.tagName)+' «'+e.textContent.trim().slice(0,30)+'»';
+            if(r.left<b.left-1||r.right>b.right+1)bad.push('outside '+what);
+            // (the group card's one-line peek at what it holds is cut on the board as well)
+            if(e.clientWidth>0&&e.scrollWidth>e.clientWidth+1&&!e.matches('input,textarea,select,.pb-lib__d--one,.pb-grp__s'))bad.push('wide '+what);
+            if(${side === 'right'}&&s.textTransform==='uppercase'&&[...e.childNodes].some(n=>n.nodeType===3&&n.data.trim())&&!e.closest('.pb-grph'))bad.push('capitals '+what);
+        }
+        if(p.scrollWidth>p.clientWidth+1)bad.push('the panel itself');
+        return [...new Set(bad)].slice(0,8)})()`;
+    const pb = (js) => evaluate(`(Alpine.$data(document.querySelector('[data-pb-host]')).${js}, true)`);
+    for (const [w, h, touch] of [[1536, 730, true], [1366, 768, false], [1024, 800, false], [390, 844, true]]) {
+        for (const size of ['', 'xxl']) {
+            await send('Emulation.setTouchEmulationEnabled', { enabled: touch, ...(touch ? { maxTouchPoints: 5 } : {}) });
+            await open(w, h, { screen: 'editor-builder-panel', blocks: 8, size });
+            const at = `${w}${size ? ' ' + size : ''}`;
+            const before = await evaluate(clip);
+            check(`panel ${at}: the frame fits its column`, before.clip > 0 && before.clip <= before.room + 1, before);
+            check(`panel ${at}: the editor was drawn again`, await evaluate(redraw));
+            const after = await evaluate(clip);
+            check(`panel ${at}: the frame keeps its scale when the editor is drawn again`, after.clip === before.clip && after.scale === before.scale && after.scale !== '', after);
+            await pb('tab = "outline"');
+            const bad = [];
+            for (let i = 0; i < 8; i++) {
+                await pb(`sel = ${i}`);
+                await sleep(120);
+                bad.push(...(await evaluate(panel('right'))).map((x) => `${i}: ${x}`));
+                const rows = await evaluate(`(()=>{const rows=[...document.querySelectorAll('.pb-rows .pb-row')];
+                    return {cut:rows.map(r=>r.querySelector('.pb-row__b > span')).filter(n=>!(n.clientWidth>0&&n.scrollWidth<=n.clientWidth&&n.scrollHeight<=n.clientHeight+1)).map(n=>n.textContent),
+                        acts:rows.map((r,k)=>r.querySelector('.pb-act').getClientRects().length?k:-1).filter(k=>k>=0),
+                        under:(()=>{const r=rows[${i}],n=r.querySelector('.pb-row__b').getBoundingClientRect(),a=r.querySelector('.pb-act').getBoundingClientRect();return a.top>=n.bottom-1})()}})()`);
+                if (rows.cut.length || rows.acts.join() !== String(i) || !rows.under) { bad.push(`row ${i}: ${JSON.stringify(rows)}`); }
+            }
+            bad.push(...(await evaluate(panel('left'))).map((x) => `left: ${x}`));
+            check(`panel ${at}: nothing cut in the panels, whole names, buttons on the chosen row alone`, bad.length === 0, { bad: bad.slice(0, 12) });
+            if (!size) { await pb('sel = 1'); await sleep(300); await shot(`panel-${w}`); }
+        }
+    }
+    await send('Emulation.setTouchEmulationEnabled', { enabled: false });
+
+    // the page in the frame: what floats or sticks over a visitor's page is not over the block being edited
+    stage = 'panel-frame';
+    await open(1366, 768, { screen: 'editor-builder-panel', blocks: 8 });
+    const left = await evaluate(`(()=>{const f=${FRAME};const d=f.contentDocument;const w=f.contentWindow;const boxes=(q)=>[...d.querySelectorAll(q)].map(e=>e.getClientRects().length);
+        const own=w.getComputedStyle(d.querySelector('.site-header')).position;const rich=d.createElement('header');rich.className='sf-header sf-header--sticky';d.body.append(rich);const richPos=w.getComputedStyle(rich).position;rich.remove();
+        w.scrollTo({top:600,behavior:'instant'});const head=d.querySelector('.site-header').getBoundingClientRect();const out={contact:boxes('[data-fc-root]'),bar:boxes('.sf-fc-bar'),ghost:boxes('.sf-fc-ghost'),band:boxes('.sf-preview'),own,richPos,scrolled:w.scrollY,headBottom:Math.round(head.bottom)};w.scrollTo({top:0,behavior:'instant'});return out})()`);
+    check('the frame leaves out the contact buttons, the phone bar and the preview band', [left.contact, left.bar, left.ghost, left.band].every((b) => b.length > 0 && b.every((n) => n === 0)), left);
+    check('the website\'s header scrolls away with the page in the frame', left.own !== 'sticky' && left.richPos !== 'sticky' && left.scrolled > 100 && left.headBottom <= 0, left);
+    for (const device of ['desktop', 'phone']) {
+        await setDevice(device);
+        await sleep(500);
+        await pb('sel = 0');
+        await sleep(300);
+        const ringed = await evaluate(`(()=>{const f=${FRAME};const d=f.contentDocument;const box=(q)=>d.querySelector(q).getBoundingClientRect();const a=box('[data-pb-i="0"]'),b=box('[data-pb-i="1"]'),r=box('.pbx-pick[data-i="0"]');return {overlap:Math.round(a.bottom-b.top),ringEnd:Math.round(r.bottom*10)/10,nextTop:Math.round(b.top*10)/10,pressed:d.querySelector('.pbx-pick[data-i="0"]').getAttribute('aria-pressed'),h:Math.round(r.height)}})()`);
+        check(`the ring of a block ends where the figures drawn over it begin (${device})`, ringed.overlap > 0 && ringed.pressed === 'true' && ringed.h >= 44 && ringed.ringEnd <= ringed.nextTop + 1, ringed);
+    }
+    await setDevice('desktop');
+
+    // «Bố cục»: the row below the chosen one moves up when it is chosen, and its buttons then lie under the pointer
+    stage = 'double-click';
+    await open(1366, 900, { screen: 'editor-builder-panel', blocks: 8 });
+    await evaluate(watchCalls);
+    await pb('tab = "outline"');
+    const mouse = async (p, clickCount) => {
+        for (const type of ['mousePressed', 'mouseReleased']) {
+            await send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', clickCount });
+        }
+    };
+    const landed = [];
+    for (const name of ['dup', 'del']) {
+        await pb('sel = 0');
+        await sleep(200);
+        const p = await evaluate(`(()=>{const row=document.querySelector('[data-pb-pick="5"]').getBoundingClientRect();const b=document.querySelector('[data-pb-${name}="0"]').getBoundingClientRect();return {x:b.x+b.width/2,y:row.y+row.height/2}})()`);
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y });
+        await mouse(p, 1);
+        await sleep(120);
+        const under = await evaluate(`document.elementFromPoint(${p.x},${p.y})?.closest('button')?.getAttribute('data-pb-${name}') ?? null`);
+        await mouse(p, 2);
+        await sleep(400);
+        landed.push({ name, under, sel: await evaluate(`${HOST}.sel`), sent: await calls() });
+    }
+    check('a double-click on a row chooses it and presses none of the buttons that came under the pointer', landed.every((l) => l.under === '5' && l.sel === 5 && l.sent.length === 0), { landed });
+    // one press on a button of the row straight after choosing it: heard
+    await pb('sel = 0');
+    await sleep(200);
+    const nameAt = await evaluate(`(()=>{const r=document.querySelector('[data-pb-pick="3"]').getBoundingClientRect();return {x:r.x+30,y:r.y+r.height/2}})()`);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: nameAt.x, y: nameAt.y });
+    const pressedAt = Date.now();
+    await mouse(nameAt, 1);
+    await until(`(${shown})(document.querySelector('[data-pb-dup="3"]'))`, 'the buttons of the chosen row');
+    await click('[data-pb-dup="3"]');
+    const soon = Date.now() - pressedAt;
+    await sleep(500);
+    const heard = (await calls()).filter((c) => c[0] === 'duplicateBlock');
+    check('one press on a button straight after choosing its row is heard', heard.length === 1 && heard[0][1][0] === 3, { heard, ms: soon });
 } catch (e) {
     console.error(`could not finish: ${e.message}`);
     results.error = e.message;

@@ -6,7 +6,7 @@ namespace App\Modules\Signup\Notifications;
 
 use App\Modules\Admin\Notifications\Concerns\PlatformOutboxMail;
 use App\Modules\Audit\Facades\Audit;
-use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Signup\Support\MailSafeText;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
@@ -76,7 +76,7 @@ final class SignupCodeNotification extends Notification implements ShouldBeEncry
             throw new RuntimeException('The platform has no outbox set up; the sign-up code was not sent.');
         }
 
-        $brand = Cast::string(config('admin.brand.name'));
+        $brand = app(PlatformBrand::class)->name();
         $name = $this->safeName();
 
         return (new MailMessage)

@@ -46,7 +46,7 @@ it('shows super_admin every console section', function (): void {
         ->assertSee(route('platform.sites.index'))
         ->assertSee(route('platform.audit.index'))
         ->assertSee(route('platform.plans.index'))
-        ->assertSee(route('platform.settings.email')); // super-only
+        ->assertSee(route('platform.settings.general')); // super-only
 });
 
 it('shows support tenants+sites+audit but not the super-only Settings', function (): void {
@@ -58,7 +58,7 @@ it('shows support tenants+sites+audit but not the super-only Settings', function
         ->assertSee(route('platform.sites.index'))
         ->assertSee(route('platform.audit.index'))
         ->assertDontSee(route('platform.plans.index'))
-        ->assertDontSee(route('platform.settings.email'));
+        ->assertDontSee(route('platform.settings.general'));
 });
 
 it('shows billing only the Tenants and Plans sections', function (): void {
@@ -70,7 +70,7 @@ it('shows billing only the Tenants and Plans sections', function (): void {
         ->assertSee(route('platform.plans.index'))
         ->assertDontSee(route('platform.sites.index'))
         ->assertDontSee(route('platform.audit.index'))
-        ->assertDontSee(route('platform.settings.email'));
+        ->assertDontSee(route('platform.settings.general'));
 });
 
 it('forbids a tenant user (no platform role) on the platform host', function (): void {
@@ -95,11 +95,11 @@ it('groups the console nav under headings with an icon per link, in the design o
         ->toBe([null, __('admin.platform_nav_customers'), __('admin.platform_nav_plans'), __('admin.platform_nav_operations')]);
 
     $links = array_merge(...array_map(fn (NavSection $s): array => $s->items, $sections));
-    expect(array_map(fn (NavItem $i): string => $i->key, $links))->toBe(['dashboard', 'tenants', 'sites', 'plans', 'pricing', 'staff', 'audit', 'support', 'settings'])
+    expect(array_map(fn (NavItem $i): string => $i->key, $links))->toBe(['dashboard', 'tenants', 'sites', 'plans', 'pricing', 'ai', 'staff', 'audit', 'support', 'settings'])
         ->and(array_map(fn (NavItem $i): ?string => $i->icon, $links))
-        ->toBe(['ri-dashboard-2', 'ri-building-2', 'ri-window', 'ri-price-tag-3', 'ri-calendar-schedule', 'ri-user-star', 'ri-file-shield-2', 'ri-login-circle', 'ri-settings-3'])
+        ->toBe(['ri-dashboard-2', 'ri-building-2', 'ri-window', 'ri-price-tag-3', 'ri-calendar-schedule', 'ri-robot-2', 'ri-user-star', 'ri-file-shield-2', 'ri-login-circle', 'ri-settings-3'])
         ->and(array_map(fn (NavItem $i): ?string => $i->url, $links))
-        ->toBe([route('platform.dashboard'), route('platform.tenants.index'), route('platform.sites.index'), route('platform.plans.index'), route('platform.pricing.index'), route('platform.staff.index'), route('platform.audit.index'), route('platform.support.index'), route('platform.settings.email')]);
+        ->toBe([route('platform.dashboard'), route('platform.tenants.index'), route('platform.sites.index'), route('platform.plans.index'), route('platform.pricing.index'), route('platform.ai.index'), route('platform.staff.index'), route('platform.audit.index'), route('platform.support.index'), route('platform.settings.general')]);
 });
 
 it('marks only the current page link active, its detail and sibling pages included', function (string $route, string $active): void {
@@ -114,6 +114,7 @@ it('marks only the current page link active, its detail and sibling pages includ
     'customer detail' => ['platform.tenants.show', 'tenants'],
     'website detail' => ['platform.sites.show', 'sites'],
     'audit log' => ['platform.audit.index', 'audit'],
+    'ai console' => ['platform.ai.index', 'ai'],
     'platform staff' => ['platform.staff.index', 'staff'],
     'support sessions' => ['platform.support.index', 'support'],
     'plan editor' => ['platform.plans.edit', 'plans'],

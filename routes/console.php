@@ -175,8 +175,15 @@ Schedule::command('entries:flush-views')->everyFiveMinutes()->withoutOverlapping
 // Turn each tapped site's Valkey-buffered contact button taps into its daily tallies (contact_click_daily).
 Schedule::command('contact:flush-clicks')->everyFiveMinutes()->withoutOverlapping(30);
 
+// Turn each visited site's Valkey-buffered page views into its daily totals (page_view_daily).
+// In the foreground like the taps' flush. It visits every site with traffic: measure it before that is thousands of sites.
+Schedule::command('page-views:flush')->everyFiveMinutes()->withoutOverlapping(30);
+
 // Retention: contact button tallies are kept 90 days (contact_click_daily).
 Schedule::command('contact:prune-clicks')->daily()->withoutOverlapping(720);
+
+// Retention: a site's daily page views are kept 400 days (page_view_daily).
+Schedule::command('page-views:prune')->daily()->withoutOverlapping(720);
 
 // Retention: visitors' consent records are kept 36 months, then removed with the banner texts no
 // record points at any more (consent_records, consent_notices).
@@ -184,6 +191,8 @@ Schedule::command('consent:prune')->dailyAt('03:45')->timezone('UTC')->withoutOv
 
 // Retention: in-app notifications are kept 90 days (site_notifications).
 Schedule::command('notifications:prune')->daily()->withoutOverlapping(720);
+// The same 90 days for the platform console's own notices (platform_notifications).
+Schedule::command('platform-notifications:prune')->daily()->withoutOverlapping(720);
 
 // Retention: revision history keeps the newest cms.revisions.keep per entry and language, and
 // removes older ones past cms.revisions.days (entry_revisions).
@@ -192,6 +201,10 @@ Schedule::command('cms:prune-revisions')->daily()->withoutOverlapping(720);
 // Delete what people who left an editor without closing it left behind, a day old (edit_sessions).
 // 18:33 UTC is 01:33 in Vietnam, a minute only the every-minute tasks share.
 Schedule::command('presence:purge')->dailyAt('18:33')->timezone('UTC')->withoutOverlapping(720);
+
+// Posts AI wrote that nobody changed for seven days, with the texts they were written from
+// (PurgeAiPostDrafts): 01:48 in Vietnam, beside no other daily job.
+Schedule::command('ai:purge-drafts')->dailyAt('18:48')->timezone('UTC')->withoutOverlapping(720);
 
 // Check the platform's shared Google/Facebook sign-in apps with their providers: refused keys hide
 // that sign-in button on every website using the shared app (the password still works); a network

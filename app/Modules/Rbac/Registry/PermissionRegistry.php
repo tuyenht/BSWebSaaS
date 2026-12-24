@@ -93,6 +93,9 @@ final class PermissionRegistry
         'platform.billing.view',
         'platform.users.manage',
         'platform.audit.view',
+        // The console's AI screen: changing the AI catalog, and reading what a staff group may read of it.
+        'platform.ai.manage',
+        'platform.ai.view',
     ];
 
     /**
@@ -196,10 +199,10 @@ final class PermissionRegistry
             'super_admin' => ['level' => 100, 'permissions' => '*'],
             'support' => ['level' => 50, 'permissions' => [
                 'platform.tenants.view', 'platform.sites.view', 'platform.audit.view', 'platform.sites.impersonate',
-                'platform.billing.view',
+                'platform.billing.view', 'platform.ai.view',
             ]],
             'billing' => ['level' => 40, 'permissions' => [
-                'platform.billing.manage', 'platform.billing.view', 'platform.tenants.view',
+                'platform.billing.manage', 'platform.billing.view', 'platform.tenants.view', 'platform.ai.view',
             ]],
         ];
     }

@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\DB;
  * one website), holding no subscription that is running (active or past due) of any kind — a plan, or a
  * service bought for the website even while it stays on the free plan — and no member has opened its
  * admin for `trial.idle_pause_days` days (sites.last_admin_seen_at, else its creation). Its owner or an
- * admin signing in opens it again (ResumeIdleSite), and so does a paid plan put on it (ReopenPaidSites);
+ * admin signing in opens it again, or platform staff from the console (ResumeIdleSite), and so does a paid plan put on it (ReopenPaidSites);
  * staff suspension (`suspended`) is another status and never touched here.
  *
  * Off unless `trial.idle_pause_enabled` (TRIAL_IDLE_PAUSE_ENABLED): handle() then pauses nothing.
@@ -43,13 +43,16 @@ final readonly class PauseIdleTrialSites
     public const int BATCH = 500;
 
     /**
-     * Every condition for pausing, on a `sites` row named `s`; the one binding is the cut-off moment. A
-     * subscription names its website for a plan, and may for a service; an AI pack is the account's.
+     * A free trial that pays for nothing, on a `sites` row named `s`. A subscription names its website for
+     * a plan, and may for a service; an AI pack is the account's.
      */
+    private const string UNPAID_TRIAL = TrialRules::ON_FREE_PLAN."
+        and not exists (select 1 from subscriptions x where x.site_id = s.id and x.status in ('active', 'past_due'))";
+
+    /** Every condition for pausing, on a `sites` row named `s`; the one binding is the cut-off moment. */
     private const string IDLE_TRIAL = "s.status = 'active' and s.deleted_at is null
         and coalesce(s.last_admin_seen_at, s.created_at) < ?::timestamptz
-        and ".TrialRules::ON_FREE_PLAN."
-        and not exists (select 1 from subscriptions x where x.site_id = s.id and x.status in ('active', 'past_due'))";
+        and ".self::UNPAID_TRIAL;
 
     /** Whether the nightly pass may pause anything (TRIAL_IDLE_PAUSE_ENABLED, off by default). */
     public static function enabled(): bool
@@ -96,6 +99,20 @@ final readonly class PauseIdleTrialSites
         }
 
         return $count;
+    }
+
+    /**
+     * After how many days without a visit website $siteId, once open, is paused by this pass: null while the
+     * pass is off, or when the website is no free trial it may pause. One query.
+     */
+    public function daysFor(int $siteId): ?int
+    {
+        $days = Cast::int(config('trial.idle_pause_days'));
+        if ($days < 1 || ! self::enabled()) {
+            return null;
+        }
+
+        return DB::scalar('select exists (select 1 from sites s where s.id = ? and s.deleted_at is null and '.self::UNPAID_TRIAL.')', [$siteId]) === true ? $days : null;
     }
 
     /** The moment before which a trial counts as idle, or null when the rule is off (days < 1). */

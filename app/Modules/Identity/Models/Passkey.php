@@ -17,6 +17,9 @@ use Illuminate\Support\Carbon;
  * provider, its icon and whether the passkey syncs are read from it on the loaded row, so a list
  * needs no query per passkey.
  *
+ * `is_first_factor` says whether it may replace the password (PasskeyService::requirePasswordFirst()). It
+ * is not mass assignable: only PasskeyService sets it.
+ *
  * @property int $id
  * @property string $ulid
  * @property int $user_id
@@ -25,6 +28,7 @@ use Illuminate\Support\Carbon;
  * @property array<string, mixed> $credential
  * @property string|null $name
  * @property Carbon|null $last_used_at
+ * @property bool $is_first_factor
  */
 class Passkey extends Model
 {
@@ -44,6 +48,7 @@ class Passkey extends Model
         return [
             'credential' => 'array',
             'last_used_at' => 'datetime',
+            'is_first_factor' => 'boolean',
         ];
     }
 
@@ -74,6 +79,12 @@ class Passkey extends Model
     public function synced(): bool
     {
         return ($this->credential['backupEligible'] ?? null) === true;
+    }
+
+    /** Whether the device asked the person (fingerprint, face or PIN) when the passkey was made; a USB key without a PIN does not. */
+    public function askedThePerson(): bool
+    {
+        return ($this->credential['uvInitialized'] ?? null) === true;
     }
 
     /**
