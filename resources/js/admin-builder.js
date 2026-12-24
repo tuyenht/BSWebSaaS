@@ -29,7 +29,7 @@ export const DEBOUNCE = 600;
 export const GAP = 2000;
 export const TIMEOUT = 8000;
 const SLOW = 300;
-const TYPES = ['ready', 'rects', 'select', 'insert', 'scroll', 'key', 'error', 'slide', 'text', 'typed', 'done'];
+const TYPES = ['ready', 'rects', 'select', 'insert', 'scroll', 'key', 'error', 'slide', 'text', 'typed', 'done', 'notype'];
 const MAX_SLIDES = 100;
 const KEEP = 'bswebsaas:pb:device';
 const MAX_PX = 10_000_000;
@@ -114,6 +114,8 @@ export function trusted(event, { origin, frames, count }) {
         case 'typed':
         case 'done':
             return typeShape(d, count) ? d : null;
+        case 'notype':
+            return d;
         case 'insert':
             return whole(d.at, 0, count) ? d : null;
         case 'slide':
@@ -856,6 +858,7 @@ export function builder(cfg) {
                 this.preview = url;
             }
             this.open = true;
+            this.offSaid = false;
             this.forms.sync(true);
             document.documentElement.classList.add('pb-lock');
             if (push) {
@@ -1233,6 +1236,8 @@ export function builder(cfg) {
                 });
             } else if (d.type === 'typed' || d.type === 'done') {
                 this.typeSay(d);
+            } else if (d.type === 'notype') {
+                this.typeOff();
             } else if (d.type === 'key' && d.key === 'Escape') {
                 this.escape(true);
             } else if (d.type === 'key' && ['z', 'y', 'd'].includes(d.key)) {

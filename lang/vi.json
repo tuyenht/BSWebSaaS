@@ -11608,6 +11608,7 @@
     "entries.pb.ie_any": "Bấm để nhập",
     "entries.pb.ie_kept": "Tiêu đề không được để trống — đã giữ chữ cũ",
     "entries.pb.ie_lost": "Khối này vừa thay đổi nên chữ bạn mới gõ chưa được giữ. Mời bạn gõ lại.",
+    "entries.pb.ie_off": "Chưa gõ thẳng trên trang được lúc này. Sửa ở bảng bên phải, hoặc tải lại trang.",
     "entries.pb.bd_title": "Nội dung lấy tự động",
     "entries.pb.bd_text": "Các thẻ này lấy tự động từ :src. Muốn đổi chữ hay ảnh trong thẻ, hãy sửa chính bài đó.",
     "entries.pb.bd_src_products": "danh sách sản phẩm của website",

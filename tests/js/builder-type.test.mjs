@@ -3,6 +3,7 @@
 // (resources/js/sf-builder-type.js, through sf-builder-bridge.js), and how the editor writes them.
 // `node --test tests/js/builder-type.test.mjs`.
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
 import { builder, trusted } from '../../resources/js/admin-builder.js';
@@ -13,6 +14,17 @@ const NONCE = 'a'.repeat(32);
 const TEXTS = ['heading', 'cta_label', 'items.*.title', 'items.*.text', 'paragraphs.*'];
 // the mark the server puts after a field's words in the builder's frame (WordMarks)
 const mark = (path) => '\u2063' + Array.from(Buffer.from(path).toString('hex'), (h) => String.fromCharCode(0xfe00 + Number.parseInt(h, 16))).join('') + '\u2063';
+// while `lost`, the part of the page that types cannot be loaded (the network, a file replaced meanwhile)
+let lost = false;
+registerHooks({
+    resolve(specifier, context, next) {
+        if (lost && specifier === './sf-builder-type.js') {
+            throw new Error('not loaded');
+        }
+
+        return next(specifier, context);
+    },
+});
 const wait = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 
 test('the words of one plain-text field, and only those, name that field', () => {
@@ -317,6 +329,37 @@ test('the marks are taken out of attributes and texts, and name nothing where tw
     assert.equal(p.click(10, 70).path, 'items.12.title');
 });
 
+test('a mark inside an address made from a field’s words is taken out, whatever else the address says stays', async (t) => {
+    const link = (words, low = false) => {
+        const s = encodeURIComponent(words);
+
+        return `https://maps.test/?q=${low ? s.toLowerCase() : s}&z=%E2%81%A3`;
+    };
+    const p = await page(t, `<main data-r="0,0,1000,1000"><section data-pb-i="0" data-r="0,0,1000,400"><a href="${link('Số 1' + mark('address'))}">a</a><a href="${link('b' + mark('address'), true)}">b</a></section></main>`);
+    assert.deepEqual(Array.from(p.doc.querySelectorAll('section a'), (a) => a.getAttribute('href')), [link('Số 1'), link('b')]);
+});
+
+test('the part that types cannot be loaded: the editor hears it once, a click still names what was under it and keeps the block chosen', async (t) => {
+    lost = true;
+    t.after(() => {
+        lost = false;
+    });
+    const p = await page(t, HTML);
+    assert.deepEqual(p.sent.filter((m) => m.type === 'notype'), [{ type: 'notype', nonce: NONCE }]);
+    const m = p.click(10, 10);
+    assert.equal(typeShape(m, 2), true);
+    assert.deepEqual([m.type, m.i, m.text, m.path, m.hint], ['text', 0, '', '', { text: 'Xin chào', img: '' }]);
+    assert.equal(p.click(900, 390).type, 'select', 'a blank part lets the block go, as before');
+    const other = p.click(10, 410, 1);
+    assert.deepEqual([other.type, other.i, other.kb, other.hint], ['select', 1, false, { text: 'Khác', img: '' }], 'another block is chosen');
+    p.tell({ type: 'select', i: 1 });
+    p.tell({ type: 'select', i: 0 });
+    await wait(5);
+    await wait(5);
+    assert.equal(p.last('notype'), undefined, 'not again');
+    assert.equal(p.click(10, 70).hint.text, 'Dòng 1 Dòng 2');
+});
+
 test('a click made while the part that types is still loading is answered once it is here, the last one', async (t) => {
     const p = await page(t, HTML);
     // a page of its own whose first choice and clicks come in one go
@@ -392,7 +435,7 @@ function editor(t, { bound = {} } = {}) {
     const marked = [];
     const told = [];
     const win = { postMessage: (m) => told.push(m) };
-    const b = builder({ preview: '/p', say: { ie_kept: 'KEPT', ie_lost: 'LOST' }, lib: {}, texts: { cta: ['heading', 'text', 'items.*.title', 'locked'] } });
+    const b = builder({ preview: '/p', say: { ie_kept: 'KEPT', ie_lost: 'LOST', ie_off: 'OFF' }, lib: {}, texts: { cta: ['heading', 'text', 'items.*.title', 'locked'] } });
     const field = (path) => w.document.querySelector(`[wire\\:model="blocks.0.props.${path}"]`);
     const props = { heading: 'Cũ', text: 'Một\nHai', cta_url: '/a', items: [{ title: 'Xem' }, { title: 'Xem' }], locked: 'Khoá' };
     const server = { v: 0 };
@@ -585,6 +628,35 @@ test('the block moved or its field changed meanwhile: what is typed is written n
     e.b.typeEnd(null);
     assert.equal(e.b.toast.text, 'LOST', 'also when the page says nothing more');
     assert.equal(e.field('heading').value, 'Từ nơi khác');
+});
+
+test('a page that cannot be typed on is said once, and again only after one that could', async (t) => {
+    const e = editor(t);
+    const off = (more = {}) => {
+        e.b.toast = null;
+        e.b.message({ origin: ORIGIN, source: e.b.frames.a.win, data: { type: 'notype', nonce: NONCE }, ...more });
+
+        return e.b.toast?.text ?? null;
+    };
+    assert.equal(off({ origin: 'https://evil.test' }), null);
+    assert.equal(off({ source: {} }), null);
+    assert.equal(off({ data: { type: 'notype', nonce: 'b'.repeat(32) } }), null);
+    e.b.toast = { text: 'REMOVED', undo: true, seq: 1 };
+    e.from({ type: 'notype' });
+    assert.equal(e.b.toast.text, 'REMOVED', '«Hoàn tác» is not taken away');
+    assert.equal(off(), 'OFF');
+    assert.equal(off(), null, 'the next drawing says nothing new');
+    // a click on words there keeps the block chosen, and their field is marked in the panel
+    e.w.Element.prototype.getClientRects = () => [{}];
+    e.w.Element.prototype.scrollIntoView = () => {};
+    assert.equal(await e.click('', { path: '', of: 0, hint: { text: 'Cũ', img: '' } }), null);
+    await wait(60);
+    assert.equal(e.b.sel, 0);
+    assert.equal(e.w.document.querySelector('#pb-right .pb-hit')?.contains(e.field('heading')), true);
+    assert.equal(off(), null);
+    assert.notEqual(await e.click('Cũ'), null);
+    e.from({ type: 'done', ask: e.ask(), text: 'Cũ', back: true });
+    assert.equal(off(), 'OFF');
 });
 
 test('a click made while the words before it are being sent is the one answered', async (t) => {

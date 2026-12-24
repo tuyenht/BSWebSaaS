@@ -11608,6 +11608,7 @@
     "entries.pb.ie_any": "点击输入",
     "entries.pb.ie_kept": "标题不能为空 — 已保留原文字",
     "entries.pb.ie_lost": "此区块刚刚发生变化，您输入的文字未被保留。请重新输入。",
+    "entries.pb.ie_off": "暂时无法直接在页面上输入。请在右侧面板中编辑，或刷新页面。",
     "entries.pb.bd_title": "自动获取的内容",
     "entries.pb.bd_text": "这些卡片自动取自:src。要更改卡片中的文字或图片，请编辑对应的内容本身。",
     "entries.pb.bd_src_products": "网站的产品列表",

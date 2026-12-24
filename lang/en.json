@@ -11608,6 +11608,7 @@
     "entries.pb.ie_any": "Click to type",
     "entries.pb.ie_kept": "The title cannot be empty — the old words were kept",
     "entries.pb.ie_lost": "This block has just changed, so the words you typed were not kept. Please type them again.",
+    "entries.pb.ie_off": "Typing on the page is not available right now. Edit in the panel on the right, or reload the page.",
     "entries.pb.bd_title": "Content filled in automatically",
     "entries.pb.bd_text": "These cards are filled in automatically from :src. To change the words or the picture in a card, edit that item itself.",
     "entries.pb.bd_src_products": "the website's product list",

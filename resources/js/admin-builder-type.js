@@ -118,6 +118,8 @@ export function typeParts({ mark }) {
         // the last click on words (a count), and whether one waits for what was typed before to be sent
         asks: 0,
         asking: false,
+        // the member was told that typing on the page is not available
+        offSaid: false,
 
         typeProps(i) {
             const b = this.blocksNow()[i];
@@ -153,6 +155,7 @@ export function typeParts({ mark }) {
             const id = this.ids[d.i] ?? null;
             const turn = ++this.asks;
             this.asking = false;
+            this.offSaid = this.offSaid && d.text === '' && !d.card; // only a page that has the part names words
             this.pop = null;
             if (this.typing) {
                 // the page asked again before it had the answer: it refuses that answer (`done`, back), then this one
@@ -204,6 +207,15 @@ export function typeParts({ mark }) {
                 mark.item(panel, d.i, item[1], Number(item[2]), still);
             } else {
                 mark.hint(panel, d.i, { text: d.text.slice(0, 300), img: '' }, still);
+            }
+        },
+
+        // the page could not load the part that types: said once, not at every drawing, until a page has it
+        // again; a message that offers «Hoàn tác» is left alone, the next drawing says it
+        typeOff() {
+            if (!this.offSaid && !this.toast?.undo) {
+                this.offSaid = true;
+                this.toast = { text: this.say('ie_off'), tone: 'info', seq: ++this.toastSeq };
             }
         },
 

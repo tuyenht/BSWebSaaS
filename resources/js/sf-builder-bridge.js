@@ -31,7 +31,7 @@
 // Words of the chosen block are typed in where they stand (sf-builder-type.js, loaded once a block is
 // chosen): a click on them asks the editor (`text`), which answers `edit` when one of its plain-text fields
 // holds them. Each text drawn from such a field names it with a mark no one sees (WordMarks): the marks are
-// taken out of the page first, the names kept.
+// taken out of the page first, the names kept. A page that cannot load that part says so (`notype`).
 
 const nonce = document.querySelector('meta[name="bs-pb"]')?.content;
 const error = document.querySelector('meta[name="bs-pb-error"]');
@@ -45,6 +45,8 @@ if (nonce && window.parent !== window && error) {
     send({ type: 'error', code: Number.parseInt(error.content, 10), retry: Number.isNaN(retry) ? 0 : retry });
 } else if (nonce && window.parent !== window) {
     const MARK = /\u2063([\ufe00-\ufe0f]+)\u2063/g;
+    // the same in an address made from a field's words (a map's search link)
+    const MARK_IN_LINK = /%E2%81%A3(?:%EF%B8%8[0-9A-F])+%E2%81%A3/gi;
     const fields = new WeakMap();
     const unmark = () => {
         const walk = document.createTreeWalker(document.documentElement, 5 /* elements and text */);
@@ -52,8 +54,9 @@ if (nonce && window.parent !== window && error) {
             const n = walk.currentNode;
             if (n.nodeType === 1) {
                 for (const a of Array.from(n.attributes)) {
-                    if (a.value.includes('\u2063')) {
-                        a.value = a.value.replace(MARK, '');
+                    const bare = a.value.replace(MARK, '').replace(MARK_IN_LINK, '');
+                    if (bare !== a.value) {
+                        a.value = bare;
                     }
                 }
             } else if (n.data.includes('\u2063')) {
@@ -461,11 +464,17 @@ if (nonce && window.parent !== window && error) {
             return;
         }
         const hint = under(el);
+        if (i === chosen && typeGone && Array.from(el?.childNodes ?? []).some((c) => c.nodeType === 3 && c.data.trim() !== '')) {
+            // words of the chosen block that cannot be typed in here: the block stays chosen, their field is marked
+            send({ type: 'text', i, ask: n, text: '', path: '', of: 0, card: false, y: 0, hint });
+
+            return;
+        }
         const say = i === chosen && el ? type?.about(i, el, x, y) ?? null : null;
         send({ type: say && (say.text !== '' || say.card) ? 'text' : 'select', i, ...(say && (say.text !== '' || say.card) ? say : { kb: false }), ...(hint ? { hint } : {}) });
     };
     // the part that types on the page, loaded once: `type` when it is here; where it cannot be loaded a click
-    // on words chooses the block and marks its field, as elsewhere
+    // on words chooses the block, or keeps it chosen, and marks its field; the editor is told once
     let type = null;
     let typeGone = false;
     let typeWait = null;
@@ -478,6 +487,7 @@ if (nonce && window.parent !== window && error) {
             }
         }).catch(() => {
             typeGone = true;
+            send({ type: 'notype' });
         });
 
         return typeWait;

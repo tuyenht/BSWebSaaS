@@ -17,7 +17,11 @@ use App\Modules\Theme\Components\ComponentRegistry;
  * passes here.
  *
  * A mark is an invisible separator, the field's name as variation selectors (one for each half byte), and
- * a separator again: no font draws them and they take no room.
+ * a separator again: no font draws them and they take no room. It stands right after the last character
+ * that shows, before any space or line end the value ends in, so a value drawn line by line has the same
+ * lines as on the website. Separators already in the posted blocks are taken out first: a mark in a
+ * block's own words is always one put here. A map block's heading id is made from its words, so in this
+ * frame it may differ from the website's; it is still one of its kind and what refers to it agrees.
  */
 final readonly class WordMarks
 {
@@ -31,6 +35,11 @@ final readonly class WordMarks
      */
     public function put(array $blocks): array
     {
+        array_walk_recursive($blocks, static function (mixed &$value): void {
+            if (is_string($value)) {
+                $value = str_replace(self::EDGE, '', $value);
+            }
+        });
         $texts = [];
         foreach ($blocks as $i => $block) {
             $type = $block['type'] ?? null;
@@ -68,8 +77,8 @@ final readonly class WordMarks
             $of = $field === '' ? (string) $key : $field.'.'.(is_int($key) ? '*' : $key);
             if (is_array($value)) {
                 $values[$key] = self::walk($value, $texts, $at, $of);
-            } elseif (is_string($value) && trim($value) !== '' && in_array($of, $texts, true)) {
-                $values[$key] = $value.self::of($at);
+            } elseif (is_string($value) && in_array($of, $texts, true) && preg_match('/\A.*[^\s\p{Z}]/su', $value, $shown) === 1) {
+                $values[$key] = $shown[0].self::of($at).substr($value, strlen($shown[0]));
             }
         }
 

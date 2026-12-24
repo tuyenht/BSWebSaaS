@@ -184,6 +184,31 @@ it('names the field of every text drawn from one, and none for what the theme sa
     });
 });
 
+it('draws the same lines of a price with its fields named, and never takes a member’s own unseen characters for a name', function (): void {
+    $plan = fn (string $features): array => ['type' => 'pricing', 'props' => ['heading' => 'Giá', 'plans' => [['name' => 'Gói A', 'price' => 1000, 'features' => $features], ['name' => 'Gói B', 'price' => 2000]]]];
+    $foreign = WordMarks::of('cta_label');
+    // a field that is no plain text ends in another field's whole mark, a heading in an open one
+    $crafted = [
+        ['type' => 'contact', 'props' => ['variant' => 'cards', 'phone' => '0900000000'.$foreign]],
+        ['type' => 'hero', 'props' => ['heading' => 'Chào'.mb_substr($foreign, 0, -1), 'cta_label' => 'Chào']],
+    ];
+
+    app(Tenancy::class)->enter(1, function () use ($plan, $crafted): void {
+        $marks = app(WordMarks::class);
+        $renderer = app(BlockRenderer::class);
+        foreach (["Một\nHai\n", "Một\nHai", "\nMột\n\nHai\n \n"] as $features) {
+            $lines = fn (array $block): int => substr_count($renderer->render(['blocks' => [$block]]), '<li>');
+            expect($lines($plan($features)))->toBe(2)
+                ->and($lines($marks->put([$plan($features)])[0]))->toBe(2);
+        }
+
+        $phone = typeOnPageWords($renderer->render(['blocks' => $marks->put([$crafted[0]])]));
+        expect($phone['fields'])->toBe([])
+            ->and(implode(' ', $phone['own']))->toContain('0900000000')
+            ->and(array_keys(typeOnPageWords($renderer->render(['blocks' => $marks->put([$crafted[1]])]))['fields']))->toBe(['heading']);
+    });
+});
+
 it('names the fields in the builder’s frame only: not in the plain preview, a visitor’s page or what is saved', function (): void {
     $editor = User::factory()->create();
     $blocks = [['type' => 'hero', 'props' => ['heading' => 'Chào bạn', 'subheading' => 'Giao đúng hẹn']]];
