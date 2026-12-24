@@ -176,9 +176,9 @@ final readonly class AccountPasskeys
      *
      * Every outside application the member let into a website stops with it, as with a new password: the
      * removal and the end of the connections are saved together or not at all. Its line in the log goes with
-     * them, but a log that cannot be written (reported) never keeps the passkey of a lost device alive. The
-     * member's row is held first, as everywhere connections end, so of two removals sent together one finds
-     * nothing.
+     * them, but a line that cannot be written (reported) does not keep the passkey of a lost device alive;
+     * only a lock conflict there undoes all of it. The member's row is held first, as everywhere connections
+     * end, so of two removals sent together one finds nothing.
      */
     public function remove(User $user, string $ulid): ?AcceptedPasskeys
     {
