@@ -186,12 +186,13 @@ final readonly class PromotionBoard
     /**
      * The uses of promotion $ulid, newest first: whose, on which order, how much, how much of it was taken back,
      * and its `state`: held (the order is not paid yet), used (paid) or released (cancelled, given back whole).
+     * With $standing, without the released ones: the uses `used_count` counts.
      *
      * @return array{rows: list<PromotionUse>, next: string|null}
      *
      * @throws AuthorizationException without platform.billing.manage
      */
-    public function uses(User $actor, string $ulid, ?string $after = null, int $limit = self::PAGE): array
+    public function uses(User $actor, string $ulid, ?string $after = null, int $limit = self::PAGE, bool $standing = false): array
     {
         $this->access->authorize($actor);
         $limit = max(1, min(self::MAX_PAGE, $limit));
@@ -203,9 +204,9 @@ final readonly class PromotionBoard
             from billing_promotion_redemptions r
             join billing_checkouts c on c.id = r.checkout_id
             join tenants t on t.id = r.tenant_id
-            where r.promotion_id = (select p.id from billing_promotions p where p.ulid = ?) %s
+            where r.promotion_id = (select p.id from billing_promotions p where p.ulid = ?) %s %s
             order by r.id desc limit ?
-            SQL, $after === null ? '' : 'and r.id < (select a.id from billing_promotion_redemptions a where a.ulid = ? and a.promotion_id = r.promotion_id)'),
+            SQL, $standing ? "and not exists (select 1 from billing_promotion_reversals b where b.redemption_id = r.id and b.kind = 'released')" : '', $after === null ? '' : 'and r.id < (select a.id from billing_promotion_redemptions a where a.ulid = ? and a.promotion_id = r.promotion_id)'),
             [$ulid, ...($after === null ? [] : [$after]), $limit + 1]);
 
         return self::cut(array_map(static function (mixed $row): array {

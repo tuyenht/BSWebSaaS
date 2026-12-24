@@ -4,7 +4,7 @@
     use App\Modules\Billing\Support\PromotionDesk;
     use App\Modules\Billing\Support\PromotionNeed;
 
-    // board «Chương trình và mã khuyến mại» 3a, 3b, 5a, 5b, 6a, 6b
+    // board «Chương trình và mã khuyến mại» 3a, 3b, 5a, 5b, 6a, 6b, 12d, 13, 14
     $glyph = 'size-[1.15em] shrink-0';
     $label = 'text-body font-semibold text-text';
     $area = 'field w-full min-w-0 rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder aria-invalid:border-danger-text';
@@ -26,7 +26,25 @@
         @endphp
         <x-bs-admin::screen-head :title="$title" :guide="false"
             :crumb="[['label' => __('admin.platform_promotions'), 'url' => route('platform.promotions.index')], ['label' => $row['name']]]">
-            <x-bs-admin::badge :soft="true" :color="PromotionText::tone($row['state'])">{{ PromotionText::state($row['state']) }}</x-bs-admin::badge>
+            <x-bs-admin::badge :soft="true" :color="PromotionText::tone($row['state'])" class="max-md:flex-none!">{{ PromotionText::state($row['state']) }}</x-bs-admin::badge>
+            @if (in_array($row['state'], [PromotionDesk::DRAFT, PromotionDesk::REJECTED], true))
+                <x-bs-admin::button :variant="$row['state'] === PromotionDesk::DRAFT ? 'outline' : 'solid'" :color="$row['state'] === PromotionDesk::DRAFT ? 'secondary' : 'primary'" :href="route('platform.promotions.edit', ['promotion' => $row['ulid']])">
+                    <x-bs-admin::icon name="ri-edit" :class="$glyph" /><span>{{ __('admin.plans_edit') }}</span>
+                </x-bs-admin::button>
+            @endif
+            @if ($row['state'] === PromotionDesk::DRAFT)
+                <x-bs-admin::button color="primary" wire:click="submit" wire:loading.attr="disabled" wire:target="submit">{{ $waits ? __('admin.promo_send') : __('admin.promo_save_run') }}</x-bs-admin::button>
+            @endif
+            @if ($changeable && $forList)
+                <x-bs-admin::button variant="outline" color="secondary" x-on:click="$dispatch('promo-focus', { id: '{{ $addsToList ? 'km-customer-search' : 'km-customers-h' }}' })">
+                    <x-bs-admin::icon name="ri-group" :class="$glyph" /><span>{{ __('admin.promo_edit_customers') }}</span>
+                </x-bs-admin::button>
+            @endif
+            @if ($changeable)
+                <x-bs-admin::button variant="outline" color="secondary" wire:click="$set('stopOpen', true)">
+                    <x-bs-admin::icon name="ri-stop-circle" :class="$glyph" /><span>{{ __('admin.promo_stop') }}</span>
+                </x-bs-admin::button>
+            @endif
         </x-bs-admin::screen-head>
 
         <section class="flex min-w-0 max-w-180 flex-col gap-3.5 rounded-md border border-border bg-surface p-4 shadow-card">
@@ -42,7 +60,7 @@
                 <dt>{{ __('admin.promo_limit') }}</dt><dd>{{ $limits }}</dd>
                 <dt>{{ __('admin.promo_f_audience') }}</dt><dd>{{ $forList ? __('admin.promo_accounts') : __('admin.promo_everyone') }}</dd>
                 <dt>{{ __('admin.promo_f_per') }}</dt><dd>{{ PromotionText::number($row['per_account_limit']) }} {{ __('admin.promo_unit_times') }}</dd>
-                <dt>{{ __('admin.promo_col_period') }}</dt><dd>{{ PromotionText::fullPeriod($row) }}</dd>
+                <dt>{{ __('admin.promo_col_period') }}</dt><dd>{{ PromotionText::period($row) }}</dd>
                 @unless ($pending)
                     <dt>{{ __('admin.promo_col_uses') }}</dt><dd>{{ PromotionText::uses($row) }}</dd>
                     <dt>{{ __('admin.promo_col_budget') }}</dt><dd>{{ PromotionText::budget($row) }}</dd>
@@ -64,13 +82,13 @@
                         @endisset
                     </div>
                 @endif
-                <x-bs-admin::alert :color="$ended ? 'warning' : 'info'" role="note">{{ $ended ? __('admin.promo_decide_note_over') : __('admin.promo_decide_note') }}</x-bs-admin::alert>
                 <div class="flex flex-col gap-1.5">
                     <label for="km-reason" class="{{ $label }}">{{ __('admin.promo_reason') }}</label>
-                    <textarea id="km-reason" rows="2" maxlength="{{ Show::REASON_MAX }}" class="{{ $area }}" placeholder="{{ __('admin.promo_reason_ph') }}" wire:model.blur="reason" aria-invalid="{{ isset($refused['reason']) ? 'true' : 'false' }}" @isset($refused['reason']) aria-describedby="km-reason-e" @endisset></textarea>
+                    <textarea id="km-reason" rows="2" maxlength="{{ Show::REASON_MAX }}" class="{{ $area }}" placeholder="{{ __('admin.promo_reason_ph') }}" wire:model.blur="reason" aria-invalid="{{ isset($refused['reason']) ? 'true' : 'false' }}" aria-describedby="{{ isset($refused['reason']) ? 'km-reason-e ' : '' }}km-reason-h"></textarea>
                     @isset($refused['reason'])
                         <x-bs-admin::field-error id="km-reason-e">{{ $refused['reason'] }}</x-bs-admin::field-error>
                     @endisset
+                    <p id="km-reason-h" class="m-0 text-caption text-text-muted">{{ $ended ? __('admin.promo_decide_note_over') : __('admin.promo_decide_note') }}</p>
                 </div>
             @endif
 
@@ -78,34 +96,30 @@
                 <x-bs-admin::alert color="danger">{{ $refused['page'] }}</x-bs-admin::alert>
             @endisset
 
-            <div class="flex flex-wrap justify-end gap-2">
-                @if ($decides)
+            @if ($decides)
+                <div class="flex flex-wrap justify-end gap-2">
                     <x-bs-admin::button variant="outline" color="secondary" wire:click="reject" wire:loading.attr="disabled" wire:target="approve,reject">{{ __('admin.promo_reject') }}</x-bs-admin::button>
                     <x-bs-admin::button color="primary" wire:click="approve" wire:loading.attr="disabled" wire:target="approve,reject">
                         <x-bs-admin::icon name="ri-check-double" :class="$glyph" /><span>{{ __('admin.promo_approve') }}</span>
                     </x-bs-admin::button>
-                @elseif (in_array($row['state'], [PromotionDesk::DRAFT, PromotionDesk::PENDING, PromotionDesk::REJECTED], true))
-                    <x-bs-admin::button variant="outline" color="secondary" :href="route('platform.promotions.edit', ['promotion' => $row['ulid']])">
-                        <x-bs-admin::icon name="ri-edit" :class="$glyph" /><span>{{ __('admin.plans_edit') }}</span>
-                    </x-bs-admin::button>
-                @elseif ($stoppable)
-                    <x-bs-admin::button color="danger" wire:click="$set('stopOpen', true)">
-                        <x-bs-admin::icon name="ri-stop-circle" :class="$glyph" /><span>{{ __('admin.promo_stop') }}</span>
-                    </x-bs-admin::button>
-                @endif
-            </div>
+                </div>
+            @endif
         </section>
 
         @if ($forList)
             <section class="flex min-w-0 flex-col gap-3 rounded-md border border-border bg-surface p-4 shadow-card">
-                @if ($changesList && ! $addsToList)
+                @if ($changeable && ! $addsToList)
                     <x-bs-admin::alert color="warning" icon="ri-information" role="note">{{ __('billing.promotion.refusal.list_is_the_limit') }}</x-bs-admin::alert>
                 @endif
-                @include('admin::livewire.platform.promotions.partials.customers', ['rows' => $list, 'picked' => [], 'adds' => $addsToList, 'removes' => $changesList, 'limit' => $row['per_account_limit']])
+                @include('admin::livewire.platform.promotions.partials.customers', ['rows' => $list, 'picked' => [], 'adds' => $addsToList, 'removes' => $changeable, 'limit' => $row['per_account_limit']])
             </section>
         @endif
 
-        @if ($stoppable)
+        @if ($hasUses)
+            @include('admin::livewire.platform.promotions.partials.uses')
+        @endif
+
+        @if ($changeable)
             <x-bs-admin::modal model="stopOpen" size="narrow" :title="__('admin.promo_stop_title', ['name' => $row['name']])" :close-label="__('admin.promo_close')">
                 <p class="m-0 text-body text-text">{{ __('admin.promo_stop_text', ['code' => $row['code'] ?? '']) }}</p>
                 <x-slot:footer>
@@ -118,5 +132,5 @@
         @endif
     @endif
 
-    <x-bs-admin::toast :message="$toast" :seq="$toastSeq" dismiss="dismissToast" />
+    <x-bs-admin::toast :message="$toast" :tone="$toastTone" :seq="$toastSeq" dismiss="dismissToast" />
 </div>

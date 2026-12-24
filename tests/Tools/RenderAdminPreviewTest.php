@@ -66,11 +66,13 @@ use App\Modules\Admin\Support\Staff\PlatformStaffInvitationMail;
 use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Billing\Actions\AddPromotionAccounts;
+use App\Modules\Billing\Actions\OpenCheckout;
 use App\Modules\Billing\Actions\PauseIdleTrialSites;
 use App\Modules\Billing\Actions\SavePromotion;
 use App\Modules\Billing\Actions\SubmitPromotion;
 use App\Modules\Billing\Models\Promotion;
 use App\Modules\Billing\Support\PromotionTerms;
+use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\ProductIndexLink;
 use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
@@ -790,14 +792,24 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     }
 
     // «Khuyến mại»: the list, one waiting for this super admin above the ceiling, one running (its «Dừng» dialog is in
-    // the page), and the form for chosen customers with a search open and its fields refused, swapped into its page
+    // the page, with a use), and the form for chosen customers with a search open and its fields refused, swapped into its page
     $seller = User::factory()->withAuthenticatorApp()->create(['name' => 'Phạm Quốc Bảo']);
     app(PlatformAccess::class)->onPlatform(fn () => $seller->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
+    TransferAccount::tidy('970436', '0123456789', 'Công ty TNHH Bảo Sơn')->save();
+    DB::connection('pgsql_admin')->table('billing_accounts')->insertOrIgnore([
+        'tenant_id' => 1, 'gateway' => 'self', 'gateway_client_ref' => trim((string) DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->value('ulid')),
+        'buyer_kind' => 'person', 'buyer_name' => 'Nguyễn Văn An', 'invoice_email' => 'an@preview.test',
+    ]);
+    if (DB::table('billing_items')->where('code', 'service.preview')->doesntExist()) {
+        $service = (int) DB::table('billing_items')->insertGetId(['code' => 'service.preview', 'kind' => 'service', 'recurrence' => 'once', 'scope' => 'site', 'is_sold' => true]);
+        DB::table('billing_item_prices')->insert(['item_id' => $service, 'effective_from' => now(), 'price_vnd' => 2_580_000]);
+        DB::table('billing_item_translations')->insert(['item_id' => $service, 'locale' => 'vi', 'name' => 'Chuyển và tối ưu website cũ', 'status' => 'source']);
+    }
     $promotions = [];
     foreach (['pending' => ['TET60', 6_000, Promotion::EVERYONE], 'running' => ['CHAOHE', 1_000, Promotion::ACCOUNTS], 'form' => ['NHAPTHU', 1_000, Promotion::ACCOUNTS]] as $state => [$code, $percent, $audience]) {
         $promotions[$state] = app(SavePromotion::class)->handle($seller, null, PromotionTerms::from('Chương trình '.$code, $audience, now()->subDay(),
-            maxUses: 200, budgetVnd: 30_000_000, code: $code, benefits: [['item' => null, 'percent_bp' => $percent]]));
+            maxUses: 200, budgetVnd: 30_000_000, code: $code, benefits: [['item' => null, 'percent_bp' => $percent], ...($state === 'running' ? [['item' => 'service.preview', 'percent_bp' => 2_000]] : [])]));
         if ($audience === Promotion::ACCOUNTS) {
             app(AddPromotionAccounts::class)->handle($seller, $promotions[$state], [trim((string) DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->value('ulid'))]);
         }
@@ -805,12 +817,14 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
             app(SubmitPromotion::class)->handle($seller, $promotions[$state], Promotion::query()->where('ulid', $promotions[$state])->firstOrFail()->updated_at);
         }
     }
-    foreach (['promotions' => '', 'promotions-pending' => '/'.$promotions['pending'], 'promotions-running' => '/'.$promotions['running'], 'promotions-form' => '/'.$promotions['form'].'/edit'] as $name => $path) {
+    app(OpenCheckout::class)->services($seller, trim((string) DB::connection('pgsql_admin')->table('sites')->where('tenant_id', 1)->orderBy('id')->value('ulid')),
+        ['service.preview' => 1], null, 'https://a.test/admin/thanh-toan', promotionCode: 'CHAOHE');
+    foreach (['promotions' => '', 'promotions-nomatch' => '?q=khong-co-ai', 'promotions-pending' => '/'.$promotions['pending'], 'promotions-running' => '/'.$promotions['running'], 'promotions-form' => '/'.$promotions['form'].'/edit'] as $name => $path) {
         $this->flushSession();
         $html = $this->actingAs($top)->get($platform.'/promotions'.$path)->assertOk()->getContent();
         expect($html)->toContain(...match ($name) {
-            'promotions' => ['TET60', 'CHAOHE', 'NHAPTHU'], 'promotions-pending' => ['id="km-basis"', e(__('admin.promo_approve'))],
-            'promotions-running' => ['aria-modal="true"', 'id="km-customers-h"'], default => ['id="km-b0-i"', 'id="km-customer-search"'],
+            'promotions' => ['TET60', 'CHAOHE', 'NHAPTHU'], 'promotions-nomatch' => [e(__('admin.promo_clear_search'))], 'promotions-pending' => ['id="km-basis"', e(__('admin.promo_approve'))],
+            'promotions-running' => ['aria-modal="true"', 'id="km-customers-h"', 'id="km-uses-h"', e(__('admin.promo_order_unpaid'))], default => ['id="km-b0-i"', 'id="km-customer-search"'],
         });
         file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
     }

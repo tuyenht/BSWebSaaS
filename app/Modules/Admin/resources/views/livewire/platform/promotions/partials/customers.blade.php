@@ -2,7 +2,7 @@
     use App\Modules\Admin\Support\Promotions\PromotionText;
     use Illuminate\Support\Js;
 
-    // board 4a: the customers a promotion is for. $rows: the page of the saved list; $picked: those put on it but not saved yet
+    // boards 4a and 11: the customers a promotion is for. $rows: the page of the saved list; $picked: those put on it but not saved yet
     $per = PromotionText::number($limit);
 @endphp
 <div class="flex flex-col gap-3">
@@ -12,23 +12,28 @@
             <div class="w-full min-[600px]:max-w-90">
                 <x-bs-admin::search id="km-customer-search" :label="__('admin.promo_customer_search_aria')" :placeholder="__('admin.promo_customer_search')" maxlength="100" wire:model.live.debounce.300ms="customerSearch" />
                 @if (trim($customerSearch) !== '')
-                    <ul class="m-0 mt-1 flex list-none flex-col rounded border border-border bg-surface p-0">
-                        @forelse ($found as $ulid => $customer)
-                            <li wire:key="km-f-{{ $ulid }}" class="flex items-center justify-between gap-2 border-b border-border px-3 py-2 last:border-b-0">
-                                <span class="min-w-0 [overflow-wrap:anywhere]"><b class="block text-text-strong">{{ $customer['name'] }}</b>{{ $customer['email'] }}</span>
-                                <x-bs-admin::button variant="outline" color="secondary" size="sm" class="shrink-0" wire:click="addCustomer({{ Js::from((string) $ulid) }})" aria-label="{{ __('admin.promo_add_customer', ['name' => $customer['name']]) }}">
+                    @if ($found !== [])
+                    <ul class="m-0 flex list-none flex-col p-0">
+                        @foreach ($found as $ulid => $customer)
+                            <li wire:key="km-f-{{ $ulid }}" class="flex items-center justify-between gap-2 border-b border-border py-2">
+                                <span class="min-w-0 text-body [overflow-wrap:anywhere]"><b class="block text-text-strong">{{ $customer['name'] }}</b><span class="text-caption text-text-muted">{{ $customer['email'] }}</span></span>
+                                <x-bs-admin::button variant="outline" color="secondary" class="shrink-0" wire:click="addCustomer({{ Js::from((string) $ulid) }})" aria-label="{{ __('admin.promo_add_customer', ['name' => $customer['name']]) }}">
                                     <x-bs-admin::icon name="ri-add" class="size-[1.15em] shrink-0" /><span>{{ __('admin.promo_add') }}</span>
                                 </x-bs-admin::button>
                             </li>
-                        @empty
-                            @unless ($foundMore)<li class="px-3 py-2 text-text-muted">{{ __('admin.promo_customer_none') }}</li>@endunless
-                        @endforelse
-                        @if ($foundMore)<li class="px-3 py-2 text-text-muted">{{ __('admin.promo_customer_more') }}</li>@endif
+                        @endforeach
                     </ul>
+                    @endif
+                    @if ($foundMore || $found === [])
+                        <p class="m-0 mt-1.5 text-caption text-text-muted" role="status">{{ $foundMore ? __('admin.promo_customer_more') : __('admin.promo_customer_none') }}</p>
+                    @endif
                 @endif
             </div>
         @endif
     </div>
+    @isset($refused['customers'])
+        <x-bs-admin::alert color="danger">{{ $refused['customers'] }}</x-bs-admin::alert>
+    @endisset
     @if ($rows !== [] || $picked !== [])
         <table class="w-full border-collapse text-body [&_td]:border-b [&_td]:border-border [&_td]:p-3 [&_td]:align-top [&_th]:border-b [&_th]:border-border [&_th]:px-3 [&_th]:py-2.5 [&_th]:text-start [&_th]:text-caption [&_th]:font-semibold [&_th]:text-text-muted">
             <thead><tr>
@@ -41,7 +46,7 @@
                         <td class="tabular-nums">{{ PromotionText::number($customer['used']) }} / {{ $per }}</td>
                         <td class="text-end">
                             @if ($customer['used'] > 0)
-                                <span class="text-caption text-text-muted">{{ __('admin.promo_used_kept') }}</span>
+                                <x-bs-admin::badge :soft="true" color="secondary">{{ __('admin.promo_used_kept') }}</x-bs-admin::badge>
                             @elseif ($removes)
                                 <x-bs-admin::button variant="outline" color="secondary" size="sm" wire:click="removeCustomer({{ Js::from($customer['ulid']) }})" aria-label="{{ __('admin.promo_remove_customer', ['name' => $customer['name']]) }}">
                                     <x-bs-admin::icon name="ri-user-unfollow" class="size-[1.15em] shrink-0" /><span>{{ __('admin.promo_remove') }}</span>
@@ -53,8 +58,8 @@
             </tbody>
         </table>
     @endif
-    @include('admin::livewire.platform.promotions.partials.pager', ['back' => $listTrail !== [], 'forward' => $listNext !== null, 'previous' => 'previousCustomers', 'following' => 'nextCustomers'])
-    @isset($refused['customers'])
-        <x-bs-admin::alert color="danger">{{ $refused['customers'] }}</x-bs-admin::alert>
+    @include('admin::livewire.platform.promotions.partials.pager', ['back' => $listTrail !== [], 'forward' => $listNext !== null, 'previous' => 'previousCustomers', 'following' => 'nextCustomers', 'label' => __('admin.promo_accounts')])
+    @isset($refused['gone'])
+        <x-bs-admin::field-error>{{ $refused['gone'] }}</x-bs-admin::field-error>
     @endisset
 </div>

@@ -39,7 +39,7 @@
     // placement starts it once the toast is back in sight.
     $serverAct = $state === null && $action !== null && $actionLabel !== null && $actionLabel !== '';
     $red = $marked && $tone === 'error';
-    $icon = ['error' => 'ri-error-warning', 'info' => 'ri-information'][$tone] ?? 'ri-check';
+    $icon = ['error' => 'ri-error-warning', 'info' => 'ri-information', 'warning' => 'ri-alert'][$tone] ?? 'ri-check';
     $wait = $undo || $serverAct ? 10000 : 6000;
     $call = $dismiss.'('.($seq !== null ? (int) $seq : '').')';
     $bottom = $raised ? 'bottom-[max(5.5rem,calc(var(--bulk-bar-h,0px)+0.5rem),env(safe-area-inset-bottom),var(--toast-over,0px))]' : 'bottom-[max(1rem,calc(var(--sb-h,0px)+0.5rem),env(safe-area-inset-bottom),var(--toast-over,0px))]';

@@ -3,7 +3,7 @@
     use App\Modules\Admin\Support\Promotions\PromotionText;
     use App\Modules\Billing\Support\PromotionDesk;
 
-    // board «Chương trình và mã khuyến mại» 2a–2c, 4a, 4b
+    // board «Chương trình và mã khuyến mại» 2a–2c, 4a, 4b, 10–12
     $glyph = 'size-[1.15em] shrink-0';
     $label = 'text-body font-semibold text-text';
     $hint = 'm-0 text-caption text-text-muted';
@@ -134,5 +134,8 @@
                 </x-bs-admin::button>
             </div>
         </section>
+
+        <x-bs-admin::unsaved-dialog :count="$changes" save="saveQuietly" discard="resetChanges"
+            :body="__('admin.unsaved.body_leave', ['label' => trim($name) !== '' ? trim($name) : ($isNew ? __('admin.promo_create') : $savedName)])" />
     @endif
 </div>

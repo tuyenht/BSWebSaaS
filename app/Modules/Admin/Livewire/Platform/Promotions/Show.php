@@ -12,6 +12,7 @@ use App\Modules\Billing\Actions\AddPromotionAccounts;
 use App\Modules\Billing\Actions\DecidePromotion;
 use App\Modules\Billing\Actions\RemovePromotionAccount;
 use App\Modules\Billing\Actions\StopPromotion;
+use App\Modules\Billing\Actions\SubmitPromotion;
 use App\Modules\Billing\Exceptions\PromotionRefused;
 use App\Modules\Billing\Support\BillingAccess;
 use App\Modules\Billing\Support\Catalog;
@@ -27,11 +28,13 @@ use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 /**
- * One promotion (boards 3, 5 and 6): what it is, what its state means, the decision while it waits, «Dừng»
- * once it is approved, and its list of customers.
+ * One promotion (boards 3, 5, 6, 13 and 14): what it is, what its state means, the decision while it waits, what
+ * can be done in its state («Sửa», «Gửi duyệt», «Sửa danh sách khách», «Dừng chương trình») beside its name, its
+ * list of customers, and the uses that stand.
  *
  * The decision passes the submitted_at this page showed when it opened, so one taken back, changed and
- * submitted again meanwhile is refused until the page is loaded again. Who sees the decision buttons is
+ * submitted again meanwhile is refused until the page is loaded again; «Gửi duyệt» passes the updated_at it
+ * showed in the same way. Who sees the decision buttons is
  * PromotionDesk::standing(); DecidePromotion and the database check it again.
  */
 #[Layout('admin::layouts.platform')]
@@ -44,8 +47,11 @@ final class Show extends Component
 
     public const int REASON_MAX = 500;
 
-    /** The states an approved promotion can still be stopped from: one past its end is over already. */
-    private const array STOPPABLE = ['scheduled', 'running', 'used_up', 'budget_spent'];
+    /** The states in which the page offers «Dừng chương trình» and changes the list of customers. */
+    private const array CHANGEABLE = ['scheduled', 'running'];
+
+    /** The states an approved promotion can be in: only these can have uses. */
+    private const array APPROVED = [...self::CHANGEABLE, 'used_up', 'budget_spent', 'over', 'stopped'];
 
     #[Locked]
     public string $ulid = '';
@@ -53,6 +59,10 @@ final class Show extends Component
     /** The submission this page showed when it opened, to the microsecond. */
     #[Locked]
     public string $submittedAt = '';
+
+    /** The promotion's updated_at when the page opened, to the microsecond. */
+    #[Locked]
+    public string $readAt = '';
 
     public string $basis = '';
 
@@ -64,8 +74,18 @@ final class Show extends Component
     #[Locked]
     public array $refused = [];
 
+    /** @var list<string> the cursor of each page of the uses passed so far */
+    #[Locked]
+    public array $usesTrail = [];
+
+    #[Locked]
+    public ?string $usesNext = null;
+
     #[Locked]
     public string $toast = '';
+
+    #[Locked]
+    public string $toastTone = 'success';
 
     #[Locked]
     public int $toastSeq = 0;
@@ -85,6 +105,7 @@ final class Show extends Component
         abort_if($row === null, 404);
         $this->ulid = $row['ulid'];
         $this->submittedAt = $row['submitted_at'] === null ? '' : Catalog::at($row['submitted_at']);
+        $this->readAt = $row['updated_at'] === null ? '' : Catalog::at($row['updated_at']);
         $handed = session('promotions.toast');
         if (is_string($handed)) {
             $this->say($handed);
@@ -107,23 +128,34 @@ final class Show extends Component
         unset($this->refused[$property]);
     }
 
+    /** «Gửi duyệt» of a draft, as it was when the page opened; whether it waits or runs at once is SubmitPromotion's answer. */
+    public function submit(): void
+    {
+        $this->act(function (User $actor): void {
+            app(SubmitPromotion::class)->handle($actor, $this->ulid, self::instant($this->readAt));
+            $row = app(PromotionBoard::class)->one($actor, $this->ulid);
+            $this->say(PromotionText::sent($row['state'] ?? '', $row['name'] ?? '', $row['starts_at'] ?? null));
+        });
+    }
+
     /** «Duyệt và cho chạy»; what is typed as a reason is kept as the approver's note. */
     public function approve(): void
     {
         $this->act(function (User $actor): void {
-            app(DecidePromotion::class)->approve($actor, $this->ulid, $this->shown(), $this->basis, $this->reason);
+            app(DecidePromotion::class)->approve($actor, $this->ulid, self::instant($this->submittedAt), $this->basis, $this->reason);
             $row = app(PromotionBoard::class)->one($actor, $this->ulid);
-            $this->say(PromotionText::say(($row['state'] ?? '') === 'over' ? 'toast_approved_over' : 'toast_approved', [
+            $over = ($row['state'] ?? '') === 'over';
+            $this->say(PromotionText::say($over ? 'toast_approved_over' : 'toast_approved', [
                 'name' => $row['name'] ?? '', 'date' => ($row['starts_at'] ?? null) === null ? '' : PromotionText::day($row['starts_at']),
-            ]));
+            ]), $over ? 'warning' : 'success');
         });
     }
 
     public function reject(): void
     {
         $this->act(function (User $actor): void {
-            app(DecidePromotion::class)->reject($actor, $this->ulid, $this->shown(), $this->reason);
-            $this->say(PromotionText::say('toast_rejected'));
+            app(DecidePromotion::class)->reject($actor, $this->ulid, self::instant($this->submittedAt), $this->reason);
+            $this->say(PromotionText::say('toast_rejected'), 'info');
         });
     }
 
@@ -135,7 +167,7 @@ final class Show extends Component
                 throw new PromotionRefused(PromotionRefused::NOT_APPROVED);
             }
             app(StopPromotion::class)->handle($actor, $this->ulid);
-            $this->say(PromotionText::say('toast_stopped'));
+            $this->say(PromotionText::say('toast_stopped'), 'info');
         });
         $this->stopOpen = false;
     }
@@ -155,6 +187,21 @@ final class Show extends Component
             app(RemovePromotionAccount::class)->handle($actor, $this->ulid, $customer);
             $this->dispatch('promo-focus', id: 'km-customers-h');
         });
+    }
+
+    /** The next page of the uses. */
+    public function nextUses(): void
+    {
+        $this->operator();
+        if ($this->usesNext !== null) {
+            $this->usesTrail[] = $this->usesNext;
+        }
+    }
+
+    public function previousUses(): void
+    {
+        $this->operator();
+        array_pop($this->usesTrail);
     }
 
     public function dismissToast(?int $seq = null): void
@@ -177,11 +224,14 @@ final class Show extends Component
         $pending = $row['state'] === PromotionDesk::PENDING;
         $standing = $desk->standing($user, $this->ulid);
         $forList = $row['audience'] === PromotionDesk::ACCOUNTS;
-        $open = in_array($row['state'], [...self::STOPPABLE, 'over'], true);
+        $changeable = in_array($row['state'], self::CHANGEABLE, true);
         $limited = $row['max_uses'] !== null || $row['budget_vnd'] !== null;
         $list = $forList ? $desk->customers($user, $this->ulid, $this->listTrail === [] ? null : $this->listTrail[array_key_last($this->listTrail)]) : ['rows' => [], 'next' => null, 'total' => 0];
         $this->listNext = $list['next'];
-        $found = $forList && $open && $limited ? $this->foundCustomers($user, $this->ulid) : ['rows' => [], 'more' => false];
+        $hasUses = in_array($row['state'], self::APPROVED, true);
+        $uses = $hasUses ? app(PromotionBoard::class)->uses($user, $this->ulid, $this->usesTrail === [] ? null : $this->usesTrail[array_key_last($this->usesTrail)], standing: true) : ['rows' => [], 'next' => null];
+        $this->usesNext = $uses['next'];
+        $found = $forList && $changeable && $limited ? $this->foundCustomers($user, $this->ulid) : ['rows' => [], 'more' => false];
 
         return $this->titled(view('admin::livewire.platform.promotions.show', [
             'may' => true,
@@ -192,12 +242,14 @@ final class Show extends Component
             'ended' => $row['ends_at']?->isPast() ?? false,
             'mine' => $pending && $standing !== null ? $this->mine($standing) : '',
             'creatorGroup' => ($standing['creator'] ?? null) === null ? '' : app(PlanAccess::class)->groupName($standing['creator']),
-            'stoppable' => in_array($row['state'], self::STOPPABLE, true),
+            'waits' => $row['state'] === PromotionDesk::DRAFT && PromotionNeed::of($row['benefits'], $row['budget_vnd'])->approval,
+            'changeable' => $changeable,
+            'hasUses' => $hasUses,
+            'uses' => $uses['rows'],
             'forList' => $forList,
             'list' => $list['rows'],
             'total' => $list['total'],
-            'changesList' => $open,
-            'addsToList' => $open && $limited,
+            'addsToList' => $changeable && $limited,
             'found' => $found['rows'],
             'foundMore' => $found['more'],
         ]), $row['name']);
@@ -228,10 +280,10 @@ final class Show extends Component
         return $last === null ? '' : ucfirst($parts === [] ? $last : PromotionText::say('you_and', ['first' => implode(', ', $parts), 'last' => $last]));
     }
 
-    /** The submission shown when the page opened; none reads as never, which no submission equals. */
-    private function shown(): CarbonImmutable
+    /** An instant the page showed when it opened; none reads as never, which nothing stored equals. */
+    private static function instant(string $shown): CarbonImmutable
     {
-        return $this->submittedAt === '' ? CarbonImmutable::createFromTimestampUTC(0) : CarbonImmutable::parse($this->submittedAt);
+        return $shown === '' ? CarbonImmutable::createFromTimestampUTC(0) : CarbonImmutable::parse($shown);
     }
 
     /**
@@ -267,9 +319,10 @@ final class Show extends Component
         };
     }
 
-    private function say(string $text): void
+    private function say(string $text, string $tone = 'success'): void
     {
         $this->toast = $text;
+        $this->toastTone = $tone;
         $this->toastSeq++;
     }
 

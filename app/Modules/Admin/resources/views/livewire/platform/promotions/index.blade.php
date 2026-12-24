@@ -1,20 +1,13 @@
 @php
     use App\Modules\Admin\Livewire\Platform\Promotions\Index;
     use App\Modules\Admin\Support\Promotions\PromotionText;
-    use App\Modules\Billing\Support\PromotionDesk;
     use App\Modules\Billing\Support\PromotionNeed;
 
-    // board «Chương trình và mã khuyến mại» 1a–1d
+    // board «Chương trình và mã khuyến mại» 1a–1d, 9a–9c
     $card = 'min-w-0 rounded-md border border-border bg-surface shadow-card';
     $limits = ['percent' => PromotionText::percent(PromotionNeed::approvalOverBp()), 'budget' => PromotionText::money(PromotionNeed::approvalOverBudgetVnd())];
     $tabs = array_map(fn (string $t): array => ['key' => $t, 'label' => PromotionText::say('tab_'.$t), 'count' => $counts[$t]], Index::TABS);
-    $href = fn (array $row): string => route($row['state'] === PromotionDesk::DRAFT ? 'platform.promotions.edit' : 'platform.promotions.show', ['promotion' => $row['ulid']]);
-    $offers = function (array $row) use ($items): string {
-        $lines = PromotionText::benefits(array_slice($row['benefits'], 0, 2), $items);
-        $more = count($row['benefits']) - count($lines);
-
-        return implode('; ', $more > 0 ? [...$lines, PromotionText::say('more_benefits', ['n' => $more])] : $lines);
-    };
+    $href = fn (array $row): string => route('platform.promotions.show', ['promotion' => $row['ulid']]);
     $busy = 'setTab,search,nextPage,previousPage,clearSearch,$refresh';
 @endphp
 <div class="flex flex-col gap-4">
@@ -64,9 +57,10 @@
                         </div>
                     @elseif ($rows === [])
                         <div class="flex flex-col items-center gap-2 px-4 py-10 text-center text-body text-text-muted">
-                            <span>{{ __('admin.promo_nomatch') }}</span>
+                            <x-bs-admin::icon name="ri-search" class="size-8" />
+                            <b class="text-text-strong">{{ __('admin.promo_nomatch') }}</b>
                             @if (trim($search) !== '')
-                                <x-bs-admin::button variant="outline" color="secondary" wire:click="clearSearch">{{ __('admin.promo_clear_search') }}</x-bs-admin::button>
+                                <x-bs-admin::button variant="outline" color="secondary" wire:click="clearSearch"><x-bs-admin::icon name="ri-close" class="size-[1.15em] shrink-0" /><span>{{ __('admin.promo_clear_search') }}</span></x-bs-admin::button>
                             @endif
                         </div>
                     @else
@@ -85,7 +79,7 @@
                                             <a href="{{ $href($row) }}" wire:navigate class="block font-semibold text-text-strong [overflow-wrap:anywhere] hover:underline">{{ $row['name'] }}</a>
                                             <span class="font-mono">{{ $row['code'] }}</span>
                                         </td>
-                                        <td class="[overflow-wrap:anywhere]">{{ $offers($row) }}</td>
+                                        <td class="[overflow-wrap:anywhere]">@include('admin::livewire.platform.promotions.partials.offers')</td>
                                         @foreach ([[PromotionText::uses($row), PromotionText::share($row['used_count'], $row['max_uses'])], [PromotionText::budget($row), PromotionText::share($row['used_vnd'], $row['budget_vnd'])]] as [$words, $share])
                                             <td class="tabular-nums">
                                                 {{ $words }}
@@ -109,7 +103,7 @@
                                         </div>
                                         <x-bs-admin::badge :soft="true" :color="PromotionText::tone($row['state'])" class="shrink-0">{{ PromotionText::state($row['state']) }}</x-bs-admin::badge>
                                     </div>
-                                    <span class="[overflow-wrap:anywhere]">{{ $offers($row) }}</span>
+                                    <div class="[overflow-wrap:anywhere]">@include('admin::livewire.platform.promotions.partials.offers')</div>
                                     <dl class="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-caption [&_dd]:m-0 [&_dt]:text-text-muted">
                                         <dt>{{ __('admin.promo_col_uses') }}</dt><dd>{{ PromotionText::uses($row) }}</dd>
                                         <dt>{{ __('admin.promo_col_budget') }}</dt><dd>{{ PromotionText::budget($row) }}</dd>
@@ -120,7 +114,7 @@
                         </ul>
                     @endif
 
-                    @include('admin::livewire.platform.promotions.partials.pager', ['back' => $trail !== [], 'forward' => $next !== null, 'previous' => 'previousPage', 'following' => 'nextPage'])
+                    @include('admin::livewire.platform.promotions.partials.pager', ['back' => $trail !== [], 'forward' => $next !== null, 'previous' => 'previousPage', 'following' => 'nextPage', 'label' => __('admin.promo_list')])
                 </div>
             </div>
         </section>

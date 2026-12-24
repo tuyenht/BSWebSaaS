@@ -18,6 +18,7 @@ use Illuminate\Support\Number;
  *
  * @phpstan-import-type PromotionRow from PromotionBoard
  * @phpstan-import-type PromotionRecord from PromotionBoard
+ * @phpstan-import-type PromotionUse from PromotionBoard
  * @phpstan-import-type PromotionItem from PromotionDesk
  */
 final class PromotionText
@@ -71,11 +72,15 @@ final class PromotionText
         return $endsAt->subMicrosecond();
     }
 
-    /** @param PromotionRow|PromotionRecord $row */
+    /**
+     * «01/01 – 31/01/2027», or «từ 01/01/2027 đến khi dừng» without an end.
+     *
+     * @param  PromotionRow|PromotionRecord  $row
+     */
     public static function period(array $row): string
     {
         if ($row['ends_at'] === null) {
-            return self::say('until_stopped');
+            return $row['starts_at'] === null ? self::say('until_stopped') : self::say('from_until_stopped', ['date' => self::day($row['starts_at'])]);
         }
         $end = self::lastDay($row['ends_at']);
         if ($row['starts_at'] === null) {
@@ -84,18 +89,6 @@ final class PromotionText
         $sameYear = $row['starts_at']->setTimezone(self::TIMEZONE)->isSameYear($end->setTimezone(self::TIMEZONE));
 
         return $row['starts_at']->setTimezone(self::TIMEZONE)->format($sameYear ? 'd/m' : 'd/m/Y').' – '.self::day($end);
-    }
-
-    /**
-     * period(), with the day it starts also when it has no end: who decides on it must see when it starts.
-     *
-     * @param  PromotionRow|PromotionRecord  $row
-     */
-    public static function fullPeriod(array $row): string
-    {
-        return $row['ends_at'] === null && $row['starts_at'] !== null
-            ? self::say('from_until_stopped', ['date' => self::day($row['starts_at'])])
-            : self::period($row);
     }
 
     /** @param PromotionItem|null $item null: every plan */
@@ -143,6 +136,34 @@ final class PromotionText
         return $row['budget_vnd'] === null
             ? self::say('budget_none', ['used' => self::money($row['used_vnd'])])
             : self::number($row['used_vnd']).' / '.self::money($row['budget_vnd']);
+    }
+
+    /**
+     * What became of the order of a use, and the colour of its chip. An order is «refunded in part» from what was
+     * taken back of its discount, the only trace of a refund the uses carry.
+     *
+     * @param  PromotionUse  $use
+     * @return array{words: string, tone: string}
+     */
+    public static function order(array $use): array
+    {
+        [$key, $tone] = match (true) {
+            $use['state'] === 'held' => ['unpaid', 'info'],
+            $use['state'] === 'released' => ['cancelled', 'secondary'],
+            $use['taken_back_vnd'] === 0 => ['paid', 'success'],
+            $use['taken_back_vnd'] < $use['discount_vnd'] => ['part_refunded', 'warning'],
+            default => ['refunded', 'warning'],
+        };
+
+        return ['words' => self::say('order_'.$key), 'tone' => $tone];
+    }
+
+    /** What the message after a promotion was sent for its decision, or ran at once, says. */
+    public static function sent(string $state, string $name, ?CarbonImmutable $startsAt): string
+    {
+        return $state === PromotionDesk::PENDING
+            ? self::say('toast_sent', ['name' => $name])
+            : self::say('toast_runs', ['name' => $name, 'date' => $startsAt === null ? '' : self::day($startsAt)]);
     }
 
     /** How much of a limit is used, in whole percents from 0 to 100; 0 without a limit. */

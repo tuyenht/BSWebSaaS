@@ -25,6 +25,7 @@ use App\Modules\Tenancy\Models\Tenant;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Js;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
@@ -36,7 +37,9 @@ use Livewire\Component;
  * nothing: the terms, the list, then the submission. The save passes the updated_at the page read, so a
  * promotion someone else changed meanwhile is refused. A refusal shows at its field and keeps what was typed.
  * Once saved, the page holds the promotion it made: pressing again before the next page opens saves nothing
- * twice, and anything changed after that is saved on the same promotion.
+ * twice, and anything changed after that is saved on the same promotion. Leaving with anything typed and not
+ * saved asks first (the shared dialog); a save leaves through bsLeaveTo, which tells that dialog there is nothing
+ * to ask: the count it reads is not drawn again before the page goes.
  *
  * Money is a whole number of đồng and a percent is basis points, both read from the text exactly. Days are
  * days of Vietnam: the start is the first instant of its day, the end the first instant after its day.
@@ -88,6 +91,10 @@ final class Edit extends Component
     /** @var list<Row> */
     public array $benefits = [];
 
+    /** @var array<string, mixed> typed() as last read or saved */
+    #[Locked]
+    public array $saved = [];
+
     /** @var array<string, array{name: string, email: string}> customers to put on the list at the next save */
     #[Locked]
     public array $picked = [];
@@ -112,6 +119,7 @@ final class Edit extends Component
     public function mount(?string $promotion = null): void
     {
         $this->benefits = [['item' => self::EVERY_PLAN, 'kind' => 'percent', 'value' => '']];
+        $this->saved = $this->typed();
         $user = auth()->user();
         if ($promotion === null || ! $user instanceof User || ! app(BillingAccess::class)->allows($user)) {
             return;
@@ -142,6 +150,7 @@ final class Edit extends Component
                 'value' => $b['percent_bp'] === null ? self::digits($b['amount_vnd'] ?? 0) : PercentInput::show($b['percent_bp']),
             ], $row['benefits']);
         }
+        $this->saved = $this->typed();
     }
 
     /**
@@ -172,6 +181,9 @@ final class Edit extends Component
         unset($this->refused[match ($property) {
             'startsOn' => 'starts', 'endsOn' => 'ends', 'maxUses' => 'max', 'perAccount' => 'per', 'audience' => 'customers', default => $property,
         }], $this->refused['page']);
+        if ($property === 'audience') {
+            unset($this->refused['gone']);
+        }
         if (str_starts_with($property, 'benefits.')) {
             $this->forgetBenefits();
         }
@@ -215,7 +227,7 @@ final class Edit extends Component
     public function addCustomer(string $customer): void
     {
         $actor = $this->operator();
-        unset($this->refused['customers']);
+        unset($this->refused['customers'], $this->refused['gone']);
         if (in_array($customer, $this->dropped, true)) {
             // on the saved list and marked to be taken off: it stays there
             $this->dropped = array_values(array_diff($this->dropped, [$customer]));
@@ -240,7 +252,7 @@ final class Edit extends Component
     public function removeCustomer(string $customer): void
     {
         $actor = $this->operator();
-        unset($this->refused['customers']);
+        unset($this->refused['customers'], $this->refused['gone']);
         if (isset($this->picked[$customer])) {
             unset($this->picked[$customer]);
         } elseif ($this->ulid !== null && ! in_array($customer, $this->dropped, true)
@@ -256,13 +268,34 @@ final class Edit extends Component
     /** «Lưu nháp». */
     public function saveDraft(): void
     {
-        $this->store(false);
+        if ($this->store(false)) {
+            $this->leave();
+        }
+    }
+
+    /** «Lưu và rời đi» of the leave dialog, which goes on itself; a refused save keeps the page. */
+    public function saveQuietly(): void
+    {
+        if ($this->store(false)) {
+            session()->flash('promotions.toast', $this->done['toast'] ?? '');
+        }
+    }
+
+    /** «Bỏ thay đổi và rời đi» of the leave dialog: back to what was read or saved last. */
+    public function resetChanges(): void
+    {
+        $this->operator();
+        $this->fill($this->saved);
+        $this->picked = $this->dropped = $this->refused = [];
+        $this->customerSearch = '';
     }
 
     /** «Gửi duyệt» or «Lưu và chạy»: save, then submit; which of the two it becomes is SubmitPromotion's answer. */
     public function submit(): void
     {
-        $this->store(true);
+        if ($this->store(true)) {
+            $this->leave();
+        }
     }
 
     public function render(): View
@@ -293,24 +326,24 @@ final class Edit extends Component
             'total' => $list['total'] - count($this->dropped) + count($this->picked),
             'found' => $found['rows'],
             'foundMore' => $found['more'],
+            'changes' => (int) ($this->typed() !== $this->saved) + ($forList ? count($this->picked) + count($this->dropped) : 0),
         ]);
         $view->title($this->ulid === null ? __('admin.promo_create') : __('admin.promo_edit_title', ['name' => $this->savedName]));
 
         return $view;
     }
 
-    private function store(bool $submit): void
+    /** Whether all of it is saved, now or by the press before; $done then says how. */
+    private function store(bool $submit): bool
     {
         $actor = $this->operator();
         if ($this->done !== null && ($this->done['submit'] || ! $submit)) {
             // pressed again before the next page opened: it is saved already
-            $this->leave($this->done['submit'], $this->done['toast']);
-
-            return;
+            return true;
         }
         $terms = $this->terms($actor);
         if ($terms === null) {
-            return;
+            return false;
         }
 
         try {
@@ -334,7 +367,7 @@ final class Edit extends Component
         } catch (PromotionRefused $e) {
             $this->refuse($e);
 
-            return;
+            return false;
         }
 
         $this->ulid = $row['ulid'];
@@ -344,11 +377,12 @@ final class Edit extends Component
         if ($terms->audience === PromotionDesk::ACCOUNTS) {
             $this->picked = $this->dropped = [];
         }
-        $toast = PromotionText::say(match (true) {
-            ! $submit => 'toast_draft', $row['state'] === PromotionDesk::PENDING => 'toast_sent', default => 'toast_runs',
-        }, ['name' => $row['name'], 'date' => $row['starts_at'] === null ? '' : PromotionText::day($row['starts_at'])]);
-        $this->done = ['submit' => $submit, 'toast' => $toast];
-        $this->leave($submit, $toast);
+        $this->saved = $this->typed();
+        $this->done = ['submit' => $submit, 'toast' => $submit
+            ? PromotionText::sent($row['state'], $row['name'], $row['starts_at'])
+            : PromotionText::say('toast_draft', ['name' => $row['name']])];
+
+        return true;
     }
 
     /**
@@ -366,12 +400,12 @@ final class Edit extends Component
     }
 
     /** To the promotion's page once submitted, to the list with a draft, the message going along. */
-    private function leave(bool $submit, string $toast): void
+    private function leave(): void
     {
-        session()->flash('promotions.toast', $toast);
-        $submit
-            ? $this->redirectRoute('platform.promotions.show', ['promotion' => $this->ulid], navigate: true)
-            : $this->redirectRoute('platform.promotions.index', navigate: true);
+        session()->flash('promotions.toast', $this->done['toast'] ?? '');
+        $this->js('window.bsLeaveTo('.Js::encode(($this->done['submit'] ?? false)
+            ? route('platform.promotions.show', ['promotion' => $this->ulid])
+            : route('platform.promotions.index')).')');
     }
 
     /** The terms as typed, or null with every field that cannot be read or is wrong marked. */
@@ -486,6 +520,19 @@ final class Edit extends Component
         return ($nextDay ? $at->addDay() : $at)->utc();
     }
 
+    /**
+     * What is typed and saved, by its field; the customers wait in $picked and $dropped.
+     *
+     * @return array<string, string|list<Row>>
+     */
+    private function typed(): array
+    {
+        return [
+            'name' => $this->name, 'code' => $this->code, 'audience' => $this->audience, 'startsOn' => $this->startsOn, 'endsOn' => $this->endsOn,
+            'maxUses' => $this->maxUses, 'perAccount' => $this->perAccount, 'budget' => $this->budget, 'benefits' => $this->benefits,
+        ];
+    }
+
     /** Puts the engine's own sentence at the field it is about. */
     private function refuse(PromotionRefused $e): void
     {
@@ -503,7 +550,7 @@ final class Edit extends Component
             default => 'page',
         };
         $gone = $e->reason === PromotionRefused::CUSTOMER_NOT_FOUND ? $this->gone() : '';
-        $this->refused[$field] = $gone === '' ? $e->text() : PromotionText::say('customers_gone', ['names' => $gone]);
+        $gone === '' ? $this->refused[$field] = $e->text() : $this->refused['gone'] = PromotionText::say('customers_gone', ['names' => $gone]);
     }
 
     /** The names of the customers put on the list here who are no longer on the platform. */
