@@ -222,9 +222,13 @@ final readonly class SitemapRoutes
     /** @return list<array{path: string, title: string, ends: string|null}> read along the index of the news lists */
     private function newestPosts(string $locale, int $limit): array
     {
-        // without the posts the website's plan hides, before each limit: they never take the place of an open one
-        $open = fn (): Builder => $this->openEntries()->whereRaw("entries.type = 'post'")->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query));
+        // without the posts the website's plan hides and the documents of a section that is off, before each
+        // limit: they never take the place of an open one
+        $documents = app(LegalDocumentSection::class);
+        $open = fn (): Builder => $this->openEntries()->whereRaw("entries.type = 'post'")->whereRaw(...$documents->openEntry('entries.id'))
+            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query));
         $written = $this->writtenIn(EntryTranslation::query(), 'entry_id', $locale)
+            ->whereRaw(...$documents->openEntry('entry_translations.entry_id'))
             ->when(app(HiddenSections::class)->postsSql()[0] !== '', fn (Builder $words) => $words
                 ->whereExists(Entry::query()->whereColumn('entries.id', 'entry_translations.entry_id')->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))->toBase()));
         $candidates = $open()
@@ -260,6 +264,7 @@ final readonly class SitemapRoutes
     {
         // the two kinds of category by name, so the index leaves the tags (there may be very many) unread
         $candidates = Taxonomy::query()->whereIn('taxonomies.vocabulary', CategoryScopes::AXES)
+            ->whereRaw(...app(LegalDocumentSection::class)->openCategory('taxonomies.id'))
             ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptCategories($query))
             ->orderByRaw('nlevel(taxonomies.path), taxonomies.position, taxonomies.id')->limit(self::EXAMINE)
             ->select(['taxonomies.id', 'taxonomies.position'])->selectRaw('nlevel(taxonomies.path) as level, null::timestamptz as expires_at')->toBase();
