@@ -14,8 +14,8 @@ use App\Modules\Tenancy\Entitlement\Entitlement;
 /**
  * The public address of the current site's product list, or null when it has none: the site must
  * be entitled to products, have a products section built on a category with an address in that
- * language, and at least one published product (the storefront lists products on that category
- * only then — before that it lists posts). The address is built like every storefront link
+ * language, and at least one published product the website lists
+ * (CatalogMode::listed(); the storefront lists products on that category only then — before that it lists posts). The address is built like every storefront link
  * (the site route + PathBuilder's language prefix).
  *
  * A SCOPED binding: each answer is worked out at most once per site for one request or job and
@@ -64,15 +64,20 @@ final class ProductIndexLink
         return $this->roots[$site];
     }
 
-    /** Whether the site has at least one published product. */
+    /** Whether the site has at least one published product in its lists. */
     public function hasPublishedProducts(): bool
     {
         $site = $this->site();
         if ($site === null) {
-            return Product::query()->where('status', 'published')->exists();
+            return $this->anyListed();
         }
 
-        return $this->published[$site] ??= Product::query()->where('status', 'published')->exists();
+        return $this->published[$site] ??= $this->anyListed();
+    }
+
+    private function anyListed(): bool
+    {
+        return app(CatalogMode::class)->listed(Product::query())->where('status', 'published')->exists();
     }
 
     private function resolve(string $locale): ?string

@@ -2,8 +2,10 @@
 
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\CatalogMode;
+use App\Modules\Catalog\Support\ProductIndexLink;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\PathBuilder;
+use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
@@ -258,4 +260,46 @@ it('adds no query to a product page, a list or a block, whatever is chosen', fun
     offerSettings($site, 'commerce', ['stock_count' => true, 'contact_label' => ['vi' => 'Hỏi giá']]);
 
     expect(array_map($cost, $paths))->toBe($before);
+});
+
+it('lets the edge keep a page only until a sale that has not started yet begins', function (): void {
+    $site = offerSite();
+    offerSettings($site, 'commerce');
+    $this->travelTo(CarbonImmutable::parse('2026-10-20 02:00', 'UTC'));
+    app(Tenancy::class)->enter($site, fn () => Product::query()->where('sku', 'KH-001')->first()?->update(['sale_price' => 990000, 'sale_starts_at' => now()->addMinutes(2)]));
+
+    foreach (['/khuon-con', '/san-pham', '/khoi'] as $path) {
+        offerFresh();
+        $response = $this->get('http://mau.platform.test'.$path)->assertOk();
+        expect((string) $response->getContent())->not->toContain('990.000');
+        preg_match('/s-maxage=(\d+)/', (string) $response->headers->get('Cache-Control'), $kept);
+        expect((int) ($kept[1] ?? 0))->toBeGreaterThan(0)->toBeLessThanOrEqual(120);
+    }
+
+    $this->travel(3)->minutes();
+    expect(offerGet('/khuon-con'))->toContain("990.000\u{00A0}₫");
+});
+
+it('prints the second language\'s own button words on that language\'s page', function (): void {
+    $site = offerSite();
+    app(Tenancy::class)->enter($site, function (): void {
+        SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+        $product = Product::query()->where('sku', 'KH-001')->firstOrFail();
+        $product->translations()->create(['locale' => 'en', 'name' => 'Mould in stock', 'slug' => 'mould-in']);
+        app(RouteSync::class)->syncProduct($product->id, null, 'en', 'mould-in');
+    });
+    offerSettings($site, null, ['contact_label' => ['vi' => 'Hỏi giá', 'en' => 'Ask us']]);
+
+    expect(offerGet('/en/mould-in'))->toContain('>Ask us</a>')->not->toContain('Hỏi giá')
+        ->and(offerGet('/khuon-con'))->toContain('>Hỏi giá</a>')->not->toContain('Ask us');
+});
+
+it('leads to no product list when every product is sold out and hidden', function (): void {
+    $site = offerSite();
+    app(Tenancy::class)->enter($site, fn () => Product::query()->update(['stock' => 0]));
+    offerSettings($site, 'commerce', ['out_of_stock' => 'show']);
+    app(Tenancy::class)->enter($site, fn () => expect(app(ProductIndexLink::class)->hasPublishedProducts())->toBeTrue());
+
+    offerSettings($site, null, ['out_of_stock' => 'hide']);
+    app(Tenancy::class)->enter($site, fn () => expect(app(ProductIndexLink::class)->hasPublishedProducts())->toBeFalse());
 });

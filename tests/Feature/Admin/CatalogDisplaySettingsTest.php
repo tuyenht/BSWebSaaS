@@ -86,7 +86,7 @@ it('does not keep the standard words as the site\'s own', function (): void {
 it('asks for the button words of the default language and shows that language', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         displayPage()->set('contactLabel.vi', '   ')->call('setLang', 'en')->call('save')
-            ->assertHasErrors('contactLabel.vi')->assertSet('lang', 'vi')->assertSee(__('catalog.contact_label_required'));
+            ->assertHasErrors('contactLabel.vi')->assertSet('lang', 'vi')->assertSee(__('catalog.contact_label_required', ['button' => __('storefront.request_quote', [], 'vi')]));
     });
     expect(displayStored())->toBeNull();
 });
@@ -117,5 +117,34 @@ it('puts everything back with the section\'s reset, and undoes it', function ():
         displayPage()->set('mode', 'commerce')->set('stockCount', true)->call('save');
         displayPage()->call('restoreDefaults')->assertSet('stockCount', false)->assertSet('mode', 'brochure')
             ->call('undoRestore')->assertSet('stockCount', true)->assertSet('mode', 'commerce');
+    });
+});
+
+it('keeps the button words of a language that is turned off when the page is saved', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        displayPage()->set('contactLabel.en', 'Ask us')->call('save')->assertHasNoErrors();
+        SiteLocale::query()->where('locale', 'en')->update(['enabled' => false]);
+    });
+    app()->forgetScopedInstances();
+
+    app(Tenancy::class)->enter(1, function (): void {
+        displayPage()->set('contactLabel.vi', 'Hỏi giá')->call('save')->assertHasNoErrors();
+    });
+
+    expect(displayStored()['contact_label'])->toEqual(['en' => 'Ask us', 'vi' => 'Hỏi giá']);
+});
+
+it('quotes the button by the words the website prints', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $standard = __('storefront.request_quote', [], 'vi');
+        displayPage()
+            ->assertSee(__('catalog.reference_price_help', ['button' => $standard]))
+            ->assertSee(__('catalog.mode_brochure_desc', ['button' => $standard]))
+            ->set('contactLabel.vi', 'Hỏi giá')
+            ->assertSee(__('catalog.reference_price_help', ['button' => 'Hỏi giá']))
+            // with a reference price the presenting card no longer says prices are hidden
+            ->set('referencePrice', true)
+            ->assertSee(__('catalog.mode_brochure_desc_priced', ['button' => 'Hỏi giá']))
+            ->assertDontSee(__('catalog.mode_brochure_desc', ['button' => 'Hỏi giá']));
     });
 });

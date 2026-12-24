@@ -96,7 +96,7 @@ final class CatalogSettings extends Component
             $rules["contactLabel.{$locale}"] = [$locale === $default ? 'required' : 'nullable', 'string', 'max:'.CatalogMode::LABEL_MAX];
         }
         $this->validate($rules, [
-            'contactLabel.*.required' => __('catalog.contact_label_required'),
+            'contactLabel.*.required' => __('catalog.contact_label_required', ['button' => self::standardLabel($default)]),
             'contactLabel.*.max' => __('catalog.contact_label_max', ['max' => CatalogMode::LABEL_MAX]),
         ]);
 
@@ -106,7 +106,9 @@ final class CatalogSettings extends Component
             'stock_count' => $this->stockCount,
             'out_of_stock' => $this->outOfStock,
             // the standard words are not kept as the site's own: they go on following the website's texts
-            'contact_label' => array_filter($this->contactLabel, fn (string $label, string $locale): bool => $label !== '' && $label !== self::standardLabel($locale), ARRAY_FILTER_USE_BOTH),
+            // the words of a language the site has turned off are not on this page: they stay as saved
+            'contact_label' => array_diff_key(app(CatalogMode::class)->display()['contact_label'], $this->contactLabel)
+                + array_filter($this->contactLabel, fn (string $label, string $locale): bool => $label !== '' && $label !== self::standardLabel($locale), ARRAY_FILTER_USE_BOTH),
         ]);
         // A site with no products tab to switch (no header setting) keeps its settings untouched.
         app(ProductsTabSwitch::class)->set($this->drawerProducts);
@@ -141,6 +143,8 @@ final class CatalogSettings extends Component
             'langBar' => LangBar::items($rows, $locales, $default, app(SiteLocale::class)->public(), $this->lang, 1, static fn (): string => '#'),
             'labelRequired' => $this->lang === $default,
             'labelStandard' => self::standardLabel($this->lang),
+            // the button as visitors of the default language will read it, from what is typed now
+            'button' => $this->labels()[$default] ?: self::standardLabel($default),
             'productsTabAvailable' => app(ProductsTabSwitch::class)->available(),
             'changes' => $this->unsavedCount(),
             'stamp' => $this->stampText(),

@@ -514,3 +514,55 @@ it('shows a sale start another tab changed once this tab saves without touching 
             ->and($product->fresh()->sale_starts_at?->utc()->format('Y-m-d H:i'))->toBe('2026-11-25 01:00');
     });
 });
+
+/** @param array<string, mixed> $display */
+function priceDisplay(array $display): void
+{
+    SiteSetting::query()->updateOrCreate(['group_name' => 'catalog', 'key' => 'display'], ['value' => $display]);
+}
+
+it('opens the price card on a presenting website that shows a reference price, and says nothing is hidden', function (): void {
+    $user = priceManager();
+    $ulid = app(Tenancy::class)->enter(1, function (): string {
+        priceDisplay(['reference_price' => true, 'contact_label' => ['vi' => 'Hỏi giá']]);
+
+        return priceProduct(['price' => 1250000, 'sale_price' => 1090000, 'stock' => 3, 'status' => 'published', 'published_at' => now()])->ulid;
+    });
+
+    $this->actingAs($user)->get("http://a.test/admin/catalog/{$ulid}/edit")->assertOk()
+        ->assertDontSee('khách không thấy giá')
+        ->assertDontSee('Mở khối giá')
+        ->assertSee('Khách thấy:')
+        ->assertSee('Có — kèm giá 1.090.000 ₫ (khuyến mãi)')
+        ->assertSee('Đang áp dụng: khách thấy 1.090.000 ₫, giá gốc gạch ngang.')
+        // stock still follows the mode: a presenting website shows none
+        ->assertSee(__('catalog.ed.stock_hint_unshown'))
+        ->assertDontSee('website hiện “Hết hàng”');
+});
+
+it('never says visitors see a price on a website that shows none', function (): void {
+    $user = priceManager();
+    $ulid = app(Tenancy::class)->enter(1, fn (): string => priceProduct(['price' => 1250000, 'sale_price' => 1090000, 'status' => 'published', 'published_at' => now()])->ulid);
+
+    $this->actingAs($user)->get("http://a.test/admin/catalog/{$ulid}/edit")->assertOk()
+        ->assertSee('Mở khối giá')
+        ->assertDontSee('Khách thấy:')
+        ->assertDontSee('Đang áp dụng')
+        ->assertSee('Có — không kèm giá, nút “Yêu cầu báo giá”');
+});
+
+it('says under the stock what the website does with it', function (array $display, array $shown): void {
+    $user = priceManager();
+
+    app(Tenancy::class)->enter(1, function () use ($user, $display, $shown): void {
+        sellingSite();
+        priceDisplay($display);
+        $words = Livewire::actingAs($user)->test(Editor::class, ['ulid' => priceProduct()->ulid])->get('stockWords');
+
+        expect($words)->toBe(array_map(fn (string $key): string => __('catalog.ed.'.$key), $shown));
+    });
+})->with([
+    'listed, plain' => [[], ['none' => 'stock_hint_none', 'out' => 'stock_hint_out', 'in' => 'stock_hint_in']],
+    'hidden when out' => [['out_of_stock' => 'hide'], ['none' => 'stock_hint_hide_none', 'out' => 'stock_hint_hide', 'in' => 'stock_hint_in']],
+    'number left' => [['stock_count' => true], ['none' => 'stock_hint_none', 'out' => 'stock_hint_out', 'in' => 'stock_hint_count']],
+]);

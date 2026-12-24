@@ -50,7 +50,7 @@
                                     @endif
                                 </span>
                             </span>
-                            <span class="text-small leading-normal text-text-muted">{{ __('catalog.mode_'.$m.'_desc') }}</span>
+                            <span class="text-small leading-normal text-text-muted">{{ __('catalog.mode_'.$m.($m === 'brochure' && $referencePrice ? '_desc_priced' : '_desc'), ['button' => $button]) }}</span>
                         </label>
                     @endforeach
                 </div>
@@ -65,7 +65,7 @@
                 <div class="flex items-start justify-between gap-4" wire:key="cs-ref">
                     <div class="flex min-w-0 flex-col gap-1">
                         <span id="cs-ref-l" class="text-[calc(0.8125rem+var(--user-text-boost))] font-medium text-text-strong">{{ __('catalog.reference_price_label') }}</span>
-                        <span id="cs-ref-h" class="text-caption text-text-muted">{{ __('catalog.reference_price_help') }}</span>
+                        <span id="cs-ref-h" class="text-caption text-text-muted">{{ __('catalog.reference_price_help', ['button' => $button]) }}</span>
                     </div>
                     <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $referencePrice ? 'true' : 'false' }}" aria-labelledby="cs-ref-l" aria-describedby="cs-ref-h"
                             wire:click="$toggle('referencePrice')"></button>

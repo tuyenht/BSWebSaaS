@@ -105,6 +105,12 @@ final readonly class CatalogMode
         return $this->display()['contact_label'][$locale] ?? null;
     }
 
+    /** The words the website's product button has in $locale: the site's own, else the standard ones. */
+    public function buttonWords(string $locale): string
+    {
+        return $this->contactLabel($locale) ?? Cast::string(__('storefront.request_quote', [], $locale));
+    }
+
     /**
      * Narrow a read of products to the ones the website lists. Nothing is added unless the site
      * hides what is out of stock.
