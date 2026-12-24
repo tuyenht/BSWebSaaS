@@ -1,8 +1,11 @@
 <?php
 
+use const Dom\HTML_NO_DEFAULT_NS;
+
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\Builder\BoundSources;
 use App\Modules\Admin\Support\Builder\PageTexts;
+use App\Modules\Admin\Support\Builder\WordMarks;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Identity\Models\User;
@@ -10,6 +13,9 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Rendering\BlockRenderer;
+use Dom\HTMLDocument;
+use Dom\XPath;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
@@ -61,6 +67,150 @@ function typeOnPageCategory(string $name, string $slug, ?string $section = null,
     return $category->fresh() ?? $category;
 }
 
+/**
+ * What a visitor reads in $html, as the builder's frame does (sf-builder-bridge.js): each text that names
+ * the field it was drawn from, by that field, and the words the page says by itself.
+ *
+ * @return array{fields: array<string, string>, own: list<string>}
+ */
+function typeOnPageWords(string $html): array
+{
+    $page = HTMLDocument::createFromString('<!doctype html><body>'.$html, LIBXML_NOERROR | HTML_NO_DEFAULT_NS);
+    $fields = [];
+    $own = [];
+    foreach ((new XPath($page))->query('//body//text()[not(ancestor::script or ancestor::style or ancestor::noscript)]') as $node) {
+        $text = (string) $node->textContent;
+        $words = trim((string) preg_replace('/\x{2063}[\x{FE00}-\x{FE0F}]+\x{2063}/u', '', $text));
+        if ($words === '') {
+            continue;
+        }
+        if (preg_match('/\x{2063}([\x{FE00}-\x{FE0F}]+)\x{2063}/u', $text, $mark) === 1) {
+            $half = array_map(fn (string $c): string => dechex(mb_ord($c, 'UTF-8') - 0xFE00), mb_str_split($mark[1], 1, 'UTF-8'));
+            $fields[(string) hex2bin(implode('', $half))] = $words;
+        } else {
+            $own[] = $words;
+        }
+    }
+
+    return ['fields' => $fields, 'own' => $own];
+}
+
+/**
+ * Blocks whose page says something by itself, each with a field that holds the same words and is not drawn:
+ * the block, the words the theme says, the fields the page does draw.
+ *
+ * @return array<string, array{0: array{type: string, props: array<string, mixed>}, 1: list<string>, 2: list<string>}>
+ */
+function typeOnPageOwnWords(): array
+{
+    $t = fn (string $key): string => trim((string) __('storefront.'.$key));
+    $plan = ['name' => 'Gói A', 'cta_label' => $t('pricing_contact')];
+    $map = 'https://www.google.com/maps/embed?pb=1';
+
+    return [
+        'a plan with no price' => [
+            ['type' => 'pricing', 'props' => ['heading' => 'Giá', 'plans' => [$plan, ['name' => 'Gói B', 'price' => 1000, 'unit' => 'tháng']]]],
+            [$t('pricing_contact')], ['heading', 'plans.0.name', 'plans.1.name', 'plans.1.unit'],
+        ],
+        'contact cards with no labels of their own' => [
+            ['type' => 'contact', 'props' => ['variant' => 'cards', 'phone' => '0900000000', 'zalo' => '0900000000', 'email' => 'a@example.test', 'address' => 'Số 1', 'map_embed' => $map, 'note' => $t('contact_phone')]],
+            [$t('contact_info'), $t('contact_phone'), $t('contact_zalo_cta'), 'Zalo', $t('contact_email'), $t('contact_address'), $t('new_tab'), $t('map_show'), $t('map_loads_on_click'), $t('map_open_google'), '0900000000', 'a@example.test'],
+            ['address'],
+        ],
+        'a contact list with no Zalo label' => [
+            ['type' => 'contact', 'props' => ['zalo' => '0900000000', 'zalo_label' => ' ', 'hours' => 'Zalo']], ['Zalo', $t('new_tab')], [],
+        ],
+        'the link of a card' => [
+            ['type' => 'features', 'props' => ['variant' => 'icon-cards', 'items' => [['title' => 'Phay', 'text' => 'Nhanh', 'url' => '/phay']]]],
+            [$t('view_detail')], ['items.0.title', 'items.0.text'],
+        ],
+        'a button with no link' => [
+            ['type' => 'hero', 'props' => ['heading' => 'Chào', 'cta_label' => 'Gọi ngay', 'cta2_label' => 'Xem', 'cta2_url' => '/xem']], [], ['heading', 'cta2_label'],
+        ],
+        'the button of a call to action that opens a new tab' => [
+            ['type' => 'cta', 'props' => ['heading' => 'Chào', 'button_label' => 'Mở', 'button_url' => 'https://example.test/x']], [], ['heading', 'button_label'],
+        ],
+        'the first letter of a name' => [
+            ['type' => 'team', 'props' => ['heading' => 'A', 'members' => [['name' => 'An', 'role' => 'Thợ']]]], ['A'], ['heading', 'members.0.name', 'members.0.role'],
+        ],
+        'the first letter of who said it' => [
+            ['type' => 'testimonial', 'props' => ['heading' => 'B', 'items' => [['quote' => 'Tốt', 'name' => 'Bình']]]], ['B'], ['heading', 'items.0.quote', 'items.0.name'],
+        ],
+        'steps numbered by the style sheet' => [
+            ['type' => 'process', 'props' => ['heading' => 'Các bước', 'steps' => [['title' => '1', 'text' => 'Gửi'], ['title' => 'Hai', 'text' => 'Nhận'], ['title' => 'Ba', 'text' => 'Xong']]]], [],
+            ['heading', 'steps.0.title', 'steps.0.text', 'steps.1.title', 'steps.1.text', 'steps.2.title', 'steps.2.text'],
+        ],
+        'several lines drawn as a list' => [
+            ['type' => 'pricing', 'props' => ['plans' => [['name' => 'A', 'price' => 1, 'features' => "Một\nHai"], ['name' => 'B', 'price' => 2, 'features' => 'Ba']]]], ['Một'], ['plans.0.name', 'plans.0.features', 'plans.1.name', 'plans.1.features'],
+        ],
+        'a list of posts with no post' => [
+            ['type' => 'entry_grid', 'props' => ['heading' => 'Bài', 'variant' => 'news-cards', 'view_all_label' => $t('no_content')]], [$t('no_content')], ['heading'],
+        ],
+        'a list of jobs with no job' => [
+            ['type' => 'entry_grid', 'props' => ['heading' => 'Việc', 'variant' => 'job', 'link_label' => $t('no_jobs')]], [$t('no_jobs')], ['heading'],
+        ],
+        'a list of jobs with its own words for none' => [
+            ['type' => 'entry_grid', 'props' => ['variant' => 'job', 'empty_text' => 'Chưa tuyển', 'view_all_label' => 'Chưa tuyển']], [], ['empty_text'],
+        ],
+        'a page title' => [
+            ['type' => 'page_header', 'props' => ['title' => 'Giới thiệu', 'subtitle' => 'Từ 1999']], [], ['title', 'subtitle'],
+        ],
+    ];
+}
+
+it('names the field of every text drawn from one, and none for what the theme says by itself', function (): void {
+    $marks = app(WordMarks::class);
+    $renderer = app(BlockRenderer::class);
+
+    app(Tenancy::class)->enter(1, function () use ($marks, $renderer): void {
+        foreach (typeOnPageOwnWords() as $case => [$block, $own, $fields]) {
+            $marked = $renderer->render(['blocks' => $marks->put([$block])]);
+            $words = typeOnPageWords($marked);
+            $shown = array_keys($words['fields']);
+            sort($shown);
+            sort($fields);
+
+            expect($shown)->toBe($fields, $case);
+            foreach ($own as $text) {
+                expect($words['own'])->toContain($text);
+            }
+            // a text says its field's value, or only the last line of a value drawn line by line (which the
+            // builder then does not take for the field)
+            foreach ($words['fields'] as $path => $text) {
+                expect((string) data_get($block['props'], $path))->toEndWith($text);
+            }
+            expect(typeOnPageWords($renderer->render(['blocks' => [$block]]))['fields'])->toBe([], $case);
+        }
+    });
+});
+
+it('names the fields in the builder’s frame only: not in the plain preview, a visitor’s page or what is saved', function (): void {
+    $editor = User::factory()->create();
+    $blocks = [['type' => 'hero', 'props' => ['heading' => 'Chào bạn', 'subheading' => 'Giao đúng hẹn']]];
+    $ulid = app(Tenancy::class)->enter(1, function () use ($editor, $blocks): string {
+        grantRole($editor, 'editor', ['entries.view', 'entries.create', 'entries.edit.any']);
+        $entry = Entry::query()->create(['type' => 'page', 'status' => 'published', 'published_at' => now()->subDay(), 'author_id' => $editor->id, 'meta' => []]);
+        $entry->translations()->create(['locale' => 'vi', 'title' => 'Giới thiệu', 'slug' => 'gioi-thieu', 'status' => 'published', 'body' => ['blocks' => $blocks]]);
+
+        return $entry->ulid;
+    });
+    app(TeamContext::class)->forget();
+
+    $frame = (string) $this->actingAs($editor->fresh())->post("http://a.test/admin/content/{$ulid}/builder-preview", [
+        'locale' => 'vi', 'title' => 'Giới thiệu', 'blocks' => json_encode($blocks, JSON_THROW_ON_ERROR), 'nonce' => str_repeat('0', 32),
+    ])->assertOk()->getContent();
+
+    expect($frame)->toContain('Chào bạn'.WordMarks::of('heading'), 'Giao đúng hẹn'.WordMarks::of('subheading'));
+
+    app()->forgetScopedInstances();
+    app(TeamContext::class)->forget();
+    $public = (string) $this->get('http://a.test/gioi-thieu')->getContent();
+    $saved = app(Tenancy::class)->enter(1, fn (): string => json_encode(Entry::query()->where('ulid', $ulid)->firstOrFail()->translations()->firstOrFail()->body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+
+    expect($public)->not->toContain("\u{2063}")
+        ->and($saved)->toContain('Chào bạn')->not->toContain("\u{2063}");
+});
+
 it('lists the plain words of each block, never a link, formatted text, a code, a number or its unit', function (): void {
     $texts = typeOnPageTexts();
 
@@ -104,9 +254,17 @@ it('says where the cards of a list come from and links to the posts list of its 
             ['type' => 'entry_grid', 'props' => ['taxonomy_key' => $news->ulid]],
             ['type' => 'entry_grid', 'props' => ['taxonomy_key' => $loose->ulid]],
             ['type' => 'entry_grid', 'props' => ['taxonomy_key' => str_repeat('0', 26)]],
+            ['type' => 'entry_grid', 'props' => ['heading' => 'x']],
+            ['type' => 'entry_grid', 'props' => ['taxonomy_slug' => 'tin-tuc']],
+            ['type' => 'entry_grid', 'props' => ['taxonomy_slug' => 'khong-co']],
         ], 'vi');
 
-        expect(array_keys($of))->toBe([1, 2, 3, 4, 5])
+        // a grid with no category, or one that is gone, shows no card: there is nothing to say of it
+        expect(array_keys($of))->toBe([1, 2, 3, 4, 7])
+            // the newest posts have no source to change
+            ->and(array_column($of, 'field'))->toBe([null, 'taxonomy_key', 'taxonomy_key', 'taxonomy_key', 'taxonomy_key'])
+            // an older grid names its category by its slug
+            ->and($of[7]['src'])->toContain('chuyên mục «Tin tức»')
             ->and($of[1]['src'])->toContain('các bài mới nhất của website')
             ->and($of[1]['edit'])->toBe('Sửa bài trong Bài viết')
             ->and($of[1]['url'])->toBe(route('admin.entries.index', ['section' => 'posts']))
@@ -115,9 +273,36 @@ it('says where the cards of a list come from and links to the posts list of its 
             ->and($of[2]['url'])->toBe(route('admin.entries.index', ['section' => 'posts', 'cat' => [$jobs->ulid]]))
             ->and($of[3]['url'])->toBe(route('admin.entries.index', ['section' => 'posts']))
             // a category of no section has no posts list to open
-            ->and($of[4]['url'])->toBeNull()
-            // a category that is gone: the block's own default, never a name or a key
-            ->and($of[5]['src'])->toContain('các bài mới nhất của website');
+            ->and($of[4]['url'])->toBeNull();
+    });
+});
+
+it('says what a product grid shows, by its own source', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.create', 'entries.edit.any']);
+        $this->actingAs($editor->fresh());
+        $category = Taxonomy::query()->create(['vocabulary' => 'product_cat', 'position' => 0]);
+        $category->translations()->create(['locale' => 'vi', 'name' => 'Trục vít', 'slug' => 'truc-vit']);
+        $key = $category->fresh()?->ulid;
+        $said = [
+            ['các sản phẩm mới nhất của website', []],
+            // a category kept from before the source was changed is not what the grid shows
+            ['các sản phẩm mới nhất của website', ['source' => 'latest', 'taxonomy_key' => $key]],
+            ['danh sách sản phẩm của website', ['sort' => 'oldest']],
+            ['danh mục «Trục vít»', ['source' => 'category', 'taxonomy_key' => $key]],
+            ['các sản phẩm đã chọn tay', ['source' => 'picked', 'product_keys' => [str_repeat('0', 26)]]],
+        ];
+        $grids = array_map(fn (array $row): array => ['type' => 'product_grid', 'props' => $row[1]], $said);
+        $grids[] = ['type' => 'product_grid', 'props' => ['source' => 'category']];
+        $of = app(BoundSources::class)->of($grids, 'vi');
+
+        expect(array_keys($of))->toBe([0, 1, 2, 3, 4])
+            ->and(array_unique(array_column($of, 'field')))->toBe(['source']);
+        foreach ($said as $i => [$words]) {
+            expect($of[$i]['src'])->toContain($words);
+        }
     });
 });
 
@@ -132,7 +317,7 @@ it('gives no link to a list the member may not see', function (): void {
 
         expect($of[0]['url'])->toBeNull()
             ->and($of[1]['url'])->toBeNull()
-            ->and($of[1]['src'])->toContain('danh sách sản phẩm của website');
+            ->and($of[1]['src'])->toContain('các sản phẩm mới nhất của website');
     });
 });
 
@@ -147,7 +332,7 @@ it('never names another website’s category', function (): void {
         $of = app(BoundSources::class)->of([['type' => 'entry_grid', 'props' => ['taxonomy_key' => $theirs->ulid]]], 'vi');
 
         expect(json_encode($of, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR))->not->toContain('Bí mật', $theirs->ulid)
-            ->and($of[0]['url'])->toBeNull();
+            ->and($of)->toBe([]);
     });
 });
 

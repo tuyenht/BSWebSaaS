@@ -1,6 +1,6 @@
 {{-- «Nội dung lấy tự động» (board 27:614, .pb3-bpop): over the page at the card clicked, for a block whose
      cards the website fills by itself: where they come from (BoundSources), its list in a new tab for a
-     member who may see it, and the field that picks the source. Alpine part: admin-builder-type.js
+     member who may see it, and the field that picks the source (no button for a kind without one). Alpine part: admin-builder-type.js
      (pop). --}}
 <template x-if="pop">
     <div class="pb-pop" x-ref="pop" x-bind:style="{ top: pop.top + 'px' }" role="dialog" aria-label="{{ __('entries.pb.bd_title') }}" x-on:click.outside="popOff(false)" data-pb-pop>
@@ -17,9 +17,11 @@
                     <x-bs-admin::icon name="ri-file-edit" class="size-[calc(0.9375rem+var(--user-text-boost)*0.5)] shrink-0" /><span x-text="pop.edit"></span><span class="sr-only"> {{ __('storefront.new_tab') }}</span>
                 </a>
             </template>
-            <button type="button" class="pb-ib" x-on:click="popSource()" data-pb-pop-source>
-                <x-bs-admin::icon name="ri-folder-transfer" class="size-[calc(0.9375rem+var(--user-text-boost)*0.5)] shrink-0" />{{ __('entries.pb.bd_source') }}
-            </button>
+            <template x-if="pop.field">
+                <button type="button" class="pb-ib" x-on:click="popSource()" data-pb-pop-source>
+                    <x-bs-admin::icon name="ri-folder-transfer" class="size-[calc(0.9375rem+var(--user-text-boost)*0.5)] shrink-0" />{{ __('entries.pb.bd_source') }}
+                </button>
+            </template>
         </div>
     </div>
 </template>

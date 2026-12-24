@@ -25,7 +25,7 @@
     }
     $pbSay['pick'] = __('entries.pb.pick');
     // typing on the page itself: the words of an emptied text and which fields are plain words
-    foreach (['ie_title', 'ie_sub', 'ie_desc', 'ie_cta', 'ie_cta2', 'ie_para', 'ie_label', 'ie_all', 'ie_any', 'ie_kept'] as $pbKey) {
+    foreach (['ie_title', 'ie_sub', 'ie_desc', 'ie_cta', 'ie_cta2', 'ie_para', 'ie_label', 'ie_all', 'ie_any', 'ie_kept', 'ie_lost'] as $pbKey) {
         $pbSay[$pbKey] = __('entries.pb.'.$pbKey);
     }
     $pbCfg = ['preview' => $builder['preview'], 'say' => $pbSay, 'lib' => $pbLib, 'texts' => \App\Modules\Admin\Support\Builder\PageTexts::of($schemas)];

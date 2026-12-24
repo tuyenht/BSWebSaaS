@@ -1841,6 +1841,7 @@ test('a step or a delete whose call did not come back says so in plain words; a 
     // refused because the page changed meanwhile (another change landed first): a redo says it could not
     // be redone, an undo that it could not be undone
     b.$wire.restoreLayout = async () => {
+        b.$wire.blocks = [...b.$wire.blocks, { type: 'faq', props: {} }];
         b.$wire.layoutVersion++;
 
         return null;

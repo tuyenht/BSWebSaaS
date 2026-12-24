@@ -11,40 +11,45 @@ import { emptyKey, fieldOf, inputOf, typeable, typeShape } from '../../resources
 const ORIGIN = 'https://site.test';
 const NONCE = 'a'.repeat(32);
 const TEXTS = ['heading', 'cta_label', 'items.*.title', 'items.*.text', 'paragraphs.*'];
+// the mark the server puts after a field's words in the builder's frame (WordMarks)
+const mark = (path) => '\u2063' + Array.from(Buffer.from(path).toString('hex'), (h) => String.fromCharCode(0xfe00 + Number.parseInt(h, 16))).join('') + '\u2063';
 const wait = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 
 test('the words of one plain-text field, and only those, name that field', () => {
     const props = { heading: '  Về chúng tôi\r\nHôm nay ', cta_label: 'Liên hệ', cta_url: '/lien-he', html: '<p>Đậm</p>', kind: 'Lạ', count: 12, items: [{ title: 'A', text: 'x' }, { title: 'B', text: 'y' }] };
-    const of = (text, at = 0, n = 1) => fieldOf(props, TEXTS, { text, at, of: n });
-    assert.equal(of('Liên hệ'), 'cta_label');
-    assert.equal(of('Về chúng tôi\nHôm nay'), 'heading', 'spaces around it and the kind of line end do not count');
-    assert.equal(of('B'), 'items.1.title');
-    assert.equal(of('Liên'), null, 'a part of a field is not the field');
-    assert.equal(of('liên hệ'), null);
-    assert.equal(of('/lien-he'), null, 'a link address');
-    assert.equal(of('Đậm'), null, 'formatted text');
-    assert.equal(of('Lạ'), null, 'a value that is not a text field');
-    assert.equal(of('12'), null, 'a number');
-    assert.equal(of(''), null);
-    assert.equal(of('Liên hệ', 0, 2), null, 'the page says it twice, the block holds it once');
-    assert.equal(of('Liên hệ', 0, 0), null);
-    assert.equal(fieldOf(props, undefined, { text: 'Liên hệ', at: 0, of: 1 }), null, 'a block type with no text field');
+    const of = (text, path, n = 1) => fieldOf(props, TEXTS, { text, path, of: n });
+    assert.equal(of('Liên hệ', 'cta_label'), 'cta_label');
+    assert.equal(of('Về chúng tôi\nHôm nay', 'heading'), 'heading', 'spaces around it and the kind of line end do not count');
+    assert.equal(of('B', 'items.1.title'), 'items.1.title');
+    assert.equal(of('Liên', 'cta_label'), null, 'a part of a field is not the field');
+    assert.equal(of('liên hệ', 'cta_label'), null);
+    assert.equal(of('/lien-he', 'cta_url'), null, 'a link address');
+    assert.equal(of('Đậm', 'html'), null, 'formatted text');
+    assert.equal(of('Lạ', 'kind'), null, 'a value that is not a text field');
+    assert.equal(of('12', 'count'), null, 'a number');
+    assert.equal(of('', ''), null);
+    assert.equal(of('Liên hệ', 'cta_label', 2), null, 'the page says it twice');
+    assert.equal(of('Liên hệ', 'cta_label', 0), null);
+    assert.equal(fieldOf(props, undefined, { text: 'Liên hệ', path: 'cta_label', of: 1 }), null, 'a block type with no text field');
 });
 
-test('the same words in several fields: only the items of one list, as many as the page shows, in their order', () => {
+test('words the page says by itself are no field’s, even when a field that is not drawn holds the same', () => {
+    // the server names the field of each text it drew from one (EntryEditorTypeOnPageTest has every such text)
+    const plans = { plans: [{ name: 'Gói A', cta_label: 'Liên hệ' }, { name: 'Gói B', cta_label: '' }] };
+    const texts = ['plans.*.name', 'plans.*.cta_label'];
+    assert.equal(fieldOf(plans, texts, { text: 'Liên hệ', path: '', of: 1 }), null, 'a missing price');
+    assert.equal(fieldOf(plans, texts, { text: 'Liên hệ', path: 'plans.1.cta_label', of: 1 }), null, 'a field that does not hold it');
+    assert.equal(fieldOf(plans, texts, { text: 'Liên hệ', path: 'plans.0.cta_label', of: 1 }), 'plans.0.cta_label', 'the button itself');
+});
+
+test('the same words in two places of the block, on the page or in its values, are no field’s', () => {
     const list = { heading: 'Khác', items: [{ title: 'Xem', text: 'a' }, { title: 'b', text: 'c' }, { title: 'Xem', text: 'd' }] };
-    assert.equal(fieldOf(list, TEXTS, { text: 'Xem', at: 0, of: 2 }), 'items.0.title');
-    assert.equal(fieldOf(list, TEXTS, { text: 'Xem', at: 1, of: 2 }), 'items.2.title');
-    assert.equal(fieldOf(list, TEXTS, { text: 'Xem', at: 0, of: 1 }), null, 'one of them is not on the page');
-    assert.equal(fieldOf(list, TEXTS, { text: 'Xem', at: 0, of: 3 }), null, 'something else on the page says it too');
-    const two = { heading: 'Xem', cta_label: 'Xem', items: [] };
-    assert.equal(fieldOf(two, TEXTS, { text: 'Xem', at: 0, of: 2 }), null, 'two different fields: never a guess');
-    const mixed = { items: [{ title: 'Xem', text: 'Xem' }] };
-    assert.equal(fieldOf(mixed, TEXTS, { text: 'Xem', at: 1, of: 2 }), null);
+    assert.equal(fieldOf(list, TEXTS, { text: 'Xem', path: 'items.0.title', of: 2 }), null);
+    assert.equal(fieldOf(list, TEXTS, { text: 'Xem', path: 'items.0.title', of: 1 }), null, 'one of them is not on the page');
     const other = { heading: 'default', variant: 'default' };
-    assert.equal(fieldOf(other, TEXTS, { text: 'default', at: 0, of: 1 }), null, 'another setting holds the same word');
-    assert.deepEqual(typeable({ ...list, cta_url: '/a', html: '<p>z</p>' }, TEXTS), ['Khác', 'Xem', 'a', 'b', 'c', 'd']);
-    assert.deepEqual(typeable(two, TEXTS), []);
+    assert.equal(fieldOf(other, TEXTS, { text: 'default', path: 'heading', of: 1 }), null, 'another setting holds the same word');
+    assert.deepEqual(typeable({ ...list, cta_url: '/a', html: '<p>z</p>' }, TEXTS), ['Khác', 'a', 'b', 'c', 'd']);
+    assert.deepEqual(typeable({ heading: 'Xem', cta_label: 'Xem', items: [] }, TEXTS), []);
 });
 
 test('an emptied text says what goes there by its field', () => {
@@ -55,7 +60,7 @@ test('an emptied text says what goes there by its field', () => {
     assert.equal(emptyKey('constructor'), 'ie_any');
 });
 
-const ASK = { type: 'text', nonce: NONCE, i: 1, ask: 3, text: 'Xin chào', at: 0, of: 1, card: false, y: 40 };
+const ASK = { type: 'text', nonce: NONCE, i: 1, ask: 3, text: 'Xin chào', path: 'heading', of: 1, card: false, y: 40 };
 
 test('a message about words is believed only in its own shape, from the page on screen', () => {
     const win = {};
@@ -63,8 +68,9 @@ test('a message about words is believed only in its own shape, from the page on 
     const ok = (data, more = {}) => trusted({ origin: ORIGIN, source: win, data, ...more }, ctx) !== null;
     assert.equal(ok(ASK), true);
     assert.equal(ok({ ...ASK, y: -200 }), true, 'a text whose top is above the view');
-    assert.equal(ok({ ...ASK, text: '', at: 0, of: 0, card: true }), true);
-    for (const bad of [{ i: 3 }, { i: '1' }, { ask: 0 }, { ask: 1.5 }, { text: null }, { text: 'x'.repeat(20001) }, { at: 1 }, { at: -1 }, { of: 0 }, { of: 6000 }, { card: 1 }, { y: '4' }, { text: '', at: 0, of: 1 }]) {
+    assert.equal(ok({ ...ASK, text: '', path: '', of: 0, card: true }), true);
+    assert.equal(ok({ ...ASK, path: '' }), true, 'words of no field');
+    for (const bad of [{ i: 3 }, { i: '1' }, { ask: 0 }, { ask: 1.5 }, { text: null }, { text: 'x'.repeat(20001) }, { path: 4 }, { path: null }, { path: 'x'.repeat(301) }, { of: 0 }, { of: 6000 }, { card: 1 }, { y: '4' }, { text: '', path: '', of: 1 }, { text: '', path: 'heading', of: 0 }]) {
         assert.equal(ok({ ...ASK, ...bad }), false, JSON.stringify(bad).slice(0, 60));
     }
     const hint = trusted({ origin: ORIGIN, source: win, data: { ...ASK, hint: { text: 5 } } }, ctx);
@@ -124,6 +130,7 @@ async function page(t, html) {
     };
     tell({ type: 'init', names: ['Banner', 'Lưới'], say: { pick: 'Chọn :name' } });
     tell({ type: 'select', i: 0 });
+    await wait(5); // the part that types is loaded once a block is chosen
     const pick = (i = 0) => doc.querySelector(`.pbx-pick[data-i="${i}"]`);
     const click = (x, y, i = 0) => {
         sent.length = 0;
@@ -152,7 +159,7 @@ async function page(t, html) {
 
     return { w, doc, sent, tell, click, open, type, key, pick, last: (kind) => sent.filter((m) => m.type === kind).at(-1) };
 }
-const HTML = `<main data-r="0,0,1000,1000"><section data-pb-i="0" data-r="0,0,1000,400"><h1 class="t" data-r="0,0,500,50">Xin chào</h1>
+const HTML = `<main data-r="0,0,1000,1000"><section data-pb-i="0" data-r="0,0,1000,400"><h1 class="t" data-r="0,0,500,50">Xin chào${mark('heading')}</h1>
 <p data-r="0,60,500,50">Dòng 1
 Dòng 2</p><a href="/x" data-r="0,120,100,30">Gọi ngay<span class="sr-only"> (mở thẻ mới)</span></a><ul data-r="0,200,900,100"><li data-r="0,200,100,40">Xem</li><li data-r="200,200,100,40">Xem</li></ul>
 <div data-r="0,320,400,40">Một <b data-r="50,320,40,40">hai</b></div></section><section data-pb-i="1" data-r="0,400,1000,100">Khác</section></main>`;
@@ -161,10 +168,11 @@ test('a click on words of the chosen block asks about them; elsewhere it stays t
     const p = await page(t, HTML);
     assert.equal(p.click(10, 410, 1).type, 'select', 'a block not chosen yet is chosen');
     const m = p.click(10, 10);
-    assert.deepEqual({ ...m, hint: undefined }, { type: 'text', i: 0, ask: m.ask, text: 'Xin chào', at: 0, of: 1, card: false, y: 0, hint: undefined, nonce: NONCE });
+    assert.deepEqual({ ...m, hint: undefined }, { type: 'text', i: 0, ask: m.ask, text: 'Xin chào', path: 'heading', of: 1, card: false, y: 0, hint: undefined, nonce: NONCE });
+    assert.equal(p.doc.documentElement.outerHTML.includes('\u2063'), false, 'the marks are out of the page');
     assert.equal(p.click(10, 130).text, 'Gọi ngay', 'the words only a screen reader hears are not part of a button’s');
     const two = p.click(210, 210);
-    assert.deepEqual([two.text, two.at, two.of, two.card], ['Xem', 1, 2, true]);
+    assert.deepEqual([two.text, two.path, two.of, two.card], ['Xem', '', 2, true]);
     assert.equal(p.click(10, 330).type, 'select', 'words around a mark are not one text');
     assert.equal(p.click(900, 390).type, 'select', 'a blank part');
     p.pick().dispatchEvent(new p.w.MouseEvent('click', { bubbles: true, detail: 0 }));
@@ -292,11 +300,72 @@ test('the mouse rings only words the editor said can be typed in', async (t) => 
 
         return p.doc.querySelector('.pbx-ring:not([hidden])') !== null;
     };
-    p.tell({ type: 'texts', i: 0, list: ['Xin chào'] });
+    p.tell({ type: 'texts', i: 0, list: ['Xin chào', 'Gọi ngay', 'Xem'] });
     assert.equal(await over(10, 10), true);
     assert.equal(p.pick().classList.contains('pbx-text'), true);
     assert.equal(await over(10, 70), false);
     assert.equal(p.pick().classList.contains('pbx-text'), false);
+    assert.equal(await over(10, 130), false, 'words of no field');
+    assert.equal(await over(10, 210), false, 'words said twice');
+});
+
+test('the marks are taken out of attributes and texts, and name nothing where two fields share one text', async (t) => {
+    const p = await page(t, `<main data-r="0,0,1000,1000"><section data-pb-i="0" data-r="0,0,1000,400" aria-label="Hai${mark('heading')}"><p data-r="0,0,100,40">Một${mark('a')} – hai${mark('b')}</p>
+<p data-r="0,60,100,40">Ba${mark('items.12.title')}</p></section></main>`);
+    assert.equal(p.doc.querySelector('section').getAttribute('aria-label'), 'Hai');
+    assert.deepEqual([p.click(10, 10).text, p.click(10, 10).path], ['Một – hai', '']);
+    assert.equal(p.click(10, 70).path, 'items.12.title');
+});
+
+test('a click made while the part that types is still loading is answered once it is here, the last one', async (t) => {
+    const p = await page(t, HTML);
+    // a page of its own whose first choice and clicks come in one go
+    p.doc.querySelectorAll('.pbx, [class^="pbx"]').forEach((el) => el.remove());
+    await import(`../../resources/js/sf-builder-bridge.js?type=${++runs}`);
+    p.tell({ type: 'init', names: ['Banner', 'Lưới'], say: { pick: 'Chọn :name' } });
+    p.sent.length = 0;
+    p.tell({ type: 'select', i: 0 });
+    const at = (y) => ({ bubbles: true, cancelable: true, detail: 1, clientX: 10, clientY: y });
+    p.sent.length = 0;
+    p.pick().dispatchEvent(new p.w.MouseEvent('click', at(10)));
+    p.pick().dispatchEvent(new p.w.MouseEvent('click', at(130)));
+    assert.deepEqual(p.sent.filter((m) => m.type === 'text'), [], 'nothing is guessed meanwhile');
+    await wait(10);
+    assert.deepEqual(p.sent.filter((m) => m.type === 'text' || m.type === 'select').map((m) => m.text), ['Gọi ngay']);
+});
+
+test('a newer click keeps its own answer when the older one’s comes first', async (t) => {
+    const p = await page(t, HTML);
+    const one = p.click(10, 10);
+    const two = p.click(10, 130);
+    const good = { type: 'edit', multi: false, max: null, name: '', ph: '' };
+    p.tell({ ...good, ask: one.ask, value: 'Xin chào' });
+    assert.equal(p.doc.querySelector('.pbx-type'), null);
+    assert.deepEqual([p.last('done').ask, p.last('done').back], [one.ask, true]);
+    p.tell({ ...good, ask: two.ask, value: 'Gọi ngay' });
+    assert.equal(p.doc.querySelector('.pbx-type').textContent, 'Gọi ngay');
+});
+
+test('letters put together past the field’s length go from where they were typed, never from the end', async (t) => {
+    const p = await page(t, HTML);
+    const el = p.open(10, 10, { max: 10 });
+    const compose = (text, caret) => {
+        el.dispatchEvent(new p.w.CompositionEvent('compositionstart', { bubbles: true }));
+        el.textContent = text;
+        p.doc.getSelection().collapse(el.firstChild, caret);
+        el.dispatchEvent(new p.w.InputEvent('input', { bubbles: true, isComposing: true }));
+        const said = p.last('typed')?.text;
+        el.dispatchEvent(new p.w.CompositionEvent('compositionend', { bubbles: true }));
+
+        return said;
+    };
+    assert.equal(compose('Xin người chào', 9), undefined, 'nothing cut is said while the word is unfinished');
+    assert.equal(p.last('typed').text, 'Xin n chào');
+    assert.equal(el.textContent, 'Xin n chào');
+    compose('Xin n\u{1f600} chào', 7);
+    assert.equal(el.textContent.length <= 10 && !/[\ud800-\udfff]/.test(el.textContent), true, 'never half a letter');
+    p.key(el, 'Enter');
+    assert.equal(p.last('done').text, 'Xin n chào');
 });
 
 // The editor: a right panel as the form draws it, and the frame's answers given by hand
@@ -323,7 +392,7 @@ function editor(t, { bound = {} } = {}) {
     const marked = [];
     const told = [];
     const win = { postMessage: (m) => told.push(m) };
-    const b = builder({ preview: '/p', say: { ie_kept: 'KEPT' }, lib: {}, texts: { cta: ['heading', 'text', 'items.*.title', 'locked'] } });
+    const b = builder({ preview: '/p', say: { ie_kept: 'KEPT', ie_lost: 'LOST' }, lib: {}, texts: { cta: ['heading', 'text', 'items.*.title', 'locked'] } });
     const field = (path) => w.document.querySelector(`[wire\\:model="blocks.0.props.${path}"]`);
     const props = { heading: 'Cũ', text: 'Một\nHai', cta_url: '/a', items: [{ title: 'Xem' }, { title: 'Xem' }], locked: 'Khoá' };
     const server = { v: 0 };
@@ -375,7 +444,7 @@ function editor(t, { bound = {} } = {}) {
     let ask = 0;
     const from = (data) => b.message({ origin: ORIGIN, source: win, data: { ...data, nonce: NONCE } });
     const click = async (text, more = {}) => {
-        from({ ...ASK, i: 0, ask: ++ask, text, ...more });
+        from({ ...ASK, i: 0, ask: ++ask, text, path: { 'Một\nHai': 'text', Xem: 'items.0.title', Khoá: 'locked', '/a': 'cta_url' }[text] ?? 'heading', ...more });
         await wait(5);
 
         return told.filter((m) => m.type === 'edit' && m.ask === ask).at(-1) ?? null;
@@ -438,12 +507,11 @@ test('a heading is not left empty; another text may be', async (t) => {
     assert.equal(e.props.text, '');
 });
 
-test('the same words twice in a list: the one clicked; a locked field, a link, words of another block: none', async (t) => {
+test('the same words twice in a list, words of no field, a locked field, a link, words of another block: none', async (t) => {
     const e = editor(t);
-    const edit = await e.click('Xem', { at: 1, of: 2 });
-    e.from({ type: 'done', ask: edit.ask, text: 'Hai', back: false });
-    await wait(30);
-    assert.deepEqual(e.props.items.map((x) => x.title), ['Xem', 'Hai']);
+    assert.equal(await e.click('Xem', { of: 2 }), null);
+    assert.equal(await e.click('Xem'), null);
+    assert.equal(await e.click('Cũ', { path: '' }), null);
     assert.equal(await e.click('Khoá'), null);
     assert.equal(await e.click('/a'), null);
     assert.equal(await e.click('Cũ', { i: 1 }), null, 'only the chosen block');
@@ -501,11 +569,81 @@ test('the block moved or its field changed meanwhile: what is typed is written n
     e.from({ type: 'typed', ask: edit.ask, text: 'Nhầm chỗ' });
     e.from({ type: 'done', ask: edit.ask, text: 'Nhầm chỗ', back: false });
     assert.equal(e.props.heading, 'Cũ');
+    assert.equal(e.b.toast.text, 'LOST', 'and the member is told');
+    e.b.toast = null;
     e.b.ids = ['aaaaaa', 'bbbbbb'];
     edit = await e.click('Cũ');
     e.field('heading').value = 'Từ nơi khác';
     e.from({ type: 'typed', ask: edit.ask, text: 'Đè lên' });
     assert.equal(e.field('heading').value, 'Từ nơi khác');
+    e.from({ type: 'done', ask: edit.ask, text: 'Cũ', back: true });
+    assert.equal(e.b.toast, null, 'Escape loses nothing');
+    e.field('heading').value = 'Cũ';
+    edit = await e.click('Cũ');
+    e.field('heading').value = 'Từ nơi khác';
+    e.from({ type: 'typed', ask: edit.ask, text: 'Đè lên' });
+    e.b.typeEnd(null);
+    assert.equal(e.b.toast.text, 'LOST', 'also when the page says nothing more');
+    assert.equal(e.field('heading').value, 'Từ nơi khác');
+});
+
+test('a click made while the words before it are being sent is the one answered', async (t) => {
+    const e = editor(t);
+    e.field('text').value = 'Một\nBa';
+    e.props.text = 'Một\nBa';
+    e.b.dirty = true;
+    const first = e.click('Cũ');
+    const second = e.click('Một\nBa', { path: 'text' });
+    await first;
+    const edit = await second;
+    await wait(20);
+    assert.deepEqual(e.told.filter((m) => m.type === 'edit').map((m) => m.value), ['Một\nBa'], 'the double click’s last');
+    assert.equal(edit.multi, true);
+    assert.equal(e.b.typing.path, 'text');
+    assert.equal(e.b.asking, false);
+});
+
+test('a click made as the one before it was being answered opens once the page has refused that answer', async (t) => {
+    const e = editor(t);
+    const one = await e.click('Cũ');
+    assert.equal(await e.click('Một\nHai'), null);
+    assert.equal(e.b.typing.path, 'heading');
+    e.from({ type: 'done', ask: one.ask, text: '', back: true });
+    await wait(20);
+    assert.equal(e.b.typing.path, 'text');
+    assert.equal(e.props.heading, 'Cũ');
+    assert.equal(e.told.filter((m) => m.type === 'edit').at(-1).ask, e.ask());
+});
+
+test('words typed, saved by themselves, then taken back: no empty step', async (t) => {
+    const e = editor(t);
+    const edit = await e.click('Cũ');
+    e.from({ type: 'typed', ask: edit.ask, text: 'Bỏ' });
+    await e.b.$wire.$commit();
+    await wait(30);
+    e.from({ type: 'done', ask: edit.ask, text: 'Cũ', back: true });
+    await wait(40);
+    assert.equal(e.props.heading, 'Cũ');
+    assert.equal(e.b.hist.past.length, 0);
+    e.b.frames.a.rev = e.b.rev; // the page drawn again meanwhile
+    const again = await e.click('Cũ');
+    e.from({ type: 'done', ask: again.ask, text: 'Mới', back: false });
+    await wait(40);
+    assert.equal(e.b.hist.past.length, 1, 'the next change is a step, and goes back to the words before');
+    assert.equal(JSON.parse(e.b.hist.past[0].json)[0].props.heading, 'Cũ');
+});
+
+test('«Đổi nguồn lấy bài» goes to the field the block’s source is set in', async (t) => {
+    const e = editor(t, { bound: { 0: { src: 'S', edit: 'E', note: 'N', url: null, field: 'source' } } });
+    const pick = e.w.document.createElement('select');
+    pick.setAttribute('wire:model.live', 'blocks.0.props.source');
+    e.w.document.getElementById('pb-right').append(pick);
+    e.w.HTMLElement.prototype.scrollIntoView = () => {};
+    await e.click('Cũ', { card: true });
+    assert.equal(e.b.pop.field, 'source');
+    e.b.popSource();
+    await wait(40);
+    assert.equal(e.w.document.activeElement, pick);
 });
 
 test('right after typing the page still takes clicks; after any other update it waits for the next drawing', async (t) => {

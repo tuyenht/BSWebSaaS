@@ -35,8 +35,9 @@
 //     only choose it; then a heading opens as a text box in its place (name, outline, the field marked), letters
 //     put together by an input method and Vietnamese words land in the panel's own field once, the page is not
 //     drawn again and nothing is sent while typing, Enter ends and sends the field once; Escape puts the old
-//     words back and sends nothing; a button's text is typed without its link opening; the second of two same
-//     texts writes the second item only; a text of several lines keeps its lines and ends when left; a space in
+//     words back and sends nothing; a button's text is typed without its link opening; words said
+//     twice in a block, and the words the theme says for a missing price, open no text box and leave every field as
+//     it was; a double click opens the text it was on; a text of several lines keeps its lines and ends when left; a space in
 //     a question types a space and folds nothing; pasted formatting comes in as plain words; a card of a list
 //     the website fills says «Nội dung lấy tự động», «Đổi nguồn lấy bài» goes to its field;
 //   - text sizes Lớn and Cực lớn, the dark theme, and axe (WCAG 2 A/AA, contrast included) on the open
@@ -71,7 +72,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = { checks: [], console: [], axe: [] };
 let failed = false;
 const check = (name, ok, detail = {}) => {
-    results.checks.push({ name, ok, ...detail });
+    results.checks.push({ ...detail, name, ok });
     if (!ok) {
         failed = true;
         console.log(`✗ ${name} ${JSON.stringify(detail)}`);
@@ -162,6 +163,12 @@ await send('Runtime.enable');
 await send('Log.enable');
 let stage = 'start';
 page.on((m) => {
+    if (m.method === 'Page.javascriptDialogOpening' && m.params.type === 'beforeunload') {
+        // a case that leaves words typed but not saved: the editor asks before the next page opens
+        send('Page.handleJavaScriptDialog', { accept: true }).catch(() => {});
+
+        return;
+    }
     if (m.method === 'Runtime.exceptionThrown') {
         results.console.push({ stage, kind: 'exception', text: m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text });
     } else if (m.method === 'Runtime.consoleAPICalled' && ['error', 'warning', 'assert'].includes(m.params.type)) {
@@ -232,6 +239,7 @@ async function open(width, height, { theme = 'light', size = '', screen = 'edito
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
     await send('Page.navigate', { url: 'about:blank' });
+    await until('location.href === "about:blank"', 'the page before to close');
     await send('Page.navigate', { url: screen === 'editor' ? EDITOR : `${base}/screens/${screen}.html?builder=1` });
     await until('document.readyState === "complete"', 'the editor page');
     await evaluate(`(()=>{const h=document.documentElement;h.setAttribute('data-bs-theme',${JSON.stringify(theme)});${size ? `h.setAttribute('data-text-size',${JSON.stringify(size)});` : `h.removeAttribute('data-text-size');`}window.dispatchEvent(new Event('resize'));return true})()`);
@@ -1124,7 +1132,7 @@ try {
     const over = () => until(`!(${FRAME}).contentDocument.querySelector('.pbx-type')&&${HOST}.typing===null`, 'the typing to end', 20);
     // the page of these cases open, block i chosen from the list on the left (or, on a phone, from the page)
     const typePage = async (w, h, i, opts = {}) => {
-        await open(w, h, { screen: 'editor-type', blocks: 4, ...opts });
+        await open(w, h, { screen: 'editor-type', blocks: 5, ...opts });
         await evaluate(watchUpdates);
         await evaluate(`(()=>{${HOST}.pick(${i});return true})()`);
         await until(`${HOST}.sel===${i}`, `block ${i} chosen`);
@@ -1144,7 +1152,7 @@ try {
     };
     const HEAD = 'blocks.0.props.heading';
     for (const [w, h, opts] of [[1366, 900, {}], [390, 844, {}], [1536, 730, { size: 'xxl', theme: 'dark' }]]) {
-        await open(w, h, { screen: 'editor-type', blocks: 4, ...opts });
+        await open(w, h, { screen: 'editor-type', blocks: 5, ...opts });
         await evaluate(watchUpdates);
         await sleep(300);
         await tapAt(await spot(0, H));
@@ -1214,15 +1222,36 @@ try {
     check('the button’s words are sent whole, once', (await ups()).filter((u) => 'blocks.0.props.cta_label' in u).map((u) => u['blocks.0.props.cta_label']).join('|') === 'Gọi ngay nhé', { ups: await ups() });
 
     await typePage(1366, 900, 1);
-    const two = await spot(1, 'Xem thêm', 1);
-    await typed(1, 'Xem thêm', 1);
-    await selectAll();
-    await send('Input.insertText', { text: 'Hàn chính xác' });
-    await press('Enter');
+    const none = async (i, text, n = 0) => {
+        const at = await spot(i, text, n);
+        await tapAt(at);
+        await sleep(700);
+
+        return { of: at?.of ?? 0, box: await box(), sel: await evaluate(`${HOST}.sel`), typing: await evaluate(`${HOST}.typing===null`), sent: (await ups()).length };
+    };
+    const two = await none(1, 'Xem thêm', 1);
+    check('words said twice in a block open no text box: the block stays chosen, no field changes', two.of === 2 && two.box === null && two.sel === 1 && two.typing && two.sent === 0
+        && await field('blocks.1.props.items.0.title') === 'Xem thêm' && await field('blocks.1.props.items.1.title') === 'Xem thêm', two);
+
+    await typePage(1366, 900, 4);
+    const price = await none(4, 'Liên hệ');
+    check('the words the theme says for a missing price open no text box, though a label that is not drawn holds the same', price.of === 1 && price.box === null && price.sel === 4 && price.typing && price.sent === 0
+        && await field('blocks.4.props.plans.0.cta_label') === 'Liên hệ', price);
+    check('no mark of a field is left in the page', await evaluate(`!(${FRAME}).contentDocument.documentElement.outerHTML.includes(String.fromCharCode(0x2063))`));
+
+    await typePage(1366, 900, 0);
+    const quick = await spot(0, 'Giao đúng hẹn');
+    for (const clickCount of [1, 2]) {
+        for (const type of ['mousePressed', 'mouseReleased']) {
+            await send('Input.dispatchMouseEvent', { type, x: quick.x, y: quick.y, button: 'left', clickCount });
+        }
+    }
+    await until(`!!(${FRAME}).contentDocument.querySelector('.pbx-type')`, 'the text box of a double click', 20);
+    await sleep(600);
+    const dbl = await box();
+    check('a double click opens the text it was on, and it stays open', dbl?.text === 'Giao đúng hẹn' && dbl.focus, dbl ?? {});
+    await press('Escape');
     await over();
-    await idle();
-    check('the second of two same texts writes the second item, the first stays', two.of === 2 && await field('blocks.1.props.items.1.title') === 'Hàn chính xác' && await field('blocks.1.props.items.0.title') === 'Xem thêm',
-        { of: two.of, one: await field('blocks.1.props.items.0.title'), two: await field('blocks.1.props.items.1.title') });
 
     await typePage(1366, 900, 1);
     await typed(1, 'Hàn TIG');
@@ -1236,7 +1265,7 @@ try {
     await sleep(80);
     const tags = await evaluate(`(${FRAME}).contentDocument.querySelectorAll('.pbx-type b').length`);
     await shot('type-lines-1366');
-    await click('#pb-right [data-pb-insp="1"]');
+    await click('#pb-sel-1');
     await over();
     await idle();
     check('a text of several lines keeps its lines, a paste comes in as plain words, and leaving it ends the typing',

@@ -1,19 +1,18 @@
 // Typing on the page itself, in the page builder's preview frame (board 27, .pb3-ie): used only by
-// sf-builder-bridge.js, so a visitor's page never holds any of it.
+// sf-builder-bridge.js, which loads it once a block is chosen, so a visitor's page never holds any of it.
 //
-// A click on words of the chosen block asks the editor (`about`: the words, and which of the block's
-// elements with those same words it was). Only the editor knows its fields: it answers `edit` when
-// exactly one plain-text field holds them, and nothing here changes before that. The words then become a
+// A click on words of the chosen block asks the editor (`about`: the words, the field the page drew them
+// from (its marks, sf-builder-bridge.js; none for words the theme says by itself), and how many of the
+// block's texts say the same). Only the editor knows its fields: it answers `edit` when exactly one
+// plain-text field holds them, and nothing here changes before that. The words then become a
 // text box in their own place: Enter ends (a new line in a field of several lines), Escape puts the old
 // words back, leaving ends. Every change goes up as `typed`, all of the text each time, so letters put
 // together by an input method (Vietnamese Telex, VNI) are never added twice; `done` says the last of it.
 // Text goes in and out as text only. When it ends the page is put back as it was: the same nodes, inert.
 
-export const CAP = 20000; // the longest text either side takes
-const ASK = 5000; // the longest text asked about
+import { CAP, clean } from './builder-words.js';
 
-/** Words as both sides compare them: one kind of line end, nothing around them. */
-export const clean = (s) => String(s ?? '').replace(/\r\n?/g, '\n').trim();
+const ASK = 5000; // the longest text asked about
 
 // the text nodes a visitor reads in `root` (the words only a screen reader hears are not typed in)
 function words(root) {
@@ -53,9 +52,10 @@ function read(el) {
 
 /**
  * `layer` is the bridge's layer of buttons, `send` its way up, `press(i, x, y)` what a click at that
- * point of block i does (a click that ended the typing goes on to do what it was meant for).
+ * point of block i does (a click that ended the typing goes on to do what it was meant for), `field` the
+ * name of the field a text node was drawn from ('' for words the page says by itself).
  */
-export function typing({ layer, send, press }) {
+export function typing({ layer, send, press, field }) {
     let asked = 0;
     let want = null;
     let on = null;
@@ -71,6 +71,9 @@ export function typing({ layer, send, press }) {
         return nodes.length === 1 && (box === el || el.matches('a, summary')) && !box.closest('button, select, textarea, svg') ? nodes[0] : null;
     };
 
+    // how many texts of block i say exactly this
+    const times = (i, text) => Array.from(document.querySelectorAll(`[data-pb-i="${i}"]`)).flatMap(words).filter((n) => clean(n.data) === text).length;
+
     // the words under a click at (x, y), `el` being the smallest element there
     const about = (i, el, x, y) => {
         want = null;
@@ -78,10 +81,9 @@ export function typing({ layer, send, press }) {
         const text = node ? clean(node.data) : '';
         const root = el.closest('[data-pb-i]');
         const li = el.closest('li');
-        const out = { ask: ++asked, text: '', at: 0, of: 0, card: !!li && !!root && root.contains(li), y: Math.round(el.getBoundingClientRect().top) };
+        const out = { ask: ++asked, text: '', path: '', of: 0, card: !!li && !!root && root.contains(li), y: Math.round(el.getBoundingClientRect().top) };
         if (node && text.length <= ASK) {
-            const same = Array.from(document.querySelectorAll(`[data-pb-i="${i}"]`)).flatMap(words).filter((n) => clean(n.data) === text);
-            Object.assign(out, { text, at: same.indexOf(node), of: same.length });
+            Object.assign(out, { text, path: field(node), of: times(i, text) });
             want = { ask: asked, i, node, text, x, y };
         }
 
@@ -132,15 +134,34 @@ export function typing({ layer, send, press }) {
         }
     };
 
-    const value = () => {
+    const full = () => {
         let s = read(on.el);
         // a space the browser typed as a non-breaking one is a space; the field's own are kept
         s = on.nbsp ? s : s.replace(/\u00a0/g, ' ');
 
-        return (on.multi ? s : s.replace(/\n+/g, ' ')).slice(0, on.max);
+        return on.multi ? s : s.replace(/\n+/g, ' ');
+    };
+    const value = () => full().slice(0, on.max);
+
+    // letters an input method put together past the field's length: the new ones go, just before the caret,
+    // never the end of what was there
+    const cut = () => {
+        const over = full().length - on.max;
+        const sel = document.getSelection();
+        const n = sel?.focusNode;
+        if (over > 0 && n?.nodeType === 3 && on.el.contains(n)) {
+            const to = sel.focusOffset;
+            const from = Math.max(0, to - over);
+            // half of a letter made of two (an emoji) goes with the other half
+            const pair = from > 0 && /[\udc00-\udfff]/.test(n.data[from] ?? '') ? 1 : 0;
+            n.deleteData(from - pair, to - from + pair);
+        }
     };
 
-    const tell = () => {
+    const tell = (e) => {
+        if (e?.isComposing && full().length > on.max) {
+            return; // said once the word is whole and cut to fit
+        }
         const text = value();
         on.el.classList.toggle('pbx-type--empty', text.trim() === '');
         if (text !== on.last) {
@@ -264,9 +285,10 @@ export function typing({ layer, send, press }) {
     // the editor's answer: these words may be typed in. Checked again here; what cannot be opened is said
     // at once, so the editor never waits for a text box that is not there
     const edit = (d) => {
-        const w = want;
-        want = null;
-        const right = w && !on && d.ask === w.ask && w.node.isConnected && clean(w.node.data) === w.text
+        const w = want?.ask === d.ask ? want : null;
+        // a newer click goes on waiting for its own answer
+        want = w ? null : want;
+        const right = w && !on && w.node.isConnected && clean(w.node.data) === w.text
             && typeof d.value === 'string' && d.value.length <= CAP && clean(d.value) === w.text
             && typeof d.multi === 'boolean' && typeof d.name === 'string' && typeof d.ph === 'string'
             && (d.max === null || (Number.isInteger(d.max) && d.max > 0));
@@ -313,7 +335,10 @@ export function typing({ layer, send, press }) {
         el.addEventListener('keydown', keys, opt);
         el.addEventListener('beforeinput', before, opt);
         el.addEventListener('input', tell, opt);
-        el.addEventListener('compositionend', tell, opt);
+        el.addEventListener('compositionend', () => {
+            cut();
+            tell();
+        }, opt);
         el.addEventListener('paste', paste, opt);
         el.addEventListener('drop', (e) => e.preventDefault(), opt);
         el.addEventListener('blur', finish, opt);
@@ -338,7 +363,8 @@ export function typing({ layer, send, press }) {
     ring.hidden = true;
     const hover = (pick, el) => {
         const node = !on && el && el.tagName !== 'IMG' && Number(pick?.dataset.i) === list.i ? only(el) : null;
-        const yes = node !== null && list.texts.includes(clean(node.data));
+        const text = node === null ? '' : clean(node.data);
+        const yes = node !== null && field(node) !== '' && list.texts.includes(text) && times(list.i, text) === 1;
         ring.hidden = !yes;
         layer.querySelectorAll('.pbx-text').forEach((b) => b.classList.remove('pbx-text'));
         if (!yes) {

@@ -4,12 +4,12 @@
 // and «Hoàn tác» work as when it is typed there. While the words are being typed the page is not drawn
 // again and no step is recorded; when it ends the field is sent once: one step.
 //
-// The field is never guessed. The block's values decide: every value with those words must be a
-// plain-text field, there must be as many as the page shows, and several must be the same field of the
-// items of one list, taken in their order. Anything else leaves the page as it was, the field only marked.
+// The field is never guessed: the page names the field it drew the words from (WordMarks), that field and no
+// other value of the block holds them, and they stand once in the block on the page. Anything else — the same
+// words twice, words the theme says by itself — leaves the page as it was, the field only marked.
 // The cards of a list the website fills by itself (posts, products) answer with where they come from.
 
-import { CAP, clean } from './sf-builder-type.js';
+import { CAP, clean } from './builder-words.js';
 
 const WAIT = 500; // the page's last word on a text it was told to end
 const BIG = 10_000_000;
@@ -28,7 +28,7 @@ export function typeShape(d, blocks) {
     }
 
     return count(d.i, 0, blocks - 1) && d.text.length <= CAP && typeof d.card === 'boolean' && count(d.y, -BIG, BIG)
-        && count(d.of, 0, 5000) && (d.text === '' ? d.at === 0 && d.of === 0 : count(d.at, 0, d.of - 1));
+        && typeof d.path === 'string' && d.path.length <= 300 && (d.text === '' ? d.path === '' && d.of === 0 : count(d.of, 1, 5000));
 }
 
 /** Every value of a block's props that says `text`: { path, field } (`items.2.title`, `items.*.title`). */
@@ -52,16 +52,13 @@ function holders(props, text) {
 
 /**
  * The field of a block that holds the words clicked: its path, or null when it is not certain.
- * `texts` names the block type's plain-text fields; `at` / `of`: the words' place among the elements
- * of the page that say the same.
+ * `texts` names the block type's plain-text fields; `path` is the field the page drew the words from,
+ * `of` how many of the block's texts on the page say the same.
  */
-export function fieldOf(props, texts, { text, at, of }) {
-    const same = text === '' || !Array.isArray(texts) ? [] : holders(props, text);
-    const field = same[0]?.field;
-    const sure = same.length > 0 && same.length === of && texts.includes(field)
-        && (same.length === 1 || (field.includes('*') && same.every((s) => s.field === field)));
+export function fieldOf(props, texts, { text, path, of }) {
+    const same = text === '' || of !== 1 || !Array.isArray(texts) ? [] : holders(props, text);
 
-    return sure ? same[at]?.path ?? null : null;
+    return same.length === 1 && same[0].path === path && texts.includes(same[0].field) ? path : null;
 }
 
 /** The words of a block that can be typed in on the page, for the ring the mouse shows around them. */
@@ -79,7 +76,7 @@ export function typeable(props, texts) {
     return Array.from(out).slice(0, 300).filter((text) => {
         const same = holders(props, text);
 
-        return fieldOf(props, texts, { text, at: 0, of: same.length }) !== null;
+        return fieldOf(props, texts, { text, path: same[0]?.path, of: 1 }) !== null;
     });
 }
 
@@ -116,8 +113,11 @@ export function typeParts({ mark }) {
     return {
         // the text being typed on the page: { ask, i, id, path, was, last, … }, or null
         typing: null,
-        // «Nội dung lấy tự động»: { i, src, edit, url, note, top }, or null
+        // «Nội dung lấy tự động»: { i, src, edit, url, note, field, top }, or null
         pop: null,
+        // the last click on words (a count), and whether one waits for what was typed before to be sent
+        asks: 0,
+        asking: false,
 
         typeProps(i) {
             const b = this.blocksNow()[i];
@@ -141,12 +141,26 @@ export function typeParts({ mark }) {
             return !!f && (f.rev === rev || f.typed === true);
         },
 
+        // a click on words is acted on: on a current page, or right after another one that still waits or was
+        // just answered (a double click). The newest one counts, and typeAsk checks the field again
+        typeHears() {
+            return this.asking || !!this.typing || this.typeCurrent(this.frames[this.shown], this.rev);
+        },
+
         // a click on words, or on a card, of the chosen block
         async typeAsk(d) {
             const panel = this.typePanel();
             const id = this.ids[d.i] ?? null;
+            const turn = ++this.asks;
+            this.asking = false;
             this.pop = null;
-            if (this.typing || this.sel !== d.i || this.writing || typeof this.names[d.i] !== 'string') {
+            if (this.typing) {
+                // the page asked again before it had the answer: it refuses that answer (`done`, back), then this one
+                this.typing.next = d;
+
+                return;
+            }
+            if (this.sel !== d.i || this.writing || typeof this.names[d.i] !== 'string') {
                 return;
             }
             const b = this.typeProps(d.i);
@@ -167,13 +181,21 @@ export function typeParts({ mark }) {
                 return;
             }
             // what was typed before goes first, so each text is a step of its own
-            await this.flush();
+            this.asking = true;
+            try {
+                await this.flush();
+            } finally {
+                this.asking = this.asking && turn !== this.asks;
+            }
+            if (turn !== this.asks) {
+                return;
+            }
             const el = inputOf(panel, d.i, path);
             if (!el || this.typing || !still() || this.busy || (this.ids[d.i] ?? null) !== id || this.frames[this.shown] !== frame || clean(el.value) !== d.text) {
                 return;
             }
             const item = /^([a-z_]+)\.(\d+)/.exec(path);
-            this.typing = { ask: d.ask, i: d.i, id, path, was: el.value, last: el.value, dirty: this.dirty, sent: false, late: false, held: null, go: null, timer: null };
+            this.typing = { ask: d.ask, i: d.i, id, path, was: el.value, last: el.value, said: el.value, next: null, dirty: this.dirty, sent: false, late: false, held: null, go: null, timer: null };
             this.tell('edit', {
                 ask: d.ask, value: el.value, multi: el.tagName === 'TEXTAREA', max: el.maxLength > 0 ? el.maxLength : null,
                 name: nameOf(el), ph: this.say(emptyKey(path)),
@@ -208,6 +230,7 @@ export function typeParts({ mark }) {
             if (!t || d.ask !== t.ask) {
                 return;
             }
+            t.said = d.back ? t.was : d.text;
             if (d.type === 'typed') {
                 this.typeWrite(t, d.text);
             } else {
@@ -223,7 +246,7 @@ export function typeParts({ mark }) {
                 return;
             }
             clearTimeout(t.timer);
-            let out = back ? t.was : clean(text ?? t.last);
+            let out = back ? t.was : clean(text ?? t.said);
             if (out === clean(t.was)) {
                 out = t.was;
             } else if (out === '' && /^(heading|title)$/.test(t.path)) {
@@ -235,6 +258,12 @@ export function typeParts({ mark }) {
             }
             const el = this.typeWrite(t, out);
             this.typing = null;
+            if (!el && out !== t.was) {
+                // the field is gone or holds something else now: what was typed is written nowhere, and said so
+                this.toast = { text: this.say('ie_lost'), tone: 'info', seq: ++this.toastSeq };
+                t.late = true;
+                t.redraw = true;
+            }
             const f = this.shown ? this.frames[this.shown] : null;
             if (el && (out !== t.was || t.sent)) {
                 if (f) {
@@ -256,6 +285,9 @@ export function typeParts({ mark }) {
                 this.load();
             }
             t.go?.();
+            if (back && t.next) {
+                this.typeAsk(t.next);
+            }
         },
 
         // something else goes on (a button, a save, another block): the page ends its text first and says the
@@ -328,13 +360,13 @@ export function typeParts({ mark }) {
             this.popOff(false);
         },
 
-        // «Đổi nguồn lấy bài»: the block's own field for it in the right panel
+        // «Đổi nguồn lấy bài»: the block's own field for it in the right panel (BoundSources names it)
         popSource() {
-            const i = this.pop?.i;
+            const want = `blocks.${this.pop?.i}.props.${this.pop?.field}`;
             this.popOff(false);
             const panel = this.typePanel();
             const el = Array.from(panel?.querySelectorAll('select, input') ?? [])
-                .find((x) => Array.from(x.attributes).some((a) => a.name.startsWith('wire:model') && a.value === `blocks.${i}.props.taxonomy_key`));
+                .find((x) => Array.from(x.attributes).some((a) => a.name.startsWith('wire:model') && a.value === want));
             if (window.matchMedia('(max-width: 1023px)').matches) {
                 this.openDrawer('right', this.$refs['frame_' + this.shown]);
             }

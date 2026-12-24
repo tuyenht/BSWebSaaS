@@ -28,9 +28,10 @@
 // slide and «Ảnh n/N» over it, on the layer (its own controls are hidden here, and it never turns by
 // itself in this frame): a slide shown here is said as `slide` (the block and the slide's place in its
 // list, data-pb-slide), and the editor's `slide` shows that slide.
-// Words of the chosen block are typed in where they stand (sf-builder-type.js): a click on them asks the
-// editor (`text`), which answers `edit` when one of its plain-text fields holds them.
-import { typing } from './sf-builder-type.js';
+// Words of the chosen block are typed in where they stand (sf-builder-type.js, loaded once a block is
+// chosen): a click on them asks the editor (`text`), which answers `edit` when one of its plain-text fields
+// holds them. Each text drawn from such a field names it with a mark no one sees (WordMarks): the marks are
+// taken out of the page first, the names kept.
 
 const nonce = document.querySelector('meta[name="bs-pb"]')?.content;
 const error = document.querySelector('meta[name="bs-pb-error"]');
@@ -43,6 +44,30 @@ if (nonce && window.parent !== window && error) {
     const retry = Number.parseInt(error.dataset.retry ?? '', 10);
     send({ type: 'error', code: Number.parseInt(error.content, 10), retry: Number.isNaN(retry) ? 0 : retry });
 } else if (nonce && window.parent !== window) {
+    const MARK = /\u2063([\ufe00-\ufe0f]+)\u2063/g;
+    const fields = new WeakMap();
+    const unmark = () => {
+        const walk = document.createTreeWalker(document.documentElement, 5 /* elements and text */);
+        while (walk.nextNode()) {
+            const n = walk.currentNode;
+            if (n.nodeType === 1) {
+                for (const a of Array.from(n.attributes)) {
+                    if (a.value.includes('\u2063')) {
+                        a.value = a.value.replace(MARK, '');
+                    }
+                }
+            } else if (n.data.includes('\u2063')) {
+                const found = Array.from(n.data.matchAll(MARK), (m) => m[1]);
+                n.data = n.data.replace(MARK, '');
+                // words of two fields in one text belong to neither
+                if (found.length === 1) {
+                    const half = Array.from(found[0], (c) => (c.charCodeAt(0) - 0xfe00).toString(16)).join('');
+                    fields.set(n, half.replace(/../g, (h) => String.fromCharCode(Number.parseInt(h, 16))));
+                }
+            }
+        }
+    };
+
     const blocks = () => Array.from(document.querySelectorAll('[data-pb-i]'));
     const top = (el) => el.getBoundingClientRect().top + window.scrollY;
     const round = (v) => Math.max(0, Math.round(v));
@@ -251,7 +276,7 @@ if (nonce && window.parent !== window && error) {
         end.lastChild.textContent = words.end;
         layer.append(end);
         place();
-        type.built();
+        type?.built();
     };
 
     let queued = false;
@@ -308,6 +333,9 @@ if (nonce && window.parent !== window && error) {
 
     const choose = (i, show) => {
         chosen = i;
+        if (i !== null) {
+            typeLoad();
+        }
         for (const el of layer.children) {
             if (el.classList.contains('pbx-pick')) {
                 el.setAttribute('aria-pressed', Number(el.dataset.i) === i ? 'true' : 'false');
@@ -324,6 +352,7 @@ if (nonce && window.parent !== window && error) {
     };
 
     const ready = () => {
+        unmark();
         restore();
         count = new Set(blocks().map((el) => el.dataset.pbI)).size;
         for (const el of document.body.children) {
@@ -418,13 +447,41 @@ if (nonce && window.parent !== window && error) {
 
     // a pointer's click on block i says what was under it as well; on words or a card of the block already
     // chosen it asks to type there (`text`) instead of choosing it again
-    const press = (i, x, y) => {
-        const el = at(i, x, y);
+    let presses = 0;
+    const press = (i, x, y, el = at(i, x, y)) => {
+        const n = ++presses;
+        if (i === chosen && el && !type && !typeGone) {
+            // the part that types is still on its way: the last press goes on once it is here
+            typeLoad().then(() => {
+                if (n === presses && i === chosen) {
+                    press(i, x, y, el);
+                }
+            });
+
+            return;
+        }
         const hint = under(el);
-        const say = i === chosen && el ? type.about(i, el, x, y) : null;
+        const say = i === chosen && el ? type?.about(i, el, x, y) ?? null : null;
         send({ type: say && (say.text !== '' || say.card) ? 'text' : 'select', i, ...(say && (say.text !== '' || say.card) ? say : { kb: false }), ...(hint ? { hint } : {}) });
     };
-    const type = typing({ layer, send, press });
+    // the part that types on the page, loaded once: `type` when it is here; where it cannot be loaded a click
+    // on words chooses the block and marks its field, as elsewhere
+    let type = null;
+    let typeGone = false;
+    let typeWait = null;
+    let texts = null;
+    const typeLoad = () => {
+        typeWait ??= import('./sf-builder-type.js').then(({ typing }) => {
+            type = typing({ layer, send, press, field: (n) => fields.get(n) ?? '' });
+            if (texts) {
+                type.texts(texts);
+            }
+        }).catch(() => {
+            typeGone = true;
+        });
+
+        return typeWait;
+    };
     let moved = null;
     layer.addEventListener('pointermove', (e) => {
         const first = moved === null;
@@ -434,7 +491,7 @@ if (nonce && window.parent !== window && error) {
                 const m = moved;
                 moved = null;
                 const pick = m.pointerType === 'mouse' && m.target instanceof Element ? m.target.closest('.pbx-pick') : null;
-                type.hover(pick, pick && Number(pick.dataset.i) === chosen ? at(chosen, m.clientX, m.clientY) : null);
+                type?.hover(pick, pick && Number(pick.dataset.i) === chosen ? at(chosen, m.clientX, m.clientY) : null);
             });
         }
     }, { passive: true });
@@ -493,11 +550,12 @@ if (nonce && window.parent !== window && error) {
             layer.style.setProperty('--pbx-i', String(1 / d.s));
             gap.style.setProperty('--pbx-i', String(1 / d.s));
         } else if (d.type === 'edit') {
-            type.edit(d);
+            type?.edit(d);
         } else if (d.type === 'stop') {
-            type.stop(d);
+            type?.stop(d);
         } else if (d.type === 'texts') {
-            type.texts(d);
+            texts = d;
+            type?.texts(d);
         }
     });
 

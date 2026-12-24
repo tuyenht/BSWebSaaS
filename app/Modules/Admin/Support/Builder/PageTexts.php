@@ -11,7 +11,8 @@ use App\Modules\Theme\Components\SectionProps;
  * (board 27, .pb3-ie), from the blocks' own schemas: `heading`, `items.*.title`, `paragraphs.*`.
  * Only `text` and `textarea` fields that visitors read as they are written: formatted text, links,
  * numbers and their units, codes (a pattern) and names nobody reads (`translate` off) are never listed,
- * so the page's script never offers them (admin-builder-type.js fieldOf).
+ * so the page's script never offers them (admin-builder-type.js fieldOf). Which of these fields a block
+ * really draws, the page says itself (WordMarks).
  */
 final class PageTexts
 {

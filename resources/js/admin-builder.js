@@ -1245,7 +1245,7 @@ export function builder(cfg) {
                     this.remove(d.i, true);
                 }
             } else if (d.type === 'text') {
-                if (this.typeCurrent(this.frames[this.shown], this.rev)) {
+                if (this.typeHears()) {
                     this.typeAsk(d);
                 }
             } else if (d.type === 'slide' && this.typeCurrent(this.frames[this.shown], this.rev)) {
@@ -1610,7 +1610,14 @@ export function builder(cfg) {
             if (this.restoring || v === this.hist.now.v) {
                 return;
             }
-            record(this.hist, { json: this.snapNow(), v, sel: this.sel });
+            const json = this.snapNow();
+            if (json === this.hist.now.json) {
+                // the same layout again (words typed, saved by itself meanwhile, then taken back): no step
+                this.hist.now = { ...this.hist.now, v };
+
+                return;
+            }
+            record(this.hist, { json, v, sel: this.sel });
         },
 
         // every update of the editor on its way has landed (or failed)
