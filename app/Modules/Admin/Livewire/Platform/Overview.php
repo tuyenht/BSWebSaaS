@@ -24,8 +24,9 @@ use Livewire\Component;
  *
  * For the platform's staff only, asked again on every later request (livewire/update skips the route's own
  * middleware order). A figure, a line and a button show only to staff who may open the screen it leads to,
- * by the permission that screen itself asks; «Website mới» leads to none, so all of the staff see it. Each part
- * is read on its own: when one cannot be read the screen says so and keeps the rest.
+ * by the permission that screen itself asks. Two are for all of the staff: «Website mới», which leads to none,
+ * and a system email that cannot send (only a platform admin gets its button, the others read who sets it up).
+ * Each part is read on its own: when one cannot be read the screen says so and keeps the rest.
  */
 #[Layout('admin::layouts.platform')]
 final class Overview extends Component
@@ -57,13 +58,12 @@ final class Overview extends Component
         $member = $this->member();
         $canCustomers = app(CustomerPermissions::class)->canView($member);
         $canSites = app(SitePermissions::class)->canView($member);
-        $canMail = app(PlatformAccess::class)->isSuperAdmin($member);
 
         $customers = $canCustomers ? $this->read($overview->customers(...)) : null;
         $empty = $customers !== null && $customers['data'] !== null && $customers['data']['all'] === 0;
         $websites = $empty ? null : $this->read($overview->websites(...));
         $domains = $canSites && ! $empty ? $this->read($overview->domains(...)) : null;
-        $mail = $canMail && ! $empty ? $this->read(fn (): array => ['ready' => $mailer->canSendWith(null)]) : null;
+        $mail = ! $empty ? $this->read(fn (): array => ['ready' => $mailer->canSendWith(null)]) : null;
 
         $failed = array_filter([$customers, $websites, $domains, $mail], fn (?array $part): bool => $part !== null && ! $part['ok']) !== [];
         if ($this->retried && ! $failed) {
@@ -73,6 +73,7 @@ final class Overview extends Component
 
         $view = view('admin::livewire.platform.overview', [
             'canSites' => $canSites,
+            'canMail' => app(PlatformAccess::class)->isSuperAdmin($member),
             'empty' => $empty,
             'failed' => $failed,
             'customers' => $customers,

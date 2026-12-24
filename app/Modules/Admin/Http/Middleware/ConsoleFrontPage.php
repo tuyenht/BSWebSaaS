@@ -16,6 +16,9 @@ use Symfony\Component\HttpFoundation\Response;
  * through the console's own checks to «Tổng quan».
  *
  * Ordered right before the sign-in check (bootstrap/app.php), after the session and its host are settled.
+ * A console link pressed after the session ended (only the console's own pages send X-Livewire-Navigate)
+ * goes on to the sign-in check as well, not to the intro.
+ *
  * The middleware that usually follow that check in the `web` group never run for the visitor, so the
  * intro is given its language and the security headers here.
  */
@@ -28,7 +31,7 @@ final readonly class ConsoleFrontPage
      */
     public function handle(Request $request, Closure $next): Response
     {
-        if (Auth::check()) {
+        if (Auth::check() || $request->header('X-Livewire-Navigate') === '1') {
             return $next($request);
         }
 

@@ -225,9 +225,8 @@ it('never authenticates a non-operator on the platform plane at the email-OTP ch
     expect(session('2fa.user_id'))->toBeNull();
 });
 
-it('sends an operator who passes a second-factor step on the console straight to the customer list', function (string $step): void {
-    // Straight there: the host's «/» is the public front page now, so landing on it would cost one
-    // more redirect.
+it('sends an operator who passes a second-factor step on the console straight to the overview', function (string $step): void {
+    // Straight there: signed in, the host's «/» is the overview, with no redirect on the way.
     $user = User::factory()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole('super_admin'));
     Notification::fake();

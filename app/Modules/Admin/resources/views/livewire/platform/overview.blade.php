@@ -40,7 +40,7 @@
         'new' => $websites !== null && ! $websites['ok'] ? ['ri-add-box', __('admin.overview.new')] : null,
     ]);
 
-    // «Cần chú ý»: only the parts this member may act on
+    // «Cần chú ý»: the names of the websites this member may open, and the system email for all of the staff
     $groupLook = ['wait' => ['ri-time', 'warning'], 'broken' => ['ri-error-warning', 'danger'], 'stopped' => ['ri-close-circle', 'danger']];
     $groups = [];
     foreach ($domains['data'] ?? [] as $state => $found) {
@@ -59,14 +59,15 @@
     }
     if (($mail['data']['ready'] ?? null) === false) {
         $groups[] = ['key' => 'mail', 'label' => __('admin.overview.g_mail'), 'icon' => 'ri-mail-close', 'tone' => 'danger', 'n' => 1, 'rows' => [
-            ['key' => 'mail', 'name' => __('admin.overview.mail_name'), 'sub' => __('admin.overview.mail_sub'), 'go' => __('admin.overview.open_mail'), 'url' => route('platform.settings.email')],
+            ['key' => 'mail', 'name' => __('admin.overview.mail_name'), 'sub' => __('admin.overview.mail_sub'), 'go' => __('admin.overview.open_mail'),
+                'url' => $canMail ? route('platform.settings.email') : null, 'lock' => __('admin.overview.mail_locked')],
         ]];
     }
     $tasks = array_sum(array_column($groups, 'n'));
-    // the section is there for whoever may act on one of its parts; «nothing to do» only when every one was read
-    $attention = ! $empty && ($domains !== null || $mail !== null);
-    $attentionRead = ($domains['ok'] ?? true) && ($mail['ok'] ?? true);
-    $attentionShown = $attention && ($attentionRead || $groups !== []);
+    // the count and «nothing to do» only for who sees every part, once every one was read: the others get what there is
+    $attention = ! $empty && $domains !== null;
+    $attentionRead = $attention && $domains['ok'] && ($mail['ok'] ?? false);
+    $attentionShown = $attentionRead || $groups !== [];
 
     $card = 'min-w-0 rounded-md border border-border bg-surface shadow-card';
     $h2 = 'm-0 text-[calc(1rem+var(--user-text-boost))] font-semibold leading-[1.4] text-text-strong';
@@ -164,7 +165,11 @@
                                     <div class="font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $row['name'] }}</div>
                                     <div class="text-small text-text-muted [overflow-wrap:anywhere]">{{ $row['sub'] }}</div>
                                 </div>
-                                <x-bs-admin::button variant="outline" color="neutral" size="sm" :href="$row['url']" class="@max-[29.9375rem]/ov:w-full" aria-label="{{ $row['go'] }}: {{ $row['name'] }}">{{ $row['go'] }}</x-bs-admin::button>
+                                @if ($row['url'] !== null)
+                                    <x-bs-admin::button variant="outline" color="neutral" size="sm" :href="$row['url']" class="@max-[29.9375rem]/ov:w-full" aria-label="{{ $row['go'] }}: {{ $row['name'] }}">{{ $row['go'] }}</x-bs-admin::button>
+                                @else
+                                    <p class="m-0 flex items-start gap-1.5 text-small text-text-muted"><x-bs-admin::icon name="ri-lock" class="mt-0.5 size-ic shrink-0" /><span>{{ $row['lock'] }}</span></p>
+                                @endif
                             </li>
                         @endforeach
                     </ul>

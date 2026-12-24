@@ -7,7 +7,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\BoundedRead;
-use App\Modules\Tenancy\Context\SiteTime;
+use Carbon\CarbonImmutable;
 use Dom\Element;
 use Dom\HTMLDocument;
 use Illuminate\Database\QueryException;
@@ -147,21 +147,25 @@ it('shows each role only the parts whose screen it may open', function (): void 
 
     $support = platOverviewPage($this, platOverviewAs('support'));
     expect(platOverviewNames($support, 'data-ov-stat'))->toBe(['customers', 'sites', 'new'])
-        ->and(platOverviewNames($support, 'data-ov-group'))->toBe(['wait'])
+        ->and(platOverviewNames($support, 'data-ov-group'))->toBe(['wait', 'mail'])
+        ->and(platOverviewText($support, '[data-ov-group="mail"] li'))->toContain(__('admin.overview.mail_locked'))
         ->and($support->querySelector('main a[href="'.route('platform.settings.email').'"]'))->toBeNull();
 
     // billing opens the customers, not the websites: no website's name, address or link
     $billing = platOverviewPage($this, platOverviewAs('billing'));
     expect(platOverviewNames($billing, 'data-ov-stat'))->toBe(['customers', 'new'])
-        ->and(platOverviewNames($billing, 'data-ov-group'))->toBe([])
-        ->and($billing->querySelector('#ov-attention'))->toBeNull()
+        ->and(platOverviewNames($billing, 'data-ov-group'))->toBe(['mail'])
+        ->and($billing->querySelector('[data-ov-tasks]'))->toBeNull()
         ->and($billing->querySelector('main a[href*="/sites"]'))->toBeNull()
         ->and((string) $billing->saveHtml())->not->toContain('cho.example');
 });
 
 it('counts customers and websites by status, and the websites of the last 30 days, the trash left out', function (): void {
+    // 01:00 on 09/10 in Vietnam, still 08/10 in UTC: thirty days, today included, start at 00:00 on 10/09
+    $this->travelTo(CarbonImmutable::parse('2026-10-08 18:00:00', 'UTC'));
+    $first = CarbonImmutable::parse('2026-09-09 17:00:00', 'UTC');
+    platOverviewForget();
     $admin = DB::connection('pgsql_admin');
-    $first = app(PlatformOverview::class)->newSince();
     $admin->table('tenants')->insert(['ulid' => 'TENANT0000000000000000002', 'name' => 'T2', 'status' => 'suspended', 'settings' => '{}', 'created_at' => now(), 'updated_at' => now()]);
     $admin->table('sites')->where('id', 2)->update(['status' => 'suspended', 'created_at' => $first->subSecond()->utc()]);
     $admin->table('sites')->where('id', 1)->update(['created_at' => $first->utc()]);
@@ -177,7 +181,7 @@ it('counts customers and websites by status, and the websites of the last 30 day
         ->and(platOverviewText($dom, '[data-ov-stat="customers"] ul'))->toBe(__('admin.overview.active', ['n' => 1]).' '.__('admin.overview.suspended', ['n' => 1]))
         ->and(platOverviewText($dom, '[data-ov-stat="sites"] [data-ov-n]'))->toBe('4')
         ->and(platOverviewText($dom, '[data-ov-stat="new"] [data-ov-n]'))->toBe('3')
-        ->and(platOverviewText($dom, '[data-ov-stat="new"] ul'))->toContain($first->format('d/m').' – '.app(SiteTime::class)->now()->format('d/m/Y'));
+        ->and(platOverviewText($dom, '[data-ov-stat="new"] ul'))->toContain('10/09 – 09/10/2026');
 });
 
 it('lists a website once under its most urgent name, with its customer, its days and the way to its «Tên miền» tab', function (): void {
@@ -207,8 +211,13 @@ it('lists a website once under its most urgent name, with its customer, its days
         ->and(platOverviewText($dom, '[data-ov-group="stopped"] li'))->toContain(__('admin.overview.stopped_why'));
 });
 
-it('says nothing needs attention once the names work and the system email is set up', function (): void {
+it('sends a console link pressed after the session ended to the sign-in, not to the intro', function (): void {
+    $this->get(platOverviewUrl(), ['X-Livewire-Navigate' => '1'])->assertRedirect(route('platform.login'));
+});
+
+it('says nothing is left to do once the names work and the system email is set up, only to who sees both', function (): void {
     platOverviewMail();
+    expect(platOverviewPage($this, platOverviewAs('billing'))->querySelector('#ov-attention'))->toBeNull();
 
     $dom = platOverviewPage($this, platOverviewAs('super_admin'));
     expect(platOverviewNames($dom, 'data-ov-group'))->toBe([])
