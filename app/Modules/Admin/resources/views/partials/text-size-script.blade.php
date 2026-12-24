@@ -1,4 +1,4 @@
-{{-- Text size before sign-in («Cỡ chữ», top right). The level lives in this browser under
+{{-- Text size before sign-in («Cỡ chữ», in the language row). The level lives in this browser under
      localStorage bs-ui.fontSize (md/lg/xl/xxl, the object the admin keeps its UI prefs in);
      this head script sets --auth-zoom before the first paint, so a stored level never flashes,
      and handles the control by delegation on document. Values are allow-listed: storage is
