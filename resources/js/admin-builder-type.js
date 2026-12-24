@@ -108,10 +108,10 @@ export function emptyKey(path) {
     return Object.hasOwn(known, field) ? known[field] : 'ie_any';
 }
 
-/** The part of the builder that types on the page; `mark` marks a field of the right panel (markHint, markItem). */
 /** One field of one block; a block without an id of its own goes by its place. */
 const fieldKey = (t) => `${t.id ?? `#${t.i}`}|${t.path}`;
 
+/** The part of the builder that types on the page; `mark` marks a field of the right panel (markHint, markItem). */
 export function typeParts({ mark }) {
     return {
         // the text being typed on the page: { ask, i, id, path, was, last, … }, or null
@@ -293,7 +293,7 @@ export function typeParts({ mark }) {
             }
             const f = this.shown ? this.frames[this.shown] : null;
             if (el && (out !== t.was || t.sent)) {
-                if (kept) {
+                if (kept && out !== t.was) {
                     this.unkept.delete(fieldKey(t)); // typed anew
                 }
                 if (f) {
