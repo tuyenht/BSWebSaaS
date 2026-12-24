@@ -10,7 +10,8 @@
 //     picture keeps 13–87% across × 20–80% down plain for the centred text), every slide in turn; only
 //     the drawn pictures (decorative in media.json) are checked, a photo has no decoration to keep clear of;
 //   - plans priced 0: «Liên hệ» with no unit; «years» figures: this year minus the start year;
-//   - empty text elements (not a live region, empty until it speaks) and text cut off by its box; the template's blocks that drew nothing.
+//   - empty text elements (not a live region, empty until it speaks) and text cut off by its box;
+//   - the template's blocks that drew nothing, against the ones that wait for the website's own data.
 //
 //   node scripts/storefront/template-sweep.mjs --pages=<dir> --chrome=<path> [--out=<dir>] [--port=8247]
 //       [--only=slug,slug] [--shots] [--block-shots=slug,slug]
@@ -34,7 +35,7 @@ const out = resolve(opt('out', join(repo, 'storage/app/template-sweep')));
 const port = Number(opt('port', '8247'));
 const only = opt('only', '').split(',').filter(Boolean);
 const blockShots = opt('block-shots', '').split(',').filter(Boolean);
-if (chromePath === '' || !existsSync(join(pages, 'index.json'))) {
+if (chromePath === '' || !existsSync(chromePath) || !existsSync(join(pages, 'index.json'))) {
     console.error('usage: template-sweep.mjs --pages=<dir with index.json> --chrome=<path>  (run tests/Tools/RenderTemplatePagesTest.php first)');
     process.exit(2);
 }
@@ -208,14 +209,14 @@ const MEASURE = String.raw`(async () => {
     const stats = [...document.querySelectorAll('.sf-stat')].map((s) => ({ label: s.querySelector('.sf-stat__label')?.textContent.trim() ?? '', text: s.querySelector('.sr-only')?.textContent.trim() ?? '' }));
     // empty and cut-off text
     const textual = 'main h1, main h2, main h3, main h4, main p, main li, main a, main button, main figcaption, main blockquote, main dt, main dd, main label';
-    const empty = [...document.querySelectorAll(textual)].filter((e) => visible(e) && e.textContent.trim() === '' && !e.querySelector('img, svg, input, select, textarea, iframe, video') && !e.getAttribute('aria-label') && !e.closest('[hidden], [aria-hidden="true"], [aria-live], [role="status"], [role="alert"]')).slice(0, 8).map(name);
+    const empty = [...document.querySelectorAll(textual)].filter((e) => visible(e) && e.textContent.trim() === '' && !e.querySelector('img, svg, input, select, textarea, iframe, video') && !e.getAttribute('aria-label') && !e.closest('[hidden], [aria-hidden="true"], [aria-live]:not([aria-live="off"]), [role="status"], [role="alert"]')).slice(0, 8).map(name);
     const clipped = [...document.querySelectorAll(textual + ', main span')].filter((e) => {
         if (!visible(e) || e.closest('.sr-only, [hidden], .sf-rail__list') || e.textContent.trim() === '' || r(e).width <= 1 || r(e).height <= 1) { return false; }
         const cs = getComputedStyle(e);
         const hides = cs.overflow !== 'visible' || cs.overflowX !== 'visible' || cs.overflowY !== 'visible' || cs.textOverflow === 'ellipsis' || cs.webkitLineClamp !== 'none';
         return hides && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 2);
     }).slice(0, 12).map((e) => name(e) + ' «' + e.textContent.trim().slice(0, 40) + '»');
-    // blocks: the top-level elements of main after the page title
+    // blocks: the top-level elements of main after the breadcrumb and the page title
     // and the columns of each block's longest list: the items on the first item's row
     const cols = (block) => {
         const lists = [...block.querySelectorAll('ul, ol, div')].filter((l) => !l.closest('nav, .sf-crumbs, [hidden]') && l.children.length >= 2 && visible(l));
@@ -225,7 +226,7 @@ const MEASURE = String.raw`(async () => {
         const top = items.length ? r(items[0]).top : 0;
         return { list: name(list), items: items.length, cols: items.filter((i) => Math.abs(r(i).top - top) < 3).length };
     };
-    const blocks = [...main.children].filter((e) => !e.matches('h1.page__title, .sr-only, script, style')).map((e) => ({ el: name(e), h: Math.round(r(e).height), grid: cols(e) }));
+    const blocks = [...main.children].filter((e) => !e.matches('h1.page__title, .page__crumbs, .sr-only, script, style')).map((e) => ({ el: name(e), h: Math.round(r(e).height), grid: cols(e) }));
     return { scrollWidth: doc.scrollWidth, clientWidth: width, height: doc.scrollHeight, wide, broken, overlap, plans, stats, empty, clipped, blocks };
 })()`;
 
@@ -281,13 +282,13 @@ const sweep = async () => {
                 overlap: m.overlap, zeroPlans: zeroPlans.length, priceWrong, yearsChecked: years.length, yearsWrong, empty: m.empty, clipped: m.clipped,
                 blocks: blocks.length, drawn: m.blocks.length, grids: m.blocks.map((b) => ({ el: b.el, ...b.grid })), missing, flatBlocks: m.blocks.filter((b) => b.h < 8).map((b) => b.el), height: m.height };
             const bad = row.overflow || row.broken.length || row.failed.length || row.console.length || row.overlap.length || row.priceWrong.length || row.yearsWrong.length || row.empty.length
-                || row.clipped.length || row.flatBlocks.length || row.missing > body.filter(waitsForData).length;
+                || row.clipped.length || row.flatBlocks.length || row.missing !== body.filter(waitsForData).length;
             row.flagged = Boolean(bad);
             flagged += bad ? 1 : 0;
             rows.push(row);
             if (flag('shots')) { await shot(`${slug}-${width}.png`); }
             if (blockShots.includes(slug)) {
-                const boxes = await evaluate(`[...document.querySelector('main').children].filter((e) => !e.matches('h1.page__title, .sr-only, script, style')).map((e) => { const b = e.getBoundingClientRect(); return { x: 0, y: b.top + scrollY, width: innerWidth, height: Math.max(1, b.height), cls: e.className.split(' ')[0] }; })`);
+                const boxes = await evaluate(`[...document.querySelector('main').children].filter((e) => !e.matches('h1.page__title, .page__crumbs, .sr-only, script, style')).map((e) => { const b = e.getBoundingClientRect(); return { x: 0, y: b.top + scrollY, width: innerWidth, height: Math.max(1, b.height), cls: e.className.split(' ')[0] }; })`);
                 for (const [i, b] of boxes.entries()) {
                     if (b.height > 1) { await shot(`${slug}-${width}-b${String(i + 1).padStart(2, '0')}-${b.cls || 'block'}.png`, { x: b.x, y: b.y, width: b.width, height: Math.min(b.height, 3000) }); }
                 }
