@@ -9,7 +9,7 @@ use App\Modules\Shared\Ai\TranslationContext;
 /**
  * The boxes of one editor's form that AI translates from the source language into another one
  * (AiTranslationRun::fill), for an editor that keeps every language of an item in one form until
- * «Lưu»: a file of the media library (Media\MediaAiTexts). A box is one text of one language, named
+ * «Lưu»: a file of the media library (Media\MediaAiTexts), a category (Categories\CategoryAiTexts). A box is one text of one language, named
  * by a key of the editor's own; the same key is that text in every language. The run answers the
  * texts, the browser puts them in the boxes, and nothing is stored before the person saves.
  *

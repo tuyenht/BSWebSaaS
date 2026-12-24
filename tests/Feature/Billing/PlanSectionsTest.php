@@ -837,3 +837,44 @@ it('keeps the categories of the section as they are: none added, changed or take
     config(['tenancy.writes_by_plan' => false]);
     expect($refused(fn () => app(CreateTaxonomy::class)->handle('post_cat', $this->news, $named('Mới nữa'))))->toBeNull();
 });
+
+it('counts no one as editing a post whose section the plan does not give: its form cannot be saved', function (): void {
+    [$closed, $open] = [pscPost($this->news), pscPost($this->services)];
+    pscIn(function () use ($closed, $open): void {
+        $form = Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $closed->ulid])->assertDontSeeHtml('data-edit-presence');
+        Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $open->ulid])->assertSeeHtml('data-edit-presence');
+
+        // another write since: the save is refused with the plan's words, never with the overwrite question
+        $closed->translations()->update(['title' => 'Tên khác']);
+        $form->call('savedByAnother')->assertReturned(null);
+    });
+});
+
+it('redraws a form in a closed section without reading the post or its categories again', function (): void {
+    $post = pscPost($this->news);
+    $form = pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $post->ulid])->assertSet('sectionShut', true));
+    $reads = fn (): array => pscIn(function () use ($form): array {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $form->refresh()->assertDontSeeHtml('data-edit-presence');
+        DB::disableQueryLog();
+
+        return array_values(array_filter(array_column(DB::getQueryLog(), 'query'), static fn (string $sql): bool => str_contains($sql, 'from "entries"') || str_contains($sql, '"entry_taxonomies"')));
+    });
+    $closed = $reads();
+    config(['tenancy.writes_by_plan' => false]);   // no section is closed: nothing is asked of one
+
+    expect($closed)->toBe($reads());
+});
+
+it('looks again whether the section is closed with a save that files the post anew', function (): void {
+    $post = pscPost($this->news);
+    $under = pscCategory('noi-bo', $this->news);
+    $form = pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $post->ulid])->assertSet('sectionShut', true));
+
+    config(['tenancy.writes_by_plan' => false]);   // the plan gives the section again while the form is open
+    pscIn(function () use ($form, $under): void {
+        $form->set('categoryId', $under->id)->call('save')->assertHasNoErrors()
+            ->assertSet('sectionShut', false)->assertSeeHtml('data-edit-presence');
+    });
+});

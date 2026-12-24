@@ -80,6 +80,7 @@ use App\Modules\Cms\Support\EntryCap;
 use App\Modules\Cms\Support\EntryCategoryWriter;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryCoverWords;
+use App\Modules\Cms\Support\EntryMark;
 use App\Modules\Cms\Support\EntryShareImage;
 use App\Modules\Cms\Support\EntryTags;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
@@ -89,6 +90,7 @@ use App\Modules\Cms\Support\PageCap;
 use App\Modules\Cms\Support\PageRules;
 use App\Modules\Cms\Support\ScheduledSubPages;
 use App\Modules\Cms\Support\SectionWrites;
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Cms\Support\TranslationStatus;
 use App\Modules\Cms\Taxonomy\TaxonomyRules;
 use App\Modules\Cms\Validation\DisplayDateNotAfterToday;
@@ -547,6 +549,13 @@ final class Editor extends Component
     #[Locked]
     public array $storedPrint = [];
 
+    /**
+     * The mark of what was stored when this form was loaded or last saved (EntryMark): a beat that answers
+     * another one means something was written since. Null for an entry not saved yet.
+     */
+    #[Locked]
+    public ?string $storedMark = null;
+
     /** When the form was loaded or last saved (ISO, UTC): who saved after it is read off the history. */
     #[Locked]
     public ?string $loadedAt = null;
@@ -596,6 +605,14 @@ final class Editor extends Component
     /** The ⋮ offers «Chuyển sang mục khác…»: a saved post the member may edit, on a website with another post section, as of the last open or save. */
     #[Locked]
     public bool $mayMove = false;
+
+    /**
+     * The plan does not give the section a saved post is filed in, as of the last open or save: this form takes
+     * no save, so it carries no strip (presence). A plan changed or a post filed elsewhere by somebody else while
+     * the form is open shows here when it is opened again; what a save may do is always asked afresh (sectionClosed).
+     */
+    #[Locked]
+    public bool $sectionShut = false;
 
     /** @var EloquentCollection<int, ContentSection>|null the website's non-page sections, read once per request (never sent to the browser) */
     protected ?EloquentCollection $sectionRowsMemo = null;
@@ -789,6 +806,8 @@ final class Editor extends Component
         }
 
         $entry = $this->openEntry($ulid);
+        // read before the text: a save landing between the two leaves an older mark, which only asks once more
+        $this->storedMark = EntryMark::take($entry);
         $placeBefore = $entry->getAttribute('page_place_before');
         // read with the entry as the form opens (openEntry), never written back with it
         $entry->offsetUnset('page_place_before');
@@ -3574,8 +3593,43 @@ final class Editor extends Component
             'statusPanel' => $this->statusPanel(),
             'scheduleBand' => $this->scheduleBand($workflow, $scheduled, $locked),
             'changeBand' => $this->changeBand($workflow, $liveRow),
+            'presence' => $this->presence($actions),
             'revisions' => $this->revisionPanel(),
         ]);
+    }
+
+    /**
+     * What the strip «… đang sửa bài này» / «… vừa lưu bài này» (board 07, admin-edit-presence-strip.js) needs, or
+     * null when this form cannot be saved: an entry not stored yet, one the bar offers no save for (locked by its
+     * schedule, its change waiting for review), one in a section the plan does not give.
+     *
+     * @param  array{secondary: string|null, primary: string|null, primaryAction: string, primaryIcon: string}  $actions
+     * @return array{beatUrl: string, leaveUrl: string, ulid: string, words: array<string, string>}|null
+     */
+    private function presence(array $actions): ?array
+    {
+        if ($this->ulid === null || ($actions['secondary'] === null && $actions['primary'] === null) || $this->sectionShut) {
+            return null;
+        }
+        $kind = $this->type === 'page' ? 'page' : 'post';
+
+        return [
+            'beatUrl' => route('admin.edit-presence.beat'),
+            'leaveUrl' => route('admin.edit-presence.leave'),
+            'ulid' => $this->ulid,
+            'words' => array_map(static fn (string $key): string => Cast::string(__('entries.ed.'.$key)), [
+                'here' => 'here_'.$kind,
+                'hereSub' => 'here_sub',
+                'saved' => 'saved_'.$kind,
+                'savedSub' => 'saved_sub',
+                'savedAnon' => 'saved_anon_'.$kind,
+                'savedAnonSub' => 'saved_anon_sub',
+            ]) + [
+                // the browser counts the others: the words for one person more, and for several
+                'hereOneMore' => Cast::string(trans_choice('entries.ed.here_many_'.$kind, 1)),
+                'hereMore' => Cast::string(trans_choice('entries.ed.here_many_'.$kind, 2)),
+            ],
+        ];
     }
 
     /**
@@ -3809,14 +3863,106 @@ final class Editor extends Component
     }
 
     /**
-     * Someone else saved since the form was loaded: open the question (board 07's stale dialog) with
-     * who saved and when, and each field that differs: this form's value beside the one just saved.
-     * Who: the newest history version of this language saved by another member after the form was
-     * loaded (history is kept for live content); otherwise the words name no one.
+     * What this form read, and the version its member chose to write over (null: none), each as a print
+     * the stored one compares with: a field the form did not know when it was opened reads as stored.
      *
-     * @param  array{print: array<string, string>, translation: EntryTranslation|null}  $stored
+     * @param  array<string, string>  $stored
+     * @return array{array<string, string>, array<string, string>|null}
      */
-    private function askBeforeOverwrite(Entry $entry, array $stored, string $action, ?string $transition): void
+    private function printsToCompare(array $stored): array
+    {
+        return [
+            $this->storedPrint !== [] ? $this->printAsRead($this->storedPrint, $stored) : [],
+            $this->overwrite !== null ? $this->printAsRead($this->overwrite, $stored) : null,
+        ];
+    }
+
+    /**
+     * A print of what a form read, with the fields it did not know yet read as stored.
+     *
+     * @param  array<string, string>  $print
+     * @param  array<string, string>  $stored
+     * @return array<string, string>
+     */
+    private function printAsRead(array $print, array $stored): array
+    {
+        // a form opened before «Mẫu hiển thị», «Ngày đăng hiện trên bài», «Thông tin tuyển dụng», «Từ khóa muốn lên top», «Ảnh chia sẻ» and «Loại trang» could not change them: read as stored
+        $later = array_intersect_key($stored, ['template' => true, 'display_date' => true, 'job' => true, 'focus_keyword' => true, 'share' => true, 'kind' => true]);
+        // a form opened before «Mô tả ảnh» existed read it as empty (and so did a question it asked then)
+        $print += ['cover_alt' => md5('')] + $later;
+        // «Ảnh chia sẻ» is locked outside the default language: no save here writes it, so there is nothing to ask about
+        if ($this->sharedLocked()) {
+            $print['share'] = $stored['share'];
+        }
+
+        // in the stored print's order, so a field read as stored above compares as the same print
+        return array_replace(array_intersect_key($stored, $print), $print);
+    }
+
+    /**
+     * Whether what is stored is neither what this form read nor the version its member chose to write over:
+     * the one rule a save asks by before it replaces another save.
+     *
+     * @param  array<string, string>  $stored
+     */
+    private function wouldReplaceAnother(array $stored): bool
+    {
+        [$read, $chosen] = $this->printsToCompare($stored);
+
+        return $stored !== $read && $stored !== $chosen;
+    }
+
+    /**
+     * Who saved after this form was loaded, and when, for the strip above the form (board 07: «… vừa lưu bài
+     * này lúc …», admin-edit-presence-strip.js); null unless a save now would stop at that question. The
+     * script asks when the mark a beat answers is not this form's (storedMark). Read only: no lock, nothing
+     * written, nothing drawn.
+     *
+     * @return array{name: string|null, time: string}|null
+     */
+    #[Renderless]
+    public function savedByAnother(): ?array
+    {
+        if ($this->ulid === null) {
+            $this->authorize('create', Entry::class);
+
+            return null;
+        }
+        $entry = $this->resolveOrFail($this->ulid);
+        $this->authorize('update', $entry);
+        if (! $this->saveReachesTheQuestion($entry)) {
+            return null;
+        }
+        $stored = $this->storedNow($entry);
+
+        return $this->wouldReplaceAnother($stored['print']) ? $this->lastSave($entry, $stored['translation']) : null;
+    }
+
+    /**
+     * Whether a save of this form gets as far as comparing it with what is stored: persist() refuses one
+     * locked by its schedule, one in a section the plan does not give, and one whose pending change is no
+     * longer the change this form read, each with its own words and before the question.
+     */
+    private function saveReachesTheQuestion(Entry $entry): bool
+    {
+        $drafts = app(SaveEntryDraft::class);
+        if ($drafts->scheduleLock($entry, $this->user()) !== null
+            || ($this->type === 'post' && app(SectionWrites::class)->savingRefusal($entry, array_values(array_unique($this->categoryIds))) !== null)) {
+            return false;
+        }
+        $this->changeMemo = false;
+
+        return ! $drafts->holdsBack($entry, $this->user()) || $this->pendingChange($entry)?->version() === $this->changeSeen;
+    }
+
+    /**
+     * Who saved last after this form was loaded, and at what time of the website's day. Who: the newest
+     * history version of this language saved by another member since then (history is kept for live
+     * content), named as SitePersonName says; otherwise no one is named.
+     *
+     * @return array{name: string|null, time: string}
+     */
+    private function lastSave(Entry $entry, ?EntryTranslation $translation): array
     {
         // The newest few history rows (one query, the history panel's own read), newest first.
         $me = $this->user()->id;
@@ -3825,10 +3971,8 @@ final class Editor extends Component
             static fn ($row): bool => $row->created_by !== null && (int) $row->created_by !== $me
                 && ($since === null || $row->created_at->gt($since)),
         );
-        $name = $revision?->creator?->name;
-        $name = is_string($name) && $name !== '' ? $name : null;
+        $name = SitePersonName::of($revision?->creator);
 
-        $translation = $stored['translation'];
         $at = $revision?->created_at;
         if (! $at instanceof DateTimeInterface) {
             $times = array_filter([$translation?->updated_at, $entry->updated_at], static fn (mixed $t): bool => $t instanceof DateTimeInterface);
@@ -3837,6 +3981,20 @@ final class Editor extends Component
         $time = $at instanceof DateTimeInterface
             ? (app(SiteTime::class)->forDisplay(CarbonImmutable::instance($at))?->format('H:i') ?? '')
             : '';
+
+        return ['name' => $name, 'time' => $time];
+    }
+
+    /**
+     * Someone else saved since the form was loaded: open the question (board 07's stale dialog) with
+     * who saved and when (lastSave), and each field that differs: this form's value beside the one just saved.
+     *
+     * @param  array{print: array<string, string>, translation: EntryTranslation|null}  $stored
+     */
+    private function askBeforeOverwrite(Entry $entry, array $stored, string $action, ?string $transition): void
+    {
+        $translation = $stored['translation'];
+        ['name' => $name, 'time' => $time] = $this->lastSave($entry, $translation);
         $what = __($this->type === 'page' ? 'entries.ed.stale_what_page' : 'entries.ed.stale_what_post');
 
         $this->asked++;
@@ -4705,13 +4863,18 @@ final class Editor extends Component
         return ! is_string($own) || $own !== $offer[0]->key;
     }
 
-    /** What the frame's «Xem trước» and ⋮ offer for a saved entry: the member's preview and delete rights, and whether it is the Home page. */
+    /**
+     * What the frame's «Xem trước» and ⋮ offer for a saved entry: the member's preview and delete rights, and whether
+     * it is the Home page; and whether the plan closes its section. Read when the form opens and when a save files
+     * the post anew, never on a redraw.
+     */
     private function frameRights(Entry $entry): void
     {
         $user = $this->user();
         $this->mayPreview = $user->can('preview', $entry);
         $this->mayTrash = $user->can('delete', $entry);
         $this->mayMove = $this->type === 'post' && $user->can('update', $entry) && $this->hasOtherPostSection();
+        $this->sectionShut = app(SectionWrites::class)->refusal($entry) !== null;
         // asked only where it changes something (the ⋮'s Trash item, the status list of live content): one query
         $home = ($this->mayTrash || $entry->status === EntryStatus::Published->value) && HomePages::is($entry);
         $this->homePage = $home;
@@ -5443,38 +5606,12 @@ final class Editor extends Component
             // stored values decide, never a timestamp: a status change, a category moved or
             // renamed, a cover's content mark or a view count changes none of them.
             $stored = $this->storedNow($entry);
-            if ($this->storedPrint !== []) {
-                // a form opened before «Mô tả ảnh» existed read it as empty (and so did a question it asked then)
-                $this->storedPrint += ['cover_alt' => md5('')];
+            // a form opened before «Từ khóa muốn lên top» existed holds no words for it: it leaves the stored ones as they are
+            if ($this->storedPrint !== [] && ! array_key_exists('focus_keyword', $this->storedPrint)) {
+                $this->focusKeyword = (string) $stored['translation']?->focus_keyword;
             }
-            if ($this->overwrite !== null) {
-                $this->overwrite += ['cover_alt' => md5('')];
-            }
-            // a form opened before «Mẫu hiển thị», «Ngày đăng hiện trên bài», «Thông tin tuyển dụng», «Từ khóa muốn lên top», «Ảnh chia sẻ» and «Loại trang» could not change them: read as stored
-            $later = array_intersect_key($stored['print'], ['template' => true, 'display_date' => true, 'job' => true, 'focus_keyword' => true, 'share' => true, 'kind' => true]);
-            if ($this->storedPrint !== []) {
-                // a form opened before «Từ khóa muốn lên top» existed holds no words for it: it leaves the stored ones as they are
-                if (! array_key_exists('focus_keyword', $this->storedPrint)) {
-                    $this->focusKeyword = (string) $stored['translation']?->focus_keyword;
-                }
-                $this->storedPrint += $later;
-            }
-            if ($this->overwrite !== null) {
-                $this->overwrite += $later;
-            }
-            // «Ảnh chia sẻ» is locked outside the default language: no save here writes it, so there is nothing to ask about
-            if ($this->sharedLocked() && $this->storedPrint !== []) {
-                $this->storedPrint['share'] = $stored['print']['share'];
-                if ($this->overwrite !== null) {
-                    $this->overwrite['share'] = $stored['print']['share'];
-                }
-            }
-            // in the stored print's order, so a field read as stored above compares as the same print
-            $this->storedPrint = array_replace(array_intersect_key($stored['print'], $this->storedPrint), $this->storedPrint);
-            if ($this->overwrite !== null) {
-                $this->overwrite = array_replace(array_intersect_key($stored['print'], $this->overwrite), $this->overwrite);
-            }
-            if ($stored['print'] !== $this->storedPrint && $stored['print'] !== $this->overwrite) {
+            [$this->storedPrint, $this->overwrite] = $this->printsToCompare($stored['print']);
+            if ($this->wouldReplaceAnother($stored['print'])) {
                 if ($filled) {
                     $this->slug = '';
                 }
@@ -5674,6 +5811,7 @@ final class Editor extends Component
         // picture: the one written (the other versions dropped theirs), else the one stored before, under the lock.
         $shareStored = array_key_exists('og_image_id', $share) ? $share['og_image_id'] : ($stored['share'] ?? null);
         $this->storedPrint = self::printOf($translation, $this->coverPrint($entry->cover_media_id, $entry->meta), $entry->meta, $this->type === 'post' ? $this->categoryIds : [], $entry->template_override, $entry->page_kind, $shareStored);
+        $this->storedMark = EntryMark::now($entry);
         $this->coverTouched = false;
         $this->shareTouched = false;
         $this->jobSaved($entry->meta);
@@ -6490,10 +6628,11 @@ final class Editor extends Component
     /**
      * The entry the form opens, read with its place among the live pages beside it (loadParent): a page's
      * «Thứ tự» costs the open no query of its own. Counted in the database for a page only (a post's is null).
+     * The mark of what is stored (EntryMark) is read with it too.
      */
     private function openEntry(string $ulid): Entry
     {
-        return Entry::query()->where('ulid', $ulid)->select('entries.*')->selectRaw(
+        return EntryMark::with(Entry::query()->where('ulid', $ulid)->select('entries.*'))->selectRaw(
             "(select count(*) from entries as beside where entries.type = 'page' and beside.site_id = entries.site_id"
             .' and beside.deleted_at is null and beside.type = \'page\''
             .' and (beside.parent_id = entries.parent_id or (beside.parent_id is null and entries.parent_id is null))'
