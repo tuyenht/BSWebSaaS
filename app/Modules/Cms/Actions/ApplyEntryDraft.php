@@ -13,6 +13,7 @@ use App\Modules\Cms\Support\EntryDraftApplier;
 use App\Modules\Cms\Support\EntryDraftAudit;
 use App\Modules\Cms\Support\EntryNotifier;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -64,6 +65,7 @@ final readonly class ApplyEntryDraft
                 if (! Gate::forUser($actor)->allows('publish', $entry)) {
                     throw new AuthorizationException(__('entries.err_publish_forbidden'));
                 }
+                app(SectionWrites::class)->guard($entry);
 
                 // Read under the lock: a workflow switched on a moment ago must not be skipped.
                 if ($this->workflows->forEntry($entry) !== null) {
