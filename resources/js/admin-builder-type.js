@@ -1,0 +1,396 @@
+// Typing on the page itself (board 27, .pb3-ie), the editor's half: the page says which words of the
+// chosen block were clicked (sf-builder-type.js), this finds the plain-text field that holds them and
+// writes what is typed into that field's own input in the right panel, so the field's checks, «chưa lưu»
+// and «Hoàn tác» work as when it is typed there. While the words are being typed the page is not drawn
+// again and no step is recorded; when it ends the field is sent once: one step.
+//
+// The field is never guessed: the page names the field it drew the words from (WordMarks), that field and no
+// other value of the block holds them, and they stand once in the block on the page. Anything else — the same
+// words twice, words the theme says by itself — leaves the page as it was, the field only marked.
+// The cards of a list the website fills by itself (posts, products) answer with where they come from.
+
+import { CAP, clean } from './builder-words.js';
+
+const WAIT = 500; // the page's last word on a text it was told to end
+const BIG = 10_000_000;
+const count = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+
+/** A message of the page about its words: its shape, or false (trusted() checked who sent it). */
+export function typeShape(d, blocks) {
+    if (!count(d.ask, 1, BIG) || typeof d.text !== 'string') {
+        return false;
+    }
+    if (d.type === 'typed') {
+        return d.text.length <= CAP;
+    }
+    if (d.type === 'done') {
+        return d.text.length <= CAP && typeof d.back === 'boolean';
+    }
+
+    return count(d.i, 0, blocks - 1) && d.text.length <= CAP && typeof d.card === 'boolean' && count(d.y, -BIG, BIG)
+        && typeof d.path === 'string' && d.path.length <= 300 && (d.text === '' ? d.path === '' && d.of === 0 : count(d.of, 1, 5000));
+}
+
+/** Every value of a block's props that says `text`: { path, field } (`items.2.title`, `items.*.title`). */
+function holders(props, text) {
+    const out = [];
+    const go = (v, path, field, deep) => {
+        if (v !== null && typeof v === 'object') {
+            if (deep < 6) {
+                for (const [k, x] of Object.entries(v)) {
+                    go(x, path === '' ? k : `${path}.${k}`, field === '' ? k : `${field}.${/^\d+$/.test(k) ? '*' : k}`, deep + 1);
+                }
+            }
+        } else if ((typeof v === 'string' || typeof v === 'number') && clean(v) === text) {
+            out.push({ path, field });
+        }
+    };
+    go(props, '', '', 0);
+
+    return out;
+}
+
+/**
+ * The field of a block that holds the words clicked: its path, or null when it is not certain.
+ * `texts` names the block type's plain-text fields; `path` is the field the page drew the words from,
+ * `of` how many of the block's texts on the page say the same.
+ */
+export function fieldOf(props, texts, { text, path, of }) {
+    const same = text === '' || of !== 1 || !Array.isArray(texts) ? [] : holders(props, text);
+
+    return same.length === 1 && same[0].path === path && texts.includes(same[0].field) ? path : null;
+}
+
+/** The words of a block that can be typed in on the page, for the ring the mouse shows around them. */
+export function typeable(props, texts) {
+    const out = new Set();
+    const go = (v, deep) => {
+        if (v !== null && typeof v === 'object' && deep < 6) {
+            Object.values(v).forEach((x) => go(x, deep + 1));
+        } else if (typeof v === 'string' && clean(v) !== '') {
+            out.add(clean(v));
+        }
+    };
+    go(props, 0);
+
+    return Array.from(out).slice(0, 300).filter((text) => {
+        const same = holders(props, text);
+
+        return fieldOf(props, texts, { text, path: same[0]?.path, of: 1 }) !== null;
+    });
+}
+
+/** The input of a field in the right panel, by its wire:model; null when it is not drawn or not to be typed in. */
+export function inputOf(panel, i, path) {
+    const want = `blocks.${i}.props.${path}`;
+    const el = Array.from(panel?.querySelectorAll('input[type="text"], input:not([type]), textarea') ?? [])
+        .find((x) => Array.from(x.attributes).some((a) => a.name.startsWith('wire:model') && a.value === want));
+
+    return el && !el.disabled && !el.readOnly ? el : null;
+}
+
+// the field's name as its label says it
+function nameOf(el) {
+    const label = el.labels?.[0] ?? el.closest('label');
+    const words = Array.from(label?.childNodes ?? []).filter((n) => !(n.nodeType === 1 && (n === el || n.contains(el) || n.matches('small, p'))));
+
+    return el.getAttribute('aria-label') || words.map((n) => n.textContent.replace(/\s+/g, ' ').trim()).find((s) => s !== '') || '';
+}
+
+/** What an emptied text says in its place (board 27, data-ph), by the field's name: a key of `say`. */
+export function emptyKey(path) {
+    const field = path.split('.').findLast((k) => !/^\d+$/.test(k)) ?? '';
+    const known = {
+        heading: 'ie_title', title: 'ie_title', subheading: 'ie_sub', cta_label: 'ie_cta', button_label: 'ie_cta', cta2_label: 'ie_cta2', button2_label: 'ie_cta2',
+        paragraphs: 'ie_para', label: 'ie_label', view_all_label: 'ie_all', description: 'ie_desc',
+    };
+
+    return Object.hasOwn(known, field) ? known[field] : 'ie_any';
+}
+
+/** The part of the builder that types on the page; `mark` marks a field of the right panel (markHint, markItem). */
+export function typeParts({ mark }) {
+    return {
+        // the text being typed on the page: { ask, i, id, path, was, last, … }, or null
+        typing: null,
+        // «Nội dung lấy tự động»: { i, src, edit, url, note, field, top }, or null
+        pop: null,
+        // the last click on words (a count), and whether one waits for what was typed before to be sent
+        asks: 0,
+        asking: false,
+        // the member was told that typing on the page is not available
+        offSaid: false,
+
+        typeProps(i) {
+            const b = this.blocksNow()[i];
+
+            return b && typeof b === 'object' ? { type: b.type, props: b.props ?? {}, texts: cfgTexts(this.typeCfg, b.type) } : null;
+        },
+
+        typePanel() {
+            return globalThis.document?.getElementById('pb-right') ?? null;
+        },
+
+        // the chosen block's words the page may put its ring around
+        typeTell() {
+            const b = this.sel === null || this.view !== 'frame' || typeof this.names[this.sel] !== 'string' ? null : this.typeProps(this.sel);
+            this.tell('texts', { i: b ? this.sel : -1, list: b ? typeable(b.props, b.texts) : [] });
+        },
+
+        // The page on screen shows the blocks at their places: drawn from them as they are, or changed since
+        // only by words typed on it (its next version is still on its way)
+        typeCurrent(f, rev) {
+            return !!f && (f.rev === rev || f.typed === true);
+        },
+
+        // a click on words is acted on: on a current page, or right after another one that still waits or was
+        // just answered (a double click). The newest one counts, and typeAsk checks the field again
+        typeHears() {
+            return this.asking || !!this.typing || this.typeCurrent(this.frames[this.shown], this.rev);
+        },
+
+        // a click on words, or on a card, of the chosen block
+        async typeAsk(d) {
+            const panel = this.typePanel();
+            const id = this.ids[d.i] ?? null;
+            const turn = ++this.asks;
+            this.asking = false;
+            this.offSaid = this.offSaid && d.text === '' && !d.card; // only a page that has the part names words
+            this.pop = null;
+            if (this.typing) {
+                // the page asked again before it had the answer: it refuses that answer (`done`, back), then this one
+                this.typing.next = d;
+
+                return;
+            }
+            if (this.sel !== d.i || this.writing || typeof this.names[d.i] !== 'string') {
+                return;
+            }
+            const b = this.typeProps(d.i);
+            const from = d.card ? this.bound()[d.i] : null;
+            if (from) {
+                this.popOpen(d, from);
+
+                return;
+            }
+            const frame = this.frames[this.shown];
+            const path = b && !this.busy ? fieldOf(b.props, b.texts, d) : null;
+            const still = () => this.sel === d.i;
+            if (path === null || !inputOf(panel, d.i, path)) {
+                if (panel) {
+                    mark.hint(panel, d.i, d.hint ?? null, still);
+                }
+
+                return;
+            }
+            // what was typed before goes first, so each text is a step of its own
+            this.asking = true;
+            try {
+                await this.flush();
+            } finally {
+                this.asking = this.asking && turn !== this.asks;
+            }
+            if (turn !== this.asks) {
+                return;
+            }
+            const el = inputOf(panel, d.i, path);
+            if (!el || this.typing || !still() || this.busy || (this.ids[d.i] ?? null) !== id || this.frames[this.shown] !== frame || clean(el.value) !== d.text) {
+                return;
+            }
+            const item = /^([a-z_]+)\.(\d+)/.exec(path);
+            this.typing = { ask: d.ask, i: d.i, id, path, was: el.value, last: el.value, said: el.value, next: null, dirty: this.dirty, sent: false, late: false, held: null, go: null, timer: null };
+            this.tell('edit', {
+                ask: d.ask, value: el.value, multi: el.tagName === 'TEXTAREA', max: el.maxLength > 0 ? el.maxLength : null,
+                name: nameOf(el), ph: this.say(emptyKey(path)),
+            });
+            if (item) {
+                mark.item(panel, d.i, item[1], Number(item[2]), still);
+            } else {
+                mark.hint(panel, d.i, { text: d.text.slice(0, 300), img: '' }, still);
+            }
+        },
+
+        // the page could not load the part that types: said once, not at every drawing, until a page has it
+        // again; a message that offers «Hoàn tác» is left alone, the next drawing says it
+        typeOff() {
+            if (!this.offSaid && !this.toast?.undo) {
+                this.offSaid = true;
+                this.toast = { text: this.say('ie_off'), tone: 'info', seq: ++this.toastSeq };
+            }
+        },
+
+        // the field being typed in, if it is still there and holds what was typed
+        typeField(t) {
+            const el = (this.ids[t.i] ?? null) === t.id ? inputOf(this.typePanel(), t.i, t.path) : null;
+
+            return el && el.value === t.last ? el : null;
+        },
+
+        typeWrite(t, text) {
+            const el = this.typeField(t);
+            if (el && el.value !== text) {
+                el.value = text;
+                t.last = el.value;
+                el.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+
+            return el;
+        },
+
+        typeSay(d) {
+            const t = this.typing;
+            if (!t || d.ask !== t.ask) {
+                return;
+            }
+            t.said = d.back ? t.was : d.text;
+            if (d.type === 'typed') {
+                this.typeWrite(t, d.text);
+            } else {
+                this.typeEnd(d.back ? null : d.text, d.back);
+            }
+        },
+
+        // the typing ends with `text` (null: as last typed), or with the words from before (`back`): the field
+        // is sent once, then the page is drawn again
+        typeEnd(text, back = false) {
+            const t = this.typing;
+            if (!t) {
+                return;
+            }
+            clearTimeout(t.timer);
+            let out = back ? t.was : clean(text ?? t.said);
+            if (out === clean(t.was)) {
+                out = t.was;
+            } else if (out === '' && /^(heading|title)$/.test(t.path)) {
+                // board 27: a title is not left empty
+                out = t.was;
+                this.toast = { text: this.say('ie_kept'), tone: 'info', seq: ++this.toastSeq };
+                t.late = true;
+                t.redraw = true;
+            }
+            const el = this.typeWrite(t, out);
+            this.typing = null;
+            if (!el && out !== t.was) {
+                // the field is gone or holds something else now: what was typed is written nowhere, and said so
+                this.toast = { text: this.say('ie_lost'), tone: 'info', seq: ++this.toastSeq };
+                t.late = true;
+                t.redraw = true;
+            }
+            const f = this.shown ? this.frames[this.shown] : null;
+            if (el && (out !== t.was || t.sent)) {
+                if (f) {
+                    f.typed = this.typeCurrent(f, this.rev);
+                }
+                this.typeSends = true;
+                this.dirty = true;
+                el.dispatchEvent(new Event('change', { bubbles: true }));
+            } else if (!t.dirty) {
+                this.dirty = false;
+            }
+            if (t.redraw) {
+                this.lastPrint = null;
+            }
+            if (t.held) {
+                this.message(t.held);
+            }
+            if (t.late) {
+                this.load();
+            }
+            t.go?.();
+            if (back && t.next) {
+                this.typeAsk(t.next);
+            }
+        },
+
+        // something else goes on (a button, a save, another block): the page ends its text first and says the
+        // last of it; a page that does not answer has said all but the last letters already
+        typeStop() {
+            const t = this.typing;
+            if (!t) {
+                return Promise.resolve();
+            }
+            t.stop ??= new Promise((go) => {
+                t.go = go;
+                t.timer = setTimeout(() => this.typeEnd(null), WAIT);
+                this.tell('stop', { ask: t.ask });
+            });
+
+            return t.stop;
+        },
+
+        // an update of the editor is sent: only the one that carries the words typed leaves the page's blocks
+        // where they are
+        typeSent() {
+            const own = this.typeSends === true;
+            this.typeSends = false;
+            if (this.typing) {
+                this.typing.sent = true;
+            }
+            if (!own) {
+                Object.values(this.frames).forEach((f) => {
+                    f.typed = false;
+                });
+            }
+        },
+
+        // where the cards of the blocks the website fills come from (BoundSources), by block
+        bound() {
+            try {
+                return JSON.parse(this.$refs.live?.dataset.pbBound ?? '{}') ?? {};
+            } catch {
+                return {};
+            }
+        },
+
+        // «Nội dung lấy tự động» (board 27:614), over the page near the card clicked
+        popOpen(d, from) {
+            const frame = this.$refs['frame_' + this.shown];
+            const room = this.$refs.center?.getBoundingClientRect();
+            const top = frame && room ? frame.getBoundingClientRect().top - room.top + d.y * this.scale - 56 : 48;
+            this.pop = { ...from, i: d.i, top: 4 };
+            this.$nextTick(() => {
+                const box = this.$refs.pop;
+                if (this.pop && box) {
+                    this.pop.top = Math.round(Math.max(4, Math.min(top, (room?.height ?? 0) - box.offsetHeight - 8)));
+                    box.querySelector('[data-pb-pop-x]')?.focus({ preventScroll: true });
+                }
+            });
+        },
+
+        // closed, the focus back on the block's own button on the page
+        popOff(back = true) {
+            const i = this.pop?.i;
+            this.pop = null;
+            if (back && Number.isInteger(i) && this.shown) {
+                this.$refs['frame_' + this.shown]?.focus();
+                this.tell('focus', { i, ins: false });
+            }
+        },
+
+        popEdit() {
+            this.toast = { text: this.pop?.note ?? '', tone: 'info', seq: ++this.toastSeq };
+            this.popOff(false);
+        },
+
+        // «Đổi nguồn lấy bài»: the block's own field for it in the right panel (BoundSources names it)
+        popSource() {
+            const want = `blocks.${this.pop?.i}.props.${this.pop?.field}`;
+            this.popOff(false);
+            const panel = this.typePanel();
+            const el = Array.from(panel?.querySelectorAll('select, input') ?? [])
+                .find((x) => Array.from(x.attributes).some((a) => a.name.startsWith('wire:model') && a.value === want));
+            if (window.matchMedia('(max-width: 1023px)').matches) {
+                this.openDrawer('right', this.$refs['frame_' + this.shown]);
+            }
+            const group = el?.closest('[data-pb-grp]');
+            group?.closest('[data-pb-groups]')?.dispatchEvent(new CustomEvent('pb-grp', { detail: group.dataset.pbGrp }));
+            el?.closest('[data-pb-insp]')?.dispatchEvent(new CustomEvent('pb-at', { detail: { tab: 'content', item: null } }));
+            this.$nextTick(() => requestAnimationFrame(() => {
+                el?.scrollIntoView({ block: 'nearest' });
+                el?.focus();
+            }));
+        },
+    };
+}
+
+const cfgTexts = (all, type) => (all && typeof all === 'object' && Array.isArray(all[type]) ? all[type] : []);

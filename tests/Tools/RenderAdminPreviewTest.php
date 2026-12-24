@@ -366,6 +366,54 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
             file_put_contents($dir.'/editor-prose-empty.html', $empty);
         }
     }
+    // words typed on the page itself (board 27, .pb3-ie): one-line and several-line texts, a question, the same
+    // words twice in a list, cards the website fills by itself from one category, and words the theme says for
+    // a plan with no price, which an undrawn button's label repeats; the builder open, so its forms are drawn
+    // (scripts/admin/builder-check.mjs)
+    [$typeCategory, $typePost] = app(Tenancy::class)->enter(1, function () use ($owner): array {
+        $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
+        $category->translations()->create(['locale' => 'vi', 'name' => 'Tin xưởng', 'slug' => 'tin-xuong-go-chu']);
+        $post = Entry::query()->create(['type' => 'post', 'status' => 'published', 'author_id' => $owner->id, 'published_at' => now()->subDay()]);
+        $post->translations()->create(['locale' => 'vi', 'title' => 'Máy mới về xưởng', 'slug' => 'may-moi-ve-xuong-go-chu', 'status' => 'published', 'body' => ['blocks' => []]]);
+        $post->taxonomies()->attach($category->id, ['position' => 0, 'site_id' => 1]);
+
+        return [$category->fresh() ?? $category, $post];
+    });
+    $typeBlocks = [
+        ['type' => 'hero', 'props' => ['heading' => 'Gia công cơ khí chính xác', 'subheading' => 'Giao đúng hẹn', 'cta_label' => 'Nhận báo giá', 'cta_url' => '#a']],
+        ['type' => 'features', 'props' => ['heading' => 'Năng lực', 'items' => [
+            ['title' => 'Xem thêm', 'text' => "Phay CNC\nTiện CNC"], ['title' => 'Xem thêm', 'text' => 'Hàn TIG'],
+        ]]],
+        ['type' => 'faq', 'props' => ['heading' => 'Hỏi đáp', 'items' => [['q' => 'Bao lâu có báo giá?', 'a' => 'Trong ngày.']]]],
+        ['type' => 'entry_grid', 'props' => ['heading' => 'Bài mới', 'variant' => 'news-cards', 'taxonomy_key' => $typeCategory->ulid]],
+        ['type' => 'pricing', 'props' => ['heading' => 'Bảng giá', 'plans' => [
+            ['name' => 'Gói lẻ', 'cta_label' => (string) __('storefront.pricing_contact')], ['name' => 'Gói lô', 'price' => 500000, 'unit' => 'lô'],
+        ]]],
+    ];
+    $typed = app(Tenancy::class)->enter(1, function () use ($owner, $typeBlocks): Entry {
+        $entry = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $owner->id]);
+        $entry->translations()->create(['locale' => 'vi', 'title' => 'Gõ trên trang', 'slug' => 'go-tren-trang', 'status' => 'draft', 'body' => ['blocks' => $typeBlocks]]);
+
+        return $entry;
+    });
+    app('livewire')->flushState();
+    $typeHtml = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$typed->ulid.'/edit?builder=1')->assertOk()->getContent();
+    expect($typeHtml)->toContain('data-pb-forms="1"', 'data-pb-pop-source');
+    file_put_contents($dir.'/editor-type.html', $typeHtml);
+    app('livewire')->flushState();
+    $typeFrame = $this->actingAs($owner)->post('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$typed->ulid.'/builder-preview', [
+        'locale' => 'vi', 'title' => 'Gõ trên trang', 'blocks' => json_encode($typeBlocks, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'nonce' => str_repeat('0', 32),
+    ])->assertOk()->getContent();
+    expect($typeFrame)->toContain('data-pb-i="4"', 'Bao lâu có báo giá?')
+        // the list has a card to press
+        ->toMatch('/data-pb-i="3".*<li>.*Máy mới về xưởng.*data-pb-i="4"/s');
+    file_put_contents($dir.'/editor-builder-frame-'.$typed->ulid.'.html', $typeFrame);
+    // the post and its category are for these two screens only
+    app(Tenancy::class)->enter(1, function () use ($typeCategory, $typePost): void {
+        $typePost->taxonomies()->detach();
+        $typePost->forceDelete();
+        $typeCategory->delete();
+    });
     // «Dán khối đã sao chép» (board 27): the same page while the member has a block copied (kept on the
     // server), drawn with the builder open so each block's «Sao chép khối» is there too; builder-check
     // presses them and drags rows on this screen

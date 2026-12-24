@@ -23,6 +23,7 @@
 
 import { mainParts } from './admin-builder-main.js';
 import { frame, panelParts } from './admin-builder-panel.js';
+import { typeParts, typeShape } from './admin-builder-type.js';
 
 export const WIDTHS = { desktop: 1080, tablet: 834, phone: 390 };
 export const CODES = [403, 404, 413, 419, 422, 429, 500, 503]; // BuilderFrameError::CODES
@@ -30,7 +31,7 @@ export const DEBOUNCE = 600;
 export const GAP = 2000;
 export const TIMEOUT = 8000;
 const SLOW = 300;
-const TYPES = ['ready', 'rects', 'select', 'insert', 'scroll', 'key', 'error', 'slide'];
+const TYPES = ['ready', 'rects', 'select', 'insert', 'scroll', 'key', 'error', 'slide', 'text', 'typed', 'done', 'notype'];
 const MAX_SLIDES = 100;
 const KEEP = 'bswebsaas:pb:device';
 const MAX_PX = 10_000_000;
@@ -109,6 +110,13 @@ export function trusted(event, { origin, frames, count }) {
                 return rest;
             }
 
+            return d;
+        case 'text':
+            return typeShape(d, count) ? { ...d, hint: d.hint === undefined ? null : fieldHint(d.hint) } : null;
+        case 'typed':
+        case 'done':
+            return typeShape(d, count) ? d : null;
+        case 'notype':
             return d;
         case 'insert':
             return whole(d.at, 0, count) ? d : null;
@@ -566,6 +574,9 @@ export function followSort(sel, from, to) {
 
 export function builder(cfg) {
     return {
+        // typing on the page itself (admin-builder-type.js)
+        ...typeParts({ mark: { hint: markHint, item: markItem } }),
+        typeCfg: cfg.texts ?? {},
         open: false,
         drawer: null,
         tab: 'lib',
@@ -688,7 +699,14 @@ export function builder(cfg) {
                 if (this.hist) {
                     this.hist.now.sel = i;
                 }
+                // the text being typed on the page ends with the choice of its block
+                if (this.typing && this.typing.i !== i) {
+                    this.typeStop();
+                }
+                this.pop = null;
                 this.tell('select', { i, show: true });
+                // once the press has shown its answer: only the ring under the mouse needs it
+                setTimeout(() => this.typeTell(), 60);
             });
             const lw = window.Livewire;
             if (lw && typeof lw.hook === 'function') {
@@ -800,6 +818,7 @@ export function builder(cfg) {
             });
             this.tell('scale', { s: this.scale });
             this.tell('select', { i: this.sel, show });
+            this.typeTell();
             for (const [id, n] of Object.entries(this.slideAt)) {
                 const i = this.ids.indexOf(id);
                 if (i >= 0 && i < this.count) {
@@ -869,6 +888,7 @@ export function builder(cfg) {
                 this.preview = url;
             }
             this.open = true;
+            this.offSaid = false;
             this.forms.sync(true);
             document.documentElement.classList.add('pb-lock');
             if (push) {
@@ -914,6 +934,10 @@ export function builder(cfg) {
             if (!this.open) {
                 return;
             }
+            if (this.typing) {
+                this.typeEnd(null);
+            }
+            this.pop = null;
             this.open = false;
             this.disarm();
             this.drawer = null;
@@ -950,6 +974,9 @@ export function builder(cfg) {
         async shrink() {
             if (this.busy) {
                 return;
+            }
+            if (this.typing) {
+                await this.typeStop();
             }
             try {
                 await this.$wire.$commit();
@@ -990,6 +1017,9 @@ export function builder(cfg) {
             }
             this.busy = true;
             let sent = true;
+            if (this.typing) {
+                await this.typeStop();
+            }
             try {
                 await this.$wire[save]();
             } catch {
@@ -1041,6 +1071,7 @@ export function builder(cfg) {
                 return;
             }
             this.rev++;
+            this.typeSent();
             this.pending++;
             let ended = false;
             succeed(() => requestAnimationFrame(() => this.changed()));
@@ -1146,6 +1177,12 @@ export function builder(cfg) {
             if (!this.open || !this.preview) {
                 return;
             }
+            // never drawn again under the letters being typed on it: once they end
+            if (this.typing) {
+                this.typing.late = true;
+
+                return;
+            }
             const blocks = this.blocksNow();
             if (blocks.length === 0) {
                 this.view = 'empty';
@@ -1216,6 +1253,12 @@ export function builder(cfg) {
             if (d.type === 'ready') {
                 clearTimeout(this._timer);
                 clearTimeout(this._slow);
+                if (this.typing) {
+                    // the next page is ready while the one on screen is typed in: it takes its place after
+                    this.typing.held = event;
+
+                    return;
+                }
                 // the focus was in the page that is going: it goes on in the new one, at the same button
                 const was = this.shown ? this.$refs['frame_' + this.shown] : null;
                 const inPage = !!was && document.activeElement === was;
@@ -1252,6 +1295,10 @@ export function builder(cfg) {
                     this.moved++;
                     this.barFocusNow(this.box === null);
                 });
+            } else if (d.type === 'typed' || d.type === 'done') {
+                this.typeSay(d);
+            } else if (d.type === 'notype') {
+                this.typeOff();
             } else if (d.type === 'key' && d.key === 'Escape') {
                 this.escape(true);
             } else if (d.type === 'key' && ['z', 'y', 'd'].includes(d.key)) {
@@ -1260,10 +1307,14 @@ export function builder(cfg) {
                     this.hotkey(d.key, d.shift);
                 }
             } else if (d.type === 'key' && (d.key === 'Delete' || d.key === 'Backspace')) {
-                if (current(this.frames[this.shown], this.rev) && typeof this.names[d.i] === 'string') {
+                if (this.typeCurrent(this.frames[this.shown], this.rev) && typeof this.names[d.i] === 'string') {
                     this.remove(d.i, true);
                 }
-            } else if (d.type === 'slide' && current(this.frames[this.shown], this.rev)) {
+            } else if (d.type === 'text') {
+                if (this.typeHears()) {
+                    this.typeAsk(d);
+                }
+            } else if (d.type === 'slide' && this.typeCurrent(this.frames[this.shown], this.rev)) {
                 // a slide shown with the page's arrows or dots: its block chosen, its card in «Nội dung» marked
                 this.keepSlide(d.i, d.n);
                 if (this.sel !== d.i) {
@@ -1273,7 +1324,8 @@ export function builder(cfg) {
                 if (panel) {
                     markItem(panel, d.i, 'slides', d.n, () => this.sel === d.i);
                 }
-            } else if ((d.type === 'select' || d.type === 'insert') && current(this.frames[this.shown], this.rev)) {
+            } else if ((d.type === 'select' || d.type === 'insert') && this.typeCurrent(this.frames[this.shown], this.rev)) {
+                this.pop = null;
                 if (d.type === 'select') {
                     this.choose(d.i, d.kb === true);
                     // a pointer's click: the field holding what was under it (and its group), once the form shows
@@ -1570,7 +1622,7 @@ export function builder(cfg) {
         // the toolbar of a block that can be chosen, in the frame view; at full size only while its block is
         // in view, but never taken away from under the keyboard's focus
         barShown() {
-            return this.sel !== null && this.view === 'frame' && typeof this.names[this.sel] === 'string'
+            return this.sel !== null && !this.typing && this.view === 'frame' && typeof this.names[this.sel] === 'string'
                 && (!this.barIn() || this.box !== null || this.barFocus);
         },
 
@@ -1640,7 +1692,8 @@ export function builder(cfg) {
         // (another epoch: a pending change applied, the form kept after a lost session) starts again
         track() {
             const w = this.$wire;
-            if (!w || !Number.isInteger(w.layoutVersion)) {
+            // (what is typed on the page is one step, once it ends)
+            if (!w || this.typing || !Number.isInteger(w.layoutVersion)) {
                 return;
             }
             const v = w.layoutVersion;
@@ -1655,7 +1708,14 @@ export function builder(cfg) {
             if (this.restoring || v === this.hist.now.v) {
                 return;
             }
-            record(this.hist, { json: this.snapNow(), v, sel: this.sel });
+            const json = this.snapNow();
+            if (json === this.hist.now.json) {
+                // the same layout again (words typed, saved by itself meanwhile, then taken back): no step
+                this.hist.now = { ...this.hist.now, v };
+
+                return;
+            }
+            record(this.hist, { json, v, sel: this.sel });
         },
 
         // every update of the editor on its way has landed (or failed)
@@ -1664,6 +1724,9 @@ export function builder(cfg) {
         // the panel's own buttons (wire:click: Lên/Xuống, «Thêm mục»…) then find it on its way and
         // Livewire holds theirs until it lands, even on a tap where change and click come together
         async flush() {
+            if (this.typing) {
+                await this.typeStop();
+            }
             if (this.dirty) {
                 this.dirty = false;
                 // offline: the editor's own bar says so; the field stays unsent, so the next call sends
@@ -2238,7 +2301,9 @@ export function builder(cfg) {
         // focus stays where it is)
         escape(fromPage = false) {
             this.barWant = false;
-            if (this.code) {
+            if (this.pop) {
+                this.popOff();
+            } else if (this.code) {
                 this.closeCode();
             } else if (this.menu) {
                 this.menu = false;
@@ -2316,7 +2381,7 @@ export function builder(cfg) {
                 return;
             }
             if (e.key === 'Escape' && !e.defaultPrevented) {
-                if (this.code || this.menu || this.drawer || this.writing || this.sel !== null) {
+                if (this.pop || this.code || this.menu || this.drawer || this.writing || this.sel !== null) {
                     e.preventDefault();
                 }
                 this.escape();

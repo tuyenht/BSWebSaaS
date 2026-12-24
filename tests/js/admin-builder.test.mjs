@@ -176,6 +176,7 @@ test('reads a written body with nothing to see as empty', () => {
 // posts to the editor is collected; `tell` sends it a message as the editor would (or as anyone else
 // would, with its options).
 let runs = 0;
+await import('../../resources/js/sf-builder-type.js'); // read once here, so no test ends while its page still loads it
 const GLOBALS = ['window', 'document', 'HTMLElement', 'Element', 'MutationObserver', 'requestAnimationFrame'];
 async function bridge(t, marks, { empty = [], html = null } = {}) {
     const nonce = 'b'.repeat(32);
@@ -195,7 +196,8 @@ async function bridge(t, marks, { empty = [], html = null } = {}) {
     for (const name of GLOBALS) {
         globalThis[name] = name === 'window' ? w : name === 'document' ? w.document : w[name];
     }
-    t.after(() => {
+    t.after(async () => {
+        await new Promise((r) => setTimeout(r));
         for (const name of GLOBALS) {
             delete globalThis[name];
         }
@@ -1841,6 +1843,7 @@ test('a step or a delete whose call did not come back says so in plain words; a 
     // refused because the page changed meanwhile (another change landed first): a redo says it could not
     // be redone, an undo that it could not be undone
     b.$wire.restoreLayout = async () => {
+        b.$wire.blocks = [...b.$wire.blocks, { type: 'faq', props: {} }];
         b.$wire.layoutVersion++;
 
         return null;

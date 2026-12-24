@@ -325,3 +325,56 @@
         transform: scale(1.25);
     }
 }
+
+/*
+ | Words of the page typed in where they stand (sf-builder-type.js, board 27 .pb3-ie): a thin ring under
+ | the mouse, the full one while they are typed in, and what an emptied text says in its place.
+ */
+.pbx-ring {
+    position: absolute;
+    z-index: 1;
+    border-radius: 4px;
+    box-shadow: 0 0 0 calc(1px * var(--pbx-i, 1)) rgb(32 80 160 / 0.55);
+    pointer-events: none;
+
+    &[hidden] {
+        display: none;
+    }
+}
+
+.pbx .pbx-text {
+    cursor: text;
+}
+
+/* the block's own button lets the pointer through to its words while they are typed in */
+.pbx .pbx-pass {
+    pointer-events: none;
+}
+
+.pbx-type.pbx-type {
+    border-radius: 4px;
+    outline: none;
+    background-color: rgb(255 255 255 / 0.08);
+    box-shadow: 0 0 0 calc(2px * var(--pbx-i, 1)) #2050a0, 0 0 0 calc(5px * var(--pbx-i, 1)) rgb(32 80 160 / 0.18);
+    cursor: text;
+    pointer-events: auto;
+    white-space: pre-wrap;
+    user-select: text;
+    -webkit-user-select: text;
+}
+
+.pbx-type.pbx-type--line {
+    white-space: pre;
+}
+
+.pbx-type--empty::before {
+    content: attr(data-pbx-ph);
+    font-style: italic;
+    opacity: 0.5;
+}
+
+@media (forced-colors: active) {
+    .pbx-type.pbx-type {
+        outline: 2px solid Highlight;
+    }
+}

@@ -56,12 +56,28 @@ function asked(c, x) {
         return null;
     }
 }
-function counted(c) {
-    if (!(c.calls ?? []).some((x) => CHANGES.has(x.method) && asked(c, x) === null)) {
-        return c.snapshot;
+// a field of a block sent with the update (wire:model, `blocks.0.props.heading`) is kept, as the editor keeps it
+function kept(data, updates) {
+    let changed = false;
+    for (const [path, value] of Object.entries(updates ?? {})) {
+        const keys = path.split('.');
+        const last = keys.pop();
+        const box = keys[0] === 'blocks' ? keys.reduce((v, k) => (v !== null && typeof v === 'object' && Object.hasOwn(v, k) ? plain(v[k]) : null), data) : null;
+        if (box !== null && typeof box === 'object' && box[last] !== value) {
+            box[last] = value;
+            changed = true;
+        }
     }
+
+    return changed;
+}
+function counted(c) {
     try {
         const snap = JSON.parse(c.snapshot);
+        const called = (c.calls ?? []).some((x) => CHANGES.has(x.method) && asked(c, x) === null);
+        if (!kept(snap.data ?? {}, c.updates) && !called) {
+            return c.snapshot;
+        }
         if (Number.isInteger(snap.data?.layoutVersion)) {
             snap.data.layoutVersion++;
 
