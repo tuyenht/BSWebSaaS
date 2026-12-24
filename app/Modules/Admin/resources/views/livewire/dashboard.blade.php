@@ -436,16 +436,7 @@
             <div class="{{ $ch }}"><h2 id="tq-h-help" class="{{ $h2 }}">{{ __('dash.help_title') }}</h2></div>
             <div class="flex min-w-0 flex-col gap-2 p-4">
                 <p class="{{ $ts }}">{{ __('dash.help_text') }}</p>
-                @foreach ([['tel', 'phone', 'ri-phone', 'dash.help_call', false], ['zaloHref', 'zalo', 'ri-chat-3', 'dash.help_zalo', true], ['mailto', 'email', 'ri-mail', 'dash.help_mail', false]] as [$href, $value, $icon, $label, $blank])
-                    @if ($help[$href] !== '')
-                        <a href="{{ $help[$href] }}" @if ($blank) target="_blank" rel="noopener" @endif
-                           class="flex min-h-hit min-w-0 items-center gap-2.5 rounded-md border border-border px-3 py-2 text-text transition-colors hover:bg-surface-hover hover:text-text-strong">
-                            <x-bs-admin::icon :name="$icon" class="size-[calc(1.0625rem+var(--user-text-boost))] shrink-0 text-primary-text" />
-                            <span class="min-w-0 flex-auto">{{ __($label) }}</span>
-                            <strong class="text-right font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $help[$value] }}</strong>
-                        </a>
-                    @endif
-                @endforeach
+                <x-bs-admin::support-rows :help="$help" />
                 @if ($start !== null && $startHidden)
                     <button type="button" wire:click="showStart" wire:loading.attr="disabled" wire:target="showStart"
                             class="min-h-hit self-start px-1 text-body font-semibold text-primary-text underline underline-offset-2">{{ __('dash.start_show') }}</button>

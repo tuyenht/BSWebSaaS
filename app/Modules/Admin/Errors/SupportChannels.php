@@ -4,12 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Errors;
 
-use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 
 /**
- * How a member reaches the platform's support desk from an error page: phone, Zalo and email,
- * each only when configured (config/support.php). Read from config alone, so a page drawn while
- * the database is down or before any site is resolved still lists them.
+ * How a member reaches the platform's support desk (the error pages, the dashboard's help card, the
+ * guide): phone, Zalo and email, each only when it has a value (PlatformBrand: what staff set on the
+ * console, else config/support.php). A page drawn while the database is down still lists them: the
+ * reader then answers from its last known values (AdminErrorPages tells it to stay off the database).
  */
 final class SupportChannels
 {
@@ -18,9 +19,10 @@ final class SupportChannels
      */
     public static function all(): array
     {
-        $phone = trim(Cast::string(config('support.phone')));
-        $zalo = trim(Cast::string(config('support.zalo')));
-        $email = trim(Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address')));
+        $brand = app(PlatformBrand::class);
+        $phone = $brand->supportPhone();
+        $zalo = $brand->supportZalo();
+        $email = $brand->supportEmail();
         $digits = static fn (string $value): string => (string) preg_replace('/[^0-9+]/', '', $value);
 
         return [
@@ -28,7 +30,7 @@ final class SupportChannels
             'zalo' => $zalo,
             'email' => filter_var($email, FILTER_VALIDATE_EMAIL) !== false ? $email : '',
             'tel' => $phone !== '' ? 'tel:'.$digits($phone) : '',
-            'zaloHref' => $zalo !== '' ? 'https://zalo.me/'.$digits($zalo) : '',
+            'zaloHref' => $zalo !== '' ? 'https://zalo.me/'.ltrim($digits($zalo), '+') : '',
             'mailto' => filter_var($email, FILTER_VALIDATE_EMAIL) !== false ? 'mailto:'.$email : '',
         ];
     }
