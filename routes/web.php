@@ -7,6 +7,7 @@ use App\Modules\Admin\Http\Controllers\FacebookDataDeletionController;
 use App\Modules\Admin\Http\Controllers\HintPreferenceController;
 use App\Modules\Admin\Http\Controllers\LeadExportController;
 use App\Modules\Admin\Http\Controllers\LeadFileDownloadController;
+use App\Modules\Admin\Http\Controllers\LocaleSwitchController;
 use App\Modules\Admin\Http\Controllers\MediaFileDownloadController;
 use App\Modules\Admin\Http\Controllers\OAuthController;
 use App\Modules\Admin\Http\Controllers\QuickSearchController;
@@ -82,7 +83,6 @@ use App\Modules\Admin\Livewire\WebsiteAppearanceSettings;
 use App\Modules\Admin\Livewire\WorkflowSettings;
 use App\Modules\Admin\Navigation\SettingsMenu;
 use App\Modules\Admin\Support\Leads\LeadExportTicket;
-use App\Modules\Admin\Support\Locales;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Routing\PathBuilder;
@@ -167,14 +167,7 @@ Route::domain((string) config('tenancy.platform_host'))
 
         // Switch UI locale on the platform console — mirrors admin.locale so the shared auth
         // layout's language switcher (AdminPlane::route('locale')) resolves on this plane too.
-        Route::get('/locale', function () {
-            $set = (string) request('set');
-            if (in_array($set, Locales::codes(), true)) {
-                session(['locale' => $set]);
-            }
-
-            return back(fallback: route('platform.login'));
-        })->name('platform.locale');
+        Route::get('/locale', LocaleSwitchController::class)->name('platform.locale');
 
         // The console host's front page: a signed-in member goes on to the console; a visitor (and the
         // Google/Facebook app reviews, which need a public page saying what the app is) gets the intro.
@@ -391,16 +384,8 @@ Route::prefix(config('admin.prefix', 'admin'))
             return redirect()->route('admin.login')->with('status', __('auth.email_verified'));
         })->name('admin.verification.verify');
 
-        // Switch UI locale (the language switcher links here). Session-scoped, applied
-        // by SetLocale; only accepts codes that have a lang/{code}.json file on disk.
-        Route::get('/locale', function () {
-            $set = (string) request('set');
-            if (in_array($set, Locales::codes(), true)) {
-                session(['locale' => $set]);
-            }
-
-            return back(fallback: route('admin.login'));
-        })->name('admin.locale');
+        // Switch UI locale (the language switcher links here).
+        Route::get('/locale', LocaleSwitchController::class)->name('admin.locale');
     });
 
 // ── Tenant admin plane — protected (auth + tenant context + site membership). A free trial paused as

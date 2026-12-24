@@ -587,7 +587,7 @@ it('switches only the session\'s language for support staff, never the member\'s
     $owner = supportMember(1, 'owner');
 
     enterSupport($this, supportToken(platformStaff('support'), $owner))->assertStatus(303);
-    $this->get('http://a.test/admin/locale?set=en')->assertRedirect();
+    $this->get('http://a.test/admin/locale?set=en', ['X-Livewire-Navigate' => '1'])->assertRedirect();
 
     expect($owner->fresh()->preferences['locale'] ?? null)->toBeNull()
         ->and(session('locale'))->toBe('en');

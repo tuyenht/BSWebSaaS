@@ -177,6 +177,7 @@ final class ForgotPassword extends Component
                     'email' => $user->getEmailForPasswordReset(),
                 ])))->forCurrentSite();
                 $notification->actorId = $user->id;
+                $notification->locale(app()->getLocale()); // the language of the screen that asked
 
                 $user->notify($notification);
             });

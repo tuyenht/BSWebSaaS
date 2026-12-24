@@ -1,0 +1,157 @@
+<?php
+
+use App\Modules\Admin\Livewire\ForgotPassword;
+use App\Modules\Admin\Notifications\DomainHelpRequestNotification;
+use App\Modules\Admin\Notifications\DomainNoticeNotification;
+use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
+use App\Modules\Admin\Notifications\SupportSignInNotification;
+use App\Modules\Admin\Notifications\TrackingHelpRequestNotification;
+use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
+use App\Modules\Admin\Support\AccountPasskeys;
+use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\UserPreferences;
+use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Auth\Notifications\VerifyEmail;
+use Illuminate\Contracts\Translation\HasLocalePreference;
+use Illuminate\Mail\Events\MessageSending;
+use Illuminate\Notifications\AnonymousNotifiable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Notification;
+use Symfony\Component\Finder\Finder;
+
+/*
+ * A mail is written by a queue worker, whose own language is the app default and says nothing about
+ * the person reading it. Every notice to a person is in the language they use: the one on their screen
+ * when they did the thing themselves, else the one they saved, else their website's default.
+ */
+
+beforeEach(function (): void {
+    DB::connection('pgsql_admin')->statement('truncate site_settings, platform_settings restart identity cascade');
+    seedTenancy();
+    config(['queue.default' => 'sync', 'mail.default' => 'array']);
+});
+
+/** The site's default language, as an operator set it. */
+function mrlSiteLanguage(string $code): void
+{
+    $rows = DB::connection('pgsql_admin')->table('site_locales')->where('site_id', 1);
+    $rows->clone()->update(['is_default' => false]);
+    DB::connection('pgsql_admin')->table('site_locales')->updateOrInsert(
+        ['site_id' => 1, 'locale' => $code],
+        ['is_default' => true, 'enabled' => true],
+    );
+}
+
+/** @return list<string> the subjects of the mails sent while $do runs, the worker's own language being English */
+function mrlSubjects(Closure $do): array
+{
+    $subjects = [];
+    Event::listen(MessageSending::class, function (MessageSending $event) use (&$subjects): void {
+        $subjects[] = (string) $event->message->getSubject();
+    });
+    app()->setLocale('en');
+    app(Tenancy::class)->enter(1, $do);
+
+    return $subjects;
+}
+
+it('writes a notice to somebody else in the language they saved, else in their website’s', function (?string $saved, string $site, string $want): void {
+    mrlSiteLanguage($site);
+    $user = User::factory()->create();
+    if ($saved !== null) {
+        UserPreferences::set($user, ['locale'], $saved);
+    }
+    $user = $user->fresh();
+
+    $subjects = mrlSubjects(fn () => $user->notify((new SupportSignInNotification('Hoa', 'Lan', 'Sửa menu', '24/12/2026 10:53'))->forCurrentSite()));
+
+    expect($user)->toBeInstanceOf(HasLocalePreference::class)
+        ->and($subjects)->toBe([__('notifications.mail.support_sign_in_subject', [], $want)])
+        ->and(app()->getLocale())->toBe('en');
+})->with([
+    'nothing saved, a Vietnamese website' => [null, 'vi', 'vi'],
+    'nothing saved, an English website' => [null, 'en', 'en'],
+    'Japanese saved, a Vietnamese website' => ['ja', 'vi', 'ja'],
+    'a saved language the admin does not ship' => ['xx', 'vi', 'vi'],
+    'a saved value that is no language' => ['../vi', 'vi', 'vi'],
+]);
+
+it('writes a notice about one’s own account in the language of the screen, whatever was saved', function (): void {
+    Notification::fake();
+    $user = User::factory()->create();
+    UserPreferences::set($user, ['locale'], 'ja');
+    app()->setLocale('zh');
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        (new ReflectionMethod(AccountPasskeys::class, 'tell'))->invoke(app(AccountPasskeys::class), $user, true, 'site-a.test');
+    });
+    $user->sendEmailVerificationNotification();
+
+    Notification::assertSentTo($user, TwoFactorDisabledNotification::class, fn (TwoFactorDisabledNotification $n): bool => $n->locale === 'zh');
+    Notification::assertSentTo($user, VerifyEmail::class, fn (VerifyEmail $n): bool => $n->locale === 'zh');
+});
+
+it('writes the reset link in the language of the screen that asked for it', function (): void {
+    Notification::fake();
+    $user = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        grantRole($user, 'mrl-member', []);
+        app()->setLocale('ja');
+        ForgotPassword::sendLink($user->email);
+    });
+
+    Notification::assertSentTo($user, ResetPasswordLinkNotification::class, fn (ResetPasswordLinkNotification $n): bool => $n->locale === 'ja');
+});
+
+it('tells each manager about a domain in their own language', function (): void {
+    mrlSiteLanguage('vi');
+    [$plain, $english] = User::factory()->count(2)->create()->all();
+    UserPreferences::set($english, ['locale'], 'en');
+    app()->setLocale('ja');
+    Notification::fake();
+
+    app(Tenancy::class)->enter(1, function () use ($plain, $english): void {
+        Notification::send([$plain, $english->fresh()], new DomainNoticeNotification('lost', ['shop.test'], null));
+
+        Notification::assertSentTo($plain, DomainNoticeNotification::class, fn ($n, $channels, $to, ?string $locale): bool => $locale === 'vi');
+        Notification::assertSentTo($english, DomainNoticeNotification::class, fn ($n, $channels, $to, ?string $locale): bool => $locale === 'en');
+    });
+});
+
+it('writes a request for help in the support team’s language, not the worker’s', function (Closure $notice, string $key): void {
+    $subjects = mrlSubjects(fn () => Notification::route('mail', 'support@platform.test')->notify($notice()));
+
+    expect($subjects)->toHaveCount(1)
+        ->and($subjects[0])->toBe(__($key, ['site' => 'A', 'domain' => 'shop.test', 'address' => 'shop.test', 'name' => 'Lan', 'email' => 'lan@shop.test'], 'vi'));
+})->with([
+    'pointing a domain' => [fn () => new DomainHelpRequestNotification('A', 'shop.test', 'Lan', 'lan@shop.test', []), 'notifications.mail.domain_help_subject'],
+    'setting up tracking' => [fn () => new TrackingHelpRequestNotification('A', 'shop.test', 'Lan', 'lan@shop.test'), 'notifications.mail.tracking_help_subject'],
+]);
+
+it('names the reader’s language on every mail sent to a bare address', function (): void {
+    // A bare address has no saved language: whoever sends to one says which language it is.
+    expect(new AnonymousNotifiable)->not->toBeInstanceOf(HasLocalePreference::class);
+
+    $silent = [];
+    $sends = 0;
+    foreach (Finder::create()->files()->name('*.php')->in(app_path()) as $file) {
+        $code = $file->getContents();
+        $here = substr_count($code, "Notification::route('mail'");
+        $sends += $here;
+        if ($here <= substr_count($code, '->locale(')) {
+            continue; // each send names it (or there is none)
+        }
+        preg_match_all('/new (\w+)\(/', $code, $made);
+        foreach (array_unique($made[1]) as $class) {
+            foreach (glob(app_path("Modules/*/Notifications/{$class}.php")) ?: [] as $path) {
+                if (! str_contains((string) file_get_contents($path), '$this->locale = ')) {
+                    $silent[] = $class;
+                }
+            }
+        }
+    }
+    expect($sends)->toBeGreaterThan(5)
+        ->and($silent)->toBe([]);
+});

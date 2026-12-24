@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Notifications;
 
 use App\Modules\Admin\Notifications\Concerns\QueuesTenantMail;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\MailText;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -30,7 +31,10 @@ final class TrackingHelpRequestNotification extends Notification implements Shou
         public readonly string $address,
         public readonly string $memberName,
         public readonly string $memberEmail,
-    ) {}
+    ) {
+        // read by the support team, not by the member who asked
+        $this->locale = Cast::string(config('monitoring.locale')) ?: 'vi';
+    }
 
     /** Sent with no website: nothing is logged (recordMailFailure() needs one). */
     public function failed(Throwable $e): void

@@ -264,6 +264,7 @@ it('turns two-step sign-in on in three steps, on record, warns the member and sh
         $row = $notice->toSiteDatabase($user);
 
         return $row['kind'] === 'security.two_factor_disabled' && ($row['data']['sentence'] ?? null) === 'enabled'
+            && $notice->locale === app()->getLocale() // the worker writes it in the language of this screen
             && $notice->toMail($user)->subject === 'Xác thực 2 lớp đã được bật';
     });
 });
@@ -382,7 +383,7 @@ it('turns two-step sign-in off only with the password, on record, and warns the 
     expect($user->fresh()->two_factor_confirmed_at)->toBeNull()
         ->and($user->fresh()->two_factor_secret)->toBeNull()
         ->and(auditCount('auth.2fa.disabled', $user))->toBe(1);
-    Notification::assertSentTo($user, TwoFactorDisabledNotification::class);
+    Notification::assertSentTo($user, TwoFactorDisabledNotification::class, fn (TwoFactorDisabledNotification $notice): bool => $notice->locale === app()->getLocale());
 });
 
 it('opens no two-step dialog that does not fit whether two-step sign-in is on', function (): void {
@@ -443,9 +444,23 @@ it('saves the member\'s language and uses it when the session has none', functio
     $this->actingAs($user->fresh())->get('http://a.test/admin/account')->assertOk()->assertSee('My account');
 });
 
-it('lets the top-bar language link change this session only, never the saved language', function (): void {
-    // A plain GET link can be fired from another site (an <img>), so it must not write the account:
-    // the saved language changes only from the Tùy chọn tab.
+it('saves the language picked in the top bar as the member\'s own', function (): void {
+    $user = accountMember();
+    $bar = $this->actingAs($user)->get('http://a.test/admin/account')->assertOk()->getContent();
+    expect($bar)->toMatch('#<a wire:navigate href="[^"]*/admin/locale\?set=ja"#');
+
+    $this->actingAs($user)->get('http://a.test/admin/locale?set=ja', ['X-Livewire-Navigate' => '1'])
+        ->assertRedirect()->assertSessionHas('locale', 'ja');
+
+    expect($user->fresh()->preferences['locale'] ?? null)->toBe('ja')
+        ->and($user->fresh()->preferredLocale())->toBe('ja');
+
+    $this->actingAs($user)->get('http://a.test/admin/locale?set=xx', ['X-Livewire-Navigate' => '1'])->assertRedirect();
+    expect($user->fresh()->preferences['locale'])->toBe('ja');
+});
+
+it('changes this session only when the language address is opened without the admin\'s own link', function (): void {
+    // A plain GET can be fired from another site (an <img>), so it must not write the account.
     $user = accountMember(attributes: ['preferences' => ['locale' => 'en']]);
 
     $this->actingAs($user)->get('http://a.test/admin/locale?set=ja')->assertRedirect()->assertSessionHas('locale', 'ja');
