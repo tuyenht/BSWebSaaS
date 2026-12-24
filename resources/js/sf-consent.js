@@ -64,10 +64,12 @@
 //    clean-up is every page's with `t` in its config (the website, on its own domain, has a pixel switched
 //    on), also one that may not run them: a visitor with a session, a page that does not exist, a search.
 //    Cookies alone never reload a page: another website's under the same parent may come back at any time.
-//    The page after that reload deletes them once more, for what a pixel wrote on its way out. A page
+//    The next page in that tab deletes them once more, for what a pixel wrote on its way out, and so does
+//    any page once the browser asks not to be tracked. These clean-ups, which no click asked for, leave the
+//    cookies alone while the newest choice, whatever notice it answers, still allows ads. A page
 //    brought back by the browser's Back with its pixels still in it, after ads were turned off on another
-//    page or the browser began to ask not to be tracked, stops them and reloads too. A tab the visitor comes
-//    back to stops them as well, without a reload: a form half filled in there keeps what was typed;
+//    page or the browser began to ask not to be tracked, stops them and reloads too. A tab or window the visitor
+//    comes back to stops them as well, without a reload: a form half filled in there keeps what was typed;
 //  - a browser that asks not to be tracked (GPC / Do Not Track) gets the Advertising switch locked off and
 //    a line saying why; only groups the page names can be granted;
 //  - after a choice took effect the page says what was saved for 4 seconds (role=status, never the
@@ -325,9 +327,11 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
     };
     // whether this page runs a pixel the visitor no longer allows, by what another page or tab has saved since
     const outdated = () => running.length > 0 && (gpc() || !valid()?.ads);
-    // The visitor no longer allows ads: the running pixels are told, their cookies go, and a page that runs
-    // one is to be reloaded.
-    const stopAds = () => {
+    // whether nothing saved here allows ads any more, whatever notice it answers
+    const refused = () => gpc() || !stored()?.ads;
+    // The visitor no longer allows ads: the running pixels are told and, with $clean, their cookies go. A page
+    // that runs one unloads it with its next reload: at once for a choice made here or a page brought by Back.
+    const stopAds = (clean = true) => {
         adsOn = false;
         for (const stop of running) {
             try {
@@ -336,7 +340,9 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
                 // the platform's own code failed: its cookies go and the page is reloaded all the same
             }
         }
-        forgetPixels();
+        if (clean) {
+            forgetPixels();
+        }
         if (running.length > 0) {
             put(STOPPED, '1');
             stale = true;
@@ -644,23 +650,28 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
         }
     }
     if (clears) {
-        // what a pixel of the page before wrote on its way out
-        if (take(STOPPED)) {
+        // what a pixel of the page before wrote on its way out; what an earlier page's kept, once the browser
+        // asks not to be tracked
+        const stopped = take(STOPPED);
+        if (refused() && (stopped || stored()?.ads)) {
             forgetPixels();
         }
         // before a pixel's own listener: this page comes back from the browser's memory, pixels and all
         w.addEventListener('pageshow', (event) => {
             if (event.persisted && outdated()) {
-                stopAds();
+                stopAds(refused());
                 reload();
             }
         });
-        d.addEventListener('visibilitychange', () => {
+        const back = () => {
             // adsOn: once is enough
             if (d.visibilityState === 'visible' && adsOn && outdated()) {
-                stopAds();
+                stopAds(refused());
             }
-        });
+        };
+        d.addEventListener('visibilitychange', back);
+        // two windows side by side are both visible all the time
+        w.addEventListener('focus', back);
     }
     // this module has the bar now: the early script leaves it be when the page has loaded (a bar it showed
     // for a module that never ran is hidden again, so no button that does nothing stays)

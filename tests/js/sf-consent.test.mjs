@@ -1649,27 +1649,73 @@ test('ad pixels: a page brought back by Back once the browser asks not to be tra
     assert.deepEqual([p.reloads.length, cookieNames(p), told(p.win.ttq).at(-1)], [1, ['__Host-bs_consent'], ['revokeConsent']]);
 });
 
-test('ad pixels: a tab the visitor comes back to, after ads were turned off in another one, stops them without a reload', async () => {
+/** The visitor leaves the tab of $p and comes back to it ('hidden' | 'visible'), or to its window ('focus'). */
+const goes = (p, how) => {
+    if (how !== 'focus') {
+        Object.defineProperty(p.d, 'visibilityState', { configurable: true, value: how });
+        p.d.dispatchEvent(new p.win.Event('visibilitychange'));
+        return;
+    }
+    p.win.dispatchEvent(new p.win.Event('focus'));
+};
+
+for (const how of ['visible', 'focus']) {
+    test(`ad pixels: a tab the visitor comes back to (${how}), after ads were turned off in another one, stops them without a reload`, async () => {
+        const p = page({ pixels: both(true), cookie: V('010'), google: false, others: ['_fbp=1; Path=/'] });
+        await settle();
+        const calls = told(p.win.ttq).length;
+        goes(p, 'hidden');
+        goes(p, 'visible');
+        assert.equal(told(p.win.ttq).length, calls, 'ads are still allowed');
+
+        goes(p, how === 'focus' ? 'visible' : 'hidden');
+        p.d.cookie = `__Host-bs_consent=${V('000')}; Path=/; Secure`; // what the other tab saved
+        p.win.sessionStorage.setItem('tt_pixel_is_enrich_ipv6_triggered_by_enrich_am', 'true');
+        goes(p, how);
+        assert.deepEqual([cookieNames(p), told(p.win.ttq).at(-1), told(p.win.fbq.queue).at(-1)], [['__Host-bs_consent'], ['revokeConsent'], ['consent', 'revoke']]);
+        assert.equal(p.win.sessionStorage.getItem('tt_pixel_is_enrich_ipv6_triggered_by_enrich_am'), null);
+        assert.equal(p.reloads.length, 0, 'a form half filled in keeps what was typed');
+        assert.equal(p.win.sessionStorage.getItem('bs_consent_stopped'), '1', 'the next page of this tab deletes once more');
+        goes(p, how);
+        assert.equal(told(p.win.ttq).length, calls + 1, 'told once');
+    });
+}
+
+test('ad pixels: after such a stop a pixel still waiting never runs here, though ads are allowed again elsewhere', async () => {
+    const p = page({ pixels: { meta: [META, true], tiktok: [TIKTOK, false] }, cookie: V('010'), google: false });
+    const idle = [];
+    p.win.requestIdleCallback = (run) => idle.push(run);
+    await settle();
+    await new Promise((resolve) => setTimeout(resolve, 20)); // the page's load event
+    p.d.cookie = `__Host-bs_consent=${V('000')}; Path=/; Secure`;
+    goes(p, 'visible');
+    p.d.cookie = `__Host-bs_consent=${V('010')}; Path=/; Secure`;
+    assert.equal(idle.length, 1);
+    idle[0]();
+    await settle();
+    assert.deepEqual(vendors(p), [FBEVENTS]);
+});
+
+test('ad pixels: a tab whose notice the newest choice does not answer stops them and leaves the cookies while that choice allows ads', async () => {
     const p = page({ pixels: both(true), cookie: V('010'), google: false, others: ['_fbp=1; Path=/'] });
     await settle();
-    const back = (state) => {
-        Object.defineProperty(p.d, 'visibilityState', { configurable: true, value: state });
-        p.d.dispatchEvent(new p.win.Event('visibilitychange'));
-    };
-    const calls = told(p.win.ttq).length;
-    back('hidden');
-    back('visible');
-    assert.equal(told(p.win.ttq).length, calls, 'ads are still allowed');
+    // allowed again on the page in another language, in another tab
+    p.d.cookie = `__Host-bs_consent=${V('110', ['en:default-bbbbbbbbbbbb'])}; Path=/; Secure`;
+    goes(p, 'visible');
+    assert.deepEqual([cookieNames(p), told(p.win.ttq).at(-1)], [['__Host-bs_consent', '_fbp'], ['revokeConsent']]);
 
-    p.d.cookie = `__Host-bs_consent=${V('000')}; Path=/; Secure`; // what the other tab saved
-    back('hidden');
-    assert.equal(told(p.win.ttq).length, calls, 'nothing while the tab is away');
-    p.win.sessionStorage.setItem('tt_pixel_is_enrich_ipv6_triggered_by_enrich_am', 'true');
-    back('visible');
-    assert.deepEqual([cookieNames(p), told(p.win.ttq).at(-1), p.reloads.length], [['__Host-bs_consent'], ['revokeConsent'], 0]);
-    assert.equal(p.win.sessionStorage.getItem('tt_pixel_is_enrich_ipv6_triggered_by_enrich_am'), null);
-    back('visible');
-    assert.equal(told(p.win.ttq).length, calls + 1, 'told once');
+    // nor does the next page of a tab that was stopped, once ads are on again
+    const next = page({ pixels: both(true), cookie: V('010'), google: false, others: ['_fbp=1; Path=/'], run: false });
+    next.win.sessionStorage.setItem('bs_consent_stopped', '1');
+    next.go();
+    assert.deepEqual([cookieNames(next), next.win.sessionStorage.getItem('bs_consent_stopped')], [['__Host-bs_consent', '_fbp'], null]);
+});
+
+test('ad pixels: once the browser asks not to be tracked, the next page deletes what an allowed pixel kept; a visitor who never allowed ads here deletes nothing', () => {
+    for (const [cookie, left] of [[V('010'), ['__Host-bs_consent']], [V('100'), ['__Host-bs_consent', '_fbp']], [undefined, ['_fbp']]]) {
+        const p = page({ pixels: both(true), cookie, gpc: true, google: false, others: ['_fbp=1; Path=/'] });
+        assert.deepEqual([cookieNames(p), p.reloads.length, vendors(p)], [left, 0, []]);
+    }
 });
 
 test('the pixels’ file hands itself over through the window: the build drops the exports of an entry', () => {

@@ -22,8 +22,8 @@ use App\Modules\Theme\Chrome\StorefrontCsp;
  *    both: while their list of hosts is proved (the default), the exact policy (every printed tool's
  *    hosts and, with a Google tag, its init script's hash) goes as
  *    Content-Security-Policy-Report-Only, reporting to REPORT_PATH, and the enforced one allows the
- *    scripts of the tools that may load now but lets images, connections and frames reach any https
- *    host, so a host the list missed breaks nothing while it is reported (form posts open only to the
+ *    scripts of the tools that may load now but lets images, connections and frames, where a printed
+ *    tool uses them, reach any https host, so a host the list missed breaks nothing while it is reported (form posts open only to the
  *    listed hosts: Meta's). Once
  *    storefront.tracking_csp.enforce_exact ends that round, the enforced policy is the exact list of
  *    the tools that may load now, and no Report-Only policy is sent. A tool held back until a consent
@@ -58,11 +58,16 @@ final readonly class PageCsp
             if (config('storefront.tracking_csp.enforce_exact') === true) {
                 return [self::HEADER => StorefrontCsp::header($allowed)];
             }
-            $open = ['script-src' => $allowed['script-src'] ?? [], 'img-src' => ['https:'], 'connect-src' => ['https:'], 'frame-src' => ['https:'], 'form-action' => $allowed['form-action'] ?? []];
+            $proved = TrackingProviders::mergeSources($this->google->sources(), $pixels);
+            $open = [
+                'script-src' => $allowed['script-src'] ?? [],
+                ...array_intersect_key(['img-src' => ['https:'], 'connect-src' => ['https:'], 'frame-src' => ['https:']], $proved),
+                'form-action' => $allowed['form-action'] ?? [],
+            ];
 
             return [
                 self::HEADER => StorefrontCsp::header($open),
-                self::REPORT_ONLY_HEADER => StorefrontCsp::reporting(StorefrontCsp::header(TrackingProviders::mergeSources($this->google->sources(), $pixels)), self::REPORT_PATH),
+                self::REPORT_ONLY_HEADER => StorefrontCsp::reporting(StorefrontCsp::header($proved), self::REPORT_PATH),
             ];
         }
 

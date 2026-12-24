@@ -235,6 +235,13 @@ it('allows a printed pixel’s hosts while their list is proved: open beside the
         // a browser never shows its copy without asking first, as with a Google tag
         ->and($cache)->toContain('must-revalidate')->not->toContain('stale-while-revalidate');
 
+    // a tool that draws no frame opens none
+    apOn(1, 'meta', AP_META, enabled: false);
+    apOn(1, 'tiktok', AP_TIKTOK);
+    expect(apHeaders(apGet($this, 'http://a.test/')->assertOk())[0])
+        ->toBe(StorefrontCsp::header(['script-src' => ['https://analytics.tiktok.com'], 'img-src' => ['https:'], 'connect-src' => ['https:']]));
+    apOn(1, 'meta', AP_META);
+
     // beside a Google tag: both, each host once
     apOn(1, 'ga4', 'G-AAAA1111');
     apOn(1, 'tiktok', AP_TIKTOK);
