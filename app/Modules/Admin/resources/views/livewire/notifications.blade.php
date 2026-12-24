@@ -47,7 +47,7 @@
             <x-bs-admin::count-tabs :tabs="array_map(fn (array $t): array => ['key' => $t['key'], 'label' => $t['label'], 'count' => $t['n']], $tabs)"
                                     :active="$tab" action="show" panel="tb-panel" ids="tb-tab" :label="__('admin.ntf.tabs')" class="-mb-px flex-[1_1_100%]" />
             <div class="mb-2 min-w-0 flex-[1_1_100%]">
-                <x-bs-admin::search :label="__('admin.ntf.search_label')" :placeholder="__('admin.ntf.search_ph')"
+                <x-bs-admin::search :label="__('admin.ntf.search_label')" :placeholder="$searchHint ?? __('admin.ntf.search_ph')"
                                     :clear-label="__('admin.ntf.search_clear')" clear-action="clearSearch" :clear-on="$q !== ''"
                                     maxlength="{{ \App\Modules\Notifications\Support\NotificationSearchText::QUERY_MAX }}"
                                     wire:model.live.debounce.300ms="q"

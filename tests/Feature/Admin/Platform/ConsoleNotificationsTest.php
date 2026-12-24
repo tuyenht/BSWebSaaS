@@ -10,6 +10,7 @@ use App\Modules\Notifications\Models\PlatformNotification;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
@@ -107,6 +108,20 @@ it('lists the notices by day under two tabs, with the reason of a rejection', fu
     Livewire::actingAs($me)->test(Notifications::class)->call('show', 'chua-doc')
         ->assertSee('Giảm sâu')->assertDontSee('Chào xuân')->call('show', 'duyet-bai')->assertStatus(404);
 });
+
+it('gives each promotion notice a shape and a colour of its own, and a search hint of the console', function (string $kind, string $icon, string $tone): void {
+    $me = cntStaff();
+    cntNotice($me, $kind);
+    preg_match('~\sd="([^"]+)"~', Blade::render('<x-bs-admin::icon :name="$icon" />', ['icon' => $icon]), $shape);
+
+    $html = Livewire::actingAs($me)->test(Notifications::class)->assertSee('Tết 2027, Trần Minh Thư…')->assertDontSee('máy phay 5 trục')->html();
+    expect($shape[1] ?? '')->not->toBe('')
+        ->and($html)->toMatch('~<span class="[^"]*\b'.$tone.'\b[^"]*"[^>]*>\s*<svg[^>]*>\s*<path[^>]*\bd="'.preg_quote($shape[1], '~').'"~');
+})->with([
+    'waiting' => ['promotion.submitted', 'ri-coupon-3', 'bg-warning-soft'],
+    'approved' => ['promotion.approved', 'ri-checkbox-circle-line', 'bg-success-soft'],
+    'rejected' => ['promotion.rejected', 'ri-close-circle', 'bg-danger-soft'],
+]);
 
 it('loads more by eight, searches the facts, and marks read with undo', function (): void {
     $me = cntStaff();
