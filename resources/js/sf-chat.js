@@ -1,42 +1,34 @@
 // The «Chat» button (theme::partials.chat, board 40-website-khach, part 12), loaded only by a page that
 // prints it. Nothing of the provider's is asked for before the visitor presses:
-//  - a visitor whose cookie choice for this page's notice grants the `functional` group gets the chat at
-//    once; anyone else (refused, only other groups, no answer, a page that asks nothing) first reads one
-//    sentence and agrees there. That yes is kept for this visit (sessionStorage, or this page alone where
-//    the browser keeps nothing), names the provider, and never touches the cookie choice;
+//  - the first press of a visit always shows one sentence (who provides the chat, that it keeps cookies) and
+//    the visitor agrees there, whatever they answered the cookie notice, whose words name only counting and
+//    ads. That yes is kept for this visit (sessionStorage, or this page alone where the browser keeps
+//    nothing), names the provider, ends when the visitor later refuses cookies, and never touches that choice;
 //  - while the chat opens the button says so (aria-busy) and another press does nothing. The provider's
 //    script is added once: «Thử lại» waits again for one still on its way and adds a new one only after it failed;
-//  - not open within WAIT, or refused by the browser (an error, the page's policy): a small panel offers the
-//    website's number and «Thử lại»;
-//  - open: the window is the provider's own. The button goes and the group moves aside (sf-chat.css) until
-//    the visitor closes that window; the provider's own round button is then put away, ours is back.
+//  - open means the provider said that its window is open; a script or a frame that merely loaded (an error
+//    page loads too) is not. Not open within WAIT, or refused by the browser (an error, the page's policy): a
+//    small panel offers the website's number and «Thử lại»;
+//  - open: the window is the provider's own. The button goes and the group moves aside, by the measured left
+//    edge of that window (sf-chat.css), until the visitor closes it; the provider's own round button is then
+//    put away, ours is back.
 // The script's address and the account id are the server's (ChatWidget), used as they are.
 const WAIT = 10000;
 const KEY = 'sf-chat-ok';
 const HOSTS = /^https:\/\/([\w-]+\.)*(tawk\.to|zalo\.me)(\/|$)/;
+const GAP = 16; // between the group and the provider's window
+const ZALO_FRAME = 'https://page.widget.zalo.me';
 
-/** Whether the visitor's cookie choice answers this page's notice and grants the functional group. */
-export function agreed(w) {
-    try {
-        const c = JSON.parse(w.document.querySelector('dialog[data-sf-consent]').getAttribute('data-sf-consent'));
-        const name = `${w.location.protocol === 'http:' && !c.s ? 'bs_consent' : '__Host-bs_consent'}=`;
-        const kept = w.document.cookie.split(';').map((x) => x.trim()).filter((x) => x.startsWith(name));
-        const m = kept.length === 1 && /^v2\.[01]{2}1\.([^;\s]+)$/.exec(kept[0].slice(name.length));
-        return !!m && m[1].split('~').includes(`${c.l}:${c.v}`);
-    } catch {
-        return false;
-    }
-}
-
-// Tawk.to, through its JavaScript API: its window opens when the script has drawn it, and its own button is
-// hidden whenever the window is not open.
-function tawk(w, c, { opened, closed, wanted }) {
+// Tawk.to, through its JavaScript API: its window opens when the script has drawn it and is open when it says
+// so; its own button is hidden whenever the window is not open.
+function tawk(w, { opened, closed, wanted }) {
     let api = null; // made at the first press, so a page left alone carries nothing of theirs
     let drawn = false;
+    let given = false; // we stopped waiting for it: what comes late opens nothing by itself
     const show = () => {
         api.showWidget();
         api.maximize();
-        opened();
+        if (api.isChatMaximized?.()) opened(); // it was open already and says nothing new
     };
     const wire = () => {
         w.Tawk_LoadStart = new Date();
@@ -46,7 +38,11 @@ function tawk(w, c, { opened, closed, wanted }) {
             if (wanted()) show();
             else api.hideWidget();
         };
-        api.onChatMaximized = opened;
+        api.onChatMaximized = () => {
+            if (given) return api.hideWidget();
+            if (!wanted()) api.showWidget(); // it opened by itself, on a new message
+            opened();
+        };
         api.onChatMinimized = () => {
             api.hideWidget();
             closed();
@@ -54,50 +50,60 @@ function tawk(w, c, { opened, closed, wanted }) {
     };
     return {
         open() {
+            given = false;
             if (!api) wire();
             if (drawn) show();
         },
-        shut: () => drawn && api.hideWidget(),
+        shut() {
+            given = true;
+            if (drawn) api.hideWidget();
+        },
     };
 }
 
-// Zalo OA: its script turns our box into a frame that opens by itself (data-autopopup) and says nothing
-// when the visitor closes it, so the frame's height tells: once tall, then small, is closed.
+// Zalo OA: its script turns our box into a frame, which tells the page by messages when its window opens and
+// closes. Only that frame's own window, at Zalo's own address, is listened to. A frame that starts closed is
+// asked once to open (data-autopopup already asks it to).
 function zalo(w, c, { opened, closed, loaded }) {
     const d = w.document;
     let box = null;
-    let sizes = null;
+    let up = false;
+    let asked = false;
     const shut = () => {
-        sizes?.disconnect();
         box?.remove();
         box = null;
+    };
+    const heard = (e) => {
+        const frame = box?.querySelector('iframe');
+        if (!frame || e.source !== frame.contentWindow || e.origin !== ZALO_FRAME) return;
+        if (e.data?.cmd === 'zchat_widget_open_chat_box') {
+            up = true;
+            box.style.opacity = box.style.pointerEvents = '';
+            opened(frame);
+        } else if (e.data?.cmd === 'zchat_widget_close_chat_box') {
+            if (up) {
+                shut();
+                closed();
+            } else if (!asked) {
+                asked = true;
+                w.ZaloSocialSDK?.openChatWidget();
+            }
+        }
     };
     return {
         shut,
         open() {
             shut();
+            up = asked = false;
+            w.addEventListener('message', heard); // the same listener is added once
             box = d.createElement('div');
             box.className = 'zalo-chat-widget';
-            for (const [k, v] of [['oaid', c.o], ['welcome-message', ''], ['autopopup', '1'], ['width', ''], ['height', '']]) box.setAttribute(`data-${k}`, v);
-            const mine = box;
-            let tall = false;
-            // a frame's load does not bubble: caught on its way down
-            box.addEventListener('load', (e) => {
-                const frame = e.target; // kept: an event forgets its target once it is over
-                if (frame.tagName !== 'IFRAME' || box !== mine) return;
-                opened(frame);
-                if (!w.ResizeObserver) return;
-                sizes?.disconnect();
-                sizes = new w.ResizeObserver(() => {
-                    const high = frame.offsetHeight > 200;
-                    if (tall && !high) {
-                        shut();
-                        closed();
-                    }
-                    tall = high;
-                });
-                sizes.observe(frame);
-            }, true);
+            // until its window is open, Zalo's small button neither shows nor lies over the contact group
+            box.style.opacity = 0;
+            box.style.pointerEvents = 'none';
+            // Zalo stands its window 52px from the right and lower edges: a phone is offered one that fits there
+            const fit = (most, screen) => Math.min(most, screen - 60);
+            for (const [k, v] of [['oaid', c.o], ['welcome-message', ''], ['autopopup', '1'], ['width', fit(350, d.documentElement.clientWidth)], ['height', fit(470, w.innerHeight)]]) box.setAttribute(`data-${k}`, v);
             d.body.append(box);
             if (loaded()) w.ZaloSocialSDK?.reload();
         },
@@ -118,8 +124,9 @@ export function start(w, { wait = WAIT } = {}) {
     let state = 'idle'; // idle · busy · open
     let script = null;
     let ran = false;
-    let said = false; // agreed on this page
     let timer = 0;
+    let watch = 0;
+    let own = null; // the page's own frames, before the provider's
 
     const busy = (on) => {
         text.textContent = on ? button.dataset.busy : words[0];
@@ -133,11 +140,30 @@ export function start(w, { wait = WAIT } = {}) {
         ask.hidden = which !== ask;
         failed.hidden = which !== failed;
         button.setAttribute('aria-expanded', String(which !== null));
-        if (which) button.setAttribute('aria-controls', which.id);
-        else button.removeAttribute('aria-controls');
-        group.classList.remove('sf-fc--tight');
-        group.classList.toggle('sf-fc--tight', which !== null && which.getBoundingClientRect().top < 8);
+        if (which) {
+            which.scrollTop = 0;
+            button.setAttribute('aria-controls', which.id);
+        } else button.removeAttribute('aria-controls');
+        group.classList.remove('sf-chat__group--tight');
+        group.classList.toggle('sf-chat__group--tight', which !== null && which.getBoundingClientRect().top < 8);
         if (inside) button.focus({ preventScroll: true });
+    };
+
+    /**
+     * Moves the group clear of the provider's window, wherever that window stands and however wide it is: its
+     * frames are the large ones that came after the press and stay put on the screen. No room beside it: the
+     * group is put away until the window is closed or smaller.
+     */
+    const aside = () => {
+        const fixed = (n) => n !== null && (w.getComputedStyle(n).position === 'fixed' || fixed(n.parentElement));
+        const left = Math.min(...[...d.querySelectorAll('iframe')].filter((f) => !own.has(f) && !f.closest('dialog') && fixed(f))
+            .map((f) => f.getBoundingClientRect()).filter((r) => r.width >= 200 && r.height >= 200).map((r) => r.left));
+        if (state !== 'open' || left === Infinity) return;
+        const float = el.parentElement;
+        const at = float.getBoundingClientRect();
+        const room = float.classList.contains('sf-fc__float--left') ? left - at.right : left - GAP - at.width;
+        group.style.setProperty('--sf-chat-clear', `${Math.ceil(d.documentElement.clientWidth - left) + GAP}px`);
+        group.toggleAttribute('data-sf-chat-full', room < 8);
     };
 
     const opened = (frame) => {
@@ -150,11 +176,17 @@ export function start(w, { wait = WAIT } = {}) {
         button.hidden = true;
         group.setAttribute('data-sf-chat-open', '');
         if (here) frame?.focus?.();
+        // the provider sizes and moves its window by itself, also with the browser's: look again while it is open
+        w.requestAnimationFrame(aside);
+        watch = w.setInterval(aside, 400);
     };
     const closed = () => {
         if (state !== 'open') return;
         state = 'idle';
+        w.clearInterval(watch);
         group.removeAttribute('data-sf-chat-open');
+        group.removeAttribute('data-sf-chat-full');
+        group.style.removeProperty('--sf-chat-clear');
         button.hidden = false;
         if (d.activeElement === d.body || !d.activeElement) button.focus({ preventScroll: true });
     };
@@ -167,7 +199,7 @@ export function start(w, { wait = WAIT } = {}) {
         busy(false);
         panel(failed);
     };
-    const provider = (c.t === 'tawk' ? tawk : zalo)(w, c, { opened, closed, wanted: () => state === 'busy', loaded: () => ran });
+    const provider = c.t === 'tawk' ? tawk(w, { opened, closed, wanted: () => state === 'busy' }) : zalo(w, c, { opened, closed, loaded: () => ran });
 
     const load = () => {
         if (script) return;
@@ -186,6 +218,7 @@ export function start(w, { wait = WAIT } = {}) {
     const open = () => {
         if (state !== 'idle') return;
         state = 'busy';
+        own ??= new Set(d.querySelectorAll('iframe'));
         panel(null);
         busy(true);
         timer = w.setTimeout(fail, wait);
@@ -193,34 +226,48 @@ export function start(w, { wait = WAIT } = {}) {
         load();
     };
 
-    const kept = () => {
+    // The yes: the provider's name and the cookie choice it was given beside ('' = none yet).
+    let yes = null;
+    try {
+        yes = w.sessionStorage.getItem(KEY);
+    } catch {
+        // this page remembers it
+    }
+    const choice = () => (d.cookie.match(/(^|; )(__Host-)?bs_consent=[^;]*/g) ?? []).join('').replace(/; /g, '');
+    const say = () => {
+        yes = `${c.t} ${choice()}`;
         try {
-            return w.sessionStorage.getItem(KEY) === c.t;
+            w.sessionStorage.setItem(KEY, yes);
         } catch {
-            return false;
+            // this page remembers it
         }
     };
+    /** Whether the yes still holds: for this provider, and no refusal of cookies chosen since. */
+    const kept = () => {
+        const now = `${c.t} ${choice()}`;
+        if (yes === now) return true;
+        if (!yes?.startsWith(`${c.t} `) || /=v\d\.00/.test(now)) return false;
+        say(); // another choice than a refusal: a refusal after this one counts again
+        return true;
+    };
+    kept();
+    d.addEventListener('click', kept, true); // before the press that may change the cookie choice
+
     button.addEventListener('click', () => {
         if (state !== 'idle') return;
         if (!ask.hidden || !failed.hidden) {
             panel(null);
-        } else if (said || kept() || agreed(w)) {
+        } else if (kept()) {
             open();
         } else {
             panel(ask);
-            ask.querySelector('button').focus({ preventScroll: true });
+            // on a short screen the panel scrolls: the visitor starts at the sentence, not below it
+            (ask.scrollHeight > ask.clientHeight ? ask : ask.querySelector('button')).focus({ preventScroll: true });
         }
     });
     el.addEventListener('click', (e) => {
         const act = e.target.closest('[data-sf-chat-do]')?.getAttribute('data-sf-chat-do');
-        if (act === 'agree') {
-            said = true;
-            try {
-                w.sessionStorage.setItem(KEY, c.t);
-            } catch {
-                // this page remembers it
-            }
-        }
+        if (act === 'agree') say();
         if (act) open();
     });
     el.addEventListener('keydown', (e) => {

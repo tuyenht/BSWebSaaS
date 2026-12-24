@@ -69,7 +69,7 @@ final class TrackingProviders
             // upper case only, as TikTok issues them: case-blind, «createElement» in a pasted snippet would pass
             'tiktok' => $tool('TikTok Pixel', 'ads', '/^C[A-Z0-9]{10,}$/', 'marketing', ['analytics.tiktok.com'], 109, ['server', 'secret']),
             'zalo' => $tool('Zalo Pixel', 'ads', '/^\d{8,}$/', 'marketing', ['sp.zalo.me'], 14),
-            'zalo_oa' => $tool('Zalo OA Chat', 'support', '/^\d{6,}$/', null, ['sp.zalo.me'], 40, ['heavy']),
+            'zalo_oa' => $tool('Zalo OA Chat', 'support', '/^\d{6,}$/', null, ['sp.zalo.me', 'page.widget.zalo.me'], 40, ['heavy']),
             // property id (24 hex) / widget id: nothing that could break out of a script or attribute when printed
             'tawk' => $tool('Tawk.to Live Chat', 'support', '/^[a-f0-9]{24}\/[a-z0-9]{1,32}$/i', null, ['*.tawk.to'], 35, ['heavy']),
             'gtm' => $tool('Google Tag Manager (client)', 'advanced', '/^GTM-[A-Z0-9]{5,}$/i', 'marketing', ['googletagmanager.com'], 45, ['heavy']),
@@ -100,8 +100,9 @@ final class TrackingProviders
      * Tawk.to's embed script (embed.tawk.to) draws its window in frames of this page, so its styles, fonts
      * and sounds are asked for under this page's policy; its messages go through *.tawk.to over https and a
      * socket (`https:` never covers `wss:`). It also names shared code hosts (cdn.jsdelivr.net for emoji,
-     * fonts.googleapis.com): not allowed, as anyone can publish there. Zalo's plugin (sp.zalo.me) is a
-     * script that opens a frame.
+     * fonts.googleapis.com): not allowed, as anyone can publish there. Zalo's script (sp.zalo.me)
+     * opens one frame (page.widget.zalo.me) and, for a chat, asks for nothing else but its own statistics
+     * script (za.zdn.vn), which stays refused: the chat opens without it (its script run on 25/12/2026).
      */
     private const array CSP_SOURCES = [
         'ga4' => [
@@ -139,9 +140,7 @@ final class TrackingProviders
         ],
         'zalo_oa' => [
             'script-src' => ['https://sp.zalo.me'],
-            'img-src' => ['https://sp.zalo.me'],
-            'connect-src' => ['https://sp.zalo.me'],
-            'frame-src' => ['https://sp.zalo.me'],
+            'frame-src' => ['https://page.widget.zalo.me'],
         ],
     ];
 

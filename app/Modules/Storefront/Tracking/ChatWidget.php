@@ -15,11 +15,10 @@ use App\Modules\Theme\Theming\StorefrontSettings;
  * preconnect, picture, cookie) is asked for until the visitor presses the button (resources/js/sf-chat.js),
  * whatever load strategy the tool was saved with.
  *
- * The provider writes cookies of its own, so a press opens the chat at once only for a visitor whose
- * consent choice grants the `functional` group (ConsentRecord::GROUPS, which «Đồng ý» grants with the
- * others): a live chat neither measures nor advertises, so a yes to only one of those groups is not a yes
- * to it. Everyone else first reads one sentence and agrees there, remembered for that visit alone. The
- * edge keeps one copy of the page for every visitor, so the browser decides that.
+ * The provider writes cookies of its own, and the cookie notice's words name only counting and ads, so the
+ * first press of a visit always shows one sentence and the visitor agrees there, whatever they answered the
+ * notice. That yes is remembered for the visit and the provider, and ends when they later refuse cookies.
+ * The edge keeps one copy of the page for every visitor, so the browser decides that.
  *
  * The ids come from the query that reads the website's Google tags (GoogleTag::chats()) and the call
  * number from the page's one settings read: no query of its own. With that reader it shares every rule of

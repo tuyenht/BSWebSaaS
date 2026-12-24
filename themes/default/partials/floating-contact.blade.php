@@ -78,7 +78,7 @@
 @if (! empty($sfChat))
 <div class="sf-chat-room" aria-hidden="true" style="{{ $fcOffsets }}"></div>
 @endif
-<div class="sf-fc sf-fc--{{ $fc['layout'] }}{{ empty($sfChat) ? '' : ' sf-fc--chat' }}" data-fc-root{!! $fcCopy ? ' data-fc-js="'.e(\Illuminate\Support\Facades\Vite::asset('resources/js/sf-fc-copy.js')).'"' : '' !!}>
+<div class="sf-fc sf-fc--{{ $fc['layout'] }}{{ empty($sfChat) ? '' : ' sf-chat__group' }}" data-fc-root{!! $fcCopy ? ' data-fc-js="'.e(\Illuminate\Support\Facades\Vite::asset('resources/js/sf-fc-copy.js')).'"' : '' !!}>
 @if ($fcFloat)
 @if (! empty($sfChat))
     <div class="sf-fc__float sf-fc__float--{{ $fc['position'] }}{{ $fc['dial'] ? ' sf-fc__float--dial' : '' }}" style="{{ $fcOffsets }}">
@@ -143,7 +143,7 @@
 </div>
 @elseif (! empty($sfChat))
 <div class="sf-chat-room sf-chat-room--alone" aria-hidden="true"></div>
-<div class="sf-fc sf-fc--chat">
+<div class="sf-fc sf-chat__group">
     <div class="sf-fc__float sf-fc__float--right">
 @include('theme::partials.chat')
     </div>

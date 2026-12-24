@@ -1,6 +1,6 @@
 {{-- The «Chat» button ($sfChat: Storefront\Tracking\ChatWidget; board 40-website-khach, part 12) and its two
-     small panels: the sentence a visitor reads before the provider's window first loads, and what to do when
-     it did not open. Printed inside the floating contact group's box (theme::partials.floating-contact), so
+     small panels: the sentence every visitor reads before the provider's window first loads in a visit, and
+     what to do when it did not open. Printed inside the floating contact group's box (theme::partials.floating-contact), so
      it stands where that group stands and rises with it above the cookie bar. Hidden until
      resources/js/sf-chat.js runs: without a script no button that does nothing. Nothing here names the
      provider's hosts but the data-sf-chat attribute, which no browser loads from. --}}
@@ -9,7 +9,7 @@
     $chPhone = $sfChat['phone'];
 @endphp
 <div class="sf-chat" data-sf-chat="{{ $sfChat['config'] }}" hidden>
-    <div class="sf-chat__panel" id="sf-chat-ask" role="dialog" aria-label="{{ __('storefront.chat.open') }}" aria-describedby="sf-chat-ask-t" hidden>
+    <div class="sf-chat__panel" id="sf-chat-ask" role="dialog" aria-label="{{ __('storefront.chat.open') }}" aria-describedby="sf-chat-ask-t" tabindex="-1" hidden>
         <p id="sf-chat-ask-t">{!! str_replace(':tool', e($sfChat['name']), \Illuminate\Support\Str::replaceFirst(':tool', '<b>'.e($sfChat['name']).'</b>', e(__('storefront.chat.ask')))) !!}</p>
         <div class="sf-chat__acts"><button type="button" class="sf-chat__b" data-sf-chat-do="agree">{!! $chIcon('ri-chat-3-line') !!}{{ __('storefront.chat.open') }}</button>@if ($chPhone !== null)<a class="sf-chat__b sf-chat__b--out" href="{{ $chPhone['href'] }}">{!! $chIcon('ri-phone-line') !!}{{ __('storefront.chat.call_instead') }}</a>@endif</div>
     </div>

@@ -1,20 +1,26 @@
 // The «Chat» button's script (resources/js/sf-chat.js) in a DOM without a browser, with the providers
 // played by the test: nothing is asked for before a press; who reads the sentence first; one script
-// however often the button is pressed; the wait that runs out, a script the browser refuses, a frame the
-// page's policy refuses, «Thử lại»; the window closed again; keyboard and focus.
+// however often the button is pressed; what counts as open, and what does not (a frame that only loaded, a
+// stranger's message); the wait that runs out, a script the browser refuses, a frame the page's policy
+// refuses, «Thử lại»; the window closed again; where the group stands beside it; keyboard and focus.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { afterEach, test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { agreed, start } from '../../resources/js/sf-chat.js';
+import { start } from '../../resources/js/sf-chat.js';
 
 const TAWK = { t: 'tawk', s: 'https://embed.tawk.to/64f1a2b3c4d5e6f7a8b9c0d1/1habcde' };
 const ZALO = { t: 'zalo_oa', s: 'https://sp.zalo.me/plugins/sdk.js', o: '1234567890' };
 const YES = 'v2.111.vi:n1';
-const banner = `<dialog data-sf-consent='${JSON.stringify({ l: 'vi', v: 'n1', p: '/_consent', g: ['analytics', 'ads'] })}'></dialog>`;
+const NO = 'v2.000.vi:n1';
+const FRAME = 'https://page.widget.zalo.me';
+/** The visitor agreed at the sentence earlier in this visit. */
+const said = (tool) => ({ visits: { 'sf-chat-ok': `${tool.t} ` } });
+const pages = [];
+afterEach(() => pages.splice(0).forEach((w) => w.close())); // an open chat keeps a timer
 const later = (ms = 0) => new Promise((done) => setTimeout(done, ms));
 
-function page(config, { cookie = '', dialog = banner, url = 'https://mau.test/', wait = 40, storage = null, visits = {} } = {}) {
-    const dom = new JSDOM(`<!doctype html><html><head></head><body>${dialog}<div class="sf-fc sf-fc--chat"><nav class="sf-fc__float">
+function page(config, { cookie = '', url = 'https://mau.test/', wait = 40, storage = null, visits = {} } = {}) {
+    const dom = new JSDOM(`<!doctype html><html><head></head><body><div class="sf-fc sf-chat__group"><nav class="sf-fc__float sf-fc__float--right">
         <div class="sf-chat" data-sf-chat='${JSON.stringify(config)}' hidden>
             <div class="sf-chat__panel" id="sf-chat-ask" role="dialog" hidden><button type="button" id="agree" data-sf-chat-do="agree">Mở khung chat</button><a id="call" href="tel:0912345678">Gọi điện thay</a></div>
             <div class="sf-chat__panel" id="sf-chat-failed" role="alert" hidden><button type="button" id="retry" data-sf-chat-do="retry">Thử lại</button></div>
@@ -22,31 +28,25 @@ function page(config, { cookie = '', dialog = banner, url = 'https://mau.test/',
         </div></nav></div></body></html>`, { url, pretendToBeVisual: true });
     const w = dom.window;
     const d = w.document;
+    pages.push(w);
     if (cookie) d.cookie = cookie;
     for (const [k, v] of Object.entries(visits)) w.sessionStorage.setItem(k, v);
     if (storage) Object.defineProperty(w, 'sessionStorage', { get: storage });
-    const seen = [];
-    w.ResizeObserver = class {
-        constructor(run) {
-            this.run = run;
-            seen.push(this);
-        }
-        observe() {}
-        disconnect() {
-            this.off = true;
-        }
-    };
     start(w, wait ? { wait } : {});
     const q = (s) => d.querySelector(s);
     const button = q('.sf-chat__btn');
     return {
-        w, d, button, seen, group: q('.sf-fc'), ask: q('#sf-chat-ask'), failed: q('#sf-chat-failed'),
+        w, d, button, group: q('.sf-fc'), ask: q('#sf-chat-ask'), failed: q('#sf-chat-failed'),
         scripts: () => [...d.querySelectorAll('script')], press: () => button.click(),
         fire: (el, type) => el.dispatchEvent(new w.Event(type)),
-        // Tawk.to's script has run and drawn its window
-        tawk() {
+        // Tawk.to's script has run and drawn its window; `answers` false: it never says that it opened
+        tawk({ answers = true } = {}) {
             const calls = [];
-            Object.assign(w.Tawk_API, { maximize: () => calls.push('maximize'), hideWidget: () => calls.push('hide'), showWidget: () => calls.push('show') });
+            const maximize = () => {
+                calls.push('maximize');
+                if (answers) w.Tawk_API.onChatMaximized();
+            };
+            Object.assign(w.Tawk_API, { maximize, hideWidget: () => calls.push('hide'), showWidget: () => calls.push('show') });
             w.Tawk_API.onLoad();
             return calls;
         },
@@ -55,14 +55,14 @@ function page(config, { cookie = '', dialog = banner, url = 'https://mau.test/',
 const own = (value, name = '__Host-bs_consent') => `${name}=${value}; Path=/; Secure`;
 
 test('nothing of the provider is asked for before the press, and the button only shows with its script', () => {
-    const p = page(TAWK, { cookie: own(YES) });
+    const p = page(TAWK, { cookie: own(YES), ...said(TAWK) });
     assert.equal(p.d.querySelector('.sf-chat').hidden, false);
     assert.equal(p.d.querySelectorAll('script, iframe, link, img').length, 0);
     assert.equal(p.w.Tawk_API, undefined);
 });
 
-test('a visitor who agreed to cookies gets the chat at once; pressing again while it opens loads nothing twice', () => {
-    const p = page(TAWK, { cookie: own(YES) });
+test('a visitor who agreed at the sentence in this visit gets the chat at once; pressing again while it opens loads nothing twice', () => {
+    const p = page(TAWK, said(TAWK));
     p.button.focus();
     p.press();
     p.press();
@@ -80,7 +80,7 @@ test('a visitor who agreed to cookies gets the chat at once; pressing again whil
 });
 
 test('closing Tawk.to’s window puts its own button away and brings ours back, and the next press opens it without a second script', async () => {
-    const p = page(TAWK, { cookie: own(YES) });
+    const p = page(TAWK, said(TAWK));
     p.press();
     const calls = p.tawk();
     p.w.Tawk_API.onChatMinimized();
@@ -98,14 +98,13 @@ test('closing Tawk.to’s window puts its own button away and brings ours back, 
 });
 
 for (const [who, options] of Object.entries({
-    'has not answered': {},
-    'refused': { cookie: own('v2.000.vi:n1') },
+    'has not answered the cookie notice': {},
+    'agreed to cookies': { cookie: own(YES) },
+    'refused cookies': { cookie: own(NO) },
     'allowed measuring and ads only': { cookie: own('v2.110.vi:n1') },
-    'answered an older notice': { cookie: own('v2.111.vi:n0') },
-    'answered in another language only': { cookie: own('v2.111.en:n1') },
-    'reads a page that asks nothing': { dialog: '', cookie: own(YES) },
-    'carries only a plain cookie on an https page': { cookie: own(YES, 'bs_consent') },
-    'agreed to the other provider in this visit': { visits: { 'sf-chat-ok': 'zalo_oa' } },
+    'agreed to the other provider in this visit': { visits: { 'sf-chat-ok': 'zalo_oa ' } },
+    'refused cookies after agreeing at the sentence': { cookie: own(NO), visits: { 'sf-chat-ok': 'tawk ' } },
+    'agreed at the sentence, then changed a yes to cookies into a refusal': { cookie: own(NO), visits: { 'sf-chat-ok': `tawk __Host-bs_consent=${YES}` } },
 })) {
     test(`a visitor who ${who} reads the sentence first`, () => {
         const p = page(TAWK, options);
@@ -119,16 +118,19 @@ for (const [who, options] of Object.entries({
         assert.equal(p.ask.hidden, true);
         assert.equal(p.scripts().length, 1);
         assert.equal(p.d.activeElement, p.button, 'focus does not fall off the page');
-        assert.equal(p.w.sessionStorage.getItem('sf-chat-ok'), 'tawk');
+        assert.match(p.w.sessionStorage.getItem('sf-chat-ok'), /^tawk /);
         assert.equal(p.d.cookie, before, 'the cookie choice stays as it was');
     });
 }
 
 test('the yes given at the sentence holds for the rest of the visit, or for the page when the browser keeps nothing', () => {
-    const next = page(TAWK, { visits: { 'sf-chat-ok': 'tawk' } });
-    next.press();
-    assert.equal(next.ask.hidden, true);
-    assert.equal(next.scripts().length, 1);
+    for (const visits of [{ 'sf-chat-ok': 'tawk ' }, { 'sf-chat-ok': `tawk __Host-bs_consent=${NO}` }]) {
+        // the second one agreed at the sentence after refusing cookies
+        const next = page(TAWK, { visits, cookie: visits['sf-chat-ok'] === 'tawk ' ? '' : own(NO) });
+        next.press();
+        assert.equal(next.ask.hidden, true);
+        assert.equal(next.scripts().length, 1);
+    }
 
     const p = page(TAWK, { storage: () => { throw new Error('blocked'); } });
     p.press();
@@ -137,6 +139,48 @@ test('the yes given at the sentence holds for the rest of the visit, or for the 
     p.w.Tawk_API.onChatMinimized();
     p.press();
     assert.equal(p.ask.hidden, true);
+});
+
+test('a yes to cookies given after the sentence keeps the yes; a refusal chosen later on the same page ends it, however often', () => {
+    const p = page(TAWK);
+    const close = () => p.w.Tawk_API.onChatMinimized();
+    // the cookie notice's own button: its script writes the choice when it is pressed
+    const answer = (value) => {
+        const b = p.d.body.appendChild(p.d.createElement('button'));
+        b.addEventListener('click', () => (p.d.cookie = own(value)));
+        b.click();
+    };
+    p.press();
+    p.d.getElementById('agree').click();
+    p.tawk();
+    close();
+    answer(YES);
+    p.press();
+    assert.equal(p.ask.hidden, true);
+    assert.equal(p.button.hidden, true);
+    close();
+    for (let round = 0; round < 2; round++) {
+        answer(NO);
+        p.press();
+        assert.equal(p.ask.hidden, false, 'the sentence comes again');
+        p.d.getElementById('agree').click();
+        assert.equal(p.button.hidden, true);
+        close();
+        answer(YES);
+    }
+    assert.equal(p.scripts().length, 1);
+});
+
+test('a sentence that has to scroll takes the focus itself, so it is read from its start; Esc still closes it', () => {
+    const p = page(TAWK);
+    p.ask.tabIndex = -1;
+    Object.defineProperty(p.ask, 'scrollHeight', { value: 240 });
+    Object.defineProperty(p.ask, 'clientHeight', { value: 100 });
+    p.press();
+    assert.equal(p.d.activeElement, p.ask);
+    p.ask.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.equal(p.ask.hidden, true);
+    assert.equal(p.d.activeElement, p.button);
 });
 
 test('Esc, or the button again, closes the sentence without loading anything, focus back on the button', () => {
@@ -155,7 +199,7 @@ test('Esc, or the button again, closes the sentence without loading anything, fo
 });
 
 test('not open in time: the panel says so; «Thử lại» waits for the same script, and a late one opens nothing by itself', async () => {
-    const p = page(TAWK, { cookie: own(YES) });
+    const p = page(TAWK, said(TAWK));
     p.press();
     assert.equal(p.failed.hidden, true);
     await later(60);
@@ -171,8 +215,38 @@ test('not open in time: the panel says so; «Thử lại» waits for the same sc
     assert.equal(p.group.hasAttribute('data-sf-chat-open'), true);
 });
 
+test('Tawk.to drawn but never saying that it opened is a failure after the wait: its window is put away, and stays away when it answers late', async () => {
+    const p = page(TAWK, said(TAWK));
+    p.press();
+    const calls = p.tawk({ answers: false });
+    assert.equal(p.button.getAttribute('aria-busy'), 'true');
+    assert.equal(p.button.hidden, false);
+    await later(60);
+    assert.equal(p.failed.hidden, false);
+    assert.equal(p.group.hasAttribute('data-sf-chat-open'), false);
+    assert.equal(calls.at(-1), 'hide');
+    p.w.Tawk_API.onChatMaximized();
+    assert.equal(calls.at(-1), 'hide');
+    assert.equal(p.button.hidden, false);
+    // open already, it says nothing new: asked, it says so
+    p.w.Tawk_API.isChatMaximized = () => true;
+    p.d.getElementById('retry').click();
+    assert.equal(p.button.hidden, true);
+    assert.equal(p.failed.hidden, true);
+});
+
+test('Tawk.to opening by itself on a new message, after the visitor closed it, shows its window and moves the group', () => {
+    const p = page(TAWK, said(TAWK));
+    p.press();
+    const calls = p.tawk();
+    p.w.Tawk_API.onChatMinimized();
+    p.w.Tawk_API.onChatMaximized();
+    assert.equal(calls.at(-1), 'show');
+    assert.equal(p.group.hasAttribute('data-sf-chat-open'), true);
+});
+
 test('the wait is ten seconds', () => {
-    const p = page(TAWK, { cookie: own(YES), wait: 0 });
+    const p = page(TAWK, { ...said(TAWK), wait: 0 });
     let asked = 0;
     p.w.setTimeout = (run, ms) => (asked = ms);
     p.press();
@@ -180,7 +254,7 @@ test('the wait is ten seconds', () => {
 });
 
 test('a script the browser refuses is told at once, and «Thử lại» asks for it again', () => {
-    const p = page(TAWK, { cookie: own(YES) });
+    const p = page(TAWK, said(TAWK));
     p.press();
     p.fire(p.scripts()[0], 'error');
     assert.equal(p.failed.hidden, false);
@@ -190,44 +264,85 @@ test('a script the browser refuses is told at once, and «Thử lại» asks for
     assert.equal(p.button.getAttribute('aria-busy'), 'true');
 });
 
-/** Zalo's script turns the box into its frame. */
+/** Zalo's script turns the box into its frame; the frame has loaded, whatever it loaded. */
 const zaloFrame = (p) => {
     const frame = p.d.createElement('iframe');
-    Object.defineProperty(frame, 'offsetHeight', { get: () => p.high, configurable: true });
     p.d.querySelector('.zalo-chat-widget').append(frame);
     p.fire(frame, 'load');
     return frame;
 };
+/** What the page inside the frame tells the page that holds it. */
+const tell = (p, frame, cmd, { origin = FRAME, source = frame.contentWindow } = {}) =>
+    p.w.dispatchEvent(new p.w.MessageEvent('message', { data: { cmd, width: 350, height: 470 }, origin, source }));
+const OPEN = 'zchat_widget_open_chat_box';
+const SHUT = 'zchat_widget_close_chat_box';
 
-test('Zalo OA: its box names the account, its frame opens the chat, closing it brings the group back, and it opens again', () => {
-    const p = page(ZALO, { cookie: own(YES) });
+test('Zalo OA: its box names the account and a width, its frame says that it opened, closing it brings the group back, and it opens again', () => {
+    const p = page(ZALO, said(ZALO));
+    Object.defineProperty(p.d.documentElement, 'clientWidth', { value: 1366 });
     p.press();
     const box = p.d.querySelector('.zalo-chat-widget');
-    assert.deepEqual([box.dataset.oaid, box.dataset.autopopup], ['1234567890', '1']);
+    assert.deepEqual([box.dataset.oaid, box.dataset.autopopup, box.dataset.width, box.dataset.height], ['1234567890', '1', '350', '470']);
     assert.deepEqual(p.scripts().map((s) => s.src), [ZALO.s]);
-    let reloads = 0;
-    p.w.ZaloSocialSDK = { reload: () => reloads++ };
+    const did = [];
+    p.w.ZaloSocialSDK = { reload: () => did.push('reload'), openChatWidget: () => did.push('open') };
     p.fire(p.scripts()[0], 'load');
-    p.high = 60;
-    zaloFrame(p);
-    assert.equal(p.button.hidden, true);
-    const watch = p.seen.at(-1);
-    watch.run();
-    assert.equal(p.button.hidden, true, 'its own small button first, then the window');
-    p.high = 460;
-    watch.run();
-    p.high = 60;
-    watch.run();
+    const frame = zaloFrame(p);
+    assert.equal(p.button.getAttribute('aria-busy'), 'true', 'a loaded frame is not an open chat');
+    assert.deepEqual([box.style.opacity, box.style.pointerEvents], ['0', 'none'], 'its small button is not in the way of the group');
+    tell(p, frame, SHUT);
+    tell(p, frame, SHUT);
+    assert.deepEqual(did, ['open'], 'a frame that starts closed is asked once to open');
     assert.equal(p.button.hidden, false);
+    tell(p, frame, OPEN);
+    assert.deepEqual([box.style.opacity, box.style.pointerEvents], ['', '']);
+    assert.equal(p.button.hidden, true);
+    assert.equal(p.group.hasAttribute('data-sf-chat-open'), true);
+    tell(p, frame, SHUT);
+    assert.equal(p.button.hidden, false);
+    assert.equal(p.group.hasAttribute('data-sf-chat-open'), false);
     assert.equal(p.d.querySelector('.zalo-chat-widget'), null, 'never two buttons');
     p.press();
-    assert.equal(reloads, 1);
+    assert.deepEqual(did, ['open', 'reload']);
     assert.equal(p.scripts().length, 1);
     assert.equal(p.d.querySelectorAll('.zalo-chat-widget').length, 1);
+    tell(p, zaloFrame(p), OPEN);
+    assert.equal(p.button.hidden, true);
+});
+
+test('a phone asks Zalo for a window that fits beside the distance Zalo keeps from the edge', () => {
+    const p = page(ZALO, said(ZALO));
+    Object.defineProperty(p.d.documentElement, 'clientWidth', { value: 390 });
+    p.w.innerHeight = 320;
+    p.press();
+    const { width, height } = p.d.querySelector('.zalo-chat-widget').dataset;
+    assert.deepEqual([width, height], ['330', '260']);
+});
+
+test('a frame that loads without saying that it opened (an error page) is a failure after the wait, and a stranger’s word changes nothing', async () => {
+    const p = page(ZALO, said(ZALO));
+    p.press();
+    const frame = zaloFrame(p);
+    const other = p.d.body.appendChild(p.d.createElement('iframe'));
+    tell(p, frame, OPEN, { origin: 'https://evil.test' });
+    tell(p, frame, OPEN, { origin: 'https://sp.zalo.me' });
+    tell(p, frame, OPEN, { origin: `${FRAME}.evil.test` });
+    tell(p, frame, OPEN, { source: other.contentWindow });
+    tell(p, frame, OPEN, { source: p.w });
+    tell(p, frame, 'zchat_widget_toggle_sticker');
+    p.w.dispatchEvent(new p.w.MessageEvent('message', { data: null, origin: FRAME, source: frame.contentWindow }));
+    assert.equal(p.button.getAttribute('aria-busy'), 'true');
+    assert.equal(p.group.hasAttribute('data-sf-chat-open'), false);
+    await later(60);
+    assert.equal(p.failed.hidden, false);
+    assert.equal(p.button.hidden, false);
+    assert.equal(p.button.hasAttribute('aria-busy'), false);
+    assert.equal(p.group.hasAttribute('data-sf-chat-open'), false);
+    assert.equal(p.d.querySelector('.zalo-chat-widget'), null);
 });
 
 test('a frame the page’s policy refuses is told at once; a report-only policy and another host change nothing', () => {
-    const p = page(ZALO, { cookie: own(YES) });
+    const p = page(ZALO, said(ZALO));
     const refuse = (blockedURI, disposition = 'enforce') => p.d.dispatchEvent(Object.assign(new p.w.Event('securitypolicyviolation'), { blockedURI, disposition, effectiveDirective: 'frame-src' }));
     p.press();
     zaloFrame(p);
@@ -242,12 +357,36 @@ test('a frame the page’s policy refuses is told at once; a report-only policy 
     assert.equal(p.d.querySelector('.zalo-chat-widget'), null);
 });
 
-test('the plain cookie counts over http on an own domain, never on a platform subdomain, and never beside a second one', () => {
-    const http = (cfg, cookie = `bs_consent=${YES}`) => ({
-        location: { protocol: 'http:' },
-        document: { cookie, querySelector: () => ({ getAttribute: () => JSON.stringify({ l: 'vi', v: 'n1', ...cfg }) }) },
-    });
-    assert.equal(agreed(http({})), true);
-    assert.equal(agreed(http({ s: 1 })), false);
-    assert.equal(agreed(http({}, `bs_consent=${YES}; bs_consent=${YES}`)), false);
+test('the group stands clear of the window’s measured left edge, follows it, leaves when no room is left, and comes back to its place', async () => {
+    const p = page(TAWK, said(TAWK));
+    const rect = (left, width, height = 460) => () => ({ left, width, height, right: left + width });
+    const fixed = (width, left) => {
+        const f = p.d.createElement('iframe');
+        f.getBoundingClientRect = rect(left, width);
+        const holder = p.d.body.appendChild(p.d.createElement('div'));
+        holder.style.position = 'fixed';
+        holder.append(f);
+        return f;
+    };
+    Object.defineProperty(p.d.documentElement, 'clientWidth', { value: 1366 });
+    p.d.querySelector('.sf-fc__float').getBoundingClientRect = rect(1296, 50, 100);
+    fixed(300, 0); // the website's own, there before the press
+    p.press();
+    const chat = fixed(440, 874);
+    fixed(60, 10); // too small for a window
+    p.d.body.appendChild(p.d.createElement('iframe')).getBoundingClientRect = rect(20, 600); // a video in the page
+    p.tawk();
+    const clear = () => p.group.style.getPropertyValue('--sf-chat-clear');
+    await later(60);
+    assert.equal(clear(), '508px'); // 1366 - 874 + 16
+    chat.getBoundingClientRect = rect(964, 350);
+    await later(450);
+    assert.equal(clear(), '418px');
+    assert.equal(p.group.hasAttribute('data-sf-chat-full'), false);
+    chat.getBoundingClientRect = rect(70, 1200);
+    await later(450);
+    assert.equal(p.group.hasAttribute('data-sf-chat-full'), true);
+    p.w.Tawk_API.onChatMinimized();
+    assert.equal(clear(), '');
+    assert.equal(p.group.hasAttribute('data-sf-chat-full'), false);
 });

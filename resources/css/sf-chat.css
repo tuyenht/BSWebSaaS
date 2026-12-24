@@ -3,19 +3,20 @@
  * panels. Linked only on a page that prints it (Theme\Rendering\BlockStyles), after sf-floating.css, whose
  * box (.sf-fc__float) places it: the same corner, safe area and rise above the cookie bar as the group.
  */
-.sf-fc--chat .sf-fc__float {
+.sf-chat__group .sf-fc__float {
+    --sf-chat-up: calc(var(--fc-oy, 24px) + env(safe-area-inset-bottom, 0px) + var(--sf-consent-h, 0px));
     display: flex;
     flex-direction: column;
     align-items: flex-end;
     gap: var(--fc-gap);
 }
 
-.sf-fc--chat .sf-fc__float--left {
+.sf-chat__group .sf-fc__float--left {
     align-items: flex-start;
 }
 
 /* the button takes the room of one more round button, so a tall stack wraps that much earlier */
-.sf-fc--chat .sf-fc__list {
+.sf-chat__group .sf-fc__list {
     max-height: calc(100vh - var(--fc-oy, 24px) - 5rem - 48px - var(--fc-gap));
     max-height: calc(100dvh - var(--fc-oy, 24px) - 5rem - 48px - var(--fc-gap));
 }
@@ -56,7 +57,8 @@
 
 .sf-chat__btn:focus-visible,
 .sf-chat__b:focus-visible,
-.sf-chat__panel p a:focus-visible {
+.sf-chat__panel p a:focus-visible,
+.sf-chat__panel:focus-visible {
     outline: 3px solid var(--color-text-strong);
     outline-offset: 2px;
 }
@@ -114,11 +116,16 @@ html:is([data-fs="l"], [data-fs="xl"]) .sf-chat__t {
     clip-path: inset(50%);
 }
 
+/* never taller than the room above the button, also with the cookie bar or the phone bar below: it scrolls */
 .sf-chat__panel {
     display: flex;
     flex-direction: column;
     gap: 0.75rem;
     box-sizing: border-box;
+    max-height: calc(100vh - var(--sf-chat-up) - 48px - 0.5rem - var(--fc-gap) - 16px);
+    max-height: calc(100dvh - var(--sf-chat-up) - 48px - 0.5rem - var(--fc-gap) - 16px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     width: min(320px, calc(100vw - 2 * var(--fc-ox, 20px)));
     padding: 1rem;
     border: 1px solid var(--sf-chat-line);
@@ -131,6 +138,7 @@ html:is([data-fs="l"], [data-fs="xl"]) .sf-chat__t {
 }
 
 .sf-chat__panel p {
+    flex: none;
     margin: 0;
     overflow-wrap: anywhere;
 }
@@ -145,6 +153,7 @@ html:is([data-fs="l"], [data-fs="xl"]) .sf-chat__t {
 }
 
 .sf-chat__acts {
+    flex: none;
     display: flex;
     flex-wrap: wrap;
     gap: 0.5rem;
@@ -160,8 +169,8 @@ html:is([data-fs="l"], [data-fs="xl"]) .sf-chat__t {
     padding: 0.4em 1em;
     border: 1.5px solid transparent;
     border-radius: var(--radius-soft, 0.5rem);
-    background: none;
-    color: inherit;
+    background: var(--color-primary);
+    color: var(--color-on-primary);
     font: inherit;
     font-size: 0.875rem;
     font-weight: 600;
@@ -184,32 +193,41 @@ html:is([data-fs="l"], [data-fs="xl"]) .sf-chat__t {
 
 @media (hover: hover) {
     .sf-chat__b:hover {
+        background: var(--color-primary-hover);
+    }
+
+    .sf-chat__b--out:hover {
         background: var(--color-surface-tint, color-mix(in srgb, var(--color-surface) 94%, var(--color-dark)));
     }
 }
 
 /* a panel that would leave a short screen takes the room of the round buttons while it is open */
-.sf-fc--tight .sf-fc__list {
+.sf-chat__group--tight :is(.sf-fc__list, .sf-fc__dial) {
     display: none;
 }
 
+.sf-chat__group--tight .sf-chat__panel {
+    padding-block: 0.5rem;
+}
+
 @media (max-width: 767.98px) {
-    .sf-fc--chat .sf-fc__float--bottom {
+    .sf-chat__group .sf-fc__float--bottom {
         align-items: center;
     }
 
     /* the phone's bottom bar: the button stands above it, and above the call it raises */
-    .sf-fc--chat:is(.sf-fc--combo, .sf-fc--horizontal) .sf-fc__float {
+    .sf-chat__group:is(.sf-fc--combo, .sf-fc--horizontal) .sf-fc__float {
         --fc-dock: 4.375rem;
         display: flex;
-        bottom: calc(var(--fc-dock) + env(safe-area-inset-bottom, 0px) + var(--sf-consent-h, 0px));
+        --sf-chat-up: calc(var(--fc-dock) + env(safe-area-inset-bottom, 0px) + var(--sf-consent-h, 0px));
+        bottom: var(--sf-chat-up);
     }
 
-    .sf-fc--chat:has(.sf-fc-bar[data-up]) .sf-fc__float {
+    .sf-chat__group:has(.sf-fc-bar[data-up]) .sf-fc__float {
         --fc-dock: 5.375rem;
     }
 
-    .sf-fc--chat.sf-fc--combo .sf-fc__nav {
+    .sf-chat__group.sf-fc--combo .sf-fc__nav {
         display: none;
     }
 
@@ -219,15 +237,21 @@ html:is([data-fs="l"], [data-fs="xl"]) .sf-chat__t {
     }
 
     /* the provider's window covers the whole group on a phone until the visitor closes it */
-    .sf-fc[data-sf-chat-open] {
+    .sf-chat__group[data-sf-chat-open] {
         visibility: hidden;
     }
 }
 
 @media (min-width: 768px) {
-    /* the group stands clear of the provider's window, which opens in the right corner */
-    .sf-fc[data-sf-chat-open] :is(.sf-fc__float--right, .sf-fc__float--bottom) {
-        right: calc(var(--fc-ox, 20px) + env(safe-area-inset-right, 0px) + 376px);
+    /* the group stands clear of the provider's window in the right corner: from its measured left edge
+       (sf-chat.js), and for the moment before that from the width such a window usually has */
+    .sf-chat__group[data-sf-chat-open] :is(.sf-fc__float--right, .sf-fc__float--bottom) {
+        right: var(--sf-chat-clear, calc(var(--fc-ox, 20px) + env(safe-area-inset-right, 0px) + 376px));
+    }
+
+    /* no room left beside the window */
+    .sf-chat__group[data-sf-chat-full] {
+        visibility: hidden;
     }
 }
 

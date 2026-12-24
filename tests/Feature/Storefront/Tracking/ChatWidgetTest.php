@@ -104,7 +104,7 @@ it('is the top button of the floating contact group, one group in every layout, 
 
     expect(cwConfig($page))->toBe(['t' => 'zalo_oa', 's' => 'https://sp.zalo.me/plugins/sdk.js', 'o' => CW_ZALO])
         ->and(substr_count($html, 'class="sf-chat"'))->toBe(1)
-        ->and(substr_count($html, 'class="sf-fc sf-fc--'.$layout.' sf-fc--chat"'))->toBe(1)
+        ->and(substr_count($html, 'class="sf-fc sf-fc--'.$layout.' sf-chat__group"'))->toBe(1)
         ->and($box)->toBeGreaterThan(strpos($html, 'class="sf-fc__float'))
         ->toBeLessThan(strpos($html, $layout === 'horizontal' ? '<nav class="sf-fc-bar' : '<ul class="sf-fc__list'))
         ->and($html)->toContain('href="tel:0987654321">')->toContain('Gọi 0987 654 321')->toContain('Gọi điện thay')
@@ -148,9 +148,23 @@ it('allows the provider’s own hosts on that website’s pages alone, and nothi
         'img-src' => ['https://*.tawk.to'], 'connect-src' => ['https://*.tawk.to', 'wss://*.tawk.to'], 'frame-src' => ['https://*.tawk.to'],
     ]],
     'Zalo OA' => ['zalo_oa', CW_ZALO, [
-        'script-src' => ['https://sp.zalo.me'], 'img-src' => ['https://sp.zalo.me'], 'connect-src' => ['https://sp.zalo.me'], 'frame-src' => ['https://sp.zalo.me'],
+        'script-src' => ['https://sp.zalo.me'], 'frame-src' => ['https://page.widget.zalo.me'],
     ]],
 ]);
+
+it('allows Zalo its script and its one frame, and not its pictures, its reports or its statistics', function (): void {
+    cwOn(1, 'zalo_oa', CW_ZALO);
+    $rules = [];
+    foreach (explode(';', (string) cwGet($this, 'http://a.test/')->headers->get(PageCsp::HEADER)) as $rule) {
+        [$name, $sources] = [...explode(' ', trim($rule), 2), ''];
+        $rules[$name] = $sources;
+    }
+    $zalo = array_filter($rules, static fn (string $sources): bool => str_contains($sources, 'zalo') || str_contains($sources, 'zdn.vn'));
+
+    expect(array_keys($zalo))->toEqualCanonicalizing(['script-src', 'frame-src'])
+        ->and($rules['script-src'])->toContain('https://sp.zalo.me')->not->toContain('widget.zalo.me')->not->toContain('zdn.vn')
+        ->and($rules['frame-src'])->toContain('https://page.widget.zalo.me')->not->toContain('sp.zalo.me');
+});
 
 it('joins the policies of a page with a Google tag: the enforced one, the reported one and the exact one', function (): void {
     cwOn(1, 'ga4', 'G-ABCDEF1234');
