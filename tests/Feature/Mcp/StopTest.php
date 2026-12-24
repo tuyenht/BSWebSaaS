@@ -274,7 +274,7 @@ it('lets a person connect again after the password changed, with an application 
     event(new PasswordChanged($this->user));
     mcpEnded($this->a);
 
-    test()->actingAs($this->user)->get(mcpConsentUrl($this->a['client']))->assertSee('Yêu cầu đã hết hạn');
+    test()->actingAs($this->user)->get(mcpConsentUrl($this->a['client']))->assertSee('Yêu cầu không còn dùng được');
     mcpWorks(mcpHeld($this->user, MCP_SITE_A));
 });
 

@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Http\Middleware;
 
 use App\Modules\Admin\Livewire\Account;
 use App\Modules\Identity\Models\User;
+use App\Modules\Shared\Contracts\AuthenticatorNotice;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -17,7 +18,9 @@ use Symfony\Component\HttpFoundation\Response;
  * updates (the Account component alone, every component of the batch), signing out, the session
  * ping, their own theme and hint preferences, and the start of a «Liên kết» link. Everything else
  * on the console is refused: a page opened in the browser goes to the account page's «Bảo mật» tab,
- * anything else (a Livewire update of another screen, a form post, a JSON caller) gets 403.
+ * anything else (a Livewire update of another screen, a form post, a JSON caller) gets 403. A route
+ * may name its own page to show in place of that redirect (NOTICE), where leaving would lose what the
+ * person came with; it is refused all the same.
  *
  * Sign-in is unchanged (an e-mailed code still lets them in as the second step); the language switch,
  * the console's front page and its sign-in screens are outside the signed-in group. Websites'
@@ -38,6 +41,9 @@ final readonly class RequireConsoleAuthenticator
         'platform.oauth.start',
     ];
 
+    /** The key of a route's action that names its AuthenticatorNotice. */
+    public const string NOTICE = 'authenticator_notice';
+
     /**
      * @param  Closure(Request): Response  $next
      */
@@ -49,10 +55,18 @@ final readonly class RequireConsoleAuthenticator
 
         if (($request->isMethod('GET') || $request->isMethod('HEAD'))
             && ! $request->hasHeader('X-Livewire') && ! $request->expectsJson()) {
-            return redirect()->route('platform.account', ['tab' => 'security']);
+            return $this->notice($request)?->answer($request) ?? redirect()->route('platform.account', ['tab' => 'security']);
         }
 
         abort(403);
+    }
+
+    private function notice(Request $request): ?AuthenticatorNotice
+    {
+        $named = $request->route()?->getAction(self::NOTICE);
+        $notice = is_string($named) ? app($named) : null;
+
+        return $notice instanceof AuthenticatorNotice ? $notice : null;
     }
 
     private function withoutApp(Request $request): bool

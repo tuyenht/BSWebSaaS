@@ -23,6 +23,10 @@ use Illuminate\Support\Facades\Auth;
  * the account is written only for the admin's own wire:navigate link: its X-Livewire-Navigate header
  * cannot be sent from another website, nor by an image or a typed address. During a support session
  * the account belongs to the customer: only the session changes.
+ *
+ * The console's consent screen for an outside application is the page it was on by what the link carries
+ * (`consent`, that screen's own query string), not by the page before: another tab may have been opened
+ * since, and the browser's memory of an address drops a name given twice, which that screen refuses.
  */
 final class LocaleSwitchController
 {
@@ -40,7 +44,17 @@ final class LocaleSwitchController
             }
         }
 
-        return $this->back($request);
+        return $request->query->has('consent') && AdminPlane::isPlatform()
+            ? $this->toConsent($request->query('consent'))
+            : $this->back($request);
+    }
+
+    /** The consent screen of this host with $query as it was: printable characters only, or none of it. */
+    private function toConsent(mixed $query): RedirectResponse
+    {
+        $query = is_string($query) && preg_match('/\A[\x21-\x7E]+\z/', $query) === 1 ? '?'.$query : '';
+
+        return redirect()->to(route('mcp.oauth.authorize').$query);
     }
 
     /**

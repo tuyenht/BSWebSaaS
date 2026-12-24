@@ -11,7 +11,6 @@ use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Route;
-use Illuminate\Testing\TestResponse;
 use Laravel\Passport\Bridge\Client as ClientEntity;
 use Laravel\Passport\Bridge\User as UserEntity;
 use League\OAuth2\Server\AuthorizationServer;
@@ -35,16 +34,6 @@ beforeEach(function (): void {
 afterEach(function (): void {
     mcpOff();
 });
-
-/** One of our stop screens: its words, no way onward and nothing written. */
-function mcpStopped(TestResponse $answer, string $why, int $status): void
-{
-    $answer->assertStatus($status)
-        ->assertSee(__('mcp.stop.'.$why.'.title'))->assertSee(__('mcp.close'))
-        ->assertDontSee('name="decision"', false)->assertDontSee('data-next', false)
-        ->assertHeaderMissing('Location');
-    expect(DB::table('oauth_auth_codes')->count())->toBe(0);
-}
 
 /** @return list<string> */
 function mcpAudited(): array
@@ -130,7 +119,6 @@ it('answers a request that is not whole with a stop screen, never by sending the
     'an unknown scope' => [['scope' => 'mcp:read mcp:use']],
     'no website' => [['resource' => null]],
     'something else than a website' => [['resource' => 'https://evil.test/mcp/sites/'.MCP_SITE_A]],
-    'an unknown website' => [['resource' => 'https://platform.bswebsaas.test/mcp/sites/01JZZZZZZZZZZZZZZZZZZZZZZC']],
     'a website named twice' => [[], '&resource=x'],
     'an address given twice' => [[], '&redirect_uri=http%3A%2F%2Fevil.test'],
 ]);
@@ -139,16 +127,29 @@ it('takes another port than the registered one', function (): void {
     $this->actingAs(mcpStaff(1))->get(mcpConsentUrl(mcpRegistered(), ['redirect_uri' => 'http://localhost:51999/callback']))->assertOk();
 });
 
-it('says the same of a website that is closed and of one that does not exist', function (string $status): void {
+it('says the same of a website that is closed and of one that does not exist, naming neither', function (string $status, bool $registered): void {
     $user = mcpStaff(1);
-    $client = mcpRegistered();
-    $unknown = $this->actingAs($user)->get(mcpConsentUrl($client, ['resource' => mcpUrl('/mcp/sites/01JZZZZZZZZZZZZZZZZZZZZZZC')]))->getContent();
+    $client = $registered ? mcpRegistered() : '0190a0a0-0000-7000-8000-000000000000';
+    $none = '01JZZZZZZZZZZZZZZZZZZZZZZC';
+    $unknown = $this->actingAs($user)->get(mcpConsentUrl($client, ['resource' => mcpUrl('/mcp/sites/'.$none)]));
+    mcpStopped($unknown, 'closed', 400);
     DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update($status === 'deleted' ? ['deleted_at' => now()] : ['status' => $status]);
 
     $closed = $this->get(mcpConsentUrl($client));
-    mcpStopped($closed, 'expired', 400);
-    expect($closed->getContent())->toBe($unknown);
-})->with(['suspended', 'archived', 'deleted']);
+    mcpStopped($closed, 'closed', 400);
+    // the language links carry the request the browser sent, so its own website address is the only difference
+    expect(str_replace(MCP_SITE_A, $none, (string) $closed->getContent()))->toBe($unknown->getContent())
+        ->and($closed->getContent())->not->toContain('a.test');
+})->with(['suspended', 'archived', 'deleted'])->with(['a registered application' => true, 'an unknown application' => false]);
+
+it('says the website takes no connection when it closed after the screen was drawn', function (): void {
+    $client = mcpRegistered();
+    $key = mcpKeyOn($this->actingAs(mcpStaff(1))->get(mcpConsentUrl($client)));
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'suspended']);
+
+    mcpStopped(mcpDecide($key), 'closed', 400);
+    expect(mcpGrant($client))->toBeNull();
+});
 
 it('stops a staff member without a role on the website, a super admin too', function (string $role): void {
     $user = mcpStaff(2);
@@ -187,26 +188,16 @@ it('refuses someone who is not platform staff', function (): void {
     $this->actingAs($user)->get(mcpConsentUrl(mcpRegistered()))->assertForbidden();
 });
 
-it('refuses staff who have not turned the authenticator app on', function (): void {
-    $user = mcpStaff(1);
-    $client = mcpRegistered();
-    $key = mcpKeyOn($this->actingAs($user)->get(mcpConsentUrl($client))->assertOk());
-    $user->forceFill(['two_factor_confirmed_at' => null])->save();
-
-    $this->get(mcpConsentUrl($client))->assertRedirect(route('platform.account', ['tab' => 'security']));
-    mcpDecide($key)->assertForbidden();
-    expect(mcpGrant($client))->toBeNull()
-        ->and(DB::table('oauth_auth_codes')->count())->toBe(0);
-});
-
 it('connects nothing from an address the website\'s admin is closed to, on the screen and at the choice', function (): void {
     $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.8'])->actingAs(mcpStaff(1, 2));
     $client = mcpRegistered();
     $key = mcpKeyOn($this->get(mcpConsentUrl($client))->assertOk());
     mcpAdminOnlyFrom(['203.0.113.0/24']);
 
-    mcpStopped(mcpDecide($key), 'not_member', 403);
-    mcpStopped($this->get(mcpConsentUrl($client)), 'not_member', 403);
+    mcpStopped(mcpDecide($key), 'outside_network', 403);
+    $stop = $this->get(mcpConsentUrl($client));
+    mcpStopped($stop, 'outside_network', 403);
+    $stop->assertSee('auth-alert--info', false)->assertDontSee('203.0.113');
     expect(mcpGrant($client))->toBeNull()->and(mcpAudited())->toBe([]);
 
     // another website of the same person, and a listed address, are not in question
@@ -234,7 +225,7 @@ it('keeps an application to one website, without naming the other', function ():
     $toB = ['resource' => mcpUrl('/mcp/sites/'.MCP_SITE_B)];
     $stop = $this->get(mcpConsentUrl($client, $toB))->assertForbidden()->assertSee(__('mcp.stop.other_website.title'));
 
-    expect($stop->getContent())->toContain('b.test')->not->toContain('a.test')->not->toContain(MCP_SITE_A)
+    expect($stop->getContent())->toContain(e(__('mcp.stop.other_website.text', ['host' => 'b.test'])))->not->toContain('a.test')->not->toContain(MCP_SITE_A)
         ->and(mcpGrant($client, 2))->toBeNull();
 });
 

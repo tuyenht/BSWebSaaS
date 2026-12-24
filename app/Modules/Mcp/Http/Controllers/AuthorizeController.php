@@ -29,17 +29,21 @@ final readonly class AuthorizeController
     public function show(Request $request, Tenancy $tenancy, ConsentRules $rules): Response
     {
         $user = $this->person($request);
-        $asked = ConsentRequest::fromQuery($request->server->getString('QUERY_STRING'));
-        $site = $asked === null ? null : $this->sites->connectable($asked->websiteUlid);
-        if ($asked === null || $site === null) {
-            return $this->stopped(StopScreen::Expired);
+        $query = $request->server->getString('QUERY_STRING');
+        $asked = ConsentRequest::fromQuery($query);
+        if ($asked === null) {
+            return $this->stopped(StopScreen::Expired, $query);
+        }
+        $site = $this->sites->connectable($asked->websiteUlid);
+        if ($site === null) {
+            return $this->stopped(StopScreen::Closed, $query);
         }
 
         $refusal = $tenancy->enter($site['id'], static fn (): ?StopScreen => $rules->refusal($asked, $site['id'], $user, $request));
 
         return $refusal !== null
-            ? $this->stopped($refusal, $site)
-            : $this->screen($asked, $site, $user, $this->pending->open($request->session(), $asked, $site['id'], $user->id));
+            ? $this->stopped($refusal, $query, $site)
+            : $this->screen($asked, $query, $site, $user, $this->pending->open($request->session(), $asked, $site['id'], $user->id));
     }
 
     public function decide(Request $request, AllowConnection $allow): Response
@@ -49,7 +53,7 @@ final readonly class AuthorizeController
         $decision = $request->string('decision')->toString();
         $claimed = in_array($decision, ['allow', 'deny'], true) ? $this->pending->claim($request->session(), $key, $user->id) : null;
         if ($claimed === null) {
-            return $this->stopped(StopScreen::Expired);
+            return $this->stopped(StopScreen::Expired, '');
         }
 
         $asked = $claimed['asked'];
@@ -66,12 +70,19 @@ final readonly class AuthorizeController
             report($failed);
             $this->pending->release($key);
 
-            return $site === null ? $this->stopped(StopScreen::Expired) : $this->screen($asked, $site, $user, $key, failed: true);
+            return $site === null
+                ? $this->stopped(StopScreen::Closed, $asked->toQuery())
+                : $this->screen($asked, $asked->toQuery(), $site, $user, $key, failed: true);
         }
 
         $this->pending->close($request->session(), $key);
 
-        return $answer instanceof StopScreen ? $this->stopped($answer, $site) : $this->done('allowed', $site, $answer);
+        if ($answer instanceof StopScreen) {
+            // a request that is used up is not carried on: another language would draw a fresh screen of it
+            return $this->stopped($answer, $answer === StopScreen::Expired ? '' : $asked->toQuery(), $site);
+        }
+
+        return $this->done('allowed', $site, $answer);
     }
 
     private function person(Request $request): User
@@ -88,11 +99,15 @@ final readonly class AuthorizeController
             .http_build_query(['error' => 'access_denied', 'state' => $asked->state]);
     }
 
-    /** @param  array{id: int, name: string, status: string, host: string}  $site */
-    private function screen(ConsentRequest $asked, array $site, User $user, string $key, bool $failed = false): Response
+    /**
+     * @param  string  $query  the request as its address carries it, which the languages of the screen lead back to
+     * @param  array{id: int, name: string, status: string, host: string}  $site
+     */
+    private function screen(ConsentRequest $asked, string $query, array $site, User $user, string $key, bool $failed = false): Response
     {
         return response()->view('mcp::consent', [
             'site' => $site,
+            'query' => $query,
             'scopes' => $asked->scopes,
             'key' => $key,
             'failed' => $failed,
@@ -101,16 +116,22 @@ final readonly class AuthorizeController
         ], $failed ? 500 : 200);
     }
 
-    /** @param  array{id: int, name: string, status: string, host: string}|null  $site */
-    private function stopped(StopScreen $why, ?array $site = null): Response
+    /**
+     * @param  string  $query  as for screen(); '' where there is no request to come back to
+     * @param  array{id: int, name: string, status: string, host: string}|null  $site
+     */
+    private function stopped(StopScreen $why, string $query, ?array $site = null): Response
     {
-        // the "expired" screen names no website: its request may be about one that is closed or does not exist
-        return response()->view('mcp::stopped', ['why' => $why, 'site' => $why === StopScreen::Expired ? null : $site], $why->status());
+        // "expired" and "closed" name no website: theirs may not exist, or be one the person has no part in
+        $named = in_array($why, [StopScreen::Expired, StopScreen::Closed], true) ? null : $site;
+
+        return response()->view('mcp::stopped', ['why' => $why, 'query' => $query, 'site' => $named], $why->status());
     }
 
     /** @param  array{id: int, name: string, status: string, host: string}|null  $site */
     private function done(string $choice, ?array $site, string $next): Response
     {
-        return response()->view('mcp::done', ['choice' => $choice, 'site' => $site, 'next' => $next]);
+        // no other language here: the tab is about to carry the answer to the application
+        return response()->view('mcp::done', ['choice' => $choice, 'site' => $site, 'query' => null, 'next' => $next]);
     }
 }
