@@ -107,12 +107,8 @@ final class Index extends Component
     {
         return User::query()
             ->where(fn (Builder $w) => $w->whereIn('id', $ids)->orWhereIn('ulid', $this->people))
-            ->get(['id', 'ulid', 'name', 'email']);
-    }
-
-    protected function nameless(User $user): string
-    {
-        return $user->email;
+            ->get(['id', 'ulid', 'name', 'email'])
+            ->each(fn (User $user) => $user->name === '' && ! in_array($user->id, $ids, true) ? $user->name = $user->email : null);
     }
 
     protected function sitesChosen(): bool

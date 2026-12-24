@@ -13,7 +13,6 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use Closure;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Query\Builder as TableQuery;
-use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
@@ -99,41 +98,41 @@ final class Index extends Component
      */
     protected function peopleNamed(array $ids): Collection
     {
-        $users = User::query()->whereIn('id', $ids)->get(['id', 'ulid', 'name', 'email']);
+        $users = User::query()->whereIn('id', $ids)->get(['id', 'ulid', 'name']);
         $missing = array_diff($this->people, Cast::strings($users->pluck('ulid')->all()));
         if ($missing === []) {
             return $users;
         }
-        $chosen = User::query()->whereIn('ulid', $missing)->get(['id', 'ulid', 'name', 'email']);
-        $seen = $chosen->isEmpty() ? [] : [...$this->withRows('actor_id', $chosen), ...$this->withRows('impersonator_id', $chosen)];
+        $chosen = User::query()->whereIn('ulid', $missing)->get(['id', 'ulid', 'name']);
+        $seen = $chosen->isEmpty() ? [] : $this->withRows('impersonator', $chosen) + $this->withRows('actor', $chosen);
 
-        return $users->concat($chosen->whereIn('id', $seen));
-    }
-
-    /** A member's rows show their email, as the members screen does; anyone else here is support staff, whose email stays with the platform. */
-    protected function nameless(User $user): string
-    {
-        $member = DB::table('model_has_roles')->where('site_id', app(CurrentSite::class)->id())->where('model_type', $user->getMorphClass())->where('model_id', $user->getKey())->exists();
-
-        return $member ? $user->email : Cast::string(__('admin.support.staff'));
+        // an account with no name goes by what its rows here call it
+        return $users->concat($chosen->whereIn('id', array_keys($seen))
+            ->each(fn (User $user) => $user->name === '' ? $user->name = $seen[$user->id] : null));
     }
 
     /**
-     * Which of these people are named in $column of a row this website may see: one statement that
-     * stops at the first row of each.
+     * Which of these people are named as $as (actor, impersonator) in a row this website may see, and what
+     * that row calls them: one statement that stops at the first row of each.
      *
      * @param  Collection<int, User>  $people
-     * @return list<int>
+     * @return array<int, string> person id → the row's label
      */
-    private function withRows(string $column, Collection $people): array
+    private function withRows(string $as, Collection $people): array
     {
+        $column = $as.'_id';
         $first = $people->map(fn (User $user): TableQuery => $this->filter()->rows(fn (TableQuery $stored) => $stored->where($column, $user->getKey()))
-            ->where($column, $user->getKey())->limit(1)->select([$column])->toBase());
+            ->where($column, $user->getKey())->limit(1)->select([$column, $as.'_label'])->toBase());
         $query = $first->shift();
         foreach ($first as $one) {
             $query?->unionAll($one);
         }
 
-        return array_values(array_map(Cast::int(...), $query?->pluck($column)->all() ?? []));
+        $labels = [];
+        foreach ($query?->get() ?? [] as $row) {
+            $labels[Cast::int($row->{$column})] = Cast::string($row->{$as.'_label'});
+        }
+
+        return $labels;
     }
 }

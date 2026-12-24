@@ -761,6 +761,39 @@ it('calls a support staff member with no name «Nhân viên hỗ trợ», never 
     expect(actText(actCsv($reader)))->toContain('Nhân viên hỗ trợ')->not->toContain($staff->email);
 });
 
+it('calls an account with no name in the person filter what its rows call it, without a query per person', function (): void {
+    $reader = actMember(1, 'Ngọc Anh');
+    $left = User::factory()->create(['name' => '']);   // was a member here: its rows show the email
+    $both = actStaff('');                              // a helper who is a member here too
+    app(Tenancy::class)->enter(1, fn () => grantRole($both, 'nhom-hai-vai', ['activity.view']));
+    $row = fn (User $by, array $more = []): AuditLog => actRow('cms.menu.saved', 1, $more + ['actor_id' => $by->id, 'actor_label' => $by->email]);
+    $row($reader);
+    $row($left);
+    $row($reader, ['impersonator_id' => $both->id, 'impersonator_label' => $both->email, 'support_session_ulid' => (string) Str::ulid()]);
+    $labels = fn (Testable $page): array => collect($page->viewData('peopleChoices'))->pluck('label', 'value')->all();
+    $queries = function () use ($reader): int {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        actScreen($reader, fn (Testable $page) => $page->assertOk());
+
+        return tap(count(DB::getQueryLog()), fn () => DB::disableQueryLog());
+    };
+
+    actScreen($reader, function (Testable $page) use ($labels, $left, $both, $reader): void {
+        expect($labels($page))->toEqual([$reader->ulid => 'Ngọc Anh', $left->ulid => $left->email, $both->ulid => 'Nhân viên hỗ trợ']);
+        // chosen, and on none of the rows the other filters leave
+        $page->set('q', 'không có dòng nào như vậy')->set('people', [$left->ulid, $both->ulid]);
+        expect($page->viewData('rows')->count())->toBe(0)
+            ->and($labels($page))->toEqual([$left->ulid => $left->email, $both->ulid => 'Nhân viên hỗ trợ']);
+    });
+
+    $before = $queries();
+    foreach (User::factory()->count(3)->create(['name' => '']) as $other) {
+        $row($other);
+    }
+    expect($queries())->toBe($before);
+});
+
 it('still says who from the platform worked on the website in a support session, on its own rows only', function (): void {
     $reader = actMember(1, 'Ngọc Anh');
     $staff = actStaff('Phan Hỗ Trợ');
