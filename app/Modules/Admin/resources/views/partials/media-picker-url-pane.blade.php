@@ -4,13 +4,13 @@
      bytes through the SSRF gate; meta below is the server-verified truth, not the browser's). --}}
 <div class="flex shrink-0 items-center gap-3 border-b border-border px-[18px] py-[11px]">
     <button type="button" wire:click="backToPickerSources"
-            class="inline-flex items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-[11px] py-1.5 text-small text-body-text">
+            class="inline-flex items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-[11px] py-1.5 text-small text-text">
         <x-bs-admin::icon name="ri-arrow-left" class="size-3.5" />{{ __('media.picker_back_sources') }}
     </button>
     <span class="flex size-[30px] items-center justify-center rounded-lg" style="background: #6559cc1a; color: #6559cc;">
         <x-bs-admin::icon name="ri-link" class="size-4" />
     </span>
-    <span class="text-body font-semibold text-heading">{{ __('media.picker_url_source') }}</span>
+    <span class="text-body font-semibold text-text-strong">{{ __('media.picker_url_source') }}</span>
 </div>
 
 <div class="mx-auto flex w-full max-w-[560px] flex-col gap-3.5 p-[22px]">
@@ -22,12 +22,12 @@
                    class="field block w-full rounded-lg border border-border-strong bg-surface pl-[35px] pr-3 text-text placeholder:text-placeholder focus:border-primary-text">
         </div>
         <button type="button" wire:click="previewPickerUrl"
-                class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-admin-primary px-4 py-2.5 text-small font-semibold text-white">
+                class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-primary px-4 py-2.5 text-small font-semibold text-white">
             <x-bs-admin::icon name="ri-refresh" class="size-3.5" />{{ __('media.picker_url_load_preview') }}
         </button>
     </div>
     @error('pickerUrlInput')
-        <div class="flex items-center gap-1.5 text-caption text-admin-danger-text">
+        <div class="flex items-center gap-1.5 text-caption text-danger-text">
             <x-bs-admin::icon name="ri-error-warning" class="size-3.5 shrink-0" />{{ $message }}
         </div>
     @enderror
@@ -38,14 +38,14 @@
                 <img src="{{ $pickerUrlPreview['url'] }}" alt="{{ $pickerUrlPreview['filename'] }}"
                      class="absolute inset-0 size-full object-cover"
                      onerror="this.style.display='none'">
-                <span class="absolute right-2.5 top-2.5 inline-flex items-center gap-1.5 rounded-[20px] bg-white/90 px-[9px] py-1 text-caption font-semibold text-admin-success-text">
+                <span class="absolute right-2.5 top-2.5 inline-flex items-center gap-1.5 rounded-[20px] bg-white/90 px-[9px] py-1 text-caption font-semibold text-success-text">
                     <x-bs-admin::icon name="ri-checkbox-circle" class="size-3.5" />{{ __('media.picker_url_selected') }}
                 </span>
             </div>
             <div class="flex flex-col gap-2.5 px-[15px] py-[13px]">
                 <div class="flex items-center justify-between gap-2.5">
-                    <span class="truncate text-small font-semibold text-heading">{{ $pickerUrlPreview['filename'] }}</span>
-                    <span class="shrink-0 text-caption text-body-muted">
+                    <span class="truncate text-small font-semibold text-text-strong">{{ $pickerUrlPreview['filename'] }}</span>
+                    <span class="shrink-0 text-caption text-text-muted">
                         {{ $pickerUrlPreview['width'] !== null ? $pickerUrlPreview['width'].' × '.$pickerUrlPreview['height'].' · ' : '' }}~{{ \App\Modules\Shared\Support\Bytes::size((int) $pickerUrlPreview['size']) }}
                     </span>
                 </div>
@@ -58,7 +58,7 @@
     @else
         <div class="flex flex-col items-center gap-2 rounded-[13px] border-[1.5px] border-dashed border-[#dfe3ea] px-5 py-7 text-center">
             <x-bs-admin::icon name="ri-image-2" class="size-[30px] text-placeholder" />
-            <div class="max-w-[340px] text-small text-body-muted">{!! __('media.picker_url_hint') !!}</div>
+            <div class="max-w-[340px] text-small text-text-muted">{!! __('media.picker_url_hint') !!}</div>
         </div>
     @endif
 </div>

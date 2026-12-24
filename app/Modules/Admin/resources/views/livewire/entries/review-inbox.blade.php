@@ -212,7 +212,7 @@
             @if ($rows === [])
                 <div class="flex flex-col items-center gap-2.5 px-4 py-7 text-center">
                     <x-bs-admin::icon :name="$search !== '' || $sectionFilter !== '' ? 'ri-search-eye' : 'ri-checkbox-circle'" class="size-6 text-placeholder" />
-                    <p class="max-w-[280px] text-small leading-relaxed text-body-muted">
+                    <p class="max-w-[280px] text-small leading-relaxed text-text-muted">
                         {{ $search !== '' || $sectionFilter !== '' ? __('admin.inbox.no_match') : __('admin.inbox.empty_'.$tab) }}
                     </p>
                     @if ($search !== '' || $sectionFilter !== '')
