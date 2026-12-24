@@ -16,11 +16,12 @@
     <link rel="icon" href="/favicon.ico" sizes="any">
     @yield('head')
     @vite(['resources/css/app.css'])
-    <link rel="stylesheet" href="{{ asset('assets/css/auth.css') }}?v=20">
+    <link rel="stylesheet" href="{{ asset('assets/css/auth.css') }}?v=22">
     <style>
         html{font-size:14px}
         .auth-page [hidden]{display:none!important}
         .auth-step-where b{color:#1e293b;font-weight:600;overflow-wrap:anywhere}
+        .auth-alert--icon>span{min-width:0;overflow-wrap:anywhere}
         .auth-step-ok .mc-off{color:#475569}
         .auth-submit--big svg{width:18px;height:18px}
         .auth-toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#1e293b;color:#fff;padding:10px 14px;border-radius:10px;font-size:14px;z-index:20}

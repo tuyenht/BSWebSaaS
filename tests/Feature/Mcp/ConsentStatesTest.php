@@ -216,6 +216,35 @@ it('takes the focus only after a choice', function (): void {
     $this->get(mcpConsentUrl(mcpRegistered()))->assertForbidden()->assertDontSee('autofocus')->assertDontSee('button.focus(', false);
 });
 
+it('reads the reason out with «Đóng» where there is one', function (): void {
+    $key = mcpKeyOn($this->actingAs(mcpStaff())->get(mcpConsentUrl(mcpRegistered())));
+    $done = mcpDecide($key, 'deny')->assertOk();
+    $stop = mcpDecide($key)->assertStatus(400);
+
+    expect((string) $stop->getContent())->toMatch('/<div class="auth-alert[^"]*" id="mc-reason" role="alert">/')
+        ->toMatch('/<button [^>]*id="mc-close"[^>]*aria-describedby="mc-reason"/')
+        ->and((string) $done->getContent())->toContain('id="mc-close"')->not->toContain('aria-describedby="mc-reason"');
+});
+
+it('breaks a long name or address inside the box that says why', function (): void {
+    $this->actingAs(mcpStaff())->get(mcpUrl('/mcp/oauth/authorize'))->assertStatus(400)
+        ->assertSee('.auth-alert--icon>span{min-width:0;overflow-wrap:anywhere}', false)
+        ->assertSeeInOrder(['auth-alert--icon" id="mc-reason"', '</svg>', '<span>'.e(__('mcp.stop.expired.text'))], false);
+});
+
+it('grants nothing for a choice sent after signing out, nor for the same choice after signing in again', function (): void {
+    $user = mcpStaff();
+    $client = mcpRegistered();
+    $key = mcpKeyOn($this->actingAs($user)->get(mcpConsentUrl($client))->assertOk());
+    expect($key)->not->toBe('');
+    $this->post(route('platform.logout'))->assertRedirect(route('platform.login'));
+
+    mcpDecide($key)->assertRedirect(route('platform.login'));
+    $this->actingAs($user->fresh());
+    mcpStopped(mcpDecide($key), 'expired', 400);
+    expect(mcpGrant($client))->toBeNull()->and(DB::table('oauth_auth_codes')->count())->toBe(0);
+});
+
 it('explains how to turn the authenticator app on and keeps the request in this tab', function (): void {
     $user = mcpStaff();
     mcpAppOn($user, false);

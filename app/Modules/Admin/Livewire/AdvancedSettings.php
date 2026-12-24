@@ -589,6 +589,8 @@ final class AdvancedSettings extends Component
             'ipRows' => $this->ipRows(),
             'ipMax' => AdminAddressLimit::MAX_ENTRIES,
             'platform' => Cast::string(config('admin.brand.name')),
+            // the setting every address of the outside connections asks: off, they answer "not found"
+            'appsConnect' => config('mcp.connections.enabled') === true,
         ]);
         $view->title(__('admin.adv.title'));
 

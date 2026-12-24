@@ -486,8 +486,6 @@ it('lets the owner switch support sign-in off and on again, each save stored and
     app(Tenancy::class)->enter(1, function () use ($owner): void {
         Livewire::actingAs($owner)->test(AdvancedSettings::class)
             ->assertSee('Cho phép nhân viên hỗ trợ đăng nhập dưới tên thành viên')
-            ->assertSee('Công tắc này cũng cho nhân viên đó dùng ứng dụng đã kết nối (như Claude Code) để đọc website.')
-            ->assertSee('và các ứng dụng đó dừng đọc website ngay.')
             ->assertSee('Đang cho phép')
             ->assertSeeHtml('wire:click="toggleSupport"')
             ->assertSet('supportOn', true)
@@ -512,6 +510,16 @@ it('lets the owner switch support sign-in off and on again, each save stored and
             ['enabled' => true, 'was' => false],
         ]);
 });
+
+it('says what the support switch does to outside applications only while they may connect', function (bool $on): void {
+    config(['mcp.connections.enabled' => $on]);
+    $owner = blockLibraryUser(1, 'owner');
+    $visits = 'mỗi lần đều ghi nhật ký và báo Chủ website. Tắt thì không nhân viên nào đăng nhập dưới tên thành viên được.';
+    $applications = ' Công tắc này cũng cho Quản trị nền tảng kết nối ứng dụng ngoài (như Claude Code) để xem nội dung, thêm bản nháp và thêm chuyển hướng cho website; mỗi lần cho phép đều ghi nhật ký. Tắt thì các ứng dụng đó ngừng ngay; bật lại thì chúng dùng tiếp được.';
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(AdvancedSettings::class)
+        ->assertSeeHtml($visits.($on ? $applications : '').'</p>'));
+})->with(['they may connect' => true, 'they may not' => false]);
 
 it('writes and records nothing for the support switch when it was not changed', function (): void {
     $owner = blockLibraryUser(1, 'owner');

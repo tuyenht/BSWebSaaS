@@ -326,7 +326,7 @@
                     <x-bs-admin::icon name="ri-lock" class="{{ $glyph }} mt-0.5" /><span>{{ __('admin.support.locked') }}</span>
                 </p>
             @else
-                <p class="m-0 max-w-[46rem] text-text [text-wrap:pretty]" id="adv-sp-d">{{ __('admin.adv.sp.lead', ['platform' => $platform]) }}</p>
+                <p class="m-0 max-w-[46rem] text-text [text-wrap:pretty]" id="adv-sp-d">{{ __('admin.adv.sp.lead', ['platform' => $platform]).($appsConnect ? ' '.__('admin.adv.sp.lead_apps') : '') }}</p>
             @endif
         </section>
     </div>
