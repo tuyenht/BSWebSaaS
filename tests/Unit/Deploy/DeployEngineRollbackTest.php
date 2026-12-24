@@ -12,7 +12,7 @@
  * @param  list<string>  $marks
  * @return array{ran: list<string>, left: list<string>, finished: bool}
  */
-function rollbackWithMarks(array $marks, bool $permissionRelease = true, bool $syncFails = false): array
+function rollbackWithMarks(array $marks, bool $permissionRelease = true, bool $syncFails = false, bool $buildFails = false): array
 {
     $engine = (string) file_get_contents(dirname(__DIR__, 3).'/scripts/deploy/deploy.sh');
     expect(preg_match('/^rollback\(\) \{.*?^\}$/ms', $engine, $function))->toBe(1);
@@ -24,11 +24,12 @@ function rollbackWithMarks(array $marks, bool $permissionRelease = true, bool $s
     }
     $permission = $permissionRelease ? 0 : 1;
     $sync = $syncFails ? 1 : 0;
+    $build = $buildFails ? 1 : 0;
     $script = <<<BASH
         set -Eeuo pipefail
         STATE={$state} PROD=/nowhere PREFIX=test_ OLD=old TARGET=target MIXED= PENDING= MIGRATIONS=()
         git() { case "\$*" in *rev-parse*) echo target ;; esac; }
-        docker() { :; }; build() { :; }; reload() { :; }; wait_up() { :; }; pending() { :; }; need_state() { :; }
+        docker() { :; }; build() { return {$build}; }; reload() { :; }; wait_up() { :; }; pending() { :; }; need_state() { :; }
         expect() { :; }; code() { echo 200; }; die() { echo "\$*" >&2; exit 1; }
         has_class() { return {$permission}; }
         art() { echo "\$*" >> "\$STATE/ran"; [ "\$1" != rbac:sync ] || return {$sync}; }
@@ -56,7 +57,8 @@ it('keeps no «synced» mark when it stops half-way, and finishes the sync back 
 });
 
 it('takes away what step 8 and the cleaning of texts would trust, and keeps the schema\'s mark', function (): void {
-    expect(rollbackWithMarks(['data-ok', 'resanitize-ok', 's4-ok'])['left'])->toBe(['s4-ok']);
+    expect(rollbackWithMarks(['data-ok', 'resanitize-ok', 's4-ok'])['left'])->toBe(['s4-ok'])
+        ->and(rollbackWithMarks(['data-ok', 'resanitize-ok', 's4-ok'], buildFails: true))->toBe(['ran' => [], 'left' => ['s4-ok'], 'finished' => false]);
 });
 
 it('leaves the rights alone when this release never synced them, or changes none', function (): void {

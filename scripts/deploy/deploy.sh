@@ -869,6 +869,9 @@ rollback() { # CODE only: the schema stays (expand-only migrations; step 4 prove
     [ -z "$(git -C "$PROD" status --porcelain --untracked-files=no)" ] || die "cây prod có tệp sửa tay"
     need_state laravel-version 0; need_state classes 1
     head=$(git -C "$PROD" rev-parse HEAD)
+    # step 8 judges the new code, and text the old code saves meanwhile is cleaned again: neither mark outlives a
+    # rollback, not even one that stops half-way
+    rm -f "$STATE/data-ok" "$STATE/resanitize-ok"
     case "$head" in
         "$TARGET") MIXED=1; git -C "$PROD" reset -q --hard "$OLD" ;;
         "$OLD") echo "Code đã ở bản cũ: cài, build và nạp lại."; MIXED=1 ;;
@@ -878,8 +881,6 @@ rollback() { # CODE only: the schema stays (expand-only migrations; step 4 prove
     build
     reload
     MIXED=
-    # step 8 judges the new code, and text the old code saves meanwhile is cleaned again: neither mark outlives it
-    rm -f "$STATE/data-ok" "$STATE/resanitize-ok"
     if has_class permission && { [ -s "$STATE/rbac-ok" ] || [ -s "$STATE/rbac-back" ]; }; then
         # the sync of step 7 may have removed grants the old code still uses: sync back to the old list. The mark
         # goes first: going forward again must sync the new list again, also when this stops half-way; its other

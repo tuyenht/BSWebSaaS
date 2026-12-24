@@ -789,6 +789,10 @@ launch rollback
 ok '[ "$RC" = 0 ] && head_is "$OLD" && [ "$(calls "artisan rbac:sync")" = 2 ] && [ "$(calls "artisan octane:reload")" = 6 ]' "a rollback after a permission sync syncs back to the old list and reloads again"
 launch 5
 ok '[ "$RC" = 0 ] && says "XONG" && [ "$(calls "artisan rbac:sync")" = 3 ]' "going forward again after that rollback syncs the new list again"
+fresh "$PERM"; release 'DECLARED=(permission)'; touch "$FAKE/fail-sync-once"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && [ "$(calls "artisan rbac:sync")" = 1 ]' "rbac:sync itself stops half-way"
+launch rollback
+ok '[ "$RC" = 0 ] && head_is "$OLD" && [ "$(calls "artisan rbac:sync")" = 2 ]' "a rollback after a half-done sync still syncs back to the old list"
 ( export PATH="$STUB:$PATH" FAKE; bash "$SRC/scripts/deploy/deploy.sh" plan "$REL" ) > "$PLAN" 2>&1; RC=$?
 ok '[ "$RC" = 0 ] && grep -q "octane:reload, view:clear, khởi động lại horizon + scheduler, view:clear + view:cache, xếp việc xoá trang lưu ở Cloudflare, rbac:sync rồi octane:reload lần nữa" "$PLAN"' "the plan names the sync after the reload and the second reload"
 fresh "$ENVK"; launch
