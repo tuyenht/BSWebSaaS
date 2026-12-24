@@ -5,15 +5,20 @@ declare(strict_types=1);
 namespace App\Modules\Cms\Actions;
 
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Enums\RevisionKind;
+use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\RevisionRestoreRejectedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Support\EntryContentWriter;
 use App\Modules\Cms\Support\JobFacts;
+use App\Modules\Cms\Support\PageCap;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -61,6 +66,8 @@ final readonly class RestoreEntryRevision
      * @return int how many media references were dropped because the media no longer exists
      *
      * @throws AuthorizationException the actor may not edit this entry
+     * @throws SectionReadOnlyException the plan does not give the entry's section
+     * @throws EntryCapReachedException the version would make one page more than the plan holds
      * @throws RevisionRestoreRejectedException one of its REASONS
      */
     public function handle(EntryRevision $revision, User $actor): int
@@ -101,6 +108,7 @@ final readonly class RestoreEntryRevision
                     throw new RevisionRestoreRejectedException('approved_later');
                 }
                 $entry->setRawAttributes($locked->getAttributes(), true);
+                app(SectionWrites::class)->guard($entry);
                 // The pictures the version names, checked in this transaction: the files kept stay
                 // FOR KEY SHARE until it commits, so a purge meanwhile cannot leave an id naming nothing.
                 [$content, $dropped] = $this->writer->withoutMissingMedia($content);
@@ -113,6 +121,13 @@ final readonly class RestoreEntryRevision
                 }
 
                 $content['meta'] = JobFacts::restored($entry->meta, $content['meta'], $revision->locale, $this->locales->default());
+                // a legal text the version makes an ordinary page again is one more page of the website's own
+                if (array_key_exists('page_kind', $content)) {
+                    $full = app(PageCap::class)->refusalOfKind($entry, PageKind::tryFrom((string) $content['page_kind']));
+                    if ($full !== null) {
+                        throw new EntryCapReachedException($full);
+                    }
+                }
                 $written = $this->writer->write($entry, $revision->locale, $content);
 
                 // The shared fields (template, cover, meta) belong to every language's page: when the

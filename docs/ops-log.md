@@ -2,10 +2,17 @@
 
 > Ghi các thao tác vận hành ở tầng **máy chủ / hạ tầng** không thuộc code repo: cài/gỡ gói hệ thống,
 > thay đổi thủ công trên host, sự cố + cách xử lý. Quy trình lặp lại nằm ở `docs/runbooks/`; file này
-> là NHẬT KÝ theo thời gian (mới nhất trên cùng). Máy chủ dùng chung **dev + prod: `103.82.27.129`**.
+> là NHẬT KÝ theo thời gian (mới nhất trên cùng). Dev và prod dùng chung **một máy chủ** (từ 24/12/2026 là máy mới, xem mục đầu tiên).
 > Ràng buộc cài/gỡ gói hệ thống: xem `CLAUDE.md` §7 (Host safety).
 
 ## 2026
+
+### 2026-12-24 — Chuyển dev, prod và các phòng Claude sang máy chủ mới (anh Tuyền chạy bước chốt)
+
+- **Đã làm:** chép mã, dữ liệu, ảnh Docker, cấu hình hệ thống và lịch chạy sang máy mới; đường dẫn và tên container giữ nguyên nên lệnh trong các runbook không đổi.
+- **Website đóng:** 10:02:51–10:03:51. Số dòng của 164 bảng khớp trước và sau khi chuyển.
+- **Đã kiểm trên máy mới:** trang chủ và trang đăng nhập của năm tên miền, chứng chỉ, đăng nhập máy chủ thư, kho R2, hàng đợi, lịch chạy, công cụ sao lưu.
+- **Máy cũ:** không bật lại website ở đó, dữ liệu của nó dừng ở 10:02. Các mục bên dưới có địa chỉ `103.82.27.129` là ghi chép của máy cũ.
 
 ### 2026-12-16 — Máy chủ ì 3 giờ vì trần `MemoryHigh`; bỏ trần mềm, giữ trần cứng (anh Tuyền chạy)
 

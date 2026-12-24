@@ -331,8 +331,10 @@ jobs:
       # the job's 30-minute limit. Most of the memory is the Arch suite's: its rules parse the whole
       # code base and keep it (measured 15/11/2026: 861M peak for its 210 tests alone,
       # ModuleBoundariesTest about 450M of it, ArchTest about 250M), and it always landed in the last
-      # shard, which then ran out of 1G however many shards there were. On its own it gets 2G; each lane
-      # keeps 1G (four lanes: 4G of the runner's 16G).
+      # shard, which then ran out of 1G however many shards there were. On its own it gets 4G: it grows
+      # with the code (2061M for 509 tests on run 51527782867, just over the 2G it had, and the test that
+      # hits the limit ends as «Premature end of PHP process» with no word about memory), so the step
+      # prints its peak. Each lane keeps 1G (four lanes: 4G of the runner's 16G).
       # A lane's log goes to a file and is printed in full, one group per lane, by the step after it
       # (which runs even when the lanes were stopped); the job fails when any lane failed.
       # qpdf counts the pages of uploaded PDFs (App\Modules\Media\Services\PdfPages); its real-binary
@@ -352,7 +354,9 @@ jobs:
 
       - name: Pest arch suite
         if: matrix.shard == 'arch'
-        run: php -d memory_limit=2G vendor/bin/pest --testsuite=Arch
+        run: |
+          echo '<?php register_shutdown_function(static fn () => fwrite(STDERR, "\nPeak memory of a PHP process of this step: ".intdiv(memory_get_peak_usage(true), 1048576)."M of ".ini_get("memory_limit")."\n"));' > "$RUNNER_TEMP/peak.php"
+          php -d memory_limit=4G -d auto_prepend_file="$RUNNER_TEMP/peak.php" vendor/bin/pest --testsuite=Arch
 
       - name: Pest (unit · feature · query-budget) lanes of job ${{ matrix.shard }}
         if: matrix.shard != 'arch'
@@ -887,3 +891,8 @@ jobs:
 
       - name: Admin a11y (axe · structural WCAG 2A/2AA)
         run: node scripts/admin-preview/axe.mjs
+
+      # The page-opening layer against the real Livewire (vendor/livewire), in jsdom: the frontend job, which
+      # has no Composer packages, skips this file. --test-timeout as there (the file waits on real timers).
+      - name: Page-opening layer with the real Livewire
+        run: node --test --test-timeout=120000 tests/js/admin-nav-loading-livewire.test.mjs
