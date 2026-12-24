@@ -11,9 +11,11 @@ use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Queries\PublishChecklist;
+use App\Modules\Cms\Routing\FormPagePaths;
 use App\Modules\Cms\Support\EntryViewCounter;
 use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
+use App\Modules\Forms\Models\Form;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
@@ -783,6 +785,43 @@ it('shows a member the preview of a hidden post, with none of its hidden neighbo
 
     expect($html)->toContain('Bài gamma kinzz một')
         ->not->toContain('/tin-kinzz"')->not->toContain('/bai-hai-kinzz"');
+});
+
+it('says in the preview of a published item whether visitors see it: not while the plan hides it', function (string $part, array $without, string $item, string $address): void {
+    phwPlan($without);
+    $at = phwSite($part);
+    $user = User::factory()->create();
+    phwIn(fn () => grantRole($user, 'phw', ['entries.view', 'entries.edit.any', 'catalog.view', 'catalog.manage']));
+    app(TeamContext::class)->forget();
+    $band = function () use ($user, $address, $at, $item): string {
+        phwFresh();
+
+        return (string) $this->actingAs($user->fresh())->withSession(['auth.password_confirmed_at' => time()])
+            ->get('http://a.test/admin/'.sprintf($address, $at[$item]->ulid))->assertOk()->getContent();
+    };
+
+    expect($band())->toContain(__('storefront.preview_band'))->not->toContain(__('storefront.preview_band_live'));
+    config(['tenancy.writes_by_plan' => false]);
+    expect($band())->toContain(__('storefront.preview_band_live'));
+})->with([
+    'a post' => ['news', PHW_NO_NEWS, 'first', 'content/%s/preview'],
+    'a product' => ['products', PHW_NO_PRODUCTS, 'product', 'catalog/%s/preview'],
+]);
+
+it('names as the page of a form only one the plan shows', function (): void {
+    phwPlan(PHW_NO_NEWS);
+    $at = phwSite('news');
+    $blocks = [['type' => 'form', 'props' => ['form_key' => 'bao-gia']]];
+    $form = phwIn(fn (): Form => Form::query()->create(['key' => 'bao-gia', 'name' => ['vi' => 'Báo giá'], 'status' => 'active']));
+    $where = fn (): array => phwIn(fn (): array => app(FormPagePaths::class)->of([$form->id], 'vi'));
+
+    phwIn(fn (): Entry => phwPost('Bài có biểu mẫu', 'bai-bieu-mau', [$at['news']], blocks: $blocks));
+    expect($where())->toBe([]);
+    phwIn(fn (): Entry => phwPost('Dịch vụ có biểu mẫu', 'dich-vu-bieu-mau', [$at['services']], blocks: $blocks));
+    expect($where())->toBe([$form->id => '/dich-vu-bieu-mau']);
+
+    config(['tenancy.writes_by_plan' => false]);
+    expect($where())->toBe([$form->id => '/bai-bieu-mau']);
 });
 
 it('asks nothing and draws the same page while the switch is off, and reads the plan once when everything is given', function (string $path): void {

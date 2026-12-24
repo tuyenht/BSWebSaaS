@@ -210,7 +210,7 @@
                     @error('title') <p id="entry-title-e" class="{{ $error }}">{{ $message }}</p> @enderror
 
                     {{-- Left empty, the link is made from the title as the field is left; the Home page's is locked (Editor::updatedSlug) --}}
-                    <x-bs-admin::slug-field id="entry-slug" class="mt-3.5" :label="__('entries.ed.slug')" :base="$address['base']" :live="$liveUrl"
+                    <x-bs-admin::slug-field id="entry-slug" class="mt-3.5" :label="__('entries.ed.slug')" :base="$address['base']" :live="$liveUrl" :opens="$publicUrl !== null"
                         :saved="$saved['slug'] ?? ''" :value="$slug" :locale="$locale" :chip="$chip"
                         :home="$pageHome ? $homePath : null" :home-hint="__('entries.ed.slug_home_hint')"
                         :hint="__('entries.ed.slug_hint')" :placeholder="__('entries.ed.slug_ph')" :held="$tagsHeld" />

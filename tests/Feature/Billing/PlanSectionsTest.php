@@ -1047,8 +1047,14 @@ describe('the posts screens over a section the plan does not give', function ():
 
         $list('posts')->assertSeeHtml($preview($live));
         $list('services')->assertDontSeeHtml($preview($shown));
-        $form($live)->assertViewHas('publicUrl', null)->assertDontSee(__('entries.ed.pub_link'));
-        $form($shown)->assertViewHas('publicUrl', fn (?string $url): bool => $url !== null)->assertSee(__('entries.ed.pub_link'));
+        $form($live)->assertViewHas('publicUrl', null)->assertDontSee(__('entries.ed.pub_link'))->assertSeeHtml('data-opens="0"');
+        $form($shown)->assertViewHas('publicUrl', fn (?string $url): bool => $url !== null)->assertSee(__('entries.ed.pub_link'))->assertSeeHtml('data-opens="1"');
+
+        // a member who may only read the list has neither: the name is no link there, and one in an open section
+        $this->member = pscMember(['entries.view']);
+        $list('posts')->assertSee('Bài đã có')->assertDontSeeHtml('href="/bai-'.$live->id.'"')->assertDontSeeHtml($preview($live));
+        $list('services')->assertSeeHtml('href="/bai-'.$shown->id.'"');
+        $this->member = pscMember();
 
         config(['tenancy.writes_by_plan' => false]);
         $list('posts')->assertDontSeeHtml($preview($live));

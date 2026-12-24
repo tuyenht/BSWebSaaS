@@ -620,11 +620,11 @@ describe('products in a plan without them', function (): void {
         $preview = route('admin.catalog.preview', ['ulid' => $product->ulid]);
 
         $list()->assertSeeHtml($preview)->assertDontSee(__('catalog.view_on_site'));
-        $form()->assertViewHas('publicUrl', null)->assertDontSee(__('catalog.view_on_site'));
+        $form()->assertViewHas('publicUrl', null)->assertDontSee(__('catalog.view_on_site'))->assertSeeHtml('data-opens="0"');
 
         config(['tenancy.writes_by_plan' => false]);
         $list()->assertDontSeeHtml($preview)->assertSee(__('catalog.view_on_site'));
-        $form()->assertViewHas('publicUrl', fn (?string $url): bool => $url !== null)->assertSee(__('catalog.view_on_site'));
+        $form()->assertViewHas('publicUrl', fn (?string $url): bool => $url !== null)->assertSee(__('catalog.view_on_site'))->assertSeeHtml('data-opens="1"');
     });
 
     it('says in an empty list that the plan takes no new product', function (): void {

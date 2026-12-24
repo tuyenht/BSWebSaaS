@@ -121,7 +121,7 @@
                         </div>
 
                         <div x-show="more" x-cloak>
-                            <x-bs-admin::slug-field id="catalog-slug" :label="__('catalog.card_opt_slug')" :base="$address['base']" :live="$liveUrl"
+                            <x-bs-admin::slug-field id="catalog-slug" :label="__('catalog.card_opt_slug')" :base="$address['base']" :live="$liveUrl" :opens="$publicUrl !== null"
                                 :saved="$saved['slug'] ?? ''" :value="$slug" :locale="$locale" :chip="$chip" :readonly="! $canEdit"
                                 :hint="__('catalog.ed.slug_hint')" :placeholder="__('catalog.ed.slug_ph')" />
                             @error('slug') <span hidden x-init="setMore(true)"></span> @enderror
