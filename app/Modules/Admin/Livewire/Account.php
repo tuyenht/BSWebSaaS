@@ -10,6 +10,7 @@ use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\DisplayName;
 use App\Modules\Admin\Support\EmailChange;
 use App\Modules\Admin\Support\Locales;
+use App\Modules\Admin\Support\PasskeyFirstSwitch;
 use App\Modules\Admin\Support\SecondFactorGuesses;
 use App\Modules\Admin\Support\SecurityReminder;
 use App\Modules\Admin\Support\SignedInDevices;
@@ -1682,6 +1683,8 @@ final class Account extends Component
         $twoFactorSince = $twoFactorOn ? app(SiteTime::class)->forDisplay($user->two_factor_confirmed_at)?->format('d/m/Y') : null;
 
         $view = view('admin::livewire.account', [
+            // where the switch of this website, or of the console, is on, the passkey card says a passkey signs in alone
+            'passkeyAlone' => $this->tab === 'security' && app(PasskeyFirstSwitch::class)->on(),
             'user' => $user,
             'platform' => $platform,
             'platformName' => $platform ? Cast::string(config('admin.brand.name')) : '',

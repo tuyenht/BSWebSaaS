@@ -118,7 +118,7 @@ final readonly class PasskeyFirstSwitch
     }
 
     /** @param  array<mixed>|null  $value */
-    private static function enabledIn(?array $value): bool
+    public static function enabledIn(?array $value): bool
     {
         return ($value['enabled'] ?? null) === true;
     }
