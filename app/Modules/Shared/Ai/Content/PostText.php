@@ -45,7 +45,7 @@ final class PostText
     public const string LABELS = '(?<![\p{L}\d@]|[\p{L}\d@][.\-_])(?:[\p{L}\d][\p{L}\d\-_]{0,62}+(?<=[\p{L}\d])\.){1,30}';
 
     /** Where an address begins in the customer's texts: not inside a longer name, mailbox or path. */
-    public const string ADDRESS_BEGINS = '(?:(?<![\p{L}\d._+%@/]|[\p{L}\d._\-]-)|(?<=://))(?i:www\.)?';
+    public const string ADDRESS_BEGINS = '(?:(?<![\p{L}\d.+%@/]|[\p{L}\d._\-][\-_])|(?<=://))(?i:www\.)?';
 
     /**
      * A web address: with its scheme or www, or a name with a path, port or query behind it, whatever its
@@ -69,8 +69,11 @@ final class PostText
     /** What an AI calls itself. A material that holds one of these is about such a product. */
     private const string AI_NOUN = '(?:mô hình ngôn ngữ|mô hình AI|trợ lý (?:ảo )?AI|chatbot AI|(?:large )?language model|AI (?:language )?model|AI (?:assistant|chatbot))';
 
+    /** What a company in the trade calls itself: "an AI chatbot company". */
+    private const string TRADE = '(?:company|startup|business|firm|agency|provider|maker|developer|vendor|team|expert)(?![\p{L}])';
+
     /** Words between what an AI calls itself and the comma before «we»; "As an AI chatbot company, we" is a company. */
-    private const string WITH_WORDS = '(?:\s+(?!(?:company|startup|business|firm|agency|provider|maker|developer|vendor|team|expert)(?![\p{L}]))[\p{L}\p{M}\-]+){1,8},';
+    private const string WITH_WORDS = '(?:\s+(?!'.self::TRADE.')[\p{L}\p{M}\-]+){1,8},';
 
     /** The same after a bare «AI», which most often names a trade: only when it is said to be made. */
     private const string AI_MADE = 'AI(?=\s+(?:trained|developed|created|built|made|designed|được|do)\s)'.self::WITH_WORDS;
@@ -83,7 +86,10 @@ final class PostText
         .'as an? (?:'.self::AI_NOUN.'|AI),?\s+(?:I|it|my)(?![\p{L}])'
         .'|as an? (?:(?:'.self::AI_NOUN.'|AI),|'.self::AI_NOUN.self::WITH_WORDS.'|'.self::AI_MADE.')\s+(?:I|we|my|our)(?![\p{L}])'
         .'|(?<![\p{L}\d]\s)as an? (?:'.self::AI_NOUN.'|AI)\s+(?:we|our)(?![\p{L}])'
-        .'|(?:I(?:[\'’]m| am)|we(?:[\'’]re| are)) (?:just |only )?an? (?:'.self::AI_NOUN.'|AI(?=\s*(?:[.,;!?\n]|\z)|\s(?:and|that|created|trained|developed|made)(?![\p{L}])))'
+        .'|I(?:[\'’]m| am) (?:just |only )?an? (?:'.self::AI_NOUN.'|AI(?=\s*(?:[.,;!?\n]|\z)|\s(?:and|that|created|trained|developed|made)(?![\p{L}])))'
+        // a company says "we are an AI and data company": a comma or «and» tells only before what the AI says next
+        .'|we(?:[\'’]re| are) (?:just |only )?an? (?:'.self::AI_NOUN.'(?![^.,;!?\n]{0,60}\s'.self::TRADE.')'
+        .'|AI(?=\s*(?:[.;!?\n]|\z)|\s(?:that|created|trained|developed|made)(?![\p{L}])|(?:,|\s+and|,\s+and)\s+(?:I|we|our|cannot|can[\'’]t|will\s+not)(?![\p{L}])))'
         .'|(?:tôi|chúng tôi|mình|em)\s+(?:chỉ\s+)?là\s+(?:một\s+)?(?:'.self::AI_NOUN.'|AI(?=\s*(?:[.,;!?\n]|\z)|\s(?:được|do|nên|và)(?![\p{L}])))'
         .'|(?:là|với tư cách)\s+(?:một\s+)?(?:'.self::AI_NOUN.'(?:\slớn)?|AI),?\s+(?:tôi|mình|em)(?![\p{L}])'
         .'|(?:với (?:tư cách|vai trò)(?:\slà)?|(?<![\p{L}\d]\s)là)\s+(?:một\s+)?(?:(?:'.self::AI_NOUN.'(?:\slớn)?|AI),?|'.self::AI_NOUN.self::WITH_WORDS.'|'.self::AI_MADE.')\s+(?:chúng\s+)?(?:tôi|mình|em)(?![\p{L}])'

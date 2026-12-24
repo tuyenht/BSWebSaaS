@@ -20,6 +20,9 @@ final class SpokenNumbers
 
     private const array EN_SCALES = ['thousand' => 1_000, 'million' => 1_000_000, 'billion' => 1_000_000_000];
 
+    /** Half of what was said last more, as «rưỡi» is. */
+    private const string EN_HALF = '\s+and\s+a\s+half(?![\p{L}\p{M}])';
+
     /**
      * Every run of number words in a text, with its place in bytes; `years` when the word «năm» behind it is
      * the year. A run may hold no number («hàng trăm»): value() tells.
@@ -32,7 +35,7 @@ final class SpokenNumbers
         $large = implode('|', ['hundred', ...array_keys(self::EN_SCALES)]);
         $en = implode('|', [...array_keys(self::EN_DIGITS), $large]);
         // «thứ ba», «tháng hai» name a day and a month; the «trăm» of «phần trăm» is the unit's
-        $runs = '/(?<![\p{L}\d])(?<!thứ )(?<!tháng )(?<!quý )(?<!phần )(?:(?:'.$vi.')(?![\p{L}\p{M}])(?:\s+(?:'.$vi.')(?![\p{L}\p{M}]))*+|(?:an?\s+(?=(?:'.$large.')(?![\p{L}\p{M}])))?(?:'.$en.')(?![\p{L}\p{M}])(?:(?:\s+and\s+|[\s\-]+)(?:'.$en.')(?![\p{L}\p{M}]))*+)/iu';
+        $runs = '/(?<![\p{L}\d])(?<!thứ )(?<!tháng )(?<!quý )(?<!phần )(?:(?:'.$vi.')(?![\p{L}\p{M}])(?:\s+(?:'.$vi.')(?![\p{L}\p{M}]))*+|(?:(?:half\s+)?an?\s+(?=(?:'.$large.')(?![\p{L}\p{M}])))?(?:'.$en.')(?![\p{L}\p{M}])(?:'.self::EN_HALF.'|(?:\s+and\s+|[\s\-]+)(?:'.$en.')(?![\p{L}\p{M}]))*+)/iu';
         preg_match_all($runs, $text, $matches, PREG_OFFSET_CAPTURE);
         $found = [];
         foreach ($matches[0] as [$run, $start]) {
@@ -48,7 +51,8 @@ final class SpokenNumbers
     }
 
     /**
-     * The value of number words, null when they hold no digit («trăm», «triệu» alone).
+     * The value of number words, null when they hold no digit («trăm», «triệu» alone); «triệu rưỡi» is one
+     * and a half. A scale behind a smaller one multiplies all before it («năm nghìn hai trăm tỷ»).
      *
      * @param  list<string>  $words
      */
@@ -59,10 +63,11 @@ final class SpokenNumbers
         $digit = null;
         $last = 1;
         $said = false;
-        foreach ($words as $word) {
+        foreach ($words as $i => $word) {
             $scale = self::VI_SCALES[$word] ?? self::EN_SCALES[$word] ?? null;
             if ($scale !== null) {
-                $total += max(1.0, $group + ($digit ?? 0)) * $scale;
+                $of = $group + ($digit ?? 0);
+                $total = $total > 0 && $total < $scale ? ($total + $of) * $scale : $total + ($of > 0 ? $of : 1.0) * $scale;
                 $group = 0.0;
                 $digit = null;
                 $last = $scale;
@@ -77,12 +82,14 @@ final class SpokenNumbers
             } elseif ($word === 'mười') {
                 $group += 10;
                 $said = true;
-            } elseif ($word === 'rưỡi') {
+            } elseif ($word === 'rưỡi' || $word === 'half') {
                 // «hai trăm rưỡi nghìn»: the fifty is multiplied too
                 $group += $last <= 100 ? $last / 2 : 0;
                 $total += $last > 100 ? $last / 2 : 0;
+                $said = $said || $last > 1 || $word === 'half';
             } elseif ($word === 'a' || $word === 'an') {
-                $digit = 1;
+                // the «a» of "and a half" and "half a million" is no one
+                $digit = $i === 0 ? 1 : $digit;
                 $said = true;
             } elseif (isset(self::VI_DIGITS[$word])) {
                 $digit = self::VI_DIGITS[$word];
@@ -99,7 +106,8 @@ final class SpokenNumbers
     /**
      * A run of number words cut where «năm» means a year: after a number («hai mươi năm», five in that place
      * is «lăm»), unless a word that multiplies follows («hai trăm năm mươi»). A «năm» before another number
-     * («mỗi năm hai lần») is a year too, and stands for nothing here.
+     * («mỗi năm hai lần») is a year too, and stands for nothing here. The «một» of «hai triệu một bộ» is a
+     * number of its own.
      *
      * @param  list<array{string, int, int}>  $words
      * @return list<array{non-empty-list<array{string, int, int}>, bool}>
@@ -122,6 +130,10 @@ final class SpokenNumbers
                 }
 
                 continue;
+            }
+            if ($word[0] === 'một' && $next === null && in_array($words[$i - 1][0] ?? null, ['rưỡi', ...$multiplies], true) && $segment !== []) {
+                $segments[] = [$segment, false];
+                $segment = [];
             }
             $segment[] = $word;
         }

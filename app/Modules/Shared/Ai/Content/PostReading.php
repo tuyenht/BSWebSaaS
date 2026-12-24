@@ -20,7 +20,7 @@ final readonly class PostReading
     public function __construct(public ?object $value, public array $problems = [], public array $figures = []) {}
 
     /**
-     * The figures worth a repair: those the customer's texts do not hold. A certificate they name is none.
+     * The figures worth a repair: those that are certainly not the customer's, no doubtful one.
      *
      * @return list<PostFigure>
      */

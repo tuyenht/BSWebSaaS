@@ -247,6 +247,8 @@ it('refuses a text that names an AI service or speaks as one, unless the custome
     ['Với tư cách là một AI, chúng tôi không thể nói giá', '', true], ['Là một mô hình ngôn ngữ, chúng tôi không thể biết giá', '', true], ['Là một trợ lý AI được huấn luyện để hỗ trợ, chúng tôi không thể', '', true],
     ['As an AI, we cannot give prices', '', true], ['As an AI language model, our knowledge ends here', '', true], ['As a large language model trained to help, I cannot', '', true], ['As an AI trained to help you, we cannot', '', true],
     ['Với tư cách là một trợ lý AI, chúng tôi trả lời khách ngay', 'Minh Trí là một trợ lý AI cho cửa hàng', false], ['As an AI assistant for shops, we answer at night', 'Our product is an AI assistant', false],
+    ['We are an AI and data company in Hanoi', '', false], ['We are an AI, cloud and data company', '', false], ['We are an AI chatbot company', '', false], ['We are an AI model and data company', '', false],
+    ['We are an AI and we cannot say', '', true], ['We are an AI, and cannot say', '', true], ["We're an AI, our knowledge ends here", '', true], ['We are an AI.', '', true], ['We are an AI language model', '', true], ['We are an AI assistant, we cannot tell your company', '', true],
     ['As an AI company, we help shops', '', false], ['As an AI chatbot company, we help shops', '', false], ['Là một công ty AI, chúng tôi giúp cửa hàng', '', false], ['Đây là một trợ lý AI, chúng tôi dùng nó mỗi ngày', '', false],
     ['Tôi là một trợ lý AI của cửa hàng', 'Minh Trí là một trợ lý AI cho cửa hàng', false], ['Tôi là ChatGPT', 'Minh Trí là một trợ lý AI', true],
 ]);
@@ -358,6 +360,19 @@ it('lets no count of the AI\'s outline vouch when the customer adds words to it'
     ['5 lý do chọn thép', '5 lý do chọn thép tấm', 'Công ty có 5 nhà máy.', '5'],
     ['Mười nhà máy trên cả nước', 'Mười nhà máy khắp cả nước', 'Công ty có 10 nhà máy.', '10'],
 ]);
+
+it('is not sure of a number both the AI and the customer wrote, and asks for no repair of it', function (): void {
+    $row = static fn (array $points): PostOutline => new PostOutline([new PostOutlineRow('Vì sao chọn thép', '', $points, 20), new PostOutlineRow('Cắt thép', '', [], 20)]);
+    $edited = PostOutline::edited($row(['5 lý do chọn thép']), $row(['5 lý do chọn thép', 'Công ty có 5 nhà máy']));
+    // it is still known after the outline was stored
+    $outline = PostOutline::fromStorage(json_decode((string) json_encode($edited->toStorage()), true));
+    $doubts = static fn (array $figures): array => array_map(static fn ($figure): string => $figure->doubt->value.': '.$figure->words, $figures);
+    $section = PostAnswerReader::section(parBrief(), $outline, 1, ['blocks' => [['kind' => 'paragraph', 'text' => PAR_TEXT.' Công ty có 5 nhà máy, bảo hành 5 năm.']]]);
+    $finish = PostAnswerReader::finish(parBrief(), $outline, ['titles' => ['Chọn thép cho chi tiết máy', 'Cách chọn thép bền cho xưởng', 'Công ty có 5 nhà máy thép'], 'excerpt' => PAR_TEXT]);
+
+    expect($doubts($section->figures))->toBe(['to_check: 5', 'invented: 5 năm'])
+        ->and($doubts($finish->figures))->toBe(['to_check: 5'])->and($finish->invented())->toBe([]);
+});
 
 it('asks a person about a certificate the customer wrote into the outline, and calls one of the AI\'s invented', function (string $written, string $now, array $doubts): void {
     $row = static fn (string $point): PostOutline => new PostOutline([new PostOutlineRow('Vì sao chọn thép', '', [$point], 20)]);

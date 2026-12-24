@@ -190,6 +190,15 @@ it('hands on a certificate the customer names to be checked, with no repair for 
     expect($sent)->toHaveCount(1)->and($written->toRead)->toEqual([new PostFigure(FigureKind::Standard, 'ISO 9001', 0, FigureDoubt::ToCheck)]);
 });
 
+it('makes no repair call for a doubt: a name spelled otherwise, a number the customer and the AI both wrote', function (): void {
+    $sent = pwtFake(pwtBlocks(PWT_TEXT.' Xưởng đạt chứng nhận ISO 9001:2015, có 5 nhà máy.'));
+    $row = static fn (array $points): PostOutline => new PostOutline([new PostOutlineRow('Chọn thép', '', $points, 20)]);
+    $outline = PostOutline::edited($row(['5 lý do chọn thép']), $row(['5 lý do chọn thép', 'Công ty có 5 nhà máy']));
+    $written = app(PostWriter::class)->section(pwtBrief(['notes' => 'Xưởng có ISO9001:2015.']), $outline, 0);
+
+    expect($sent)->toHaveCount(1)->and(array_column($written->toRead, 'words'))->toBe(['đạt chứng nhận', 'ISO 9001:2015', '5']);
+});
+
 it('tells the AI nothing of such a certificate, and does not count it against an answer', function (): void {
     $sent = pwtFake(pwtBlocks(PWT_TEXT.' Tiết kiệm 30% chi phí, xưởng đạt HACCP.'), pwtBlocks(PWT_TEXT.' Xưởng đạt ISO 9001 và có HACCP.'));
     $written = app(PostWriter::class)->section(pwtBrief(['notes' => 'Xưởng có ISO 9001, HACCP.']), pwtOutline(), 0);
