@@ -88,7 +88,8 @@ final class AuditCatalog
      * that is not here is never shown to a website, and a detail that is not named is taken off the
      * row before anything reads it. Left out on purpose: the website address a passkey was made for
      * (it may be another website's), raw reasons that are codes rather than words, and the email of the
-     * member a support session was opened for.
+     * member a support session was opened for, and how many applications stopped with a removed passkey
+     * (they may be connected to other websites).
      *
      * @var array<string, list<string>>
      */

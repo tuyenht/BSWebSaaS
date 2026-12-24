@@ -34,7 +34,7 @@ final readonly class AuditEntryView
     private const array TARGET_KEYS = ['hostname', 'name', 'member', 'role'];
 
     /** The keys shown under "Chi tiết", in this order. */
-    private const array DETAIL_KEYS = ['reason', 'minutes', 'why', 'factor', 'provider', 'context', 'hostname', 'role', 'name', 'member', 'was', 'was_status', 'value', 'rows', 'complete', 'confirmed'];
+    private const array DETAIL_KEYS = ['reason', 'minutes', 'why', 'factor', 'provider', 'context', 'hostname', 'role', 'name', 'member', 'was', 'was_status', 'value', 'rows', 'complete', 'confirmed', 'connections_ended'];
 
     /** Values of `why`, `factor`, `provider`, `context`, `confirmed` and `was_status` that have words; any other value is left out. */
     private const array WORDED = [

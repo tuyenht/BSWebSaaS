@@ -33,6 +33,7 @@ use App\Modules\Notifications\Registry\NotificationKinds;
 use App\Modules\Notifications\Support\NotificationPreferences;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
+use App\Modules\Shared\Contracts\OutsideConnections;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ConcurrencyError;
 use App\Modules\Shared\Support\PlatformBrand;
@@ -1305,7 +1306,7 @@ final class Account extends Component
     /**
      * «Xóa khóa»: removes the passkey (the member is told in the bell and by mail), then hands the
      * passkeys this host still accepts to the browser (account-passkey-signal), so a provider that
-     * listens hides the removed one.
+     * listens hides the removed one. The toast says how many outside applications stopped with it.
      */
     public function removePasskey(): void
     {
@@ -1320,7 +1321,9 @@ final class Account extends Component
         $accepted = app(AccountPasskeys::class)->remove($user, $this->pkTarget);
         if ($accepted !== null) {
             $this->dispatch('account-passkey-signal', accepted: $accepted->toArray());
-            $this->notify(__('admin.account.pk_removed_toast', ['name' => $name]));
+            $this->notify($accepted->connectionsEnded > 0
+                ? trans_choice('admin.account.pk_removed_ended_toast', $accepted->connectionsEnded, ['name' => $name])
+                : __('admin.account.pk_removed_toast', ['name' => $name]));
             if ($this->pkFresh === $this->pkTarget) {
                 $this->pkFresh = '';
             }
@@ -1810,13 +1813,14 @@ final class Account extends Component
      * Facebook vouching for the mailbox lets it in; platform staff never skip the code. The card says a passkey
      * signs in alone (`passkeyAlone`) where the switch of this website, or of the console, is on, unless the member
      * has passkeys here and none of them may (Passkey::canSignInAlone()); its text tells when one passes step two first.
+     * The outside applications that would stop with a passkey are counted only while its removal is being confirmed.
      *
-     * @return array{passkeys: list<array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, alone: bool, meta: string}>, passkeyHost: string, passkeyLock: ?string, passkeyLeft: int, passkeyNoStep: bool, passkeyAlone: bool, passkeyTarget: ?array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, alone: bool, meta: string}}
+     * @return array{passkeys: list<array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, alone: bool, meta: string}>, passkeyHost: string, passkeyLock: ?string, passkeyLeft: int, passkeyNoStep: bool, passkeyAlone: bool, passkeyTarget: ?array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, alone: bool, meta: string}, passkeyConnections: int}
      */
     private function passkeyCard(User $user, bool $twoFactorOn): array
     {
         if ($this->tab !== 'security') {
-            return ['passkeys' => [], 'passkeyHost' => '', 'passkeyLock' => null, 'passkeyLeft' => 0, 'passkeyNoStep' => false, 'passkeyAlone' => false, 'passkeyTarget' => null];
+            return ['passkeys' => [], 'passkeyHost' => '', 'passkeyLock' => null, 'passkeyLeft' => 0, 'passkeyNoStep' => false, 'passkeyAlone' => false, 'passkeyTarget' => null, 'passkeyConnections' => 0];
         }
 
         $rows = $this->passkeyRows($user);
@@ -1835,6 +1839,7 @@ final class Account extends Component
             'passkeyNoStep' => ! $twoFactorOn && $this->lacksPassword($user) && ! $this->keepsAuthenticator($user),
             'passkeyAlone' => ($rows === [] || in_array(true, array_column($rows, 'alone'), true)) && app(PasskeyFirstSwitch::class)->on(),
             'passkeyTarget' => $target,
+            'passkeyConnections' => $this->dialog === 'pkDel' && $target !== null ? app(OutsideConnections::class)->countOf($user->id) : 0,
         ];
     }
 

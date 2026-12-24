@@ -985,6 +985,9 @@
                     @enderror
                 </div>
             @elseif ($pkStep === 'confirm' && $passkeyTarget !== null)
+                @if ($passkeyConnections > 0)
+                    <x-bs-admin::alert color="warning" icon="ri-plug" role="note">{{ trans_choice('admin.account.dlg_pk_del_connections', $passkeyConnections) }}</x-bs-admin::alert>
+                @endif
                 <p class="ac-rule">{{ $t('dlg_pk_del_text', ['name' => $passkeyTarget['name'], 'host' => $passkeyHost, 'provider' => $passkeyTarget['provider'] ?? $t('pk_provider_unknown')]) }}</p>
             @endif
         @elseif ($dialog === 'email')

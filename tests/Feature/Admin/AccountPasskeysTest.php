@@ -9,6 +9,7 @@ use App\Modules\Identity\TwoFactor\TwoFactorService;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -310,6 +311,7 @@ it('removes one of the member\'s passkeys and tells the browser which ones remai
         ->assertSee('Xóa khóa truy cập?')->assertSee('Không hoàn tác được. Muốn dùng lại máy này thì thêm khóa mới.')
         ->assertSee('Khóa «Laptop văn phòng» sẽ không dùng được để qua bước 2 trên a.test nữa.')
         ->assertSee('Trình quản lý mật khẩu Google')
+        ->assertDontSee('đã cho kết nối vào website cũng sẽ dừng')
         ->call('removePasskey')
         ->assertDispatched('account-passkey-signal', fn (string $name, array $params): bool => $params['accepted']['rpId'] === 'a.test'
             && $params['accepted']['allAcceptedCredentialIds'] === [$kept->credential_id])
@@ -318,7 +320,30 @@ it('removes one of the member\'s passkeys and tells the browser which ones remai
         ->assertDontSeeHtml('aria-label="Xóa khóa Laptop văn phòng"')->assertSeeHtml('aria-label="Xóa khóa Khóa USB"')->assertSee('1 khóa'));
 
     expect(Passkey::query()->whereKey($gone->id)->exists())->toBeFalse()
-        ->and(Passkey::query()->whereKey($kept->id)->exists())->toBeTrue();
+        ->and(Passkey::query()->whereKey($kept->id)->exists())->toBeTrue()
+        ->and(json_decode((string) DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'auth.passkey.removed')->where('actor_id', $user->id)->value('meta'), true))
+        ->toBe(['hostname' => 'a.test']);
+});
+
+it('asks for outside applications only while a removal is being confirmed', function (): void {
+    $user = apkMember();
+    $passkey = apkKey($user, 'Laptop văn phòng');
+    $asked = 0;
+    DB::listen(function (QueryExecuted $query) use (&$asked): void {
+        $asked += str_contains($query->sql, 'oauth_') ? 1 : 0;
+    });
+
+    apkOnSite(function () use ($user, $passkey, &$asked): void {
+        $page = apkPage($user);
+        $page->call('openPasskeyRename', $passkey->ulid)->call('closeDialog');
+        expect($asked)->toBe(0);
+
+        $page->call('openPasskeyRemove', $passkey->ulid);
+        expect($asked)->toBe(1);
+
+        $page->call('closeDialog');
+        expect($asked)->toBe(1);
+    });
 });
 
 it('never opens another member\'s or another host\'s passkey', function (string $method): void {
