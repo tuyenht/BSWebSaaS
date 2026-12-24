@@ -255,6 +255,7 @@ it('says GA4 refused the test on a client error, and to try later when it is too
 
 it('checks a Meta token by reading its pixel, with the token in the header only', function (): void {
     iteTool('meta', ITE_META, ITE_TOKEN);
+    iteAsks('mode');
     Http::fake([ITE_PIXEL.'*' => Http::response(['id' => ITE_META])]);
 
     expect(iteTest('meta'))->toBe([ITE_META_OK, 'success']);
@@ -313,6 +314,16 @@ it('sends nothing to TikTok and says its tag runs only on the website’s own do
     expect($html)->toContain('data-int-needs-domain')
         ->toContain('Mã TikTok Pixel chỉ chạy khi địa chỉ chính của website là tên miền riêng. Kết nối tên miền riêng và đặt làm địa chỉ chính để dùng công cụ này.');
     Http::assertNothingSent();
+});
+
+it('says the own domain is missing though Meta takes the key, and a refused key first', function (): void {
+    iteTool('meta', ITE_META, ITE_TOKEN);
+    iteAsks('mode', ownDomain: false);
+    Http::fakeSequence(ITE_PIXEL.'*')->push(['id' => ITE_META])->push(['error' => ['code' => 190, 'message' => 'Invalid OAuth access token']], 400);
+
+    $html = itePage(fn (Testable $page): string => $page->call('sendTest', 'meta')->assertSet('toast', '')->html());
+    expect($html)->toContain('data-int-needs-domain')
+        ->and(iteTest('meta')[1])->toBe('error');
 });
 
 it('says what a tag that needs the visitor’s consent is waiting for, as it is on that website', function (string $tool, string $id, string $mode, bool $ownDomain, TestEventOutcome $outcome, string $says): void {

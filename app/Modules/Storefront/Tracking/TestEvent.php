@@ -125,10 +125,11 @@ final readonly class TestEvent
 
         return match (true) {
             $tag === 'absent' => self::result(TestEventOutcome::TagMissing),
+            // a key the platform takes does not make the pixel run: the address is what is still missing
+            $tag === AdPixels::NEEDS_OWN_DOMAIN => self::result(TestEventOutcome::NeedsOwnDomain),
             $server !== null => $server,
             $tag === 'printed' => self::result(TestEventOutcome::TagPrinted),
             $tag === 'held' => self::result($this->asksConsent() ? TestEventOutcome::WaitingConsent : TestEventOutcome::ConsentOff),
-            $tag === AdPixels::NEEDS_OWN_DOMAIN => self::result(TestEventOutcome::NeedsOwnDomain),
             default => self::result(TestEventOutcome::NotPrinted),
         };
     }

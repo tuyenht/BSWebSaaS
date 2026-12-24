@@ -404,6 +404,16 @@ it('«Khôi phục» on a website that never saved the page writes no tracking s
     expect(itrTracking())->toBeNull();
 });
 
+it('warns that data is collected unasked only for a tool that runs without consent', function (): void {
+    $admin = itrAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)->set('consentMode', 'off')
+            ->call('toggle', 'meta')->assertDontSee('chưa xin phép')   // switched on, its id not typed yet
+            ->call('toggle', 'gads')->set('ids.gads', 'AW-123456789')->assertSee('chưa xin phép');
+    });
+});
+
 it('stores the consent mode and when «Tắt hỏi» was chosen', function (): void {
     $admin = itrAdmin();
 

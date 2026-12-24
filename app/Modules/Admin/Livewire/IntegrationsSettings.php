@@ -647,13 +647,13 @@ final class IntegrationsSettings extends Component
             $held = $connected && ! $running;
             $connected = $connected && $running;
             $pixel = in_array($key, AdPixels::TOOLS, true);
-            $waits = $pixel && $connected
+            $waits = $pixel && $on && $running
                 ? AdPixels::waitsFor($this->consentMode, function () use (&$ownDomain): bool {
                     return $ownDomain ??= AdPixels::runsOnMainAddress();
                 })
                 : null;
             $tools[$key] = [
-                'waits' => $waits,
+                'waits' => $connected ? $waits : null,   // without its id the row asks for that first
                 'on' => $on,
                 'connected' => $connected,
                 'held' => $held,
@@ -672,7 +672,7 @@ final class IntegrationsSettings extends Component
             if ($pixel && $this->consentMode === 'off') {
                 $pixelsOff[] = $tool['name'];
             }
-            if ($tool['consent'] !== null && ! ($pixel && ($this->consentMode === 'off' || $waits !== null))) {
+            if ($tool['consent'] !== null && $waits === null) {
                 $cats[$tool['consent']] = true;
                 $marketingOn = $marketingOn || $tool['consent'] === 'marketing';
             }
