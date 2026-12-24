@@ -18,6 +18,7 @@ use App\Modules\Shared\Contracts\BillingGateway;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -448,6 +449,21 @@ describe('saved by the customer', function (): void {
         'another owner' => [['owner_user_id' => fn () => User::factory()->create()->getKey()]],
         'in the trash' => [['deleted_at' => fn () => now()]],
     ]);
+
+    it('holds the customer\'s row while the owner writes, so nobody else becomes the owner in between', function (): void {
+        $owner = baccAccountOwner();
+        $read = [];
+        DB::listen(function (QueryExecuted $query) use (&$read): void {
+            if (str_contains($query->sql, 'from tenants where id = ? and owner_user_id = ?')) {
+                $read[] = $query->sql;
+            }
+        });
+
+        app(SaveBillingAccount::class)->forCustomer($owner, BACC_SITE, baccInput());
+
+        expect($read)->toHaveCount(1)
+            ->and($read[0])->toEndWith(' for share');
+    });
 
     it('lets staff who are the account owner themselves save, asking neither the website\'s right nor the switch', function (): void {
         $staff = baccStaff();

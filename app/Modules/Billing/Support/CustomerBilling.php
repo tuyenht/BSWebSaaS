@@ -54,7 +54,7 @@ final readonly class CustomerBilling
     private const string ORDER_CODE = '/\A[A-Z0-9]{6,16}\z/';
 
     private const array ORDER_COLUMNS = [
-        'c.ulid', 'c.code', 'c.purpose', 'c.cycle', 'c.net_vnd', 'c.vat_vnd', 'c.amount_vnd', 'c.status', 'c.expires_at', 'c.paid_at', 'c.created_at',
+        'c.ulid', 'c.code', 'c.purpose', 'c.cycle', 'c.net_vnd', 'c.vat_vnd', 'c.amount_vnd', 'c.status', 'c.expires_at', 'c.paid_at', 'c.created_at', 's.created_at as plan_made',
     ];
 
     public function __construct(private BillingAccounts $accounts) {}
@@ -73,7 +73,7 @@ final readonly class CustomerBilling
         [$tenantId, $siteId] = $this->scope($actor);
         $limit = max(1, min(self::MAX_PAGE, $limit));
 
-        $query = self::checkouts($tenantId, $siteId)->select(self::ORDER_COLUMNS)
+        $query = self::withPlan(self::checkouts($tenantId, $siteId))->select(self::ORDER_COLUMNS)
             ->orderByDesc('c.created_at')->orderByDesc('c.id')->limit($limit + 1);
         if ($after !== null) {
             $cursor = preg_match(self::ULID, $after) === 1
@@ -107,7 +107,8 @@ final readonly class CustomerBilling
     {
         [$tenantId, $siteId] = $this->scope($actor);
 
-        $row = self::named($tenantId, $siteId, $reference)?->first(['c.id', ...self::ORDER_COLUMNS]);
+        $named = self::named($tenantId, $siteId, $reference);
+        $row = $named === null ? null : self::withPlan($named)->first(['c.id', ...self::ORDER_COLUMNS]);
         if ($row === null) {
             return null;
         }
@@ -160,8 +161,7 @@ final readonly class CustomerBilling
 
     /**
      * How to pay an order of the current website that waits for its transfer, by its ulid or its order code:
-     * the amount, until when (late once that has passed; a first plan's is FirstPayment::deadline(), which may
-     * come before the order's own expires_at that order() gives), and the transfer: the receiving account set
+     * the amount, until when (late once that has passed; the same moment orders() and order() give), and the transfer: the receiving account set
      * now, the content staff know the order by, the VietQR text and its image. `transfer` is null while no
      * receiving account is set.
      *
@@ -178,8 +178,8 @@ final readonly class CustomerBilling
     {
         [$tenantId, $siteId] = $this->scope($actor);
 
-        $row = self::named($tenantId, $siteId, $reference)
-            ?->leftJoin('subscriptions as s', 's.id', '=', 'c.subscription_id')
+        $named = self::named($tenantId, $siteId, $reference);
+        $row = $named === null ? null : self::withPlan($named)
             ->whereIn('c.status', ['open', 'expired'])
             ->where('c.gateway', SelfGateway::KEY)
             ->first(['c.id', 'c.ulid', 'c.code', 'c.purpose', 'c.amount_vnd', 'c.expires_at', 'c.subscription_id', 's.status as plan_status', 's.created_at as plan_made']);
@@ -189,7 +189,7 @@ final readonly class CustomerBilling
 
         $code = Cast::string($row->code);
         $amount = Cast::int($row->amount_vnd);
-        $expiresAt = $row->purpose === 'new' ? FirstPayment::deadline($row->expires_at, $row->plan_made) : CarbonImmutable::parse(Cast::string($row->expires_at));
+        $expiresAt = self::payUntil($row);
         $account = TransferAccount::current();
         $transfer = null;
         if ($account !== null) {
@@ -269,6 +269,20 @@ final readonly class CustomerBilling
         return DB::table('billing_checkouts as c')->where('c.tenant_id', $tenantId)->where('c.site_id', $siteId);
     }
 
+    /** The orders of $orders, each with the subscription it is for (an order of services has none). */
+    private static function withPlan(Builder $orders): Builder
+    {
+        return $orders->leftJoin('subscriptions as s', 's.id', '=', 'c.subscription_id');
+    }
+
+    /** Until when an order read with its plan is to be paid: its own expires_at, a first plan's by FirstPayment::deadline(). */
+    private static function payUntil(object $row): CarbonImmutable
+    {
+        return ($row->purpose ?? null) === 'new' && ($row->plan_made ?? null) !== null
+            ? FirstPayment::deadline($row->expires_at ?? null, $row->plan_made)
+            : CarbonImmutable::parse(Cast::string($row->expires_at ?? null));
+    }
+
     /** The order of this customer's website the caller names by its ulid or its order code, in any case; null when the text is neither. */
     private static function named(int $tenantId, int $siteId, string $reference): ?Builder
     {
@@ -311,7 +325,7 @@ final readonly class CustomerBilling
             'vat_vnd' => Cast::int($row->vat_vnd ?? null),
             'amount_vnd' => Cast::int($row->amount_vnd ?? null),
             'status' => Cast::string($row->status ?? null),
-            'expires_at' => CarbonImmutable::parse(Cast::string($row->expires_at ?? null)),
+            'expires_at' => self::payUntil($row),
             'paid_at' => self::time($row->paid_at ?? null),
             'created_at' => CarbonImmutable::parse(Cast::string($row->created_at ?? null)),
         ];

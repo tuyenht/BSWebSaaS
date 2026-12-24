@@ -183,7 +183,10 @@ it('never gives a first plan ordered again a deadline past the day its subscript
     expect($told($end->subDays(2)))->toBe([$at, false, $at, FirstPaymentState::Waiting, FirstPaymentState::Waiting])
         ->and($told($end->subDay()))->toBe([$at, false, $at, FirstPaymentState::DueTomorrow, FirstPaymentState::Waiting])
         ->and($told($end->subSecond()))->toBe([$at, false, $at, FirstPaymentState::DueToday, FirstPaymentState::Waiting])
-        ->and($told($end))->toBe([$at, true, $at, FirstPaymentState::Late, FirstPaymentState::Late]);
+        ->and($told($end))->toBe([$at, true, $at, FirstPaymentState::Late, FirstPaymentState::Late])
+        // the list of orders and the order's own page say the same moment
+        ->and(fppAs($owner, 1, fn (CustomerBilling $b, User $u) => $b->orders($u)['rows'][0]['expires_at'])->getTimestamp())->toBe($at)
+        ->and(fppAs($owner, 1, fn (CustomerBilling $b, User $u) => $b->order($u, $ulid)['order']['expires_at'])->getTimestamp())->toBe($at);
 });
 
 it('is late while an expired order\'s plan still waits, and says nothing once the plan does not', function (): void {
