@@ -2252,6 +2252,27 @@ test('a grant no newer press followed takes effect after that look; a refusal pr
     assert.equal(q.win.sessionStorage.getItem('bs_consent_said'), '000');
 });
 
+test('a grant that landed counts as what its press left: a page frozen in the middle of its own look does not take it back', async () => {
+    const a = page({ look: 150 });
+    const b = page({ jar: a.jar });
+    await a.click(ACCEPT);
+    await b.click(REJECT);
+    assert.equal(a.consentCookie(), V('000'));
+    await b.click('#sf-cookie-dlg [data-sf-consent-do="accept"]');
+    assert.equal(a.consentCookie(), V('110'));
+    await later(250);
+    assert.equal(a.consentCookie(), V('110'));
+    assert.equal(b.posts.length, 2);
+});
+
+test('a first visitor who leaves during that look keeps the key the website recorded the grant under', async () => {
+    const p = page({ look: 60 });
+    await p.click(ACCEPT);
+    assert.deepEqual([p.consentCookie(), p.line()], [V('110'), null], 'still looking');
+    assert.equal(p.memoNow().k, p.posts[0].body.visitor_key);
+    await later(120);
+});
+
 test('«Đồng ý» pressed again after a refusal in another tab is the newest press: it is sent again and kept', async () => {
     const a = page({ status: 'hold' });
     const b = page({ jar: a.jar });

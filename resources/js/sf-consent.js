@@ -317,7 +317,13 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, look
         if (last && last !== mark && left !== mine && written() === mine) {
             write(left, left ? MAX_AGE : 0);
         }
-        return written() === mine;
+        const stands = written() === mine;
+        if (stands && last === mark) {
+            // from now on the mark says this grant is what the press left, so that a page the browser kept frozen
+            // in the middle of its own look does not take it back
+            press(text(choice));
+        }
+        return stands;
     };
     const signal = (choice) => {
         if (typeof w.gtag === 'function') {
@@ -750,6 +756,10 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, look
         }
         pending = null;
         const recorded = status >= 200 && status < 300;
+        if (recorded && known() === null) {
+            // before the look that follows, which the visitor may not stay for: their next choice joins this record
+            remember({ k: visitor });
+        }
         const landed = recorded && isNewest() && (await land(choice, mark));
         if (mine !== seq) {
             // a click made since decided
@@ -759,7 +769,7 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, look
         if (landed) {
             keep();
         } else if (recorded) {
-            follow(visitor, turned);
+            follow(turned);
         } else if (status === 422 && peek(RELOADED) !== cfg.v) {
             // the website shows another notice now: ask again with it (once per notice, should a kept copy
             // of the page still carry this one)
@@ -770,12 +780,8 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, look
         }
     };
     // A press in another tab was newer than this page's grant: that one stands. This page takes the cookie as it would
-    // on loading and says what it holds; with no answer to this notice in it, that nothing was saved. The key the
-    // other tab stored stays, as the choice that stands is recorded under it.
-    const follow = (visitor, turned) => {
-        if (known() === null) {
-            remember({ k: visitor });
-        }
+    // on loading and says what it holds; with no answer to this notice in it, that nothing was saved.
+    const follow = (turned) => {
         held = null;
         const later = valid();
         signal(later ?? {});
