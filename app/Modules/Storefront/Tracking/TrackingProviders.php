@@ -9,7 +9,8 @@ namespace App\Modules\Storefront\Tracking;
  * «Tích hợp & Theo dõi» page, board c-integrations-panel). A tool is a row here, never a migration:
  * site_integrations stores only its key. Ownership checks (Search Console, Bing, Facebook domain)
  * stay in the storefront `verification` setting, and the server-side switch is a website setting,
- * so neither is a tool here.
+ * so neither is a tool here. The storefront runs four of them in the visitor's browser: `ga4` and `gads`
+ * (GoogleTag), `meta` and `tiktok` (AdPixels: on the website's own domain, once the visitor allows ads).
  *
  * Per tool:
  *  - `group` places it on the page;
@@ -23,7 +24,7 @@ namespace App\Modules\Storefront\Tracking;
  *  - `heavy` marks a widget that is best loaded on a click;
  *  - `intl` marks a foreign-market tool;
  *  - `replay` marks session recording with a sampled share;
- *  - `kb` is the board's size estimate.
+ *  - `kb` is the board's size estimate; for `meta` and `tiktok`, what the platform's scripts weigh gzipped.
  *
  * The board's «Gửi khách liên hệ sang phần mềm khác» row (`webhook`) has no id: its address works
  * like a password, so it is stored encrypted with its signing key (SiteIntegrations::saveWebhook())
@@ -62,10 +63,10 @@ final class TrackingProviders
         return [
             'ga4' => $tool('Google Analytics 4', 'analytics', '/^G-[A-Z0-9]{6,}$/i', 'analytics', ['*.google-analytics.com', 'googletagmanager.com'], 28, ['server', 'secret']),
             'clarity' => $tool('Microsoft Clarity', 'analytics', '/^[a-z0-9]{6,}$/i', 'analytics', ['*.clarity.ms'], 16, ['replay']),
-            'meta' => $tool('Meta Pixel (Facebook)', 'ads', '/^\d{10,20}$/', 'marketing', ['connect.facebook.net'], 25, ['server', 'secret']),
+            'meta' => $tool('Meta Pixel (Facebook)', 'ads', '/^\d{10,20}$/', 'marketing', ['connect.facebook.net'], 116, ['server', 'secret']),
             'gads' => $tool('Google Ads', 'ads', '/^AW-\d{6,}$/i', 'marketing', ['googleadservices.com', 'googletagmanager.com'], 22, ['server', 'secret']),
             // upper case only, as TikTok issues them: case-blind, «createElement» in a pasted snippet would pass
-            'tiktok' => $tool('TikTok Pixel', 'ads', '/^C[A-Z0-9]{10,}$/', 'marketing', ['analytics.tiktok.com'], 20, ['server', 'secret']),
+            'tiktok' => $tool('TikTok Pixel', 'ads', '/^C[A-Z0-9]{10,}$/', 'marketing', ['analytics.tiktok.com'], 109, ['server', 'secret']),
             'zalo' => $tool('Zalo Pixel', 'ads', '/^\d{8,}$/', 'marketing', ['sp.zalo.me'], 14),
             'zalo_oa' => $tool('Zalo OA Chat', 'support', '/^\d{6,}$/', null, ['sp.zalo.me'], 40, ['heavy']),
             // property id (24 hex) / widget id: nothing that could break out of a script or attribute when printed
@@ -83,12 +84,16 @@ final class TrackingProviders
 
     /**
      * The tools a storefront page prints today, and per directive the sources each needs in the
-     * page's Content-Security-Policy, as Google's guide «Use a Content Security Policy» for the Google
+     * page's Content-Security-Policy. Google's (GoogleTag) are as Google's guide «Use a Content Security Policy» for the Google
      * tag lists them (developers.google.com/tag-platform/security/guides/csp: Google Analytics with
      * Ads features, and Google Ads conversions and remarketing; read 09/12/2026). No wildcard on the
      * right of a host is possible in CSP, so the guide's google.<TLD> is named one by one: Vietnam's
      * here; one a visitor abroad reaches shows up in the Report-Only round (/_csp-report) before the
      * list is enforced. A host the guide's `*.google.com` already covers is not listed again.
+     *
+     * Meta and TikTok (AdPixels) publish no full list. Meta documents its script host; the other hosts are
+     * the ones their public scripts name (read 24/12/2026), so the Report-Only round proves them too. Meta's
+     * script may post a view through a form in a hidden frame, hence its frame-src and form-action.
      */
     private const array CSP_SOURCES = [
         'ga4' => [
@@ -103,17 +108,47 @@ final class TrackingProviders
             'connect-src' => ['https://www.googletagmanager.com', 'https://www.googleadservices.com', 'https://googleads.g.doubleclick.net', 'https://pagead2.googlesyndication.com', 'https://www.google.com', 'https://www.google.com.vn', 'https://ad.doubleclick.net'],
             'frame-src' => ['https://www.googletagmanager.com'],
         ],
+        'meta' => [
+            'script-src' => ['https://connect.facebook.net'],
+            'img-src' => ['https://www.facebook.com'],
+            'connect-src' => ['https://www.facebook.com', 'https://connect.facebook.net'],
+            'frame-src' => ['https://www.facebook.com'],
+            'form-action' => ['https://www.facebook.com'],
+        ],
+        'tiktok' => [
+            'script-src' => ['https://analytics.tiktok.com'],
+            'img-src' => ['https://analytics.tiktok.com'],
+            'connect-src' => ['https://analytics.tiktok.com', 'https://analytics-ipv6.tiktokw.us'],
+        ],
     ];
 
     /**
      * The sources a storefront page that prints the tool adds to its policy, per directive; empty for
      * a tool the storefront does not print yet.
      *
-     * @return array<'script-src'|'img-src'|'connect-src'|'frame-src', list<string>>
+     * @return array<'script-src'|'img-src'|'connect-src'|'frame-src'|'form-action', list<string>>
      */
     public static function cspSources(string $key): array
     {
         return self::CSP_SOURCES[$key] ?? [];
+    }
+
+    /**
+     * Several tools' sources as one list, each source once per directive, in the order given.
+     *
+     * @param  array<string, list<string>>  ...$sets
+     * @return array<string, list<string>>
+     */
+    public static function mergeSources(array ...$sets): array
+    {
+        $merged = [];
+        foreach ($sets as $set) {
+            foreach ($set as $directive => $sources) {
+                $merged[$directive] = array_values(array_unique([...$merged[$directive] ?? [], ...$sources]));
+            }
+        }
+
+        return $merged;
     }
 
     /** @return Provider|null */

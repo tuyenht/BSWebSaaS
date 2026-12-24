@@ -10,6 +10,7 @@ use App\Modules\Admin\Support\ClientAddress;
 use App\Modules\Admin\Support\SignInBotCheck;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passwords\ResetLinks;
 use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\LimiterGiveBack;
@@ -184,7 +185,7 @@ final class ForgotPassword extends Component
                 $notification = (new ResetPasswordLinkNotification(AdminPlane::accountRoute('password.reset', [
                     'token' => $token,
                     'email' => $user->getEmailForPasswordReset(),
-                ])))->forCurrentSite();
+                ])))->validUntil(now()->addMinutes(app(ResetLinks::class)->minutes()))->forCurrentSite();
                 $notification->actorId = $user->id;
 
                 $user->notify($notification);

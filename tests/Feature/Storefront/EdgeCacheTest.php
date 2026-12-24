@@ -86,6 +86,12 @@ it('keeps a page private when its query string has a key outside the allow-list'
     'tracking key' => ['?utm_source=zalo', true],
     'unknown key' => ['?giá=rẻ', false],
     'cache buster' => ['?v=1', false],
+    'a value with no key' => ['?=1', false],
+    'empty pairs' => ['?&&', false],
+    'an empty pair after a known key' => ['?utm_source=zalo&', false],
+    'a known key twice' => ['?utm_source=a&utm_source=b', false],
+    'a known key spelled another way' => ['?utm%5Fsource=zalo', false],
+    'known keys, coded values' => ['?utm_campaign=a+b%26c&utm_source=zalo', true],
 ]);
 
 it('lets a route name its own edge rules, and shares nothing under a name with no rules', function (): void {

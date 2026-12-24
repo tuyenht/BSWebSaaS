@@ -251,33 +251,65 @@ it('shows a chip per language and the missing-translation note on a website with
         $html = $page->html();
 
         // each product draws its chips twice (the line under the name and, on a narrow card, a row under the picture);
-        // only the main-language chip opens the editor, the other says why it does not
-        preg_match_all('/<a href="[^"]+" wire:navigate class="list-lc"/', $html, $links);
-        expect($links[0])->toHaveCount(4)
-            ->and(substr_count($html, '<button type="button" class="list-lc"'))->toBe(4)
-            ->and($html)->toContain(__('catalog.lc_why_default_only'))
+        // every one of them opens the editor in its own language, the main one without naming it
+        preg_match_all('/<a href="([^"]+)" wire:navigate class="list-lc"/', $html, $links);
+        $edit = route('admin.catalog.edit', ['ulid' => $both->ulid]);
+        expect($links[1])->toHaveCount(8)
+            ->and(array_count_values($links[1]))->toMatchArray([$edit => 2, $edit.'?locale=en' => 2])
+            ->and($html)->not->toContain('<button type="button" class="list-lc"')
+            ->and($html)->toContain(__('entries.lc_edit', ['lang' => __('entries.lang_inline', ['name' => __('entries.lang_short_en')])]))
             ->and(substr_count($html, 'data-for="lmiss"'))->toBe(1)
             ->and($html)->toContain(__('entries.lc_missing_note', ['names' => __('entries.lang_short_en')]))
             ->and($page->viewData('cardOptions'))->toBe(['sku', 'cat', 'slug', 'tr']);
     });
 });
 
-it('gives a member who may only view no language link, and a Trash row no missing-translation note', function (): void {
+it('opens a written language to read for a member who may only view, says why an empty one stays shut, and locks a Trash row', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true]);
-        cellProduct('Chỉ xem được');
+        $product = cellProduct('Chỉ xem được');
         $gone = cellProduct('Đã vào thùng');
         $gone->delete();
 
         $viewer = User::factory()->create();
         grantRole($viewer, 'cat-viewer', ['catalog.view']);
-        $html = Livewire::actingAs($viewer->fresh())->test(Index::class)->html();
-        expect($html)->not->toContain('wire:navigate class="list-lc"')
-            ->and($html)->toContain(__('entries.lc_why_view_only', ['noun' => __('catalog.noun')]));
+        $page = Livewire::actingAs($viewer->fresh())->test(Index::class);
+        $html = $page->html();
+        preg_match_all('/<a href="([^"]+)" wire:navigate class="list-lc"/', $html, $links);
+        $edit = route('admin.catalog.edit', ['ulid' => $product->ulid]);
+        $main = __('entries.lang_inline', ['name' => __('entries.lang_short_vi')]);
+        expect($links[1])->toBe([$edit, $edit])
+            ->and($html)->toContain('title="'.e(__('entries.lc_view_source', ['lang' => $main])).'"')
+            ->and($html)->not->toContain(__('entries.lc_edit_source', ['lang' => $main]))
+            ->and(substr_count($html, '<button type="button" class="list-lc"'))->toBe(2)
+            ->and($html)->toContain(__('entries.lc_why_view_only', ['noun' => __('catalog.noun_one')]));
+
+        $product->translations()->create(['locale' => 'en', 'name' => 'Read only', 'slug' => 'read-only']);
+        expect($page->call('$refresh')->html())->toContain('href="'.$edit.'?locale=en"');
 
         $trash = Livewire::actingAs(cellManager())->test(Index::class)->set('tab', 'trash')->html();
         expect($trash)->toContain('list-lc"')->not->toContain('list-lmiss')->not->toContain('data-for="lmiss"')
-            ->and($trash)->toContain(__('entries.lc_why_trashed'));
+            ->and($trash)->toContain(__('entries.lc_why_trashed'))->not->toContain('wire:navigate class="list-lc"');
+    });
+});
+
+it('names the versions «Xem» in the language menu of a website with more than four languages, for a member who may only view', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        foreach (['en', 'ja', 'zh', 'ko'] as $locale) {
+            SiteLocale::query()->create(['locale' => $locale, 'is_default' => false, 'enabled' => true]);
+        }
+        cellProduct('Năm thứ tiếng')->translations()->create(['locale' => 'en', 'name' => 'Five', 'slug' => 'five']);
+
+        $viewer = User::factory()->create();
+        grantRole($viewer, 'cat-viewer', ['catalog.view']);
+        $actions = function (User $member): array {
+            preg_match_all('/<span class="list-mi-act">([^<]+)</', Livewire::actingAs($member)->test(Index::class)->html(), $found);
+
+            return array_values(array_unique($found[1]));
+        };
+
+        expect($actions($viewer->fresh()))->toBe([__('admin.view')])
+            ->and($actions(cellManager()))->toBe([__('entries.edit_action'), __('entries.add_translation')]);
     });
 });
 
