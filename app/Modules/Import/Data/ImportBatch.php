@@ -16,7 +16,7 @@ use InvalidArgumentException;
  * kept). From `stopAt` on no further item is begun: the rest are answered as not reached, and the same
  * call sent again goes on. `connection` is the ulid of the connection that sent the call, for the audit.
  *
- * @template-covariant TItem of ImportedEntry|ImportedRedirect
+ * @template-covariant TItem of ImportedEntry|ImportedRedirect|ImportedPicture
  */
 final readonly class ImportBatch
 {

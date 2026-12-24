@@ -39,16 +39,17 @@ final readonly class WpPicture
         $original = preg_replace('~-\d{1,5}x\d{1,5}(?='.self::EXTENSION.')~i', '', substr($address, 0, $cut)).substr($address, $cut);
         $candidates = [];
         foreach (array_unique([$original, $address]) as $url) {
-            $key = self::key($url);
-            if ($key !== null) {
-                $candidates[] = ['url' => $url, 'key' => $key];
+            $known = self::address($url);
+            if ($known !== null) {
+                $candidates[] = ['url' => $url, 'key' => $known->key];
             }
         }
 
         return $candidates === [] ? null : new self($candidates);
     }
 
-    private static function key(string $url): ?string
+    /** What a picture is remembered by: its address without the parameters that only choose a copy. */
+    public static function address(string $url): ?SourceAddress
     {
         [$path, $query] = [...explode('?', explode('#', $url)[0], 2), ''];
         if ($query !== '' && preg_match('~'.self::EXTENSION.'~i', $path) === 1) {
@@ -58,6 +59,6 @@ final readonly class WpPicture
             ));
         }
 
-        return SourceAddress::of($path.($query === '' ? '' : '?'.$query))?->key;
+        return SourceAddress::of($path.($query === '' ? '' : '?'.$query));
     }
 }

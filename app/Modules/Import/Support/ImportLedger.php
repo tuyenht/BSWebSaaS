@@ -60,7 +60,7 @@ final readonly class ImportLedger
         $keys = array_map(static fn (array $item): string => self::bytes($item['address']->key), array_values($wanted));
         $found = ImportItem::query()->where('item_kind', $kind)->whereIn('locale', $locales)->whereIn('source_key', $keys)
             ->orderBy('locale')->orderBy('source_key')->lockForUpdate()
-            ->select(['id', 'ulid', 'locale', 'source_url', 'entry_id', 'last_run_id', 'status'])
+            ->select(['id', 'ulid', 'locale', 'source_url', 'entry_id', 'media_id', 'last_run_id', 'status'])
             ->selectRaw("encode(source_key, 'hex') as key_hex, encode(source_text_hash, 'hex') as text_hex")
             ->get();
         foreach ($found as $row) {
@@ -90,6 +90,27 @@ final readonly class ImportLedger
             ->where('status', 'created')->orderByRaw('entry_id is null')->orderBy('locale')->first(['id', 'entry_id']);
     }
 
+    /**
+     * The rows of the pictures brought in from any of these addresses, by key, whatever became of their
+     * files since; held to the end of the transaction, in claim()'s order.
+     *
+     * @param  list<string>  $keys  SourceAddress keys
+     * @return array<string, ImportItem>
+     */
+    public function importedPictures(array $keys): array
+    {
+        $rows = ImportItem::query()->where('item_kind', 'media')->where('locale', '')->whereIn('source_key', array_map(self::bytes(...), $keys))
+            ->where('status', 'created')->orderBy('source_key')->lockForUpdate()
+            ->select(['id', 'ulid', 'media_id', 'status'])->selectRaw("encode(source_key, 'hex') as key_hex")
+            ->get();
+        $found = [];
+        foreach ($rows as $row) {
+            $found[Cast::string($row->getAttribute('key_hex'))] = $row;
+        }
+
+        return $found;
+    }
+
     /** Whether the old text is still the one that was imported. */
     public static function sameText(ImportItem $row, string $hash): bool
     {
@@ -98,10 +119,10 @@ final readonly class ImportLedger
 
     /**
      * Write what came of claimed rows, in one statement. A row whose item was imported before stays
-     * `created`, with the reason this import left it alone. `entryId` and `hash` are given only for an
-     * item written now; what a row already holds is kept otherwise.
+     * `created`, with the reason this import left it alone. `entryId`, `mediaId` and `hash` are given only
+     * for an item written now; what a row already holds is kept otherwise.
      *
-     * @param  list<array{id: int, status: 'created'|'skipped'|'failed', problem: string|null, entryId?: int, hash?: string, address?: SourceAddress, publishedAt?: DateTimeInterface|null}>  $rows
+     * @param  list<array{id: int, status: 'created'|'skipped'|'failed', problem: string|null, entryId?: int, mediaId?: int, hash?: string, address?: SourceAddress, publishedAt?: DateTimeInterface|null}>  $rows
      */
     public function settle(?int $runId, array $rows): void
     {
@@ -113,6 +134,7 @@ final readonly class ImportLedger
             'status' => $row['status'],
             'problem' => $row['problem'],
             'entry_id' => $row['entryId'] ?? null,
+            'media_id' => $row['mediaId'] ?? null,
             'hash' => $row['hash'] ?? null,
             'url' => ($row['address'] ?? null)?->url,
             'published_at' => self::moment($row['publishedAt'] ?? null),
@@ -122,10 +144,11 @@ final readonly class ImportLedger
             update import_items i set
                 status = n.status, problem = n.problem, last_run_id = ?, updated_at = now(),
                 entry_id = coalesce(n.entry_id, i.entry_id),
+                media_id = coalesce(n.media_id, i.media_id),
                 source_text_hash = coalesce(decode(n.hash, 'hex'), i.source_text_hash),
                 source_url = coalesce(n.url, i.source_url),
                 source_published_at = coalesce(n.published_at, i.source_published_at)
-            from json_to_recordset(?::json) as n(id bigint, status text, problem text, entry_id bigint, hash text, url text, published_at timestamptz)
+            from json_to_recordset(?::json) as n(id bigint, status text, problem text, entry_id bigint, media_id bigint, hash text, url text, published_at timestamptz)
             where i.id = n.id and i.site_id = ?
             SQL, [$runId, $json, $site]);
         if ($settled !== count($rows)) {
@@ -149,7 +172,7 @@ final readonly class ImportLedger
     }
 
     /** A key as PostgreSQL reads a bytea value: `\x` and the hex digits. */
-    private static function bytes(string $hex): string
+    public static function bytes(string $hex): string
     {
         return '\x'.$hex;
     }

@@ -34,8 +34,9 @@ final class MediaRejectedException extends DomainException
 
     /**
      * @param  array<string, int|string>  $replace  placeholders of the sentence, e.g. the HTTP status
+     * @param  int  $taken  how many bytes had been downloaded when a link was refused, where that is known
      */
-    public function __construct(public readonly string $reason, private readonly array $replace = [])
+    public function __construct(public readonly string $reason, private readonly array $replace = [], public readonly int $taken = 0)
     {
         parent::__construct($reason);
     }
@@ -56,6 +57,14 @@ final class MediaRejectedException extends DomainException
         ]);
 
         return new self('storage_failed');
+    }
+
+    /** The HTTP status a link answered with; null when that is not why it was refused. */
+    public function status(): ?int
+    {
+        $status = $this->replace['status'] ?? null;
+
+        return is_int($status) ? $status : null;
     }
 
     /** The sentence to show, in the current locale. */

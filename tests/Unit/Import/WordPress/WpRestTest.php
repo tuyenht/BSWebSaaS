@@ -532,11 +532,11 @@ it('tells a connection that was not made from one that was, over real connection
             parent::__construct(static fn (string $host): array => ['127.0.0.1']);
         }
 
-        public function get(string $url, array $headers = [], float $timeout = 10, float $connectTimeout = 5, bool $sameHost = false, ?float $budget = null, int $maxBytes = self::MAX_BYTES): array
+        public function get(string $url, array $headers = [], float $timeout = 10, float $connectTimeout = 5, bool $sameHost = false, ?float $budget = null, int $maxBytes = self::MAX_BYTES, bool $plain = false): array
         {
             $this->asked[] = $scheme = explode(':', $url)[0];
 
-            return parent::get(str_replace('cu.example', 'cu.example:'.$this->ports[$scheme], $url), $headers, $timeout, $this->wait, $sameHost, $budget, $maxBytes);
+            return parent::get(str_replace('cu.example', 'cu.example:'.$this->ports[$scheme], $url), $headers, $timeout, $this->wait, $sameHost, $budget, $maxBytes, $plain);
         }
 
         protected function allowsIp(string $ip): bool

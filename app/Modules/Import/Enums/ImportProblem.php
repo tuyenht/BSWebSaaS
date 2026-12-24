@@ -50,6 +50,24 @@ enum ImportProblem: string
     /** The website's plan has no room for it, or does not give the section it would go into. */
     case PlanFull = 'plan_full';
 
+    /** The library file it became, or the very same file, is in the Trash here. */
+    case FileInTrash = 'file_in_trash';
+
+    /** The file is not a picture of a type the library takes. */
+    case TypeRefused = 'type_refused';
+
+    /** The file is larger than the library takes. */
+    case TooLarge = 'too_large';
+
+    /** The old website no longer has this file. */
+    case NotFound = 'not_found';
+
+    /** The file could not be downloaded; it may work later. */
+    case FetchFailed = 'fetch_failed';
+
+    /** The website has no room for more files. */
+    case StorageFull = 'storage_full';
+
     /** The member may not write this here. */
     case Forbidden = 'forbidden';
 

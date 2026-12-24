@@ -47,16 +47,23 @@ class SafeHttp
      * `$maxBytes`, counted unpacked; read it with readUpTo() and the same limit. With 0 only the
      * status and headers are waited for.
      *
+     * `$plain` holds every hop to an ordinary public address: the default port of its scheme, and no user
+     * name or password in it.
+     *
      * @param  array<string, string>  $headers
      * @return array{response: Response, url: string} the final answer and its address
      *
      * @throws SafeHttpException
      */
-    public function get(string $url, array $headers = [], float $timeout = 10, float $connectTimeout = 5, bool $sameHost = false, ?float $budget = null, int $maxBytes = self::MAX_BYTES): array
+    public function get(string $url, array $headers = [], float $timeout = 10, float $connectTimeout = 5, bool $sameHost = false, ?float $budget = null, int $maxBytes = self::MAX_BYTES, bool $plain = false): array
     {
         $started = hrtime(true);
 
         for ($hop = 0; $hop <= self::MAX_REDIRECTS; $hop++) {
+            if ($plain) {
+                self::assertPlain($url);
+            }
+
             // Resolved and checked ONCE per hop; the connection then goes to that answer alone.
             $conn = $this->safeConnection($url);
 
@@ -337,6 +344,15 @@ class SafeHttp
         $upgrade = $from['scheme'] === 'http' && $from['port'] === 80 && $to['scheme'] === 'https' && $to['port'] === 443;
         if (! $same && ! $upgrade) {
             throw new SafeHttpException('redirect_off_host', $to['scheme'].'://'.$to['host'].':'.$to['port']);
+        }
+    }
+
+    private static function assertPlain(string $url): void
+    {
+        $parts = parse_url($url);
+        $default = strtolower((string) ($parts['scheme'] ?? '')) === 'https' ? 443 : 80;
+        if (isset($parts['user']) || isset($parts['pass']) || ($parts['port'] ?? $default) !== $default) {
+            throw new SafeHttpException('url_invalid');
         }
     }
 

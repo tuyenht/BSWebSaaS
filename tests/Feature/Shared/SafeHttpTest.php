@@ -124,3 +124,20 @@ it('reads a body up to a cap and says whether more was left', function (): void 
 
     expect(strlen($bytes))->toBe(1000)->and($more)->toBeTrue();
 });
+
+it('keeps every hop to default ports and addresses without a user name when asked to', function (string $to): void {
+    Http::fake(['https://vi-du.test/' => Http::response('', 302, ['Location' => $to]), '*' => Http::response('ổn', 200)]);
+    $guard = guardResolving('93.184.216.34');
+
+    expect(guardRefusal(fn () => $guard->get($to, plain: true)))->toBe('url_invalid')
+        ->and(guardRefusal(fn () => $guard->get('https://vi-du.test/', plain: true)))->toBe('url_invalid');
+    Http::assertSentCount(1);
+    expect($guard->get('https://vi-du.test/')['response']->status())->toBe(200);
+})->with(['https://vi-du.test:8443/', 'http://vi-du.test:443/', 'https://ai@vi-du.test/', 'https://ai:do@khac.test/']);
+
+it('takes a default port written out as an ordinary address', function (): void {
+    Http::fake(['*' => Http::response('ổn', 200)]);
+
+    expect(guardResolving('93.184.216.34')->get('https://vi-du.test:443/', plain: true)['response']->status())->toBe(200)
+        ->and(guardResolving('93.184.216.34')->get('http://vi-du.test:80/', plain: true)['response']->status())->toBe(200);
+});

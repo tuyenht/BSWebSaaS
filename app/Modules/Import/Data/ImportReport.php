@@ -9,6 +9,7 @@ use App\Modules\Import\Enums\ImportOutcome;
 /**
  * What one import call did, item by item in the caller's order. A trial says so (`trial`, `notice`), has
  * no run (`runUlid` null) and tells what an import would do now. Names rows by their ulid only.
+ * `withoutAlt` counts the pictures of the call that have no description on the old website.
  */
 final readonly class ImportReport
 {
@@ -20,6 +21,7 @@ final readonly class ImportReport
         public bool $trial,
         public ?string $runUlid,
         public array $items,
+        public int $withoutAlt = 0,
     ) {
         $this->notice = $trial ? (string) __('import.trial_notice') : null;
     }
