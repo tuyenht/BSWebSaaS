@@ -11,8 +11,10 @@ use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Admin\Support\LangBar;
 use App\Modules\Cms\Actions\RecordEntryRevision;
 use App\Modules\Cms\Actions\SaveEntryDraft;
+use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryTranslation;
@@ -135,7 +137,8 @@ final readonly class EntryAiItem implements AiTranslatable
         if ($lock !== null) {
             return Cast::string(__('entries.err_'.$lock));
         }
-        // a first version makes the page's link in that language, part of the address of the pages under it
+        // a first version makes the page's link in that language, part of the address of the pages under it: it is
+        // always written in place (write()), on live content too, never into the pending change
         foreach ($codes as $code) {
             $below = app(ScheduledSubPages::class)->heldBy($entry, $this->actor, [$code => null]);
             if ($below !== null) {
@@ -263,6 +266,14 @@ final readonly class EntryAiItem implements AiTranslatable
             ?? throw new AiWriteRefused(Cast::string(__('entries.ai.err_changed')));
         $live = $entry->status === 'published';
         $revisions = app(RecordEntryRevision::class);
+        if ($live && $target->status === EntryStatus::Published->value) {
+            // written straight onto the website: refused as «Cập nhật» is, the charge going back
+            try {
+                PublishBlockedException::guardLive($entry, $to, $text['body']['blocks']);
+            } catch (PublishBlockedException $blocked) {
+                throw new AiWriteRefused($blocked->getMessage(), previous: $blocked);
+            }
+        }
         if ($live) {
             // the text it held stays in the history (written only when it is not the newest one there already)
             $revisions->forLocale($entry, $target, RevisionKind::Baseline, $actor);

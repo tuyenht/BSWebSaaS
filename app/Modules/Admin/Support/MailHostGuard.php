@@ -87,15 +87,41 @@ final class MailHostGuard
     }
 
     /**
-     * DNS answers plus the system resolver's, which also reads /etc/hosts ("localhost", the
-     * container's own names). A DNS fault leaves the system resolver's answer.
+     * Every address the name resolves to, in the system resolver's own order: the machine's hosts file
+     * first ("localhost", the container's own name), and DNS only for a name the file does not have.
+     * DNS is asked once, by SafeHttp::lookup: for A, then for AAAA. Neither can be cut short here; the
+     * C library sets how long each waits (by default 5 s, twice, for each name server of
+     * /etc/resolv.conf), so a silent name server holds the check for about 20 s, and a second one for
+     * as long again. A lookup that fails or runs out of time gives no address: UNRESOLVABLE.
+     *
+     * @param  (Closure(string, int): (list<array<string, mixed>>|false))|null  $query  dns_get_record when null
+     * @return list<string>
+     */
+    public static function resolve(string $host, ?Closure $query = null, string $hostsFile = '/etc/hosts'): array
+    {
+        $listed = self::listed($host, $hostsFile);
+
+        return $listed !== [] ? $listed : SafeHttp::lookup($host, $query);
+    }
+
+    /**
+     * The addresses the hosts file gives the name, from every line that has it, IPv6 ones included;
+     * none when the file cannot be read.
      *
      * @return list<string>
      */
-    private static function resolve(string $host): array
+    private static function listed(string $host, string $hostsFile): array
     {
-        $system = gethostbynamel($host);
+        $name = strtolower(rtrim($host, '.'));
 
-        return array_values(array_unique([...SafeHttp::lookup($host), ...($system === false ? [] : $system)]));
+        $ips = [];
+        foreach (is_readable($hostsFile) ? (file($hostsFile) ?: []) : [] as $line) {
+            $fields = preg_split('/\s+/', strtolower(explode('#', $line, 2)[0]), flags: PREG_SPLIT_NO_EMPTY) ?: [];
+            if (in_array($name, array_slice($fields, 1), true)) {
+                $ips[] = $fields[0];
+            }
+        }
+
+        return array_values(array_unique($ips));
     }
 }

@@ -425,7 +425,7 @@ describe('a post in a section the plan does not give', function (): void {
         $post = pscPost($this->news);
         $service = pscPost($this->services);
         $before = pscStored();
-        pscIn(fn () => expect(app(MoveEntryToSection::class)->openSections($service, $this->member, 'vi'))->not->toContain('posts'));
+        pscIn(fn () => expect(app(MoveEntryToSection::class)->sectionsFor($service, $this->member, 'vi')['open'])->not->toContain('posts'));
         expect(pscRefusal(fn () => app(MoveEntryToSection::class)->handle($service, 'posts', $this->news, $this->member, 'vi')))->toBe(pscWords())
             // the road every filing takes, whoever files (nobody: a change folded in by the system)
             ->and(pscRefusal(fn () => app(EntryCategoryWriter::class)->assign($service, [$this->news->id], null)))->toBe(pscWords())
