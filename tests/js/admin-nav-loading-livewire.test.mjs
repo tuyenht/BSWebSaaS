@@ -28,6 +28,13 @@ const html = (name) => `<!doctype html><html><head><title>${name}</title></head>
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// waits for something that comes a moment later, however busy the machine is; the test then says what is missing
+async function until(there) {
+    for (let i = 0; i < 1000 && ! there(); i++) {
+        await sleep(5);
+    }
+}
+
 async function open(path = '/home', { livewireFirst = false } = {}) {
     const problems = [];
     const virtualConsole = new VirtualConsole();
@@ -45,17 +52,23 @@ async function open(path = '/home', { livewireFirst = false } = {}) {
     window.livewireScriptConfig = { csrf: 'x', uri: '/livewire/update', progressBar: 'data-no-progress-bar', nonce: '' };
     const calls = [];
     window.fetch = (uri) => new Promise((resolve, reject) => {
-        calls.push({
-            uri,
-            fail: () => reject(new TypeError('Failed to fetch')),
-            answer: (status = 200) => resolve({ status, url: new URL(uri, 'https://a.test').href, headers: new Headers(), text: async () => html(uri) }),
-        });
+        const call = { uri, waiting: true };
+        const end = (settle) => (value) => {
+            call.waiting = false;
+            settle(value);
+        };
+        const [answered, failed] = [end(resolve), end(reject)];
+        call.fail = () => failed(new TypeError('Failed to fetch'));
+        call.answer = (status = 200) => answered({ status, url: new URL(uri, 'https://a.test').href, headers: new Headers(), text: async () => html(uri) });
+        calls.push(call);
     });
     const ours = () => {
         window.eval(script('admin-nav-warm.js'));
         window.eval(script('admin-nav-loading.js'));
         window.eval(script('admin-leave.js', ['guardLeave']));
     };
+    // heard before our own listener, which hides the steps of its way back from everyone after it
+    window.addEventListener('popstate', () => page.arrived?.(), true);
     if (! livewireFirst) {
         ours();
     }
@@ -71,6 +84,7 @@ async function open(path = '/home', { livewireFirst = false } = {}) {
         $,
         calls,
         problems,
+        arrived: null, // called when a step through the history ends
         asked: () => calls.map((c) => c.uri),
         connect(on) {
             connected = on;
@@ -82,7 +96,14 @@ async function open(path = '/home', { livewireFirst = false } = {}) {
             $(id).click();
             await sleep(5);
         },
+        // the page request numbered i (the last one by default) is made a moment after the press, the step or the
+        // failure that asks for it: until then the last one is an older one, already settled
+        async request(i = -1) {
+            await until(() => calls.at(i)?.waiting);
+            assert.ok(calls.at(i)?.waiting, `page request ${i} was made`);
+        },
         async settle(i, how = 'answer', status) {
+            await page.request(i);
             calls.at(i)[how](status);
             await sleep(20);
         },
@@ -94,9 +115,7 @@ async function open(path = '/home', { livewireFirst = false } = {}) {
         },
         // wait for it (a busy machine), then say what is there instead
         async shows(expected, message) {
-            for (let i = 0; i < 1000 && page.now() !== expected; i++) {
-                await sleep(5);
-            }
+            await until(() => page.now() === expected);
             assert.equal(page.now(), expected, message);
             if (expected.startsWith('failed')) {
                 await sleep(60); // what the visitor does next is not of the same moment as our way back
@@ -164,6 +183,7 @@ test('the browser goes offline at every other point of a page request', options,
 
     await page.press('#a');
     await page.settle(-1, 'fail');
+    await page.request();
     await page.shows('busy /home /home usable', 'asked again');
     page.connect(false);
     await sleep(10);
@@ -301,6 +321,7 @@ test('a step back that fails on an entry without a number: that entry becomes on
 
 test('«Thử lại» after a step back that failed is an ordinary visit: every page keeps its own address', options, async () => {
     const page = await failedStepBack();
+    await page.shows('failed /a /a covered');
     await page.press('[data-nvb-retry]');
     await page.shows('busy /a /a usable');
     await page.settle(-1);
@@ -327,6 +348,7 @@ test('a link pressed before the address is back waits for it', options, async ()
         }
     }).observe(documentElement, { attributes: true });
     await page.settle(-1, 'fail');
+    await until(() => at !== null);
     assert.equal(at, '/old', 'pressed while the browser is on its way back');
     await page.shows('busy /a /a usable');
     await page.settle(-1);
@@ -468,11 +490,48 @@ test('Back pressed just as a step back fails: no entry loses its address', optio
     }
 });
 
+// From here on a timer of the page that is due waits while a step through the history is on its way.
+// `after()`, called when a step has just been asked for: jsdom does it in two setImmediate, one after the other, and
+// ours come right behind them, also when the step leads nowhere and sends no event.
+function holdTimers(window) {
+    const { setTimeout: set, clearTimeout: clear } = window;
+    const now = new Map(); // the number the page has for a timer → the one it runs under now
+    let onTheWay = 0;
+    window.setTimeout = (f, ms, ...rest) => {
+        const id = set.call(window, function due() {
+            if (onTheWay > 0) {
+                now.set(id, set.call(window, due, 0));
+                return;
+            }
+            now.delete(id);
+            f(...rest);
+        }, ms);
+        now.set(id, id);
+        return id;
+    };
+    window.clearTimeout = (id) => {
+        clear.call(window, now.get(id) ?? id);
+        now.delete(id);
+    };
+    return {
+        after() {
+            onTheWay++;
+            setImmediate(() => setImmediate(() => onTheWay--));
+        },
+        // a timer of the test's own, which waits for nothing
+        later: (f, ms) => set.call(window, f, ms),
+    };
+}
+
 // Entries /home · /old · /a and, with `ahead`, /b, on /a. A step of `failing` entries whose page does not come,
-// and the visitor's own step of `own`, pressed just then. `oursAfter`: how many ms after the visitor's our way
-// back starts (the browser counts it from where the visitor's ended; at 0, from where both were asked for);
-// below 0, the visitor's comes that much after ours.
-async function stepsOfOneMoment(failing, own, ahead, oursAfter) {
+// and the visitor's own step of `own`, pressed just then. `order` of the two in the browser:
+// - 'visitor, ours': ours is asked for as the visitor's ends, and counted from there;
+// - 'both': the two are asked for at once, the visitor's first, both counted from the same entry;
+// - 'ours, visitor': the visitor's comes as ours ends.
+// The second step is asked for 30 ms after the first one's popstate: within the 50 ms the page waits for it, and
+// ahead of that timer however late both run. The page's own timers wait for a step that has been asked for: on a busy machine jsdom can take longer over it than the pause after which the way back is
+// over, and that step would then be a new one, not of this moment.
+async function stepsOfOneMoment(failing, own, ahead, order) {
     const page = await open();
     const ids = ahead ? ['#old', '#a', '#b'] : ['#old', '#a'];
     for (const id of ids) {
@@ -497,20 +556,29 @@ async function stepsOfOneMoment(failing, own, ahead, oursAfter) {
     await page.step(failing);
     await page.shows(`busy ${page.window.location.pathname} /a usable`);
     const steps = [];
-    const go = (n) => page.window.History.prototype.go.call(history, n);
+    const timers = holdTimers(page.window);
+    const go = (n) => {
+        page.window.History.prototype.go.call(history, n);
+        timers.after();
+    };
     history.go = (n) => {
         steps.push(n);
         if (steps.length > 1) {
             go(n);
             return;
         }
-        const [first, second] = oursAfter < 0 ? [n, own] : [own, n];
-        go(first);
-        if (oursAfter === 0) {
+        const [first, second] = order === 'ours, visitor' ? [n, own] : [own, n];
+        // a step past the last page goes nowhere and ends with no event
+        if (order === 'both' || (first > 0 && page.window.location.pathname === '/b')) {
+            go(first);
             go(second);
-        } else {
-            setTimeout(() => go(second), Math.abs(oursAfter));
+            return;
         }
+        page.arrived = () => {
+            page.arrived = null;
+            timers.later(() => go(second), 30);
+        };
+        go(first);
     };
     page.connect(false);
     await sleep(10);
@@ -544,8 +612,8 @@ for (const [failing, own, ahead, name] of [
     [-2, 1, false, 'two back fail, Forward pressed, no page after this one'],
 ]) {
     test(`two steps of one moment (${name}): the way back ends on the entry it left`, options, async () => {
-        for (const oursAfter of [5, 0, -5, -30]) {
-            await stepsOfOneMoment(failing, own, ahead, oursAfter);
+        for (const order of ['visitor, ours', 'both', 'ours, visitor']) {
+            await stepsOfOneMoment(failing, own, ahead, order);
         }
     });
 }
@@ -573,8 +641,11 @@ test('a step out of the page builder that fails: the address does not name a bui
         window.addEventListener('popstate', () => closes && ! window.location.search.includes('builder') && lock.remove('pb-lock'));
         await page.step(-1);
         await page.settle(-1, 'fail');
+        // both entries have the path /a, so shows() cannot tell them apart: wait to be back on the builder's own, with its address settled
+        const search = closes ? '' : '?builder=1';
+        await until(() => window.history.state.bsBuilder === 1 && window.location.search === search);
         await page.shows('failed /a /a covered');
-        assert.equal(window.location.search, closes ? '' : '?builder=1');
+        assert.deepEqual([window.history.state.bsBuilder, window.location.search], [1, search]);
         await page.press('[data-nvb-stay]');
         await page.step(-1);
         await page.shows(' /a /a usable');

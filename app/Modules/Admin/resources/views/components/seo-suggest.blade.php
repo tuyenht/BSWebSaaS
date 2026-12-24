@@ -61,7 +61,7 @@
     </div>
     <div class="flex flex-wrap items-center gap-2.5">
         @if ($ai['quota'] !== null)
-            <span data-seo-quota class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-caption text-text-muted" title="{{ $tip }}" x-bind:title="tip">
+            <span data-seo-quota class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-caption text-text-muted" title="{{ $ai['quotaTip'] ?? $tip }}">
                 <x-bs-admin::icon name="ri-sparkling-2" :class="$glyph" />{{ $ai['quota'] }}
             </span>
         @endif

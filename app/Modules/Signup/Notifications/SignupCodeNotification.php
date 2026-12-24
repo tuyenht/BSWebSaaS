@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Signup\Notifications;
 
-use App\Modules\Admin\Support\TenantMailer;
+use App\Modules\Admin\Notifications\Concerns\PlatformOutboxMail;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Signup\Support\MailSafeText;
@@ -22,9 +22,9 @@ use Throwable;
  * platform's own outbox: there is no website yet, and a code never leaves through a website's mail
  * server. Queued so the sign-up page never waits on SMTP, with a few quick retries that finish well
  * inside the code's 10 minutes; a final failure is audited. With no platform outbox set up the mail
- * fails (it is never handed to the log mailer as if sent), so that failure is audited too. The code
- * is in the job, so the queued job is encrypted: it is never kept readable in the queue or in
- * failed_jobs.
+ * fails (it is never handed to the log mailer as if sent), so that failure is audited too. A code past
+ * its minutes is not sent: that is audited once, and the job ends. The code is in the job, so the queued
+ * job is encrypted: it is never kept readable in the queue or in failed_jobs.
  *
  * The name comes from the sign-up form, typed by whoever started it, and is mailed to an address
  * that may not be theirs: anything in it that could become a link or markup puts the plain greeting
@@ -32,6 +32,7 @@ use Throwable;
  */
 final class SignupCodeNotification extends Notification implements ShouldBeEncrypted, ShouldQueue
 {
+    use PlatformOutboxMail;
     use Queueable;
 
     public int $tries = 3;
@@ -40,7 +41,15 @@ final class SignupCodeNotification extends Notification implements ShouldBeEncry
         private readonly string $name,
         private readonly string $code,
         private readonly int $minutes,
-    ) {}
+    ) {
+        $this->validUntil(now()->addMinutes($minutes));
+    }
+
+    /** @return list<object> */
+    public function middleware(object $notifiable, string $channel): array
+    {
+        return $this->endMiddleware();
+    }
 
     /** @return list<int> */
     public function backoff(): array
@@ -63,7 +72,7 @@ final class SignupCodeNotification extends Notification implements ShouldBeEncry
     public function toMail(object $notifiable): MailMessage
     {
         // not QueuesTenantMail: that is a website's mail (site context, quota, the website's mail log)
-        if (! app(TenantMailer::class)->applyPlatform()) {
+        if (! $this->setUpPlatformOutbox()) {
             throw new RuntimeException('The platform has no outbox set up; the sign-up code was not sent.');
         }
 
