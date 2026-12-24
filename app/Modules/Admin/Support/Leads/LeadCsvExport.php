@@ -12,8 +12,10 @@ use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
+use Closure;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Collection as BaseCollection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * «Tải danh sách về máy»: the leads of a filter (status group, search, forms, time) as a text file that
@@ -27,7 +29,9 @@ use Illuminate\Support\Collection as BaseCollection;
  * read here enters the site again through Tenancy::enter (its own short transaction, SET LOCAL,
  * the same assertion as a request), CHUNK leads at a time by keyset on (created_at, ulid), newest
  * first, so a site with millions of leads holds one chunk in memory and never an OFFSET. A lead
- * without a time (none is written so today) comes first, by its code.
+ * without a time (none is written so today) comes first, by its code. A file has MAX_SECONDS,
+ * its first read included: past it no further lead is written and the file ends with its «unfinished»
+ * line. Each statement may run for the time left when its read began, one second at least (read()).
  *
  * A cell that starts with = + - @, a tab or a carriage return gets a leading apostrophe, so a
  * spreadsheet shows what the visitor typed instead of running it as a formula.
@@ -35,6 +39,9 @@ use Illuminate\Support\Collection as BaseCollection;
 final readonly class LeadCsvExport
 {
     public const int CHUNK = 1000;
+
+    /** The longest one file is written for (10 minutes); past it the file ends as unfinished. */
+    public const int MAX_SECONDS = 600;
 
     /** What a line needs, and nothing more. */
     private const array COLUMNS = ['ulid', 'form_id', 'name', 'email', 'phone', 'source_url', 'status', 'is_held', 'data', 'created_at'];
@@ -71,7 +78,8 @@ final readonly class LeadCsvExport
     /**
      * Write the file to $out, counting the leads written in $written as it goes (so a caller that
      * catches a failure still knows how far it got). Returns false when the browser went away before
-     * the end (the rest is not read), true when the file is whole.
+     * the end (the rest is not read) or when MAX_SECONDS ran out with leads left to write (the file
+     * then ends with its «unfinished» line), true when the file is whole.
      *
      * A search that gathers its leads (LeadListQuery::gatheredIds(), at most its gather limit)
      * takes their ids once and reads them CHUNK at a time by id; any other list walks by keyset.
@@ -81,12 +89,13 @@ final readonly class LeadCsvExport
      */
     public function write(int $siteId, array $filter, string $locale, $out, int &$written = 0): bool
     {
+        $deadline = CarbonImmutable::now()->addSeconds(self::MAX_SECONDS);
         // UTF-16LE byte-order mark, before anything can fail: the «unfinished» line that ends a failed
         // file is UTF-16LE too (see put())
         fwrite($out, "\xFF\xFE");
         $tab = in_array($filter['tab'], LeadListQuery::TABS, true) ? $filter['tab'] : 'all';
         /** @var array{0: Collection<int, Form>, 1: LeadListQuery, 2: string, 3: string, 4: list<int>|null, 5: string} $read */
-        $read = $this->tenancy->enter($siteId, function () use ($filter, $tab): array {
+        $read = $this->read($siteId, $deadline, function () use ($filter, $tab): array {
             [$forms, $hidden] = LeadListQuery::knownForms();
             $list = LeadListQuery::of($filter['search'], $filter['forms'], $filter['when'], $filter['from'], $filter['to'], $forms, $hidden, $this->time)->pinNow();
 
@@ -105,11 +114,18 @@ final readonly class LeadCsvExport
             if ($ids !== null) {
                 $part = array_slice($ids, $page * self::CHUNK, self::CHUNK);
                 $page++;
-                $rows = $part === [] ? new BaseCollection : $this->tenancy->enter($siteId, fn (): BaseCollection => $this->byIds($part));
+                $rows = $part === [] ? new BaseCollection : $this->read($siteId, $deadline, fn (): BaseCollection => $this->byIds($part));
             } else {
-                $rows = $this->tenancy->enter($siteId, fn (): BaseCollection => $this->chunk($list, $tab, $undated, $cursor));
+                $rows = $this->read($siteId, $deadline, fn (): BaseCollection => $this->chunk($list, $tab, $undated, $cursor));
             }
             foreach ($rows as $row) {
+                // asked per lead: a slow reader can make one chunk last, and a file whose last lead is
+                // written is whole however long it took
+                if (CarbonImmutable::now()->greaterThanOrEqualTo($deadline)) {
+                    $this->unfinished($out);
+
+                    return false;
+                }
                 $this->put($out, $this->line($row, $byId->get(Cast::int($row->form_id)), $locale, $zone, $dayFormat, $default));
                 $written++;
             }
@@ -141,6 +157,26 @@ final readonly class LeadCsvExport
         }
 
         return true;
+    }
+
+    /**
+     * One read of the file, in the website's own transaction. Each statement may run for the time the
+     * file has left (a second at least, so a file whose last lead is written can see that none follows);
+     * the limit ends with the transaction, and a statement past it fails, which ends the file.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $read
+     * @return T
+     */
+    private function read(int $siteId, CarbonImmutable $deadline, Closure $read): mixed
+    {
+        return $this->tenancy->enter($siteId, function () use ($deadline, $read): mixed {
+            $left = max(1000, (int) CarbonImmutable::now()->diffInMilliseconds($deadline));
+            DB::select("select set_config('statement_timeout', ?, true)", [(string) $left]);
+
+            return $read();
+        });
     }
 
     /**

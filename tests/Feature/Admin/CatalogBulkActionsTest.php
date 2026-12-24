@@ -662,8 +662,9 @@ it('keeps its query count flat for any number of ticked rows', function (): void
         // category row: a status change writes the catalog root's row too).
         expect([$trash2, $trash6])->toBe([15, 23])
             ->and([$restore2, $restore6])->toBe([19, 27])
-            // one statement for the whole call drops the "in use" rows of the pictures the descriptions show
-            ->and([$purge2, $purge6])->toBe([18, 26])
+            // one statement for the whole call drops the "in use" rows of the pictures the descriptions show, and
+            // one reads what all its products take of the storage (ProductBytes::purging), whatever their number
+            ->and([$purge2, $purge6])->toBe([19, 27])
             ->and([$archive2, $archive6])->toBe([21, 25])
             // a first publish also writes its publish time's date-change audit row: one more per row
             ->and([$publish2, $publish6])->toBe([30, 54])

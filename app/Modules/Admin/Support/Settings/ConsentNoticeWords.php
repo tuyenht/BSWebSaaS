@@ -42,19 +42,20 @@ final class ConsentNoticeWords
 
     /**
      * The member's own words of $locale in $text: exactly the edited parts without the spaces around
-     * them, '' for a part that is blank or holds the platform's own words for it (the bar shows those
-     * words either way).
+     * them, '' for a part that is blank or holds the platform's own words for it, today's or earlier ones
+     * (ConsentNotices::defaultsEver(): a published snapshot holds the defaults of its day for a part left
+     * blank). A website that typed exactly an earlier default is read as blank too.
      *
      * @param  array<mixed>  $text
      * @return array<string, string>
      */
     public static function own(string $locale, array $text): array
     {
-        $defaults = ConsentNotices::defaultText($locale);
+        $defaults = ConsentNotices::defaultsEver($locale);
         $own = self::fields($text);
         foreach ($own as $part => $value) {
             $value = self::trim($value);
-            $own[$part] = $value === ($defaults[$part] ?? null) ? '' : $value;
+            $own[$part] = in_array($value, $defaults[$part] ?? [], true) ? '' : $value;
         }
 
         return $own;

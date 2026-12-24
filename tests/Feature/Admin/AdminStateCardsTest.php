@@ -200,7 +200,7 @@ it('puts the shared plan lock at every screen that shows a feature outside the p
     'permalinks' => ['settings/permalinks', 1],
     'roles' => ['roles/index', 1],
     'members: panel and invitation' => ['users/index', 2],
-    'dashboard: figure cards and storage' => ['dashboard', 2],
+    'dashboard: trial card, figure cards and storage' => ['dashboard', 3],
     'plans preview' => ['platform/plans/index', 1],
 ]);
 

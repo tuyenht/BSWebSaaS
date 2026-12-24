@@ -237,7 +237,8 @@ final class EmailTemplates extends Component
 
     /**
      * «Gửi thử tới hộp thư của tôi»: the typed template with sample values to the member's own
-     * address, through the website's outbox and the Email page's caps on test mails.
+     * address, through the outbox the real mail leaves from (the platform's for PLATFORM_SENT, else the
+     * website's) and the Email page's caps on test mails.
      */
     public function sendTest(string $subject, string $body): void
     {
@@ -253,7 +254,9 @@ final class EmailTemplates extends Component
         }
         RateLimiter::hit($minute, 60);
 
-        if (! app(TenantMailer::class)->apply(fallback: false)) {
+        $mailer = app(TenantMailer::class);
+        $platformSent = in_array($this->editing, MailTemplateCatalog::PLATFORM_SENT, true);
+        if (! ($platformSent ? $mailer->applyPlatform() : $mailer->apply(fallback: false))) {
             $this->notify(__('admin.mt_test_failed'), 'error');
 
             return;

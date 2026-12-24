@@ -78,5 +78,11 @@
         </div>
     @endif
 
+    {{-- Only while a check of this tab runs; the certificate's own poll above keeps its schedule. In a
+         background tab too: the owner is often at their registrar meanwhile, and it ends by itself. --}}
+    @if ($allowed && ! ($failed ?? false) && $checks !== [])
+        <span hidden wire:key="tm-check-poll" wire:poll.2s.keep-alive="finishChecks"></span>
+    @endif
+
     <x-bs-admin::toast :message="$toast" :tone="$toastTone" dismiss="dismissToast" :undo="$toastUndo ? 'undo' : null" :seq="$toastSeq" />
 </div>

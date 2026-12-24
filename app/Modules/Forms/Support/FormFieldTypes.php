@@ -81,6 +81,9 @@ final class FormFieldTypes
      */
     private const int UPLOADS_CAP = 20;
 
+    /** The longest text put back in a field that takes no free text (a number, a day, one choice, a tick). */
+    private const int KEPT_SHORT = 255;
+
     /** A number answer: at most 15 digits before the point and 6 after — never an exponent. */
     private const string NUMBER_PATTERN = '/^-?\d{1,15}(\.\d{1,6})?$/D';
 
@@ -240,6 +243,34 @@ final class FormFieldTypes
         }
 
         return [$field->key.'.*' => ['string', 'distinct', Rule::in(self::choiceValues($field))]];
+    }
+
+    /**
+     * What of an answer goes back into its field after a refused send: the picks that are choices of the field, or
+     * one text of at most keptText() characters. Null for a file (a browser never takes one back) and for a value the
+     * field cannot show.
+     *
+     * @return string|list<string>|null
+     */
+    public static function keptAnswer(FormField $field, mixed $value): string|array|null
+    {
+        if ($field->type === self::FILE) {
+            return null;
+        }
+        if ($field->type === 'checkboxes') {
+            return is_array($value) ? array_values(array_filter(self::choiceValues($field), fn (string $choice): bool => in_array($choice, $value, true))) : null;
+        }
+
+        return self::keptText($value, isset(self::MAX_LENGTH[$field->type]) ? self::maxLength($field->type, Cast::arr($field->validation)) : self::KEPT_SHORT);
+    }
+
+    /**
+     * One typed text as it goes back into a field that takes $max characters: up to twice that, so a text that is too
+     * long comes back whole enough to be shortened.
+     */
+    public static function keptText(mixed $value, int $max): ?string
+    {
+        return is_scalar($value) ? mb_substr((string) $value, 0, $max * 2) : null;
     }
 
     /**
