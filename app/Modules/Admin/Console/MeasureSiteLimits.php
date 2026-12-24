@@ -21,9 +21,10 @@ use Throwable;
  * one. A website that fails keeps the rows it had, is logged and skipped, the others are still measured,
  * and the command then exits non-zero. Safe to run again at any time.
  * With --minutes the run stops on time and the next one goes on with the websites left (SiteTurns).
- * The end of a run that measured any open website, or had none to measure, is kept as the time of measuring;
- * a run in which every open one failed leaves it. The very first one counts
- * only once every website is measured, none failing: before that nobody can say the others are not near a limit.
+ * The end of a run that went through every website with none failing, or that measured any open one, is kept
+ * as the time of measuring; a run in which every open one failed, or that stopped before reaching one, leaves
+ * it. The very first time needs the whole round, none failing: before that nobody can say the others are not
+ * near a limit.
  */
 final class MeasureSiteLimits extends Command
 {
@@ -43,13 +44,11 @@ final class MeasureSiteLimits extends Command
             return self::INVALID;
         }
         $turns = new SiteTurns($tenancy, 'sites:measure-limits', $minutes);
-        $sites = 0;
         $measured = 0;
         $near = 0;
         $failed = 0;
 
         foreach ($turns->walk() as $siteId) {
-            $sites++;
             try {
                 $limits = $tenancy->enter($siteId, fn (): ?int => app(SiteNearLimits::class)->refresh($siteId));
                 $measured += $limits === null ? 0 : 1;
@@ -61,9 +60,9 @@ final class MeasureSiteLimits extends Command
             }
         }
 
-        $this->info("Measured {$sites} site(s); {$near} near a limit.".$turns->note());
+        $this->info("Measured {$measured} site(s); {$near} near a limit.".$turns->note());
         $kept = $platform->get(SiteNearLimits::MEASURED_GROUP, SiteNearLimits::MEASURED_KEY) !== null;
-        if ($kept ? $measured > 0 || $failed === 0 : $failed === 0 && ! $turns->stoppedEarly()) {
+        if (($failed === 0 && ! $turns->stoppedEarly()) || ($kept && $measured > 0)) {
             $platform->put(SiteNearLimits::MEASURED_GROUP, SiteNearLimits::MEASURED_KEY, ['at' => now()->toIso8601String()]);
         }
         if ($failed > 0) {

@@ -231,6 +231,16 @@ it('goes on with the other websites when one fails, keeps what that one had, and
     expect(nearRows()[1])->toBe(['media.storage_mb' => [950, 1000]])->and(nearMeasuredAt())->not->toBe($at);
 });
 
+it('moves the time when no website is open', function (): void {
+    nearMeasure();
+    $at = nearMeasuredAt();
+    DB::connection('pgsql_admin')->table('sites')->update(['deleted_at' => '2026-01-01 00:00:00+00']);
+
+    $this->travel(1)->days();
+    $this->artisan('sites:measure-limits')->expectsOutputToContain('Measured 0 site(s)')->assertSuccessful();
+    expect($at)->not->toBeNull()->and(nearMeasuredAt())->not->toBe($at);
+});
+
 it('changes nothing but the time of measuring on a second run', function (): void {
     nearStore(1, 900);
     nearStore(2, 1100);
@@ -336,6 +346,13 @@ it('stops on time and goes on with the next website the next run', function (): 
     app(PlatformSettings::class)->put('site_limits', 'measured', ['at' => '2026-01-01T00:00:00+00:00']);
     $this->artisan('sites:measure-limits', ['--minutes' => '1'])->expectsOutputToContain('Time was up')->assertSuccessful();
     expect(nearMeasuredAt())->not->toBe('2026-01-01T00:00:00+00:00');
+
+    // cut short after a closed website alone: nothing was measured, the time stays
+    app(PlatformSettings::class)->put('site_limits', 'measured', ['at' => '2026-01-01T00:00:00+00:00']);
+    Cache::forget(SiteTurns::cursorKey('sites:measure-limits'));
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['deleted_at' => '2026-01-01 00:00:00+00']);
+    $this->artisan('sites:measure-limits', ['--minutes' => '1'])->expectsOutputToContain('Time was up')->assertSuccessful();
+    expect(nearMeasuredAt())->toBe('2026-01-01T00:00:00+00:00');
 });
 
 it('costs the same few statements for every website', function (): void {
