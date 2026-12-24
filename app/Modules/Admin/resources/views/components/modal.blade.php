@@ -10,6 +10,7 @@
     'alert' => false,
     'describedby' => null,
     'dismiss' => null,
+    'work' => false,
 ])
 @php
     // Self-contained per-instance modal. $trigger opens it; Escape / backdrop / close button
@@ -55,6 +56,10 @@
     // `compact`: the sheet below 600px stops at 90% of the screen's height (default 92%). `alert`: the
     // dialog is a question that must be answered or dismissed, so it is an alertdialog. `describedby`
     // names the element inside that says what the dialog is about (read out with its title).
+    // `work`: a form dialog that holds a piece of work of several steps (the writing panel): the height of
+    // the screen, the whole screen below 600px, 880px wide or, while its Alpine `wide` is true, the whole
+    // width. It takes three more slots: `lead` (the icon before the title), `tools` (what stands before the ✕)
+    // and `bar` (a row under the header that does not scroll); its footer is drawn as it is written.
     $sheetMax = $compact ? 'max-h-[90dvh]' : 'max-h-[92dvh]';
     $dialogRole = $alert ? 'alertdialog' : 'dialog';
 @endphp
@@ -71,27 +76,37 @@
     @endisset
 
     @if ($form)
-        <div x-show="open" x-cloak class="fixed inset-0 z-90 flex items-end justify-center min-[600px]:items-center min-[600px]:p-4">
+        <div x-show="open" x-cloak @class(['fixed inset-0 z-90 flex items-end justify-center min-[600px]:items-center min-[600px]:p-4', 'min-[600px]:p-4.5' => $work])>
             <div x-show="open" x-transition.opacity @click="hide()" class="absolute inset-0 bg-gray-900/45"></div>
 
             <div x-show="open" x-transition x-trap="open"
                  role="{{ $dialogRole }}" aria-modal="true" aria-labelledby="{{ $tid }}" @if ($describedby) aria-describedby="{{ $describedby }}" @endif
-                 class="relative flex {{ $sheetMax }} w-full flex-col rounded-t-xl bg-surface shadow-lg min-[600px]:max-h-[calc(100dvh-2rem)] {{ $sheetBox }} min-[600px]:rounded-md">
-                <div class="flex items-start gap-3 border-b border-border px-5 py-4">
+                 @if ($work) x-bind:class="wide ? '' : 'min-[600px]:max-w-220'" @endif
+                 @class([
+                     'relative flex w-full flex-col bg-surface shadow-lg',
+                     'h-full overflow-hidden min-[600px]:rounded-md' => $work,
+                     $sheetMax.' rounded-t-xl min-[600px]:max-h-[calc(100dvh-2rem)] '.$sheetBox.' min-[600px]:rounded-md' => ! $work,
+                 ])>
+                <div @class(['flex items-start border-b border-border', 'gap-3 px-5 py-4' => ! $work, 'flex-wrap gap-2.5 px-3 py-2.5 min-[600px]:px-4 min-[600px]:py-3' => $work])>
+                    {{ $lead ?? '' }}
                     <div class="min-w-0 flex-1">
-                        <h2 id="{{ $tid }}" class="m-0 text-[calc(1.125rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong [overflow-wrap:anywhere]">{{ $heading ?? $title }}</h2>
+                        <h2 id="{{ $tid }}" @class(['m-0 font-semibold leading-snug text-text-strong [overflow-wrap:anywhere]', 'text-[calc(1.125rem+var(--user-text-boost))]' => ! $work, 'text-body' => $work])>{{ $heading ?? $title }}</h2>
                         @if ($subtitle)
                             <p class="m-0 mt-1 text-small text-text-muted [overflow-wrap:anywhere]">{{ $subtitle }}</p>
                         @endif
                     </div>
+                    {{ $tools ?? '' }}
                     <x-bs-admin::button variant="ghost" color="primary" icon @click="hide()" :title="__('admin.close')" :aria-label="$closeLabel ?? __('admin.dismiss')">
                         <x-bs-admin::icon name="ri-close" class="size-5" />
                     </x-bs-admin::button>
                 </div>
-                <div class="flex min-h-0 flex-1 flex-col gap-3.5 overflow-auto px-5 py-4">{{ $slot }}</div>
-                @isset($footer)
+                {{ $bar ?? '' }}
+                <div @class(['flex min-h-0 flex-1 flex-col gap-3.5 overflow-auto', 'px-5 py-4' => ! $work, '@container p-4' => $work])>{{ $slot }}</div>
+                @if ($work)
+                    {{ $footer ?? '' }}
+                @elseif (isset($footer))
                     <div class="flex flex-wrap justify-end gap-2 border-t border-border px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] max-[599.98px]:flex-col-reverse max-[599.98px]:*:w-full">{{ $footer }}</div>
-                @endisset
+                @endif
             </div>
         </div>
     @else

@@ -56,6 +56,7 @@ use App\Modules\Admin\Livewire\EmailOtpChallenge;
 use App\Modules\Admin\Livewire\EmailRecentMail;
 use App\Modules\Admin\Livewire\EmailSettings;
 use App\Modules\Admin\Livewire\EmailTemplates;
+use App\Modules\Admin\Livewire\Entries\AiPostWriter;
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Livewire\Entries\Index as EntriesIndex;
 use App\Modules\Admin\Livewire\Entries\ReviewChanges;
@@ -319,6 +320,7 @@ final class AdminServiceProvider extends ServiceProvider
             ? static fn (string $html): string => CompactListHtml::apply($html)
             : null);
         Livewire::component('admin.entries.editor', Editor::class);
+        Livewire::component('admin.entries.ai-post-writer', AiPostWriter::class);
         Livewire::component('admin.entries.review-changes', ReviewChanges::class);
         Livewire::component('admin.users.index', UsersIndex::class);
         Livewire::component('admin.roles.index', RolesIndex::class);

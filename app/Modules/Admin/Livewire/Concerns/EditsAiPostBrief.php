@@ -1,0 +1,127 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Admin\Livewire\Concerns;
+
+use App\Modules\Admin\Support\Ai\AiPostBriefForm;
+use App\Modules\Admin\Support\Ai\AiPostDrafts;
+use App\Modules\Admin\Support\Ai\SiteTranslationBrief;
+use App\Modules\Admin\Support\Locales;
+use App\Modules\Shared\Ai\Writing\PostBrief;
+use App\Modules\Shared\Ai\Writing\PostBriefLimits;
+use App\Modules\Shared\Ai\Writing\PostKind;
+use App\Modules\Shared\Support\Cast;
+
+/**
+ * The brief step of the writing panel. Its fields are the browser's until start(): every read of them goes
+ * through AiPostBriefForm, and AiPostDrafts::start() refuses what is over a limit, with the text left as typed.
+ *
+ * @phpstan-import-type Form from AiPostBriefForm
+ */
+trait EditsAiPostBrief
+{
+    /** @var Form */
+    public array $form = [];
+
+    public string $keywordDraft = '';
+
+    public string $materialDraft = '';
+
+    /** Whether the part for own material is open. */
+    public bool $more = false;
+
+    /** One choice of the brief; a value that is not on its list leaves the kind's own. */
+    public function choose(string $field, string $value): void
+    {
+        $form = AiPostBriefForm::read($this->form);
+        if ($field === 'kind') {
+            $kind = PostKind::tryFrom($value);
+            $this->form = $kind === null ? $form : AiPostBriefForm::withKind($form, $kind);
+        } elseif (in_array($field, ['audience', 'tone', 'length'], true)) {
+            $this->form = AiPostBriefForm::read([...$form, $field => $value]);
+        }
+    }
+
+    /** Tick or untick a part (`extras`) or a style rule (`rules`). */
+    public function toggle(string $list, string $value): void
+    {
+        if (! in_array($list, ['extras', 'rules'], true)) {
+            return;
+        }
+        $form = AiPostBriefForm::read($this->form);
+        $has = in_array($value, $form[$list], true);
+        $this->form = AiPostBriefForm::read([...$form, $list => $has ? array_values(array_diff($form[$list], [$value])) : [...$form[$list], $value]]);
+    }
+
+    public function addKeyword(): void
+    {
+        $this->form = AiPostBriefForm::withKeyword(AiPostBriefForm::read($this->form), $this->keywordDraft);
+        $this->keywordDraft = '';
+    }
+
+    public function addMaterial(): void
+    {
+        $this->form = AiPostBriefForm::withMaterial(AiPostBriefForm::read($this->form), $this->materialDraft);
+        $this->materialDraft = '';
+    }
+
+    /** Take entry $at (from 0) out of the further keywords, the links or the reference texts. */
+    public function drop(string $list, int $at): void
+    {
+        if (! in_array($list, ['further', 'links', 'references'], true)) {
+            return;
+        }
+        $form = AiPostBriefForm::read($this->form);
+        $form[$list] = array_values(array_diff_key($form[$list], [$at => true]));
+        $this->form = AiPostBriefForm::read($form);
+    }
+
+    /** Start the topic from the post's title when nothing was typed. */
+    private function seedTopic(bool $always = false): void
+    {
+        $form = AiPostBriefForm::read($this->form);
+        if ($always || trim($form['topic']) === '') {
+            $this->form = [...$form, 'topic' => trim($this->title)];
+        }
+    }
+
+    private function brief(): PostBrief
+    {
+        $site = app(SiteTranslationBrief::class)->site($this->locale, $this->locale);
+        // the website's own lines are cut to their limit: the person cannot shorten them here
+        $most = PostBriefLimits::configured()->aboutLine;
+        $about = array_values(array_filter(
+            array_map(static fn (?string $line): string => mb_substr($line ?? '', 0, $most), [$site['tagline'], $site['about']]),
+            static fn (string $line): bool => $line !== '',
+        ));
+
+        return AiPostBriefForm::brief($this->form, $this->locale, $site['brand'], $about);
+    }
+
+    /**
+     * What the brief's view shows beside the form.
+     *
+     * @return array<string, mixed>
+     */
+    private function briefData(): array
+    {
+        $form = AiPostBriefForm::read($this->form);
+        $brief = AiPostBriefForm::brief($form, $this->locale);
+
+        return [
+            'form' => $form,
+            'kind' => $brief->kind,
+            'brand' => app(SiteTranslationBrief::class)->site($this->locale, $this->locale)['brand'],
+            'languageName' => Locales::label($this->locale),
+            'fromTitle' => trim($this->title) !== '' && trim($form['topic']) === trim($this->title),
+            'summary' => implode(' · ', array_filter([
+                trim($form['notes']) !== '' ? Cast::string(__('entries.write_ai.more_notes')) : '',
+                ($count = count($form['links']) + count($form['references'])) > 0 ? Cast::string(__('entries.write_ai.more_refs', ['n' => $count])) : '',
+                Cast::string(__('entries.write_ai.more_rules', ['n' => count($form['rules'])])),
+            ])),
+            'outlinePrice' => AiPostDrafts::outlineWords(),
+            'price' => AiPostDrafts::estimate($brief),
+        ];
+    }
+}

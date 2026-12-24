@@ -1,0 +1,472 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Admin\Livewire\Entries;
+
+use App\Modules\Admin\Livewire\Concerns\EditsAiPostBrief;
+use App\Modules\Admin\Livewire\Concerns\EditsAiPostOutline;
+use App\Modules\Admin\Livewire\Concerns\WritesAiPost;
+use App\Modules\Admin\Support\Ai\AiPostBriefForm;
+use App\Modules\Admin\Support\Ai\AiPostDrafts;
+use App\Modules\Admin\Support\Ai\AiPostDraftStatus;
+use App\Modules\Admin\Support\Ai\AiWordQuota;
+use App\Modules\Admin\Support\Ai\AiWordsShort;
+use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Routing\SectionResolver;
+use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Cms\Support\LegalDocumentSection;
+use App\Modules\Cms\Support\SectionWrites;
+use App\Modules\Identity\Models\User;
+use App\Modules\Shared\Support\Cast;
+use Illuminate\Contracts\View\View;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\On;
+use Livewire\Attributes\Reactive;
+use Livewire\Component;
+
+/**
+ * The panel of «Trợ lý viết bài» for one post and language: the brief, the outline, the draft. Every read and
+ * write goes through AiPostDrafts, which asks who may in each call; nothing here changes a post.
+ *
+ *  - The host mounts it once and keeps it mounted, so what was typed stays when the panel is closed. The browser
+ *    event `ai-writer-open` shows it. Closed, it draws and reads nothing.
+ *  - The host hands over the title, the chosen category (its ulid) and the fields that hold text; the browser
+ *    cannot change them. The category of a post not saved yet is asked again before every start.
+ *  - $seen is the state of the draft this person was last shown, and is what every action names. It moves only
+ *    when that state is drawn in the same answer, so a draft that went on elsewhere is shown, never overwritten.
+ *  - What the browser sends (the form, the rows) is read into shape before it is used or drawn.
+ *
+ * @phpstan-import-type View from AiPostDrafts as DraftView
+ * @phpstan-import-type Result from AiPostDrafts
+ */
+class AiPostWriter extends Component
+{
+    use EditsAiPostBrief;
+    use EditsAiPostOutline;
+    use WritesAiPost;
+
+    /** Polls that still found the draft queued before the panel says that many people are using the writer. */
+    private const int BUSY_AFTER = 3;
+
+    /** The post's ulid; null: a post not saved yet. */
+    #[Locked]
+    public ?string $ulid = null;
+
+    #[Locked]
+    public string $locale = 'vi';
+
+    #[Reactive]
+    public string $title = '';
+
+    /** The ulid of the category chosen for the post. */
+    #[Reactive]
+    public ?string $category = null;
+
+    /** @var list<string> the fields of the post that already hold text: title, excerpt, body */
+    #[Reactive]
+    public array $filled = [];
+
+    public bool $shown = false;
+
+    /** brief · outline · draft */
+    #[Locked]
+    public string $step = 'brief';
+
+    /** A draft from an earlier time is there and the person has not said yet what to do with it. */
+    #[Locked]
+    public bool $asks = false;
+
+    /** @var array{ulid: string, run: int, status: string, words_charged: int}|null */
+    #[Locked]
+    public ?array $seen = null;
+
+    #[Locked]
+    public int $queued = 0;
+
+    /** Why there is nothing to write with: the kind of the card (plan · other) and its sentence. */
+    #[Locked]
+    public string $refusal = '';
+
+    #[Locked]
+    public string $refusalText = '';
+
+    /** What the server answered to the last action when it was not done. */
+    #[Locked]
+    public string $notice = '';
+
+    /** @var array{field: string, text: string, row: string|null}|null the field the notice is about */
+    #[Locked]
+    public ?array $problem = null;
+
+    /** @var DraftView|null the draft as this request read it */
+    private ?array $draft = null;
+
+    public function mount(): void
+    {
+        $this->form = AiPostBriefForm::blank();
+    }
+
+    #[On('ai-writer-open')]
+    public function open(): void
+    {
+        $user = $this->user();
+        $this->shown = true;
+        $this->say('');
+        $view = $this->drafts()->open($user, $this->entryId(), $this->locale);
+        if ($view !== null) {
+            $this->refusal = '';
+            // the draft the person left open a moment ago goes on; one from another time is asked about first
+            $this->asks = $this->seen === null || $this->asks || $this->seen['ulid'] !== $view['ulid'];
+            if ($this->asks) {
+                $this->saw($view);
+            } elseif ($this->step !== 'brief') {
+                $this->show($view);
+            }
+
+            return;
+        }
+        $this->forget();
+        $this->refused($user);
+        $this->seedTopic();
+    }
+
+    /** Close the panel: the draft stays, and so does what was typed here. */
+    public function shut(): void
+    {
+        $this->keepOutline();
+        $this->shown = false;
+    }
+
+    /** «Tiếp tục bản nháp», and the way back from the brief to the draft it would replace. */
+    public function resumeDraft(): void
+    {
+        $this->say('');
+        $this->reload();
+    }
+
+    /** «Bắt đầu bài mới»: an empty brief. The draft there is cleared only by start(), under its lock. */
+    public function startOver(): void
+    {
+        $this->say('');
+        $this->asks = false;
+        $this->step = 'brief';
+        $this->form = AiPostBriefForm::blank();
+        $this->refused($this->user());
+        $this->seedTopic(true);
+    }
+
+    /** A step of the head: back to one passed, or forward again to the draft that is there. */
+    public function goTo(string $step): void
+    {
+        if (! in_array($step, $this->reachable(), true)) {
+            return;
+        }
+        $this->say('');
+        if ($step !== 'brief') {
+            $this->reload();
+            if ($step === 'outline' && $this->canEditOutline()) {
+                $this->step = 'outline';
+            }
+
+            return;
+        }
+        $this->keepOutline();
+        if (trim(Cast::string($this->form['topic'] ?? '')) === '') {
+            $brief = $this->draft()['brief'] ?? null;
+            $this->form = $brief === null ? $this->form : AiPostBriefForm::fromStorage($brief);
+        }
+        $this->step = 'brief';
+    }
+
+    /** The outline is asked for: a draft starts. */
+    public function start(): void
+    {
+        if ($this->step !== 'brief' || $this->asks) {
+            return;
+        }
+        $user = $this->user();
+        $this->addKeyword();
+        $this->addMaterial();
+        $why = $this->filingRefusal($user);
+        if ($why !== null) {
+            $this->say($why);
+
+            return;
+        }
+        $result = $this->drafts()->start($user, $this->brief(), $this->entryId(), $this->seen);
+        if (! $result['ok'] && $result['draft'] !== null && self::state($result['draft']) === $this->seen) {
+            // refused with the person's own draft as they know it: they stay at what they typed
+            $this->answer($result);
+
+            return;
+        }
+        $this->take($result);
+    }
+
+    /** ⌘/Ctrl + Enter: the main button of the step. */
+    public function runStep(): void
+    {
+        match (true) {
+            ! $this->shown || $this->asks || $this->refusal !== '' => null,
+            $this->step === 'brief' => $this->start(),
+            $this->step === 'outline' => $this->write(),
+            default => null,
+        };
+    }
+
+    /** While a step waits or runs: read the draft, and draw only when something in it changed. */
+    public function poll(): void
+    {
+        $seen = $this->seen;
+        if ($seen === null || ! $this->shown || $this->asks || $this->step === 'brief' || ! $this->isActive()) {
+            $this->skipRender();
+
+            return;
+        }
+        $view = $this->drafts()->open($this->user(), $this->entryId(), $this->locale);
+        if ($view === null) {
+            $this->forget();
+            $this->say(AiPostDrafts::sentence('gone'));
+
+            return;
+        }
+        if (self::state($view) !== $seen) {
+            $other = $view['ulid'] !== $seen['ulid'] || $view['run'] !== $seen['run'];
+            $this->show($view);
+            $this->say($other ? AiPostDrafts::sentence('changed') : '');
+
+            return;
+        }
+        $waits = in_array($view['status'], [AiPostDraftStatus::OutlineQueued->value, AiPostDraftStatus::Queued->value], true);
+        $this->queued = $waits ? min(self::BUSY_AFTER + 1, $this->queued + 1) : 0;
+        if ($this->queued !== self::BUSY_AFTER) {
+            $this->skipRender();
+        }
+    }
+
+    public function render(): View
+    {
+        if (! $this->shown) {
+            return view('admin::livewire.entries.ai-post-writer', ['open' => false]);
+        }
+        $draft = $this->asks || $this->refusal !== '' || $this->step === 'brief' ? null : $this->draft();
+        if ($draft === null && ! $this->asks && $this->step !== 'brief') {
+            $this->forget();
+            $this->say(AiPostDrafts::sentence('gone'));
+        }
+        $this->form = AiPostBriefForm::read($this->form);
+        $state = app(AiWordQuota::class)->state();
+        $mayBuy = AiWordsShort::mayBuy();
+
+        return view('admin::livewire.entries.ai-post-writer', [
+            'open' => true,
+            'draft' => $draft,
+            'quota' => AiWordQuota::labels($state),
+            'left' => $state['left'],
+            'reachable' => $this->reachable(),
+            'active' => $this->isActive(),
+            'busy' => $this->queued >= self::BUSY_AFTER,
+            'mayBuy' => $mayBuy,
+            'plansUrl' => $mayBuy && Gate::allows('settings.manage') ? route('admin.settings.plan-usage') : null,
+            ...($this->step === 'brief' ? $this->briefData() : []),
+            ...($this->step === 'outline' ? $this->outlineData() : []),
+        ]);
+    }
+
+    /**
+     * Keep an answer of AiPostDrafts: its draft is shown, whoever changed it, with the server's sentence.
+     *
+     * @param  Result  $result
+     * @param  bool  $sameRows  the rows on screen are the ones just sent, and stay
+     */
+    private function take(array $result, bool $sameRows = false): void
+    {
+        $gone = ! $result['ok'] && $result['draft'] === null && $result['message'] === AiPostDrafts::sentence('gone');
+        if ($result['draft'] !== null) {
+            $this->show($result['draft'], $sameRows);
+        } elseif ($gone) {
+            $this->forget();
+        }
+        $this->answer($result);
+    }
+
+    /** @param  Result  $result */
+    private function answer(array $result): void
+    {
+        $this->say($result['ok'] ? '' : $result['message']);
+        $problem = $result['problem'];
+        if ($problem === null) {
+            return;
+        }
+        $values = ['limit' => number_format((int) $problem->limit, 0, ',', '.'), 'given' => number_format((int) $problem->given, 0, ',', '.')];
+        $own = 'entries.write_ai.bad_'.str_replace('.', '_', $problem->field).'_'.$problem->fault->value;
+        $text = Cast::string(__($own, $values));
+        $text = $text === $own ? Cast::string(__('entries.write_ai.bad_'.$problem->fault->value, $values)) : $text;
+        $row = $problem->row === null ? null : ($this->order[$problem->row] ?? null);
+        $this->problem = ['field' => $problem->field, 'text' => $text, 'row' => $row];
+        if (in_array($problem->field, ['notes', 'links', 'references'], true)) {
+            $this->more = true;
+        }
+    }
+
+    /** @param  DraftView  $view */
+    private function show(array $view, bool $sameRows = false): void
+    {
+        $this->asks = false;
+        $this->refusal = '';
+        $moved = $this->seen === null || $this->seen['ulid'] !== $view['ulid'] || $this->seen['run'] !== $view['run'];
+        $this->saw($view);
+        $this->step = $view['rows'] === [] || $view['status'] === AiPostDraftStatus::Outlined->value ? 'outline' : 'draft';
+        if ($this->rows === [] || ($moved && ! $sameRows)) {
+            $this->loadRows($view['rows']);
+        }
+    }
+
+    /** @param  DraftView  $view */
+    private function saw(array $view): void
+    {
+        $this->draft = $view;
+        $state = self::state($view);
+        if ($state !== $this->seen) {
+            $this->queued = 0;
+        }
+        $this->seen = $state;
+    }
+
+    /** The draft as it is now, whatever changed it. */
+    private function reload(): void
+    {
+        $view = $this->drafts()->open($this->user(), $this->entryId(), $this->locale);
+        if ($view === null) {
+            $this->forget();
+            $this->say(AiPostDrafts::sentence('gone'));
+
+            return;
+        }
+        $this->show($view);
+    }
+
+    /** There is no draft any more: back to the brief, with what was typed. */
+    private function forget(): void
+    {
+        $this->draft = null;
+        $this->seen = null;
+        $this->asks = false;
+        $this->queued = 0;
+        $this->step = 'brief';
+        $this->loadRows([]);
+    }
+
+    /** @return DraftView|null */
+    private function draft(): ?array
+    {
+        if ($this->draft === null && $this->seen !== null) {
+            $view = $this->drafts()->open($this->user(), $this->entryId(), $this->locale);
+            if ($view !== null && self::state($view) !== $this->seen) {
+                $this->show($view);
+                $this->say(AiPostDrafts::sentence('changed'));
+            }
+            $this->draft = $view;
+        }
+
+        return $this->draft;
+    }
+
+    /** Whether a person may write this post at all, as the card drawn instead of the brief. */
+    private function refused(User $user): void
+    {
+        $code = $this->drafts()->refusal($user, $this->entryId());
+        $this->refusalText = $code !== null ? AiPostDrafts::sentence($code) : ($this->filingRefusal($user) ?? '');
+        $this->refusal = match (true) {
+            $code === 'plan' => 'plan',
+            $this->refusalText !== '' => 'other',
+            default => '',
+        };
+    }
+
+    /**
+     * Why a post not saved yet may not be written for the category chosen: AiPostDrafts knows a saved post's
+     * category only. Null for a saved post.
+     */
+    private function filingRefusal(User $user): ?string
+    {
+        if ($this->ulid !== null) {
+            return null;
+        }
+        $category = $this->category === null ? null
+            : Taxonomy::query()->where('vocabulary', 'post_cat')->where('ulid', $this->category)->first();
+        $scopes = app(CategoryScopes::class);
+        if (! $scopes->coversId($user, $category?->id)) {
+            return $scopes->refusal($user);
+        }
+        if ($category === null) {
+            return $this->category === null ? null : Cast::string(__('entries.write_ai.err_category'));
+        }
+        if ((app(SectionResolver::class)->forCategory($category)['key'] ?? null) === LegalDocumentSection::KEY) {
+            return AiPostDrafts::sentence('legal');
+        }
+
+        return app(SectionWrites::class)->filingRefusal(null, [$category->id]);
+    }
+
+    /** @return list<string> the steps the head may lead to from here */
+    private function reachable(): array
+    {
+        if ($this->asks || $this->refusal !== '') {
+            return [];
+        }
+        if ($this->seen === null) {
+            return ['brief'];
+        }
+        $rest = ! $this->isActive();
+
+        return match ($this->step) {
+            'brief' => ['brief', 'outline'],
+            'outline' => $rest ? ['brief', 'outline'] : ['outline'],
+            default => ! $rest ? ['draft'] : ($this->canEditOutline() ? ['brief', 'outline', 'draft'] : ['brief', 'draft']),
+        };
+    }
+
+    private function isActive(): bool
+    {
+        return AiPostDraftStatus::tryFrom($this->seen['status'] ?? '')?->isActive() === true;
+    }
+
+    private function say(string $notice): void
+    {
+        $this->notice = $notice;
+        $this->problem = null;
+    }
+
+    /** The post's id: null for one not saved yet, 0 (no post has it) for one that is gone or another website's. */
+    private function entryId(): ?int
+    {
+        return $this->ulid === null ? null : Cast::int(Entry::query()->where('ulid', $this->ulid)->value('id'));
+    }
+
+    /**
+     * @param  DraftView  $view
+     * @return array{ulid: string, run: int, status: string, words_charged: int}
+     */
+    private static function state(array $view): array
+    {
+        return ['ulid' => $view['ulid'], 'run' => $view['run'], 'status' => $view['status'], 'words_charged' => $view['words_charged']];
+    }
+
+    private function drafts(): AiPostDrafts
+    {
+        return app(AiPostDrafts::class);
+    }
+
+    private function user(): User
+    {
+        $user = Auth::user();
+        abort_unless($user instanceof User, 403);
+
+        return $user;
+    }
+}

@@ -1,0 +1,73 @@
+@php
+    // The writing panel's frame: the shared dialog in its working size, the steps under its header, one view
+    // per step, one row of actions. Closed, the dialog stays in the page empty, so the way back to the button
+    // that opened it is kept. The quality dialog stands beside it, not in it: Escape closes the top one only.
+    $icon = 'size-(--icon-sm) shrink-0';
+    $steps = ['brief', 'outline', 'draft'];
+    $at = array_search($step, $steps, true);
+    $isBrief = $open && $refusal === '' && ! $asks && $step === 'brief';
+@endphp
+<div x-data="{ wide: false, rules: false }" data-ai-writer
+     x-on:keydown.window="if ($event.key === 'Enter' && ($event.ctrlKey || $event.metaKey) && ! $event.isComposing && ! $event.repeat && $wire.shown && ! rules) { $event.preventDefault(); $wire.runStep(); }">
+    <x-bs-admin::modal work model="shown" dismiss="shut" :title="__('entries.write_ai.title')"
+                       :subtitle="__('entries.write_ai.context', ['title' => trim($title) !== '' ? $title : __('entries.write_ai.new_post')])"
+                       :close-label="__('entries.write_ai.close_label')">
+        <x-slot:lead>
+            <span class="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary-soft text-primary-text"><x-bs-admin::icon name="ri-quill-pen" class="size-(--icon-md)" /></span>
+        </x-slot:lead>
+        @if ($open)
+            <x-slot:tools>
+                <div class="flex flex-wrap items-center gap-2 max-[599.98px]:order-last max-[599.98px]:w-full">
+                    <x-bs-admin::button variant="outline" color="neutral" size="sm" x-on:click="rules = true" :title="__('entries.write_ai.quality_tip')" aria-haspopup="dialog">
+                        <x-bs-admin::icon name="ri-file-shield-2" :class="$icon" />{{ __('entries.write_ai.quality') }}
+                    </x-bs-admin::button>
+                    <span data-aw-quota title="{{ $quota['quotaTip'] }}" @class(['inline-flex items-center gap-1 whitespace-nowrap text-caption font-semibold', 'text-text-muted' => ! $quota['low'], 'text-warning-text' => $quota['low']])>
+                        <x-bs-admin::icon name="ri-sparkling-2" :class="$icon" />{{ $quota['quota'] }}<span class="sr-only">. {{ $quota['quotaTip'] }}</span>
+                    </span>
+                </div>
+                <x-bs-admin::button variant="ghost" color="primary" icon class="max-[599.98px]:hidden" x-on:click="wide = ! wide"
+                                    :title="__('entries.write_ai.widen')" x-bind:title="wide ? {{ \Illuminate\Support\Js::from(__('entries.write_ai.narrow')) }} : {{ \Illuminate\Support\Js::from(__('entries.write_ai.widen')) }}"
+                                    :aria-label="__('entries.write_ai.widen')" x-bind:aria-label="wide ? {{ \Illuminate\Support\Js::from(__('entries.write_ai.narrow')) }} : {{ \Illuminate\Support\Js::from(__('entries.write_ai.widen')) }}">
+                    <x-bs-admin::icon name="ri-fullscreen" class="size-5" x-show="! wide" />
+                    <x-bs-admin::icon name="ri-fullscreen-exit" class="size-5" x-show="wide" x-cloak />
+                </x-bs-admin::button>
+            </x-slot:tools>
+            <x-slot:bar>
+                <nav aria-label="{{ __('entries.write_ai.steps') }}" class="shrink-0 overflow-x-auto border-b border-border bg-surface-muted px-3 py-2 min-[600px]:px-4">
+                    <ol class="m-0 flex list-none items-center gap-1 p-0">
+                        @foreach ($steps as $i => $name)
+                            @php($can = $name !== $step && in_array($name, $reachable, true))
+                            <li class="flex items-center gap-1">
+                                <button type="button" wire:click="goTo('{{ $name }}')" @disabled(! $can && $name !== $step) @if ($name === $step) aria-current="step" @endif
+                                        title="{{ __('entries.write_ai.step_'.$name.'_tip') }}"
+                                        @class(['hit-area inline-flex min-h-control-row items-center gap-1.5 whitespace-nowrap rounded px-2 text-caption', 'bg-primary-soft font-semibold text-primary-text' => $name === $step, 'font-medium text-text hover:bg-surface-hover' => $can, 'font-medium text-text-muted' => ! $can && $name !== $step])>
+                                    <span aria-hidden="true" @class(['flex size-[calc(1.125rem+var(--user-text-boost))] items-center justify-center rounded-full font-bold', 'bg-admin-primary text-white' => $name === $step, 'bg-success-soft text-success-text' => $i < $at, 'bg-surface-hover text-text-muted' => $i > $at])>{{ $i + 1 }}</span>{{ __('entries.write_ai.step_'.$name) }}
+                                </button>
+                                @if (! $loop->last)<x-bs-admin::icon name="ri-arrow-right-s" class="size-(--icon-sm) shrink-0 text-text-muted" />@endif
+                            </li>
+                        @endforeach
+                    </ol>
+                </nav>
+            </x-slot:bar>
+            <x-slot:footer>
+                @includeWhen($refusal === '' && ! $asks, 'admin::livewire.entries.partials.ai-writer.foot')
+            </x-slot:footer>
+
+            @if ($notice !== '' && ($problem === null || in_array($problem['field'], ['language', 'extras', 'about', 'total', 'outline', 'outline.part', 'outline.words'], true)))
+                <x-bs-admin::alert color="warning" icon="ri-error-warning" data-aw-notice>{{ $problem['text'] ?? $notice }}</x-bs-admin::alert>
+            @endif
+            @include('admin::livewire.entries.partials.ai-writer.card')
+            @if ($isBrief)
+                @include('admin::livewire.entries.partials.ai-writer.brief')
+            @elseif ($refusal === '' && ! $asks && $step === 'outline' && $order !== [])
+                @include('admin::livewire.entries.partials.ai-writer.outline')
+            @elseif ($refusal === '' && ! $asks && $step === 'draft')
+                @include('admin::livewire.entries.partials.ai-writer.draft')
+            @endif
+            @if ($active)
+                <span wire:poll.2500ms.visible="poll" wire:key="aw-poll" class="block h-px shrink-0" aria-hidden="true"></span>
+            @endif
+        @endif
+    </x-bs-admin::modal>
+    @include('admin::livewire.entries.partials.ai-writer.quality')
+</div>
