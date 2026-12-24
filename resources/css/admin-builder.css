@@ -828,7 +828,7 @@ body.sorting .pb-rows__end {
 }
 
 /* a block's parts under its row (board 27:574): inside the row's own item, so they go with it when it is
-   dragged; the row's frame and tint stay on its first line. Gone while a row is dragged */
+   dragged; the row's frame and tint stay on its name. Gone while a row is dragged */
 .pb-row:has(> .pb-kids) {
     position: relative;
     isolation: isolate;
@@ -836,17 +836,32 @@ body.sorting .pb-rows__end {
 }
 
 .pb-row:has(> .pb-kids):not(.sortable-ghost) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
     border-color: transparent;
     background: none;
 
+    /* the frame: around the handle and the name, as tall as the name's own lines */
     &::before {
         content: '';
-        position: absolute;
-        inset: -1px -1px auto;
+        grid-area: 1 / 1 / 2 / -1;
+        align-self: stretch;
         z-index: -1;
-        height: calc(var(--spacing-control-row) + 2px);
+        margin: -1px;
         border: 1px solid transparent;
         border-radius: 7px;
+    }
+
+    & > .pb-row__h {
+        grid-area: 1 / 1;
+    }
+
+    & > .pb-row__b {
+        grid-area: 1 / 2;
+    }
+
+    & > :is(.pb-act, .pb-kids) {
+        grid-column: 1 / -1;
     }
 
     &:hover::before {
