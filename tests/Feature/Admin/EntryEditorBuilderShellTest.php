@@ -417,10 +417,15 @@ it('has every word of the builder in the four languages, with the same placehold
     $load = fn (string $l): array => json_decode((string) file_get_contents(lang_path($l.'.json')), true);
     $vi = array_filter($load('vi'), fn (string $k): bool => str_starts_with($k, 'entries.pb.') || str_starts_with($k, 'entries.block_desc.'), ARRAY_FILTER_USE_KEY);
     $holes = function (string $s): array {
-        preg_match_all('/:([a-z_]+)/', $s, $m);
-        sort($m[1]);
+        // a counted text has a form for one and a form for many: each form must hold the same placeholders
+        $forms = array_map(function (string $form): array {
+            preg_match_all('/:([a-z_]+)/', $form, $m);
+            sort($m[1]);
 
-        return $m[1];
+            return $m[1];
+        }, explode('|', $s));
+
+        return count(array_unique(array_map('serialize', $forms))) === 1 ? $forms[0] : ['the forms differ', $s];
     };
 
     expect(count($vi))->toBeGreaterThan(90);
