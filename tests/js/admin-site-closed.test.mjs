@@ -115,6 +115,29 @@ test('a 403 without a reader, or another status, is left as it was; an unknown w
     g.destroy();
 });
 
+test('while the box is up no toast lies over it; before it, once closed and after it a toast shows as ever', () => {
+    const { g } = box();
+    const shown = [];
+    const show = (event) => shown.push(event.detail.text);
+    listen('bs-toast', show); // where sweet-toast.js listens
+    const toast = (text, on = document) => on.dispatchEvent(new CustomEvent('bs-toast', { detail: { text }, bubbles: on !== document }));
+    toast('before');
+    touch();
+    refused(click);
+    toast('refused');
+    toast('refused in a view', document.getElementById('save')); // Alpine's $dispatch
+    g.close();
+    toast('closed');
+    window.dispatchEvent(new CustomEvent('bs-site-open'));
+    toast('open again');
+    touch();
+    refused(click);
+    g.destroy();
+    toast('gone');
+    assert.deepEqual(shown, ['before', 'closed', 'open again', 'gone']);
+    document.removeEventListener('bs-toast', show);
+});
+
 test('with no box on the page, Livewire keeps its own', () => {
     assert.equal(refused(click), false);
 });

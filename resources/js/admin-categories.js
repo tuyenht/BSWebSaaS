@@ -1334,7 +1334,7 @@ window.Alpine.data('bsCategories', (cfg) => {
                 r = await this.$wire.save(cfg.section, P.key, P.mode === 'add' ? d.parent || null : null, data);
             } catch {
                 P.saving = false;
-                P.err = 'network';
+                P.err = window.bsClosedRefusal ? null : 'network'; // a website no longer open: the page's box says so
                 P.again = again;
                 tell('stay');
                 return;

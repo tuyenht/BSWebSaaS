@@ -669,12 +669,21 @@ export function siteClosed() {
                 this.refused(event.detail);
             };
             const onOpen = () => this.opened();
+            // The screen's own word on the refused request («not translated, try again later») would lie over
+            // the box and tell the same refusal another way. The capture runs before what shows the toast.
+            const onToast = (event) => {
+                if (this.kind !== null && !this.shut) {
+                    event.stopImmediatePropagation();
+                }
+            };
             window.addEventListener('bs-site-closed', onRefused);
             window.addEventListener('bs-site-open', onOpen);
+            window.addEventListener('bs-toast', onToast, true);
             this.destroy = () => {
                 window.clearTimeout(this._saidTimer);
                 window.removeEventListener('bs-site-closed', onRefused);
                 window.removeEventListener('bs-site-open', onOpen);
+                window.removeEventListener('bs-toast', onToast, true);
             };
         },
 

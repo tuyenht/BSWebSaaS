@@ -69,8 +69,9 @@ final readonly class EnforceSupportSession
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
-        // a tab left open on a website that stopped being open: its update is told so, for the page's own box
-        $closed = $why === 'site_inactive' && $request->hasHeader('X-Livewire') ? [AdminErrorPages::SITE_CLOSED_HEADER => 'closed'] : [];
+        // a tab left open on a website that stopped being open: its update, or its editor's «I am here», is told
+        // so, for the page's own box
+        $closed = $why === 'site_inactive' && ($request->hasHeader('X-Livewire') || $request->routeIs('admin.edit-presence.*')) ? [AdminErrorPages::SITE_CLOSED_HEADER => 'closed'] : [];
 
         // a Livewire update, a JSON caller and the page builder's preview frame cannot follow a redirect to sign in
         abort_if($request->hasHeader('X-Livewire') || $request->expectsJson() || BuilderPreviewController::handles($request), 403, __('admin.support.ended'), $closed);

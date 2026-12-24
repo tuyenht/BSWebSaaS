@@ -380,6 +380,22 @@ it('says «closed» to platform staff and to an ended support session', function
     $this->assertGuest();
 });
 
+it('tells an editor’s «I am here» that the website closed when that ends a support session, and a member’s nothing', function (): void {
+    $owner = otMember('owner');
+    $beat = fn (): TestResponse => $this->post('http://a.test/admin/edit-presence', ['kind' => 'entry', 'ulid' => (string) Str::ulid()], ['Accept' => 'application/json']);
+    $token = app(SupportSignIn::class)->issue(otStaff('support'), Site::query()->findOrFail(1), $owner, 'Khách nhờ sửa trang chủ', 30, OT_UA);
+    $this->withHeader('User-Agent', OT_UA)->get("http://a.test/admin/support/enter?token={$token}")->assertStatus(303);
+    $beat()->assertHeaderMissing('X-Bs-Site-Closed');
+    otPauseIdle();
+    $beat()->assertForbidden()->assertHeader('X-Bs-Site-Closed', 'closed');
+    $this->assertGuest();
+
+    $this->actingAs($owner);
+    $beat()->assertForbidden()->assertHeaderMissing('X-Bs-Site-Closed');
+    $this->assertAuthenticated();
+    expect(otStatusNow())->toBe('paused');
+});
+
 it('names no reader when a support session ends for another reason than the website', function (): void {
     $token = app(SupportSignIn::class)->issue(otStaff('support'), Site::query()->findOrFail(1), otMember('owner'), 'Khách nhờ sửa trang chủ', 30, OT_UA);
     $this->withHeader('User-Agent', OT_UA)->get("http://a.test/admin/support/enter?token={$token}")->assertStatus(303);

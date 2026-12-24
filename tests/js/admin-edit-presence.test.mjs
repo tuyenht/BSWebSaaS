@@ -273,6 +273,26 @@ test('a beat that fails says nothing, tells the editor nothing, and the next one
     assert.deepEqual(told, [[ANH]]);
 });
 
+test('a beat refused because the website is not open says so to the page’s box, as nobody’s own action', async () => {
+    const box = [];
+    const hear = (event) => box.push(event.detail);
+    window.addEventListener('bs-site-closed', hear);
+    const header = (value) => ({ get: (name) => (name === 'X-Bs-Site-Closed' ? value : null) });
+    reply = async (n) => ({ ok: false, status: n === 3 ? 404 : 403, headers: header(n === 1 ? null : 'closed') });
+    openEditor();
+    await settle();
+    assert.deepEqual(box, []); // refused for another reason
+    document.getElementById('f').focus();
+    pass(BEAT_MS);
+    await settle();
+    assert.deepEqual(box, [{ reader: 'closed', person: false, from: document.getElementById('f') }]);
+    assert.deepEqual(told, [[], []]);
+    pass(BEAT_MS);
+    await settle();
+    assert.equal(box.length, 1);
+    window.removeEventListener('bs-site-closed', hear);
+});
+
 for (const status of [0, 401, 403, 404, 419]) {
     test(`a beat refused with ${status} takes the names away, and the next one goes out as usual`, async () => {
         reply = async (n) => (n === 2 ? { ok: false, status, json: async () => ({}) } : { ok: true, status: 200, json: async () => ({ others: [ANH] }) });

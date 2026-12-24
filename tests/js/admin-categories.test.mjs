@@ -748,6 +748,17 @@ test('Save sends only the bands whose choice moved, with the mode it read; a new
     assert.deepEqual(calls.filter((x) => x[0] === 'save').at(-1)[4].bands, { before_list: { mode: 'none', read: 'default' } });
 });
 
+test('a save that failed says it is the network, except on a website no longer open, where the page\'s box says why', async () => {
+    const { c } = screen([[R, 1], [J, 2]], { save: () => Promise.reject(new Error('403')) }, bandCfg);
+    c.openEdit('01J');
+    await c.save();
+    assert.deepEqual([c.pan.err, c.pan.saving], ['network', false]);
+    window.bsClosedRefusal = '<h1>closed</h1>';
+    await c.save();
+    assert.deepEqual([c.pan.err, c.pan.saving], [null, false]);
+    delete window.bsClosedRefusal;
+});
+
 test('«Sửa trong Trình dựng trang» opens the band in the drawer\'s language; a new category is saved first, unsaved changes are asked about', async () => {
     went.length = 0;
     const { c, calls } = screen([[R, 1], [J, 2]], { save: () => ({ ok: true, key: '01N' }) }, bandCfg);
