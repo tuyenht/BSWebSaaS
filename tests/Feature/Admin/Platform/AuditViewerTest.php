@@ -505,3 +505,16 @@ it('reads an oldest-first page with the same number of queries as a newest-first
 
     expect($old)->toBe($new);
 });
+
+it('calls an account with no name by its email in the person filter, on a row or not', function (): void {
+    $helper = User::factory()->create(['name' => '']);
+    // the words a website reads in place of a helper's email are kept on the row too
+    auditRow('cms.menu.saved', ['impersonator_id' => $helper->id, 'impersonator_label' => __('admin.support.staff')]);
+
+    $page = Livewire::actingAs(auditOperator('support'))->test(Index::class);
+    expect(array_column($page->viewData('peopleChoices'), 'label'))->toBe([$helper->email]);
+
+    $page->set('people', [$helper->ulid])->set('q', 'không có dòng nào như vậy');
+    expect($page->viewData('rows')->count())->toBe(0)
+        ->and(array_column($page->viewData('peopleChoices'), 'label'))->toBe([$helper->email]);
+});
