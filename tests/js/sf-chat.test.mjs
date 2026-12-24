@@ -19,19 +19,21 @@ const pages = [];
 afterEach(() => pages.splice(0).forEach((w) => w.close())); // an open chat keeps a timer
 const later = (ms = 0) => new Promise((done) => setTimeout(done, ms));
 
-function page(config, { cookie = '', url = 'https://mau.test/', wait = 40, storage = null, visits = {} } = {}) {
+function page(config, { cookie = '', url = 'https://mau.test/', wait = 40, storage = null, visits = {}, low = null, resize = null } = {}) {
     const dom = new JSDOM(`<!doctype html><html><head></head><body><div class="sf-fc sf-chat__group"><nav class="sf-fc__float sf-fc__float--right">
         <div class="sf-chat" data-sf-chat='${JSON.stringify(config)}' hidden>
-            <div class="sf-chat__panel" id="sf-chat-ask" role="dialog" hidden><button type="button" id="agree" data-sf-chat-do="agree">Mở khung chat</button><a id="call" href="tel:0912345678">Gọi điện thay</a></div>
-            <div class="sf-chat__panel" id="sf-chat-failed" role="alert" hidden><button type="button" id="retry" data-sf-chat-do="retry">Thử lại</button></div>
+            <div class="sf-chat__panel" id="sf-chat-ask" role="dialog" tabindex="-1" hidden><button type="button" id="agree" data-sf-chat-do="agree">Mở khung chat</button><a id="call" href="tel:0912345678">Gọi điện thay</a><button type="button" class="sf-chat__x" data-sf-chat-do="close" aria-label="Đóng"></button></div>
+            <div class="sf-chat__panel" id="sf-chat-failed" role="alert" tabindex="-1" hidden><button type="button" id="retry" data-sf-chat-do="retry">Thử lại</button><button type="button" class="sf-chat__x" data-sf-chat-do="close" aria-label="Đóng"></button></div>
             <button type="button" class="sf-chat__btn" aria-label="Mở khung chat" aria-expanded="false" data-busy="Đang mở…" data-busy-aria="Đang mở khung chat"><span class="sf-chat__t">Chat</span></button>
-        </div></nav></div></body></html>`, { url, pretendToBeVisual: true });
+        </div><a id="zalo" href="https://zalo.me/1">Zalo</a></nav><div class="sf-fc-bar"><span class="sf-fc-bar__dot--up"></span></div></div></body></html>`, { url, pretendToBeVisual: true });
     const w = dom.window;
     const d = w.document;
     pages.push(w);
     if (cookie) d.cookie = cookie;
     for (const [k, v] of Object.entries(visits)) w.sessionStorage.setItem(k, v);
     if (storage) Object.defineProperty(w, 'sessionStorage', { get: storage });
+    if (low) w.matchMedia = () => low;
+    if (resize) w.ResizeObserver = resize;
     start(w, wait ? { wait } : {});
     const q = (s) => d.querySelector(s);
     const button = q('.sf-chat__btn');
@@ -466,4 +468,95 @@ test('the group stands clear of the window’s measured left edge, follows it, l
     p.w.Tawk_API.onChatMinimized();
     assert.equal(clear(), '');
     assert.equal(p.group.hasAttribute('data-sf-chat-full'), false);
+});
+
+/** The media query of a very low screen, played by the test: `turn` rotates the phone. */
+function screen(matches) {
+    const heard = new Set();
+    return {
+        matches, heard,
+        addEventListener: (_, run) => heard.add(run),
+        removeEventListener: (_, run) => heard.delete(run),
+        turn(now) {
+            this.matches = now;
+            [...heard].forEach((run) => run());
+        },
+    };
+}
+const close = (panel) => panel.querySelector('.sf-chat__x');
+
+test('«Đóng» closes either panel as Esc does: no yes recorded, nothing loaded, focus back on the button', async () => {
+    const p = page(TAWK);
+    p.press();
+    close(p.ask).click();
+    assert.equal(p.ask.hidden, true);
+    assert.equal(p.button.getAttribute('aria-expanded'), 'false');
+    assert.equal(p.d.activeElement, p.button);
+    assert.equal(p.scripts().length, 0);
+    assert.equal(p.w.sessionStorage.length, 0);
+    p.press();
+    assert.equal(p.ask.hidden, false, 'the sentence comes again');
+
+    const q = page(TAWK, said(TAWK));
+    q.press();
+    await later(60);
+    close(q.failed).click(); // a pressed button that was given no focus
+    assert.equal(q.failed.hidden, true);
+    assert.equal(q.d.activeElement, q.button);
+    assert.equal(q.scripts().length, 1);
+});
+
+test('on a very low screen, a failure that finds the focus on the button it puts away takes it into the panel first', async () => {
+    for (const held of ['.sf-chat__btn', '#zalo']) {
+        const p = page(TAWK, { ...said(TAWK), low: screen(true) });
+        p.press();
+        p.d.querySelector(held).focus();
+        await later(60);
+        assert.equal(p.d.activeElement, p.failed);
+    }
+    // a higher screen keeps the button, and the focus on it
+    const p = page(TAWK, { ...said(TAWK), low: screen(false) });
+    p.button.focus();
+    p.press();
+    await later(60);
+    assert.equal(p.failed.hidden, false);
+    assert.equal(p.d.activeElement, p.button);
+});
+
+test('turning the phone with a panel open keeps the focus off a put-away button, and listens only while open', () => {
+    const low = screen(false);
+    const p = page(TAWK, { low });
+    assert.equal(low.heard.size, 0);
+    p.press();
+    assert.equal(low.heard.size, 1);
+    p.button.focus();
+    low.turn(true);
+    assert.equal(p.d.activeElement, p.ask);
+    close(p.ask).focus();
+    low.turn(false);
+    assert.equal(p.d.activeElement, p.button);
+    close(p.ask).click();
+    assert.equal(low.heard.size, 0);
+});
+
+test('the contact strip’s height, with its raised call, is measured while a panel is open and not after', () => {
+    const watched = [];
+    const resize = class {
+        constructor(run) { this.run = run; }
+        observe(el) { watched.push({ el, run: this.run }); }
+        disconnect() { watched.length = 0; }
+    };
+    const p = page(TAWK, { resize });
+    const strip = p.d.querySelector('.sf-fc-bar');
+    let height = 57;
+    strip.getBoundingClientRect = () => ({ height, top: 263 });
+    strip.firstElementChild.getBoundingClientRect = () => ({ height: 56, top: 247 });
+    const dock = () => p.group.style.getPropertyValue('--sf-chat-dock');
+    p.press();
+    assert.equal(dock(), '73px');
+    height = 0; // turned to a width without the strip
+    watched[0].run();
+    assert.equal(dock(), '');
+    close(p.ask).click();
+    assert.equal(watched.length, 0);
 });

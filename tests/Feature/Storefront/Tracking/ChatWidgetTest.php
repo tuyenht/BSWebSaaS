@@ -85,6 +85,9 @@ it('prints the button alone in its corner, hidden until its script runs, and ask
         ->and(substr_count($html, 'class="sf-chat"'))->toBe(1)
         ->and($html)->toMatch('/<div class="sf-chat" data-sf-chat="[^"]*" hidden>/')
         ->toContain('aria-label="Mở khung chat"')->toContain('sf-chat-room--alone')
+        // each panel has its own «Đóng», shown on a very low screen only (sf-chat.css)
+        ->and(substr_count($html, 'class="sf-chat__x" data-sf-chat-do="close" aria-label="Đóng"'))->toBe(2)
+        ->and($html)
         ->toContain('<b>Tawk.to</b> cung cấp và sẽ lưu cookie của Tawk.to trên máy bạn.')
         // the provider is named in the button's own attribute alone: no script, frame, hint or picture
         ->and(substr_count($html, 'tawk.to'))->toBe(1)

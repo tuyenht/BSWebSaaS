@@ -11,13 +11,16 @@
 //    small panel offers the website's number and «Thử lại»;
 //  - open: the window is the provider's own. The button goes and the group moves aside, by the measured left
 //    edge of that window (sf-chat.css), until the visitor closes it; the provider's own round button is then
-//    put away, ours is back.
+//    put away, ours is back;
+//  - a very low screen: the open panel lies across the bottom and the button and the contact buttons are put
+//    away (sf-chat.css), so the panel has a «Đóng» button and takes the focus they held.
 // The script's address and the account id are the server's (ChatWidget), used as they are.
 const WAIT = 10000;
 const KEY = 'sf-chat-ok';
 const HOSTS = /^https:\/\/([\w-]+\.)*(tawk\.to|zalo\.me)(\/|$)/;
 const GAP = 16; // between the group and the provider's window
 const ZALO_FRAME = 'https://page.widget.zalo.me';
+const LOW = '(max-height: 419.98px)'; // as in sf-chat.css
 
 // Tawk.to, through its JavaScript API: its window opens when the script has drawn it and is open when it says
 // so; its own button is hidden whenever the window is not open.
@@ -135,9 +138,48 @@ export function start(w, { wait = WAIT } = {}) {
         if (on) button.setAttribute('aria-busy', 'true');
         else button.removeAttribute('aria-busy');
     };
+    const low = w.matchMedia?.(LOW);
+    const float = el.parentElement;
+    let unfit = null; // ends what an open panel listens to
+
+    // What an open panel keeps an eye on: the screen turned, and the phone's contact strip, whose height is
+    // measured as sf-consent.js measures it (a page without the cookie notice has nobody else to).
+    const fit = () => {
+        const strip = group.querySelector('.sf-fc-bar:not(.sf-fc-bar--ghost)');
+        const dock = () => {
+            const { height, top } = strip.getBoundingClientRect();
+            const disc = strip.querySelector('.sf-fc-bar__dot--up')?.getBoundingClientRect();
+            if (height > 0) group.style.setProperty('--sf-chat-dock', `${height + (disc?.height > 0 ? Math.max(0, top - disc.top) : 0)}px`);
+            else group.style.removeProperty('--sf-chat-dock');
+        };
+        let observer = null;
+        if (strip) {
+            dock();
+            if (w.ResizeObserver) (observer = new w.ResizeObserver(dock)).observe(strip);
+        }
+        const turned = () => {
+            const at = d.activeElement;
+            const which = ask.hidden ? failed : ask;
+            tight(which);
+            if (low.matches && float.contains(at) && !which.contains(at)) which.focus({ preventScroll: true });
+            else if (!low.matches && at.matches('.sf-chat__x')) button.focus({ preventScroll: true });
+        };
+        low?.addEventListener('change', turned);
+        unfit = () => {
+            observer?.disconnect();
+            low?.removeEventListener('change', turned);
+            unfit = null;
+        };
+    };
+    /** A panel that would leave the screen takes the room of the round buttons. */
+    const tight = (which) => {
+        group.classList.remove('sf-chat__group--tight');
+        group.classList.toggle('sf-chat__group--tight', which !== null && which.getBoundingClientRect().top < 8);
+    };
     /** Shows one panel (null: none); focus inside a panel that goes returns to the button. */
     const panel = (which) => {
         const inside = [ask, failed].some((p) => p.contains(d.activeElement));
+        const held = !inside && float.contains(d.activeElement); // on a button a low screen puts away
         ask.hidden = which !== ask;
         failed.hidden = which !== failed;
         button.setAttribute('aria-expanded', String(which !== null));
@@ -145,9 +187,11 @@ export function start(w, { wait = WAIT } = {}) {
             which.scrollTop = 0;
             button.setAttribute('aria-controls', which.id);
         } else button.removeAttribute('aria-controls');
-        group.classList.remove('sf-chat__group--tight');
-        group.classList.toggle('sf-chat__group--tight', which !== null && which.getBoundingClientRect().top < 8);
+        if (which && !unfit) fit();
+        else if (!which) unfit?.();
+        tight(which);
         if (inside) button.focus({ preventScroll: true });
+        else if (which && held && low?.matches) which.focus({ preventScroll: true });
     };
 
     /**
@@ -160,7 +204,6 @@ export function start(w, { wait = WAIT } = {}) {
         const left = Math.min(...[...d.querySelectorAll('iframe')].filter((f) => !own.has(f) && !f.closest('dialog') && fixed(f))
             .map((f) => f.getBoundingClientRect()).filter((r) => r.width >= 200 && r.height >= 200).map((r) => r.left));
         if (state !== 'open' || left === Infinity) return;
-        const float = el.parentElement;
         const at = float.getBoundingClientRect();
         const room = float.classList.contains('sf-fc__float--left') ? left - at.right : left - GAP - at.width;
         group.style.setProperty('--sf-chat-clear', `${Math.ceil(d.documentElement.clientWidth - left) + GAP}px`);
@@ -282,6 +325,11 @@ export function start(w, { wait = WAIT } = {}) {
     });
     el.addEventListener('click', (e) => {
         const act = e.target.closest('[data-sf-chat-do]')?.getAttribute('data-sf-chat-do');
+        if (act === 'close') {
+            panel(null);
+            button.focus({ preventScroll: true }); // some browsers give a pressed button no focus
+            return;
+        }
         if (act === 'agree') say();
         if (act) go();
     });

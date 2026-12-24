@@ -58,6 +58,7 @@
 .sf-chat__btn:focus-visible,
 .sf-chat__b:focus-visible,
 .sf-chat__panel p a:focus-visible,
+.sf-chat__x:focus-visible,
 .sf-chat__panel:focus-visible {
     outline: 3px solid var(--color-text-strong);
     outline-offset: 2px;
@@ -201,6 +202,11 @@ html:is([data-fs="l"], [data-fs="xl"]) .sf-chat__t {
     }
 }
 
+/* closes a panel on a very low screen, where the button that does it elsewhere is put away */
+.sf-chat__x {
+    display: none;
+}
+
 /* a panel that would leave a short screen takes the room of the round buttons while it is open */
 .sf-chat__group--tight :is(.sf-fc__list, .sf-fc__dial) {
     display: none;
@@ -252,6 +258,100 @@ html:is([data-fs="l"], [data-fs="xl"]) .sf-chat__t {
     /* no room left beside the window */
     .sf-chat__group[data-sf-chat-full] {
         visibility: hidden;
+    }
+}
+
+/* A very low screen (a phone held sideways): the open panel lies across the bottom, right on the cookie bar
+   and the phone's contact strip (--sf-dock-h from sf-consent.js; --sf-chat-dock where that script is not,
+   sf-chat.js), and the chat button and the contact buttons are put away until it closes. The box reaches from
+   the top of the screen with a strip under the panel as tall as those two, and the panel shrinks and scrolls
+   in the room left above them. Only where that room is under 5rem (large text) does the strip give way, the
+   panel lying over part of them so its buttons can be reached. */
+@media (max-height: 419.98px) {
+    .sf-chat__group:has(.sf-chat__panel:not([hidden])) .sf-fc__float {
+        --sf-chat-low: max(calc(var(--sf-dock-h, var(--sf-chat-dock, 0px)) + var(--sf-consent-h, 0px)), env(safe-area-inset-bottom, 0px));
+        z-index: 55; /* over the cookie bar where it lies on it */
+        top: env(safe-area-inset-top, 0px);
+        right: 0;
+        bottom: 0;
+        left: 0;
+        align-items: stretch;
+        justify-content: flex-end;
+        gap: 0;
+        transform: none;
+        pointer-events: none;
+    }
+
+    .sf-chat__group:has(.sf-chat__panel:not([hidden])) .sf-fc__float::after {
+        content: "";
+        flex: 0 0 min(var(--sf-chat-low), 100% - 5rem);
+    }
+
+    .sf-chat__group:has(.sf-chat__panel:not([hidden])) :is(.sf-fc__nav, .sf-chat__btn) {
+        display: none;
+    }
+
+    .sf-chat__group:has(.sf-chat__panel:not([hidden])) .sf-chat {
+        flex: 0 1 auto;
+        min-height: 0;
+        pointer-events: auto;
+    }
+
+    .sf-chat__group .sf-chat__panel:not([hidden]) {
+        flex-flow: row wrap;
+        align-items: center;
+        gap: 0.5rem 0.75rem;
+        width: auto;
+        min-height: 0;
+        max-height: none;
+        padding: 0.25rem max(0.75rem, env(safe-area-inset-right, 0px)) 0.25rem max(1rem, env(safe-area-inset-left, 0px));
+        border-bottom: 0;
+        border-radius: var(--radius-soft, 0.5rem) var(--radius-soft, 0.5rem) 0 0;
+    }
+
+    .sf-chat__panel p {
+        flex: 1 1 14em;
+        min-width: 0;
+        font-size: 0.875em;
+        line-height: 1.45;
+    }
+
+    .sf-chat__acts {
+        flex: 0 1 auto;
+        align-items: center;
+        max-width: 100%;
+    }
+
+    .sf-chat__b {
+        flex: 0 1 auto;
+    }
+
+    .sf-chat__x {
+        display: inline-flex;
+        flex: none;
+        align-items: center;
+        justify-content: center;
+        width: 44px;
+        height: 44px;
+        padding: 0;
+        border: 0;
+        border-radius: var(--radius-soft, 0.5rem);
+        background: transparent;
+        color: var(--color-text-secondary, var(--color-text));
+        font: inherit;
+        cursor: pointer;
+    }
+
+    /* the mark grows with the text only as far as its 44px box */
+    .sf-chat__x .sf-chat__i {
+        width: min(1.5625rem, 28px);
+        height: min(1.5625rem, 28px);
+    }
+}
+
+@media (max-height: 419.98px) and (hover: hover) {
+    .sf-chat__x:hover {
+        background: var(--color-surface-tint, color-mix(in srgb, var(--color-surface) 94%, var(--color-dark)));
     }
 }
 
