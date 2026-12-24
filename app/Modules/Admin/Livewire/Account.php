@@ -69,7 +69,7 @@ use Throwable;
  * The same page serves both planes: a website's admin (/admin/account, its layout) and the
  * platform console (/account, the console's layout, operators only). On the console it reads no
  * website: no site chip, no site defaults, and the notification choices give way to a note (the
- * console has no notification store yet).
+ * console's notices offer no choice per kind yet).
  */
 final class Account extends Component
 {
@@ -423,6 +423,8 @@ final class Account extends Component
      * are slow on purpose). Under the lock the account must still have the password that was checked:
      * when something else replaced it meanwhile (a reset, or an email change taken back), the one typed
      * here is no longer the account's, and it is refused as any wrong one.
+     *
+     * No passkey of the member replaces the new password until it has passed step two under it.
      */
     public function changePassword(): void
     {
@@ -458,6 +460,7 @@ final class Account extends Component
                 // Counted while the index still knows the old password; then the new one is saved.
                 $others = $this->signOutOthersQuietly($user);
                 $user->forceFill(['password' => $hash])->save();
+                app(PasskeyService::class)->requirePasswordFirst($user);
 
                 return $others;
             });
@@ -1194,7 +1197,8 @@ final class Account extends Component
     /**
      * The browser made a passkey (its JSON answer): kept under its suggested name, the member told
      * in the bell and by mail (AccountPasskeys), then step 3 names it. A refused answer (the
-     * challenge ran out, another add filled the ten) reads as a prompt that ended too late.
+     * challenge ran out, the password or address changed since, another add filled the ten) reads as a
+     * prompt that ended too late.
      */
     public function passkeyCreated(string $response): void
     {
@@ -2437,7 +2441,7 @@ final class Account extends Component
 
     private function receives(User $user, string $kind): bool
     {
-        // The console has no notification store yet: nothing there to choose.
+        // The console's notices (PlatformNotificationKinds) offer no choice per kind yet.
         if (AdminPlane::isPlatform() || ! array_key_exists($kind, self::NOTICE_AUDIENCE)) {
             return false;
         }

@@ -40,7 +40,10 @@ final readonly class BuyerSave
 
     public const string NOT_ALLOWED = 'not_allowed';
 
-    /** Nothing was saved, for a reason the customer cannot mend. Every other outcome is a BillingAccountRefused reason. */
+    /**
+     * Not known to be saved, for a reason the customer cannot mend: the job broke or never ran. It may have broken
+     * once the details were stored: the page looks there. Every other outcome is a BillingAccountRefused reason.
+     */
     public const string FAILED = 'failed';
 
     public const int START_WITHIN = 60;

@@ -24,6 +24,7 @@ w vite.config.js "export default { plugins: [laravel({ input: ['resources/css/st
 w resources/css/storefront.css 'a{}'
 w resources/js/app.js 'x()'
 w config/app.php "<?php return ['name' => env('APP_NAME', 'x')];"
+w config/octane.php '<?php return ["listeners" => ["one"]];'
 w .env.example 'APP_NAME=x'
 w routes/console.php "<?php
 Schedule::command('audit:months')->daily();"
@@ -147,6 +148,11 @@ return new class extends Migration {
 };"
 git -C "$SRC" add -A && gitc -m edit; EDIT=$(git -C "$SRC" rev-parse HEAD)
 EDIT_SHA=$(git -C "$SRC" show "$EDIT:database/migrations/0001_01_01_000000_base.php" | sha256sum | cut -d' ' -f1)
+branch t-octane; w config/octane.php '<?php return ["listeners" => ["one", "two"]];'; git -C "$SRC" add -A && gitc -m octane; OCT=$(git -C "$SRC" rev-parse HEAD)
+OCT_SHA=$(git -C "$SRC" show "$OCT:config/octane.php" | sha256sum | cut -d' ' -f1)
+w docker-compose.prod.yml 'services: {}'; git -C "$SRC" add -A && gitc -m octcompose; OCTC=$(git -C "$SRC" rev-parse HEAD)
+OCTC_SHA=$(git -C "$SRC" show "$OCTC:docker-compose.prod.yml" | sha256sum | cut -d' ' -f1)
+branch t-octdel; git -C "$SRC" rm -q config/octane.php; gitc -m octdel; OCTDEL=$(git -C "$SRC" rev-parse HEAD)
 branch t-editdel; git -C "$SRC" rm -q database/migrations/0002_01_01_000000_more.php; gitc -m editdel; EDITDEL=$(git -C "$SRC" rev-parse HEAD)
 # outside a transaction: a column change and a CONCURRENTLY index in one file
 branch t-colconc; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
@@ -368,7 +374,7 @@ composer-lock M composer.lock
 npm M package.json
 assets M resources/js/app.js
 routes M routes/web.php
-server A config/octane.php
+server M config/octane.php
 server A docker-compose.prod.yml
 server A deploy/Caddyfile
 worker A deploy/media-worker/src/index.js
@@ -622,6 +628,33 @@ rm "$PROD/storage/framework/views/page.php"; echo mixed > "$PROD/storage/framewo
 ok '[ "$RC" = 0 ] && head_is "$OLD" && [ ! -e "$PROD/storage/framework/views/mixed.php" ] && [ ! -e "$RUNS/${OLD:0:7}-${FULL:0:8}/views-cleared" ]' "the rollback drops them once the files are back, and its reload takes the mark away"
 fresh "$FULL"; rm -r "$PROD/storage/framework/views"; launch
 ok '[ "$RC" = 0 ] && says "không giữ được giao diện đã dịch sẵn"' "a missing folder of compiled views is said and stops nothing"
+echo "== the mark of mixed views goes with the views it names, and is set only while other code serves"
+V=storage/framework/views
+fresh "$FULL"; touch "$FAKE/fail-reload-once"; launch; M=$RUNS/${OLD:0:7}-${FULL:0:8}/views-cleared; H=$(calls "VIEWS held")
+touch "$FAKE/fail-build-once"; launch rollback
+ok '[ "$RC" = 1 ] && head_is "$OLD" && [ ! -e "$PROD/$V/page.php" ] && [ ! -e "$M" ]' "a rollback that stops in its build has dropped the mixed views and their mark"
+echo old > "$PROD/$V/page.php"; launch 5
+ok '[ "$RC" = 0 ] && head_is "$FULL" && [ "$(calls "VIEWS held")" = $((H + 1)) ]' "going forward again holds the views the old workers compiled since"
+fresh "$FULL"; M=$RUNS/${OLD:0:7}-${FULL:0:8}/views-cleared; touch "$FAKE/fail-build-once"; launch
+touch "$FAKE/fail-reload-once"; launch rollback
+ok '[ "$RC" = 1 ] && head_is "$OLD" && [ ! -e "$M" ]' "a rollback before any reload leaves no mark when its own reload fails: the old workers draw their own views"
+H=$(calls "VIEWS held"); launch 5
+ok '[ "$RC" = 0 ] && [ "$(calls "VIEWS held")" = $((H + 1)) ]' "going forward again after that holds them"
+touch "$FAKE/fail-reload-once"; launch rollback
+ok '[ "$RC" = 1 ] && head_is "$OLD" && [ -e "$M" ]' "with the new code in service a rollback whose reload fails leaves the mark"
+touch "$FAKE/fail-build-once"; launch 5
+ok '[ "$RC" = 1 ] && head_is "$FULL" && [ ! -e "$PROD/$V/page.php" ] && [ ! -e "$M" ]' "going forward from there drops the mixed views and the mark"
+echo new > "$PROD/$V/page.php"; H=$(calls "VIEWS held"); launch rollback
+ok '[ "$RC" = 0 ] && head_is "$OLD" && [ "$(calls "VIEWS held")" = $((H + 1)) ]' "a rollback after that holds the views of the code in service"
+echo "== a mark left behind (a reload by hand, a run killed right after its reload) costs one compile, no more"
+fresh "$FULL"; M=$RUNS/${OLD:0:7}-${FULL:0:8}/views-cleared; launch; : > "$M"; H=$(calls "VIEWS held"); launch rollback
+ok '[ "$RC" = 0 ] && head_is "$OLD" && [ ! -e "$PROD/$V/page.php" ] && [ ! -e "$M" ] && [ "$(calls "VIEWS held")" = "$H" ]' "the rollback finishes, with the views dropped instead of held and the mark gone"
+echo old > "$PROD/$V/page.php"; launch 5
+ok '[ "$RC" = 0 ] && head_is "$FULL" && [ "$(calls "VIEWS held")" = $((H + 1)) ]' "the next move of the files holds the views again"
+: > "$M"; launch 7
+ok '[ "$RC" = 0 ] && [ ! -e "$M" ]' "a resume at 7 takes it away too"
+git -C "$PROD" reset -q --hard "$OLD"; : > "$M"; rm -r "$PROD/$V"; launch 5
+ok '[ "$RC" = 0 ] && head_is "$FULL" && says "không giữ được giao diện đã dịch sẵn" && [ ! -e "$M" ]' "step 5 with the mark and no folder of compiled views says so and goes on"
 echo "== pre-reload one-off: a stop at the reload, then resume at 7"
 fresh "$FULL"; touch "$FAKE/fail-reload-once"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && [ "$(calls "artisan fake:pre")" = 1 ]' "octane:reload fails after the pre-reload one-off applied"
@@ -841,6 +874,31 @@ LOGF=$(ls "$RUNS"/*-run-*.log | head -1)
 ok 'grep -qF "lý do: down() hardened, up() unchanged" "$LOGF" && grep -qF "| +<?php /** down() hardened */" "$LOGF"' "the run log records the reason and the diff"
 fresh "$EDIT"; release "${ED_REL[@]}" "${PIN/$EDIT_SHA/$ZERO}"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 1)" && says "có sha256 $EDIT_SHA" && head_is "$OLD" && [ "$(calls "pg_dump")" = 0 ]' "a wrong sha stops the run in step 1, before any dump or write"
+
+echo "== config/octane.php passes only with its exact bytes at TARGET pinned in SERVER_OK; no other server file does"
+OPIN="declare -gA SERVER_OK=([config/octane.php]=\"$OCT_SHA · listeners only\")"
+fresh "$OCT"; release "$OPIN"; plan_out
+ok '[ "$RC" = 0 ] && says "config/octane.php sửa đúng tệp đã duyệt (SERVER_OK): listeners only" && says "+<?php return [\"listeners\" => [\"one\", \"two\"]];"' "plan: the right sha passes and prints its reason and its diff"
+release; plan_out
+ok '[ "$RC" = 1 ] && says "config/octane.php  ← không có trong SERVER_OK"' "an unlisted octane.php stops"
+release "${OPIN/$OCT_SHA/$ZERO}"; plan_out
+ok '[ "$RC" = 1 ] && says "SERVER_OK ghi sha256 $ZERO, tệp ở ${OCT:0:8} có sha256 $OCT_SHA"' "a wrong sha stops and names the expected and the actual sha"
+release "declare -gA SERVER_OK=([config/octane.php]=\"$OCT_SHA ·  \")"; plan_out
+ok '[ "$RC" = 1 ] && says "SERVER_OK[config/octane.php] thiếu lý do"' "an empty reason stops"
+release "declare -gA SERVER_OK=([config/octane.php]=\"$OCT_SHA\")"; plan_out
+ok '[ "$RC" = 1 ] && says "SERVER_OK[config/octane.php] không theo dạng"' "a value without its \"· reason\" part stops"
+fresh "$OCTC"; release "declare -gA SERVER_OK=([config/octane.php]=\"$OCT_SHA · r\" [docker-compose.prod.yml]=\"$OCTC_SHA · r\")"; plan_out
+ok '[ "$RC" = 1 ] && says "docker-compose.prod.yml  ← SERVER_OK không nhận tệp này"' "another server file stops even when pinned"
+release "$OPIN"; plan_out
+ok '[ "$RC" = 1 ] && says "DỪNG  server" && says "docker-compose.prod.yml"' "a pinned octane.php does not let the server file beside it through"
+fresh "$OCTDEL"; release "$OPIN"; plan_out
+ok '[ "$RC" = 1 ] && says "config/octane.php"' "a deleted octane.php stops even when pinned"
+fresh "$FULL"; release "$OPIN"; plan_out
+ok '[ "$RC" = 1 ] && says "SERVER_OK nêu tệp không được sửa trong bản này: config/octane.php"' "a pin for a file the release leaves alone stops"
+fresh "$OCT"; release "$OPIN"; launch
+ok '[ "$RC" = 0 ] && says "===== XONG" && head_is "$OCT" && [ "$(calls "artisan octane:reload")" = 1 ]' "a run with it pinned ends XONG with one reload (rc $RC)"
+fresh "$OCT"; release "${OPIN/$OCT_SHA/$ZERO}"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 1)" && head_is "$OLD" && [ "$(calls "pg_dump")" = 0 ]' "a wrong sha stops the run in step 1, before any dump or write"
 
 echo "== step 0 guards"
 fresh "$FULL"; echo '[{"event":"pull_request","status":"completed","conclusion":"success"}]' > "$FAKE/ci.json"; launch

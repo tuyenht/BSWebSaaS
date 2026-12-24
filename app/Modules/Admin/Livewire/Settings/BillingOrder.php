@@ -26,9 +26,9 @@ use Livewire\Component;
  * Where to send money is shown only while a transfer sent now would pay the order (OrderStanding, the one the list
  * tells). While it is shown the page asks again by itself, so an account the money would not count at any more, or
  * one staff have confirmed the transfer to, does not stay on the screen.
- * A first plan's order past its time to pay is told until when a transfer already sent still counts, without
- * the account; a renewal or a service paid late keeps it, as its reminder mail does; a plan change takes no
- * money past its time to pay, so it is over at once.
+ * A first plan's order and one of services, past their time to pay, are told until when a transfer already sent
+ * still counts, without the account; a renewal paid late keeps it, as its reminder mail does; a plan change takes
+ * no money past its time to pay, so it is over at once.
  */
 #[Layout('admin::layouts.app')]
 final class BillingOrder extends Component

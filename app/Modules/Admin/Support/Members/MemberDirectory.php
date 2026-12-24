@@ -123,6 +123,26 @@ final class MemberDirectory
     }
 
     /**
+     * How many of the members holding $roles ([] = every member) stand before $ulid in the «highest level
+     * first» order: where a page starts in the whole list («11–20 / 25»). 0 for a ulid that is not a member here.
+     *
+     * @param  list<string>  $roles
+     */
+    public function countBefore(string $ulid, array $roles): int
+    {
+        $cursor = $this->cursorOf($ulid, true);
+        if ($cursor === null) {
+            return 0;
+        }
+        [$levelSql, $levelBindings] = $this->levelKey();
+
+        return $this->filtered('', $roles)
+            ->whereRaw('('.$levelSql.', '.self::GIVEN_SQL.' collate '.self::NAME_COLLATION.', users.name collate '.self::NAME_COLLATION.', users.id) < (?, ?, ?, ?)',
+                [...$levelBindings, $cursor['rank'], $cursor['given'], $cursor['name'], $cursor['id']])
+            ->count();
+    }
+
+    /**
      * How many members match the search, counted up to $cap + 1 at most (the admin search's «100+»).
      *
      * @param  positive-int  $cap

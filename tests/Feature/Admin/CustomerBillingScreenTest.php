@@ -249,7 +249,7 @@ it('has the state of an order in the place of the transfer once it no longer wai
         ->and(str_contains($html, 'data-bl-ask'))->toBe($pays);
     // the list says the same of it, and leads to it with the same word
     $list = html_entity_decode((string) cbsPage($owner, fn (Testable $page): string => $page->html()));
-    $chip = ['paid' => 'Đã thanh toán', 'overpaid' => 'Đã thanh toán', 'cancelled' => 'Đã hủy', 'expired' => 'Hết hạn'][$standing] ?? 'Chờ thanh toán';
+    $chip = ['paid' => 'Đã thanh toán', 'overpaid' => 'Đã thanh toán', 'cancelled' => 'Đã hủy', 'late' => 'Hết hạn', 'expired' => 'Hết hạn'][$standing] ?? 'Chờ thanh toán';
     $chips = fn (string $page): array => array_values(array_unique(array_filter(array_map(trim(...), array_map(static fn (Element $e): string => (string) $e->textContent,
         iterator_to_array(HTMLDocument::createFromString($page, LIBXML_NOERROR)->querySelectorAll('span')))), static fn (string $t): bool => in_array($t, ['Chờ thanh toán', 'Đã thanh toán', 'Hết hạn', 'Đã hủy'], true))));
     expect($chips($html))->toBe([$chip])->and($chips($list))->toBe([$chip])
@@ -300,6 +300,17 @@ it('tells the hour late money ends where a first plan is given up during that da
 
     Carbon::setTestNow($given->addSecond());
     expect(cbsShown($owner, $code))->toContain('data-bl-standing="expired"');
+});
+
+it('shows no account for a first plan\'s order once its plan runs already', function (): void {
+    TransferAccount::tidy('970436', '0123456789', 'CONG TY BAO SON')->save();
+    $owner = cbsOwner();
+    $plan = cbsPlan();
+    $code = cbsOrder(['purpose' => 'new', 'cycle' => 'yearly', 'subscription_id' => $plan], plan: true);
+    expect(cbsShown($owner, $code))->toContain('data-bl-standing="waiting"')->toContain('0123 4567 89');
+
+    DB::table('subscriptions')->where('id', $plan)->update(['status' => 'active', 'current_period_start' => now(), 'current_period_end' => now()->addYear()]);
+    expect(cbsShown($owner, $code))->toContain('data-bl-standing="expired"')->not->toContain('0123 4567 89');
 });
 
 it('takes a plan change past its time to pay as over, with no late days and no account', function (): void {
@@ -458,7 +469,7 @@ it('saves nothing for who stopped being the account owner, or lost the right, be
     }],
 ]);
 
-it('says of a save whose answer is not kept any more only what the stored details tell', function (?array $stored, bool $later, ?string $says): void {
+it('says of a save never answered, or answered too long ago, only what the stored details tell', function (?array $stored, bool $later, ?string $says, int $after): void {
     Queue::fake();
     cbsSwitchOn();
     $owner = cbsOwner();
@@ -470,7 +481,9 @@ it('says of a save whose answer is not kept any more only what the stored detail
     if ($stored !== null && $later) {
         DB::table('billing_accounts')->insert([...$row, ...$stored, 'updated_at' => now()->addSeconds(5)]);
     }
-    $this->travel(BuyerSave::ANSWER_KEPT)->seconds();
+    $this->travel($after)->seconds();
+    // while an answer would still be kept, one that never came is a failure unless the details are those typed
+    $says ??= $after < BuyerSave::ANSWER_KEPT ? BuyerSave::FAILED : null;
 
     app(Tenancy::class)->enter(1, function () use ($page, $stored, $says): void {
         $page->call('answer')->assertSet('saving', null)->assertSet('saved', $says)
@@ -485,7 +498,17 @@ it('says of a save whose answer is not kept any more only what the stored detail
     'nothing stored' => [null, false, BuyerSave::FAILED],
     'not changed since the press' => [[...CBS_COMPANY, 'buyer_name' => 'Tên cũ'], false, BuyerSave::FAILED],
     'changed to something else since' => [[...CBS_COMPANY, 'buyer_name' => 'Tên khác'], true, null],
-]);
+])->with(['no answer came' => [BuyerSave::ANSWER_WITHIN + 1], 'not kept any more' => [BuyerSave::ANSWER_KEPT]]);
+
+it('tells a save that broke once the details were stored as saved', function (): void {
+    Queue::fake();
+    cbsSwitchOn();
+    $page = cbsPage(cbsOwner(), fn (Testable $page): Testable => $page->set('form', CBS_COMPANY)->call('save'), ['tab' => 'buyer']);
+    DB::table('billing_accounts')->insert(['tenant_id' => 1, 'gateway' => 'self', 'gateway_client_ref' => 'ref-1', ...CBS_COMPANY, 'updated_at' => now()]);
+    Queue::pushed(SaveCustomerBuyer::class)->sole()->failed(null);
+
+    app(Tenancy::class)->enter(1, fn () => $page->call('answer')->assertSet('saved', BuyerSave::SAVED)->assertSee('Đã lưu thông tin xuất hóa đơn.'));
+});
 
 it('gives up a save never answered, and a job that comes later than that saves nothing', function (): void {
     Queue::fake();

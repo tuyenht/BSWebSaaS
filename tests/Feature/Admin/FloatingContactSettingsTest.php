@@ -1002,8 +1002,10 @@ it('opens on a flat query budget, the taps read in one query', function (): void
         // +2: the settings menu's «Chưa cấu hình» dot reads the site's sender and codes in one query, and the
         // platform's sender when the site has none of its own (this site has none).
         // +1: the «Cập nhật lần cuối» line reads the setting's own save time and who saved it.
-        // +1: the payment band under the top bar looks for the website's newest order of a plan.
-        ->and($count)->toBeLessThanOrEqual(16); // +1: the account menu's security reminder (one passkey lookup on this address)
+        // +1 each: the account menu's security reminder (one passkey lookup on this address), the settings menu's
+        // question whether this member may see the website's payments, and the payment band under the top bar,
+        // which looks for the website's newest order of a plan
+        ->and($count)->toBeLessThanOrEqual(17);
 });
 
 it('says the bottom position is a phone position only while that position is chosen', function (): void {

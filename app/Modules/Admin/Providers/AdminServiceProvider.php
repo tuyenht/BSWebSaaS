@@ -65,6 +65,7 @@ use App\Modules\Admin\Livewire\PaymentBand;
 use App\Modules\Admin\Livewire\Placeholder;
 use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog as PlatformAuditCleanupDialog;
 use App\Modules\Admin\Livewire\Platform\Audit\Index as PlatformAuditIndex;
+use App\Modules\Admin\Livewire\Platform\NotificationBell as PlatformNotificationBell;
 use App\Modules\Admin\Livewire\Platform\Payments\Index as PlatformPaymentsIndex;
 use App\Modules\Admin\Livewire\Platform\Plans\Edit as PlatformPlansEdit;
 use App\Modules\Admin\Livewire\Platform\Plans\Index as PlatformPlansIndex;
@@ -302,6 +303,7 @@ final class AdminServiceProvider extends ServiceProvider
         Livewire::component('admin.placeholder', Placeholder::class);
         Livewire::component('admin.notification-bell', NotificationBell::class);
         Livewire::component('admin.payment-band', PaymentBand::class);
+        Livewire::component('admin.platform.notification-bell', PlatformNotificationBell::class);
         Livewire::component('admin.catalog.index', CatalogIndex::class);
         Livewire::component('admin.catalog.editor', CatalogEditor::class);
         Livewire::component('admin.catalog-settings', CatalogSettings::class);

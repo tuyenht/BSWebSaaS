@@ -83,8 +83,9 @@ it('gives the platform console the shared tools and its own account link, never 
         ->assertSee('data-bs-lazy="bsBell"', false)                               // the same bell panel as a website's…
         ->assertDontSee('ntf-note', false)                                        // …without the canvas's "Chờ backend" annotation,
         ->assertDontSee('Chờ backend', false)
-        ->assertDontSee('wire:name="admin.notification-bell"', false)            // no notification store on the console yet:
-        ->assertDontSee('ntf-badge', false)                                       // no component, no badge, no rows
+        ->assertDontSee('wire:name="admin.notification-bell"', false)            // the console's own bell, never a website's
+        ->assertSee('wire:name="admin.platform.notification-bell"', false)
+        ->assertDontSee('ntf-badge', false)                                       // nothing unread: no badge
         ->assertDontSee('notifOpen', false)                                       // the old placeholder is gone
         ->assertSee('>Quản trị nền tảng</span>', false)                           // operator's primary-role label
         ->assertDontSee('Super Admin', false)
@@ -173,9 +174,10 @@ it('keeps the logo and a way home in the topbar at every width when the operator
     $operator = User::factory()->create();
     app(PlatformAccess::class)->onPlatform(function () use ($operator): void {
         $operator->assignRole('billing');
-        // billing's two screens are Khách hàng and Gói & tính năng: take both away
+        // billing's screens are the customers, the plans and the payments received: take them all away
         $operator->roles()->firstOrFail()->revokePermissionTo('platform.tenants.view');
         $operator->roles()->firstOrFail()->revokePermissionTo('platform.billing.manage');
+        $operator->roles()->firstOrFail()->revokePermissionTo('platform.billing.view');
     });
     app(PermissionRegistrar::class)->forgetCachedPermissions();
     app(PlatformAccess::class)->forgetMemo();

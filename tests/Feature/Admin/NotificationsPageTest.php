@@ -344,7 +344,7 @@ it('links the bell\'s foot to the page on a website and in the platform console'
         ->assertSee('href="'.route('platform.notifications').'"', false);
 });
 
-it('shows the platform console\'s page empty, with nothing read from a store', function (): void {
+it('shows the platform console\'s page empty to staff with no notices', function (): void {
     $host = (string) config('tenancy.platform_host');
     $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
