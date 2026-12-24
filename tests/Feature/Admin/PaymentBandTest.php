@@ -218,6 +218,8 @@ it('says nothing of the free plan to a website on another one, nor what to write
     DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['plan_id' => DB::table('plans')->where('is_free', false)->value('id')]);
 
     expect(pbdBand($owner)[1])->toBe('Đang chờ thanh toán 548.900 ₫ (đã gồm VAT). Gói bắt đầu khi chúng tôi xác nhận đã nhận tiền, thường dưới 30 phút trong giờ làm việc. Quá hạn 10/03/2027 mà chưa trả thì đơn hết hạn; dữ liệu giữ nguyên.');
+    $this->travelTo(CarbonImmutable::parse('2027-03-09 09:00:00+07'));
+    expect(pbdBand($owner)[1])->toEndWith('trong giờ làm việc. Hạn cuối là ngày mai, 10/03/2027. Quá hạn thì đơn hết hạn; dữ liệu giữ nguyên.');
 });
 
 it('says once per member and order that the money is received', function (): void {
@@ -229,7 +231,9 @@ it('says once per member and order that the money is received', function (): voi
 
     $mark = app(Tenancy::class)->enter(1, fn (): string => (string) app(FirstPayment::class)->state()['received']);
     app(Tenancy::class)->enter(1, function () use ($owner, $mark): void {
-        $band = Livewire::actingAs($owner->fresh())->test(PaymentBand::class)->assertSeeHtml('data-payment-state="paid"');
+        $band = Livewire::actingAs($owner->fresh())->test(PaymentBand::class)->assertSeeHtml('data-payment-state="paid"')
+            // the focus goes to the page once the band is put away, and the page stops being a stop when it leaves
+            ->assertSeeHtml(['x-on:payment-put-away.window=', "document.querySelector('main')", "page.removeAttribute('tabindex')"]);
         expect($band->snapshot['data'])->toBe([]);
         // the mark of another order changes nothing
         $band->call('seen', str_repeat('0', 32))->assertSeeHtml('data-payment-state="paid"');

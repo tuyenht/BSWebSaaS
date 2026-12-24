@@ -1,6 +1,6 @@
 {{-- How the payment of the website's plan stands (design board c-tao-website-chon-goi, part 5): the notice, then
      its one button beside the text, or on its own line across a phone. Empty when there is nothing to say. --}}
-<div data-payment-band x-data x-on:payment-put-away.window="$nextTick(() => { const page = document.querySelector('main'); page?.setAttribute('tabindex', '-1'); page?.focus({ preventScroll: true }); })">
+<div data-payment-band x-data x-on:payment-put-away.window="$nextTick(() => { const page = document.querySelector('main'); if (! page) { return } page.setAttribute('tabindex', '-1'); page.addEventListener('blur', () => page.removeAttribute('tabindex'), { once: true }); page.focus({ preventScroll: true }); })">
     @if ($band !== null)
         <div class="px-3 py-3 min-[600px]:px-4 lg:px-6">
             <x-bs-admin::alert :color="$band['tone']" :icon="$band['icon']" role="status" data-payment-state="{{ $band['kind'] }}">
