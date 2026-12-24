@@ -74,8 +74,9 @@ it('keeps the post editor within its page weight', function (): void {
         // then «Gợi ý tiêu đề & mô tả» on the Google card (board 07): its button, tip, the suggestion's two
         // fields with their keep / drop / undo buttons and the words line (5.7 KB, 20 elements, none per row): 316.1 KB;
         // 320.6 KB with the session-expired dialog of board 25 on every admin page (its second step and the line for kept text)
-        // 323.8 KB with «Chưa mở được trang» (board 01) on every admin page: its title, line and two buttons
-        ->and($weight['kb'])->toBeLessThanOrEqual(324.5)
+        // 323.8 KB with «Chưa mở được trang» (board 01) on every admin page: its title, line and two buttons;
+        // 325.1 KB with the support desk's channels at the end of «Hướng dẫn», on every screen that has one
+        ->and($weight['kb'])->toBeLessThanOrEqual(325.8)
         // 1,367 elements before «Đang mở trang…» (board 01), on every admin page: the status line, the bar and
         // the layer with its ring, mark and three lines (9 elements, none per row); 1,396 since the repeated
         // icons are drawn once: each kept copy adds its own path to the hidden set, and the set's <svg> and <defs>;
