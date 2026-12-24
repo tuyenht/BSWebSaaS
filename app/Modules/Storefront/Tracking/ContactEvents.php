@@ -17,7 +17,8 @@ use App\Modules\Theme\Theming\StorefrontSettings;
  * pasted in its extra embed code is not read here: a platform whose own tag stands there keeps that tag, and
  * sf-ad-pixels.js then tells it of no tap, though its name is in the list. The list speaks of the website,
  * not of each tap: a page printed without the tool's tag (for a signed-in visitor, a page not found, a search
- * page for the pixels), a browser that asked not to be tracked and a pixel still loading send nothing.
+ * page for the pixels), a browser that asked not to be tracked and a page whose own pixel script
+ * (sf-ad-pixels.js) has not run yet send nothing.
  */
 final readonly class ContactEvents
 {
