@@ -199,6 +199,17 @@ final readonly class DeleteTaxonomy
             // category" by accident): the rows must be gone before the RESTRICT foreign key is checked.
             $scopesMoved = ($scoped === 0 && $invited === 0) || $targetId === null ? 0 : $this->moveScopes($deleted, $targetId);
 
+            // A draft filed under a document type since its posts were re-filed would lose its type to the
+            // cascade, unseen: hold the rows the delete takes, and ask what is filed there now. Locks, in
+            // order: the tree (lockTree), the posts refile() moves, by id, the invitations and members
+            // above, and the category rows last, by id: the lock the DELETE below takes anyway, so it adds
+            // no wait of its own. A save goes the same way: its post's row, then its category's FOR KEY
+            // SHARE (the pivot row's foreign key), so it commits first and is seen here, or waits and finds
+            // the category gone. (Its totals, should refile() have written the same category's, are the
+            // meeting CategoryRelinker::refile() describes: one side is rolled back.) Taken before
+            // refile(), this would hold a category while waiting for the post of a save that wants it.
+            $untyped = $untyped || $this->kinds->holdsLate($taxonomy, $deleted);
+
             // The category rows go last; their translations, routes and (now empty) pivot rows cascade.
             $count = Cast::int(Taxonomy::query()->whereKey($deleted)->delete());
             // Asked of the result, once the rows are gone: the delete waited for a save that was filing a post there

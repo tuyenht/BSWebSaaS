@@ -784,7 +784,8 @@ final class Index extends Component
      */
     private function refused(string $reason, int $count = 0, ?string $section = null): array
     {
-        return ['ok' => false, 'reason' => $reason, 'message' => SectionWords::text($section, 'categories.reason_'.$reason, ['depth' => TaxonomyRules::MAX_DEPTH, 'count' => $count])];
+        return ['ok' => false, 'reason' => $reason, 'message' => SectionWords::text($section, 'categories.reason_'.$reason, ['depth' => TaxonomyRules::MAX_DEPTH, 'count' => $count])
+            .($reason === 'section_locked' ? ' '.SectionWords::text($section, 'categories.why_section_locked') : '')];
     }
 
     /**

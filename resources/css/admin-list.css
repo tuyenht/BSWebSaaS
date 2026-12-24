@@ -2727,7 +2727,6 @@
         }
     }
 
-    /* «Mô tả»: the record's excerpt under its name, wrapped in full like every other list text (never cut). */
     /* A document's row (the «Văn bản» list): its kind and number over the title, then its days, issuer and state. */
     .list-doc {
         display: block;
@@ -2755,6 +2754,7 @@
         overflow-wrap: anywhere;
     }
 
+    /* «Mô tả»: the record's excerpt under its name, wrapped in full like every other list text (never cut). */
     .list-desc {
         margin: 0.25rem 0 0;
         font-size: var(--text-caption);

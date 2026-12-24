@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Support\Entries;
 
 use App\Modules\Admin\Support\Guide\Guide;
 use App\Modules\Admin\Support\Guide\GuideText as W;
+use App\Modules\Admin\Support\SectionWords;
 use App\Modules\Cms\Support\EntryTrash;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Models\Role;
@@ -33,7 +34,7 @@ use Illuminate\Database\Eloquent\Builder;
 final class EntryListGuide
 {
     /**
-     * @param  array{type: string, title: string, scoped: bool, roleNote: array{role: string, governed: bool, text: string, summary: string}|null,
+     * @param  array{type: string, section?: string|null, title: string, scoped: bool, roleNote: array{role: string, governed: bool, text: string, summary: string}|null,
      *     multilingual: bool, locales: int, sorts: list<string>, cols: list<string>, filters: list<array{key: string, label: string}>}  $screen
      */
     public static function for(User $user, array $screen, ?Workflow $workflow): Guide
@@ -46,8 +47,11 @@ final class EntryListGuide
         $delScope = $can('entries.delete.any') ? 'any' : ($can('entries.delete.own') ? 'own' : 'none');
         $canCreate = $can('entries.create');
         $canPublish = $can('entries.publish');
-        $unit = Cast::string(__('entries.noun_'.($page ? 'page' : 'post')));
-        $t = fn (string $key, array $replace = []): string => self::t($key, $replace, $unit);
+        // the section's own words where it has some («Văn bản»), the same ones the list itself prints
+        $section = $screen['section'] ?? null;
+        $words = fn (string $key): string => SectionWords::text($section, $key);
+        $unit = $words('entries.noun_'.($page ? 'page' : 'post'));
+        $t = fn (string $key, array $replace = []): string => self::t($key, $replace, $unit, $section);
         $st = fn (string $status): string => Cast::string(__('entries.status_'.$status));
 
         $guide = new Guide(
@@ -72,7 +76,7 @@ final class EntryListGuide
         };
 
         // Part 1 · adding a post and getting it onto the website
-        $add = Cast::string(__('entries.add_'.($page ? 'page' : 'post')));
+        $add = $words('entries.add_'.($page ? 'page' : 'post'));
         $addText = null;
         if ($canCreate) {
             $A = ['add' => W::label($add)];
@@ -86,7 +90,7 @@ final class EntryListGuide
             } elseif ($canPublish) {
                 $addText = $t('add_publish', $A);
             } elseif ($can('entries.submit')) {
-                $addText = $t('add_submit', $A + ['who' => self::who($holding('entries.publish'), $unit)]);
+                $addText = $t('add_submit', $A + ['who' => self::who($holding('entries.publish'), $unit, $section)]);
             } else {
                 $addText = $t('add_write', $A);
             }
@@ -185,7 +189,7 @@ final class EntryListGuide
         // Part 5 · many rows at once, other pages
         $guide->part('bulk', $t('part_bulk'), [
             Guide::step('head', [Guide::on('list-head', $t('head_title'), $t('head', ['cols' => W::labels([
-                Cast::string(__('entries.title_label')), Cast::string(__('entries.col_status')), Cast::string(__('entries.col_creator')),
+                $words('entries.title_label'), Cast::string(__('entries.col_status')), Cast::string(__('entries.col_creator')),
             ], 'or')]))]),
             Guide::step('pick', [Guide::on('row-check', $t('pick_title'), $t('pick'))]),
             Guide::step('page', [
@@ -288,19 +292,19 @@ final class EntryListGuide
      *
      * @param  array<mixed>  $replace
      */
-    private static function t(string $key, array $replace, string $unit): string
+    private static function t(string $key, array $replace, string $unit, ?string $section): string
     {
         $words = ['unit' => $unit];
         foreach ($replace as $name => $value) {
             $words[(string) $name] = is_int($value) ? $value : Cast::string($value);
         }
 
-        return Cast::string(__('guide.posts.'.$key, $words));
+        return SectionWords::text($section, 'guide.posts.'.$key, $words);
     }
 
     /** @param  list<string>  $roles */
-    private static function who(array $roles, string $unit): string
+    private static function who(array $roles, string $unit, ?string $section): string
     {
-        return $roles === [] ? Cast::string(__('guide.posts.who_none', ['unit' => $unit])) : Cast::string(__('guide.posts.who', ['roles' => W::join($roles, 'or')]));
+        return $roles === [] ? self::t('who_none', [], $unit, $section) : self::t('who', ['roles' => W::join($roles, 'or')], $unit, $section);
     }
 }

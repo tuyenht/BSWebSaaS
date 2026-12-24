@@ -660,6 +660,36 @@ it('refuses the delete when a document is filed and published there after its po
     });
 });
 
+it('refuses the delete when a draft is filed there after its posts were re-filed', function (bool $moved, bool $second): void {
+    $this->actingAs(app(Tenancy::class)->enter(1, fn (): User => ldpPublisher()));
+    app(Tenancy::class)->enter(1, function () use ($moved, $second): void {
+        $other = ldpSection();
+        $type = ldpCategory(Taxonomy::query()->findOrFail($other->parent_id));
+        $draft = null;
+        $order = [];
+        // the other person's draft lands as above; nothing moves its next category up any more
+        DB::listen(function (QueryExecuted $query) use ($type, $other, $second, &$draft, &$order): void {
+            if ($draft === null && str_starts_with($query->sql, 'select distinct "entry_id" from "entry_taxonomies"')) {
+                $order[] = 're-file';
+                $draft = ldpPost(null);
+                $draft->assignCategories($second ? [$type->id, $other->id] : [$type->id]);
+            }
+            if (preg_match('/^select .* from "taxonomies" .*order by "id" asc for update$/', $query->sql) === 1) {
+                $order[] = 'lock';
+            }
+            if (str_starts_with($query->sql, 'delete from "taxonomies"')) {
+                $order[] = 'delete';
+            }
+        });
+        $delete = $moved ? fn () => app(DeleteTaxonomy::class)->handle($type->fresh(), CategoryItemsOnDelete::Reassign, $other) : ldpDetach($type);
+
+        expect(ldpRefusal($delete))->toBe('document_kind_required')
+            ->and($draft)->not->toBeNull()
+            ->and($order)->toBe(['re-file', 'lock', 'delete'])   // locked earlier, it could wait for a save that waits for it
+            ->and($type->fresh())->not->toBeNull();
+    });
+})->with(['its posts detached' => false, 'its posts moved' => true])->with(['no other type' => false, 'another type next' => true]);
+
 it('lets a post that was already unfinished stand in nobody\'s way, and counts only the ones a change spoils', function (): void {
     $this->actingAs(app(Tenancy::class)->enter(1, fn (): User => ldpPublisher()));
     app(Tenancy::class)->enter(1, function (): void {
@@ -701,7 +731,7 @@ it('shows that number on the categories screen when it refuses a delete', functi
         $type = ldpSection();
         ldpLive([$type], '70/2026');
         ldpLive([$type], '71/2026');
-        $said = __('categories.reason_documents_incomplete', ['count' => 2]);
+        $said = __('sections.legal_documents.categories.reason_documents_incomplete', ['count' => 2]);
 
         Livewire::actingAs($publisher)->test(CategoriesScreen::class)
             ->call('delete', LegalDocumentSection::KEY, $type->ulid, null, 'detach', null, true)

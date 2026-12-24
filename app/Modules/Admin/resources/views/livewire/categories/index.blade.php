@@ -57,7 +57,7 @@
             'cxTitle', 'cxText', 'cxLine', 'nounProducts', 'nounPosts', 'mergeTitle', 'delTitle', 'mergeLead', 'nKids', 'and',
             'delLead', 'delLeadNone', 'noProducts', 'noPosts', 'home', 'fxPagesKids', 'fxPage', 'fxItemsMove', 'fxItemsDetach',
             'fxRedirects', 'fxMenu', 'fxKidsUp', 'outer', 'mergeOk', 'delOk', 'mergeOkItems', 'delOkMany', 'andItems', 'delAnd',
-            'delMoveItems', 'delDetachItems', 'pickTarget', 'cxLeaveTitle', 'cxLeaveLine', 'merged', 'deletedKids', 'deleted',
+            'delMoveItems', 'delDetachItems', 'inTrash', 'attached', 'pickTarget', 'cxLeaveTitle', 'cxLeaveLine', 'merged', 'deletedKids', 'deleted',
             'movedItems', 'movedItemsTo', 'detachedItems', 'tooDeepAdd', 'editTitle', 'addChildTitle', 'addTitle', 'lineSrc',
             'lineFull', 'lineEmpty', 'slugPage', 'slugAuto', 'slugKeep', 'slugWarn', 'outerOpt', 'unsavedTitle', 'unsavedText',
             'unsavedDrop', 'unsavedSave', 'saved', 'added', 'copied', 'example', 'tplGone', 'lockedOpt', 'onSave', 'saveMove',
@@ -90,7 +90,7 @@
         <x-bs-admin::screen-head :title="$words('title', ['section' => $label, 'lower' => $lowerLabel])"
             :crumb="[['label' => $label, 'url' => $listUrl], ['label' => $u('crumb')]]"
             :desc="$products ? $u('desc_products') : $u('desc_posts', ['section' => $lowerLabel])"
-            :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print($products ? 'catalog_cats' : 'cats', $words('title', ['section' => $label, 'lower' => $lowerLabel]), fill: ['list' => $support || $limitNames === null ? '' : implode(', ', $limitNames)])">
+            :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print($products ? 'catalog_cats' : 'cats', $words('title', ['section' => $label, 'lower' => $lowerLabel]), fill: ['list' => $support || $limitNames === null ? '' : implode(', ', $limitNames)], section: $section)">
             <x-bs-admin::button class="shrink-0" x-on:click="openAdd(null)" aria-disabled="{{ $off }}" :title="$offWhy" data-guide="add"
                 :label="$u('add')" :short="__('admin.list.add_short')">
                 <x-bs-admin::icon name="ri-add" class="size-4" />
@@ -604,9 +604,9 @@
                                 <label class="flex min-h-hit items-start gap-3"><input type="radio" name="cm-dk" class="mt-1" x-bind:checked="del.children === 'delete'" x-on:change="delPick('children', 'delete')" /><span>{{ $u('kids_del') }}<span class="block text-small text-text-muted" x-text="fill({{ $j($u('kids_del_sub')) }}, { n: Math.max(0, branch(del.k).length - 1), noun: {{ $j($noun) }} })"></span></span></label>
                             </fieldset>
                         </template>
-                        <template x-if="del.p && (del.p.items > 0 || del.merge)">
+                        <template x-if="del.p && (del.p.items > 0 || del.p.held || del.merge)">
                             <fieldset class="flex flex-col gap-2 rounded border border-border p-3">
-                                <legend class="px-1 text-small font-semibold text-text-strong" x-text="del.merge ? {{ $j($u('merge_into')) }} : del.p.items + ' ' + {{ $j($noun) }} + {{ $j(' '.$u('attached')) }}"></legend>
+                                <legend class="px-1 text-small font-semibold text-text-strong" x-text="del.merge ? {{ $j($u('merge_into')) }} : delHeld || del.p.items + ' ' + {{ $j($noun) }} + {{ $j(' '.$u('attached')) }}"></legend>
                                 <label class="flex min-h-hit items-start gap-3"><input type="radio" name="cm-di" class="mt-1" x-bind:checked="delMove" x-on:change="delPick('items', 'reassign')" /><span>{{ $u('items_move') }}<span class="block text-small text-text-muted" x-text="del.merge ? fill({{ $j($u('items_move_merge')) }}, { name: del.name }) : {{ $j($u('items_move_sub')) }}"></span></span></label>
                                 <div x-show="delMove" class="ps-7">
                                     <select id="cm-dt" x-model="del.target" x-on:change="delLoad()" aria-label="{{ $u('items_move') }}" class="field w-full rounded border border-border-input bg-surface-muted px-3">

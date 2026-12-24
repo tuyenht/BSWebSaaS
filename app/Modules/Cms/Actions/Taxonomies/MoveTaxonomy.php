@@ -68,7 +68,6 @@ final readonly class MoveTaxonomy
         private CategoryLimitGuard $limits,
         private CategoryPublicCounts $publicCounts,
         private LegalDocumentPublication $documents,
-        private LegalDocumentKinds $kinds,
     ) {}
 
     /**

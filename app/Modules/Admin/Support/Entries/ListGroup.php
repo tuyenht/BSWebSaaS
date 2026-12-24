@@ -27,6 +27,7 @@ final readonly class ListGroup
      *                      (no title in the default language, a page whose parent is in the Trash): it
      *                      always comes last and is read on its own, only once the runs before it end
      * @param  bool  $tieTurned  the tie runs against $dir (newest first, then the lower id), where the index is built so
+     * @param  bool  $documents  $where joins the facts of the document as `ld` (LegalDocumentList::joinDated())
      */
     public function __construct(
         public string $key,
@@ -40,6 +41,7 @@ final readonly class ListGroup
         public string $tie = 'entries.id',
         public bool $rare = false,
         public bool $tieTurned = false,
+        public bool $documents = false,
     ) {}
 
     /** @return 'asc'|'desc' the direction the tie column runs in */

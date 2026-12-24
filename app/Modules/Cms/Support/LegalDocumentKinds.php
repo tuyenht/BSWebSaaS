@@ -42,8 +42,7 @@ final readonly class LegalDocumentKinds
     /**
      * Whether deleting the categories $deleted, $deletedFrom the one the person picked, would leave a document
      * with no type: its posts go to $targetId, else each to the next category it has. Ask before anything is
-     * re-filed. A draft another person files there at the same moment may be missed; it cannot go on the
-     * website without a type.
+     * re-filed; what another person files there after that is holdsLate()'s to find.
      *
      * @param  list<int>  $deleted
      */
@@ -65,17 +64,47 @@ final readonly class LegalDocumentKinds
         $next = $targetId === null
             ? '(SELECT n.taxonomy_id FROM entry_taxonomies AS n WHERE n.site_id = et.site_id AND n.entry_id = et.entry_id AND n.position < ? AND n.taxonomy_id <> ALL (CAST(? AS bigint[])) ORDER BY n.position, n.id LIMIT 1)'
             : 'CAST(? AS bigint)';
-        /** @param  array<int>  $ids */
-        $list = static fn (array $ids): string => '{'.implode(',', $ids).'}';
 
         return DB::table('entry_taxonomies as et')
             ->where('et.site_id', $site)
             ->whereIntegerInRaw('et.taxonomy_id', $deleted)
             ->where('et.position', 0)
             ->whereRaw("COALESCE({$next}, 0) <> ALL (CAST(? AS bigint[]))", [
-                ...($targetId === null ? [Entry::FACET_POSITION_BASE, $list($deleted)] : [$targetId]),
-                $list($kinds),
+                ...($targetId === null ? [Entry::FACET_POSITION_BASE, self::pgArray($deleted)] : [$targetId]),
+                self::pgArray($kinds),
             ])
             ->exists();
+    }
+
+    /**
+     * Whether a document has one of the types $deleted as its main category once their posts were re-filed:
+     * filed there by a save that committed meanwhile. Deleting the type would leave it with no main category
+     * at all, whatever it ranks next (nothing moves that up any more) and whatever target was picked. Locks
+     * the types' rows first, in id order, until the transaction ends, so no later save can add one.
+     *
+     * @param  list<int>  $deleted
+     */
+    public function holdsLate(Taxonomy $deletedFrom, array $deleted): bool
+    {
+        if (! $this->isKind($deletedFrom)) {
+            return false;
+        }
+        Taxonomy::query()->whereKey($deleted)->orderBy('id')->lockForUpdate()->pluck('id');
+
+        return DB::table('entry_taxonomies')
+            ->where('site_id', $this->site->id())
+            ->whereIntegerInRaw('taxonomy_id', $deleted)
+            ->where('position', 0)
+            ->exists();
+    }
+
+    /**
+     * A Postgres array literal of ids: ints only, so nothing needs quoting.
+     *
+     * @param  list<int>  $ids
+     */
+    private static function pgArray(array $ids): string
+    {
+        return '{'.implode(',', $ids).'}';
     }
 }

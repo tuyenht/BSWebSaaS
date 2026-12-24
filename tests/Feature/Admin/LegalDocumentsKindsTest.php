@@ -135,6 +135,29 @@ it('leaves no draft without a type when its type is deleted', function (bool $tr
     });
 })->with(['a draft' => false, 'a draft in the Trash' => true]);
 
+it('asks where the documents go when all of a type\'s are in the Trash', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = ldkManager();
+        $news = ldkCategory('Tin công ty', ldkNews());
+        $root = ldkRoot();
+        [$kind, $other] = [ldkCategory('Hướng dẫn', $root), ldkCategory('Quy chế', $root)];
+        foreach ([$kind, $news] as $category) {
+            ldkDraft($category)->delete();
+        }
+        $preview = fn (string $section, Taxonomy $category): array => ldkAnswer(Livewire::actingAs($user)->withQueryParams(['section' => $section])->test(CategoriesScreen::class),
+            'deletePreview', $section, $category->ulid, 'lift', null, false, 'reassign');
+
+        $shown = $preview(LegalDocumentSection::KEY, $kind);
+        expect($shown)->toMatchArray(['items' => 0, 'held' => true, 'inTrash' => true, 'kindRequired' => true])
+            ->and(ldkPlaces($shown['targets'])['Quy chế']['ok'])->toBeTrue()
+            ->and(ldkPlaces($shown['targets'])['Tin công ty']['reason'])->toBe('document_kind_required')
+            // the choice the dialog now sends goes through
+            ->and(ldkAnswer(ldkScreen($user), 'delete', LegalDocumentSection::KEY, $kind->ulid, null, 'reassign', $other->ulid, false)['ok'])->toBeTrue()
+            ->and($preview(LegalDocumentSection::KEY, ldkCategory('Chưa dùng', $root)))->toMatchArray(['held' => false, 'inTrash' => false, 'kindRequired' => false])
+            ->and($preview('tin_tuc', $news))->toMatchArray(['held' => false, 'kindRequired' => false]);
+    });
+});
+
 it('lets a type go when its documents have another one next, or it has none', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $user = ldkManager();
@@ -166,7 +189,7 @@ it('moves a type inside its section only, and lets no other category in', functi
 
         // empty or not, confirmed or not
         expect($move(LegalDocumentSection::KEY, $kind, $newsRoot))
-            ->toBe(['ok' => false, 'reason' => 'section_locked', 'message' => 'Loại văn bản chỉ chuyển được trong mục Văn bản.'])
+            ->toBe(['ok' => false, 'reason' => 'section_locked', 'message' => 'Loại văn bản chỉ chuyển được trong mục Văn bản. Văn bản có số hiệu, ngày ban hành riêng nên không chuyển sang mục khác; chuyên mục của mục khác cũng không chuyển vào Văn bản.'])
             ->and($move('tin_tuc', $news, $kind)['reason'])->toBe('section_locked')
             ->and($kind->fresh()->parent_id)->toBe($root->id)
             ->and($news->fresh()->parent_id)->toBe($newsRoot->id)

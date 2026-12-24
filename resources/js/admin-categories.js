@@ -536,6 +536,11 @@ window.Alpine.data('bsCategories', (cfg) => {
         get delMove() {
             return this.del.merge || this.del.items !== 'detach';
         },
+        // documents the count leaves out (in the Trash, or filed here second) still need a place to go
+        get delHeld() {
+            const p = this.del?.p;
+            return !p?.held ? '' : p.inTrash ? fill(t.inTrash, { noun: this.delNoun }) : this.delNoun + ' ' + t.attached;
+        },
         get delTargetName() {
             const D = this.del;
             let name = '';
@@ -561,6 +566,8 @@ window.Alpine.data('bsCategories', (cfg) => {
             }
             if (p.items) {
                 parts.push(p.items + ' ' + this.delNoun);
+            } else if (p.held) {
+                parts.push(this.delHeld);
             }
             return parts.length ? fill(t.delLead, { what: parts.join(t.and) }) : fill(t.delLeadNone, { none: (cfg.products ? t.noProducts : t.noPosts).toLowerCase() });
         },
@@ -613,7 +620,7 @@ window.Alpine.data('bsCategories', (cfg) => {
                 return;
             }
             const p = D.p;
-            if (this.delMove && (p.items || D.merge) && !D.target) {
+            if (this.delMove && (p.items || p.held || D.merge) && !D.target) {
                 D.err = t.pickTarget;
                 this.$nextTick(() => document.getElementById('cm-dt')?.focus());
                 return;
@@ -639,7 +646,7 @@ window.Alpine.data('bsCategories', (cfg) => {
             try {
                 r = D.merge
                     ? await this.$wire.merge(cfg.section, D.k, target, confirm)
-                    : await this.$wire.delete(cfg.section, D.k, p.children ? (D.children === 'delete' ? 'delete' : 'lift') : null, p.items ? (this.delMove ? 'reassign' : 'detach') : null, target, confirm);
+                    : await this.$wire.delete(cfg.section, D.k, p.children ? (D.children === 'delete' ? 'delete' : 'lift') : null, p.items || p.held ? (this.delMove ? 'reassign' : 'detach') : null, target, confirm);
             } catch {
                 D.busy = false;
                 this.lost(() => this.delGo(confirm));

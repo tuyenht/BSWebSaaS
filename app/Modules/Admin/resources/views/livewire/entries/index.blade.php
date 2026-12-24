@@ -99,13 +99,13 @@
     ];
     // a post list's categories lead its filters, as in the design (offered while the section has any)
     if ($isPost && ($catOptions !== [] || $catF !== [])) {
-        $sections[] = ['key' => 'cat', 'rank' => 1, 'label' => $words('entries.col_category'), 'icon' => 'ri-price-tag-3', 'model' => 'catF', 'multiple' => true, 'value' => $catF, 'options' => $catOptions];
+        $sections[] = ['key' => 'cat', 'rank' => 1, 'label' => $words('entries.col_category'), 'short' => $documents === null ? null : __('legal_documents.list.b_kinds'), 'icon' => 'ri-price-tag-3', 'model' => 'catF', 'multiple' => true, 'value' => $catF, 'options' => $catOptions];
     }
     // the document filters, after the kind as the board ranks them; no numbers beside their choices
     foreach ($documents === null ? [] : ['years' => ['yearF', 'ri-calendar', $yearF], 'issuers' => ['issuerF', 'ri-government', $issuerF], 'validity' => ['validityF', 'ri-shield-check', $validityF]] as $key => [$model, $icon, $chosen]) {
         $search = $key === 'issuers' && $documents['issuerSearch'] ? ['model' => 'issuerQuery', 'label' => __('legal_documents.list.issuer_search')] : null;
         if ($documents[$key] !== [] || $chosen !== [] || $search !== null) {
-            $sections[] = ['key' => $key, 'rank' => 1, 'label' => __('legal_documents.list.f_'.$key), 'icon' => $icon, 'model' => $model, 'multiple' => true, 'value' => $chosen, 'options' => $documents[$key], 'search' => $search];
+            $sections[] = ['key' => $key, 'rank' => 1, 'label' => __('legal_documents.list.f_'.$key), 'short' => __('legal_documents.list.b_'.$key), 'icon' => $icon, 'model' => $model, 'multiple' => true, 'value' => $chosen, 'options' => $documents[$key], 'search' => $search];
         }
     }
     if (! $isPost) {
@@ -416,7 +416,7 @@
             <template x-ref="tick"><x-bs-admin::icon name="ri-check" class="list-box-i" /></template>
             <div x-ref="rows" data-fold-wait class="min-w-0 @max-[56.25rem]/lt:order-3 max-[599.98px]:rounded-md max-[599.98px]:border max-[599.98px]:border-border max-[599.98px]:bg-surface max-[599.98px]:[&_.list-g]:border-t-0">
             <x-bs-admin::list :label="__('entries.list_label', ['label' => $sectionLabel])" :kind="$isPost ? 'posts' : null" :data-page-tree="$treeMode ? '1' : null"
-                busy="tab,setTab,search,sortKey,sortDir,sortBy,setSort,resetSort,page,gotoPage,turnPage,perPage,setPerPage,cursor,catF,langF,creatorF,templateF,transF,when,from,to,clearWhen,toggleFilterValue,resetFilterGroup,clearAllFilters,$refresh"
+                busy="tab,setTab,search,sortKey,sortDir,sortBy,setSort,resetSort,page,gotoPage,turnPage,perPage,setPerPage,cursor,catF,langF,creatorF,templateF,transF,yearF,issuerF,validityF,when,from,to,clearWhen,toggleFilterValue,resetFilterGroup,clearAllFilters,$refresh"
                 x-bind:data-hide="[mode === 'cols' && ! show('creator') ? 'au' : '', mode === 'cols' && ! show('cat') ? 'cat' : '', {{ $governed ? 'true' : 'false' }} && vStep ? '' : 'step'].join(' ').trim()" x-bind:data-fold="fold" x-bind:data-acts="acts">
 
                 <x-bs-admin::list.head data-guide="list-head">
@@ -426,7 +426,7 @@
                         @endif
                     </x-bs-admin::list.cell>
                     <x-bs-admin::list.cell head col="main" :sort="$ariaSort('name')">
-                        <x-bs-admin::list.sort :active="$sortOn === 'name'" :dir="$sortWay" wire:click="sortBy('name')">{{ __('entries.title_label') }}</x-bs-admin::list.sort>
+                        <x-bs-admin::list.sort :active="$sortOn === 'name'" :dir="$sortWay" wire:click="sortBy('name')">{{ $words('entries.title_label') }}</x-bs-admin::list.sort>
                     </x-bs-admin::list.cell>
                     @if ($isPost)
                         <x-bs-admin::list.cell head col="cat">{{ $words('entries.col_category') }}</x-bs-admin::list.cell>

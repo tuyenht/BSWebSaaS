@@ -116,6 +116,7 @@ final class EntryListQuery
     {
         $query = $this->base();
         $this->whereFilters($query);
+        $this->whereDocuments($query, false);
 
         return $query;
     }
@@ -235,6 +236,28 @@ final class EntryListQuery
     }
 
     /**
+     * The filters of the «Văn bản» list, by the facts of the document: on the row `ld` the run joins when
+     * $joined (the index that orders the run then serves the filter too), else on the post's own facts.
+     *
+     * @param  Builder<Entry>  $query
+     */
+    private function whereDocuments(Builder $query, bool $joined): void
+    {
+        $f = $this->filter->documents;
+        if ($f?->filtering() !== true) {
+            return;
+        }
+        if ($joined) {
+            LegalDocumentList::narrow($query, $f->issuers, $f->years, $f->states, 'ld');
+
+            return;
+        }
+        $facts = LegalDocumentDetail::query()->selectRaw('1')->whereColumn('legal_document_details.entry_id', 'entries.id');
+        LegalDocumentList::narrow($facts, $f->issuers, $f->years, $f->states);
+        $query->whereExists($facts);
+    }
+
+    /**
      * OR within each group, AND across groups.
      *
      * @param  Builder<Entry>  $query
@@ -250,12 +273,6 @@ final class EntryListQuery
                 ->whereColumn('ft.entry_id', 'entries.id')
                 ->where('ft.position', 0)
                 ->whereRaw('ft.taxonomy_id = any(?::bigint[])', [self::pgArray($f->categories)]));
-        }
-
-        if ($f->documents?->filtering() === true) {
-            $facts = LegalDocumentDetail::query()->selectRaw('1')->whereColumn('legal_document_details.entry_id', 'entries.id');
-            LegalDocumentList::narrow($facts, $f->documents->issuers, $f->documents->years, $f->documents->states);
-            $query->whereExists($facts);
         }
 
         if ($f->within !== null) {
@@ -363,7 +380,7 @@ final class EntryListQuery
             // the order of LegalDocumentList::page(); the posts with no day issued follow, whichever way the days run
             'issued' => [
                 new ListGroup('dated', fn (Builder $q) => LegalDocumentList::joinDated($q, $this->siteId),
-                    'ld.issued_on', 'ld.issued_on', 'date', false, $dir, tie: 'ld.entry_id', tieTurned: true),
+                    'ld.issued_on', 'ld.issued_on', 'date', false, $dir, tie: 'ld.entry_id', tieTurned: true, documents: true),
                 new ListGroup('undated', fn (Builder $q) => LegalDocumentList::whereUndated($q, $this->siteId),
                     null, null, 'text', false, $dir, rare: true, tieTurned: true),
             ],
@@ -570,7 +587,9 @@ final class EntryListQuery
      */
     private function runQuery(ListGroup $group): Builder
     {
-        $query = $this->filtered();
+        $query = $this->base();
+        $this->whereFilters($query);
+        $this->whereDocuments($query, $group->documents);
         if ($group->where !== null) {
             ($group->where)($query);
         }

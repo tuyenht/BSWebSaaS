@@ -97,6 +97,12 @@ function ldlSeed(User $user): void
     ldlDoc($user, 'Chưa điền gì', 'Thông báo', null, null, null);
 }
 
+/** A section of ordinary posts, «Tin tức». */
+function ldlPosts(): void
+{
+    ContentSection::query()->firstOrCreate(['key' => 'posts'], ['label' => 'Tin tức', 'entry_type' => 'post', 'permission_prefix' => 'entries', 'sort_order' => 1]);
+}
+
 function ldlList(User $user, array $query = []): mixed
 {
     return Livewire::actingAs($user)->withQueryParams($query)->test(EntriesIndex::class, ['section' => LegalDocumentSection::KEY]);
@@ -285,7 +291,7 @@ it('reads as many statements for many documents as for few', function (): void {
 
 it('keeps the document filters and order out of every other list', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
-        ContentSection::query()->firstOrCreate(['key' => 'posts'], ['label' => 'Tin tức', 'entry_type' => 'post', 'permission_prefix' => 'entries', 'sort_order' => 1]);
+        ldlPosts();
         $test = Livewire::actingAs(ldlEditor())->withQueryParams(['year' => ['2026'], 'sort' => 'issued'])->test(EntriesIndex::class, ['section' => 'posts']);
 
         expect($test->get('yearF'))->toBe([])->and($test->get('sortKey'))->toBe('')
@@ -318,16 +324,69 @@ it('speaks of documents, not posts, in the button, the menus and the messages, a
         $user = ldlEditor();
         $entry = ldlDoc($user, 'Quyết định giao đất', 'Quyết định', '15/2026/QĐ-UBND', '2026-03-01', 'UBND tỉnh');
 
-        Livewire::actingAs($user)->test(EntriesIndex::class, ['type' => 'post', 'section' => LegalDocumentSection::KEY])
+        Livewire::actingAs($user)->test(EntriesIndex::class, ['section' => LegalDocumentSection::KEY])
             ->assertSee('Thêm văn bản')->assertDontSee('Thêm bài viết')
             ->assertSee('sửa được mọi văn bản')->assertDontSee('sửa được mọi bài')
             ->set('selected', [$entry->ulid])
             ->call('bulkDuplicate')
             ->assertDispatched('bs-toast', text: 'Đã nhân bản 1 văn bản.');
-        Livewire::actingAs($user)->test(EntriesIndex::class, ['type' => 'post'])
+        ldlPosts();
+        Livewire::actingAs($user)->test(EntriesIndex::class, ['section' => 'posts'])
             ->assertSee('Thêm bài viết')->assertDontSee('Thêm văn bản');
     });
 });
+
+it('heads the column by number and summary, and names each filter in short on its button and in full in its panel', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        ldlSeed($user = ldlEditor());
+        ldlPosts();
+        $post = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'meta' => []]);
+        $post->translations()->create(['locale' => 'vi', 'title' => 'Tin mới', 'slug' => 'tin-moi', 'status' => 'draft', 'body' => ['blocks' => []]]);
+        $html = ldlList($user)->html();
+        $button = static function (string $key) use ($html): array {
+            preg_match('~<button[^>]*data-fsec="'.$key.'".*?</button>~s', $html, $found);
+
+            return [trim(strip_tags($found[0] ?? '')), preg_match('~ title="([^"]*)"~', $found[0] ?? '', $title) === 1 ? $title[1] : null];
+        };
+
+        expect($html)->toContain('Số hiệu · trích yếu')
+            ->and($button('cat'))->toBe(['Loại', 'Loại văn bản'])
+            ->and($button('years'))->toBe(['Năm', 'Năm ban hành'])
+            ->and($button('issuers'))->toBe(['Cơ quan', 'Cơ quan ban hành'])
+            ->and($button('validity'))->toBe(['Hiệu lực', 'Tình trạng hiệu lực'])
+            ->and($html)->toMatch('~id="lfs-[^"]*-years" role="group" aria-label="Năm ban hành"~')
+            ->and(Livewire::actingAs($user)->test(EntriesIndex::class, ['section' => 'posts'])->html())->not->toContain('Số hiệu · trích yếu');
+    });
+});
+
+it('shows the list at work for every filter it has', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $filters = array_values(array_filter(
+            array_map(static fn (ReflectionProperty $property): string => $property->getName(), (new ReflectionClass(EntriesIndex::class))->getProperties(ReflectionProperty::IS_PUBLIC)),
+            static fn (string $name): bool => preg_match('/^[a-z]+F$/', $name) === 1,
+        ));
+        ldlSeed($user = ldlEditor());
+        preg_match('~wire:target="([^"]*\bcatF\b[^"]*)"~', ldlList($user)->html(), $busy);
+
+        expect($filters)->toContain('catF', 'yearF', 'issuerF', 'validityF')
+            ->and(array_diff([...$filters, 'when', 'from', 'to', 'search', 'tab'], explode(',', $busy[1] ?? '')))->toBe([]);
+    });
+});
+
+it('keeps the same documents by a filter in every order', function (array $filter, array $titles): void {
+    app(Tenancy::class)->enter(1, function () use ($filter, $titles): void {
+        ldlSeed($user = ldlEditor());
+
+        foreach ([[], ['sort' => 'issued', 'dir' => 'asc'], ['sort' => 'name'], ['sort' => 'updated']] as $order) {
+            expect(ldlTitles(ldlList($user, [...$filter, ...$order])))->toEqualCanonicalizing($titles);
+        }
+    });
+})->with([
+    'an issuer' => [['issuer' => ['Công ty Mẫu']], ['Đào tạo an toàn', 'Trực sản xuất']],
+    'an issuer of a draft with no day' => [['issuer' => ['Chính phủ']], ['Bản nháp chưa có ngày']],
+    'a year and a state' => [['year' => ['2026'], 'validity' => ['not_yet']], ['Mua sắm vật tư']],
+    'two states' => [['validity' => ['not_yet', 'expired']], ['Mua sắm vật tư', 'Đào tạo an toàn']],
+]);
 
 it('has a general text behind each of the section\'s own, with no blank it does not fill', function (string $locale): void {
     $texts = (array) json_decode((string) file_get_contents(lang_path($locale.'.json')), true);

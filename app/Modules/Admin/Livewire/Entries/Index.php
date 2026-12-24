@@ -3466,6 +3466,7 @@ final class Index extends Component
             }
             $guide = EntryListGuide::for($user, [
                 'type' => $type,
+                'section' => $this->section,
                 'title' => $title,
                 'scoped' => $scoped,
                 'roleNote' => $roleNote ?? $tourRoleNote,

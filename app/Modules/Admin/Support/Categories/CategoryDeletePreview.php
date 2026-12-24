@@ -7,14 +7,17 @@ namespace App\Modules\Admin\Support\Categories;
 use App\Modules\Admin\Support\SectionWords;
 use App\Modules\Cms\Actions\Taxonomies\DeleteTaxonomy;
 use App\Modules\Cms\Enums\CategoryChildrenOnDelete;
+use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Routing\CategoryRelinker;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\SiteLocale;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Gate;
 
 /**
@@ -32,6 +35,8 @@ use Illuminate\Support\Facades\Gate;
  *  - locked: a section is built on one of them (never deleted); allowed: TaxonomyPolicy delete;
  *    governed: the section runs an approval workflow, so its posts may not leave it;
  *    kindRequired: documents go, and each must keep a type, so they are moved, never detached;
+ *    held: a document type whose count is 0 still has documents filed there, which DeleteTaxonomy asks
+ *    a place for (has_items): inTrash when some of them are in the Trash, which the count leaves out;
  *  - targets: where the items can go — same vocabulary, outside what goes (for a merge, outside
  *    the whole branch) — each with its refusal reason (workflow_governed,
  *    document_kind_required — for documents, a place that is no document type — outside_category_limits).
@@ -47,6 +52,7 @@ final readonly class CategoryDeletePreview
         private EntryWorkflowResolver $workflows,
         private CategoryScopes $scopes,
         private SiteLocale $locales,
+        private CategoryRelinker $relinker,
     ) {}
 
     /**
@@ -63,7 +69,10 @@ final readonly class CategoryDeletePreview
         $from = $forest->sectionOf($taxonomy->id);
         $governed = $from !== null && $items > 0 && $this->workflows->forCategory($taxonomy) !== null;
 
-        $kindRequired = $from === LegalDocumentSection::KEY && $items > 0;
+        $isKind = $from === LegalDocumentSection::KEY;
+        $held = $isKind && $items === 0 && $this->relinker->hasItems($gone);
+        $inTrash = $held && Entry::onlyTrashed()->whereHas('taxonomies', fn (Builder $filed) => $filed->whereKey($gone))->exists();
+        $kindRequired = $isKind && ($items > 0 || $held);
 
         $to = $target === null ? null : $forest->sectionOf($target->id);
         $leaving = $from !== null && $items > 0 && ($target === null || $to !== $from) ? $items : 0;
@@ -126,6 +135,8 @@ final readonly class CategoryDeletePreview
             'allowed' => Gate::forUser($viewer)->allows('delete', $taxonomy),
             'governed' => $governed,
             'kindRequired' => $kindRequired,
+            'held' => $held,
+            'inTrash' => $inTrash,
             'targets' => $groups,
         ];
     }

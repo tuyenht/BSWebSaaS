@@ -14,6 +14,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\VietnameseFold;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Query\JoinClause;
@@ -146,36 +147,40 @@ final readonly class LegalDocumentList
     /**
      * Narrows a query of legal_document_details by issuers, years issued and states: any of the values
      * within a group, every group together; an empty group narrows nothing. The one place these filters
-     * are written: page() and the admin's list both ask it.
+     * are written: page() and the admin's list both ask it. $table is the name the facts go by in $query
+     * (`ld` after joinDated(), so one index serves the filter and the order).
      *
-     * @param  Builder<LegalDocumentDetail>  $query
+     * @template TModel of Model
+     *
+     * @param  Builder<TModel>  $query
      * @param  list<string>  $issuers
      * @param  list<int>  $years
      * @param  list<string>  $states  as LegalDocumentDetail::whereState() names them
+     * @param  'legal_document_details'|'ld'  $table
      */
-    public static function narrow(Builder $query, array $issuers, array $years, array $states): void
+    public static function narrow(Builder $query, array $issuers, array $years, array $states, string $table = 'legal_document_details'): void
     {
         if ($issuers !== []) {
-            $query->where(static function (Builder $any) use ($issuers): void {
+            $query->where(static function (Builder $any) use ($issuers, $table): void {
                 foreach ($issuers as $issuer) {
-                    $any->orWhereRaw('legal_document_details.issuer_key = lower(?)', [LegalDocumentData::normalized($issuer)]);
+                    $any->orWhereRaw($table.'.issuer_key = lower(?)', [LegalDocumentData::normalized($issuer)]);
                 }
             });
         }
         if ($years !== []) {
-            $query->where(static function (Builder $any) use ($years): void {
+            $query->where(static function (Builder $any) use ($years, $table): void {
                 foreach ($years as $year) {
                     $any->orWhere(static fn (Builder $one) => $year < 1 || $year > 9998
                         ? $one->whereRaw('false')
-                        : $one->where('legal_document_details.issued_on', '>=', sprintf('%04d-01-01', $year))
-                            ->where('legal_document_details.issued_on', '<', sprintf('%04d-01-01', $year + 1)));
+                        : $one->where($table.'.issued_on', '>=', sprintf('%04d-01-01', $year))
+                            ->where($table.'.issued_on', '<', sprintf('%04d-01-01', $year + 1)));
                 }
             });
         }
         if ($states !== []) {
-            $query->where(static function (Builder $any) use ($states): void {
+            $query->where(static function (Builder $any) use ($states, $table): void {
                 foreach ($states as $state) {
-                    $any->orWhere(static fn (Builder $one) => LegalDocumentDetail::whereState($one, $state));
+                    $any->orWhere(static fn (Builder $one) => LegalDocumentDetail::whereState($one, $state, $table));
                 }
             });
         }
