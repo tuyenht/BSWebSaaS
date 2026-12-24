@@ -1002,11 +1002,20 @@ describe('the posts screens over a section the plan does not give', function ():
         pscIn(fn () => SiteLocale::query()->firstOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]));
 
         pscIn(function () use ($live, $open, $writer): void {
-            Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $live->ulid])->call('takeOffline')->assertSet('statusTo', '');
+            Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $live->ulid])->call('takeOffline');
             Livewire::withQueryParams(['locale' => 'en'])->actingAs($this->member)->test(Editor::class, ['ulid' => $live->ulid])->call('takeOffline');
             Livewire::withQueryParams([])->actingAs($this->member)->test(Editor::class, ['ulid' => $open->ulid])->call('takeOffline');
             expect($live->fresh()->status)->toBe('published')->and($open->fresh()->status)->toBe('published');
         });
+
+        // the right to publish taken away while the form is open: refused in words, and no pick is left waiting for a save
+        $was = pscMember(['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish', 'catalog.view']);
+        $form = pscIn(fn () => Livewire::actingAs($was)->test(Editor::class, ['ulid' => $live->ulid]));
+        pscIn(fn () => $was->roles()->firstOrFail()->revokePermissionTo('entries.publish'));
+        app(TeamContext::class)->forget();
+        test()->actingAs($was->fresh());
+        pscIn(fn () => $form->call('takeOffline')->assertHasErrors('statusTo')->assertSet('statusTo', ''));
+        expect(pscIn(fn (): string => $live->fresh()->status))->toBe('published');
     });
 
     it('offer neither the AI nor an older version in the read-only form, and still show the languages', function (): void {

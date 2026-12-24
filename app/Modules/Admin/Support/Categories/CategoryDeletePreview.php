@@ -73,8 +73,6 @@ final readonly class CategoryDeletePreview
 
         $groups = [];
         foreach ($candidates as $group) {
-            // a section the plan does not give takes nothing in; what is in it already may go to another category of it
-            $shut = $group['section'] !== $section['key'] && $this->writes->closed($group['section']);
             $options = [];
             foreach ($group['ids'] as $id) {
                 if ($id === null) {
@@ -85,9 +83,11 @@ final readonly class CategoryDeletePreview
                     continue;
                 }
                 $reason = null;
-                if ($shut) {
+                $at = $forest->sectionOf($id);
+                if ($at !== $from && $this->writes->closed($at)) {
+                    // a section the plan does not give takes nothing in; what is in it already may go to another category of it
                     $reason = 'section_read_only';
-                } elseif ($governed && $forest->sectionOf($id) !== $from) {
+                } elseif ($governed && $at !== $from) {
                     $reason = 'workflow_governed';
                 } elseif ($limited && ! $this->scopes->coversId($viewer, $id, $taxonomy->vocabulary)) {
                     $reason = 'outside_category_limits';

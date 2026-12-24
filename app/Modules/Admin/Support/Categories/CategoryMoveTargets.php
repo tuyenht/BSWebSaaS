@@ -85,7 +85,6 @@ final readonly class CategoryMoveTargets
 
         $groups = [];
         foreach ($candidates as $group) {
-            $shut = $this->writes->closed($group['section']);
             $options = [];
             foreach ($group['ids'] as $id) {
                 $row = $id === null ? null : $forest->get($id);
@@ -96,7 +95,7 @@ final readonly class CategoryMoveTargets
                 if ($needle !== '' && ($row === null || ! str_contains(CategoryScreen::fold($name), $needle))) {
                     continue;
                 }
-                $options[] = $this->option($context, $row, $name, $memo, $shut);
+                $options[] = $this->option($context, $row, $name, $memo);
             }
             if ($options !== []) {
                 $groups[] = [
@@ -112,10 +111,9 @@ final readonly class CategoryMoveTargets
     /**
      * @param  array<string, mixed>  $context
      * @param  array<string, bool>  $memo
-     * @param  bool  $shut  $parent is in a section the plan does not give
      * @return array<string, mixed>
      */
-    private function option(array $context, ?Taxonomy $parent, string $name, array &$memo, bool $shut): array
+    private function option(array $context, ?Taxonomy $parent, string $name, array &$memo): array
     {
         /** @var CategoryForest $forest */
         $forest = $context['forest'];
@@ -133,7 +131,7 @@ final readonly class CategoryMoveTargets
         $reason = null;
         if ($current) {
             $reason = null;
-        } elseif ($shut) {
+        } elseif ($this->writes->closed($to)) {
             $reason = 'section_read_only';
         } elseif ($level + $height > TaxonomyRules::MAX_DEPTH) {
             $reason = 'depth_exceeded';
