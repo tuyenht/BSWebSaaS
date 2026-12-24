@@ -240,7 +240,7 @@ final class FormEditor extends Component
             'openKey' => $value === null || is_string($value),
             default => null,
         };
-        if (! $shared && $scalar === null && preg_match('/^fields\.(\d+)\.(label|type|required|choices|accept|max_files)$/', $property, $m) === 1) {
+        if (! $shared && $scalar === null && preg_match('/\Afields\.(0|[1-9]\d*)\.(label|type|required|choices|accept|max_files)\z/', $property, $m) === 1) {
             // only a row the draft has, with a value of the column's own kind
             $scalar = isset($this->fields[(int) $m[1]]) && match ($m[2]) {
                 'required' => is_bool($value),
@@ -260,13 +260,13 @@ final class FormEditor extends Component
     {
         if ($property === 'name' || $property === 'success') {
             $this->touched[$property] = true;
-        } elseif (preg_match('/^fields\.(\d+)\.(label|choices)$/', $property, $m) === 1 && isset($this->fields[(int) $m[1]])) {
+        } elseif (preg_match('/\Afields\.(0|[1-9]\d*)\.(label|choices)\z/', $property, $m) === 1 && isset($this->fields[(int) $m[1]])) {
             $this->touched['f:'.$this->fields[(int) $m[1]]['key']] = true;
         } elseif ($property === 'thanksPage') {
             $this->touched['redirect'] = true;
         } elseif ($property === 'newEmail') {
             $this->emailError = '';
-        } elseif (preg_match('/^fields\.(\d+)\.(type|max_files)$/', $property, $m) === 1 && isset($this->fields[(int) $m[1]])) {
+        } elseif (preg_match('/\Afields\.(0|[1-9]\d*)\.(type|max_files)\z/', $property, $m) === 1 && isset($this->fields[(int) $m[1]])) {
             $this->fields[(int) $m[1]] = $this->fileSettings($this->fields[(int) $m[1]]);
         }
     }

@@ -117,6 +117,30 @@ it('opens a stored body whose lists have other keys, and stores lists at the nex
     });
 });
 
+it('goes back and forward over a layout opened from other keys, and numbers a step that holds them', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = eblMember();
+        $page = eblStoredPage($member, [eblPartners(['A', 'B'], ['a', 'b']), ['type' => 'cta', 'props' => ['heading' => 'Liên hệ']]]);
+        $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid]);
+        $snap = static fn (): string => (string) json_encode($c->get('blocks'), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+        $opened = $snap();
+        $c->call('removeItem', 0, 'logos', 0);
+        $changed = $snap();
+        expect(eblNames($c->get('blocks')[0]))->toBe(['B']);
+
+        $v = $c->get('layoutVersion');
+        $c->call('restoreLayout', $opened, $v)->assertReturned($v + 1);
+        expect(eblNames($c->get('blocks')[0]))->toBe(['A', 'B']);
+        $c->call('restoreLayout', $changed, $v + 1)->assertReturned($v + 2);
+        expect(eblNames($c->get('blocks')[0]))->toBe(['B']);
+
+        $other = (string) json_encode([eblPartners(['X', 'Y'], ['x', 'y']), ['type' => 'cta', 'props' => ['heading' => 'Liên hệ']]]);
+        $c->call('restoreLayout', $other, $v + 2)->assertReturned($v + 3);
+        expect(eblNames($c->get('blocks')[0]))->toBe(['X', 'Y']);
+    });
+});
+
 it('opens a shared block whose lists have other keys', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $member = eblMember();
@@ -205,6 +229,23 @@ it('places no picture when the item it was chosen for is gone', function (): voi
             ->and($c->get('blocks')[0]['props']['logos'][0]['image_url'])->toBeNull();
     });
 });
+
+it('settles a typed anchor only on the block its path names', function (string $path): void {
+    app(Tenancy::class)->enter(1, function () use ($path): void {
+        $member = eblMember();
+        $page = eblStoredPage($member, [eblPartners(['A'])]);
+
+        // one request: the anchor's field, then a list without that block (every field is set before the anchor is settled)
+        $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
+            ->update(updates: [$path => 'Liên hệ', 'blocks' => [eblPartners(['B'])]]);
+
+        expect($c->get('blocks'))->toHaveCount(1)
+            ->and($c->get('blocks')[0]['props'])->toEqual(eblPartners(['B'])['props']);
+    });
+})->with([
+    'a block that is not there' => ['blocks.1.props.anchor_id'],
+    'an index with a leading zero' => ['blocks.00.props.anchor_id'],
+]);
 
 it('prints a value into an expression of a block\'s form only encoded', function (): void {
     $html = view('admin::livewire.entries.partials.prop-input', [

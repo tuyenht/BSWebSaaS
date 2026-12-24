@@ -378,7 +378,7 @@ final class FloatingContactSettings extends Component
     /** A field was left: check that channel's fields now, so the error shows beside it at once. */
     public function updated(string $name): void
     {
-        if (preg_match('/\Achannels\.(\d+)\./', $name, $m) === 1) {
+        if (preg_match('/\Achannels\.(0|[1-9]\d*)\./', $name, $m) === 1) {
             $this->checkChannel((int) $m[1]);
         }
         if ($name === 'lang' && in_array($this->lang, $this->locales(), true)) {

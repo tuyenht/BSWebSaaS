@@ -350,7 +350,7 @@ trait EditsBlockList
             return;
         }
         $this->setBlockProp($path, $media->id);
-        if (preg_match('/^(\d+)\.props\.bg_image$/', $path, $match) === 1 && $this->takesLookPhoto((int) $match[1])) {
+        if (preg_match('/\A(0|[1-9]\d*)\.props\.bg_image\z/', $path, $match) === 1 && $this->takesLookPhoto((int) $match[1])) {
             $this->setBlockProp("{$match[1]}.props.bg", 'image');
         }
     }
@@ -762,7 +762,7 @@ trait EditsBlockList
      */
     private function settleAnchor(mixed $value, ?string $key): void
     {
-        if ($key === null || preg_match('/^(\d+)\.props\.anchor_id$/', $key, $match) !== 1) {
+        if ($key === null || preg_match('/\A(0|[1-9]\d*)\.props\.anchor_id\z/', $key, $match) !== 1) {
             return;
         }
 
