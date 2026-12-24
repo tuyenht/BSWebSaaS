@@ -185,6 +185,10 @@ Schedule::command('notifications:prune')->daily()->withoutOverlapping(720);
 // removes older ones past cms.revisions.days (entry_revisions).
 Schedule::command('cms:prune-revisions')->daily()->withoutOverlapping(720);
 
+// Delete what people who left an editor without closing it left behind, a day old (edit_sessions).
+// 18:33 UTC is 01:33 in Vietnam, a minute only the every-minute tasks share.
+Schedule::command('presence:purge')->dailyAt('18:33')->timezone('UTC')->withoutOverlapping(720);
+
 // Check the platform's shared Google/Facebook sign-in apps with their providers: refused keys hide
 // that sign-in button on every website using the shared app (the password still works); a network
 // fault keeps the last status (CheckSocialApps).

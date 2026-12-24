@@ -1,0 +1,130 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Admin\Http\Controllers;
+
+use App\Modules\Catalog\Models\Product;
+use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Support\EditPresence;
+use App\Modules\Cms\Support\EditTargetKind;
+use App\Modules\Identity\Models\User;
+use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Tenancy\Entitlement\Entitlement;
+use Illuminate\Database\QueryException;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Gate;
+
+/**
+ * An open editor saying «I am still here» (beat) and «I am closing» (leave), for EditPresence. The
+ * browser sends the kind and the ulid of the item, never a website or a person: the website is the
+ * address's own, the person is whoever is signed in.
+ *
+ *  - beat: the item is found inside the website and the right to change it is asked every time, so a
+ *    member who loses it (or a category, or the item goes to the Trash) stops counting as an editor at
+ *    the next beat. The answer is who else is there. Anything refused is one same empty 404, so a
+ *    guessed ulid learns nothing; a refused beat also takes the caller's own row away.
+ *  - leave: takes only the caller's own row away, so no right is asked: somebody who has just lost
+ *    theirs may still close the editor. Always 204, whatever was sent.
+ *
+ * Both answer a script, not a page: a message kept for the next page («Đã lưu») stays kept.
+ *
+ * At most PER_MINUTE requests a minute per member over every website (LIMITER, AdminServiceProvider),
+ * counted apart from every other limit. An open tab sends two a minute and only while it is the one
+ * being looked at.
+ */
+final readonly class EditPresenceController
+{
+    public const string LIMITER = 'edit-presence';
+
+    public const int PER_MINUTE = 120;
+
+    /** PostgreSQL's code for a row that refers to one no longer there. */
+    private const string FOREIGN_KEY_VIOLATION = '23503';
+
+    public function __construct(
+        private EditPresence $presence,
+        private Entitlement $entitlement,
+        private SiteTime $time,
+    ) {}
+
+    public function beat(Request $request): JsonResponse|Response
+    {
+        $request->session()->reflash();
+        $user = $request->user();
+        $kind = $this->kind($request);
+        $target = $kind === null ? null : $this->target($kind, $request->input('ulid'));
+        if (! $user instanceof User || $kind === null || $target === null) {
+            return response()->noContent(404);
+        }
+
+        if (! $this->mayEdit($kind, $target)) {
+            // answered, not thrown: an exception would roll this back with the request's transaction
+            $this->presence->leave($kind, $target->id, $user);
+
+            return response()->noContent(404);
+        }
+
+        try {
+            $this->presence->touch($kind, $target->id, $user);
+        } catch (QueryException $e) {
+            // deleted for good by somebody else since it was found, a moment ago; no query may follow in
+            // this transaction, which Tenancy::enter rolls back
+            if ($e->getCode() === self::FOREIGN_KEY_VIOLATION) {
+                return response()->noContent(404);
+            }
+
+            throw $e;
+        }
+
+        $others = $this->presence->othersOn($kind, [$target->id], $user)[$target->id] ?? [];
+
+        return response()->json(['others' => array_map(fn (array $other): array => [
+            'name' => $other['name'],
+            // in the website's own time zone: the hour in the text is the one to show
+            'since' => ($this->time->forDisplay($other['since']) ?? $other['since'])->toIso8601String(),
+        ], $others)]);
+    }
+
+    public function leave(Request $request): Response
+    {
+        $request->session()->reflash();
+        $user = $request->user();
+        $kind = $this->kind($request);
+        $target = $kind === null ? null : $this->target($kind, $request->input('ulid'));
+        if ($user instanceof User && $kind !== null && $target !== null) {
+            $this->presence->leave($kind, $target->id, $user);
+        }
+
+        return response()->noContent();
+    }
+
+    private function kind(Request $request): ?EditTargetKind
+    {
+        $kind = $request->input('kind');
+
+        return is_string($kind) ? EditTargetKind::tryFrom($kind) : null;
+    }
+
+    /** The item of this website with this ulid, or null: another website's, in the Trash, or no ulid at all. */
+    private function target(EditTargetKind $kind, mixed $ulid): Entry|Product|null
+    {
+        if (! is_string($ulid) || preg_match('/^[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}$/D', $ulid) !== 1) {
+            return null;
+        }
+
+        return match ($kind) {
+            EditTargetKind::Entry => Entry::query()->where('ulid', $ulid)->first(),
+            EditTargetKind::Product => Product::query()->where('ulid', $ulid)->first(),
+        };
+    }
+
+    /** What the item's editor asks before it saves: the plan includes products, and the member may change this one. */
+    private function mayEdit(EditTargetKind $kind, Entry|Product $target): bool
+    {
+        return ($kind !== EditTargetKind::Product || in_array('catalog', $this->entitlement->entitledModuleKeys(), true))
+            && Gate::allows('update', $target);
+    }
+}
