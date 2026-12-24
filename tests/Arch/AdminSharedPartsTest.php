@@ -70,9 +70,8 @@ const ADMIN_HAND_BUILT_PARTS = [
     // The floating contact screen is being redesigned; its channel error box moves to the shared alert with that work.
     'floating-contact-settings.blade.php' => [0, 1, 0],
     'login.blade.php' => [0, 1, 0],
-    // the sign-in surface's own boxes (.auth-alert of the reset board): the field error, the expired-link
-    // state and the «link sent» state, outside the admin frame
-    'reset-password.blade.php' => [0, 3, 0],
+    // the polite line under the button saying the account is being taken back (a hint, not a box)
+    'not-me.blade.php' => [0, 1, 0],
     // the library's error state and its loading line, as board 12 draws them
     'media/library.blade.php' => [0, 2, 0],
     // the error line under the new folder's name field
@@ -101,6 +100,9 @@ const ADMIN_HAND_BUILT_PARTS = [
     'roles/index.blade.php' => [0, 3, 0],
     // + the screen's error state
     'settings/domains-body.blade.php' => [0, 3, 0],
+    // the line saying which role the clean-up list is kept to, with «Xem tất cả» in it that wraps under the
+    // words on a phone (its board's .tv-clfl: plain text on a pale band, which the shared alert does not draw)
+    'users/clean-up.blade.php' => [0, 1, 0],
     // the list's error state (its error lines are the shared field-error)
     'users/index.blade.php' => [0, 1, 0],
     // the invitations list's error state (heading, words, "Thử lại", as its board draws it)

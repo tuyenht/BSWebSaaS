@@ -376,6 +376,21 @@ it('takes nothing back when the connections could not be ended', function (): vo
     mcpWorks($this->b);
 });
 
+it('ends every connection of a person support gives an address again, and nobody else\'s', function (): void {
+    $other = mcpHeld(mcpStaff(), MCP_SITE_A);
+    $this->user->fresh()->forceFill(['email' => User::unreachableEmail(), 'email_verified_at' => null])->save();
+    mcpWorks($this->a);
+
+    test()->artisan('account:give-address', [
+        'account' => $this->user->ulid, 'email' => 'again@example.test', '--by' => 'Support desk', '--reason' => 'checked on the phone', '--yes' => true,
+    ])->assertSuccessful()->run();
+
+    expect($this->user->fresh()->email)->toBe('again@example.test');
+    mcpEnded($this->a);
+    mcpEnded($this->b);
+    mcpWorks($other);
+});
+
 it('lets a person connect again after the password changed, with an application that registers anew', function (): void {
     event(new PasswordChanged($this->user));
     mcpEnded($this->a);

@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Livewire\Login;
 use App\Modules\Admin\Support\AccountPasskeys;
+use App\Modules\Admin\Support\AuditCatalog;
 use App\Modules\Admin\Support\PasskeyFirstSwitch;
 use App\Modules\Admin\Support\PasskeySignIn;
 use App\Modules\Admin\Support\PasskeySignInResult;
@@ -296,7 +297,8 @@ it('signs a member in on a website with a passkey alone', function (bool $typed)
         ->and(session()->has(AccountPasskeys::FRESH_GRANT))->toBeFalse()
         ->and($passkey->last_used_at)->not->toBeNull()
         ->and($passkey->credential['counter'])->toBe(1)
-        ->and(RateLimiter::attempts(SecondFactorGuesses::key($user)))->toBe(0)
+        // the count of wrong codes at step two is not this way's to clear
+        ->and(RateLimiter::attempts(SecondFactorGuesses::key($user)))->toBe(1)
         ->and(pfAudit())->toBe([['action' => 'auth.login.succeeded', 'label' => $user->email, 'meta' => ['factor' => 'passkey_primary']]]);
 })->with(['no email typed' => false, 'email typed first' => true]);
 
@@ -327,6 +329,33 @@ it('leaves who may enter a website to the check every signed-in member meets', f
     // as after a password: signed in, and refused by the website they are no member of
     expect(pfTry(pfKey($member)))->toBe('signed_in');
     $this->get('https://'.PF_SITE.'/admin')->assertForbidden();
+});
+
+it('refuses both calls while somebody is signed in, counts nothing and leaves them signed in', function (): void {
+    pfSwitchOn();
+    [$here, $other] = User::factory()->count(2)->create()->all();
+    $key = pfKey($other);
+
+    pfOn(PF_SITE, function () use ($here, $key, $other): void {
+        $answer = $key->get(pfOptions($other->email));
+        Auth::login($here);
+        pfVerify($answer)->assertReturned(['result' => 'refused'])->assertNoRedirect();
+        Livewire::test(Login::class)->call('passkeyFirstOptions', $other->email)->assertReturned(['result' => 'refused']);
+    });
+
+    expect(Auth::id())->toBe($here->id)
+        ->and(pfActions())->toBe([])
+        ->and(RateLimiter::attempts(pfEmailKey($other->email)))->toBe(0)
+        ->and(RateLimiter::attempts(pfIpKey()))->toBe(0);
+});
+
+it('lets a used-up ceiling answer before a challenge that ran out', function (): void {
+    pfSwitchOn();
+    foreach (range(1, 30) as $ignored) {
+        RateLimiter::hit(pfIpKey(), 60);
+    }
+
+    expect(pfOn(PF_SITE, fn (): string => pfReturned(pfVerify('{}'))['result']))->toBe('too_many_tries');
 });
 
 // ── options ───────────────────────────────────────────────────────────────────────────
@@ -380,7 +409,7 @@ it('refuses a passkey on any host but the one that made it', function (): void {
         ->toBe(['result' => 'removed_key', 'rpId' => 'b.test', 'credentialId' => $key->id()]);
     // a challenge of a.test answered on b.test
     $answer = pfOn(PF_SITE, fn (): string => $key->get(pfOptions()));
-    expect(pfOn('b.test', fn (): array => pfReturned(pfVerify($answer))))->toBe(['result' => 'refused']);
+    expect(pfOn('b.test', fn (): array => pfReturned(pfVerify($answer))))->toBe(['result' => 'expired']);
     // signed on another origin, or for another host
     pfOn(PF_SITE, function () use ($key): void {
         pfVerify($key->get(pfOptions(), 'https://b.test'))->assertReturned(['result' => 'refused']);
@@ -395,23 +424,31 @@ it('takes a challenge once, for five minutes, in the session it was given to', f
 
     pfOn(PF_SITE, function () use ($key): void {
         // no challenge at all
-        pfVerify($key->get(json_encode(['challenge' => 'AAAA', 'rpId' => PF_SITE])))->assertReturned(['result' => 'refused']);
+        pfVerify($key->get(json_encode(['challenge' => 'AAAA', 'rpId' => PF_SITE])))->assertReturned(['result' => 'expired']);
 
         // taken by a try that failed
         $answer = $key->get(pfOptions());
         pfVerify('{"broken":')->assertReturned(['result' => 'refused']);
-        pfVerify($answer)->assertReturned(['result' => 'refused']);
+        pfVerify($answer)->assertReturned(['result' => 'expired']);
+
+        // replaced by a newer one, whose answer is good
+        $older = $key->get(pfOptions());
+        $newer = pfOptions();
+        pfVerify($older)->assertReturned(['result' => 'refused']);
+        pfVerify($key->get($newer))->assertReturned(['result' => 'expired']);
+        // counted: the two that were checked
+        expect(RateLimiter::attempts(pfIpKey()))->toBe(2);
 
         // ran out
         $answer = $key->get(pfOptions());
         $this->travel(PasskeyService::TTL + 1)->seconds();
-        pfVerify($answer)->assertReturned(['result' => 'refused']);
+        pfVerify($answer)->assertReturned(['result' => 'expired']);
         $this->travelBack();
 
         // another session
         $answer = $key->get(pfOptions());
         session()->flush();
-        pfVerify($answer)->assertReturned(['result' => 'refused']);
+        pfVerify($answer)->assertReturned(['result' => 'expired']);
         $this->assertGuest();
 
         // a second request that read the session before the first one saved it
@@ -420,9 +457,11 @@ it('takes a challenge once, for five minutes, in the session it was given to', f
         pfVerify($answer)->assertReturned(['result' => 'signed_in']);
         Auth::logout();
         session()->put('passkey.primary', $kept);
-        pfVerify($answer)->assertReturned(['result' => 'refused']);
+        pfVerify($answer)->assertReturned(['result' => 'expired']);
     });
     $this->assertGuest();
+    // only the answers that were checked are on record: two refused, one right
+    expect(array_count_values(pfActions()))->toBe(['auth.login.failed' => 2, 'auth.login.succeeded' => 1]);
 });
 
 it('keeps the challenges of step two and of this way apart', function (): void {
@@ -433,10 +472,10 @@ it('keeps the challenges of step two and of this way apart', function (): void {
     pfOn(PF_SITE, function () use ($key, $user): void {
         stageSecondStep($user);
         $stepTwo = (string) app(PasskeySignIn::class)->options();
-        pfVerify($key->get($stepTwo))->assertReturned(['result' => 'refused']);
+        pfVerify($key->get($stepTwo))->assertReturned(['result' => 'expired']);
         // moved to the other place in the session, it still names a member and does not require the check
         session()->put('passkey.primary', session('passkey.assert'));
-        pfVerify($key->get($stepTwo))->assertReturned(['result' => 'refused']);
+        pfVerify($key->get($stepTwo))->assertReturned(['result' => 'expired']);
         $this->assertGuest();
 
         $primary = pfOptions();
@@ -493,14 +532,15 @@ it('refuses another signature, and a sign counter that went backwards', function
 
 it('refuses a passkey of someone other than the email typed, the same whether that email has an account', function (): void {
     pfSwitchOn();
-    $key = pfKey(User::factory()->create());
+    $holder = User::factory()->create();
+    $key = pfKey($holder);
     $other = User::factory()->create();
 
     expect(pfTry($key, $other->email))->toBe('refused')
         ->and(pfTry($key, 'nobody@example.test'))->toBe('refused')
         ->and(pfAudit())->toBe([
-            ['action' => 'auth.login.failed', 'label' => $other->email, 'meta' => ['reason' => 'passkey_other_account']],
-            ['action' => 'auth.login.failed', 'label' => 'nobody@example.test', 'meta' => ['reason' => 'passkey_other_account']],
+            ['action' => 'auth.login.failed', 'label' => $other->email, 'meta' => ['reason' => 'passkey_other_account', 'user_id' => $holder->id]],
+            ['action' => 'auth.login.failed', 'label' => 'nobody@example.test', 'meta' => ['reason' => 'passkey_other_account', 'user_id' => $holder->id]],
         ]);
     $this->assertGuest();
 });
@@ -627,7 +667,7 @@ it('asks the bot check before the passkey, and a fresh one after any refusal', f
         ->and(array_column(array_column(pfAudit(), 'meta'), 'token'))->toBe(['missing', 'refused']);
 });
 
-it('waits with a second step that too many wrong codes paused', function (): void {
+it('signs in while too many wrong codes pause step two, and leaves step two paused', function (): void {
     pfSwitchOn();
     $user = User::factory()->create();
     $key = pfKey($user);
@@ -635,12 +675,11 @@ it('waits with a second step that too many wrong codes paused', function (): voi
         SecondFactorGuesses::take($user);
     }
 
-    pfOn(PF_SITE, function () use ($key): void {
-        $answer = pfReturned(pfVerify($key->get(pfOptions())));
-        expect($answer['result'])->toBe('too_many_tries')->and($answer['seconds'])->toBeGreaterThan(60);
-    });
-    $this->assertGuest();
-    expect(pfAudit())->toBe([['action' => 'auth.2fa.locked', 'label' => $user->email, 'meta' => ['factor' => 'passkey_primary']]]);
+    expect(pfTry($key))->toBe('signed_in')
+        ->and(Auth::id())->toBe($user->id)
+        ->and(RateLimiter::attempts(SecondFactorGuesses::key($user)))->toBe(SecondFactorGuesses::ATTEMPTS)
+        ->and(pfActions())->toBe(['auth.login.succeeded'])
+        ->and(SecondFactorGuesses::take($user))->toBeFalse();
 });
 
 // ── console and website ───────────────────────────────────────────────────────────────
@@ -658,7 +697,8 @@ it('refuses on the console whoever is not platform staff, and keeps the try coun
 
 it('answers platform staff on a website exactly like a passkey that did not prove it', function (bool $synced, string $role): void {
     pfSwitchOn();
-    $key = pfKey(pfStaff($role), synced: $synced);
+    $staff = pfStaff($role);
+    $key = pfKey($staff, synced: $synced);
 
     $wrong = pfOn(PF_SITE, function () use ($key): array {
         pfOptions();
@@ -668,7 +708,13 @@ it('answers platform staff on a website exactly like a passkey that did not prov
     $right = pfOn(PF_SITE, fn (): array => pfReturned(pfVerify($key->get(pfOptions()))));
     $this->assertGuest();
     expect($right)->toBe($wrong)->toBe(['result' => 'refused'])
-        ->and(pfAudit()[1])->toBe(pfAudit()[0])
+        // whose passkey it was is on the platform's record alone
+        ->and(pfAudit())->toBe([
+            ['action' => 'auth.login.failed', 'label' => null, 'meta' => ['reason' => 'passkey_refused']],
+            ['action' => 'auth.login.failed', 'label' => null, 'meta' => ['reason' => 'passkey_refused', 'user_id' => $staff->id]],
+        ])
+        // a website reads these codes alone (AuditLogFilter)
+        ->and(array_keys(AuditCatalog::SITE_VISIBLE))->not->toContain('auth.login.failed')
         ->and(RateLimiter::attempts(pfIpKey()))->toBe(2);
 })->with(['kept on one device' => false, 'synced' => true])->with(['super_admin', 'support']);
 
@@ -692,12 +738,12 @@ it('goes by the signed copy flag when the record has none, the same at every try
     expect(pfTry($key, host: PF_CONSOLE))->toBe($result);
 })->with(['kept on one device' => [false, 'signed_in'], 'synced' => [true, 'synced_key']]);
 
-it('refuses an answer whose copy flag is not the one kept', function (): void {
+it('refuses an answer whose copy flag is not the one kept', function (bool $kept): void {
     pfSwitchOn(PF_CONSOLE);
-    $key = pfKey(pfStaff(), PF_CONSOLE);
+    $key = pfKey(pfStaff(), PF_CONSOLE, synced: $kept);
 
-    pfOn(PF_CONSOLE, function () use ($key): void {
-        pfVerify($key->get(pfOptions(), backupEligible: true))->assertReturned(['result' => 'refused']);
+    pfOn(PF_CONSOLE, function () use ($kept, $key): void {
+        pfVerify($key->get(pfOptions(), backupEligible: ! $kept))->assertReturned(['result' => 'refused']);
     });
     $this->assertGuest();
-});
+})->with(['kept on one device' => false, 'synced' => true]);

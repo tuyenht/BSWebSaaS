@@ -10,7 +10,7 @@
     },
     "resources/css/admin-builder.css": {
       "js": 0,
-      "css": 5686
+      "css": 6277
     },
     "resources/css/storefront.css": {
       "js": 0,
@@ -223,7 +223,7 @@
       "css": 36159
     },
     "resources/js/admin-unsaved.js": {
-      "js": 2913,
+      "js": 2992,
       "css": 0
     },
     "resources/js/admin-site-preview.js": {
@@ -263,11 +263,11 @@
       "css": 0
     },
     "resources/js/admin-builder.js": {
-      "js": 12066,
+      "js": 12596,
       "css": 0
     },
     "resources/js/admin-media-drawer.js": {
-      "js": 2798,
+      "js": 4257,
       "css": 0
     },
     "resources/js/admin-media-folders.js": {

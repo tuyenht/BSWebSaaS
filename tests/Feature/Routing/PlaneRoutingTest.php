@@ -173,6 +173,7 @@ it('keeps the console host\'s open (no sign-in) routes to an exact list', functi
         'platform.admin-unknown',
         'platform.bot-check', // JSON only: a signed challenge for the page's own script, limited per visitor
         'platform.dashboard',
+        'platform.email.not-me',
         'platform.locale',
         'platform.login',
         'platform.otp.challenge',

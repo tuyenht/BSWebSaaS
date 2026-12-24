@@ -660,7 +660,7 @@ it('sends no reset link and no sign-in code to anyone for an account left withou
             $mailed[] = $to->getAddress();
         }
     });
-    // a mail leaves once its request commits, so each request ends before its mails are counted
+    // a reset link leaves once its request commits (a sign-in code at once): each request ends before its mails are counted
     app(Tenancy::class)->enter(1, function () use ($user, $new, $locked): void {
         foreach ([$new, $locked] as $address) {
             ForgotPassword::sendLink($address);
@@ -893,7 +893,7 @@ it('sends the same number of statements however many passkeys, links, devices an
     };
 
     expect([$count(1), $count(6)])->toBe([$statements, $statements]);
-})->with(['the address goes back' => [false, 16], 'another account holds it' => [true, 15]]);
+})->with(['the address goes back' => [false, 17], 'another account holds it' => [true, 16]]);
 
 // ── the purge ────────────────────────────────────────────────────────────────
 

@@ -243,7 +243,8 @@ Rollback (any step): `sed -i '/^DB_ADMIN_PASSWORD=/d' /opt/bswebsaas/prod/.env &
     docker exec "$c" php -r '$c = @include "/app/bootstrap/cache/config.php"; echo "config-cache=", empty($c["database"]["connections"]["pgsql_admin"]["password"]) ? "unset" : "SET", PHP_EOL;'
   done
   ```
-- Rollback:
+- Rollback with the engine: the release's own line with `rollback` at the end. Finish a rollback before going forward again: one that stopped half-way is run once more until it prints `XONG`, and only then the line runs with `5` (or the step the log names). In between, the files are one version and the workers in service may be the other. After a stop in step 7 or in a rollback, do not reload by hand: run the line again, so that the engine knows which code is in service.
+- Rollback by hand:
   1. `git -C /opt/bswebsaas/prod reset --hard <previous-sha>`.
   2. `pnpm run build` → `optimize --except=views` → `octane:reload` → `view:clear` → restart horizon.
   3. Remove data the old code cannot render (whatever the deploy's post-reload commands added).
@@ -264,6 +265,21 @@ again by the new code (`storefront:purge-edge --all`, step 5) count forms that c
 stop the check, set `driver` to `off` in `config/botcheck.php` and deploy: the server gives out and judges nothing
 more (the pages still ask and are told there is none), and the lead forms, the sign-in and the reset request
 work as they did before.
+
+## Giving a sign-in address back to an account
+
+An account that was taken back after an email change can be left without an address: its earlier one belongs to another account by now, or it is platform staff without an authenticator app. Nobody can sign in to it with an address, and the person sees a page that sends them to support. Check who they are first, over a channel you already had (the phone number on the contract, a paper in hand), never by the mail they write from alone.
+
+Run it inside the prod app container, with a terminal attached (it asks before it writes):
+
+```bash
+php artisan account:give-address <earlier address or account code> <new address> --by="<your staff email or name>" --reason="<how you checked who asks>"
+```
+
+- It needs nobody signed in to the console, so it also works when the only super admin is the one locked out.
+- It refuses an address another account holds. An account it cannot find by an earlier address (those are kept about ten days) is in the list it prints: use its code.
+- Every session, reset link and pending email change of the account ends. The person then opens the sign-in page and sets a password with «Quên mật khẩu»; platform staff turn the authenticator app on again at once.
+- The console's activity log has a line with who ran it, for which account and why.
 
 ## Loading a site's content pack
 

@@ -219,7 +219,7 @@
                                 $n = $r['node'];
                                 $isRoot = $n['locked'];
                                 $missing = array_values(array_filter($locales, fn (string $c): bool => $c !== $main && ! (isset($n['names'][$c], $n['slugs'][$c]))));
-                                $alt = collect($n['names'])->except($main)->filter()->map(fn (string $v, string $c): string => strtoupper($c).' '.$v)->implode(' · ');
+                                $alt = collect($n['names'])->except($main)->filter()->map(fn (string $v, string $c): string => \App\Modules\Admin\Support\LangName::short($c).': '.$v)->implode(' · ');
                                 $count = $n['items'] > 0 ? $n['items'].' '.$noun : ($products ? $u('no_products') : $u('no_posts'));
                                 $slug = '/'.($n['slugs'][$main] ?? '');
                                 $tpl = $layoutName($n['listTemplate']);

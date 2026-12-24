@@ -10,7 +10,7 @@
 |---|---|---|
 | **19** | Page Builder — **section kind `html`** (khối rich‑HTML): reuse `RichTextSanitizer::full` **sanitize‑KHI‑GHI ở MỌI đường ghi** (editor người **+ AI‑gen Page‑JSON ADR‑08 + import** — sót = stored‑XSS) + phủ `ValidPageJson`; render qua `BlockRenderer`. Khác kind `richtext` hiện có (`paragraphs` plain‑text). | Draft |
 | **20** | Khối tái dùng: **bảng typed riêng `content_blocks`(+`content_block_translations`)** — **KHÔNG mở `entries.type='block'`** (giữ entries thuần `page\|post` theo §8/§9); `reusable_ref{block_id}` + guard đệ quy/độ sâu/ngân sách; `block_usages` + GIN `entry_translations.body`. **Build HOÃN**. | Draft |
-| **21** | Tracking seam (near‑term): **CSP nonce ĐỘNG per‑request** (qua `spatie/laravel-csp`, vá CSP static + admin‑plane hở) + **analytics cookieless `page_views`**. Kích hoạt khi Script‑Manager/tag 3rd‑party xuất hiện. | Draft |
+| **21** | Tracking seam (near‑term): **CSP nonce ĐỘNG per‑request** (qua `spatie/laravel-csp`, vá CSP static + admin‑plane hở) + **analytics cookieless `page_view_daily`**. Kích hoạt khi Script‑Manager/tag 3rd‑party xuất hiện. | Draft |
 | **22** | Tracking 3rd‑party (pha thương mại, DEFER): `site_integrations`(secret mã hoá + RLS) + consent record + collector/queue fan‑out + attribution lead (gclid/fbclid/utm trên `form_submissions`) + offline‑conversion; tracking‑domain từ `config('tenancy.base_domains')`. | Draft |
 
 Changelog v2.14 ghi rõ: **doc‑sync as‑built + 4 ADR Draft**, "**revisions giữ typed**", "lõi KHÔNG đổi, **chưa migrate gì**".

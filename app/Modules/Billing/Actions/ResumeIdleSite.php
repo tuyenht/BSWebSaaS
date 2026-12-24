@@ -7,8 +7,11 @@ namespace App\Modules\Billing\Actions;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Billing\Support\ResumeOutcome;
 use App\Modules\Billing\Support\TrialSiteGuard;
+use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use InvalidArgumentException;
 use LogicException;
 
 /**
@@ -16,8 +19,9 @@ use LogicException;
  * `paused` to `active` and its last admin visit is now, in one UPDATE that only takes a paused website
  * (a website staff suspended meanwhile stays suspended), audited in the same transaction
  * (billing.site.resumed, the member as actor) and announced to the storefront after the commit
- * (PublicSiteChanged). Who may open it (the owner or an admin, never a support session) is the
- * caller's check (Admin\Http\Middleware\ResumePausedSite).
+ * (PublicSiteChanged). Who may open it is the caller's check: the owner or an admin signing in, never a
+ * support session (Admin\Http\Middleware\ResumePausedSite), or platform staff who may change websites,
+ * from the console (Admin\Livewire\Platform\Sites\ReopenDialog).
  *
  * A paused trial website opens again only as TrialSiteGuard allows (the customer's row locked first, then
  * the limit and the owner's trial claim, the claim recorded for it when free): while another trial website
@@ -28,11 +32,16 @@ use LogicException;
  * that is not free) opens as before.
  *
  * attempt() says how it ended, a refusal with the guard's own reason; handle() only whether the website is
- * open now: true also when another request opened it first.
+ * open now: true also when another request opened it first. reopenForStaff() is attempt() with the staff
+ * member as actor and their reason in the same audit row: one event, one code, whoever caused it.
+ * refusal() says beforehand what attempt() would refuse for, and leaves nothing behind.
  */
 final readonly class ResumeIdleSite
 {
     public const string AUDIT = 'billing.site.resumed';
+
+    /** The longest reason a staff member may give. */
+    public const int REASON_MAX = 500;
 
     public function __construct(private TrialSiteGuard $guard) {}
 
@@ -43,22 +52,57 @@ final readonly class ResumeIdleSite
 
     public function attempt(int $siteId): ResumeOutcome
     {
-        return DB::transaction(function () use ($siteId): ResumeOutcome {
-            $trial = $this->guard->judge($siteId, 'paused');
-            if ($trial !== null && $trial['trial'] !== TrialSiteGuard::OPEN) {
-                return match ($trial['trial']) {
-                    TrialSiteGuard::OVER_LIMIT => ResumeOutcome::OverLimit,
-                    TrialSiteGuard::CLAIMED => ResumeOutcome::TrialUsed,
-                    TrialSiteGuard::UNCHECKED => ResumeOutcome::Unchecked,
-                    default => throw new LogicException("Unknown trial verdict {$trial['trial']}."),
-                };
+        return $this->open($siteId, [], []);
+    }
+
+    /** Whether a reason says something: a letter or a digit is in it, the blank Hangul fillers aside. The dialog asks the browser the same. */
+    public static function saysSomething(string $reason): bool
+    {
+        return preg_match('/(?![\x{115F}\x{1160}\x{3164}\x{FFA0}])[\p{L}\p{N}]/u', $reason) === 1;
+    }
+
+    /** Opens it for a staff member, with their reason on record (trimmed; it says something, REASON_MAX characters at most). */
+    public function reopenForStaff(int $siteId, User $staff, string $reason): ResumeOutcome
+    {
+        $reason = Str::trim($reason);
+        if (! self::saysSomething($reason) || mb_strlen($reason) > self::REASON_MAX) {
+            throw new InvalidArgumentException('A staff member reopens a website with a reason in words, of at most '.self::REASON_MAX.' characters.');
+        }
+
+        return $this->open($siteId, ['actor_id' => $staff->getKey(), 'actor_label' => $staff->email], ['reason' => $reason]);
+    }
+
+    /**
+     * Why attempt() would leave the website paused now (OverLimit, TrialUsed or Unchecked), null when it
+     * would not: the same judgement, rolled back, so no trial claim is recorded by asking.
+     */
+    public function refusal(int $siteId): ?ResumeOutcome
+    {
+        DB::beginTransaction();
+        try {
+            return $this->refused($siteId);
+        } finally {
+            DB::rollBack();
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $actor  the audit row's actor (none: whoever is signed in)
+     * @param  array<string, string>  $meta
+     */
+    private function open(int $siteId, array $actor, array $meta): ResumeOutcome
+    {
+        return DB::transaction(function () use ($siteId, $actor, $meta): ResumeOutcome {
+            $refused = $this->refused($siteId);
+            if ($refused !== null) {
+                return $refused;
             }
             $resumed = DB::update(
                 "update sites set status = 'active', last_admin_seen_at = now() where id = ? and status = 'paused' and deleted_at is null",
                 [$siteId],
             );
             if ($resumed === 1) {
-                Audit::recordOrFail(self::AUDIT, ['site_id' => $siteId, 'meta' => ['from' => 'paused']]);
+                Audit::recordOrFail(self::AUDIT, [...$actor, 'site_id' => $siteId, 'meta' => ['from' => 'paused', ...$meta]]);
                 event(new PublicSiteChanged($siteId));
 
                 return ResumeOutcome::Opened;
@@ -68,5 +112,19 @@ final readonly class ResumeIdleSite
                 ? ResumeOutcome::AlreadyOpen
                 : ResumeOutcome::NotPaused;
         });
+    }
+
+    /** What the trial's judgement refuses the website for, inside the caller's transaction; null when it may open. */
+    private function refused(int $siteId): ?ResumeOutcome
+    {
+        $trial = $this->guard->judge($siteId, 'paused');
+
+        return $trial === null ? null : match ($trial['trial']) {
+            TrialSiteGuard::OPEN => null,
+            TrialSiteGuard::OVER_LIMIT => ResumeOutcome::OverLimit,
+            TrialSiteGuard::CLAIMED => ResumeOutcome::TrialUsed,
+            TrialSiteGuard::UNCHECKED => ResumeOutcome::Unchecked,
+            default => throw new LogicException("Unknown trial verdict {$trial['trial']}."),
+        };
     }
 }
