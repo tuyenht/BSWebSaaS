@@ -297,7 +297,7 @@ trait ShowsAuditLog
         foreach ($users as $user) {
             $ulid = Cast::string($user->getAttribute('ulid'));
             if (isset($sampled[Cast::int($user->getKey())]) || in_array($ulid, $this->people, true)) {
-                $people[] = ['value' => $ulid, 'label' => Cast::string($user->getAttribute('name'))];
+                $people[] = ['value' => $ulid, 'label' => Cast::string($user->getAttribute('name')) ?: $this->nameless($user)];
             }
         }
         usort($people, fn (array $a, array $b): int => strcmp(VietnameseFold::text($a['label']), VietnameseFold::text($b['label'])));
@@ -404,6 +404,9 @@ trait ShowsAuditLog
      * @return Collection<int, User>
      */
     abstract protected function peopleNamed(array $ids): Collection;
+
+    /** What the person filter calls an account that has no name: the same words its rows show. */
+    abstract protected function nameless(User $user): string;
 
     /** Whether the log's months can be removed from here. */
     protected function canPurge(): bool

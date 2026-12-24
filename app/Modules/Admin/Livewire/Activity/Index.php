@@ -13,6 +13,7 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use Closure;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Query\Builder as TableQuery;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
@@ -98,15 +99,23 @@ final class Index extends Component
      */
     protected function peopleNamed(array $ids): Collection
     {
-        $users = User::query()->whereIn('id', $ids)->get(['id', 'ulid', 'name']);
+        $users = User::query()->whereIn('id', $ids)->get(['id', 'ulid', 'name', 'email']);
         $missing = array_diff($this->people, Cast::strings($users->pluck('ulid')->all()));
         if ($missing === []) {
             return $users;
         }
-        $chosen = User::query()->whereIn('ulid', $missing)->get(['id', 'ulid', 'name']);
+        $chosen = User::query()->whereIn('ulid', $missing)->get(['id', 'ulid', 'name', 'email']);
         $seen = $chosen->isEmpty() ? [] : [...$this->withRows('actor_id', $chosen), ...$this->withRows('impersonator_id', $chosen)];
 
         return $users->concat($chosen->whereIn('id', $seen));
+    }
+
+    /** A member's rows show their email, as the members screen does; anyone else here is support staff, whose email stays with the platform. */
+    protected function nameless(User $user): string
+    {
+        $member = DB::table('model_has_roles')->where('site_id', app(CurrentSite::class)->id())->where('model_type', $user->getMorphClass())->where('model_id', $user->getKey())->exists();
+
+        return $member ? $user->email : Cast::string(__('admin.support.staff'));
     }
 
     /**

@@ -179,7 +179,7 @@
                                 @unless ($onSite)
                                     <span class="{{ $cell }} {{ $dot }} w-42.5 @max-[47.9375rem]:w-auto @max-[47.9375rem]:max-w-full @max-[47.9375rem]:shrink">{{ $site($row) }}</span>
                                 @endunless
-                                <span class="{{ $cell }} {{ $dot }} hidden w-37.5 @min-[73.8125rem]:block @max-[47.9375rem]:block @max-[47.9375rem]:w-auto @max-[47.9375rem]:max-w-full @max-[47.9375rem]:shrink">{{ $entries->ip($row) ?? '—' }} · {{ $entries->device($row) }}</span>
+                                <span class="{{ $cell }} {{ $dot }} hidden w-37.5 @min-[73.8125rem]:block @max-[47.9375rem]:block @max-[47.9375rem]:w-auto @max-[47.9375rem]:max-w-full @max-[47.9375rem]:shrink">{{ str_replace(' ·', "\u{A0}·", ($entries->ip($row) ?? '—').' · '.$entries->device($row)) }}</span>
                             </span>
                             <span class="sr-only">{{ __('admin.audit.open_row') }}</span>
                             <x-bs-admin::icon name="chevron-right" class="size-5 shrink-0 text-text-muted @max-[47.9375rem]:hidden" />

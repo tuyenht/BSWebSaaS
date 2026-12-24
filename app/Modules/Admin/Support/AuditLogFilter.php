@@ -202,10 +202,11 @@ final readonly class AuditLogFilter
         $nobody = 'action IN ('.$marks(AuditCatalog::SITE_DONE_ELSEWHERE).') OR actor_label IN ('.$marks(AuditEntryView::SYSTEM_LABELS).')';
         $byStaff = "impersonator_id IS NULL AND action NOT LIKE 'support.%' AND meta->>'".AuditService::BY_PLATFORM."' = 'true'";
         $ofNobody = [...AuditCatalog::SITE_DONE_ELSEWHERE, ...AuditEntryView::SYSTEM_LABELS];
-        // a stored label is an email: the website reads a support staff member's name, and these words while
-        // the account has none. Without a member behind the row, staff wrote it, unless the member ended the session.
+        // an actor's stored label is an email: the website reads a support staff member's name, and these words
+        // while the account has none. A support row without a member behind it was written by staff, whatever its
+        // reason, except the two ends that come from the member's own side.
         $staffWords = Cast::string(__('admin.support.staff'));
-        $byHelper = "impersonator_id IS NULL AND (action = '".AuditService::SUPPORT_SESSION_ISSUED."' OR (action = '".AuditService::SUPPORT_SESSION_ENDED."' AND meta->>'why' IN ('ended_by', 'replaced')))";
+        $byHelper = "impersonator_id IS NULL AND (action = '".AuditService::SUPPORT_SESSION_ISSUED."' OR (action = '".AuditService::SUPPORT_SESSION_ENDED."' AND coalesce(meta->>'why', '') NOT IN ('member_ended', 'another_host')))";
 
         // a plain subquery, which PostgreSQL folds into the query around it: the order, the website and the
         // time are still read from the indexes

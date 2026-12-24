@@ -744,11 +744,13 @@ it('calls a support staff member with no name «Nhân viên hỗ trợ», never 
         actRow('cms.menu.saved', 1, ['actor_id' => $reader->id, 'actor_label' => $reader->email, 'impersonator_id' => $staff->id, 'impersonator_label' => $staff->email, 'support_session_ulid' => $session]),
         actRow('support.session.ended', 1, $own + ['meta' => ['why' => 'ended_by']]),
         actRow('support.session.ended', 1, $own + ['meta' => ['why' => 'replaced']]),
+        actRow('support.session.ended', 1, $own + ['meta' => ['why' => 'a reason added later']]),
     ];
     $byMember = actRow('support.session.ended', 1, ['actor_id' => $reader->id, 'actor_label' => $reader->email, 'support_session_ulid' => $session, 'meta' => ['why' => 'member_ended']]);
 
     actScreen($reader, function (Testable $page) use ($rows, $byMember, $staff): void {
         $page->assertSee('Nhân viên hỗ trợ')->assertDontSee($staff->email);
+        expect(array_column($page->viewData('peopleChoices'), 'label'))->toBe(['Ngọc Anh', 'Nhân viên hỗ trợ']);
         foreach ($rows as $row) {
             $page->call('openDetail', $row->ulid)->assertSee('Nhân viên hỗ trợ')->assertDontSee($staff->email)->call('closeDetail');
         }
@@ -788,7 +790,7 @@ it('calls what the platform did by itself «Hệ thống», with no address and 
     $row = actRow('tenancy.domain.failing', 1, ['actor_label' => $label, 'ip_address' => '127.0.0.1', 'user_agent' => 'Symfony', 'meta' => ['hostname' => 'shop.example']]);
     // the page's own links hold the address of the test server, so the row's line and the panel's cell are read
     $check = function (Testable $page) use ($label, $row): void {
-        $page->assertSee(__('admin.audit.system'))->assertSee('— · '.__('admin.audit.automatic'))->assertDontSee('127.0.0.1 ·')
+        $page->assertSee(__('admin.audit.system'))->assertSee("—\u{A0}· ".__('admin.audit.automatic'))->assertDontSee("127.0.0.1\u{A0}·")
             ->assertDontSee('Symfony')->assertDontSee($label)->assertDontSee(__('admin.audit.device_other'))
             ->call('openDetail', $row->ulid)->assertSet('open', $row->ulid)->assertDontSeeHtml('>127.0.0.1<')->assertDontSee($label)->call('closeDetail');
     };
@@ -810,7 +812,7 @@ it('calls what the platform did by itself «Hệ thống», with no address and 
 it('shows the address of a visitor whose browser calls itself what a command does, here and on the console', function (): void {
     $reader = actMember(1, 'Ngọc Anh');
     $row = actRow('cms.menu.saved', 1, ['actor_id' => $reader->id, 'ip_address' => '203.0.113.9', 'user_agent' => 'Symfony']);
-    $check = fn (Testable $page) => $page->assertSee('203.0.113.9 · '.__('admin.audit.device_other'))
+    $check = fn (Testable $page) => $page->assertSee("203.0.113.9\u{A0}· ".__('admin.audit.device_other'))
         ->call('openDetail', $row->ulid)->assertSeeHtml('>203.0.113.9<')->call('closeDetail');
 
     actScreen($reader, function (Testable $page) use ($check): void {

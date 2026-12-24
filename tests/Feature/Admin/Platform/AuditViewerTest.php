@@ -284,7 +284,7 @@ it('lets the website and device pieces of a phone row wrap inside the row instea
 
     $html = (string) $this->actingAs(auditOperator('support'))->get("http://{$host}/audit")->assertOk()->getContent();
 
-    foreach (['w-42.5' => 'Nha khoa Tâm Đức', 'w-37.5' => '14.232.10.5 · '] as $width => $text) {
+    foreach (['w-42.5' => 'Nha khoa Tâm Đức', 'w-37.5' => "14.232.10.5\u{A0}· "] as $width => $text) {
         $pattern = '/<span class="([^"]*(?<=\\s|")'.preg_quote($width, '/').'\\s[^"]*)">'.preg_quote($text, '/').'/u';
         expect(preg_match($pattern, $html, $m))->toBe(1, "missing: {$text}")
             ->and(explode(' ', $m[1]))->toContain('@max-[47.9375rem]:max-w-full', '@max-[47.9375rem]:shrink');
