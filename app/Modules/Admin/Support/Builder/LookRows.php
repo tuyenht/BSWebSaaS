@@ -160,8 +160,8 @@ final class LookRows
     }
 
     /**
-     * «Hiện trên mỗi thẻ»: what each card of the list shows, ticked as the page draws it now. Only news cards
-     * have such parts so far.
+     * «Hiện trên mỗi thẻ»: what each card of the list shows, ticked as the page draws it now
+     * (ListDisplay::cardParts).
      *
      * @param  array<array-key, mixed>  $schema
      * @param  array<array-key, mixed>  $props
@@ -170,11 +170,9 @@ final class LookRows
     public static function ticks(string $type, array $schema, array $props): array
     {
         $ticks = [];
-        if (ListDisplay::kind($type, $props) === 'news') {
-            foreach (ListDisplay::newsCard($props) as $prop => $on) {
-                if (isset($schema[$prop])) {
-                    $ticks[] = ['prop' => $prop, 'label' => PropLabel::for($prop), 'on' => $on];
-                }
+        foreach (ListDisplay::cardParts($type, $props) as $prop => $on) {
+            if (isset($schema[$prop])) {
+                $ticks[] = ['prop' => $prop, 'label' => PropLabel::for($prop), 'on' => $on];
             }
         }
 
