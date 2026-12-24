@@ -406,6 +406,32 @@ it('finishes the website again after a second run that failed: nothing is asked 
         ->and(sbWebsites($customer))->toBe(1);
 });
 
+it('goes by the website there is when the run that failed was for another address', function (string $status): void {
+    $email = spEmail();
+    $customer = sbAccount($email);
+    sbHalfMade($customer);
+    sbReturn($email)->assertRedirect(route('signup.progress'));
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('domains')->where('hostname', 'tanphat.platform.test')->update(['hostname' => 'tanphat-moi.platform.test']);
+    $admin->table('sites')->where('id', '>', 2)->update(['status' => $status]);
+    app(SignupProgress::class)->failed($customer, 'error');
+    $page = sbPage();
+
+    if ($status === 'provisioning') {
+        expect(sbText($page))->toContain('tanphat-moi.platform.test')->not->toContain('tanphat.platform.test')
+            ->and(sbRetryFields($page))->toBe([]);
+        sbSend('POST', '/dang-ky/thu-lai')->assertRedirect(route('signup.progress'));
+        expect(spJob($customer)->hostname)->toBe('tanphat-moi.platform.test');
+    } else {
+        // no button that would be refused; an open one leads to its own sign-in page, without a hand-off
+        $page->assertDontSee(route('signup.retry'), false)->assertDontSee(route('signup.handoff'), false);
+        $status === 'active'
+            ? $page->assertSee('https://tanphat-moi.platform.test/admin/login', false)
+            : $page->assertSee(__('signup.page.progress.reason.paused'));
+    }
+    expect(sbWebsites($customer))->toBe(1);
+})->with(['provisioning', 'active', 'paused']);
+
 it('takes a run lost after it made its website, and never doubles one still alive', function (): void {
     $email = spEmail();
     $customer = sbAccount($email);

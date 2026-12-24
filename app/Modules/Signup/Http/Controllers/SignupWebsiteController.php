@@ -219,9 +219,16 @@ final readonly class SignupWebsiteController
             // no run makes another one (RetrySignupWebsite), so none is offered
             [$reason, $retryable] = ['account_gone', false];
         } elseif ($websites === SignupStage::MADE) {
-            // it keeps its own address, so there is none to choose
-            $reason = 'error';
-            $input ??= SignupStage::halfMade($owner['customer'], $made['user']);
+            if ($stage['recorded'] && ($input === null || ! $this->retry->holds($made['customer'], $input['hostname']))) {
+                // the run that failed was for another address: the website there is speaks for itself, and
+                // RetrySignupWebsite finishes that one or none
+                $stage = $this->stage->ofWebsites($owner['customer'], $made['user'], $owner['email']);
+                ['state' => $state, 'reason' => $reason, 'hostname' => $hostname, 'input' => $input] = $stage;
+                $retryable = $input !== null;
+            } else {
+                // it keeps its own address, so there is none to choose
+                $reason = 'error';
+            }
         }
         $none = $state === SignupStage::NONE;
         // the cards of a person who came back; with no record left they are the only ones that fit

@@ -46,7 +46,7 @@ final readonly class SignupStage
     {
         $record = $this->progress->get($customer);
         if ($record === null) {
-            return $this->unrecorded($customerId, $userId, $email);
+            return $this->ofWebsites($customerId, $userId, $email);
         }
 
         $stage = ['state' => $record['state'], 'reason' => $record['reason'], 'site' => $record['site'], 'hostname' => $record['hostname'], 'recorded' => true, 'input' => $this->progress->input($customer)];
@@ -128,10 +128,13 @@ final readonly class SignupStage
     }
 
     /**
+     * What step 4 shows from the customer's websites alone: with no record of a run, or when the record tells
+     * of an address that is not the one of the website there is.
+     *
      * @return array{state: string, reason: string|null, site: string|null, hostname: string|null, recorded: bool,
      *     input: array{name: string, slug: string, hostname: string, type: string, template: string|null, locale: string, user: int}|null}
      */
-    private function unrecorded(int $customerId, int $userId, string $email): array
+    public function ofWebsites(int $customerId, int $userId, string $email): array
     {
         $none = ['state' => self::NONE, 'reason' => null, 'site' => null, 'hostname' => null, 'recorded' => false, 'input' => null];
         $sites = DB::table('sites')->where('tenant_id', $customerId)->orderByRaw("deleted_at is not null, status = 'active' desc, id")->limit(1)->get(['id', 'status', 'deleted_at']);
