@@ -1013,8 +1013,8 @@ it('sends the strict storefront content policy and only __Host- cookies on every
     }
 });
 
-it('reads no table on the pages and keeps each form post within its query budget', function (): void {
-    warmPlatformBrand(); // in production another request has already filled the shared copy of the platform's name
+it('reads no table of its own on the pages and keeps each form post within its query budget', function (): void {
+    warmPlatformBrand(); // in production a request of the last minute has read the shared copy of the platform's name
     expect(countQueries(fn () => suPage()))->toBe(0);
 
     $start = countQueries(fn () => suStart(suEmail()));

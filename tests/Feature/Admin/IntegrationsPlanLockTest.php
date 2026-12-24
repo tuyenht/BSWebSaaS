@@ -565,7 +565,7 @@ it('changes nothing on the page of a plan with the tools, and reads the plan wit
     iplTrialAndPaid();
     iplSavedForPage(2);
     $admin = iplAdmin(2);
-    warmPlatformBrand(); // in production another request has already filled the shared copy of the platform's name
+    warmPlatformBrand(); // in production a request of the last minute has read the shared copy of the platform's name
 
     app(Tenancy::class)->enter(2, function () use ($admin): void {
         DB::flushQueryLog();
