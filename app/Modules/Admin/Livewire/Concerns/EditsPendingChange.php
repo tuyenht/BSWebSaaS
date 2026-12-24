@@ -27,7 +27,7 @@ use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryShareImage;
 use App\Modules\Cms\Support\EntryTags;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
-use App\Modules\Identity\Models\User;
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlainText;
@@ -566,11 +566,11 @@ trait EditsPendingChange
 
             return;
         }
-        $writer = $change->updated_by !== null ? User::query()->whereKey($change->updated_by)->value('name') : null;
+        $writer = $this->changeWriter($entry, $change);
         if ($this->moveChangeOn($entry, $back->key, $note)) {
             $this->changeReturnOpen = false;
             $this->changeNote = '';
-            $this->dispatch('bs-toast', text: Cast::string(__('entries.chg.t_returned', ['by' => is_string($writer) ? $writer : __('entries.chg.someone')])));
+            $this->dispatch('bs-toast', text: Cast::string(__('entries.chg.t_returned', ['by' => $writer])));
         }
     }
 
@@ -890,8 +890,7 @@ trait EditsPendingChange
         $diff = $this->changeDiff($entry, $change);
         $langs = $this->localeNames(array_values(array_unique(array_filter(array_column($diff['rows'], 'code')))));
         $count = $diff['rows'] !== [] ? ' '.Cast::string(__('entries.chg.sub_count', ['n' => count($diff['rows']), 'langs' => $langs !== '' ? $langs : Locales::label($this->locale)])) : '';
-        $writer = $change->updated_by !== null ? User::query()->whereKey($change->updated_by)->value('name') : null;
-        $by = is_string($writer) ? $writer : Cast::string(__('entries.chg.someone'));
+        $by = $this->changeWriter($entry, $change);
         $at = app(SiteTime::class)->forDisplay($change->updated_at)?->format('H:i d/m') ?? '';
         $compare = $act('diff', 'entries.chg.btn_compare', 'ri-git-commit');
         $discard = $act('discard', 'entries.chg.btn_discard', 'ri-arrow-go-back');
@@ -944,6 +943,14 @@ trait EditsPendingChange
         ];
     }
 
+    /** Who wrote the change, as SitePersonName names them. */
+    private function changeWriter(Entry $entry, EntryDraft $change): string
+    {
+        return $change->updated_by === null
+            ? Cast::string(__('entries.chg.someone'))
+            : (SitePersonName::named([$change->updated_by], $entry->site_id)[$change->updated_by] ?? SitePersonName::left());
+    }
+
     /**
      * A change at the workflow's first stage: sent back with a note, or not sent yet.
      *
@@ -956,11 +963,11 @@ trait EditsPendingChange
             ? (app(WorkflowTrail::class)->lastMoves([$entry->id], WorkflowEngine::TARGET_CHANGE)[$entry->id] ?? null)
             : null;
         if ($last !== null && $last['note'] !== null && $last['to'] === $change->workflow_state) {
-            $who = $last['actor_id'] !== null ? User::query()->whereKey($last['actor_id'])->value('name') : null;
+            $who = SitePersonName::named([$last['actor_id']], $entry->site_id);
 
             return ['tone' => 'warning', 'icon' => 'ri-reply',
                 'head' => Cast::string(__('entries.chg.head_returned', [
-                    'by' => is_string($who) ? $who : __('entries.chg.someone'),
+                    'by' => $who[$last['actor_id'] ?? 0] ?? __('entries.chg.someone'),
                     'at' => app(SiteTime::class)->forDisplay($last['at'])?->format('H:i d/m') ?? $at,
                 ])),
                 'sub' => Cast::string(__('entries.chg.sub_returned', ['note' => Str::limit($last['note'], 300)])),
