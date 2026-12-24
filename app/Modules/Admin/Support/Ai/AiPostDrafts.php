@@ -129,12 +129,13 @@ final readonly class AiPostDrafts
 
     /**
      * Start a draft: its outline is written first. It takes the place of the post's draft in that language:
-     * $ulid at $run, as the person saw it (both null: they saw none). Any other there, or none any more,
-     * and nothing starts.
+     * $ulid at $run with the status $shown, as the person saw it (all null: they saw none). Any other there,
+     * none any more, or one that went on meanwhile (written out behind a tab that still says it waits), and
+     * nothing starts.
      *
      * @return Result
      */
-    public function start(User $user, PostBrief $brief, ?int $entryId, ?string $ulid = null, ?int $run = null): array
+    public function start(User $user, PostBrief $brief, ?int $entryId, ?string $ulid = null, ?int $run = null, ?string $shown = null): array
     {
         $why = $this->refusal($user, $entryId);
         if ($why !== null) {
@@ -145,9 +146,9 @@ final readonly class AiPostDrafts
             return self::refuse(self::sentence('refused'), problem: $problem);
         }
 
-        return $this->alone($user, function () use ($user, $brief, $entryId, $ulid, $run): array {
+        return $this->alone($user, function () use ($user, $brief, $entryId, $ulid, $run, $shown): array {
             $draft = $this->find($user, $entryId, $brief->language, lock: true);
-            if ($draft?->ulid !== $ulid || $draft?->run !== $run) {
+            if ($draft?->ulid !== $ulid || $draft?->run !== $run || ($draft !== null && $this->view($draft)['status'] !== $shown)) {
                 return $this->changed($draft);
             }
             if ($draft?->isBusy() === true || $this->writesAnother($user, $draft)) {
