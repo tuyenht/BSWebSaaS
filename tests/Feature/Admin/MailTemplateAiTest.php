@@ -143,7 +143,8 @@ it('translates the copies a worded mail lacks, charging the words of each one on
     $plan = [];
     mtAiOpen(function (Testable $c) use (&$plan): void {
         mtAiPut();
-        $c->call('$refresh')->assertSee('Dịch 1 mẫu còn thiếu');
+        // a filled copy is mailed at once, so the button says so before the press
+        $c->call('$refresh')->assertSee('Dịch 1 mẫu còn thiếu')->assertSee('Thư gửi đi dùng bản dịch ngay, nên hãy đọc lại.');
         $plan = mtAiReturned($c->call('aiPlan'));
     }, $member);
     expect($plan['ok'])->toBeTrue()

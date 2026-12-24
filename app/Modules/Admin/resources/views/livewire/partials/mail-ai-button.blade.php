@@ -8,4 +8,4 @@
     <x-bs-admin::icon name="ri-loader-4" class="{{ $sm }} animate-spin motion-reduce:animate-none" x-show="aiBusy" x-cloak />
     <span x-text="aiBusy ? {{ \Illuminate\Support\Js::from(__('entries.ai.busy')) }} : {{ \Illuminate\Support\Js::from($ai['label']) }}">{{ $ai['label'] }}</span>
 </x-bs-admin::button>
-<span id="mt-ai-tip" class="sr-only">{{ $ai['tip'] }} {{ __('entries.ai.privacy') }}</span>
+<span id="mt-ai-tip" class="sr-only">{{ $ai['tip'] }} {{ __('admin.mt_ai_privacy') }}</span>
