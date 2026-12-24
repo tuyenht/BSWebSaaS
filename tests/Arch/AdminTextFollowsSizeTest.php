@@ -132,3 +132,19 @@ it('keeps the admin scripts and styles on sizes that follow the member', functio
         // the sign on a square tool button of the editor, not a text
         ->and($found)->toBe(['admin-rich-editor.css' => 1]);
 });
+
+it('sizes the result message and the confirmation for every page that shows them', function (): void {
+    $toast = (string) file_get_contents(resource_path('js/sweet-toast.js'));
+    $styles = (string) file_get_contents(resource_path('css/admin-unsaved.css'));
+
+    // in px: a rem would shrink on the signed-out pages, whose root size is 14px
+    expect(str_contains($toast, 'font-size:calc(13px + var(--user-text-boost, 0px))'))->toBeTrue()
+        ->and(preg_match('/\.swal2-popup:not\(\.swal2-toast\) \{[^}]*font-size: calc\(1rem \+ var\(--user-text-boost\)/', $styles))->toBe(1);
+});
+
+it('hangs the move menu of the picture dialog from the whole group on a phone', function (): void {
+    $pane = (string) file_get_contents(app_path('Modules/Admin/resources/views/partials/media-picker-library-pane.blade.php'));
+
+    expect(str_contains($pane, '<div class="relative ml-auto flex flex-wrap justify-end gap-1.5">'))->toBeTrue()
+        ->and(str_contains($pane, '<div class="relative max-[639.98px]:static" x-data="{ open: false }"'))->toBeTrue();
+});
