@@ -316,6 +316,16 @@ describe('products in a plan without them', function (): void {
         expect(plwStored())->toBe($before);
     })->with(['member', 'super_admin', 'console']);
 
+    it('carries no «somebody else is editing» strip on a product it takes no save of', function (): void {
+        $member = plwMember();
+        $product = plwProduct();
+
+        plwIn(1, function () use ($member, $product): void {
+            Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $product->ulid])
+                ->assertOk()->assertDontSeeHtml('data-edit-presence');
+        });
+    });
+
     it('writes nothing from the list and says the plan\'s words, while the Trash and deleting for good stay open', function (): void {
         $member = plwMember();
         $kept = plwProduct('Đồ gá giữ');

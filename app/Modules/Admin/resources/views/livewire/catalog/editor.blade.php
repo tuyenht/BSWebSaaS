@@ -67,6 +67,9 @@
                 <span class="list-mwhy">{{ __($status === 'published' ? 'catalog.ed.menu_to_draft_hint_live' : 'catalog.ed.menu_to_draft_hint_archived') }}</span>
             </x-slot:menu>
         @endif
+        @if ($presence !== null)
+            @include('admin::partials.edit-presence-strip')
+        @endif
         @unless ($canEdit)
             <div class="flex items-start gap-2.5 rounded-md border border-[color-mix(in_srgb,var(--color-primary-text)_26%,var(--color-surface))] bg-[color-mix(in_srgb,var(--color-primary-text)_7%,var(--color-surface))] px-3.5 py-3 text-body text-text-strong" role="note" data-state="readonly">
                 <x-bs-admin::icon name="ri-eye" class="mt-0.5 size-[min(24px,calc(1.125rem+var(--user-text-boost)))] shrink-0 text-primary-text" />

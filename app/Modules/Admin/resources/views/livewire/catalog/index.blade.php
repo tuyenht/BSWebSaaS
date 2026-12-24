@@ -118,7 +118,14 @@
     $bulk = [];
     $bulkSkip = null;
     if ($pickedN > 0) {
+        // one somebody else has open in the editor is left out of every action on live rows
+        $nHeld = count($selectedHeld);
+        $freeN = $pickedN - $nHeld;
         $nLive = count(array_filter($selectedStatus, fn ($st): bool => $st === 'published'));
+        $freeLive = count(array_filter(array_diff_key($selectedStatus, array_flip($selectedHeld)), fn ($st): bool => $st === 'published'));
+        // the reason line: what the status leaves out, then the held ones the action could otherwise have taken
+        $whys = fn (?string $first, int $held): ?string => implode(' · ', array_filter([$first, $held > 0 ? __('catalog.bulk_why_held', ['count' => $held]) : null])) ?: null;
+        $heldLive = $nLive - $freeLive;
         $mk = function (string $labelKey, string $icon, string $call, int $ok, ?string $why = null, string $color = 'primary') use ($pickedN, $num): array {
             $name = __($labelKey);
             $title = $ok > 0
@@ -145,12 +152,12 @@
             }
         } else {
             if ($may['update'] ?? false) {
-                $bulk[] = $mk('catalog.bulk_publish', 'ri-global', 'bulkPublish', $pickedN - $nLive, $nLive > 0 ? __('catalog.bulk_why_published', ['count' => $nLive]) : null);
-                $bulk[] = $mk('catalog.bulk_archive', 'ri-archive', 'bulkArchive', $nLive, $pickedN - $nLive > 0 ? __('catalog.bulk_why_unpublished', ['count' => $pickedN - $nLive]) : null);
-                $bulk[] = $mk('catalog.bulk_category', 'ri-folder-transfer', 'openCategory', $pickedN);
+                $bulk[] = $mk('catalog.bulk_publish', 'ri-global', 'bulkPublish', $freeN - $freeLive, $whys($nLive > 0 ? __('catalog.bulk_why_published', ['count' => $nLive]) : null, $nHeld - $heldLive));
+                $bulk[] = $mk('catalog.bulk_archive', 'ri-archive', 'bulkArchive', $freeLive, $whys($pickedN - $nLive > 0 ? __('catalog.bulk_why_unpublished', ['count' => $pickedN - $nLive]) : null, $heldLive));
+                $bulk[] = $mk('catalog.bulk_category', 'ri-folder-transfer', 'openCategory', $freeN, $whys(null, $nHeld));
             }
             if ($may['delete'] ?? false) {
-                $bulk[] = $mk('catalog.bulk_trash', 'ri-delete-bin', 'bulkTrash', $pickedN, null, 'danger');
+                $bulk[] = $mk('catalog.bulk_trash', 'ri-delete-bin', 'bulkTrash', $freeN, $whys(null, $nHeld), 'danger');
             }
             // the line under the bar names only the first action that leaves rows out
             foreach ($bulk as $action) {
@@ -343,10 +350,13 @@
                         $categoryName = $primary?->translations->firstWhere('locale', $locale)?->name;
                         $categoryPath = $primary === null ? null : ($tree?->pathOf($primary->id) ?? $categoryName);
                         $trashed = $product->trashed();
+                        // somebody else has it open in the editor: the row only shows it (the server refuses the rest)
+                        $held = $holds[$product->id] ?? null;
                         $langHas = $product->translations->pluck('locale')->all();
                         // each language opens its own version in the editor: to write it, or to read a written one for a member
                         // who may only view; a trashed row and a version not written yet (for that member) say why not
-                        $langWhy = $trashed ? __('entries.lc_why_trashed') : __('entries.lc_why_view_only', ['noun' => __('catalog.noun_one')]);
+                        $langWhy = $held['why'] ?? ($trashed ? __('entries.lc_why_trashed') : __('entries.lc_why_view_only', ['noun' => __('catalog.noun_one')]));
+                        $langOnly = $held !== null ? [] : ($canManage ? null : $langHas);
                         $langHref = $trashed ? null : fn (string $lc): string => route('admin.catalog.edit', ['ulid' => $product->ulid] + ($lc === $locale ? [] : ['locale' => $lc]));
                         $imageCount = $num((int) $product->getAttribute('images_n'));
                         // the address PathBuilder composes for this product (the site's permalink preset), in the default language
@@ -355,12 +365,13 @@
                         // what the labels read: the address without its scheme (the copy and the link keep it)
                         $fullShown = $fullUrl === null ? null : (string) preg_replace('#^https?://#', '', $fullUrl);
                         // the quick edits: name and address of the default language, a live row of a member who manages products
-                        $quickEdit = $canManage && ! $trashed && $t !== null;
+                        $quickEdit = $canManage && ! $trashed && $t !== null && $held === null;
                         $slugLeaf = $t?->slug;
                         $slugPrefix = ($path !== null && $slugLeaf) ? \Illuminate\Support\Str::beforeLast($path, $slugLeaf) : '/';
                         // the row keeps its identity (and what is typed in it): x-data names only the product, so a morph
                         // never rebuilds it; the fields start from data-name / data-slug and follow them when not open
-                        $rowKey = 'product-'.$product->ulid;
+                        // a held row is another row to the browser: its quick edits start afresh when it is free again
+                        $rowKey = 'product-'.$product->ulid.($held !== null ? '-held' : '');
                         $rowX = $quickEdit ? strtr(<<<'JS'
 {
                                 ulid: @ULID@,
@@ -419,6 +430,10 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                         $whenText = $stampText === null ? null : ($trashed ? __('catalog.trash_days_left', ['n' => \App\Modules\Catalog\Support\ProductTrash::daysLeft($stamp, $nowAt)]) : __('catalog.updated_at', ['date' => $stampText]));
                         $whenTitle = $stampText === null ? null : ($trashed ? __('catalog.trashed_at_title', ['date' => $stampText]) : __('catalog.updated_full', ['date' => $stampText]));
                         $whenCard = $trashed || $stamp === null ? $whenText : $editedShort($stamp);
+                        // the row's «Xem»: the live page, else the preview in a language the product has
+                        $isLive = ! $trashed && $product->status === 'published' && $fullUrl !== null;
+                        $previewLocale = $t !== null ? null : collect($locales)->first(fn ($l) => in_array($l, $langHas, true));
+                        $heldUrl = $held === null ? null : ($isLive ? $fullUrl : ($t !== null || $previewLocale !== null ? route('admin.catalog.preview', array_filter(['ulid' => $product->ulid, 'locale' => $previewLocale])) : null));
                         // taken down at its end time (board 08): «Hết hạn dd/mm/yyyy» under the pill and in the card's line; the pill stays
                         $expiredText = $trashed || $product->status !== 'archived' || $product->expires_at === null || $product->expires_at->isFuture()
                             ? null : __('catalog.list_expired', ['date' => app(\App\Modules\Tenancy\Context\SiteTime::class)->forDisplay($product->expires_at)?->format('d/m/Y')]);
@@ -440,7 +455,7 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                 @endif
                                 <div class="min-w-0 flex-1">
                                     <div @if ($quickEdit) x-show="! editing" @endif>
-                                    <x-bs-admin::list.name data-guide="row-open" :href="$canManage && ! $trashed ? route('admin.catalog.edit', ['ulid' => $product->ulid]) : null" :act="$canManage && $trashed ? 'trashedNote' : null"
+                                    <x-bs-admin::list.name data-guide="row-open" :href="$held !== null ? $heldUrl : ($canManage && ! $trashed ? route('admin.catalog.edit', ['ulid' => $product->ulid]) : null)" :external="$held !== null" :act="$canManage && $trashed ? 'trashedNote' : null"
                                             :quick-edit="$quickEdit ? __('catalog.quick_edit_named', ['name' => $name]) : null">{{ $name }}</x-bs-admin::list.name>
                                     </div>
                                     @if ($quickEdit)
@@ -490,7 +505,7 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                             <span class="list-m" data-for="price" x-show="vPrice">{{ $priceText }}@if ($oldText !== null) <span class="list-old">{{ __('catalog.price_old_card', ['price' => $oldText]) }}</span>@endif</span>
                                         @endif
                                         <x-bs-admin::list.langs :locales="$locales" :source="$locale" :name="$name" show="vLangs"
-                                            :has="$langHas" :only="$canManage ? null : $langHas" :view="! $canManage" :note="! $trashed"
+                                            :has="$langHas" :only="$langOnly" :view="! $canManage" :note="! $trashed"
                                             :href="$langHref"
                                             :why="$langWhy" />
                                         @if ($selling)
@@ -514,7 +529,7 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                             @if (count($locales) > 1)
                                 <div class="list-langs2">
                                     <x-bs-admin::list.langs :locales="$locales" :source="$locale" :name="$name" show="vLangs"
-                                        :has="$langHas" :only="$canManage ? null : $langHas" :view="! $canManage" :note="! $trashed"
+                                        :has="$langHas" :only="$langOnly" :view="! $canManage" :note="! $trashed"
                                         :href="$langHref"
                                         :why="$langWhy" />
                                 </div>
@@ -545,7 +560,7 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
 
                         <x-bs-admin::list.cell col="st">
                             <div class="list-stw">
-                                @if ($canManage && ! $trashed)
+                                @if ($canManage && ! $trashed && $held === null)
                                     <div x-data="{ open: false, up: false, close(back) { this.open = false; if (back) { this.$refs.pill.focus() } } }" x-on:click.outside="open = false" x-on:keydown.escape="if (open) { $event.stopPropagation(); close(true) }" class="relative inline-block">
                                         <x-bs-admin::status-pill button x-ref="pill" :status="$product->status" aria-haspopup="menu" x-bind:aria-expanded="open.toString()" aria-label="{{ __('catalog.status_pill_name', ['status' => $statusText($product->status)]) }}" title="{{ __('catalog.status_menu_label') }}"
                                             x-on:click="up = window.innerHeight - $el.getBoundingClientRect().bottom < 240; open = ! open; open && $nextTick(() => $focus.within($refs.menu).first())">{{ $statusText($product->status) }}</x-bs-admin::status-pill>
@@ -578,14 +593,19 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                     <span>{{ $expiredText }}</span>
                                 </div>
                             @endif
+                            @if ($held !== null)
+                                <div class="list-lk" data-guide="row-lock" title="{{ $held['tip'] }}">
+                                    <x-bs-admin::icon name="ri-lock" class="size-3 shrink-0" />
+                                    <span aria-hidden="true">{{ $held['label'] }}</span><span class="sr-only">{{ $held['tip'] }}</span>
+                                </div>
+                            @endif
                         </x-bs-admin::list.cell>
 
                         <x-bs-admin::list.cell col="act">
                             @php
-                                $live = ! $trashed && $product->status === 'published' && $fullUrl !== null;
+                                $live = $isLive;
                                 // not on the website yet: whoever manages products opens its real page in a preview tab instead
                                 // a product with no page in the default language opens in the first enabled language it has
-                                $previewLocale = $t !== null ? null : collect($locales)->first(fn ($l) => in_array($l, $langHas, true));
                                 $previewUrl = $canManage && ! $trashed && ! $live && $product->status !== 'published' && ($t !== null || $previewLocale !== null)
                                     ? route('admin.catalog.preview', array_filter(['ulid' => $product->ulid, 'locale' => $previewLocale]))
                                     : null;
@@ -602,21 +622,29 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                                 x-on:click="$bsConfirm({ icon: 'trash-danger', text: {{ Js::from(__('catalog.force_delete_confirm')) }}, confirm: {{ Js::from(__('catalog.force_delete_action')) }}, cancel: {{ Js::from(__('admin.cancel')) }} }).then(ok => ok && $wire.forceDelete({{ Js::from($product->ulid) }}))">{{ __('catalog.force_delete_action') }}</x-bs-admin::list.menu-item>
                                         </x-slot:menu>
                                     @elseif ($canManage)
-                                        @if ($live)
+                                        @if ($live && $held === null)
                                             <x-bs-admin::button size="sm" variant="soft" color="primary" :href="$fullUrl" :navigate="false" target="_blank" rel="noopener" x-show="xvVis" x-cloak
                                                 :aria-label="__('catalog.view_named', ['name' => $name])" :title="__('catalog.view_named', ['name' => $name])" data-row-view>
                                                 <x-bs-admin::icon name="ri-external-link" class="size-4" /> {{ __('catalog.view_action') }}
                                             </x-bs-admin::button>
-                                        @elseif ($previewUrl !== null)
+                                        @elseif ($previewUrl !== null && $held === null)
                                             <x-bs-admin::button size="sm" variant="soft" color="primary" :href="$previewUrl" :navigate="false" target="_blank" rel="noopener" x-show="xvVis" x-cloak
                                                 :aria-label="__('catalog.preview_named', ['name' => $name])" :title="__('catalog.preview_named', ['name' => $name])" data-row-view>
                                                 <x-bs-admin::icon name="ri-eye" class="size-4" /> {{ __('catalog.view_action') }}
                                             </x-bs-admin::button>
                                         @endif
-                                        <x-bs-admin::button size="sm" variant="soft" color="primary" :href="route('admin.catalog.edit', ['ulid' => $product->ulid])"
-                                            :aria-label="__('catalog.edit_named', ['name' => $name])">
-                                            <x-bs-admin::icon name="ri-pencil" class="size-4" /> {{ __('catalog.edit_action') }}
-                                        </x-bs-admin::button>
+                                        @if ($held === null)
+                                            <x-bs-admin::button size="sm" variant="soft" color="primary" :href="route('admin.catalog.edit', ['ulid' => $product->ulid])"
+                                                :aria-label="__('catalog.edit_named', ['name' => $name])">
+                                                <x-bs-admin::icon name="ri-pencil" class="size-4" /> {{ __('catalog.edit_action') }}
+                                            </x-bs-admin::button>
+                                        @elseif ($heldUrl !== null)
+                                            <x-bs-admin::button size="sm" variant="soft" color="primary" :href="$heldUrl" :navigate="false" target="_blank" rel="noopener" data-row-held
+                                                :aria-label="__('catalog.held_view_named', ['product' => $name, 'held' => $held['label']])"
+                                                :title="__($isLive ? 'catalog.held_view_live' : 'catalog.held_view_preview', ['held' => $held['label']])">
+                                                <x-bs-admin::icon name="ri-lock" class="size-4" /> {{ __('catalog.view_action') }}
+                                            </x-bs-admin::button>
+                                        @endif
                                         <x-slot:menu>
                                             @if ($live)
                                                 <x-bs-admin::list.menu-item icon="ri-external-link" :href="$fullUrl" target="_blank" rel="noopener" x-show="! xvVis">{{ __('catalog.view_on_site') }}</x-bs-admin::list.menu-item>
@@ -637,6 +665,17 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                                 @endphp
                                                 <x-bs-admin::list.menu-sep x-show="{{ $sepShow }}" />
                                             @endif
+                                            @if ($held !== null)
+                                                {{-- every change waits for the other person: each item says why --}}
+                                                @if ($path !== null)
+                                                    <x-bs-admin::list.menu-item icon="ri-link" :why="$held['why']">{{ __('catalog.slug_edit_action') }}</x-bs-admin::list.menu-item>
+                                                @endif
+                                                <x-bs-admin::list.menu-item icon="ri-star" :why="$held['why']">{{ __($product->is_featured ? 'catalog.flag_remove_featured' : 'catalog.flag_add_featured') }}</x-bs-admin::list.menu-item>
+                                                <x-bs-admin::list.menu-item icon="ri-fire" :why="$held['why']">{{ __($product->is_bestseller ? 'catalog.flag_remove_best' : 'catalog.flag_add_best') }}</x-bs-admin::list.menu-item>
+                                                <x-bs-admin::list.menu-item icon="ri-folder-transfer" :why="$held['why']">{{ __('catalog.menu_category') }}</x-bs-admin::list.menu-item>
+                                                <x-bs-admin::list.menu-sep />
+                                                <x-bs-admin::list.menu-item icon="ri-delete-bin" danger :why="$held['why']">{{ __('catalog.menu_trash') }}</x-bs-admin::list.menu-item>
+                                            @else
                                             <x-bs-admin::list.menu-item icon="ri-star" wire:click="toggleFlag('{{ $product->ulid }}', 'featured', {{ $product->is_featured ? 'false' : 'true' }})">{{ __($product->is_featured ? 'catalog.flag_remove_featured' : 'catalog.flag_add_featured') }}</x-bs-admin::list.menu-item>
                                             <x-bs-admin::list.menu-item icon="ri-fire" wire:click="toggleFlag('{{ $product->ulid }}', 'best', {{ $product->is_bestseller ? 'false' : 'true' }})">{{ __($product->is_bestseller ? 'catalog.flag_remove_best' : 'catalog.flag_add_best') }}</x-bs-admin::list.menu-item>
                                             <x-bs-admin::list.menu-item icon="ri-folder-transfer" wire:click="openCategory('{{ $product->ulid }}')">{{ __('catalog.menu_category') }}</x-bs-admin::list.menu-item>
@@ -644,6 +683,7 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                             <x-bs-admin::list.menu-item icon="ri-delete-bin" danger
                                                 wire:click="trash('{{ $product->ulid }}')">{{ __('catalog.menu_trash') }}</x-bs-admin::list.menu-item>
                                             <span class="list-mwhy">{{ __('catalog.menu_trash_hint') }}</span>
+                                            @endif
                                         </x-slot:menu>
                                     @else
                                         <x-slot:menu>

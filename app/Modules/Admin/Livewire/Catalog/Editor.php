@@ -37,6 +37,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Cms\Support\EditTargetKind;
 use App\Modules\Cms\Validation\ExpiryTime;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
@@ -1573,6 +1574,7 @@ final class Editor extends Component
             'galleryVideos' => $this->videos,
             'urls' => $urls,
             'actions' => $actions,
+            'presence' => $this->presence(),
             'note' => $this->saveNote(),
             'leave' => $this->leaveWords(),
             'publishCard' => $this->publishCard($selling),
@@ -1586,6 +1588,33 @@ final class Editor extends Component
             'sharedLock' => $this->translating(),
             'sharedWhy' => $this->translating() ? $this->sharedWhy() : '',
         ]);
+    }
+
+    /**
+     * What the strip «… đang sửa sản phẩm này» (board 09, admin-edit-presence-strip.js) needs, or null when
+     * this form takes no save: a product not stored yet, one to read only, a plan that takes no products.
+     *
+     * @return array{kind: string, beatUrl: string, leaveUrl: string, ulid: string, words: array<string, string>}|null
+     */
+    private function presence(): ?array
+    {
+        if ($this->ulid === null || ! $this->canEdit || ! app(PlanWrites::class)->productsWritable()) {
+            return null;
+        }
+
+        return [
+            'kind' => EditTargetKind::Product->value,
+            'beatUrl' => route('admin.edit-presence.beat'),
+            'leaveUrl' => route('admin.edit-presence.leave'),
+            'ulid' => $this->ulid,
+            'words' => [
+                'here' => Cast::string(__('catalog.ed.here')),
+                // the browser counts the others: the words for one person more, and for several
+                'hereOneMore' => Cast::string(trans_choice('catalog.ed.here_many', 1)),
+                'hereMore' => Cast::string(trans_choice('catalog.ed.here_many', 2)),
+                'hereSub' => Cast::string(__('entries.ed.here_sub')),
+            ],
+        ];
     }
 
     /**
