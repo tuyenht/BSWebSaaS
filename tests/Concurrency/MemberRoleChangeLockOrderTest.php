@@ -206,6 +206,36 @@ it('leaves the member exactly the roles saved last when two people replace their
         ->and(mrlRoles($this->member))->toBe(['author']);
 });
 
+it('leaves a member removed when someone was saving new roles for them at that moment', function (string $road): void {
+    enableMembers();
+    $said = null;
+    $race = mrlRace([(string) $this->first->id, (string) $this->member->id, (string) $this->roles['editor']->id],
+        function () use ($road, &$said): void {
+            app(Tenancy::class)->enter(1, function () use ($road, &$said): void {
+                $page = Livewire::actingAs($this->second->fresh())->test(Index::class);
+                match ($road) {
+                    'one member' => $page->call('openPanel', $this->member->ulid)->set('panelRoles', ['author'])->call('saveRoles'),
+                    'ticked members' => $page->call('togglePick', [$this->member->ulid])->call('openBulkPanel')->set('panelRoles', ['author'])->call('saveRoles'),
+                };
+                $said = $page->get('toast');
+            });
+        });
+
+    expect($race)->toBe(['ours' => null, 'removal' => ['stopped' => null, 'held' => true]])
+        ->and(mrlRoles($this->member))->toBe([])
+        ->and($said)->toBe(__('admin.member_not_found'));
+})->with(['one member', 'ticked members']);
+
+it('gives back the roles the change really replaced, not those shown when it began', function (): void {
+    enableMembers();
+    $race = mrlRace([(string) $this->first->id, (string) $this->member->id, (string) $this->roles['editor']->id, (string) $this->roles['viewer']->id],
+        fn () => app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($this->second->fresh())->test(Index::class)
+            ->call('openPanel', $this->member->ulid)->set('panelRoles', ['author'])->call('saveRoles')
+            ->assertSet('undoRoles', ['ulid' => $this->member->ulid, 'roles' => ['viewer']])));
+
+    expect($race)->toBe(['ours' => null, 'removal' => ['stopped' => null, 'held' => true]]);
+});
+
 it('takes the person, then the role row, then the category limits, on every road that changes a member\'s role', function (string $road): void {
     $steps = [];
     DB::listen(function (QueryExecuted $query) use (&$steps): void {

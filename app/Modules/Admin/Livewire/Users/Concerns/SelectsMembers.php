@@ -180,7 +180,14 @@ trait SelectsMembers
             $this->panelError = $this->lockReason() ?? __('admin.role_change_denied');
 
             return;
-        } catch (CategoryScopeRejectedException) {
+        } catch (CategoryScopeRejectedException $e) {
+            if ($e->reason === 'not_member') {
+                // one of them was removed from the website meanwhile: nobody was changed, the others stay ticked
+                $this->closePanel();
+                $this->say(__('admin.member_not_found'), 'error', reload: true);
+
+                return;
+            }
             $this->panelError = __('admin.members.bulk_sc_err_needs_limits', ['names' => $targets->whereIn('id', $open)->implode('name', ', ')]);
 
             return;

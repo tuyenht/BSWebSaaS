@@ -380,16 +380,16 @@ final class Index extends Component
             }
         }
 
-        $before = Cast::strings($target->roles()->pluck('name')->all());
-        $after = Cast::strings($roles->pluck('name')->all());
-        $rolesChanged = array_diff($before, $after) !== [] || array_diff($after, $before) !== [];
         // a refusal because they left the website meanwhile is closed by render() with «Tải lại»
-        $refused = $this->applyRolesAndScopes($target, $roles, $changes);
+        $before = [];
+        $refused = $this->applyRolesAndScopes($target, $roles, $changes, $before);
         if ($refused !== null) {
             $this->panelError = $refused;
 
             return;
         }
+        $after = Cast::strings($roles->pluck('name')->all());
+        $rolesChanged = array_diff($before, $after) !== [] || array_diff($after, $before) !== [];
 
         $this->closePanel();
         $said = $this->scopeSaidLines($target, $changes);
@@ -1061,7 +1061,7 @@ final class Index extends Component
 
             return false;
         } catch (CategoryScopeRejectedException) {
-            return false;   // a limited actor would leave the member working in every category
+            return false;   // they left the website, or a limited actor would leave them working in every category
         }
 
         return true;
@@ -1074,20 +1074,21 @@ final class Index extends Component
      *
      * @param  Collection<int, Role>  $roles
      * @param  array<string, list<int>>  $changes  the new limits by axis ([] = every category of it)
+     * @param  list<string>  $before  set to the names of the roles this change replaced
      * @return string|null why nothing was saved, or null when it was
      */
-    private function applyRolesAndScopes(User $target, Collection $roles, array $changes): ?string
+    private function applyRolesAndScopes(User $target, Collection $roles, array $changes, array &$before): ?string
     {
         $actor = $this->actor();
         try {
-            DB::transaction(function () use ($actor, $target, $roles, $changes): void {
+            DB::transaction(function () use ($actor, $target, $roles, $changes, &$before): void {
                 if ($changes !== []) {
                     // the category tree before the member's lock (giveRoles), in the order the
                     // category actions and SetMemberCategoryScopes take them: no deadlock with a
                     // category being deleted
                     TaxonomyTree::lock(app(CurrentSite::class)->id());
                 }
-                $this->giveRoles($target, $roles);
+                $before = $this->giveRoles($target, $roles);
                 foreach ($changes as $axis => $ids) {
                     app(SetMemberCategoryScopes::class)->handle($actor, $target, $ids, $axis);
                 }
@@ -1119,16 +1120,22 @@ final class Index extends Component
     /**
      * Grant $target the roles of $roles they lack, then revoke the others (the caller holds the transaction).
      * The roles held are read once the person is locked: a change someone else is saving is waited for, then seen.
+     * Someone removed from the website meanwhile stays removed: only an invitation brings a person in.
      *
      * @param  Collection<int, Role>  $roles
+     * @return list<string> the names of the roles they held until now
      *
      * @throws AuthorizationException a step the actor may not take
+     * @throws CategoryScopeRejectedException not_member: they hold no role on the website any more
      */
-    private function giveRoles(User $target, Collection $roles): void
+    private function giveRoles(User $target, Collection $roles): array
     {
         $actor = $this->actor();
         app(PlatformStaffRoster::class)->lockPerson($target);
         $held = $target->roles()->get();
+        if ($held->isEmpty()) {
+            throw new CategoryScopeRejectedException('not_member');
+        }
         $wanted = $roles->pluck('id')->all();
         $changed = false;
         foreach ($roles as $role) {
@@ -1152,6 +1159,8 @@ final class Index extends Component
                 'roles' => $roles->sortByDesc('level')->map(fn (Role $role): array => ['name' => $role->name, 'system' => (bool) $role->is_system])->values()->all(),
             ]));
         }
+
+        return Cast::strings($held->pluck('name')->all());
     }
 
     /** The site's name for the invitation mail (its host when it has none). */
