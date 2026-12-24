@@ -1436,16 +1436,20 @@ try {
         [6, 'plans', { 'plans.0.features': 'Thêm hạng mục', 'plans.1.features': 'Thêm hạng mục' }],
         [7, 'a block hidden from visitors', {}],
     ];
-    for (const [w, h] of [[1366, 900], [390, 844]]) {
+    // on a phone the page may be shown at a computer's width too: a third of its size, its buttons at theirs
+    for (const [w, h, device] of [[390, 844, 'phone'], [390, 844, 'desktop'], [1366, 900, 'desktop']]) {
         await open(w, h, { screen: 'editor-add', blocks: 8 });
+        await setDevice(device);
+        await idle();
+        await sleep(400);
         await evaluate(watchCalls);
         await evaluate(watchUpdates);
-        stage = `add-${w}`;
+        stage = `add-${w}-${device}`;
         for (const [i, what, want] of OFFERS) {
             const got = await addOn(i);
-            check(`at ${w} ${what}: what can be added stands on the page, inside it, over none of its words`, JSON.stringify(Object.fromEntries(got.map((a) => [a.path, a.name]))) === JSON.stringify(want) && got.every((a) => a.inside && !a.over && a.w >= 24 && a.h >= 24)
+            check(`at ${w} (${device}) ${what}: what can be added stands on the page, inside it, over none of its words`, JSON.stringify(Object.fromEntries(got.map((a) => [a.path, a.name]))) === JSON.stringify(want) && got.every((a) => a.inside && !a.over && a.w >= 24 && a.h >= 24)
                 && got.every((a, n) => got.every((b, m) => m <= n || Math.max(b.x - a.x - a.w, a.x - b.x - b.w, b.y - a.y - a.h, a.y - b.y - b.h) >= 5)), { got });
-            await shot(`add-${i}-${w}`);
+            await shot(`add-${i}-${w}-${device}`);
         }
         const ink = await evaluate(`(()=>{const f=${FRAME};const h=f.contentDocument.querySelector('[data-pb-i="0"] h1, [data-pb-i="0"] h2');return f.contentWindow.getComputedStyle(h).color})()`);
         check(`at ${w} the button on a banner is written in the ink of the banner’s words`, (await addOn(0)).find((a) => a.path === 'cta2_label')?.ink === ink, { ink });

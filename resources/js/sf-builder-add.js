@@ -130,19 +130,20 @@ export function adding({ layer, send, field, inv }) {
         made.filter((m) => m.kind === 'btn' || m.kind === 'line').forEach((m) => {
             const r = boxOf(m.b);
             Object.assign(m.at.style, { width: r.w + 'px', height: r.h + 'px' });
+            m.at.style.setProperty('--pbx-i', String(s));
         });
         made.forEach((m) => {
             const r = boxOf(m.at);
             m.b.hidden = r.w === 0 && r.h === 0;
             if (m.kind === 'pic') {
-                // a small picture's place still has 24 real pixels to press
+                const edge = m.at.closest('ul')?.getBoundingClientRect();
+                m.b.hidden ||= !!edge && edge.width > 0 && (r.x < edge.left - 1 || r.x + r.w > edge.right + 1);
+                // a small picture's place still has 24 real pixels to press: more to the left and below, as the
+                // name stands on its right and the quote above it
                 const w = Math.max(r.w, 24 * s);
                 const h = Math.max(r.h, 24 * s);
                 Object.assign(m.b.style, { width: w + 'px', height: h + 'px' });
-                r.x -= (w - r.w) / 2;
-                r.y -= (h - r.h) / 2;
-                const edge = m.at.closest('ul')?.getBoundingClientRect();
-                m.b.hidden ||= !!edge && edge.width > 0 && (r.x < edge.left - 1 || r.x + w > edge.right + 1);
+                r.x = Math.max(0, r.x + r.w - w);
                 m.b.style.borderRadius = window.getComputedStyle(m.at).borderRadius;
             }
             const to = m.kind === 'bg' ? corner(m.at, m.b) : r;

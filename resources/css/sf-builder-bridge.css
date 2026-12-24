@@ -505,12 +505,12 @@ html :is(.site-header, .sf-header--sticky) {
 .pbx-room {
     display: block;
     max-width: 100%;
-    margin-top: 0.75rem;
+    margin-top: calc(12px * var(--pbx-i, 1));
 }
 
 .pbx-room--btn {
     display: inline-block;
-    margin: 0.5rem 0.375rem;
+    margin: calc(8px * var(--pbx-i, 1)) calc(6px * var(--pbx-i, 1));
     vertical-align: middle;
 
     .hero__content > & {
@@ -518,7 +518,7 @@ html :is(.site-header, .sf-header--sticky) {
     }
 
     .sf-slide__ctas > & {
-        margin: 0;
+        margin-block: 0;
     }
 }
 
