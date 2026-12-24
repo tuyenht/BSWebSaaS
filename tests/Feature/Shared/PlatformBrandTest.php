@@ -1,11 +1,13 @@
 <?php
 
+use App\Modules\Admin\Notifications\EmailChangedNotification;
 use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Monitoring\Support\NoticeMailer;
 use App\Modules\Shared\Support\PlatformBrand;
 use Illuminate\Cache\Repository;
 use Illuminate\Contracts\Cache\Store;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
@@ -275,4 +277,20 @@ it('is a new reader for every request', function (): void {
 
     $statics = array_filter((new ReflectionClass(PlatformBrand::class))->getProperties(), fn (ReflectionProperty $p): bool => $p->isStatic());
     expect($statics)->toBe([]);
+});
+
+it('gives the address chosen for support, and never the sender\'s in its place', function (): void {
+    config(['mail.from.address' => 'gui@trang-khac.test']);
+    expect(pbNext()->chosenSupportEmail())->toBe('may-chu@nen-tang.test'); // the server's
+    config(['support.mailbox' => '']);
+    expect(pbNext()->chosenSupportEmail())->toBe('')
+        ->and(pbNext()->supportEmail())->toBe('gui@trang-khac.test');
+
+    $mail = fn (): string => implode("\n", (new EmailChangedNotification('09:30 25/12/2026', 'n***@congty.vn'))->toMail(new AnonymousNotifiable)->introLines);
+    app(PlatformSettings::class)->put(PlatformBrand::GROUP, PlatformBrand::KEY, ['support_email' => 'ho-tro@nen-tang.test']);
+    expect(pbNext()->chosenSupportEmail())->toBe('ho-tro@nen-tang.test')
+        ->and($mail())->toContain('ho-tro@nen-tang.test');
+    app(PlatformSettings::class)->put(PlatformBrand::GROUP, PlatformBrand::KEY, ['support_email' => '']); // hidden by staff
+    expect(pbNext()->chosenSupportEmail())->toBe('')
+        ->and($mail())->not->toContain('@nen-tang.test')->not->toContain('@trang-khac.test');
 });

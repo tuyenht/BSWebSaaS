@@ -79,6 +79,15 @@ final class PlatformBrand
         return self::resolve($this->row())['support_email'];
     }
 
+    /**
+     * supportEmail(), only when an address was chosen for support: blank where it would be the sender's address.
+     * For a mail made by a queue worker, which may still hold there another website's own sender.
+     */
+    public function chosenSupportEmail(): string
+    {
+        return self::text($this->row(), 'support_email') ?? trim(Cast::string(config('support.mailbox')));
+    }
+
     public function supportPhone(): string
     {
         return self::resolve($this->row())['support_phone'];
