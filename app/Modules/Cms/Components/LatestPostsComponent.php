@@ -4,6 +4,7 @@ namespace App\Modules\Cms\Components;
 
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Shared\Contracts\Component;
 
 /**
@@ -46,6 +47,7 @@ final class LatestPostsComponent implements Component
         $posts = Entry::query()
             ->where('type', 'post')
             ->where('status', 'published')
+            ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'))
             ->with(['translations', 'routes'])
             // nulls last: a backward walk of the posts list index
             ->orderByRaw('entries.published_at DESC NULLS LAST, entries.id DESC')

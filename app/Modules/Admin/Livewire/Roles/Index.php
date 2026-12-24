@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Livewire\Roles;
 
+use App\Modules\Admin\Livewire\Roles\Concerns\GatesRolesPlan;
 use App\Modules\Admin\Support\Members\InvitationDirectory;
 use App\Modules\Admin\Support\Members\MemberDirectory;
 use App\Modules\Admin\Support\Members\RoleAbilities;
@@ -55,6 +56,8 @@ use Livewire\Component;
  *
  * A member without `roles.manage` sees the no-permission card; nothing below is read for them, and
  * every public method checks it again (the livewire/update endpoint bypasses route middleware).
+ * Then the website's plan: without the `roles` module the locked card, and every later request of the
+ * screen is refused before it reaches a method (GatesRolesPlan).
  *
  * `roles` is platform-wide (D6, no RLS): a role is always addressed by its name and resolved among
  * this website's live roles only (the trash scope hides deleted ones), never by an id.
@@ -62,6 +65,8 @@ use Livewire\Component;
 #[Layout('admin::layouts.app')]
 final class Index extends Component
 {
+    use GatesRolesPlan;
+
     /** The longest role name a request may name (spatie's column); anything longer is no role. */
     private const int NAME_MAX = 125;
 
@@ -221,7 +226,7 @@ final class Index extends Component
 
     public function mount(): void
     {
-        if (! $this->open()) {
+        if (! $this->open() || ! $this->inPlan('roles')) {
             return;
         }
         $this->clean();
@@ -438,7 +443,7 @@ final class Index extends Component
     }
 
     /**
-     * «Xóa…»: a role someone holds or is invited to cannot go (says who, and opens Thành viên); a
+     * «Xóa…»: a role someone holds or is invited to cannot go (says who, and opens Thành viên when the plan has it); a
      * role that can come back goes to the trash at once with «Hoàn tác»; while the plan has no
      * custom roles nothing could bring it back, so that delete asks first, and so does the delete of
      * a role holding a permission the member may not give (RestoreCustomRole would refuse the undo).
@@ -495,6 +500,9 @@ final class Index extends Component
         if ($ask === 'leave') {
             $this->closeEditor();
         } elseif ($ask === 'inuse') {
+            if (! $this->inPlan('users')) {
+                return;   // Thành viên would only show its locked card; the dialog offers no way there
+            }
             $this->redirectRoute('admin.users.index', ['nhom' => [$name]], navigate: true);
         } elseif ($ask === 'delete' || $ask === 'delete_kept') {
             $found = $this->siteRole($name);
@@ -619,6 +627,9 @@ final class Index extends Component
         if (! $this->open()) {
             return $this->page('admin::livewire.roles.noperm', $title, ['myRole' => RoleLabel::topOf($actor)]);
         }
+        if (! $this->inPlan('roles')) {
+            return $this->page('admin::livewire.roles.plan', $title, []);
+        }
         $this->clean();
         $siteId = app(CurrentSite::class)->id();
         $this->who = null;   // an action of this request may have changed the roles
@@ -690,6 +701,8 @@ final class Index extends Component
             'planOn' => $planOn,
             'planWhy' => $planWhy,
             'upsell' => $upsell,
+            // «N thành viên» leads to Thành viên only while the plan has that screen
+            'membersOn' => $this->inPlan('users'),
             'total' => count($rows),
             'custom' => $custom,
             'rows' => $shown,
@@ -904,11 +917,11 @@ final class Index extends Component
     }
 
     /**
-     * The open question, its words read now (the role's holders as they are).
+     * The open question, its words read now (the role's holders as they are); `ok` false = nothing to go on to, only «Đóng».
      *
      * @param  array<string, int>  $members
      * @param  array<string, int>  $invites
-     * @return array{title: string, lines: list<string>, ok: string, cancel: string, danger: bool, icon: string}|null
+     * @return array{title: string, lines: list<string>, ok: string|false, cancel: string, danger: bool, icon: string}|null
      */
     private function dialogView(array $members, array $invites): ?array
     {
@@ -928,7 +941,7 @@ final class Index extends Component
                 'invites' => trans_choice('admin.roles.invites_waiting', $i, ['n' => $i])];
 
             return ['title' => __('admin.roles.inuse_title'), 'lines' => [__($i > 0 ? 'admin.roles.inuse_text_inv' : 'admin.roles.inuse_text', $words)],
-                'ok' => __('admin.roles.inuse_ok'), 'cancel' => __('admin.close'), 'danger' => false, 'icon' => 'ri-error-warning'];
+                'ok' => $this->inPlan('users') ? Cast::string(__('admin.roles.inuse_ok')) : false, 'cancel' => __('admin.close'), 'danger' => false, 'icon' => 'ri-error-warning'];
         }
 
         return ['title' => __('admin.roles.delete_off_title', ['role' => $this->askRole]),

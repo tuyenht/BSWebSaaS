@@ -5,6 +5,7 @@ namespace App\Modules\Cms\Actions;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\ExpiredContentException;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\WorkflowGovernedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\RouteSync;
@@ -115,6 +116,8 @@ final readonly class PublishEntry
             ExpiredContentException::guard($entry->expires_at);
             // an official document goes up with its number, day, issuer and the rest, or not at all
             $this->documents->guard($entry, $locale);
+            // a template's sample text, a placeholder or a reference that leads nowhere never goes live
+            PublishBlockedException::guard($entry, going: [$locale]);
             $moved = $from !== 'published' || $translation->status !== 'published';
 
             // Atomic: a RouteConflictException from sync must roll back the status flip, or the
@@ -168,6 +171,8 @@ final readonly class PublishEntry
             if ($from !== 'draft') {
                 return ['status' => $from, 'moved' => false];
             }
+            // what could not go live is not sent to a publisher either
+            PublishBlockedException::guard($entry, going: [$locale]);
 
             $this->publicCounts->track('entry_taxonomies', [$entry->id], function () use ($entry, $translation): void {
                 $entry->update(['status' => 'pending']);

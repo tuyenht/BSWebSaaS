@@ -508,7 +508,7 @@
     flex: none;
 }
 
-/* ───── The footer's consent links, at the end of its last line ───── */
+/* ───── The footer's consent links, at the end of its copyright line ───── */
 .sf-cookie-links {
     display: inline-flex;
     flex-wrap: wrap;
