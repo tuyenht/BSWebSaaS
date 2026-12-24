@@ -103,12 +103,12 @@ it('shows the locked card, naming the screen, in the words of the platform’s u
         ->and(trim((string) $card->querySelector('p')?->textContent))->toBe($text)
         ->and($card->querySelector('a')?->getAttribute('href'))->toBe($invite ? 'mailto:hotro@example.test' : null);
 })->with([
-    'invitation on' => [true, 'Gói hiện tại chưa có Nhóm quyền', 'Tạo nhóm riêng cho đúng việc từng người, ví dụ người chỉ duyệt bài mà không sửa bài.'],
-    'invitation off' => [false, 'Nhóm quyền', 'Chưa bật cho website này — liên hệ hỗ trợ.'],
+    'invitation on' => [true, 'Gói hiện tại chưa có Nhóm quyền', 'Các nhóm đang gán cho thành viên vẫn có hiệu lực; chỉ việc quản lý nhóm bị khóa.'],
+    'invitation off' => [false, 'Nhóm quyền', 'Chưa bật cho website này — liên hệ hỗ trợ. Các nhóm đang gán cho thành viên vẫn có hiệu lực; chỉ việc quản lý nhóm bị khóa.'],
 ]);
 
 it('prints and counts nothing of the website’s roles, whatever the address asks for', function (): void {
-    $owner = rolesGateMember('owner');
+    $owner = rolesGateMember('admin');   // the website's owner alone keeps the clean-up list
     rolesGateCustom('Duyệt tin');
 
     foreach (['', '?nhom=Duy%E1%BB%87t%20tin&che=xem', '?nhom=Duy%E1%BB%87t%20tin&che=sua', '?che=moi'] as $query) {
@@ -135,7 +135,7 @@ it('prints and counts nothing of the website’s roles, whatever the address ask
 });
 
 it('refuses every public method of the screen, and any value sent to it', function (): void {
-    $owner = rolesGateMember('owner');
+    $owner = rolesGateMember('admin');   // the website's owner alone keeps the clean-up list
     rolesGateCustom('Duyệt tin');
     rolesGateModule(true);
     $actor = $owner->fresh();
@@ -166,7 +166,7 @@ it('refuses every public method of the screen, and any value sent to it', functi
 });
 
 it('writes nothing for a change prepared before the plan lost the module, and the same change goes through with it', function (string $call, Closure $prepare): void {
-    $owner = rolesGateMember('owner');
+    $owner = rolesGateMember('admin');   // the website's owner alone keeps the clean-up list
     rolesGateCustom('Duyệt tin');
     rolesGateModule(true);
     rolesGateModule(true, 'pages');   // the entries permissions belong to a module of the plan too
@@ -277,7 +277,8 @@ it('says why a role in use stays, without a way to a members screen the plan doe
     app(Tenancy::class)->enter(1, function () use ($owner): void {
         $page = Livewire::actingAs($owner->fresh())->test(Index::class)
             ->call('askDelete', 'Duyệt tin')->assertSet('ask', 'inuse')
-            ->assertSee(__('admin.roles.inuse_title'))->assertSee(__('admin.close'))
+            ->assertSee(__('admin.roles.inuse_title'))
+            ->assertSee('Nhóm “Duyệt tin” còn 1 thành viên. Gói hiện tại không gồm Thành viên nên chưa chuyển họ sang nhóm khác hay hủy lời mời được.')->assertSee(__('admin.close'))
             ->assertDontSee(__('admin.roles.inuse_ok'))->assertDontSeeHtml('wire:click="confirmAsk"');
         $page->call('confirmAsk')->assertNoRedirect()->assertSet('ask', '')->assertSet('asking', false);
     });

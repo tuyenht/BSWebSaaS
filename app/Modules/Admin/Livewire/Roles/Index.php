@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Livewire\Roles;
 
+use App\Modules\Admin\Livewire\Roles\Concerns\CleansUpRoles;
 use App\Modules\Admin\Livewire\Roles\Concerns\GatesRolesPlan;
 use App\Modules\Admin\Support\Members\InvitationDirectory;
 use App\Modules\Admin\Support\Members\MemberDirectory;
@@ -57,7 +58,8 @@ use Livewire\Component;
  * A member without `roles.manage` sees the no-permission card; nothing below is read for them, and
  * every public method checks it again (the livewire/update endpoint bypasses route middleware).
  * Then the website's plan: without the `roles` module the locked card, and every later request of the
- * screen is refused before it reaches a method (GatesRolesPlan).
+ * screen is refused before it reaches a method (GatesRolesPlan), but for what the website's owner may
+ * still tidy up (CleansUpRoles).
  *
  * `roles` is platform-wide (D6, no RLS): a role is always addressed by its name and resolved among
  * this website's live roles only (the trash scope hides deleted ones), never by an id.
@@ -65,6 +67,7 @@ use Livewire\Component;
 #[Layout('admin::layouts.app')]
 final class Index extends Component
 {
+    use CleansUpRoles;
     use GatesRolesPlan;
 
     /** The longest role name a request may name (spatie's column); anything longer is no role. */
@@ -227,6 +230,8 @@ final class Index extends Component
     public function mount(): void
     {
         if (! $this->open() || ! $this->inPlan('roles')) {
+            $this->mode = $this->role = '';   // the address opens nothing behind the locked card
+
             return;
         }
         $this->clean();
@@ -249,7 +254,7 @@ final class Index extends Component
 
     public function updated(string $property): void
     {
-        $this->ensureOpen();
+        $this->ensureOpen(cleanUp: $property === 'asking' || ($this->trim && in_array($property, self::CLEAN_UP_VALUES, true)));
         if ($property === 'mode' || $property === 'role') {
             // the screen moves between the list, a role and the editor through its methods only
             $this->closeEditor();
@@ -315,7 +320,7 @@ final class Index extends Component
     /** «Quay lại Nhóm quyền» and «Hủy»: with unsaved changes, asks first. */
     public function backToList(): void
     {
-        $this->ensureOpen();
+        $this->ensureOpen(cleanUp: $this->trim);
         if ($this->editing() && $this->dirty() > 0) {
             $this->ask('leave', '');
 
@@ -326,14 +331,14 @@ final class Index extends Component
 
     public function clearPermSearch(): void
     {
-        $this->ensureOpen();
+        $this->ensureOpen(cleanUp: $this->trim);
         $this->permSearch = '';
     }
 
     /** A free permission ticked or unticked; one another ticked permission needs stays, with the reason in its area. */
     public function toggle(string $permission): void
     {
-        $this->ensureOpen();
+        $this->ensureOpen(cleanUp: $this->trim);
         if (! $this->editing() || $this->writeLock() !== null || ! in_array($permission, $this->grantable(), true)) {
             return;
         }
@@ -354,6 +359,11 @@ final class Index extends Component
 
             return;
         }
+        if ($this->trim) {
+            $this->noteOnlyRemoves(PermissionRegistry::prefixOf($permission));
+
+            return;
+        }
         $grant = $this->grantable();
         $this->sel = self::ordered(array_filter(PermissionRegistry::withImplied([...$this->sel, $permission]),
             fn (string $p): bool => in_array($p, $grant, true) || in_array($p, $this->sel, true)));
@@ -362,7 +372,7 @@ final class Index extends Component
     /** «Chọn cả hàng»: every free permission of the area on, or off when all of them are. */
     public function toggleArea(string $area): void
     {
-        $this->ensureOpen();
+        $this->ensureOpen(cleanUp: $this->trim);
         $areas = RoleAbilities::areas();
         if (! $this->editing() || $this->writeLock() !== null || ! isset($areas[$area])) {
             return;
@@ -372,12 +382,24 @@ final class Index extends Component
         if ($free === []) {
             return;
         }
+        if ($this->trim && array_diff($free, $this->sel) !== []) {
+            $this->noteOnlyRemoves($area);
+
+            return;
+        }
         $this->note = '';
         $this->noteArea = '';
         $this->sel = array_diff($free, $this->sel) === []
             ? array_values(array_diff($this->sel, $free))
             : self::ordered(array_filter(PermissionRegistry::withImplied([...$this->sel, ...$free]),
                 fn (string $p): bool => in_array($p, $grant, true) || in_array($p, $this->sel, true)));
+    }
+
+    /** «Bớt quyền» never ticks: why, said in the area. */
+    private function noteOnlyRemoves(string $area): void
+    {
+        $this->note = Cast::string(__('rbac.role_change.only_removes'));
+        $this->noteArea = $area;
     }
 
     /** «Vị trí cấp»: one of the levels offered. */
@@ -418,7 +440,7 @@ final class Index extends Component
     /** The unsaved-changes dialog's discard: the editor back to how it opened. */
     public function discardDraft(): void
     {
-        $this->ensureOpen();
+        $this->ensureOpen(cleanUp: $this->trim);
         if ($this->editing()) {
             $this->name = $this->init['name'];
             $this->level = $this->init['level'];
@@ -432,13 +454,14 @@ final class Index extends Component
     /** «Tải lại» after someone else changed the role meanwhile: the editor opens it again as it is now. */
     public function reloadEditor(): void
     {
-        $this->ensureOpen();
+        $this->ensureOpen(cleanUp: $this->trim);
         $this->toast = null;
         $this->toastReload = false;
         $name = $this->origName;
+        $trim = $this->trim;
         $this->closeEditor();
         if ($name !== '') {
-            $this->openRole($name);
+            $trim ? $this->openTrim($name) : $this->openRole($name);
         }
     }
 
@@ -450,7 +473,7 @@ final class Index extends Component
      */
     public function askDelete(string $name): void
     {
-        $this->ensureOpen();
+        $this->ensureOpen(cleanUp: true);
         $found = $this->siteRole($name);
         if (! $found instanceof Role) {
             $this->say(__('admin.members.x_gone'), 'error', reload: true);
@@ -477,7 +500,7 @@ final class Index extends Component
             return;
         }
         $restore = app(RestoreCustomRole::class);
-        if (! $restore->availableOnThisSite()) {
+        if (! $restore->availableOnThisSite() || ! $this->inPlan('roles')) {
             $this->ask('delete', $found->name);
 
             return;
@@ -493,7 +516,7 @@ final class Index extends Component
     /** The dialog's main button. */
     public function confirmAsk(): void
     {
-        $this->ensureOpen();
+        $this->ensureOpen(cleanUp: true);
         $ask = $this->ask;
         $name = $this->askRole;
         $this->cancelAsk();
@@ -518,7 +541,7 @@ final class Index extends Component
     #[Renderless]
     public function cancelAsk(): void
     {
-        $this->ensureOpen();
+        $this->ensureOpen(cleanUp: true);
         $this->asking = false;
         $this->ask = '';
         $this->askRole = '';
@@ -581,7 +604,7 @@ final class Index extends Component
     /** «Nhóm này làm được gì?» in the editor: what the role would let its holder do once saved. */
     public function explainEditor(): void
     {
-        $this->ensureOpen();
+        $this->ensureOpen(cleanUp: $this->trim);
         if ($this->editing()) {
             $this->explainRole = '';
             $this->explainDraft = true;
@@ -591,14 +614,14 @@ final class Index extends Component
 
     public function closeExplain(): void
     {
-        $this->ensureOpen();
+        $this->ensureOpen(cleanUp: $this->trim);
         $this->explainRole = '';
         $this->explainDraft = false;
     }
 
     public function dismissToast(int $seq = 0): void
     {
-        $this->ensureOpen();
+        $this->ensureOpen(cleanUp: true);
         if ($seq === 0 || $seq === $this->toastSeq) {
             $this->toast = null;
             $this->toastReload = false;
@@ -611,7 +634,7 @@ final class Index extends Component
     /** «Tải lại» on a message about a role that is gone: the list read afresh, the panel let go. */
     public function reloadList(): void
     {
-        $this->ensureOpen();
+        $this->ensureOpen(cleanUp: true);
         $this->explainRole = '';
         $this->toast = null;
         $this->toastReload = false;
@@ -628,7 +651,14 @@ final class Index extends Component
             return $this->page('admin::livewire.roles.noperm', $title, ['myRole' => RoleLabel::topOf($actor)]);
         }
         if (! $this->inPlan('roles')) {
-            return $this->page('admin::livewire.roles.plan', $title, []);
+            if (! $this->mayCleanUp()) {
+                return $this->page('admin::livewire.roles.plan', $title, ['cleanUp' => null]);
+            }
+            $this->clean();
+            $this->who = null;   // an action of this request may have changed the roles
+            if (! $this->trim) {
+                return $this->page('admin::livewire.roles.plan', $title, ['cleanUp' => $this->cleanUpView()]);
+            }
         }
         $this->clean();
         $siteId = app(CurrentSite::class)->id();
@@ -727,7 +757,7 @@ final class Index extends Component
      */
     private function store(): bool
     {
-        $this->ensureOpen();
+        $this->ensureOpen(cleanUp: $this->trim);
         if (! $this->editing()) {
             return false;
         }
@@ -754,7 +784,9 @@ final class Index extends Component
                 if (! $found instanceof Role) {
                     throw new RoleChangeRejectedException('changed_elsewhere');
                 }
-                $saved = app(UpdateCustomRole::class)->handle($actor, $found, $this->name, $this->level, $requested, $this->openedAs);
+                $saved = $this->trim
+                    ? app(UpdateCustomRole::class)->takeAway($actor, $found, array_values(array_intersect($this->sel, $grant)), $this->openedAs)
+                    : app(UpdateCustomRole::class)->handle($actor, $found, $this->name, $this->level, $requested, $this->openedAs);
                 [$members] = $this->holders($saved->name);
                 $this->say(__('admin.roles.saved', ['role' => $saved->name, 'members' => trans_choice('admin.members.x_members', $members, ['n' => $members])]));
             }
@@ -847,6 +879,7 @@ final class Index extends Component
         $this->permSearch = '';
         $this->explainDraft = false;
         $this->staleTold = false;
+        $this->trim = false;
     }
 
     /** Back to the list, the draft let go. */
@@ -856,6 +889,7 @@ final class Index extends Component
         $this->role = '';
         $this->mode = '';
         $this->guidePrinted = false;
+        $this->focusCleanUp();
     }
 
     private function delete(Role $role, bool $undo): void
@@ -885,6 +919,7 @@ final class Index extends Component
         $this->explainRole = $this->explainRole === $role->name ? '' : $this->explainRole;
         if (! $undo) {
             $this->say(__('admin.roles.deleted_off', ['role' => $role->name]));
+            $this->focusCleanUp();
 
             return;
         }
@@ -940,8 +975,11 @@ final class Index extends Component
             $words = ['role' => $this->askRole, 'members' => trans_choice('admin.members.x_members', $m, ['n' => $m]),
                 'invites' => trans_choice('admin.roles.invites_waiting', $i, ['n' => $i])];
 
-            return ['title' => __('admin.roles.inuse_title'), 'lines' => [__($i > 0 ? 'admin.roles.inuse_text_inv' : 'admin.roles.inuse_text', $words)],
-                'ok' => $this->inPlan('users') ? Cast::string(__('admin.roles.inuse_ok')) : false, 'cancel' => __('admin.close'), 'danger' => false, 'icon' => 'ri-error-warning'];
+            $membersOn = $this->inPlan('users');
+            $text = $membersOn ? 'admin.roles.inuse_text' : 'admin.roles.inuse_off_text';
+
+            return ['title' => __('admin.roles.inuse_title'), 'lines' => [__($i > 0 ? $text.'_inv' : $text, $words)],
+                'ok' => $membersOn ? Cast::string(__('admin.roles.inuse_ok')) : false, 'cancel' => __('admin.close'), 'danger' => false, 'icon' => 'ri-error-warning'];
         }
 
         return ['title' => __('admin.roles.delete_off_title', ['role' => $this->askRole]),
@@ -1045,8 +1083,13 @@ final class Index extends Component
 
         return [
             'new' => $new,
-            'title' => $new ? __('admin.roles.new_title') : __('admin.roles.edit_title', ['role' => $this->init['name']]),
-            'desc' => $new ? ($fromName !== null ? __('admin.roles.new_desc_from', ['role' => $fromName]) : __('admin.roles.new_desc')) : __('admin.roles.edit_desc'),
+            'title' => $new ? __('admin.roles.new_title') : __($this->trim ? 'admin.roles.trim_title' : 'admin.roles.edit_title', ['role' => $this->init['name']]),
+            'desc' => match (true) {
+                $this->trim => __('admin.roles.trim_desc'),
+                ! $new => __('admin.roles.edit_desc'),
+                $fromName !== null => __('admin.roles.new_desc_from', ['role' => $fromName]),
+                default => __('admin.roles.new_desc'),
+            },
             'from' => $fromName,
             'levels' => $levels,
             'me' => RoleLabel::topOf($actor) ?? '',
@@ -1077,6 +1120,9 @@ final class Index extends Component
     {
         $untouched = array_values(array_diff(array_intersect($this->current, $siteCeiling), $grant));
         $final = self::ordered([...array_intersect(PermissionRegistry::withImplied($this->sel), $grant), ...$untouched]);
+        if ($this->trim) {
+            $final = array_values(array_intersect($final, $this->current));   // nothing is added, not even what a kept permission implies
+        }
 
         return [$final, $untouched, array_values(array_diff($this->current, $siteCeiling))];
     }
@@ -1466,12 +1512,6 @@ final class Index extends Component
     private function open(): bool
     {
         return app(MembershipLock::class)->permits($this->actor(), app(CurrentSite::class)->id(), 'roles.manage');
-    }
-
-    /** Every public method: the member may manage roles. */
-    private function ensureOpen(): void
-    {
-        abort_unless($this->open(), 403);
     }
 
     private function actor(): User

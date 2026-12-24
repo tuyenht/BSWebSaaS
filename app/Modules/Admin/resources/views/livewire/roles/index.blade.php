@@ -86,7 +86,7 @@
                         <span class="ms-auto text-caption font-normal text-text-muted" aria-hidden="true" x-data x-text="[...($wire.name ?? '')].length + '/60'">{{ mb_strlen($name) }}/60</span>
                     </label>
                     <input id="roles-name" type="text" maxlength="60" autocomplete="off" placeholder="{{ __('admin.roles.name_ph') }}"
-                        wire:model.live.debounce.500ms="name" wire:blur="checkName" aria-describedby="roles-name-d" @if ($nameError !== '') aria-invalid="true" @endif
+                        @if ($trim) value="{{ $name }}" readonly @else wire:model.live.debounce.500ms="name" wire:blur="checkName" @endif aria-describedby="roles-name-d" @if ($nameError !== '') aria-invalid="true" @endif
                         class="field block w-full rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text">
                     @if ($nameError !== '')
                         <x-bs-admin::field-error id="roles-name-d" class="mt-1.5">{{ $nameError }}</x-bs-admin::field-error>
@@ -99,7 +99,7 @@
                     <div class="flex flex-col gap-1.5">
                         @foreach ($editor['levels'] as $opt)
                             <label wire:key="lv-{{ $opt['level'] }}" class="flex min-h-control cursor-pointer items-center gap-2.5 rounded border border-border-strong px-3 py-1 has-checked:border-primary-text has-checked:bg-primary-soft any-pointer-coarse:min-h-hit">
-                                <input type="radio" name="roles-level" value="{{ $opt['level'] }}" @checked($opt['level'] === $level) wire:click="pickLevel({{ $opt['level'] }})"
+                                <input type="radio" name="roles-level" value="{{ $opt['level'] }}" @checked($opt['level'] === $level) @if ($trim) disabled @else wire:click="pickLevel({{ $opt['level'] }})" @endif
                                     class="m-0 size-4.5 shrink-0 accent-primary">
                                 <span class="min-w-0 [overflow-wrap:anywhere]">{{ $opt['label'] }}</span>
                             </label>
@@ -492,14 +492,7 @@
         </x-bs-admin::drawer>
     @endif
 
-    @if ($dialog !== null)
-        <x-bs-admin::confirm-dialog model="asking" :title="$dialog['title']" :icon="$dialog['icon']" :danger="$dialog['danger']" :ok="$dialog['ok']"
-            confirm="confirmAsk" cancel="cancelAsk" :cancel-label="$dialog['cancel']" :ok-icon="$dialog['icon']">
-            @foreach ($dialog['lines'] as $line)
-                <x-bs-admin::confirm-line icon="ri-information">{{ $line }}</x-bs-admin::confirm-line>
-            @endforeach
-        </x-bs-admin::confirm-dialog>
-    @endif
+    @include('admin::livewire.roles.question')
 
     <x-bs-admin::toast :message="$toast" :tone="$toastTone" dismiss="dismissToast" :seq="$toastSeq" :undo="$toastUndo ? 'undoDelete' : null"
         :action="$toastReload ? 'reloadList' : null" :action-label="$toastReload ? __('admin.members.reload') : null" />

@@ -1,0 +1,251 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Admin\Livewire\Users\Index;
+use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Rbac\Actions\InviteMember;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Models\Invitation;
+use App\Modules\Rbac\Models\Role;
+use App\Modules\Rbac\Registry\PermissionRegistry;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Entitlement\Entitlement;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
+use Livewire\Livewire;
+
+/*
+ * «Việc dọn dẹp còn làm được» under the members screen's locked card (board «Thành viên»): on a website
+ * whose plan has no members module, its owner still removes a member and withdraws a waiting invitation,
+ * and nothing else; everyone else has the card alone.
+ */
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy();
+    DB::connection('pgsql_admin')->statement('truncate invitations, invitation_roles, audit_logs, users restart identity cascade');
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app()->setLocale('vi');
+    config(['app.debug' => false]);
+    Notification::fake();
+});
+
+/** A fresh user holding the corporate role template $name on site $site. */
+function memberCleanUpUser(string $name, array $attributes = [], int $site = 1): User
+{
+    $tpl = PermissionRegistry::tenantRoleTemplates('corporate')[$name];
+    $user = User::factory()->create($attributes);
+    app(Tenancy::class)->enter($site, function () use ($name, $tpl, $user): void {
+        $role = Role::findOrCreate($name, PermissionRegistry::GUARD);
+        $role->forceFill(['level' => $tpl['level'], 'is_system' => true])->save();
+        $role->syncPermissions($tpl['permissions'] === '*' ? PermissionRegistry::TENANT_PERMISSIONS : $tpl['permissions']);
+        $user->assignRole($role);
+    });
+
+    return $user;
+}
+
+/** The ulid of a waiting invitation to $email as a viewer of site $site. */
+function memberCleanUpInvite(User $by, string $email, int $site = 1): string
+{
+    return app(Tenancy::class)->enter($site, function () use ($by, $email): string {
+        app(InviteMember::class)->handle($by->fresh(), $email, [Role::findByName('viewer', PermissionRegistry::GUARD)]);
+
+        return (string) Invitation::query()->where('email', $email)->value('ulid');
+    });
+}
+
+function memberCleanUpModule(bool $on): void
+{
+    enableMembers();
+    DB::connection('pgsql_admin')->table('site_modules')->where('site_id', 1)->where('module_key', 'users')->update(['enabled' => $on]);
+    app()->forgetInstance(Entitlement::class);
+}
+
+it('lists for the owner each member with a way out or the reason, and each waiting invitation', function (): void {
+    $owner = memberCleanUpUser('owner', ['name' => 'Trần Chủ']);
+    $second = memberCleanUpUser('owner', ['name' => 'Phạm Đồng Chủ']);
+    $member = memberCleanUpUser('viewer', ['name' => 'Đỗ Thu Hà']);
+    $invitation = memberCleanUpInvite($owner, 'khach-moi@example.test');
+
+    $this->actingAs($owner)->withSession(['locale' => 'vi'])->get('http://a.test/admin/users')->assertOk()
+        ->assertSee('data-state="plan"', false)
+        ->assertSee('Việc dọn dẹp còn làm được')
+        ->assertSeeInOrder(['Đây là bạn.', 'Gỡ Đỗ Thu Hà khỏi website', 'Lời mời đang chờ · '.__('rbac.role.viewer'), 'Hủy lời mời gửi tới khach-moi@example.test'])
+        ->assertSee('Người này cùng cấp hoặc cao hơn bạn.')
+        ->assertSee('askRemove(', false)->assertSee($member->ulid)->assertSee($invitation)
+        ->assertDontSee("askRemove('".$second->ulid, false)
+        ->assertDontSee(__('admin.members.invite'))->assertDontSee('openPanel', false);
+});
+
+it('says there is nothing left when the owner is alone, and keeps a second owner on the list', function (): void {
+    $owner = memberCleanUpUser('owner');
+    $this->actingAs($owner)->withSession(['locale' => 'vi'])->get('http://a.test/admin/users')->assertOk()
+        ->assertSee('Chỉ còn bạn và không có lời mời nào đang chờ — không còn gì cần dọn.')->assertDontSee('Đây là bạn.');
+
+    memberCleanUpUser('owner', ['name' => 'Phạm Đồng Chủ']);
+    $this->get('http://a.test/admin/users')->assertOk()->assertDontSee(__('admin.members.clean_empty'))->assertSee('Phạm Đồng Chủ');
+});
+
+it('gives everyone but the owner the card alone', function (): void {
+    $owner = memberCleanUpUser('owner');
+    $admin = memberCleanUpUser('admin');
+    $member = memberCleanUpUser('viewer', ['name' => 'Đỗ Thu Hà']);
+    $invitation = memberCleanUpInvite($owner, 'khach-moi@example.test');
+
+    $this->actingAs($admin)->get('http://a.test/admin/users')->assertOk()
+        ->assertSee('data-state="plan"', false)->assertDontSee('members-clean-h')->assertDontSee('Đỗ Thu Hà')->assertDontSee('khach-moi');
+    app(Tenancy::class)->enter(1, function () use ($admin, $member, $invitation): void {
+        $page = Livewire::actingAs($admin->fresh())->test(Index::class);
+        (clone $page)->call('askRemove', $member->ulid)->assertForbidden();
+        (clone $page)->call('askRevoke', $invitation)->assertForbidden();
+        (clone $page)->call('older', $member->ulid)->assertForbidden();
+    });
+});
+
+it('gives support staff signed in as the owner the card alone', function (): void {
+    $owner = memberCleanUpUser('owner');
+    $member = memberCleanUpUser('viewer', ['name' => 'Đỗ Thu Hà']);
+    $staff = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $member, $staff): void {
+        $page = Livewire::actingAs($owner->fresh())->test(Index::class)->call('askRemove', $member->ulid);
+        app(SupportSession::class)->start($staff, $owner, 1, 'Hỗ trợ kiểm tra lỗi', now()->addMinutes(30));
+        (clone $page)->call('confirmRemove')->assertForbidden();
+        Livewire::actingAs($owner->fresh())->test(Index::class)->assertDontSee('Đỗ Thu Hà')->assertDontSeeHtml('members-clean-h');
+        expect($member->fresh()->roles()->count())->toBe(1);
+    });
+});
+
+it('removes a member as the screen does: their roles go and the removal is on record', function (): void {
+    $owner = memberCleanUpUser('owner');
+    $member = memberCleanUpUser('viewer', ['name' => 'Đỗ Thu Hà']);
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $member): void {
+        Livewire::actingAs($owner->fresh())->test(Index::class)
+            ->call('askRemove', $member->ulid)->assertSet('confirmOpen', true)
+            ->assertSee(__('admin.members.rm_title', ['name' => 'Đỗ Thu Hà']))
+            ->call('confirmRemove')->assertOk()
+            ->assertSee(__('admin.members.removed', ['name' => 'Đỗ Thu Hà']))->assertSee(__('admin.members.clean_empty'));
+        expect(DB::table('model_has_roles')->where('site_id', 1)->where('model_id', $member->id)->exists())->toBeFalse()
+            ->and(DB::table('audit_logs')->where('action', 'rbac.role.revoked')->exists())->toBeTrue();
+    });
+});
+
+it('withdraws a waiting invitation, on record', function (): void {
+    $owner = memberCleanUpUser('owner');
+    memberCleanUpUser('viewer');
+    $invitation = memberCleanUpInvite($owner, 'khach-moi@example.test');
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $invitation): void {
+        Livewire::actingAs($owner->fresh())->test(Index::class)
+            ->call('askRevoke', $invitation)->assertSee(__('admin.members.rv_title', ['email' => 'khach-moi@example.test']))
+            ->call('confirmRevoke')->assertOk()->assertSee(__('admin.members.inv_revoked', ['email' => 'khach-moi@example.test']));
+        expect(Invitation::query()->where('ulid', $invitation)->value('revoked_at'))->not->toBeNull()
+            ->and(DB::table('audit_logs')->where('action', 'rbac.invitation.revoked')->exists())->toBeTrue();
+    });
+});
+
+it('removes neither the owner themselves, nor another owner, nor anyone or anything of another website', function (): void {
+    $owner = memberCleanUpUser('owner');
+    $second = memberCleanUpUser('owner');
+    $elsewhere = memberCleanUpUser('owner', ['name' => 'Người Website Khác'], 2);
+    memberCleanUpUser('viewer', [], 2);
+    $foreign = memberCleanUpInvite($elsewhere, 'website-khac@example.test', 2);
+    $before = fn (): string => (string) json_encode(DB::table('model_has_roles')->orderBy('model_id')->orderBy('role_id')->get());
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $second, $elsewhere, $foreign, $before): void {
+        $stored = $before();
+        $page = Livewire::actingAs($owner->fresh())->test(Index::class)->assertDontSee('Người Website Khác')->assertDontSee('website-khac');
+        foreach ([$owner->ulid, $second->ulid, $elsewhere->ulid, 'sai'] as $ulid) {
+            (clone $page)->call('askRemove', $ulid)->assertSet('confirmOpen', false)->call('confirmRemove');
+        }
+        (clone $page)->call('askRevoke', $foreign)->assertSet('revokeOpen', false)->assertDontSee('website-khac');
+        expect($before())->toBe($stored);
+    });
+    expect(app(Tenancy::class)->enter(2, fn () => Invitation::query()->where('ulid', $foreign)->value('revoked_at')))->toBeNull();
+});
+
+it('refuses the owner everything else, and any other value', function (): void {
+    $owner = memberCleanUpUser('owner');
+    $member = memberCleanUpUser('viewer');
+    $invitation = memberCleanUpInvite($owner, 'khach-moi@example.test');
+    $cleanUp = ['askRemove', 'confirmRemove', 'askRevoke', 'confirmRevoke', 'older', 'newer', 'olderInvitations', 'newerInvitations', 'reloadList'];
+    // these only close or empty what the page itself holds
+    $harmless = ['cancelRemove', 'cancelRevoke', 'closePanel', 'closeInvite', 'closeExplain', 'dismissToast', 'discardDraft'];
+    $actions = array_filter((new ReflectionClass(Index::class))->getMethods(ReflectionMethod::IS_PUBLIC), fn (ReflectionMethod $m): bool => ! $m->isStatic()
+        && str_starts_with((string) $m->getFileName(), app_path('Modules/Admin/Livewire/Users'))
+        && preg_match('/^(mount|render|updated|hydrate)/', $m->getName()) !== 1
+        && ! in_array($m->getName(), [...$cleanUp, ...$harmless], true));
+    expect(array_map(fn (ReflectionMethod $m): string => $m->getName(), $actions))->toContain('saveRoles', 'sendInvites', 'resendInvitation', 'reinvite', 'undo', 'askRemovePicked');
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $member, $invitation, $actions): void {
+        memberCleanUpModule(true);
+        $ticked = Livewire::actingAs($owner->fresh())->test(Index::class)->call('togglePick', [$member->ulid])->call('askRemovePicked');
+        memberCleanUpModule(false);
+        $ticked->call('confirmRemove')->assertForbidden();   // several at once is the screen's own, not the clean-up's
+
+        $page = Livewire::actingAs($owner->fresh())->test(Index::class);
+        foreach ($actions as $method) {
+            $args = array_map(fn (ReflectionParameter $p): mixed => match (true) {
+                (string) $p->getType() === 'array' => [$member->ulid],
+                (string) $p->getType() === 'int' => 0,
+                str_contains($method->getName(), 'nvit') => $invitation,
+                default => $member->ulid,
+            }, array_filter($method->getParameters(), fn (ReflectionParameter $p): bool => ! $p->isOptional()));
+            (clone $page)->call($method->getName(), ...$args)->assertForbidden();
+        }
+        foreach (['search' => 'a', 'tab' => 'loi-moi', 'panelFor' => $member->ulid, 'removeFor' => $member->ulid, 'removeBulk' => true, 'inviteOpen' => true, 'undoRoles' => ['ulid' => $member->ulid, 'roles' => ['owner']]] as $property => $value) {
+            (clone $page)->set($property, $value)->assertForbidden();
+        }
+        expect($member->fresh()->roles()->pluck('name')->all())->toBe(['viewer']);
+    });
+});
+
+it('follows the plan as it is at the click, for the owner and for the others', function (): void {
+    $owner = memberCleanUpUser('owner');
+    $admin = memberCleanUpUser('admin');
+    $member = memberCleanUpUser('viewer');
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $admin, $member): void {
+        $locked = Livewire::actingAs($owner->fresh())->test(Index::class);
+        memberCleanUpModule(true);
+        $locked->call('askRemove', $member->ulid)->assertSet('confirmOpen', true)->assertDontSeeHtml('members-clean-h');
+
+        $open = Livewire::actingAs($admin->fresh())->test(Index::class)->call('askRemove', $member->ulid);
+        memberCleanUpModule(false);
+        $open->call('confirmRemove')->assertForbidden();
+        expect($member->fresh()->roles()->count())->toBe(1);
+    });
+});
+
+it('reads the members and the invitations page by page on a flat query budget', function (): void {
+    $owner = memberCleanUpUser('owner', ['name' => 'Trần Chủ']);
+    $more = function (int $from, int $to) use ($owner): void {
+        foreach (range($from, $to) as $n) {
+            memberCleanUpUser('viewer', ['name' => sprintf('Thành viên %02d', $n)]);
+            memberCleanUpInvite($owner, sprintf('khach%02d@example.test', $n));
+        }
+    };
+    $more(1, 2);
+    $url = 'http://a.test/admin/users';
+    $this->actingAs($owner)->get($url)->assertOk();
+    $few = countQueries(fn () => $this->actingAs($owner)->get($url)->assertOk());
+    $more(3, 24);
+    $many = countQueries(fn () => $this->actingAs($owner)->get($url)->assertOk());
+    expect($many)->toBeLessThanOrEqual($few + 1);
+
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        $page = Livewire::actingAs($owner->fresh())->test(Index::class);
+        $view = $page->viewData('cleanUp');
+        expect($view['members'])->toHaveCount(20)->and($view['invitations'])->toHaveCount(20)
+            ->and($view['older'])->not->toBeNull()->and($view['invOlder'])->not->toBeNull();
+        $next = $page->call('older', $view['older'])->call('olderInvitations', $view['invOlder'])->viewData('cleanUp');
+        expect($next['members'])->toHaveCount(5)->and($next['invitations'])->toHaveCount(4)
+            ->and(array_intersect(array_column($view['members'], 'ulid'), array_column($next['members'], 'ulid')))->toBe([])
+            ->and($next['newer'])->not->toBeNull()->and($next['invNewer'])->not->toBeNull();
+    });
+});
