@@ -212,6 +212,7 @@ it('compares the amount the buyer was shown after the promotion, and writes noth
     expect(pcoRefusal(fn () => $open(328_900, 'CHAOHE')))->toBe(CheckoutRefused::TOTAL_CHANGED) // the price without the code
         ->and(pcoRefusal(fn () => $open(296_010, null)))->toBe(CheckoutRefused::TOTAL_CHANGED) // the price with it, no code sent
         ->and(DB::table('billing_checkouts')->count())->toBe(0)
+        ->and(DB::table('subscriptions')->count())->toBe(0)
         ->and(pcoUses($promotion))->toBe([0, 0, 0, 0])
         ->and(pcoCheckout($open(296_010, 'CHAOHE')->ulid)->amount_vnd)->toBe(296_010);
 });
