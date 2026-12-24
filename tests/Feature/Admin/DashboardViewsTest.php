@@ -185,7 +185,7 @@ it('shows the picked days, and answers with the hint when they cannot be shown',
         $page->assertSee('Chọn trong 90 ngày gần nhất (26/09–24/12/2026).')
             ->call('applyViewsDays', '2026-09-26', '2026-09-27')->assertReturned('')
             ->assertSet('viewsRange', 'custom');
-        expect(dviewsSaid($page))->toStartWith('Lượt xem website 26/09–27/09/2026: 2 cột')->toEndWith('tổng 35 lượt.');
+        expect(dviewsSaid($page))->toBe('Lượt xem website 26/09–27/09/2026: 2 cột theo ngày, cao nhất 30 lượt vào 26/09/2026, trung bình 5 lượt mỗi ngày (không tính ngày đầu chưa đủ giờ), tổng 35 lượt. Đếm từ ngày 26/09/2026.');
 
         foreach ([
             ['', '2026-12-24', 'Chọn đủ "Từ ngày" và "Đến ngày".'],

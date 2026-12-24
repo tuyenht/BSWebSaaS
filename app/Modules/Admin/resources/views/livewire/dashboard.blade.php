@@ -429,7 +429,7 @@
     @endif
     {{-- Làm nhanh · Cần giúp? --}}
     @if ($beside)
-    <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16.25rem),1fr))] gap-4 {{ $views !== null ? 'content-start' : 'items-start' }}">
+    <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16.25rem),1fr))] {{ $views !== null ? 'content-start' : 'items-start' }} gap-4">
         @if ($quick !== [])
             <section class="{{ $card }}" aria-labelledby="tq-h-quick" data-guide="dash-quick">
                 <div class="{{ $ch }}"><h2 id="tq-h-quick" class="{{ $h2 }}">{{ __('dash.quick_title') }}</h2></div>
