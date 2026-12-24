@@ -2753,6 +2753,27 @@
         color: var(--color-text-muted);
         overflow-wrap: anywhere;
     }
+    /* The mark beside it when a document is not simply in force (board 05 .ld-val): a quiet tint of its own ink,
+       lower than the record's status pill, which stays the only status look of the row. */
+    .list-doc-val {
+        --c: var(--color-text);
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 0.5rem;
+        border-radius: 999px;
+        background: color-mix(in srgb, var(--c) 11%, var(--color-surface));
+        color: var(--c);
+        font-weight: 600;
+    }
+    .list-doc-val[data-v='expired'] {
+        --c: var(--color-danger-text);
+    }
+    .list-doc-val[data-v='partial'] {
+        --c: var(--color-warning-text);
+    }
+    .list-doc-val[data-v='not_yet'] {
+        --c: var(--color-secondary-text);
+    }
 
     /* «Mô tả»: the record's excerpt under its name, wrapped in full like every other list text (never cut). */
     .list-desc {

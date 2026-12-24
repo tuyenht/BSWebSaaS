@@ -564,7 +564,7 @@
                                     <p class="list-doc-meta">
                                         <span>{{ $doc['line'] }}</span>
                                         @if ($doc['state'] !== null)
-                                            <x-bs-admin::badge soft pill :color="['expired' => 'danger', 'partial' => 'warning', 'not_yet' => 'secondary'][$doc['state']]">{{ __('legal_documents.validity.'.$doc['state']) }}</x-bs-admin::badge>
+                                            <span class="list-doc-val" data-v="{{ $doc['state'] }}">{{ __('legal_documents.validity.'.$doc['state']) }}</span>
                                         @endif
                                     </p>
                                 @endif
