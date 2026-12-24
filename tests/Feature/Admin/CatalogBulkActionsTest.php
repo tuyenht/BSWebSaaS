@@ -661,21 +661,24 @@ it('keeps its query count flat for any number of ticked rows', function (): void
         // change read once at the end, a category change read once before and once after; one write per
         // category row: a status change writes the catalog root's row too).
         // The catalog's settings come with the page's one settings read: no statement of their own.
-        expect([$trash2, $trash6])->toBe([14, 22])
+        // Who has a product open is asked once by the action (each bulk change and its undo, except those that
+        // act on the Trash) and once by the list drawn after it when that list has rows: +1 or +2 per call,
+        // the same for any number of rows (here a move to the Trash leaves the list empty).
+        expect([$trash2, $trash6])->toBe([15, 23])
             ->and([$restore2, $restore6])->toBe([18, 26])
             // one statement for the whole call drops the "in use" rows of the pictures the descriptions show, and
             // one reads what all its products take of the storage (ProductBytes::purging), whatever their number
             ->and([$purge2, $purge6])->toBe([18, 26])
-            ->and([$archive2, $archive6])->toBe([20, 24])
+            ->and([$archive2, $archive6])->toBe([22, 26])
             // a first publish also writes its publish time's date-change audit row: one more per row
-            ->and([$publish2, $publish6])->toBe([29, 53])
-            ->and([$open2, $open6])->toBe([15, 15])
-            ->and([$move2, $move6, $move10])->toBe([34, 58, 82])
-            ->and([$moveLive2, $moveLive6, $moveLive10])->toBe([40, 72, 104])
-            ->and([$undoStatus2, $undoStatus6])->toBe([25, 41])
-            ->and([$undoTrash2, $undoTrash6])->toBe([18, 26])
-            ->and([$undoMove2, $undoMove6, $undoMove10])->toBe([34, 58, 82])
-            ->and([$undoMoveLive2, $undoMoveLive6])->toBe([40, 72]);
+            ->and([$publish2, $publish6])->toBe([31, 55])
+            ->and([$open2, $open6])->toBe([17, 17])
+            ->and([$move2, $move6, $move10])->toBe([36, 60, 84])
+            ->and([$moveLive2, $moveLive6, $moveLive10])->toBe([42, 74, 106])
+            ->and([$undoStatus2, $undoStatus6])->toBe([27, 43])
+            ->and([$undoTrash2, $undoTrash6])->toBe([19, 27])
+            ->and([$undoMove2, $undoMove6, $undoMove10])->toBe([36, 60, 84])
+            ->and([$undoMoveLive2, $undoMoveLive6])->toBe([42, 74]);
     });
 });
 

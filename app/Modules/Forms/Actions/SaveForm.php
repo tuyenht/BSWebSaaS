@@ -117,29 +117,36 @@ final readonly class SaveForm
      * took a retired value again, so its line is dropped too. A box with more lines than those values
      * is refused (the caller says so first).
      *
+     * $before is the version as the editor opened it, its choice lines beside the same values: only the
+     * texts that differ from it are written (each choice line a text of its own), an emptied one removed,
+     * and every other text stays as stored now, filled meanwhile by someone else or not. Without it the
+     * whole draft is written.
+     *
      * Returns the form as stored and how many typed choice lines were dropped that way.
      *
      * @param  Draft  $draft
      * @param  array<string, list<string>>  $choiceValues
      * @param  array<string, list<string>>  $choiceSources
+     * @param  Draft|null  $before
      * @return array{form: Form, dropped: int}
      */
-    public function translate(Form $form, array $draft, string $locale, string $source, array $choiceValues, array $choiceSources): array
+    public function translate(Form $form, array $draft, string $locale, string $source, array $choiceValues, array $choiceSources, ?array $before = null): array
     {
         if (mb_strlen($draft['name']) > FormDraft::MAX_NAME || mb_strlen($draft['success']) > FormDraft::MAX_SUCCESS || count($draft['fields']) > FormDraft::MAX_FIELDS) {
             throw new InvalidArgumentException('A text cannot be stored.');
         }
 
-        return DB::transaction(function () use ($form, $draft, $locale, $source, $choiceValues, $choiceSources): array {
+        return DB::transaction(function () use ($form, $draft, $locale, $source, $choiceValues, $choiceSources, $before): array {
             $form = Form::query()->whereKey($form->getKey())->lockForUpdate()->firstOrFail();
             $form->update([
-                'name' => self::withText($form->name, $locale, $draft['name']),
-                'success_message' => self::withText($form->success_message, $locale, $draft['success']),
+                'name' => self::withText($form->name, $locale, $draft['name'], $before['name'] ?? null),
+                'success_message' => self::withText($form->success_message, $locale, $draft['success'], $before['success'] ?? null),
                 'settings' => [...Cast::arr($form->settings), 'edited' => true],
             ]);
 
             /** @var array<string, FormField> $existing */
             $existing = $form->fields()->get()->keyBy('key')->all();
+            $opened = array_column($before['fields'] ?? [], null, 'key');
             $dropped = 0;
             foreach ($draft['fields'] as $f) {
                 $field = $existing[$f['key']] ?? null;
@@ -151,7 +158,7 @@ final readonly class SaveForm
                 if (mb_strlen($f['label']) > FormDraft::MAX_NAME) {
                     throw new InvalidArgumentException('A field label cannot be stored.');
                 }
-                $changes = ['label' => self::withText($field->label, $locale, $f['label'])];
+                $changes = ['label' => self::withText($field->label, $locale, $f['label'], $opened[$f['key']]['label'] ?? null)];
                 if (FormFieldTypes::isChoice($field->type)) {
                     $choices = FormFieldTypes::choices($field);
                     $written = $choiceValues[$f['key']] ?? [];
@@ -160,11 +167,12 @@ final readonly class SaveForm
                     if (count($lines) > count($written) || array_filter($lines, fn (string $l): bool => mb_strlen($l) > FormDraft::MAX_NAME) !== []) {
                         throw new InvalidArgumentException('The choices cannot be stored.');
                     }
+                    $openedLines = isset($opened[$f['key']]) ? FormDraft::translatedLines($opened[$f['key']]['choices']) : null;
                     $kept = [];
                     foreach ($choices as $n => $choice) {
                         $at = array_search($choice['value'], $written, true);
                         if ($at !== false && ($sources[$at] ?? null) === FormDraft::own($choice['label'], $source)) {
-                            $choices[$n]['label'] = self::withText($choice['label'], $locale, $lines[$at] ?? '');
+                            $choices[$n]['label'] = self::withText($choice['label'], $locale, $lines[$at] ?? '', $openedLines === null ? null : $openedLines[$at] ?? '');
                             $kept[$at] = true;
                         }
                     }
@@ -214,17 +222,21 @@ final readonly class SaveForm
     }
 
     /**
-     * $map with $locale's version set to $text, or removed when $text is empty.
+     * $map with $locale's version set to $text, or removed when $text is empty; as it is while $text is
+     * still $before, the text the editor opened with (null: always written).
      *
      * @return array<string, string>
      */
-    private static function withText(mixed $map, string $locale, string $text): array
+    private static function withText(mixed $map, string $locale, string $text, ?string $before = null): array
     {
         $out = [];
         foreach (Cast::arr($map) as $code => $value) {
             $out[(string) $code] = Cast::string($value);
         }
         $text = trim($text);
+        if ($before !== null && $text === trim($before)) {
+            return $out;
+        }
         if ($text === '') {
             unset($out[$locale]);
         } else {

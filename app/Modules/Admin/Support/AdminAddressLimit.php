@@ -18,7 +18,8 @@ use Throwable;
  * pages and Livewire updates) must come from one of the listed network addresses, the owner's own
  * included; anything else gets the plain «Không vào được trang quản trị từ nơi này» page
  * (RestrictAdminAddress). Only the two pages where a person gets their own account back with a mailed
- * link answer from everywhere (AccountRecoveryPages). Stored in site_settings group `admin_access`, key `ip_limit`:
+ * link answer from everywhere (AccountRecoveryPages). The calls of an application connected to the website
+ * keep to it too (Shared\Contracts\AdminAddressRule). Stored in site_settings group `admin_access`, key `ip_limit`:
  *
  *   {"on": bool, "entries": [{"address": "203.0.113.0/24", "note": "Văn phòng Đà Nẵng"}, …]}
  *

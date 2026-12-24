@@ -6,7 +6,9 @@
 |--------------------------------------------------------------------------
 |
 | enabled — the one switch that opens sign-up on the host set in tenancy.signup_host. Off by
-| default: every sign-up address answers "not found" until it is turned on.
+| default: every sign-up address answers "not found" until it is turned on. The page that reports a
+| free-trial website is not part of it: it is served whenever the host is set and its bot check can be
+| passed (services.turnstile has its keys); without them no website links to it either.
 |
 | store — the cache store that holds a sign-up waiting for its email code and the sign-up
 | throttles. It must be shared by every worker and must not evict entries early; blank = the
@@ -26,6 +28,14 @@
 | trial_ad — the platform's ad block on free-trial websites, from the trial's ad day on. enabled is its
 | switch; url is where its button leads, a full http(s) address (anything else = no block). Blank = the
 | sign-up page of the sign-up host while sign-up is open, else no block.
+|
+| report — the limits of the abuse reports about free-trial websites: how many reports one network address
+| may send in an hour; how many reports about one website are kept in a day (high on purpose, it only
+| stops a flood); and how many of them are mailed one by one in a day, to the support e-mail staff set on the
+| console (Cài đặt › Thông tin), else to support.mailbox, else to the platform's own sender address
+| (PlatformBrand::helpMailbox()): the others, and those
+| whose mail failed, are told in one mail the next morning (abuse-reports:digest).
+| A day is a calendar day in monitoring.timezone.
 |
 | posts_per_ip_per_minute — how many sign-up form posts (any step) one network address may send in a
 | minute, counted before the bot check: what keeps a flood off Cloudflare and off the code checks.
@@ -68,6 +78,12 @@ return [
     'support_phone' => env('SIGNUP_SUPPORT_PHONE') ?: null,
 
     'support_url' => env('SIGNUP_SUPPORT_URL') ?: null,
+
+    'report' => [
+        'per_ip_per_hour' => (int) env('SIGNUP_REPORTS_PER_IP_PER_HOUR', 5),
+        'per_website_per_day' => (int) env('SIGNUP_REPORTS_PER_WEBSITE_PER_DAY', 1000),
+        'mails_per_website_per_day' => (int) env('SIGNUP_REPORT_MAILS_PER_WEBSITE_PER_DAY', 10),
+    ],
 
     'trial_ad' => [
         'enabled' => (bool) env('SIGNUP_TRIAL_AD_ENABLED', true),

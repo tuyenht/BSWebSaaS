@@ -31,6 +31,9 @@ final class LayoutSlots
         'product_tabs',
     ];
 
+    /** The slots of a post: its side column and the band below it. */
+    public const array POST_SLOTS = ['post_aside', 'after_post'];
+
     /** The slots that hold at most so many blocks (a product's tabs: three). */
     public const array MAX_BLOCKS = ['product_tabs' => 3];
 

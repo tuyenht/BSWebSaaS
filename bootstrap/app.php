@@ -6,6 +6,8 @@ use App\Modules\Admin\Errors\AdminErrorPages;
 use App\Modules\Admin\Errors\ErrorReference;
 use App\Modules\Admin\Http\Middleware\HoldSessionToHost;
 use App\Modules\Admin\Livewire\TwoFactorChallenge;
+use App\Modules\Mcp\Http\Middleware\RequireConnectionsOn;
+use App\Modules\Mcp\Support\McpConnections;
 use App\Modules\Monitoring\ErrorReporter;
 use App\Modules\Rbac\Http\Middleware\EnsurePlatformAccess;
 use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
@@ -56,6 +58,9 @@ return Application::configure(basePath: dirname(__DIR__))
         // starts, before any middleware that asks who is signed in (`auth`, the limiters, `auth.session`).
         $middleware->web(append: [HoldSessionToHost::class]);
         $middleware->prependToPriorityList(before: AuthenticatesRequests::class, prepend: HoldSessionToHost::class);
+
+        // While connections are off, the consent address is "not found" for a guest too, not a way to sign in.
+        $middleware->prependToPriorityList(before: AuthenticatesRequests::class, prepend: RequireConnectionsOn::class);
 
         // First in the group, so the last to see the answer: every answer of a web route carries the
         // security headers, whichever middleware gave it (a guest sent to the sign-in, a refused form
@@ -109,8 +114,9 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withExceptions(function (Exceptions $exceptions): void {
         // Livewire's upload endpoint is called by its script, which reads a refused file's reasons
         // from a 422 JSON answer (a redirect back would reach it as a page, not as the refusal).
+        // An application connecting to a website reads JSON whatever its Accept header says.
         $exceptions->shouldRenderJsonWhen(
-            fn (Request $request) => $request->is('api/*') || $request->routeIs('livewire.upload-file'),
+            fn (Request $request) => $request->is('api/*') || $request->routeIs('livewire.upload-file') || McpConnections::answersProgram($request),
         );
 
         // Livewire refuses a start-upload call on a screen that takes no files. Only a request we did
@@ -151,5 +157,7 @@ return Application::configure(basePath: dirname(__DIR__))
         // The admin's own error pages (no permission, not found, session ended, too fast, our
         // fault, maintenance, a site not open): /admin…, the platform console and Livewire updates
         // only — everything else (the storefront, JSON callers) keeps Laravel's handling (null).
-        $exceptions->render(fn (Throwable $e, Request $request) => app(AdminErrorPages::class)->render($e, $request));
+        $exceptions->render(fn (Throwable $e, Request $request) => McpConnections::answersProgram($request)
+            ? null
+            : app(AdminErrorPages::class)->render($e, $request));
     })->create();

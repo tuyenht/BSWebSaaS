@@ -6,6 +6,7 @@ use App\Modules\Admin\Livewire\Concerns\FocusesAuthField;
 use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
 use App\Modules\Admin\Support\ClientAddress;
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Identity\Events\PasswordChanged;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
 use App\Modules\Identity\Passwords\OwnerInvites;
@@ -376,6 +377,7 @@ final class ResetPassword extends Component
             }
             $member->save();
             app(PasskeyService::class)->requirePasswordFirst($member);
+            event(new PasswordChanged($member));
         });
     }
 

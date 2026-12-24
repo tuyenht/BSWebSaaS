@@ -12,7 +12,7 @@ const end = view.indexOf('}" @endif>', start);
 assert.ok(start > 0 && end > start, 'the run\'s x-data literal is in the editor view');
 const literal = view.slice(start + 'x-data="'.length, end + 1).replace(/\{\{\s*Js::from\([\s\S]*?\)\s*\}\},\n/, '{{BAR}},\n');
 const make = (many) => {
-    const bar = JSON.stringify({ close: 'Close', targets: ['en', 'ja'], names: { en: 'Tiếng Anh', ja: 'Tiếng Nhật' }, label: 'Dịch', many, job: { startOne: 'START :lang', startMany: 'START :count', failed: 'FAILED', unitOne: 'u', unitMany: 'u', cancelNone: 'CANCEL NONE', cancelSome: 'CANCEL :done :words', doneMany: 'DONE :count :words :left' } });
+    const bar = JSON.stringify({ close: 'Close', targets: ['en', 'ja'], names: { en: 'Tiếng Anh', ja: 'Tiếng Nhật' }, label: 'Dịch', many, job: { startOne: 'START :lang', startMany: 'START :count', failed: 'FAILED', unitOne: 'u', unitMany: ':words', cancelNone: 'CANCEL NONE', cancelSome: 'CANCEL :done :words', doneMany: 'DONE :count :words :left' } });
     return (wire, said) => new Function('$wire', '$dispatch', `return ${literal.replace('{{BAR}}', bar)}`)(wire, (name, detail) => said.push([name, detail]));
 };
 
@@ -25,6 +25,7 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 
 function run({ many = true, parts = 2, plan = null, partOf }) {
     const calls = [];
+    const toasts = [];
     const wire = {
         aiTranslatePlan: async () => plan ?? { ok: true, words: 10, codes: ['en', 'ja'], parts },
         aiTranslatePart: (code) => { calls.push(code); return partOf(code); },
@@ -110,4 +111,23 @@ test('a run of one language marks that language busy until it is done, and a ref
     await refused.c.aiStart();
     assert.deepEqual(refused.c.aiPending, []);
     assert.deepEqual(refused.said, [error('no words left')]);
+});
+
+test('the job card counts the words of the whole run: each language its own when the plan says so', async () => {
+    const same = run({ partOf: async () => ({ ok: true, words: 1, left: 1 }) });
+    await same.c.aiStart();
+    assert.equal(same.c.aiUnit(), '20', 'every language sends the same words');
+
+    const own = run({ plan: { ok: true, words: 1200, total: 1500, codes: ['en', 'ja'], parts: 2 }, partOf: async () => ({ ok: true, words: 1, left: 1 }) });
+    await own.c.aiStart();
+    assert.equal(own.c.aiUnit(), '1.500');
+});
+
+test('the job card is titled as the button reads now, not as the page first drew it', async () => {
+    const { c } = run({ partOf: async () => ({ ok: true, words: 1, left: 1 }) });
+    await c.aiStart();
+    assert.equal(c.aiTitle, 'Dịch', 'no button to read: the words the page came with');
+    c.$refs = { aiBtn: { getAttribute: (name) => (name === 'aria-label' ? 'Dịch sang 1 ngôn ngữ' : null) } };
+    await c.aiStart();
+    assert.equal(c.aiTitle, 'Dịch sang 1 ngôn ngữ');
 });

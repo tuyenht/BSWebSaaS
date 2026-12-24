@@ -166,6 +166,15 @@ class User extends Authenticatable implements HasLocalePreference, MustVerifyEma
     }
 
     /**
+     * Whether an authenticator app is turned on and confirmed: what the console asks of platform staff, and what
+     * an application they connected to a website works under.
+     */
+    public function hasAuthenticatorApp(): bool
+    {
+        return $this->two_factor_confirmed_at !== null;
+    }
+
+    /**
      * When the authenticator app in use was put in place: turned on, or moved to another phone since.
      * An app from before that time was kept counts from when two-step sign-in was turned on.
      */
