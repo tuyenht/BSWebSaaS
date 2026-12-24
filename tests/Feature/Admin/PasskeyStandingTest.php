@@ -386,16 +386,17 @@ it('lets it sign in alone after a step two that followed Google or Facebook, and
         ->and(pstToldAlone($user))->toHaveCount(1);
 })->with(['google', 'facebook']);
 
-it('tells the member in the language saved on their account, whatever the sign-in page is in', function (): void {
+it('tells the member in the language picked on the sign-in page, else the one saved on their account', function (?string $picked, string $told): void {
     app()->setLocale('vi');
     $user = User::factory()->create(['preferences' => ['locale' => 'en']]);
     $key = pstKey($user, asked: false);
     app()->setLocale('vi');
+    $picked === null || session(['locale' => $picked]);
 
     expect(pstStepTwo($user, $key))->toBe(PasskeySignInResult::SignedIn)
         ->and(pstToldAlone($user))->toHaveCount(1)
-        ->and(pstToldAlone($user)[0]->locale)->toBe('en');
-});
+        ->and(pstToldAlone($user)[0]->locale)->toBe($told);
+})->with(['none picked' => [null, 'en'], 'another one picked' => ['ja', 'ja']]);
 
 it('says nothing more of a passkey made with a check of the person', function (): void {
     $user = User::factory()->create();

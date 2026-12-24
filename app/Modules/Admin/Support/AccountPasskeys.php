@@ -226,8 +226,6 @@ final readonly class AccountPasskeys
             return;
         }
 
-        // at sign-in the page's language says little of the member's own; on the account page it is theirs
-        $locale = $added === null ? $user->preferredLocale() : null;
         (new TwoFactorDisabledNotification(
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
             passkeyAdded: $added,
@@ -235,6 +233,6 @@ final readonly class AccountPasskeys
             passkeyAlone: $alone,
             onConsole: $console,
             // after the commit: nobody is told of a passkey change that was rolled back
-        ))->forCurrentSite()->locale($locale ?? app()->getLocale())->tellAfterCommit($user);
+        ))->forCurrentSite()->locale(ReaderLocale::of($user))->tellAfterCommit($user);
     }
 }
