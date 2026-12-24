@@ -141,7 +141,7 @@ export function start(w, { wait = WAIT } = {}) {
     const low = w.matchMedia?.(LOW);
     const float = el.parentElement;
     let unfit = null; // ends what an open panel listens to
-    /** Closes the open list of contacts: on a phone nothing of this group shows beside it (sf-chat.css). */
+    /** Closes the open list of contacts: on a phone this button and its panels are hidden while it is open (sf-chat.css). */
     const undial = () => d.getElementById('sf-fc-dial')?.hidePopover?.();
 
     // What an open panel keeps an eye on: the screen turned, and the phone's contact strip, whose height is
