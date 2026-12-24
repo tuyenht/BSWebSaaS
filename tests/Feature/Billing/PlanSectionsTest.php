@@ -95,7 +95,7 @@ beforeEach(function (): void {
 });
 
 afterEach(function (): void {
-    DB::connection('pgsql_admin')->statement('truncate tenant_history restart identity cascade');
+    DB::connection('pgsql_admin')->statement('truncate tenant_history, platform_settings restart identity cascade');
     deleteAllPlans();
 });
 
@@ -1003,11 +1003,11 @@ describe('the posts screens over a section the plan does not give', function ():
                 }
             }
 
-            $closed = Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $draft->ulid]);
+            $closed = Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $draft->ulid])->call('loadRevisions');
             expect($closed->get('aiBar'))->toBe([])->and($closed->get('langBar'))->toHaveCount(2);
             $closed->assertSeeHtml('viewRevision(')->assertDontSeeHtml('askRestore(');
 
-            $free = Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $open->ulid]);
+            $free = Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $open->ulid])->call('loadRevisions');
             expect($free->get('aiBar'))->not->toBe([]);
             $free->assertSeeHtml('askRestore(');
         });

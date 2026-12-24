@@ -94,7 +94,7 @@ beforeEach(function (): void {
 });
 
 afterEach(function (): void {
-    DB::connection('pgsql_admin')->statement('truncate tenant_history restart identity cascade');
+    DB::connection('pgsql_admin')->statement('truncate tenant_history, platform_settings restart identity cascade');
     deleteAllPlans();
 });
 
