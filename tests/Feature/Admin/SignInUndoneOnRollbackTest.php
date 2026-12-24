@@ -13,6 +13,7 @@ use App\Modules\Tenancy\Models\TenantProbe;
 use Illuminate\Auth\Events\CurrentDeviceLogout;
 use Illuminate\Auth\SessionGuard;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -97,8 +98,8 @@ function suRecoverySignIn(?Closure $after): array
     $service->enable($user, $secret, totpCode($secret, -1));
     $code = $user->refresh()->recoveryCodes()[0];
 
-    $page = (string) test()->withSession(['2fa.user_id' => $user->id])
-        ->get('http://a.test/admin/two-factor/challenge')->assertOk()->getContent();
+    stageSecondStep($user, 'a.test');
+    $page = (string) test()->get('http://a.test/admin/two-factor/challenge')->assertOk()->getContent();
     expect(preg_match('/wire:snapshot="([^"]*two-factor-challenge[^"]*)"/', $page, $m))->toBe(1);
 
     $update = fn (string $snapshot, array $updates, array $call): TestResponse => test()->withHeader('X-Livewire', '1')
@@ -229,6 +230,7 @@ it('undoes a sign-in made inside a finished savepoint when the request itself ro
 
 it('never ends a sign-in that committed when a later request of the same worker fails', function (): void {
     $member = suMember();
+    app()->instance('request', Request::create('http://a.test/')); // a session belongs to the host it was signed in on
     app(Tenancy::class)->enter(1, fn () => Auth::login($member));
     Route::middleware(['web', SetCurrentSite::class])->get('/_signin/later', fn () => throw new RuntimeException('broken'));
 
