@@ -1647,6 +1647,15 @@ label.text-base {
     font-size: calc(12px * var(--auth-zoom, 1));
   }
 }
+/* A laptop with a touch screen reports a fine pointer (its touchpad) but is still touched: any device
+   with a touch screen goes back to 44x44 with 13px text, like the show-password button below. */
+@media (min-width: 768px) and (any-pointer: coarse) {
+  .auth-lang-btn {
+    width: 44px;
+    height: 44px;
+    font-size: calc(13px * var(--auth-zoom, 1));
+  }
+}
 
 /* Reset password: a lock at the start of each field and a show-password button per field, which says
    whether the password is shown (aria-pressed) — 40px with a mouse, 44px on any touch screen; the

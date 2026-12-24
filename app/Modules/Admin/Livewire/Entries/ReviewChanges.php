@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\Entries\PendingChangeDiff;
 use App\Modules\Admin\Support\Entries\SubPageTakenText;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
+use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
@@ -632,6 +633,9 @@ final class ReviewChanges extends Component
             $said = $refused->getMessage();   // names what the document still lacks
         } catch (InvalidTransitionException) {
             $error = 'admin.wfb.err_stale';
+        } catch (EntryCapReachedException $full) {
+            $error = 'entries.err_pages_full';
+            $said = $full->getMessage();   // the number the plan holds, or «try again»
         } catch (AuthorizationException) {
             $error = 'admin.wfb.err_forbidden';
         } catch (EntryNotGovernedException) {

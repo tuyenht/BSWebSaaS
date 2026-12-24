@@ -14,6 +14,7 @@ use App\Modules\Catalog\Actions\FlagProduct;
 use App\Modules\Catalog\Actions\ForceDeleteProducts;
 use App\Modules\Catalog\Actions\RenameProduct;
 use App\Modules\Catalog\Exceptions\ProductEditRefused;
+use App\Modules\Catalog\Exceptions\ProductsReadOnlyException;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductImage;
 use App\Modules\Catalog\Models\ProductTranslation;
@@ -40,6 +41,7 @@ use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
@@ -450,7 +452,18 @@ final class Index extends Component
         }
         $this->guardRow('delete', $product);
         $product->delete();
-        $this->say(__('catalog.toast_trashed', ['name' => $this->nameOf($product)]), 'success', ['kind' => 'untrash', 'ulid' => $ulid]);
+        $this->say(__('catalog.toast_trashed', ['name' => $this->nameOf($product)]), 'success', $this->restorable(['kind' => 'untrash', 'ulid' => $ulid]));
+    }
+
+    /**
+     * «Hoàn tác» for a move to the Trash, offered only while the plan lets a product come back.
+     *
+     * @param  array<string, mixed>  $undo
+     * @return array<string, mixed>|null
+     */
+    private function restorable(array $undo): ?array
+    {
+        return app(PlanWrites::class)->productsWritable() ? $undo : null;
     }
 
     /** Back from the Trash as a draft (the product is not on the website until someone publishes it again). */
@@ -509,7 +522,7 @@ final class Index extends Component
      */
     public function saveName(string $ulid, string $value): array
     {
-        $this->guardWrite('update');
+        $this->guardWrite('update', plan: false);
         $product = $this->live($ulid);
         if ($product === null) {
             return ['ok' => false, 'keep' => false, 'name' => '', 'error' => ''];
@@ -527,6 +540,8 @@ final class Index extends Component
                 return ['ok' => false, 'keep' => false, 'name' => $before, 'error' => ''];
             }
 
+            return ['ok' => false, 'keep' => true, 'name' => $before, 'error' => $refused->getMessage()];
+        } catch (ProductsReadOnlyException $refused) {
             return ['ok' => false, 'keep' => true, 'name' => $before, 'error' => $refused->getMessage()];
         }
 
@@ -546,7 +561,7 @@ final class Index extends Component
      */
     public function saveSlug(string $ulid, string $value): array
     {
-        $this->guardWrite('update');
+        $this->guardWrite('update', plan: false);
         $product = $this->live($ulid);
         if ($product === null) {
             return ['ok' => false, 'keep' => false, 'slug' => '', 'error' => ''];
@@ -565,6 +580,8 @@ final class Index extends Component
             }
 
             return ['ok' => false, 'keep' => true, 'slug' => $cleaned, 'error' => $refused->getMessage()];
+        } catch (ProductsReadOnlyException $refused) {
+            return ['ok' => false, 'keep' => true, 'slug' => $value, 'error' => $refused->getMessage()];
         }
 
         if ($change['changed']) {
@@ -758,7 +775,7 @@ final class Index extends Component
      */
     public function toggleSelect(array $ulids): void
     {
-        $this->guardWrite('create');
+        $this->guardWrite('create', plan: false);   // ticking rows writes nothing: the Trash stays open to them
         $ulids = array_slice(array_values(array_unique(array_filter($ulids, 'is_string'))), 0, self::SELECT_MAX);
         $allIn = $ulids !== [] && array_diff($ulids, $this->selected) === [];
         $next = $allIn ? array_diff($this->selected, $ulids) : [...$this->selected, ...$ulids];
@@ -810,7 +827,7 @@ final class Index extends Component
         $this->say(
             $done === 1 && $last !== null ? __('catalog.toast_trashed', ['name' => $this->loadedName($last)]) : __('catalog.bulk_trashed', ['count' => $done]),
             'success',
-            ['kind' => 'bulk_untrash', 'items' => $undo],
+            $this->restorable(['kind' => 'bulk_untrash', 'items' => $undo]),
         );
     }
 
@@ -1767,12 +1784,29 @@ final class Index extends Component
     /**
      * A write from the browser: refused unless the plan has the catalog and the policy allows
      * $ability on products at all. Asked before any product is looked up, so the answer (403) is
-     * the same for a product that exists and one that does not.
+     * the same for a product that exists and one that does not. Then the plan, in words: with no products
+     * in it nothing is changed or restored; the Trash and deleting for good stay open. $plan false leaves
+     * that to the action, for a write that answers in its own field.
      */
-    private function guardWrite(string $ability): void
+    private function guardWrite(string $ability, bool $plan = true): void
     {
         abort_unless($this->entitled(), 403);
         Gate::authorize($ability, Product::class);
+        if ($plan && ! in_array($ability, ['viewAny', 'delete', 'forceDelete'], true)) {
+            ProductsReadOnlyException::guard();
+        }
+    }
+
+    /**
+     * A write the website's plan does not take (ProductsReadOnlyException, from guardWrite() or an action):
+     * said in words, on every road, with nothing written.
+     */
+    public function exception(Throwable $e, callable $stopPropagation): void
+    {
+        if ($e instanceof ProductsReadOnlyException) {
+            $stopPropagation();
+            $this->say($e->getMessage(), 'error');
+        }
     }
 
     /**

@@ -189,6 +189,23 @@ it('offers the review inbox only where an approval flow is actually running', fu
     });
 });
 
+it('offers «Nhật ký hoạt động» only to a member who may read the log, under its own name and icon', function (): void {
+    app()->setLocale('vi');
+    $reader = User::factory()->create();
+    $other = User::factory()->create();
+    app(Tenancy::class)->enter(1, function () use ($reader, $other): void {
+        grantRole($reader, 'log-reader', ['activity.view']);
+        grantRole($other, 'roles-keeper', ['roles.manage', 'settings.manage']);
+    });
+
+    $items = fn (User $u) => collect(app(Tenancy::class)->enter(1, fn (): array => (new AdminNav)->items($u->fresh())))->keyBy('key');
+
+    expect($items($other)->has('activity'))->toBeFalse()
+        ->and($items($reader)['activity']->label)->toBe('Nhật ký hoạt động')
+        ->and($items($reader)['activity']->icon)->toBe('ri-history')
+        ->and($items($reader)['activity']->url)->toBe(route('admin.activity.index'));
+});
+
 it('cuts the menu into the untitled top, then the content, tools and system groups in the design order', function (): void {
     app()->setLocale('vi');
     $owner = User::query()->firstWhere('email', 'owner@anvinh.test');
@@ -204,7 +221,7 @@ it('cuts the menu into the untitled top, then the content, tools and system grou
         ->and($byKey['tools']->label)->toBe(__('admin.nav_group.tools'))
         ->and(array_map(fn (NavItem $i): string => $i->key, $byKey['tools']->items))->toBe(['media', 'contacts', 'forms', 'menus', 'blocks'])
         ->and($byKey['system']->label)->toBe(__('admin.nav_group.system'))
-        ->and(array_map(fn (NavItem $i): string => $i->key, $byKey['system']->items))->toBe(['users', 'roles', 'settings']);
+        ->and(array_map(fn (NavItem $i): string => $i->key, $byKey['system']->items))->toBe(['users', 'roles', 'activity', 'settings']);
 });
 
 it('names the menu entries with the design wording and its icons', function (): void {

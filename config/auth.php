@@ -133,4 +133,17 @@ return [
 
     'password_timeout' => env('AUTH_PASSWORD_TIMEOUT', 10800),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Second Step Timeout
+    |--------------------------------------------------------------------------
+    |
+    | The number of seconds a passed first step (a right password, or a Google/Facebook sign-in)
+    | waits for the second one (Admin\Support\PassedFirstStep). Longer than an emailed code
+    | lives (10 minutes), so the first code sent can be typed for as long as it lives.
+    |
+    */
+
+    'second_step_timeout' => 900,
+
 ];
