@@ -397,6 +397,11 @@ it('charges nothing and lets the slot go when the words cannot be held, keeping 
                 throw new RuntimeException('the book is out of reach');
             }
 
+            public function refusedByExpiry(AiHold $hold): bool
+            {
+                return $this->book->refusedByExpiry($hold);
+            }
+
             public function settle(AiHold $hold, string $attemptUlid, string $status, int $units, ?string $errorCode = null, ?int $latencyMs = null, int $inputTokens = 0, int $outputTokens = 0, int $costMicroUsd = 0, int $cacheReadTokens = 0, int $cacheWriteTokens = 0): ?int
             {
                 return $this->book->settle($hold, $attemptUlid, $status, $units, $errorCode, $latencyMs, $inputTokens, $outputTokens, $costMicroUsd, $cacheReadTokens, $cacheWriteTokens);
