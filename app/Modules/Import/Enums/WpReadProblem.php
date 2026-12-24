@@ -19,7 +19,10 @@ enum WpReadProblem: string
     /** Not a bare public host name. */
     case HostInvalid = 'source_host_invalid';
 
-    /** It sends every request to another host. */
+    /**
+     * It sends every request to another place: another host, which the refusal names when it can be read
+     * instead, or from https to http or an unusual port, and then no host is named.
+     */
     case Moved = 'source_moved';
 
     /** It asks to be left alone for a while. */

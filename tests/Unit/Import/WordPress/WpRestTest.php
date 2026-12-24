@@ -176,17 +176,24 @@ it('names the items whose cover could not be read', function (Closure $media): v
     expect(array_column($read->items, 'id'))->toBe([1, 2])->and($read->withoutCover)->toBe([1]);
 })->with([
     'pictures are closed' => fn () => wpJson(['code' => 'rest_forbidden'], 401),
+    'the list of pictures is broken' => fn () => wpJson([], 500),
+    'the list of pictures is no data' => fn () => wpJson('[{"id":88'),
+    'the list of pictures is far too long' => fn () => wpJson(str_repeat(' ', WpRest::MAX_BYTES + 1)),
     'the picture is gone' => fn () => wpJson([]),
     'another picture' => fn () => wpJson([['id' => 89, 'source_url' => 'https://cu.example/a.jpg']]),
     'no address' => fn () => wpJson([['id' => 88, 'source_url' => 'javascript:x']]),
     'not text' => fn () => wpJson([['id' => 88, 'source_url' => ['https://cu.example/a.jpg']]]),
 ]);
 
-it('does not give an item without its cover when the cover may be read a little later', function (): void {
-    Http::fake(['*/wp/v2/pages*' => wpJson([wpEntry(1, ['featured_media' => 88])]), '*/wp/v2/media*' => wpJson([], 503)]);
+it('does not give an item without its cover when the cover may be read a little later', function (Closure $media, WpReadProblem $problem): void {
+    Http::fake(['*/wp/v2/pages*' => wpJson([wpEntry(1, ['featured_media' => 88])]), '*/wp/v2/media*' => $media]);
 
-    expect(wpRefusal(fn () => wpRest()->items('page', [1]))->problem)->toBe(WpReadProblem::Busy);
-});
+    expect(wpRefusal(fn () => wpRest()->items('page', [1]))->problem)->toBe($problem);
+})->with([
+    'busy' => [fn () => wpJson([], 503), WpReadProblem::Busy],
+    'no connection' => [fn () => wpFailure(CURLE_COULDNT_CONNECT, 0.0), WpReadProblem::Unreachable],
+    'too slow' => [fn () => wpFailure(CURLE_OPERATION_TIMEOUTED, 0.02), WpReadProblem::OutOfTime],
+]);
 
 it('pairs four languages, though one item lists only some of them', function (): void {
     $all = ['vi' => 1, 'ja' => 2, 'en' => 3, 'zh' => 4];
@@ -287,7 +294,8 @@ it('names the types of content, and which of them give items', function (): void
     Http::fake(['*' => wpJson([
         'post' => ['slug' => 'post', 'rest_base' => 'posts'], 'page' => ['rest_base' => 'pages'], 'product' => ['rest_base' => 'product'],
         'nav_menu_item' => ['rest_base' => 'menu-items'], 'wp_block' => ['rest_base' => 'blocks'],
-        'xau' => ['rest_base' => '../users'], 'users' => ['rest_base' => 'users?x'], 'trong' => 'x', 'khong' => [], 7 => ['rest_base' => 'bay'],
+        'xau' => ['rest_base' => '../users'], 'users' => ['rest_base' => 'users?x'], 'trong' => 'x', 'khong' => [],
+        'nguoi' => ['rest_base' => 'users'], 'loi' => ['rest_base' => 'comments'], 7 => ['rest_base' => 'bay'],
     ])]);
 
     expect(wpRest()->types())->toBe([
@@ -410,6 +418,14 @@ it('does not build an answer of very many small parts', function (string $body):
     'numbers' => fn () => '['.str_repeat('0,', 2_000_000).'0]',
 ]);
 
+it('is done at once with a large text that is never closed', function (string $end): void {
+    Http::fake(['*' => wpJson('["'.str_repeat('\\"', 2_600_000).$end)]);
+    $began = hrtime(true);
+
+    expect(wpRefusal(fn () => wpRest()->page('page'))->problem)->toBe(WpReadProblem::Unreadable)
+        ->and((hrtime(true) - $began) / 1e9)->toBeLessThan(3.0);
+})->with(['at a quote' => [''], 'in the middle of one' => ['\\']]);
+
 it('reads a large text whose words look like such parts', function (string $piece, int $times): void {
     $text = str_repeat($piece, $times);
     Http::fake(['*' => wpJson([wpEntry(1, ['content' => ['rendered' => $text, 'protected' => false]])])]);
@@ -482,13 +498,14 @@ it('tells a connection that was not made from one that was, over real connection
     for ($i = 0; $port === 'full' && $i < 4; $i++) {
         $full[] = @stream_socket_client('tcp://127.0.0.1:'.$number($server), $error, $message, 0.2, STREAM_CLIENT_CONNECT | STREAM_CLIENT_ASYNC_CONNECT);
     }
-    $http = new class(['https' => $port === 'closed' ? $free : $number($server), 'http' => $free]) extends SafeHttp
+    // the made connection gets longer: a slow machine must not make it look like one that was not made
+    $http = new class(['https' => $port === 'closed' ? $free : $number($server), 'http' => $free], $port === 'silent' ? 2.0 : 0.4) extends SafeHttp
     {
         /** @var list<string> */
         public array $asked = [];
 
         /** @param array<string, int> $ports */
-        public function __construct(private readonly array $ports)
+        public function __construct(private readonly array $ports, private readonly float $wait)
         {
             parent::__construct(static fn (string $host): array => ['127.0.0.1']);
         }
@@ -497,7 +514,7 @@ it('tells a connection that was not made from one that was, over real connection
         {
             $this->asked[] = $scheme = explode(':', $url)[0];
 
-            return parent::get(str_replace('cu.example', 'cu.example:'.$this->ports[$scheme], $url), $headers, $timeout, 0.4, $sameHost, $budget, $maxBytes);
+            return parent::get(str_replace('cu.example', 'cu.example:'.$this->ports[$scheme], $url), $headers, $timeout, $this->wait, $sameHost, $budget, $maxBytes);
         }
 
         protected function allowsIp(string $ip): bool
@@ -574,6 +591,8 @@ it('refuses a question that is not one of ours, before anything is sent', functi
 })->with([
     'items of another type' => [fn (WpRest $rest) => $rest->items('product', [1])],
     'people' => [fn (WpRest $rest) => $rest->page('users')],
+    'how many people' => [fn (WpRest $rest) => $rest->total('users')],
+    'how many comments' => [fn (WpRest $rest) => $rest->total('comments')],
     'a path as a type' => [fn (WpRest $rest) => $rest->total('../../users')],
     'a query in a type' => [fn (WpRest $rest) => $rest->total('posts?status=draft')],
     'no ids' => [fn (WpRest $rest) => $rest->items('page', [])],

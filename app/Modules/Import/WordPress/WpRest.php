@@ -22,8 +22,9 @@ use UnexpectedValueException;
 /**
  * Reads what a WordPress website shows everyone over its public REST. One object reads one website for one call:
  * `app()->makeWith(WpRest::class, ['host' => $host])`. It holds at most `$requests` requests (a redirect on the
- * same host is part of its request) and `$seconds` of time, counted from its making, whatever the caller does
- * in between.
+ * same host is part of its request) and begins none after `$seconds`, counted from its making, whatever the
+ * caller does in between. Only a slow name lookup can take it past that time (see SafeHttp): a lock around a
+ * call has to outlive it.
  *
  * The caller chooses a host, a type and ids, never an address: the paths and the queries are ours. No password is
  * sent, and authors, comments and members are not asked for.
@@ -56,6 +57,9 @@ final class WpRest
     private const int MAX_VALUES = 200_000;
 
     private const int MAX_TYPES = 100;
+
+    /** Lists of people and of what they wrote: not even counted. */
+    private const array PERSONAL = ['users', 'comments'];
 
     /** Seconds: the longest wait taken from the old website's own word. */
     private const int MAX_RETRY_AFTER = 3600;
@@ -105,7 +109,7 @@ final class WpRest
         foreach (array_slice($answer, 0, self::MAX_TYPES, true) as $type => $about) {
             $base = is_array($about) ? $about['rest_base'] ?? null : null;
             if (is_string($type) && is_string($base) && preg_match(self::REST_BASE, $type) === 1 && preg_match(self::REST_BASE, $base) === 1
-                && $type !== 'nav_menu_item' && ! str_starts_with($type, 'wp_')) {
+                && $type !== 'nav_menu_item' && ! str_starts_with($type, 'wp_') && ! in_array($base, self::PERSONAL, true)) {
                 $types[] = ['type' => $type, 'base' => $base, 'readable' => (self::TYPES[$type] ?? null) === $base];
             }
         }
@@ -121,7 +125,7 @@ final class WpRest
      */
     public function total(string $base): ?int
     {
-        if (preg_match(self::REST_BASE, $base) !== 1) {
+        if (preg_match(self::REST_BASE, $base) !== 1 || in_array($base, self::PERSONAL, true)) {
             throw new InvalidArgumentException('Not a REST base.');
         }
         try {
@@ -216,8 +220,12 @@ final class WpRest
         try {
             [$entries] = $this->byId('media', $ids, 'id,source_url');
         } catch (WpReadRefused $e) {
-            // some websites close their list of pictures only; whatever may pass is for the caller to try again
-            return $e->problem === WpReadProblem::Refused ? [] : throw $e;
+            // a list of pictures that is closed or broken must not hold back the texts; a busy website, a lost
+            // connection and used-up time are for the caller to try again
+            $noList = in_array($e->problem, [WpReadProblem::Refused, WpReadProblem::Unreadable, WpReadProblem::TooBig], true)
+                || ($e->problem === WpReadProblem::Unreachable && $e->status !== null);
+
+            return $noList ? [] : throw $e;
         }
         $addresses = [];
         foreach ($entries as $id => $entry) {
@@ -433,8 +441,9 @@ final class WpRest
     private static function decode(Response $response): array
     {
         [$body, $more] = SafeHttp::readUpTo($response, self::MAX_BYTES);
-        // counted outside the quoted texts, before anything is built from it
-        $marks = $more ? '' : count_chars(preg_replace('~"(?:[^"\\\\]++|\\\\.)*+"~s', '', $body) ?? $body);
+        // counted outside the quoted texts, before anything is built from it; a text that is never closed counts
+        // to the end, or each quote in it would be tried as a new start
+        $marks = $more ? '' : count_chars(preg_replace('~"(?:[^"\\\\]++|\\\\.)*+(?:"|\\\\?\z)~s', '', $body) ?? $body);
         if ($marks === '' || $marks[ord('[')] + $marks[ord('{')] > self::MAX_LISTS || $marks[ord(',')] > self::MAX_VALUES) {
             throw new WpReadRefused(WpReadProblem::TooBig, $response->status());
         }
