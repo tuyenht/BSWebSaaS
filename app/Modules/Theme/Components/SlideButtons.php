@@ -52,7 +52,7 @@ final class SlideButtons
 
     /**
      * Whether giving each slide its copy of the band's button fields would add more than
-     * MAX_COPIED_BYTES: a few long values times very many slides, which only a made-up request sends.
+     * MAX_COPIED_BYTES, far beyond any slider a person writes.
      *
      * @param  array<array-key, mixed>  $props
      */
