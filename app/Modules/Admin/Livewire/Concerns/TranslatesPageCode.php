@@ -15,6 +15,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\SchemaImages;
 use Carbon\CarbonImmutable;
 use Livewire\Attributes\Renderless;
@@ -134,7 +135,7 @@ trait TranslatesPageCode
     }
 
     /**
-     * The blocks as stored data ({type, props}, pretty JSON), or null when a picture or video prop
+     * The blocks as stored data ({type, props}, and `disabled` on a hidden one; pretty JSON), or null when a picture or video prop
      * names its file by number.
      *
      * @param  list<array<string, mixed>>  $blocks
@@ -149,7 +150,7 @@ trait TranslatesPageCode
             if ($registry->has($type) && SchemaImages::ids($props, $registry->schemaFor($type)) !== []) {
                 return null;
             }
-            $data[] = ['type' => $type, 'props' => $props];
+            $data[] = ['type' => $type, 'props' => $props] + HiddenBlocks::keyOf($block);
         }
         $json = json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 

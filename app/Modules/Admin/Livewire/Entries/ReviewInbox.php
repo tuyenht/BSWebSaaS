@@ -34,6 +34,7 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use App\Modules\Workflow\Models\Workflow;
 use App\Modules\Workflow\Models\WorkflowState;
@@ -1407,7 +1408,7 @@ final class ReviewInbox extends Component
             if (is_string($block['type'] ?? null)) {
                 /** @var array<string, mixed> $props */
                 $props = is_array($block['props'] ?? null) ? $block['props'] : [];
-                $blocks[] = ['type' => $block['type'], 'props' => $props];
+                $blocks[] = ['type' => $block['type'], 'props' => $props] + HiddenBlocks::keyOf($block);
             }
         }
 

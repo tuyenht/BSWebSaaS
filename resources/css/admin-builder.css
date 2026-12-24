@@ -790,6 +790,13 @@ body.sorting .pb-rows__end {
     }
 }
 
+/* a block hidden from visitors: the struck-through eye after its name (board 27:566) */
+.pb-row__b .pb-row__off {
+    flex: none;
+    display: inline-flex;
+    color: var(--color-warning-text);
+}
+
 .pb-act {
     display: none;
     align-items: center;
@@ -851,7 +858,7 @@ body.sorting .pb-rows__end {
 
 /* the chosen block's toolbar (board 27:76-81, .pb3-sctw / .pb3-sctb): a wrapper as wide as the frame and
    0 high (it takes back the column's 8px gap), so choosing a block never moves the frame; the bar floats at
-   its top right, at its real size; four buttons a row while they fit, else two rows of two */
+   its top right, at its real size; its buttons in one row while they fit, else rows of three */
 .pb-btbw {
     position: relative;
     z-index: 3;
@@ -896,7 +903,8 @@ body.sorting .pb-rows__end {
 .pb-btb__b {
     display: grid;
     flex: 0 0 auto;
-    grid-template-columns: repeat(4, var(--spacing-control));
+    grid-auto-flow: column;
+    grid-auto-columns: var(--spacing-control);
     gap: 2px;
 }
 
@@ -912,9 +920,10 @@ body.sorting .pb-rows__end {
     }
 }
 
-@container (max-width: 200px) {
+@container (max-width: 240px) {
     .pb-btb__b {
-        grid-template-columns: repeat(2, var(--spacing-control));
+        grid-auto-flow: row;
+        grid-template-columns: repeat(3, var(--spacing-control));
     }
 }
 

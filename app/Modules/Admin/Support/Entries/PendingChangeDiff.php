@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Entries;
 
+use App\Modules\Admin\Support\BlockKinds;
 use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
@@ -16,6 +17,7 @@ use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use Carbon\CarbonImmutable;
 use Closure;
@@ -79,7 +81,15 @@ final readonly class PendingChangeDiff
             }
             $body = $text['body'] ?? null;
             $nowBlocks = is_array($body) && is_array($body['blocks'] ?? null) ? $body['blocks'] : [];
-            $wasBlocks = $seen instanceof EntryTranslation ? ($seen->body['blocks'] ?? []) : [];
+            $wasBlocks = $seen instanceof EntryTranslation && is_array($seen->body['blocks'] ?? null) ? $seen->body['blocks'] : [];
+            // which blocks are hidden from visitors is a row of its own: the body is compared, and read, without it
+            $nowHidden = self::hiddenNames($nowBlocks);
+            $wasHidden = self::hiddenNames($wasBlocks);
+            if ($nowHidden !== $wasHidden) {
+                $rows[] = ['code' => $code, 'label' => Cast::string(__('entries.chg.f_hidden')), 'now' => $clip($nowHidden), 'seen' => $clip($wasHidden)];
+            }
+            $nowBlocks = HiddenBlocks::unmarked($nowBlocks);
+            $wasBlocks = HiddenBlocks::unmarked($wasBlocks);
             // block ids (BlockIds) are not what visitors see: a body that only gained them has not changed
             if (self::keysSorted(BlockIds::strip($nowBlocks)) !== self::keysSorted(BlockIds::strip($wasBlocks))) {
                 $rows[] = ['code' => $code, 'label' => Cast::string(__('entries.chg.f_body')),
@@ -205,6 +215,24 @@ final readonly class PendingChangeDiff
         }
 
         return MediaRefs::rows($ids);
+    }
+
+    /**
+     * The blocks of a body hidden from visitors (HiddenBlocks), each by its place and its kind («2. Biểu
+     * mẫu»), or '' for none.
+     *
+     * @param  array<array-key, mixed>  $blocks
+     */
+    private static function hiddenNames(array $blocks): string
+    {
+        $names = [];
+        foreach (array_values($blocks) as $i => $block) {
+            if (is_array($block) && is_string($block['type'] ?? null) && HiddenBlocks::is($block)) {
+                $names[] = ($i + 1).'. '.BlockKinds::of($block['type'])['label'];
+            }
+        }
+
+        return implode(', ', $names);
     }
 
     /** A display day (Y-m-d) written as the website writes days, or «the real day» for none. */

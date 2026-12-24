@@ -409,6 +409,25 @@ test('the frame leaves room for «Thêm khối vào cuối trang» right after t
     assert.equal(gap.inert, true);
 });
 
+test('a block hidden from visitors is veiled with a pill saying so, its own button still choosing it and naming it hidden', async (t) => {
+    const { sent, w, doc, tell } = await bridge(t, [], { html: '<section data-pb-i="0">a</section><section data-pb-i="1" data-pb-hidden>b</section><div data-pb-i="2" data-pb-empty="draft" data-pb-hidden></div>' });
+    tell({ type: 'init', names: ['A', 'Giá $& $1', 'C'], say: { ...SAY, off: 'Đã ẩn — khách không thấy khối này' } });
+    await new Promise((r) => w.setTimeout(r, 60));
+    const pick = (i) => doc.querySelector(`.pbx-pick[data-i="${i}"]`);
+    assert.equal(pick(0).querySelector('.pbx-off'), null, 'a block visitors get has no pill');
+    assert.equal(pick(0).classList.contains('pbx-pick--off'), false);
+    assert.equal(pick(0).getAttribute('aria-label'), 'Chọn khối A');
+    assert.equal(pick(1).classList.contains('pbx-pick--off'), true);
+    assert.equal(pick(1).querySelectorAll('.pbx-off').length, 1);
+    assert.equal(pick(1).querySelector('.pbx-off').textContent, 'Đã ẩn — khách không thấy khối này');
+    assert.equal(pick(1).querySelector('.pbx-off').getAttribute('aria-hidden'), 'true');
+    assert.equal(pick(1).getAttribute('aria-label'), 'Chọn khối Giá $& $1 · Đã ẩn — khách không thấy khối này');
+    assert.equal(pick(2).classList.contains('pbx-pick--off'), true, 'a hidden shared block that shows nothing too');
+    // a press on the pill is a press on the block
+    pick(1).querySelector('.pbx-off').dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
+    assert.equal(sent.at(-1).m.i, 1);
+});
+
 test('the room goes after a shared block’s wrapper, at the level of the first block', async (t) => {
     const { doc } = await bridge(t, [], { html: '<main><section data-pb-i="0">a</section><div class="shared"><section data-pb-i="1">b</section><section data-pb-i="1">c</section></div></main><footer>f</footer>' });
     const gap = doc.querySelector('.pbx-gap');
@@ -1572,6 +1591,53 @@ test('the focus a block going in left for the next page is not taken back once t
     b.open = true;
     ready();
     assert.equal(focuses().length, 1);
+});
+
+test('«Ẩn / hiện với khách» sends the state wanted once, keeps the block chosen and the focus on its button', async (t) => {
+    const { b, doc, el } = liveBuilder(t);
+    const barHide = el('barHide');
+    b.$refs.bar = { querySelector: (s) => (s === '[data-pb-bar-hide]' ? barHide : null), contains: () => false };
+    b.$refs.hid = { dataset: { pbHiddenAt: '[1]', pbSharedAt: '[1,2]', pbSay: 'Đã ẩn' } };
+    b.$refs.live.dataset.pbNames = '["A","B","C","D"]';
+    b.readNames();
+    assert.deepEqual([0, 1, 2].map((i) => b.isHidden(i)), [false, true, false]);
+    assert.deepEqual([0, 1, 2, null].map((i) => b.canHide(i)), [true, true, false, false], 'not for a shared block’s place, unless it is hidden');
+
+    const calls = [];
+    let answer;
+    b.sel = 0;
+    b.$wire = { hideBlock: (i, off) => { calls.push([i, off]); doc.activeElement = doc.body; return new Promise((r) => { answer = r; }); } };
+    doc.activeElement = barHide;
+    const first = b.hide(0, true, true);
+    const second = b.hide(0, true, true);
+    await second;
+    while (!answer) {
+        await Promise.resolve();
+    }
+    answer();
+    await first;
+    assert.deepEqual(calls, [[0, true]], 'a second press while the first is out does nothing');
+    assert.equal(b.sel, 0);
+    assert.equal(b.busy, false);
+    assert.equal(doc.activeElement, barHide);
+
+    await b.hide(null, true);
+    assert.equal(calls.length, 1, 'no block chosen: nothing');
+
+    // a broken list from the server hides nothing
+    b.$refs.hid = { dataset: { pbHiddenAt: '{"a":1' } };
+    b.readNames();
+    assert.equal(b.isHidden(1), false);
+});
+
+test('a call that fails while hiding a block is said, and the builder goes on', async (t) => {
+    const { b } = liveBuilder(t);
+    const said = [];
+    b.lost = (err) => said.push(err.status);
+    b.$wire = { hideBlock: async () => { throw Object.assign(new Error('x'), { status: 419 }); } };
+    await b.hide(0, true);
+    assert.deepEqual(said, [419]);
+    assert.equal(b.busy, false);
 });
 
 test('«Nhân bản» gives the focus back to the button pressed, which was disabled while the copy was made', async (t) => {

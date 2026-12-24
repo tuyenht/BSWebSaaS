@@ -21,6 +21,7 @@ use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SchemaImages;
 use App\Modules\Theme\Components\SlideButtons;
@@ -238,8 +239,8 @@ trait EditsBlockList
 
             return;
         }
-        // a copy is a block of its own wherever it goes: it takes no block id along
-        $stored = ['type' => $stored['type'], 'props' => $stored['props']];
+        // a copy is a block of its own wherever it goes: it takes no block id along (a hidden one stays hidden)
+        $stored = ['type' => $stored['type'], 'props' => $stored['props']] + HiddenBlocks::keyOf($stored);
         $json = json_encode($stored, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $name = $this->clipNameOf($stored);
         if ($json === false || strlen($json) > ValidPageJson::MAX_BYTES || ! app(BuilderClipboard::class)->putBlock($stored, $name)) {
@@ -1047,6 +1048,7 @@ trait EditsBlockList
     /**
      * The stored blocks in the editor's form: each its type and props (numbers pulled into range), and
      * its lists renumbered (BlockLists: a body stored with other keys opens as 0..n-1), and
+     * `disabled` while it is hidden from visitors, and
      * its block id and source id when well-formed (BlockIds; a malformed one is dropped here and a host
      * that keeps ids gives a new one when the layout opens).
      *

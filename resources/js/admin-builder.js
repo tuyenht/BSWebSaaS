@@ -610,6 +610,11 @@ export function builder(cfg) {
         // by b.id), so a page drawn again shows it again, also after the blocks moved
         slideAt: {},
         icons: [],
+        // the places of the blocks hidden from visitors, and of the shared blocks, from the last
+        // redraw; and what the page says over a hidden one
+        hiddenAt: [],
+        sharedAt: [],
+        offSay: '',
         // where the focus goes on the next page drawn, set when a block went in or was removed from the
         // toolbar; dropped as soon as the member is elsewhere (typing, a panel, a failed load, closing)
         refocus: null,
@@ -743,9 +748,9 @@ export function builder(cfg) {
 
         // each block's name and glyph as «Bố cục» shows them (null for a written body), from the last redraw
         readNames() {
-            const read = (key) => {
+            const read = (key, from = this.$refs.live) => {
                 try {
-                    const v = JSON.parse(this.$refs.live?.dataset[key] ?? '[]');
+                    const v = JSON.parse(from?.dataset[key] ?? '[]');
 
                     return Array.isArray(v) ? v : [];
                 } catch {
@@ -755,6 +760,18 @@ export function builder(cfg) {
             this.names = read('pbNames');
             this.icons = read('pbIcons');
             this.ids = read('pbIds');
+            this.hiddenAt = read('pbHiddenAt', this.$refs.hid);
+            this.sharedAt = read('pbSharedAt', this.$refs.hid);
+            this.offSay = this.$refs.hid?.dataset.pbSay ?? '';
+        },
+
+        // whether block i is hidden from visitors, and whether its toolbar offers «Ẩn / hiện với khách»
+        // (board 27: not for a shared block's place, unless it is hidden already)
+        isHidden(i) {
+            return this.hiddenAt.includes(i);
+        },
+        canHide(i) {
+            return Number.isInteger(i) && (this.isHidden(i) || !this.sharedAt.includes(i));
         },
 
         // a message to the page on screen, which drops anything without its nonce
@@ -775,6 +792,7 @@ export function builder(cfg) {
                 say: {
                     pick: this.say('pick'), ins: this.say('ins'), insAt: this.say('ins_at'), pill: this.say('ins_pill'), end: this.say('end'),
                     slPrev: this.say('sl_prev'), slNext: this.say('sl_next'), slGo: this.say('sl_go'), slOf: this.say('sl_of'), slGroup: this.say('sl_group'), slTip: this.say('sl_tip'),
+                    off: this.offSay,
                 },
                 boost: Number.isFinite(px) ? Math.max(0, Math.min(16, Math.round(px))) : 0,
             });
@@ -1491,6 +1509,34 @@ export function builder(cfg) {
                 } else {
                     // Ctrl+D, or the row's button gone: the copy's row, else the layer (its keys still work)
                     this.focusBack(null);
+                }
+            });
+        },
+
+        // «Ẩn / hiện với khách»: the block stays in its place and says so; one step of «Hoàn tác». The state
+        // wanted is sent, so a press that arrives twice changes nothing more
+        async hide(i, off, fromBar = false) {
+            if (this.busy || !Number.isInteger(i)) {
+                return;
+            }
+            const was = document.activeElement;
+            this.busy = true;
+            try {
+                await this.flush();
+                await this.$wire.hideBlock(i, off);
+                this.track();
+            } catch (err) {
+                this.lost(err);
+            } finally {
+                this.busy = false;
+            }
+            this.$nextTick(() => {
+                const to = fromBar ? this.$refs.bar?.querySelector('[data-pb-bar-hide]') : null;
+                const a = document.activeElement;
+                if (shownEl(to) && !to.disabled && (!a || a === document.body || a === was)) {
+                    to.focus();
+                } else {
+                    this.focusBack(was);
                 }
             });
         },

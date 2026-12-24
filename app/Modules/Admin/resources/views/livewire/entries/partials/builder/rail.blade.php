@@ -161,9 +161,12 @@
                             <x-bs-admin::icon name="ri-draggable" class="size-[calc(0.8125rem+var(--user-text-boost)*0.5)]" />
                         </span>
                         <button type="button" class="pb-row__b" data-pb-pick="{{ $i }}" x-on:click="pick({{ $i }})" x-bind:aria-pressed="sel === {{ $i }} ? 'true' : 'false'" aria-pressed="false"
-                                aria-label="{{ __('entries.pb.pick', ['name' => $rowName]) }}">
+                                aria-label="{{ __('entries.pb.pick', ['name' => $rowName]) }}{{ \App\Modules\Theme\Components\HiddenBlocks::is($block) ? ' · '.__('entries.pb.hidden_mark') : '' }}">
                             <x-bs-admin::icon :name="$kind['icon']" class="size-[calc(0.9375rem+var(--user-text-boost)*0.5)] shrink-0 {{ \Illuminate\Support\Str::after($kind['tint'], ' ') }}" />
                             <span>{{ $rowName }}</span>
+                            @if (\App\Modules\Theme\Components\HiddenBlocks::is($block))
+                                <span class="pb-row__off" title="{{ __('entries.pb.hidden_mark') }}" data-pb-off="{{ $i }}"><x-bs-admin::icon name="ri-eye-off" class="size-[calc(0.75rem+var(--user-text-boost)*0.5)]" /></span>
+                            @endif
                         </button>
                         <span class="pb-act">
                             <button type="button" class="pb-mini" data-pb-dup="{{ $i }}" x-on:click="dup({{ $i }})" x-bind:disabled="busy"

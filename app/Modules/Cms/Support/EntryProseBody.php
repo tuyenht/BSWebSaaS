@@ -9,6 +9,7 @@ use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\RichTextSanitizer;
+use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\StyleProps;
 use App\Modules\Theme\Rendering\RichHtml;
 
@@ -107,7 +108,8 @@ readonly class EntryProseBody
      * The written-body reading of $blocks, its formatted text as it is: none; or, after at most one page
      * band first, one or more text blocks (formatted or plain) that all share one look, so no
      * background, spacing or anchor is lost when they become one block. A band alone, a second band, a
-     * band further down, any other block or text blocks of different looks: null (a layout).
+     * band further down, any other block, text blocks of different looks or a block hidden from visitors
+     * (written text has no place to say so, and would show it again): null (a layout).
      *
      * @param  list<array<string, mixed>>  $blocks
      * @return array{head: array<string, mixed>|null, html: string, look: array<string, mixed>, converted: bool}|null
@@ -116,6 +118,9 @@ readonly class EntryProseBody
     {
         if ($blocks === []) {
             return ['head' => null, 'html' => '', 'look' => [], 'converted' => false];
+        }
+        if (HiddenBlocks::any($blocks)) {
+            return null;
         }
 
         $head = ($blocks[0]['type'] ?? null) === self::HEAD_TYPE ? $blocks[0] : null;

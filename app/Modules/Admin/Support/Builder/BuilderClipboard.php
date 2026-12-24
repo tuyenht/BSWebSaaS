@@ -18,6 +18,7 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\SchemaHtml;
 use App\Modules\Theme\Components\SchemaImages;
 use App\Modules\Theme\Rendering\RichHtml;
@@ -66,7 +67,7 @@ final readonly class BuilderClipboard
     /**
      * Keep a block (as stored: its kind and props) under the name it was copied as.
      *
-     * @param  array{type: string, props: array<string, mixed>}  $block
+     * @param  array{type: string, props: array<string, mixed>, disabled?: true}  $block
      */
     public function putBlock(array $block, string $name): bool
     {
@@ -86,7 +87,7 @@ final readonly class BuilderClipboard
     /**
      * The block copied, with its name, or null (nothing copied, past 24 hours, not readable).
      *
-     * @return array{name: string, block: array{type: string, props: array<string, mixed>}}|null
+     * @return array{name: string, block: array{type: string, props: array<string, mixed>, disabled?: true}}|null
      */
     public function block(): ?array
     {
@@ -99,7 +100,7 @@ final readonly class BuilderClipboard
         /** @var array<string, mixed> $props a stored block's props, keyed by name */
         $props = $block['props'];
 
-        return ['name' => $kept['name'], 'block' => ['type' => $block['type'], 'props' => $props]];
+        return ['name' => $kept['name'], 'block' => ['type' => $block['type'], 'props' => $props] + HiddenBlocks::keyOf($block)];
     }
 
     /**
@@ -107,8 +108,8 @@ final readonly class BuilderClipboard
      * (`dropped` how many, `list` as the message names them: at most NAMED, the rest counted); null with the
      * reason when it cannot go in at all (a kind no page holds, a shared block that is not the website's).
      *
-     * @param  array{type: string, props: array<string, mixed>}  $block
-     * @return array{block: array{type: string, props: array<string, mixed>}|null, dropped: int, list: string, why: string|null}
+     * @param  array{type: string, props: array<string, mixed>, disabled?: true}  $block
+     * @return array{block: array{type: string, props: array<string, mixed>, disabled?: true}|null, dropped: int, list: string, why: string|null}
      */
     public function pastable(array $block): array
     {
@@ -121,7 +122,7 @@ final readonly class BuilderClipboard
             $here = $ulid !== null && ContentBlock::query()->where('ulid', $ulid)->exists();
 
             return $here
-                ? ['block' => ['type' => $type, 'props' => [BlockReference::PROP => $ulid]], 'dropped' => 0, 'list' => '', 'why' => null]
+                ? ['block' => ['type' => $type, 'props' => [BlockReference::PROP => $ulid]] + HiddenBlocks::keyOf($block), 'dropped' => 0, 'list' => '', 'why' => null]
                 : ['block' => null, 'dropped' => 0, 'list' => '', 'why' => Cast::string(__('entries.pb.paste_ref_gone'))];
         }
 
@@ -137,7 +138,7 @@ final readonly class BuilderClipboard
         $dropped = array_sum($count) + count($named);
 
         /** @var array<string, mixed> $props the walks keep the props' own keys */
-        return ['block' => ['type' => $type, 'props' => $props], 'dropped' => $dropped, 'list' => self::listOf($count, $named, $dropped), 'why' => null];
+        return ['block' => ['type' => $type, 'props' => $props] + HiddenBlocks::keyOf($block), 'dropped' => $dropped, 'list' => self::listOf($count, $named, $dropped), 'why' => null];
     }
 
     /**
