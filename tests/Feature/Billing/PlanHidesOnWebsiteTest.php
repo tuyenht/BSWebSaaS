@@ -666,7 +666,8 @@ it('has tabs to set up for a block only while the plan shows its category', func
     $news = phwSite('news')['news'];
     phwIn(function () use ($news): void {
         foreach (['mot', 'hai'] as $n) {
-            phwPost('Bài '.$n, 'bai-'.$n, [phwCategory('Mục '.$n, 'muc-'.$n, parent: $news)]);
+            // each a section of its own, open under every plan: only the block's own category is hidden
+            phwPost('Bài '.$n, 'bai-'.$n, [phwCategory('Mục '.$n, 'muc-'.$n, parent: $news, section: 'muc-'.$n)]);
         }
     });
     $tabs = fn (): bool => phwIn(fn (): bool => app(EntryGridComponent::class)->drawsTabs(['taxonomy_key' => $news->ulid, 'variant' => 'news-cards', 'tabs' => 'auto'], 'vi'));

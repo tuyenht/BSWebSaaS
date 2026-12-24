@@ -120,7 +120,9 @@ export function typeParts({ mark }) {
         asking: false,
         // the member was told that typing on the page is not available
         offSaid: false,
-        unkept: 0, // the message that words typed on the page were not kept, until a press of «Cập nhật» / «Đăng» heard it (0: none)
+        // words typed on the page that were not kept: { id, path, text (what was said) }, until a press of
+        // «Cập nhật» / «Đăng» was stopped by it or the same field was typed again and kept; null: none
+        unkept: null,
 
         typeProps(i) {
             const b = this.blocksNow()[i];
@@ -238,6 +240,11 @@ export function typeParts({ mark }) {
             return el;
         },
 
+        typeUnkept(t, key) {
+            this.unkept = { id: t.id, path: t.path, text: this.say(key) };
+            this.toast = { text: this.unkept.text, tone: 'info', seq: ++this.toastSeq };
+        },
+
         typeSay(d) {
             const t = this.typing;
             if (!t || d.ask !== t.ask) {
@@ -266,8 +273,7 @@ export function typeParts({ mark }) {
             } else if (out === '' && /^(heading|title)$/.test(t.path)) {
                 // board 27: a title is not left empty
                 out = t.was;
-                this.toast = { text: this.say('ie_kept'), tone: 'info', seq: ++this.toastSeq };
-                this.unkept = this.toastSeq;
+                this.typeUnkept(t, 'ie_kept');
                 kept = false;
                 t.late = true;
                 t.redraw = true;
@@ -276,16 +282,15 @@ export function typeParts({ mark }) {
             this.typing = null;
             if (!el && out !== t.was) {
                 // the field is gone or holds something else now: what was typed is written nowhere, and said so
-                this.toast = { text: this.say('ie_lost'), tone: 'info', seq: ++this.toastSeq };
-                this.unkept = this.toastSeq;
+                this.typeUnkept(t, 'ie_lost');
                 kept = false;
                 t.late = true;
                 t.redraw = true;
             }
             const f = this.shown ? this.frames[this.shown] : null;
             if (el && (out !== t.was || t.sent)) {
-                if (kept) {
-                    this.unkept = 0; // typed anew, and kept
+                if (kept && this.unkept?.id === t.id && this.unkept.path === t.path) {
+                    this.unkept = null; // typed anew, and kept
                 }
                 if (f) {
                     f.typed = this.typeCurrent(f, this.rev);

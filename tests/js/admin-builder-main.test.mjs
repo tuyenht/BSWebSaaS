@@ -164,34 +164,64 @@ test('words typed on the page that were not kept: said, and the page is not publ
     b.$root.append(doc.getElementById('pb-right'));
     doc.querySelector('[wire\\:model\\.live]').value = 'Cũ';
 
+    const rest = () => wait(ARM_REST + 20);
+    // what a field sends must be an event of the page's own document
+    const { Event: own } = globalThis;
+    globalThis.Event = doc.defaultView.Event;
+    t.after(() => (globalThis.Event = own));
+
     typed(b, 'Cũ', ''); // a title is not left empty: the old one stays
     await b.runMain();
     assert.deepEqual([calls, b.armed, b.toast.text], [[], false, 'giữ tiêu đề cũ']);
+    await b.runMain();
+    assert.equal(b.armed, false, 'the second half of a double press is not another press');
+    await rest();
 
     typed(b, 'chữ khác', 'Tiêu đề mới'); // the field holds something else than was typed
     await b.runMain();
     assert.deepEqual([calls, b.armed, b.toast.text], [[], false, 'chữ chưa được giữ']);
+    await rest();
 
     await b.runMain();
     assert.equal(b.armed, true, 'the next press asks as usual');
     b.disarm();
 
-    // a mouse or a finger: the typing ends as the button goes down, the click comes after
-    for (const [last, text, says] of [['Cũ', '', 'giữ tiêu đề cũ'], ['chữ khác', 'Tiêu đề mới', 'chữ chưa được giữ']]) {
+    // a mouse or a finger: the typing ends as the button goes down, the click comes after; another message
+    // may have come over the one that said it, or it closed by itself
+    for (const [last, text, says, between] of [
+        ['Cũ', '', 'giữ tiêu đề cũ', () => {}],
+        ['chữ khác', 'Tiêu đề mới', 'chữ chưa được giữ', () => (b.toast = { text: 'Đã chuyển', tone: 'success', seq: ++b.toastSeq })],
+        ['chữ khác', 'Tiêu đề mới', 'chữ chưa được giữ', () => b.toastOff(b.toast.seq)],
+    ]) {
         typed(b, last, text);
         await b.flush();
         assert.equal(b.toast.text, says);
-        await new Promise((go) => setTimeout(go, 80));
+        between();
+        await wait(80);
         await b.runMain();
         assert.deepEqual([calls, b.armed, b.toast.text], [[], false, says]);
+        await rest();
     }
 
-    // the message was closed: the member has read it, the press goes on
-    typed(b, 'chữ khác', 'Tiêu đề mới');
-    await b.flush();
-    b.toast = null;
-    await b.runMain();
-    assert.equal(b.armed, true);
+    // the same field typed again and kept: nothing left to stop for; another field kept is no answer
+    const field = doc.querySelector('[wire\\:model\\.live]');
+    for (const [path, stops] of [['items.0.name', true], ['heading', false]]) {
+        typed(b, 'chữ khác', 'Tiêu đề mới');
+        await b.flush();
+        const input = path === 'heading' ? field : doc.querySelector('[wire\\:model="blocks.1.props.items.0.name"]');
+        input.value = 'Cũ';
+        typed(b, 'Cũ', 'Mới');
+        b.typing.path = path;
+        await b.flush();
+        assert.equal(input.value, 'Mới');
+        b.dirty = false;
+        await b.runMain();
+        // the words of the field that was kept are sent; nothing is published
+        assert.deepEqual([calls.includes('publish'), b.armed], [false, ! stops], path);
+        b.disarm();
+        field.value = 'Cũ';
+        await rest();
+    }
 });
 
 test('a page not checked yet is checked first; with no answer it is not published', async (t) => {

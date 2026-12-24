@@ -8,7 +8,7 @@
 // guard the second press only; nothing is lost when they end. Errors that stop the publication are left to
 // the editor, which refuses and names them.
 
-/** How long «Vẫn đăng» stays, and how soon after it shows a press is still the first one (a double press). */
+/** How long «Vẫn đăng» stays, and how soon after it shows, or after a stopped press, a press is still the first one (a double press). */
 export const ARM = 10000;
 export const ARM_REST = 700;
 
@@ -16,6 +16,7 @@ export function mainParts() {
     let timer = null;
     let asked = null; // what the open question named
     let askedSeq = 0; // its message
+    let stoppedAt = -Infinity; // when a press was stopped for words not kept
 
     return {
         armed: false,
@@ -67,20 +68,23 @@ export function mainParts() {
         },
 
         // words typed on the page were not kept: the page is not published as if they were. The typing often
-        // ends as the button is pressed down, before the click, so it is the message still shown that stops
-        // the press; it is said again, and the next press goes on
-        unkeptSaid() {
-            const shown = this.unkept > 0 && this.toast?.seq === this.unkept;
-            this.unkept = 0;
-            if (shown) {
-                this.toast = { ...this.toast, seq: ++this.toastSeq };
+        // ends as the button is pressed down, before the click, and other messages may have come over the one
+        // that said so: it is said again here, once, and the next press goes on
+        unkeptStops() {
+            if (!this.unkept) {
+                return false;
             }
+            this.disarm();
+            this.toast = { text: this.unkept.text, tone: 'info', seq: ++this.toastSeq };
+            this.unkept = null;
+            stoppedAt = Date.now();
 
-            return shown;
+            return true;
         },
 
         async runMain() {
-            if (this.busy || (this.armed && Date.now() - this.armedAt < ARM_REST)) {
+            // the second half of a double press
+            if (this.busy || Date.now() - Math.max(stoppedAt, this.armed ? this.armedAt : -Infinity) < ARM_REST) {
                 return;
             }
             const was = document.activeElement;
@@ -93,9 +97,7 @@ export function mainParts() {
                 // what is still being typed first, so the check before publishing is of the page as it is now
                 this.pv?.flush();
                 await this.flush();
-                if (this.unkeptSaid()) {
-                    this.disarm();
-
+                if (this.unkeptStops()) {
                     return;
                 }
                 if (this.dirty) {
