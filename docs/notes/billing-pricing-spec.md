@@ -13,7 +13,7 @@
   - Tên và lợi ích theo ngôn ngữ (`billing_item_translations`), trạng thái bản gốc / AI dịch / đã duyệt.
   - Gói = 1 nền + tính năng × số lượng (`billing_plan_items`); `plan_features` của gói được sinh ra từ đó. Gói tùy chỉnh và bậc giảm giá dùng chung bảng luật giảm giá có ngày hiệu lực (`billing_discount_rules`, §13.4).
 - **Mỗi website một gói** (`sites.plan_id`; `subscriptions` + `subscription_items`). Trả năm tính 10 tháng (`yearly_months`, mặc định theo product-direction). Gói tùy chỉnh do máy chủ tính giá (`QuoteSiteComposition`, §12.8).
-- **Gói Dùng thử** (§12.9, §12.12): tính năng cơ bản dùng thật có giới hạn, tính năng nâng cao chỉ xem; tên miền con, noindex, quảng cáo nền tảng từ ngày 16, 1 dùng thử / số điện thoại.
+- **Gói Dùng thử** (§12.9, §12.12): tính năng cơ bản dùng thật có giới hạn, tính năng nâng cao chỉ xem; tên miền con, noindex, quảng cáo nền tảng từ ngày 16, 1 dùng thử / email đã xác minh (số điện thoại chỉ được ghi lại, chưa xác minh nên không chặn ai).
 - **AI:** hạn mức cộng dồn ở tài khoản; gói AI mua một lần thành lô 12 tháng (`ai_credit_lots`), trừ trong hàm sổ (§3).
 - **Thu tiền giai đoạn 1 = `SelfGateway`:** chuyển khoản / VietQR, nội dung là mã đơn; nhân viên xác nhận «đã nhận tiền» trong ứng dụng. Không đồng bộ gì với WHMCS. Mỗi lần thu được áp dụng đúng một lần.
 - **Hóa đơn điện tử giai đoạn 1:** hàng đợi «yêu cầu xuất hóa đơn»; nhân viên xuất tay trên Bkav eHoadon rồi nhập số hóa đơn và mã tra cứu. Giai đoạn 2 nối API Bkav.
@@ -802,7 +802,7 @@ Ký hiệu bảng canvas dùng trong văn bản này:
 **12.12 Dùng thử: cơ bản dùng thật, nâng cao chỉ xem (owner 08/12/2026 22:54, thay phần «đủ tính năng» ở §12.9).**
 - Dùng thật: trang, tin tức, dịch vụ, dự án, sản phẩm (`trial.entries_max` 30, `trial.products_max` 30), biểu mẫu (`trial.form_submissions_monthly` 50), giao diện mẫu, logo, màu; 300 MB; 2 tài khoản; 1 ngôn ngữ.
 - Chỉ xem, không lưu (`trial.readonly`): tên miền riêng, thêm ngôn ngữ, duyệt nhiều cấp, nhóm quyền, mã nhúng/theo dõi, chuyển hướng ngoài, nhập từ website cũ. Xuất dữ liệu vẫn mở.
-- Chống lạm dụng: tên miền dùng thử khác tên miền thương hiệu (đăng ký Public Suffix List), 1 dùng thử / số điện thoại, không cho trường mật khẩu/thẻ trong biểu mẫu, nút báo vi phạm, noindex. Các khóa `trial.*` là ĐỀ XUẤT, chờ COUNCIL cùng #1312.
+- Chống lạm dụng: tên miền dùng thử khác tên miền thương hiệu (đăng ký Public Suffix List), 1 dùng thử / email đã xác minh (số điện thoại chưa xác minh thì chỉ được ghi lại, không chặn ai), không cho trường mật khẩu/thẻ trong biểu mẫu, nút báo vi phạm, noindex. Các khóa `trial.*` là ĐỀ XUẤT, chờ COUNCIL cùng #1312.
 
 ---
 
