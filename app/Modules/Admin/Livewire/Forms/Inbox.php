@@ -28,6 +28,7 @@ use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -1149,7 +1150,7 @@ final class Inbox extends Component
     /** Where a website writes for a higher plan: the support mailbox, else the platform's sender address. */
     private function supportMail(): string
     {
-        return Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address'));
+        return app(PlatformBrand::class)->supportEmail();
     }
 
     private function actingUser(): User

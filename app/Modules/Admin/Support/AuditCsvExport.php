@@ -8,6 +8,7 @@ use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\BoundedRead;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Site;
@@ -85,7 +86,7 @@ final readonly class AuditCsvExport
         $deadline = CarbonImmutable::now()->addSeconds(self::MAX_SECONDS);
         $ascending = $filter->ascending();
         $direction = $ascending ? 'asc' : 'desc';
-        $brand = Cast::string(config('admin.brand.name'));
+        $brand = app(PlatformBrand::class)->name();
         $cursor = null;
         while (true) {
             $read = function () use ($filter, $until, $own, $cursor, $ascending, $direction, $brand): array {

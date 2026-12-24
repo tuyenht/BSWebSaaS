@@ -9,6 +9,7 @@ use App\Modules\Audit\Models\SiteActivity;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Shared\Support\VietnameseFold;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Models\Site;
@@ -205,7 +206,7 @@ final readonly class AuditLogFilter
         // time are still read from the indexes
         $settled = DB::table('site_activity')->select(['id', 'ulid', 'created_at', 'action', 'site_id', 'meta'])
             ->selectRaw("CASE WHEN {$nobody} OR ({$byStaff}) THEN NULL ELSE actor_id END AS actor_id", [...$ofNobody, ...$staff])
-            ->selectRaw("CASE WHEN {$nobody} THEN NULL WHEN {$byStaff} THEN ? ELSE actor_label END AS actor_label", [...$ofNobody, ...$staff, Cast::string(config('admin.brand.name'))]);
+            ->selectRaw("CASE WHEN {$nobody} THEN NULL WHEN {$byStaff} THEN ? ELSE actor_label END AS actor_label", [...$ofNobody, ...$staff, app(PlatformBrand::class)->name()]);
         foreach (['impersonator_id', 'impersonator_label', 'support_session_ulid'] as $column) {
             $settled->selectRaw("CASE WHEN {$nobody} THEN NULL ELSE {$column} END AS {$column}", $ofNobody);
         }

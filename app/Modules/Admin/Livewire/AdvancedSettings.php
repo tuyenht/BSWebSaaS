@@ -19,6 +19,7 @@ use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\EdgeCachePause;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Storefront\Support\SiteEmbedCode;
 use App\Modules\Storefront\Support\SiteMaintenance;
 use App\Modules\Storefront\Tracking\SiteIntegrations;
@@ -588,7 +589,7 @@ final class AdvancedSettings extends Component
             'inSupport' => self::inSupport(),
             'ipRows' => $this->ipRows(),
             'ipMax' => AdminAddressLimit::MAX_ENTRIES,
-            'platform' => Cast::string(config('admin.brand.name')),
+            'platform' => app(PlatformBrand::class)->name(),
         ]);
         $view->title(__('admin.adv.title'));
 

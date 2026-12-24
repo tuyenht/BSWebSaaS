@@ -40,7 +40,7 @@
     ];
     $events = ['page_view' => 'ri-eye', 'view_product' => 'ri-shopping-bag', 'search' => 'ri-search', 'add_to_cart' => 'ri-add-circle',
         'contact' => 'ri-phone', 'form' => 'ri-send-plane', 'purchase' => 'ri-shopping-cart-2'];
-    $platform = (string) config('admin.brand.name');
+    $platform = app(\App\Modules\Shared\Support\PlatformBrand::class)->name();
     $tools = $board['tools'];
 
     $badge = 'inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-caption font-bold break-words';

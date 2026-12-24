@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     @php
-        $brandName = config('admin.brand.name');
+        $brandName = app(\App\Modules\Shared\Support\PlatformBrand::class)->name();
         // only a web address (http or https) is printed as a link; anything else is left out
         $privacyUrl = \App\Modules\Shared\Support\SafeLink::web(config('oauth.legal.privacy_url'));
         $termsUrl = \App\Modules\Shared\Support\SafeLink::web(config('oauth.legal.terms_url'));

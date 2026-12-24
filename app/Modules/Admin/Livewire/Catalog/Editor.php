@@ -43,6 +43,7 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlainText;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Shared\Support\RichTextSanitizer;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -1598,7 +1599,7 @@ final class Editor extends Component
             ],
             'role' => $user !== null && $this->screen === 'noperm' ? RoleLabel::topOf($user) : null,
             'mayList' => $user !== null && $this->screen === 'noperm' && $user->can('viewAny', Product::class),
-            'supportMail' => $this->screen === 'plan' ? (Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address'))) : '',
+            'supportMail' => $this->screen === 'plan' ? app(PlatformBrand::class)->supportEmail() : '',
         ]);
     }
 

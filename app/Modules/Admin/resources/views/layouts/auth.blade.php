@@ -8,9 +8,9 @@
     <meta name="robots" content="noindex, nofollow">
     {{-- Where a request refused for an ended session sends the page (admin-session.js). --}}
     <meta name="bs-session-expired" content="{{ \App\Modules\Admin\Support\AdminPlane::route('session.expired') }}">
-    <title>{{ $title ?? __('auth.welcome') }} — {{ config('admin.brand.name') }}</title>
+    <title>{{ $title ?? __('auth.welcome') }} — {{ app(\App\Modules\Shared\Support\PlatformBrand::class)->name() }}</title>
     <link rel="icon" href="/favicon.ico" sizes="any">
-    <meta name="description" content="{{ $metaDescription ?? config('admin.brand.name').' — '.config('admin.brand.tagline') }}">
+    <meta name="description" content="{{ $metaDescription ?? app(\App\Modules\Shared\Support\PlatformBrand::class)->name().' — '.app(\App\Modules\Shared\Support\PlatformBrand::class)->tagline() }}">
     @vite(['resources/css/app.css', 'resources/js/app.js'])
     <link rel="stylesheet" href="{{ asset('assets/css/auth.css') }}?v=19">
     {{-- auth.css golden-standard values are sized against a 14px root (Velzon convention) --}}
@@ -132,7 +132,7 @@
      text already there is selected so typing replaces it. --}}
 <body x-data x-on:auth-focus.window="$nextTick(() => { const el = document.getElementById($event.detail.field); if (el) { el.focus(); el.select?.(); } })">
 @php
-    $brandName = config('admin.brand.name');
+    $brandName = app(\App\Modules\Shared\Support\PlatformBrand::class)->name();
     $locales = \App\Modules\Admin\Support\Locales::available();
 @endphp
 <div class="auth-page">

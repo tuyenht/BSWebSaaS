@@ -5,6 +5,7 @@ namespace App\Modules\Admin\Support;
 use App\Modules\Admin\Support\Mail\MailSendContext;
 use App\Modules\Shared\Contracts\TenantMailConfigurator;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Models\Site;
 use Illuminate\Contracts\Cache\LockTimeoutException;
@@ -329,7 +330,7 @@ final readonly class TenantMailer implements TenantMailConfigurator
             'mail.mailers.smtp.username' => MailRelay::loginIsKey(MailRelay::of($cfg)) ? $password : ($smtp['username'] ?? null),
             'mail.mailers.smtp.password' => $password,
             'mail.from.address' => $from,
-            'mail.from.name' => $cfg['from_name'] ?? config('admin.brand.name'),
+            'mail.from.name' => $cfg['from_name'] ?? app(PlatformBrand::class)->name(),
         ]);
 
         return true;
@@ -370,7 +371,7 @@ final readonly class TenantMailer implements TenantMailConfigurator
             // Google, Microsoft and Yahoo send only as the mailbox signed in, so its address is the
             // sender (the Email screen shows it locked); a stored «Địa chỉ gửi đi» is for another outbox.
             'mail.from.address' => $username,
-            'mail.from.name' => $cfg['from_name'] ?? config('admin.brand.name'),
+            'mail.from.name' => $cfg['from_name'] ?? app(PlatformBrand::class)->name(),
         ]);
 
         return true;

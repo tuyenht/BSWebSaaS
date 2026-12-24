@@ -31,6 +31,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ConcurrencyError;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteDirectory;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -1555,7 +1556,7 @@ final class Account extends Component
         $view = view('admin::livewire.account', [
             'user' => $user,
             'platform' => $platform,
-            'platformName' => $platform ? Cast::string(config('admin.brand.name')) : '',
+            'platformName' => $platform ? app(PlatformBrand::class)->name() : '',
             'readOnly' => $readOnly,
             'initials' => self::initials($user->name),
             'roleLabel' => RoleLabel::topOf($user),
