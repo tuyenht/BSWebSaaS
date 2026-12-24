@@ -14,6 +14,7 @@ use App\Modules\Notifications\Models\SiteNotification;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Http\Request;
 use Illuminate\Notifications\ChannelManager;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
@@ -24,11 +25,13 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Spatie\Permission\PermissionRegistrar;
+use Symfony\Component\HttpFoundation\Response;
 
 /*
  * Linking a sign-in account, or connecting the website's mailbox, ends in the browser it began in and
@@ -375,10 +378,31 @@ it('keeps the link when its notice cannot be queued, and puts that on record', f
     expect(SocialIdentity::query()->sole()->user_id)->toBe($member->id);
     $rows = DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'like', 'auth.social.%')->orderBy('id')->get();
     expect($rows->pluck('action')->all())->toBe(['auth.social.linked', 'auth.social.notice_failed'])
-        ->and($rows[1]->actor_id)->toBe($member->id)->and($rows[1]->site_id)->toBe(1)
+        ->and($rows[1]->actor_id)->toBe($member->id)
+        // written after the commit, when the website is no longer set: the row names it in its details
+        ->and($rows[1]->site_id)->toBeNull()
         ->and(json_decode($rows[1]->meta, true))->toBe(['error' => InvalidArgumentException::class, 'site_id' => 1]);
     Exceptions::assertReported(InvalidArgumentException::class);
 });
+
+it('tells nobody of a link whose request ends in a fault, and keeps no link', function (bool $fails): void {
+    $member = alMember();
+    [$return, $nonce] = alThroughProvider($this, $member, 'connect');
+    $early = null;
+    Route::aliasMiddleware('after-the-link', function (Request $request, Closure $next) use ($member, $fails, &$early): Response {
+        $answer = $next($request);
+        $early = [SocialIdentity::query()->count(), Notification::sent($member, SocialLinkedNotification::class)->count()];
+
+        return $fails ? throw new RuntimeException('broken after the link') : $answer;
+    });
+    Route::getRoutes()->getByName('admin.oauth.return')?->middleware('after-the-link');
+
+    $this->withCookie('oauth_login_nonce', $nonce)->get($return)->assertStatus($fails ? 500 : 302);
+
+    expect($early)->toBe([1, 0]) // linked, and nobody told yet
+        ->and(SocialIdentity::query()->count())->toBe($fails ? 0 : 1);
+    Notification::assertSentToTimes($member, SocialLinkedNotification::class, $fails ? 0 : 1);
+})->with(['fault' => [true], 'success' => [false]]);
 
 it('tells an operator who links on a website of the link only, in the bell and by mail', function (): void {
     $operator = alMember();
