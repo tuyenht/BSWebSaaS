@@ -21,7 +21,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property int|null $to_plan_id
  * @property string|null $reason
  * @property int|null $actor_user_id
- * @property array{site?: string, site_name?: string, feature?: string, value?: bool|int|null}|null $meta
+ * @property array{site?: string, site_name?: string, feature?: string, value?: bool|int|null, awaits_payment?: bool}|null $meta
  * @property CarbonImmutable $created_at
  */
 final class TenantHistory extends Model
@@ -37,6 +37,13 @@ final class TenantHistory extends Model
     public const string KIND_SUSPENDED = 'suspended';
 
     public const string KIND_RESUMED = 'resumed';
+
+    /**
+     * In the meta of a `site_created` row: the website was made to be paid for by itself. Read back: such a
+     * website, while on the free plan, does not follow its customer's (Shared\Contracts\SitePlanHolder), and
+     * its customer's next press knows it again (Provisioning\Support\PaidWebsites).
+     */
+    public const string AWAITS_PAYMENT = 'awaits_payment';
 
     /** Every kind the table's CHECK takes. */
     public const array KINDS = [

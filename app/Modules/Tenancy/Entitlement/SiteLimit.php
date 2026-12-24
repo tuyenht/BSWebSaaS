@@ -41,6 +41,27 @@ final readonly class SiteLimit
             ->count();
     }
 
+    /** Whether a website of the customer waits for its first payment: a customer has one at a time. */
+    public function hasAwaiting(int $customerId): bool
+    {
+        return app()->bound(SitePlanHolder::class) && app(SitePlanHolder::class)->hasAwaitingSite($customerId);
+    }
+
+    /**
+     * Whether the customer may be given a website that waits for its first payment. Once its order is open
+     * such a website is not counted (counted()); from when it is made until then it takes the one place past
+     * the limit. That place stays taken while a website whose order was never opened, or ran out unpaid, is
+     * kept: a customer never holds more than one website past its limit without paying. Asked with
+     * hasAwaiting() under the customer's row lock (ProvisionSite); without Billing nothing waits for a
+     * payment, and the limit holds as it is.
+     */
+    public function roomForAwaiting(int $customerId): bool
+    {
+        $place = app()->bound(SitePlanHolder::class) ? 1 : 0;
+
+        return $this->counted($customerId) < $this->max($customerId) + $place;
+    }
+
     /** The customer's limit, as its plan grants it. */
     public function max(int $customerId): int
     {
