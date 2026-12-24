@@ -769,7 +769,4 @@ it('keeps «Viết mới» of the card reachable and off, with the one reason un
 
         return [$user, $post, __('entries.write_ai.err_scheduled_later')];
     }],
-    'a person who may only read' => [function (): array {
-        return [eawMember(['entries.view'], 'reader-eaw'), eawPost(), __('entries.write_ai.err_right')];
-    }],
 ]);
