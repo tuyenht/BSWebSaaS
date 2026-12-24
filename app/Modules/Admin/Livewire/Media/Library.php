@@ -1186,7 +1186,7 @@ final class Library extends Component
 
             return;
         }
-        $this->reset('pickerUrlInput', 'pickerUrlPreview', 'pickerUrlSaveCopy');
+        $this->reset('pickerUrlInput', 'pickerUrlPreview');
         $this->pickerSource = null; // back to the sources, ready for the next file
         $this->onPickerMediaUploaded();
         $this->say(__('media.upload_success'));

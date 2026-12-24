@@ -190,7 +190,8 @@ trait TranslatesWithAi
 
     /**
      * Why $code cannot be translated into now (a lang key), or null: an item saved, a site in several
-     * languages, $code one of its enabled ones other than the default, AI on, the plan or a paid lot giving AI
+     * languages, $code one of its enabled ones other than the default, the item open to changes under the
+     * website's plan (aiClosed()), AI on, the plan or a paid lot giving AI
      * words where the editor draws its lock, and no unsaved change.
      */
     private function aiRefusal(mixed $code): ?string
@@ -199,6 +200,10 @@ trait TranslatesWithAi
         if ($this->ulid === null || ! $this->multiLocale || ! is_string($code)
             || $code === $languages->default() || ! in_array($code, $languages->enabled(), true)) {
             return 'entries.ai.err_language';
+        }
+        $closed = $this->aiClosed();
+        if ($closed !== null) {
+            return $closed;
         }
         if (! AiGateway::enabled(AiTask::Translate)) {
             return 'entries.ai.off';
@@ -408,6 +413,9 @@ trait TranslatesWithAi
 
     /** The editor's gate of a change to the stored item (403 / 404 otherwise). */
     abstract private function aiAuthorize(): void;
+
+    /** Why the website's plan takes no change to this item (a lang key), so no AI word is spent on it; null when it does. */
+    abstract private function aiClosed(): ?string;
 
     /** The stored item the editor shows, as the AI run fills it. */
     abstract private function aiItem(): AiTranslatable;

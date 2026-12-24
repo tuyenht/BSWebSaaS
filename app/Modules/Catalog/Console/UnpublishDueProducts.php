@@ -8,14 +8,15 @@ use App\Modules\Catalog\Actions\UnpublishExpiredProduct;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ConcurrencyError;
+use App\Modules\Tenancy\Context\DueSites;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Console\Command;
 use Throwable;
 
 /**
  * Takes off the website the live products whose end time («Gỡ khỏi website lúc», expires_at) has
- * come, through UnpublishExpiredProduct. The same shape as entries:unpublish-due: per site inside
- * Tenancy::enter, every minute (the product page already answers 404 from that moment, ProductPage),
+ * come, through UnpublishExpiredProduct. The same shape as entries:unpublish-due: only
+ * the websites that have one (DueSites), per site inside Tenancy::enter, every minute (the product page already answers 404 from that moment, ProductPage),
  * due rows found by a partial index on (site_id, expires_at). One product that fails is reported and
  * stays due; a lock conflict leaves that site for the next run.
  */
@@ -27,7 +28,7 @@ final class UnpublishDueProducts extends Command
     #[\Override]
     protected $description = 'Take off the website the products whose end time has come';
 
-    public function handle(Tenancy $tenancy, UnpublishExpiredProduct $unpublisher): int
+    public function handle(Tenancy $tenancy, DueSites $dueSites, UnpublishExpiredProduct $unpublisher): int
     {
         // due rows per batch: each batch is its own short tenant transaction, so its row locks are brief
         $size = max(1, Cast::int($this->option('batch'), 200));
@@ -35,7 +36,7 @@ final class UnpublishDueProducts extends Command
         $failed = 0;
         $deferred = 0;
 
-        foreach ($tenancy->siteIds() as $siteId) {
+        foreach ($dueSites->ids(DueSites::PRODUCTS_UNPUBLISH, now()) as $siteId) {
             $after = 0;
             do {
                 try {

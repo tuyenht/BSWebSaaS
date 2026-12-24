@@ -44,6 +44,9 @@ final class SectionResolver
     /** @var array<string, array{key: string, type: string}|null> memo per "{siteId}:{primaryTaxonomyId}" */
     private array $memo = [];
 
+    /** @var array<string, string> the sections' names, memo per "{siteId}:{language}:{section key}" */
+    private array $labels = [];
+
     public function __construct(
         private readonly CurrentSite $current,
         private readonly ContentSections $sections,
@@ -161,13 +164,24 @@ final class SectionResolver
         return $section !== null && isset($stages[$section]) && in_array((string) $entry->workflow_state, $stages[$section], true);
     }
 
+    /** The name of the section with $key in the current language (ContentSections::labelOf()), read once per request. */
+    public function labelOf(string $key): string
+    {
+        if (! $this->current->hasId()) {
+            return $this->sections->labelOf($key);
+        }
+
+        return $this->labels[$this->current->id().':'.app()->getLocale().':'.$key] ??= $this->sections->labelOf($key);
+    }
+
     /**
-     * Drop the memo so the next lookup reflects categories moved earlier in the SAME request — a
-     * move changes which section a category's posts resolve to.
+     * Drop the memo so the next lookup reflects categories moved, or sections changed, earlier in the
+     * SAME request — a move changes which section a category's posts resolve to.
      */
     public function flush(): void
     {
         $this->memo = [];
+        $this->labels = [];
     }
 
     /**

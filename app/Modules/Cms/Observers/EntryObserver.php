@@ -9,6 +9,7 @@ use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Cms\Support\EntryCoverUsage;
 use App\Modules\Cms\Support\HomePages;
 use App\Modules\Cms\Support\LegalDocumentFiles;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Media\Models\Mediable;
 
 /**
@@ -57,6 +58,12 @@ final class EntryObserver
     public function restored(Entry $entry): void
     {
         EntryCoverUsage::sync($entry);
+    }
+
+    /** Back from the Trash is a post more to its section: refused in one the plan does not give, whichever path asks. */
+    public function restoring(Entry $entry): void
+    {
+        app(SectionWrites::class)->guard($entry);
     }
 
     public function deleting(Entry $entry): void

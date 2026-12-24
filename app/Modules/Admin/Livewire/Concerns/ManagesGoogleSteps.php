@@ -16,11 +16,17 @@ use Livewire\Attributes\Authorize;
  */
 trait ManagesGoogleSteps
 {
-    /** «Đánh dấu đã xong» / «Bỏ đánh dấu» on the sitemap or the see-on-Google task. */
+    /**
+     * «Đánh dấu đã xong» / «Bỏ đánh dấu» on the sitemap or the see-on-Google task. The sitemap task
+     * has neither while the sitemap is off, so a call then changes nothing.
+     */
     #[Authorize('settings.manage')]
     public function markGoogleStep(string $step, bool $done): void
     {
         abort_unless(in_array($step, GoogleSteps::MARKABLE, true), 404);
+        if ($step === 's' && ($this->googleStepsRead()['sitemap'] ?? false) !== true) {
+            return;
+        }
         app(GoogleSteps::class)->mark($step, $done);
     }
 
@@ -75,7 +81,7 @@ trait ManagesGoogleSteps
      * The list as this screen shows it (the settings page follows its draft switches), so the
      * actions check what the member sees.
      *
-     * @return array{state: 'nodom'|'hidden'|'list', domain: string|null, sitemap: bool, done: array{v: bool, s: bool, g: bool, b: bool}, all: bool, n: int, put_away: bool, kept_away: bool}|null
+     * @return array{state: 'nodom'|'hidden'|'list', domain: string|null, sitemap: bool, done: array{v: bool, s: bool, g: bool, b: bool}, s_marked: bool, all: bool, n: int, put_away: bool, kept_away: bool}|null
      */
     protected function googleStepsRead(): ?array
     {

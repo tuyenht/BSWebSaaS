@@ -29,7 +29,7 @@ use LogicException;
  *  1. Each field is checked first and every refusal is said in the user's language, field by field: a
  *     name (or a company's address) of nothing but spaces, no-break spaces, zero-width or other invisible
  *     characters is no name; a tax code is 10 digits, 10-3 for a branch, or 12; the invoice e-mail has
- *     the shape name@domain.tld in plain ASCII.
+ *     the shape name@domain.tld in plain ASCII, one a mail can be sent to (filter_var).
  *  2. The buyer is built with BillingCustomer::forEntry() and only its values are written (the text in
  *     one spelling), never what was typed: the one way typed buyer data reaches billing_accounts
  *     (tests/Arch/BillingAccountWriterTest.php).
@@ -165,7 +165,7 @@ final readonly class SaveBillingAccount
             $errors['invoice_email'] = __('billing.account.email_required');
         } elseif (strlen($email) > self::EMAIL_MAX) {
             $errors['invoice_email'] = __('billing.account.email_too_long', ['max' => self::EMAIL_MAX]);
-        } elseif (preg_match(self::EMAIL, $email) !== 1) {
+        } elseif (preg_match(self::EMAIL, $email) !== 1 || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
             $errors['invoice_email'] = __('billing.account.email_shape');
         }
 

@@ -10,16 +10,18 @@ namespace App\Modules\Admin\Support\Mail;
  * requests and the queue worker between jobs, so nothing here survives into the next request or job.
  *
  *  - via: the outbox the mail goes through (`platform`, the shared one, or `own`, the website's).
- *    When nothing could be set up and the log mailer was forced, the outbox that was meant to send.
+ *    When nothing could be set up and the log mailer was forced (it sends nothing, UnsentTransport),
+ *    the outbox that was meant to send.
  *  - mailer: the mailer apply() made the default (`smtp`, `admin_xoauth2` or `log`). A listener acts
  *    only on a message of that mailer, so a mail on another one (the operator notices' `monitoring`
  *    mailer, a test send's own) is never counted for the website.
  *  - fallbackReason: why the log mailer was forced (`refused_host` or `config`).
  *  - reserved: a place on the website's day was reserved for this mail (counted already).
  *  - guarded: the mail is sent by a queued job under the MailQuota middleware, which can hold it back.
- *  - accountMail: applyPlatform() set it up, for a mail carrying a link or code that acts on the
- *    person's account on every website. SetTenantReplyTo then never adds the website's Reply-To, so
- *    a reply quoting the link or code cannot reach the website's owner.
+ *  - accountMail: applyPlatform() set it up, for a mail about who can sign in (which ones: see there).
+ *    SetTenantReplyTo then never adds the website's Reply-To, so a reply quoting its link or code
+ *    cannot reach the website's owner; and a daily limit of 0 does not hold it back (MailQuotaGate),
+ *    as it has no other outbox to leave through.
  */
 final class MailSendContext
 {

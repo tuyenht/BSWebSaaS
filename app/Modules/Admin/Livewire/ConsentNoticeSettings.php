@@ -750,7 +750,8 @@ final class ConsentNoticeSettings extends Component
 
     /**
      * The newest published words of every language, as the member's own words (the platform's words a
-     * snapshot holds for a blank part read as ''). The next number is read first: a colleague's publish
+     * snapshot holds for a blank part, today's or those of the day it was published, read as ''). The
+     * next number is read first: a colleague's publish
      * between the two reads then makes the number too old, so publishing is refused, never an overwrite.
      *
      * @return array<string, array<string, string>>
