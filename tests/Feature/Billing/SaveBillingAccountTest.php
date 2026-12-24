@@ -3,8 +3,11 @@
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Billing\Actions\SaveBillingAccount;
 use App\Modules\Billing\Exceptions\BillingAccountRefused;
+use App\Modules\Billing\Exceptions\CheckoutRefused;
 use App\Modules\Billing\Support\BillingAccounts;
+use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Billing\BillingCustomer;
@@ -12,7 +15,10 @@ use App\Modules\Shared\Billing\CheckoutRequest;
 use App\Modules\Shared\Billing\CheckoutSession;
 use App\Modules\Shared\Billing\GatewayUnavailable;
 use App\Modules\Shared\Contracts\BillingGateway;
+use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Tests\Fixtures\FakeBillingGateway;
@@ -21,7 +27,8 @@ use Tests\Fixtures\FakeBillingGateway;
  * A customer's invoice details (SaveBillingAccount): checked field by field in plain words, built through
  * BillingCustomer::forEntry() so only one spelling is stored, the gateway asked outside any transaction,
  * then added — or, when the customer already has an account at this gateway (saved before, or by a save
- * that won the race), loaded and changed in place. Platform staff with platform.billing.manage only.
+ * that won the race), loaded and changed in place. Platform staff with platform.billing.manage save any
+ * customer's; the customer's account owner saves its own, from one of its websites.
  */
 
 beforeEach(function (): void {
@@ -315,4 +322,128 @@ it('is for staff with platform.billing.manage only; support and billing staff ma
         expect(fn () => app(BillingAccounts::class)->find($who, 'TENANT0000000000000000001'))->toThrow(AuthorizationException::class);
     }
     expect(app(BillingAccounts::class)->find($billing, 'TENANT0000000000000000009'))->toBeNull();
+});
+
+const BACC_SITE = 'SITEA000000000000000000001';
+
+/** The platform switch that lets customers pay, on until the test ends. */
+function baccSwitchOn(): void
+{
+    DB::table('platform_settings')->where('group_name', 'billing')->where('key', CheckoutSwitch::KEY)->delete();
+    DB::table('platform_settings')->insert(['group_name' => 'billing', 'key' => CheckoutSwitch::KEY, 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]);
+}
+
+/** A member of website 1 on $template, who is the account owner of customer 1. */
+function baccAccountOwner(string $template = 'owner'): User
+{
+    $user = blockLibraryUser(1, $template);
+    DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['owner_user_id' => $user->getKey()]);
+
+    return $user;
+}
+
+describe('saved by the customer', function (): void {
+    beforeEach(function (): void {
+        baccSwitchOn();
+    });
+
+    afterEach(function (): void {
+        DB::table('platform_settings')->where('group_name', 'billing')->where('key', CheckoutSwitch::KEY)->delete();
+    });
+
+    it('adds, then changes, the account of the website\'s customer and names the owner', function (): void {
+        $owner = baccAccountOwner();
+        $save = app(SaveBillingAccount::class);
+
+        $first = $save->forCustomer($owner, BACC_SITE, baccInput(['tenant_id' => 2, 'gateway' => 'whmcs']));
+        // from the customer's other website, where the owner holds the right too: the same account
+        app(Tenancy::class)->enter(2, fn () => grantRole($owner, 'owner', ['billing.manage']));
+        app(TeamContext::class)->forget();
+        $second = $save->forCustomer($owner->fresh(), 'SITEB000000000000000000001', baccInput(['invoice_email' => 'hoadon@anvinh.test']));
+
+        expect($first['created'])->toBeTrue()
+            ->and($second)->toBe(['created' => false, 'changed' => ['invoice_email']])
+            ->and(DB::table('billing_accounts')->pluck('tenant_id')->all())->toBe([1])
+            ->and(baccStored())->toMatchArray(['gateway' => 'self', 'tax_code' => '0101234567', 'invoice_email' => 'hoadon@anvinh.test']);
+
+        $trail = AuditLog::query()->where('action', 'like', 'billing.account.%')->orderBy('id')->get(['actor_id', 'action', 'meta']);
+        expect($trail->pluck('action')->all())->toBe(['billing.account.created', 'billing.account.updated'])
+            ->and($trail->pluck('actor_id')->unique()->values()->all())->toBe([$owner->getKey()])
+            ->and(json_encode($trail->pluck('meta')->all()))->not->toContain('An Vinh')->not->toContain('0101234567')->not->toContain('@');
+    });
+
+    it('refuses everyone but the account owner holding the billing right', function (): void {
+        $owner = baccAccountOwner();
+        $second = blockLibraryUser(1, 'owner');
+        $refused = [
+            'another member on the owner role' => $second,
+            'a member given billing.manage' => blockLibraryUser(1, 'accountant', ['billing.manage']),
+            'the website\'s admin' => blockLibraryUser(1, 'admin'),
+            'no member' => User::factory()->create(),
+            'staff' => baccStaff(),
+        ];
+        foreach ($refused as $who) {
+            expect(fn () => app(SaveBillingAccount::class)->forCustomer($who, BACC_SITE, baccInput()))->toThrow(AuthorizationException::class);
+        }
+        expect(fn () => app(SaveBillingAccount::class)->forCustomer($owner, 'SITEZ000000000000000000001', baccInput()))->toThrow(AuthorizationException::class);
+
+        // the account owner whose role on the website does not hold the right
+        $editor = baccAccountOwner('editor');
+        expect(fn () => app(SaveBillingAccount::class)->forCustomer($editor, BACC_SITE, baccInput()))->toThrow(AuthorizationException::class)
+            ->and(DB::table('billing_accounts')->count())->toBe(0)
+            ->and($this->gateway->customers)->toBe([]);
+    });
+
+    it('refuses the owner of another customer, whatever right is held on the website', function (): void {
+        baccAccountOwner();
+        $other = blockLibraryUser(1, 'accountant', ['billing.manage']);
+        DB::connection('pgsql_admin')->table('tenants')->insert([
+            'ulid' => 'TENANT0000000000000000002', 'name' => 'T2', 'settings' => '{}', 'owner_user_id' => $other->getKey(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        expect(fn () => app(SaveBillingAccount::class)->forCustomer($other, BACC_SITE, baccInput()))->toThrow(AuthorizationException::class)
+            ->and(DB::table('billing_accounts')->count())->toBe(0);
+    });
+
+    it('waits for the platform switch', function (): void {
+        $owner = baccAccountOwner();
+        DB::table('platform_settings')->where('group_name', 'billing')->where('key', CheckoutSwitch::KEY)->update(['value' => 'false']);
+
+        expect(fn () => app(SaveBillingAccount::class)->forCustomer($owner, BACC_SITE, baccInput()))->toThrow(CheckoutRefused::class, CheckoutRefused::CHECKOUT_OFF)
+            ->and(DB::table('billing_accounts')->count())->toBe(0);
+    });
+
+    it('refuses a support session', function (): void {
+        $owner = baccAccountOwner();
+        $session = app('session')->driver();
+        request()->setLaravelSession($session);
+        auth()->login($owner);
+        app(SupportSession::class)->start(User::factory()->create(), $owner, 1, 'Hỗ trợ kiểm tra thanh toán', now()->addMinutes(30));
+        app()->rebinding('request', function ($app, Request $request) use ($session): void {
+            if (! $request->hasSession()) {
+                $request->setLaravelSession($session);
+            }
+        });
+
+        expect(fn () => app(SaveBillingAccount::class)->forCustomer($owner, BACC_SITE, baccInput()))->toThrow(AuthorizationException::class, __('admin.support.locked'))
+            ->and(DB::table('billing_accounts')->count())->toBe(0);
+    });
+
+    it('refuses to run inside a transaction, leaving the caller\'s website as it was', function (): void {
+        $owner = baccAccountOwner();
+
+        app(Tenancy::class)->enter(1, function () use ($owner): void {
+            expect(fn () => app(SaveBillingAccount::class)->forCustomer($owner, BACC_SITE, baccInput()))->toThrow(LogicException::class)
+                ->and(app(CurrentSite::class)->hasId())->toBeTrue();
+        });
+        expect(DB::table('billing_accounts')->count())->toBe(0);
+    });
+
+    it('refuses a bad field as staff are refused', function (): void {
+        $owner = baccAccountOwner();
+
+        expect(fn () => app(SaveBillingAccount::class)->forCustomer($owner, BACC_SITE, baccInput(['tax_code' => '123'])))
+            ->toThrow(ValidationException::class, __('billing.account.tax_code_shape'))
+            ->and($this->gateway->customers)->toBe([]);
+    });
 });

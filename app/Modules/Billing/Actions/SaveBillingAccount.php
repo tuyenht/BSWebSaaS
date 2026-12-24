@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Actions;
 
 use App\Modules\Billing\Exceptions\BillingAccountRefused;
+use App\Modules\Billing\Exceptions\CheckoutRefused;
 use App\Modules\Billing\Support\BillingAccess;
 use App\Modules\Billing\Support\Catalog;
 use App\Modules\Identity\Models\User;
@@ -23,8 +24,9 @@ use LogicException;
 /**
  * A customer's invoice details at the bound payment gateway (billing_accounts, billing-pricing-spec §2.2 e,
  * §13.3): who the e-invoices are made out to — a person, or a company with its tax code and address — and
- * the e-mail they go to. Today for platform staff holding `platform.billing.manage`; the customer's own
- * form comes with its screen.
+ * the e-mail they go to. handle() is for platform staff holding `platform.billing.manage`; forCustomer() for
+ * the account owner of the customer, from one of its websites. One account serves every website of the
+ * customer, so what is saved here is on the later invoices of all of them. Both save the same way:
  *
  *  1. Each field is checked first and every refusal is said in the user's language, field by field: a
  *     name (or a company's address) of nothing but spaces, no-break spaces, zero-width or other invisible
@@ -70,7 +72,7 @@ final readonly class SaveBillingAccount
     /** A character a reader sees: not a space of any kind, not a control, format (zero-width) or combining mark. */
     private const string VISIBLE = '/[^\s\p{Z}\p{Cc}\p{Cf}\p{M}]/u';
 
-    public function __construct(private BillingAccess $access, private BillingGateway $gateway) {}
+    public function __construct(private BillingAccess $access, private BillingGateway $gateway, private OpenCheckout $checkout) {}
 
     /**
      * @param  array<string, mixed>  $input  buyer_kind (person|company), buyer_name, tax_code, address, invoice_email
@@ -83,16 +85,56 @@ final readonly class SaveBillingAccount
     public function handle(User $actor, string $tenantUlid, array $input): array
     {
         $this->access->authorize($actor);
-
-        if (DB::transactionLevel() > 0) {
-            throw new LogicException('Saving a billing account asks the payment gateway: call it outside any database transaction.');
-        }
+        self::outsideTransaction();
 
         $tenantId = DB::table('tenants')->where('ulid', $tenantUlid)->whereNull('deleted_at')->value('id');
         if (! is_numeric($tenantId)) {
             throw new BillingAccountRefused(BillingAccountRefused::CUSTOMER_NOT_FOUND);
         }
 
+        return $this->save($actor, (int) $tenantId, $tenantUlid, $input);
+    }
+
+    /**
+     * The same details saved by the customer itself, from its website $siteUlid: whoever may pay for that
+     * website (OpenCheckout::authorizedSite: never in a support session, `billing.manage` on the website, the
+     * platform switch on) AND is the account owner of the customer (tenants.owner_user_id). A member the owner
+     * gave `billing.manage` pays and reads but does not change who the invoices are made out to, and neither do
+     * staff here (handle() is theirs). The customer is the website's, never named by the caller.
+     *
+     * The support session is read from the request, which a queued job does not have: a caller that queues this
+     * refuses the support session itself, before queueing.
+     *
+     * @param  array<string, mixed>  $input  as handle()
+     * @return array{created: bool, changed: list<string>} as handle()
+     *
+     * @throws AuthorizationException
+     * @throws CheckoutRefused checkout_off · site_not_found (staff)
+     * @throws ValidationException a field refused, with its reason
+     * @throws BillingAccountRefused gateway_unavailable · gateway_conflict · invalid (textForCustomer())
+     */
+    public function forCustomer(User $actor, string $siteUlid, array $input): array
+    {
+        // first: the authorization enters the website's tenancy, which would clear a caller's own
+        self::outsideTransaction();
+        $site = $this->checkout->authorizedSite($actor, $siteUlid);
+
+        $customer = DB::table('tenants')->where('id', $site['tenant'])->where('owner_user_id', $actor->getKey())->whereNull('deleted_at')->value('ulid');
+        if (! is_string($customer)) {
+            throw new AuthorizationException;
+        }
+
+        return $this->save($actor, $site['tenant'], $customer, $input);
+    }
+
+    /**
+     * Steps 1 to 4 of the class, once $actor may save the details of customer $tenantId.
+     *
+     * @param  array<string, mixed>  $input
+     * @return array{created: bool, changed: list<string>}
+     */
+    private function save(User $actor, int $tenantId, string $tenantUlid, array $input): array
+    {
         $customer = self::buyer($tenantUlid, $input);
 
         try {
@@ -102,7 +144,7 @@ final readonly class SaveBillingAccount
         }
 
         try {
-            return DB::transaction(fn (): array => $this->write($actor, (int) $tenantId, $tenantUlid, $clientRef, $customer));
+            return DB::transaction(fn (): array => $this->write($actor, $tenantId, $tenantUlid, $clientRef, $customer));
         } catch (QueryException $e) {
             if (($e->errorInfo[0] ?? null) === '23514') {
                 throw new BillingAccountRefused(BillingAccountRefused::INVALID, $e);
@@ -252,6 +294,13 @@ final readonly class SaveBillingAccount
         Catalog::audit($actor, 'billing.account.updated', ['customer' => $tenantUlid, 'gateway' => $gateway, 'fields' => $changed]);
 
         return ['created' => false, 'changed' => $changed];
+    }
+
+    private static function outsideTransaction(): void
+    {
+        if (DB::transactionLevel() > 0) {
+            throw new LogicException('Saving a billing account asks the payment gateway: call it outside any database transaction.');
+        }
     }
 
     /** $value in the spelling BillingCustomer keeps (each run of control characters one space, no space at either end); blank or not text is null. */
