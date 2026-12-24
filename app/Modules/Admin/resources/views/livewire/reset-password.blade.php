@@ -1,6 +1,7 @@
 {{-- Board c-dat-lai-mat-khau: a link that holds shows the form; one that does not says why, with no
      form, and offers the next step; «Gửi liên kết mới» ends on «Kiểm tra hộp thư»; a password set ends
-     on «Đã đặt mật khẩu mới», with the sign-in accounts still linked and where to unlink them. --}}
+     on «Đã đặt mật khẩu mới», with the sign-in accounts still linked and where to unlink them, or,
+     where the sign-in page is closed to the person, with why and what to do next. --}}
 @php
     $plane = \App\Modules\Admin\Support\AdminPlane::class;
     $sub = match ($state) {
@@ -10,7 +11,7 @@
     };
     // the green box: a password set, or a new link on its way
     [$okIcon, $okHead, $okText] = match ($state) {
-        'done' => ['ri-checkbox-circle', __('auth.reset_done'), __('auth.reset_done_next')],
+        'done' => ['ri-checkbox-circle', __('auth.reset_done'), $closed === null ? __('auth.reset_done_next') : __('auth.reset_done_everywhere')],
         'sent' => ['ri-mail-check', __('auth.reset_sent_head'), __('auth.reset_sent_text', ['email' => $masked, 'minutes' => $minutes])],
         default => ['', '', ''],
     };
@@ -101,12 +102,23 @@
                     <p class="rp-hint">{{ $tipBefore }}<span class="rp-path">{{ __('admin.account.title') }} › {{ __('admin.account.tab_linked') }}</span>{{ $tipAfter }}</p>
                 </div>
             @endif
-            <div class="rp-acts">
-                <a href="{{ $plane::route('login') }}" class="auth-submit" style="text-decoration:none">
-                    <x-bs-admin::icon name="ri-login-box" />
-                    <span>{{ __('auth.sign_in') }}</span>
-                </a>
-            </div>
+            @if ($closed !== null)
+                <x-bs-admin::auth-alert tone="warn" :icon="$closed === 'website' ? 'ri-pause-circle' : 'ri-wifi-off'" :head="__('auth.reset_closed_head')" style="margin-top:12px">{{ __('auth.reset_closed_'.$closed) }}</x-bs-admin::auth-alert>
+                <div class="rp-box">
+                    <b id="rp-next">{{ __('auth.next_steps') }}</b>
+                    <ol class="rp-steps" aria-labelledby="rp-next">
+                        <li>{{ __('auth.reset_closed_'.$closed.'_step') }}</li>
+                        @include('admin::livewire.partials.step-with-support', ['text' => __('auth.reset_closed_'.$closed.'_support')])
+                    </ol>
+                </div>
+            @else
+                <div class="rp-acts">
+                    <a href="{{ $plane::route('login') }}" class="auth-submit" style="text-decoration:none">
+                        <x-bs-admin::icon name="ri-login-box" />
+                        <span>{{ __('auth.sign_in') }}</span>
+                    </a>
+                </div>
+            @endif
         </div>
     @elseif ($state === 'dead')
         @php

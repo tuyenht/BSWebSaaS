@@ -57,6 +57,12 @@ function nmOpen(string $token): mixed
     return Livewire::withQueryParams(['token' => $token])->test(NotMe::class);
 }
 
+/** The page without the comments Livewire puts around a condition or a loop. */
+function nmPlain(mixed $page): string
+{
+    return (string) preg_replace('/<!--.*?-->/s', '', (string) $page->html());
+}
+
 it('only reads when the link opens, and says what the button will do', function (): void {
     [$user, $token] = nmMoved();
 
@@ -134,11 +140,16 @@ it('answers a second press of the same link, from a page opened before, like any
     expect($user->fresh()->password)->toBe($password);
 });
 
-it('says the same of a wrong, a used, a late and a missing link, with support beside it', function (Closure $link): void {
+it('says the same of a wrong, a used, a late and a missing link: ask for a new password first, then support', function (Closure $link): void {
     nmOpen($link())->assertSet('state', 'dead')->assertSet('token', '')
-        ->assertSee('Chưa lấy lại được tài khoản')
+        ->assertSee('Liên kết này không còn dùng được')->assertSee('Có thể tài khoản đã về địa chỉ cũ')
         ->assertSee('Liên kết này sai, đã được dùng, hoặc đã quá 72 giờ.')
-        ->assertSee('hotro@nentang.test')->assertSee('Về trang đăng nhập')
+        ->assertSee('rồi mất mạng, hoặc đã mở liên kết ở thẻ khác')
+        // first «Quên mật khẩu» with the earlier address, then support
+        ->assertSeeInOrder(['Làm tiếp', '<li>Mở trang đăng nhập', '<b>địa chỉ email cũ</b>', '<li>Không nhận được thư', 'href="mailto:hotro@nentang.test"', ', kèm địa chỉ email cũ.</li>'], false)
+        ->assertSeeHtml('href="'.route('admin.password.request').'" class="auth-submit"')->assertSee('Quên mật khẩu — nhận liên kết mới')
+        ->assertSee('Về trang đăng nhập')
+        ->assertDontSee('Liên hệ hỗ trợ')->assertDontSeeHtml('auth-alert--error')
         ->assertDontSee('notme.example.com')
         ->call('block')->assertSet('state', 'dead')->assertNoRedirect();
 })->with([
@@ -243,7 +254,7 @@ it('does nothing on a second press while the browser is on its way to the reset 
     $page = nmOpen($token)->call('block')->assertRedirect();
     $password = $user->fresh()->password;
 
-    $page->call('block')->assertSet('state', 'ask')->assertDontSee('Liên kết không dùng được');
+    $page->call('block')->assertSet('state', 'ask')->assertDontSee('Liên kết này không còn dùng được');
     expect($user->fresh()->password)->toBe($password);
 });
 
@@ -262,4 +273,12 @@ it('works on a website for a member and stays inside that website', function ():
         $to = (string) (nmOpen($token)->call('block')->effects['redirect'] ?? '');
         expect((string) parse_url($to, PHP_URL_PATH))->toBe('/admin/reset-password');
     });
+});
+
+it('names each way to reach support in the step, and none when the platform has none', function (): void {
+    config(['support.mailbox' => 'hotro@nentang.test', 'support.phone' => '0909 123 456', 'support.zalo' => '0909123456']);
+    expect(nmPlain(nmOpen('')))->toContain('liên hệ hỗ trợ <a href="tel:0909123456">0909 123 456</a>, <a href="https://zalo.me/0909123456">Zalo 0909123456</a>, <a href="mailto:hotro@nentang.test">hotro@nentang.test</a>, kèm');
+
+    config(['support.mailbox' => '', 'support.phone' => '', 'support.zalo' => '', 'mail.from.address' => '']);
+    expect(nmPlain(nmOpen('')))->toContain('liên hệ hỗ trợ, kèm địa chỉ email cũ.</li>')->not->toContain(':contact');
 });

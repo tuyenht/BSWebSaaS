@@ -319,10 +319,11 @@ it('ends with the new password', function (): void {
     $ulid = siInvite(1, $user, 'ngoc@khach.example.com');
     $page = siTakenBack($user);
 
-    $page->set('password', SI_PASSWORD)->set('password_confirmation', SI_PASSWORD)->call('resetPassword')->assertHasNoErrors()->assertRedirect();
+    $page->set('password', SI_PASSWORD)->set('password_confirmation', SI_PASSWORD)->call('resetPassword')->assertHasNoErrors()
+        ->assertSet('done', true)->assertSet('invitations', [])->assertDontSee('ngoc@khach.example.com');
     expect(session()->has(SentInvitations::GRANT))->toBeFalse();
 
-    $page->call('withdrawInvitation', $ulid)->assertSet('invitations.0.state', 'failed');
+    $page->call('withdrawInvitation', $ulid)->assertSet('invitations', []);
     expect(siRow($ulid)->revoked_at)->toBeNull();
 });
 

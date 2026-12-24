@@ -13,6 +13,7 @@ use App\Modules\Admin\Support\EmailChangeReversals;
 use App\Modules\Admin\Support\EmailReversalOutcome;
 use App\Modules\Admin\Support\SentInvitations;
 use App\Modules\Admin\Support\SignedInDevices;
+use App\Modules\Admin\Support\SignInPages;
 use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
@@ -37,7 +38,9 @@ use Throwable;
  * reset page with the reset token that step made, and sets a new password there like after any reset
  * link; someone who is no longer a member of this website is told to do that on one they belong to, as
  * the reset page here would refuse them. When the address could not go back, the page sends them to
- * support. A wrong, used or late link, on opening or on the press, is one and the same answer.
+ * support. A wrong, used or late link, on opening or on the press, is one and the same answer: the account
+ * may be back already, so «Quên mật khẩu» with the earlier address comes first and support second. Where
+ * this website's sign-in pages do not open (SignInPages), support is the only step.
  *
  * Whatever sign-in the browser still holds, stale or good, stops neither the page nor its updates
  * (AccountRecoveryPages). It ends with the press that takes the account back, whoever is signed in, so the
@@ -189,6 +192,7 @@ final class NotMe extends Component
             'hours' => EmailChangeReversals::TTL_HOURS,
             'lookback' => EmailChangeReversals::LOOKBACK_HOURS,
             'support' => SupportChannels::links(),
+            'signInOpen' => $this->state === 'dead' && app(SignInPages::class)->closedBy() === null,
         ]);
         $view->title($title);
 

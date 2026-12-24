@@ -12,6 +12,7 @@ use App\Modules\Admin\Support\SupportSessions;
 use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\EmailChangeReversal;
+use App\Modules\Identity\Models\SocialIdentity;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Models\Invitation;
@@ -315,7 +316,7 @@ it('leaves the sign-in alone when the page opens, for «Đúng là tôi đổi»
     // used from another browser since this page opened
     app(EmailChangeReversals::class)->use($token);
     expect(rpState(rpPress($this, $sid, $page, $url, 'block')))->toBe('dead');
-    rpGet($this, $sid, rpUrl('website', '/email/not-me?token='.str_repeat('a', 64)))->assertSee('Liên kết không dùng được');
+    rpGet($this, $sid, rpUrl('website', '/email/not-me?token='.str_repeat('a', 64)))->assertSee('Liên kết này không còn dùng được');
     rpGet($this, $sid, 'http://a.test/admin/account')->assertOk();
 });
 
@@ -439,6 +440,44 @@ it('answers on a website that is not open, and opens nothing else there', functi
         rpGet($this, rpNextSid($done), 'http://a.test/admin/login')->assertForbidden();
     }
 })->with(['paused', 'suspended']);
+
+it('says after the new password whether the sign-in page opens there, and shows the way to it only then', function (string $status, string $ip, ?string $why): void {
+    $member = rpPerson('quan');
+    SocialIdentity::query()->create(['user_id' => $member->id, 'provider' => 'google', 'sub' => 'sub-'.$member->ulid, 'email' => 'q@gmail.example.com'])
+        ->forceFill(['created_at' => now()->subYear(), 'updated_at' => now()->subYear()])->saveQuietly();
+    rpLimit(['203.0.113.0/24']);
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => $status]);
+
+    $done = rpTakeBack($this, Str::random(40), 'website', rpMoved($member), $ip);
+    $html = (string) $done->assertOk()->json('components.0.effects.html');
+    $answers = array_map(fn (string $path): int => rpGet($this, rpNextSid($done), 'http://a.test/admin'.$path, $ip)->status(), ['/login', '/forgot-password']);
+    $dead = (string) rpGet($this, Str::random(40), rpUrl('website', '/email/not-me?token='.str_repeat('a', 64)), $ip)->assertOk()->getContent();
+
+    expect(Hash::check(RP_PASSWORD, (string) $member->fresh()->password))->toBeTrue()
+        ->and($html)->toContain('Đã đặt mật khẩu mới')->toContain('Mật khẩu đã được đặt lại.')
+        ->and($dead)->toContain('Liên kết này không còn dùng được')->toContain('hotro@nentang.test')
+        // what the pages say is what the sign-in pages do
+        ->and($answers)->toBe($why === null ? [200, 200] : [403, 403]);
+    if ($why === null) {
+        expect($html)->toContain('href="http://a.test/admin/login" class="auth-submit"')->toContain('Google')
+            ->not->toContain('Chưa đăng nhập được ở website này')
+            ->and($dead)->toContain('Quên mật khẩu — nhận liên kết mới')->toContain('Mở trang đăng nhập');
+
+        return;
+    }
+    expect($html)->toContain('Mật khẩu mới dùng cho mọi website bạn đang tham gia.')->toContain('Chưa đăng nhập được ở website này')->toContain($why)
+        ->toContain('Làm tiếp')->toContain('hotro@nentang.test')
+        ->not->toContain('class="auth-submit"')->not->toContain('Google')->not->toContain('Vui lòng đăng nhập.')
+        // no way on that ends on a refusal, and nothing about an account
+        ->and($dead)->not->toContain('Quên mật khẩu — nhận liên kết mới')->not->toContain('Mở trang đăng nhập')->not->toContain('@recovery');
+})->with([
+    'open' => ['active', '203.0.113.5', null],
+    'paused as idle' => ['paused', '203.0.113.5', null],
+    'suspended' => ['suspended', '203.0.113.5', 'Website này đang tạm ngưng nên trang đăng nhập của nó chưa mở.'],
+    'archived' => ['archived', '203.0.113.5', 'Website này đang tạm ngưng nên trang đăng nhập của nó chưa mở.'],
+    'from another network' => ['active', RP_OUTSIDE, 'và mạng bạn đang dùng không nằm trong số đó.'],
+    'suspended, from another network' => ['suspended', RP_OUTSIDE, 'Website này đang tạm ngưng nên trang đăng nhập của nó chưa mở.'],
+]);
 
 it('withdraws an invitation the account sent, on a closed website and from a refused address, in this browser alone', function (): void {
     $member = rpPerson('quan');

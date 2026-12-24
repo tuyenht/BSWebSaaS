@@ -7,6 +7,7 @@ use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
 use App\Modules\Admin\Livewire\Concerns\WithdrawsSentInvitations;
 use App\Modules\Admin\Support\ClientAddress;
 use App\Modules\Admin\Support\SentInvitations;
+use App\Modules\Admin\Support\SignInPages;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passwords\OwnerInvites;
@@ -76,7 +77,8 @@ use LogicException;
  * A reset ends on this page: it is done, and which sign-in accounts (Google, Facebook…) stay linked,
  * as a reset unlinks none. The list is read once, for the account whose token was just spent, and
  * holds each provider's name and the month it was linked, no address and no id; it lives in this page alone, so opening the link again shows a
- * dead link and no list.
+ * dead link and no list. Where this website's sign-in pages do not open for the person (SignInPages), the
+ * page says why and what to do instead, with no way to sign in and no list.
  */
 #[Layout('admin::layouts.auth')]
 final class ResetPassword extends Component
@@ -512,6 +514,8 @@ final class ResetPassword extends Component
             'dead' => __('auth.reset_dead_title'),
         };
 
+        $closed = $state === 'done' ? app(SignInPages::class)->closedBy() : null;
+
         $view = view('admin::livewire.reset-password', [
             'state' => $state,
             'title' => $title,
@@ -519,7 +523,8 @@ final class ResetPassword extends Component
             'minutes' => app(ResetLinks::class)->minutes(),
             'minLength' => Cast::int(PasswordRule::defaults()->appliedRules()['min'], 10),
             'offerResend' => $this->mayOfferResend(),
-            'providers' => array_intersect_key(self::linkableProviders(), $this->stillLinked),
+            'closed' => $closed,
+            'providers' => $closed === null ? array_intersect_key(self::linkableProviders(), $this->stillLinked) : [],
         ]);
         $view->title($title);
 
