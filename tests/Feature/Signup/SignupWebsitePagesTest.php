@@ -195,6 +195,9 @@ it('runs steps 3 and 4: the account and website made, 4a while it runs, 4b once 
     $tenant = Tenant::query()->where('owner_user_id', $user->id)->sole();
     wpNoIds($ready, $user->id, (int) $tenant->id, (int) Site::query()->where('tenant_id', $tenant->id)->sole()->id);
 
+    // the browser follows the form's redirect only to an origin the page's policy names
+    expect((string) $ready->headers->get('Content-Security-Policy'))->toContain("form-action 'self' https://tanphat.platform.test");
+
     $away = wpSend('POST', '/dang-ky/vao-quan-tri')->assertStatus(303);
     expect((string) $away->headers->get('Location'))->toStartWith('https://tanphat.platform.test/admin/signup/enter?token=');
 });
@@ -357,6 +360,7 @@ it('offers the one-time sign-in only on 4b, and the website’s own sign-in page
 
     // half an hour after the account was made: the link from the start
     $this->travel(SignupHandoff::ISSUE_MINUTES + 1)->minutes();
+    expect((string) wpPage()->headers->get('Content-Security-Policy'))->toContain("form-action 'self'")->not->toContain('platform.test');
     expect(wpPage()->getContent())->not->toContain('action="'.route('signup.handoff').'"')
         ->toContain('href="https://tanphat.platform.test/admin/login"');
 });

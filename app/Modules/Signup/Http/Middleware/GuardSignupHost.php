@@ -36,8 +36,8 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  * when it is built, so the name is switched for this request and put back afterwards, whatever
  * happens; the session config (Secure, path, Domain) is read per request and restored the same way.
  *
- * A page that offers Google names where its form may lead (FORM_TARGETS): its content policy is the strict
- * one with those origins added to form-action.
+ * A page whose form ends on another host names where it may lead (FORM_TARGETS): its content policy is the
+ * strict one with those origins added to form-action.
  *
  * Laravel names the XSRF cookie itself, so the one it sets is renamed on the way out. Its value is
  * only ever read back from the X-XSRF-TOKEN header, which does not depend on the cookie's name.
@@ -52,7 +52,8 @@ final readonly class GuardSignupHost
 {
     /**
      * On the request: the origins the page's own form may lead to besides this host (list<string>), for a
-     * page with «Tiếp tục với Google». Browsers hold the redirects after a form post to form-action too.
+     * page with «Tiếp tục với Google» and for «Mở trang quản trị», which ends on the new website. Browsers
+     * hold the redirects after a form post to form-action too.
      */
     public const string FORM_TARGETS = 'signup.form_targets';
 
