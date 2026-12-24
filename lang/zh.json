@@ -2662,6 +2662,8 @@
     "admin.members.bulk_clear": "取消选择",
     "admin.members.bulk_skip": "跳过 :n 人::names。",
     "admin.members.bulk_sc_err_needs_limits": "未保存任何内容：你只能在部分分类中工作，因此不能把此角色分配给未限制分类的人（:names）。请逐个打开并先为他们选择分类。",
+    "admin.members.bulk_gone": "未更改任何人的角色：:name 已不是本网站的成员。其他人仍处于选中状态，请重新更改他们的角色。",
+    "admin.members.bulk_raised": "未更改任何人的角色：:names 现在与您同级或更高。再次保存即可更改其他人的角色。",
     "admin.members.skip_you": ":name(你自己)",
     "admin.members.skip_level": ":name(与你同级或更高)",
     "admin.members.sel_all": "全选",
