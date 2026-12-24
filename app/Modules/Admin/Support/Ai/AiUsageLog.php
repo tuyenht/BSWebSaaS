@@ -32,7 +32,7 @@ final readonly class AiUsageLog
     public const int PAGE = 20;
 
     /** The kinds of work with a name (lang `admin.pu.kind.*`), in the order the filter lists them. */
-    public const array KINDS = [AiTask::Translate->value, AiTask::SeoPair->value];
+    public const array KINDS = [AiTask::Translate->value, AiTask::SeoPair->value, AiTask::WritePost->value];
 
     public const string OTHER = 'other';
 

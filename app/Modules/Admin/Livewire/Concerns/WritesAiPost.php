@@ -8,16 +8,17 @@ use App\Modules\Admin\Support\Ai\AiPostDrafts;
 use App\Modules\Admin\Support\Ai\AiPostDraftStatus;
 use App\Modules\Shared\Support\Cast;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\On;
 
 /**
  * The draft step of the writing panel: stopping, going on, writing one row anew, choosing what goes into the
  * post, and clearing the draft. Each names the draft and the run the person was shown, and what spends words the
  * state it was pressed at ($at, AiPostWriter::mayStart()); AiPostDrafts asks who may and what is left of the words.
  *
- *  - The browser says which parts and which title were chosen, never a text: insert() reads the draft again and
- *    hands its texts over in one browser event, `ai-writer-insert`. They are raw strings; whoever puts them
- *    into the post escapes them. Nothing here changes a post.
+ *  - No text goes through the browser: the event `ai-writer-insert` names the draft's state, the parts and the
+ *    title chosen, and the editor reads the texts itself (PutsAiDraftIntoForm). Nothing here changes a post.
  *  - A part the post already holds is asked about first, and nothing is handed over before the answer.
+ *  - A part counts as put in ($inserted) only once the editor says so, with `ai-writer-inserted`.
  *
  * @phpstan-import-type View from AiPostDrafts as DraftView
  */
@@ -43,9 +44,17 @@ trait WritesAiPost
     #[Locked]
     public bool $thenShut = false;
 
-    /** @var list<string> the parts of this run handed over to the post */
+    /** @var list<string> the parts of this run the editor has put into the post */
     #[Locked]
     public array $inserted = [];
+
+    /** @var array{no: int, parts: list<string>, shut: bool}|null what the editor was asked to put in and has not answered yet */
+    #[Locked]
+    public ?array $handed = null;
+
+    /** Counts the times the editor was asked: an answer to an earlier one says nothing. */
+    #[Locked]
+    public int $handNo = 0;
 
     public function stop(): void
     {
@@ -147,6 +156,35 @@ trait WritesAiPost
         $this->shown = false;
     }
 
+    /** The editor's answer: the parts it put in, and those it kept because they changed in the page meanwhile. */
+    #[On('ai-writer-inserted')]
+    public function wereInserted(mixed $no = null, mixed $done = null, mixed $kept = null): void
+    {
+        $handed = $this->handed;
+        if ($handed === null || $no !== $handed['no']) {
+            return;
+        }
+        $this->handed = null;
+        $among = static fn (mixed $parts): array => array_values(array_intersect($handed['parts'], array_filter(Cast::arr($parts), is_string(...))));
+        [$done, $kept] = [$among($done), $among($kept)];
+        $this->inserted = array_values(array_intersect(self::PARTS, [...$this->inserted, ...$done]));
+        $left = array_values(array_diff($handed['parts'], $done, $kept));
+        $this->say(implode(' ', array_filter([
+            $kept === [] ? '' : Cast::string(__('entries.write_ai.insert_kept', ['parts' => self::partNames($kept)])),
+            $left === [] ? '' : Cast::string(__('entries.write_ai.insert_failed', ['parts' => self::partNames($left)])),
+        ])));
+        if ($handed['shut'] && $kept === [] && $left === []) {
+            $this->shut();
+        }
+    }
+
+    /** The editor took a part back out: it is no longer in the post. */
+    #[On('ai-writer-undone')]
+    public function wasUndone(mixed $part = null): void
+    {
+        $this->inserted = array_values(array_filter($this->inserted, static fn (string $in): bool => $in !== $part));
+    }
+
     /**
      * @param  DraftView  $draft
      * @param  array<string, string>  $put  how each part goes in: replace · append
@@ -155,21 +193,17 @@ trait WritesAiPost
     {
         $parts = [];
         foreach ($put as $part => $mode) {
-            $parts[$part] = ['mode' => $mode, 'value' => match ($part) {
-                'title' => $draft['titles'][$this->chosenTitle($draft)],
-                'excerpt' => $draft['excerpt'],
-                default => array_values(array_map(
-                    static fn (array $row): array => ['heading' => $row['heading'], 'part' => $row['part'], 'blocks' => $row['blocks']],
-                    array_filter($draft['rows'], static fn (array $row): bool => $row['written']),
-                )),
-            }];
+            $parts[$part] = ['mode' => $mode] + ($part === 'title' ? ['at' => $this->chosenTitle($draft)] : []);
         }
-        $this->dispatch('ai-writer-insert', post: $this->ulid, locale: $this->locale, draft: $draft['ulid'], run: $draft['run'], parts: $parts);
-        $this->inserted = array_values(array_intersect(self::PARTS, [...$this->inserted, ...array_keys($parts)]));
         $this->say('');
-        if ($shut) {
-            $this->shown = false;
-        }
+        $this->handed = ['no' => ++$this->handNo, 'parts' => array_keys($parts), 'shut' => $shut];
+        $this->dispatch('ai-writer-insert', no: $this->handNo, draft: self::state($draft), parts: $parts);
+    }
+
+    /** @param  list<string>  $parts */
+    private static function partNames(array $parts): string
+    {
+        return implode(', ', array_map(static fn (string $part): string => mb_strtolower(Cast::string(__('entries.write_ai.part_'.$part))), $parts));
     }
 
     /**

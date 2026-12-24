@@ -20,9 +20,10 @@ const key = (name, extra = {}) => on({ type: 'keydown', key: name, repeat: false
 test('the page hands every press and release to the rule', () => {
     for (const wired of ['x-on:pointerdown.window.capture="aim($event)"', 'x-on:keydown.window.capture="aim($event)"',
         `x-on:pointerup.window.capture="release('pointer')"`, 'x-on:keyup.window.capture="release($event.key)"',
-        'x-on:pointercancel.window.capture="delete aimed.pointer"', 'x-on:blur.window="letKeysGo()"']) {
+        'x-on:pointercancel.window.capture="delete aimed.pointer"']) {
         assert.ok(root.includes(wired), wired);
     }
+    assert.doesNotMatch(root, /x-on:blur/); // a key held as the window loses the focus keeps what it was pressed at
 });
 
 for (const [name, press, by] of [['a pointer', down, 'pointer'], ['a pointer with Ctrl down', { ...down, ctrlKey: true }, 'pointer'], ['Space', key(' '), ' '], ['a held Enter', key('Enter'), 'Enter']]) {
@@ -61,12 +62,12 @@ test('another press meanwhile does not renew the one that is held', () => {
     $wire.seen = { run: 2 };
     data.aim(key('Enter'));
     data.release('Enter');
+    data.release('pointer');
     assert.equal(data.drawn().run, 1);
 });
 
-test('a shortcut, a right click, a press beside the buttons and a click without a press read the state of the moment', () => {
-    const beside = { target: { closest: () => null } };
-    for (const press of [key('Enter', { metaKey: true }), key('Enter', { ctrlKey: true }), on({ type: 'pointerdown', button: 2 }), { ...down, ...beside }, { ...key('Enter'), ...beside }, null]) {
+test('a right click and a click without a press read the state of the moment', () => {
+    for (const press of [on({ type: 'pointerdown', button: 2 }), key('Tab'), null]) {
         const { $wire, data } = panel();
         if (press) data.aim(press);
         $wire.seen = { run: 2 };
@@ -74,16 +75,66 @@ test('a shortcut, a right click, a press beside the buttons and a click without 
     }
 });
 
-test('⌘ pressed while a key is held, whose coming up is then not told, leaves no copy behind; a held pointer stays', () => {
+test('the shortcut names the state it is pressed at', () => {
     const { $wire, data } = panel();
     data.aim(key('Enter'));
-    data.aim(key('Meta', { metaKey: true }));
     $wire.seen = { run: 2 };
+    data.aim(key('Enter', { metaKey: true }));
     assert.equal(data.drawn().run, 2);
+});
+
+for (const [name, other] of [['⌘', key('Meta', { metaKey: true })], ['Alt', key('Alt', { altKey: true })]]) {
+    test(`a held Enter names what it was pressed at while ${name} goes down and it goes on clicking`, () => {
+        const { $wire, data } = panel();
+        data.aim(key('Enter'));
+        data.aim(other);
+        $wire.seen = { run: 2 };
+        assert.equal(data.drawn().run, 1);
+        data.aim(key('Enter', { repeat: true, metaKey: other.metaKey, altKey: other.altKey }));
+        assert.equal(data.drawn().run, 1);
+    });
+
+    test(`Space, which clicks as it comes up, names what it was pressed at while ${name} goes down`, () => {
+        const { $wire, data } = panel();
+        data.aim(key(' '));
+        data.aim(other);
+        $wire.seen = { run: 2 };
+        data.aim(key(' ', { repeat: true }));
+        $wire.seen = { run: 3 };
+        data.release(' ');
+        assert.equal(data.drawn().run, 1);
+    });
+}
+
+test('a key whose coming up was never told does not speak for the presses after it', () => {
+    const { $wire, data } = panel();
+    data.aim(key('Enter'));
+    $wire.seen = { run: 2 };
     data.aim(down);
-    data.aim(key('Meta', { metaKey: true }));
+    data.release('pointer');
     $wire.seen = { run: 3 };
     assert.equal(data.drawn().run, 2);
+    data.aim(key('Enter'));
+    assert.equal(data.drawn().run, 3);
+});
+
+test('a click names its own press when a key is held beside the pointer', () => {
+    const { $wire, data } = panel();
+    data.aim(key('Enter'));
+    $wire.seen = { run: 2 };
+    data.aim(down);
+    data.release('Enter');
+    assert.equal(data.drawn().run, 2);
+    data.release('pointer');
+    assert.equal(data.drawn().run, 2);
+});
+
+test('a key already down as the panel comes keeps the first state it could see', () => {
+    const { $wire, data } = panel();
+    data.aim(key('Enter', { repeat: true }));
+    $wire.seen = { run: 2 };
+    data.aim(key('Enter', { repeat: true }));
+    assert.equal(data.drawn().run, 1);
 });
 
 test('no draft yet is a state too', () => {

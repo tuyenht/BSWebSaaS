@@ -20,30 +20,42 @@
      that took the focused button away, or turned it off, leaves the focus in the panel. land(): the focus that comes
      into the panel as it opens goes on to the topic, where there is one. drawn(): the state of the draft shown at
      this moment, as a copy (an answer still on its way changes $wire.seen in place); every press that spends words
-     sends it along. aim(): a press on a button names the state shown as it goes down: a pointer and Space click as
-     they come up, a held Enter goes on clicking. release(): a while after that same press came up, once it has
-     clicked, the next one looks for itself. A key is not kept with Ctrl or ⌘ down: on a Mac
-     nothing says it came up. --}}
+     sends it along. aim(): a press names the state shown as it goes down, and keeps it for every click it makes: a
+     pointer and Space click as they come up, a held Enter goes on clicking. The copy lasts until that key or pointer
+     goes down anew, or a while after it came up; nothing else ends it, as a held key may go on clicking after ⌘ went
+     down or the window lost the focus, and its coming up may never be told. by: what a click made now comes from.
+     toSuggestion(): the panel closes and the focus goes to the editor's own suggestion for Google. --}}
 <div x-data="{
          wide: false, rules: false, opening: false,
-         aimed: {},
+         aimed: {}, by: '',
          state() { return JSON.parse(JSON.stringify($wire.seen ?? null)); },
          aim(event) {
              const by = event.type === 'pointerdown' ? 'pointer' : event.key;
-             if (by === 'Meta') this.letKeysGo();
-             if (event.repeat || ! ['pointer', ' ', 'Enter'].includes(by)) return;
-             delete this.aimed[by];
-             if (event.button || (by !== 'pointer' && (event.ctrlKey || event.metaKey)) || ! event.target.closest?.('button')) return;
-             this.aimed[by] = { at: this.state() };
+             if (event.button || ! ['pointer', ' ', 'Enter'].includes(by)) return;
+             this.by = by;
+             if (! event.repeat || ! this.aimed[by]) this.aimed[by] = { at: this.state() };
          },
-         letKeysGo() { this.aimed = this.aimed.pointer ? { pointer: this.aimed.pointer } : {}; },
          release(by) {
              const press = this.aimed[by];
-             if (press) setTimeout(() => { if (this.aimed[by] === press) delete this.aimed[by]; }, 400);
+             if (! press) return;
+             if (by !== 'Enter') this.by = by;
+             setTimeout(() => { if (this.aimed[by] === press) delete this.aimed[by]; }, 400);
          },
          drawn() {
-             const first = Object.values(this.aimed)[0];
-             return first ? first.at : this.state();
+             const press = this.aimed[this.by];
+             return press ? press.at : this.state();
+         },
+         claim() {
+             if ($wire.$parent && ($wire.ulid ?? null) === null) $wire.$parent.writerDraft = $wire.asks ? null : ($wire.seen?.ulid ?? null);
+         },
+         toSuggestion() {
+             $wire.shown = false;
+             $wire.shut().then(() => setTimeout(() => {
+                 const ask = document.querySelector('[data-seo-ask]');
+                 const head = document.getElementById(ask?.closest('[role=region]')?.getAttribute('aria-labelledby') ?? '');
+                 if (head?.getAttribute('aria-expanded') === 'false') head.click();
+                 setTimeout(() => { ask?.focus(); ask?.scrollIntoView({ block: 'center' }); });
+             }));
          },
          land() {
              if (! this.opening || ! document.activeElement?.closest('[role=dialog]') || ! this.$root.querySelector('[aria-current=step]')) return;
@@ -62,9 +74,10 @@
              (near ?? this.$root.querySelector('[aria-current=step]'))?.focus({ preventScroll: true });
          },
      }" data-ai-writer
-     x-init="$wire.$hook('morphed', () => $nextTick(() => { refocus(); land(); }))"
+     x-init="$wire.$hook('morphed', () => $nextTick(() => { refocus(); land(); }));@if ($atOnce) $nextTick(() => { opening = true; $wire.open(); });@endif"
+     x-effect="claim()"
      x-on:ai-writer-open.window="opening = true" x-on:focusin="land()"
-     x-on:pointerdown.window.capture="aim($event)" x-on:keydown.window.capture="aim($event)" x-on:pointercancel.window.capture="delete aimed.pointer" x-on:blur.window="letKeysGo()"
+     x-on:pointerdown.window.capture="aim($event)" x-on:keydown.window.capture="aim($event)" x-on:pointercancel.window.capture="delete aimed.pointer"
      x-on:pointerup.window.capture="release('pointer')" x-on:keyup.window.capture="release($event.key)"
      x-on:keydown.window="if ($event.key === 'Enter' && ($event.ctrlKey || $event.metaKey) && ! $event.isComposing && ! $event.repeat && $wire.shown && ! rules && $wire.ask === '') { $event.preventDefault(); $wire.runStep(drawn()); }">
     <x-bs-admin::modal work model="shown" dismiss="shut" hold="leaving()" :title="__('entries.write_ai.title')"

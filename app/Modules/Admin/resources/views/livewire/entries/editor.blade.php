@@ -182,6 +182,9 @@
                             @endif
                         </label>
                     </div>
+                    @if (in_array('title', $aiWriter['undo'] ?? [], true))
+                        <x-bs-admin::ai-undo part="title" to="entry-title" class="mb-1.5" />
+                    @endif
                     {{-- While the link follows the title (a version never saved, its link not typed: Editor::updatedTitle),
                          a pause in the typing sends the title and the server makes the link again. --}}
                     <input type="text" id="entry-title" wire:model="title" lang="{{ $locale }}" aria-required="true" maxlength="{{ SeoFields::hardCap('title') }}"
@@ -212,7 +215,7 @@
                         :hint="__('entries.ed.slug_hint')" :placeholder="__('entries.ed.slug_ph')" :held="$tagsHeld" />
                 </section>
 
-                <x-bs-admin::seo-fields excerpt="excerpt" part="excerpt" :kind="$type" :address="$address" :locale="$locale" :multi-locale="$multiLocale" id="entry-seo" />
+                <x-bs-admin::seo-fields excerpt="excerpt" part="excerpt" :kind="$type" :address="$address" :locale="$locale" :multi-locale="$multiLocale" id="entry-seo" :ai-undo="in_array('excerpt', $aiWriter['undo'] ?? [], true)" />
 
                 {{-- The content card (ADR-19, one body / two editors). «Soạn thảo»: the body as one
                      formatted-text document (Jodit), or, when the body is a layout of other blocks, a
@@ -234,7 +237,7 @@
                 <section class="{{ $card }} overflow-hidden" aria-labelledby="entry-body-h" x-data="{ tab: 'text', openBlock: $wire.entangle('openBlock') }"
                          @unless ($isPage) x-on:bs-rich-editors-remount.document="tab = 'text'" @endunless>
                     <h2 id="entry-body-h" class="sr-only">{{ __('entries.ed.body_label') }}</h2>
-                    <div class="flex min-w-0 items-center gap-3 overflow-hidden border-b border-border px-4">
+                    <div @class(['flex min-w-0 items-center gap-3 overflow-hidden border-b border-border px-4', 'flex-wrap gap-y-1' => $aiWriter !== null])>
                         @if ($showBuilder)
                             <button type="button" class="{{ $tabBase }}" x-on:click="tab = 'text'" x-bind:aria-pressed="tab === 'text' ? 'true' : 'false'"
                                     x-bind:class="tab === 'text' ? @js($tabOn) : @js($tabOff)" aria-pressed="true">
@@ -253,7 +256,27 @@
                         @if ($chip)
                             <span class="shrink-0 rounded-sm bg-primary-soft px-1.5 text-caption font-bold text-primary-text" title="{{ __('admin.seo.locale_chip_title') }}">{{ $chip }}</span>
                         @endif
+                        @if ($aiWriter !== null)
+                            @if (in_array('body', $aiWriter['undo'], true))
+                                <x-bs-admin::ai-undo part="body" to="entry-ai-write" class="my-1" />
+                            @endif
+                            @if ($aiWriter['may'])
+                                <x-bs-admin::button id="entry-ai-write" variant="outline" size="sm" class="my-1" wire:click="openWriter" aria-haspopup="dialog" :aria-label="__('entries.write_ai.open_label')" :title="__('entries.write_ai.open_label')">
+                                    <x-bs-admin::icon name="ri-quill-pen" class="size-(--icon-sm) shrink-0" />{{ __('entries.write_ai.open') }}
+                                </x-bs-admin::button>
+                            @endif
+                        @endif
                     </div>
+
+                    @if (($aiWriter['plan'] ?? null) !== null)
+                        <div id="entry-ai-plan" class="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface-muted px-5 py-2.5 text-caption text-text-muted">
+                            <x-bs-admin::icon name="ri-sparkling-2" class="size-(--icon-sm) shrink-0" />
+                            <span class="min-w-0 flex-[1_1_12.5rem]">{{ __('entries.write_ai.plan_note') }}</span>
+                            @if ($aiWriter['plan']['url'] !== null)
+                                <x-bs-admin::button variant="outline" color="neutral" size="sm" :href="$aiWriter['plan']['url']">{{ __('entries.write_ai.plan_see') }}</x-bs-admin::button>
+                            @endif
+                        </div>
+                    @endif
 
                     <div x-show="tab === 'text'">
                         @if (! $prose)
@@ -1096,4 +1119,7 @@
      <x-bs-admin::toast :message="$formToast" :seq="$formToastSeq" dismiss="closeFormToast" :undo="$formUndo !== null ? 'undoFormClear' : null" :raised="true" />
     <x-bs-admin::toast :message="$coverToast" :seq="$coverToastSeq" dismiss="closeCoverToast" :undo="$coverUndo !== null ? 'undoCoverRemoval' : null" :raised="true" />
     @include('admin::partials.video-embed-modal')
+    @if ($aiWriter['on'] ?? false)
+        <livewire:admin.entries.ai-post-writer :ulid="$ulid" :locale="$locale" :title="$title" :category="$aiWriter['category']" :filled="$aiWriter['filled']" :at-once="true" wire:key="ai-writer" />
+    @endif
 </div>

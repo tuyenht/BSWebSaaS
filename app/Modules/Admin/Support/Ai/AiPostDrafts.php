@@ -37,7 +37,8 @@ use Illuminate\Support\Str;
 /**
  * The one door to the posts AI writes for a person («Trợ lý viết bài»): starting a draft from a brief, its
  * outline, writing it, stopping, continuing, writing one row anew, clearing it, and what the panel shows.
- * The writing itself is Admin\Jobs\WritePostStep, one queued job per step. Nothing here changes a post.
+ * The writing itself is Admin\Jobs\WritePostStep, one queued job per step. Nothing here changes a post;
+ * the editor puts a resting draft into its form (resting(), Concerns\PutsAiDraftIntoForm).
  *
  *  - Whose: a person's own drafts only, found by ulid with their id beside it; another person's, or another
  *    website's, is answered as one that is not there. Starting and continuing ask refusal(): the AI is on,
@@ -112,12 +113,24 @@ final readonly class AiPostDrafts
      */
     public function refusal(User $user, ?int $entryId): ?string
     {
+        return $this->siteRefusal() ?? $this->entryRefusal($user, $entryId) ?? $this->planRefusal($entryId);
+    }
+
+    /** The part of refusal() that is the same for every post of the website; no post is read. */
+    public function siteRefusal(): ?string
+    {
         return match (true) {
             ! AiGateway::enabled(AiTask::WritePost) => 'off',
             $this->entitlement->siteStatus() !== 'active' => 'site',
             ! $this->entitlement->featureEnabled(self::FEATURE) => 'plan',
-            default => $this->entryRefusal($user, $entryId) ?? $this->planRefusal($entryId),
+            default => null,
         };
+    }
+
+    /** The rest of refusal(), for the post a screen has read already (null: a post not saved yet). */
+    public function postRefusal(User $user, ?Entry $entry): ?string
+    {
+        return $this->entryRefusalOf($user, $entry) ?? $this->planRefusalOf($entry);
     }
 
     /**
@@ -127,15 +140,21 @@ final readonly class AiPostDrafts
      */
     private function planRefusal(?int $entryId): ?string
     {
-        if ($entryId === null) {
+        $entry = $entryId === null ? null : Entry::query()->whereKey($entryId)->first();
+
+        return $entryId !== null && $entry === null ? null : $this->planRefusalOf($entry);
+    }
+
+    private function planRefusalOf(?Entry $entry): ?string
+    {
+        if ($entry === null) {
             $most = $this->trial->entriesMax();
 
             // no lock: the save that takes the place counts again under it
             return $most < FeatureRegistry::LIMIT_MAX && $this->cap->held($most) >= $most ? 'room' : null;
         }
-        $entry = Entry::query()->whereKey($entryId)->first();
 
-        return $entry !== null && $this->writes->refusal($entry) !== null ? 'section' : null;
+        return $this->writes->refusal($entry) !== null ? 'section' : null;
     }
 
     /**
@@ -151,6 +170,38 @@ final readonly class AiPostDrafts
         $draft = $this->find($user, $entryId, $locale);
 
         return $draft === null ? null : $this->view($draft);
+    }
+
+    /**
+     * The person's draft for the post and language, to be put into the post's form: only while it rests in the
+     * state $saw, the one its texts were handed over at. Null: none, another one, or it went on since.
+     *
+     * @param  mixed  $saw  the four values of state(), from the browser
+     * @return View|null
+     */
+    public function resting(User $user, ?int $entryId, string $locale, mixed $saw): ?array
+    {
+        $view = $this->open($user, $entryId, $locale);
+
+        return $view !== null && AiPostDraftStatus::tryFrom($view['status'])?->isActive() === false && $saw === self::state($view) ? $view : null;
+    }
+
+    /**
+     * The draft $ulid the person had made for a post not saved yet is now $entry's, saved for the first time. Any
+     * other draft (another person's, one of a saved post or of another language) stays as it is. Called inside
+     * the save's transaction, so a save undone leaves the draft with no post.
+     */
+    public function tie(User $user, mixed $ulid, Entry $entry, string $locale): void
+    {
+        if (! is_string($ulid) || ! Str::isUlid($ulid) || $entry->type !== 'post') {
+            return;
+        }
+        $this->alone($user, static function () use ($user, $ulid, $entry, $locale): null {
+            AiPostDraft::query()->where('ulid', $ulid)->where('user_id', $user->id)->whereNull('entry_id')->where('locale', $locale)
+                ->lockForUpdate()->first()?->put(['entry_id' => $entry->id]);
+
+            return null;
+        });
     }
 
     /**
@@ -446,12 +497,14 @@ final readonly class AiPostDrafts
     /**
      * $do in one transaction, one at a time per person and website: two tabs never start two drafts at once.
      *
-     * @param  callable(): Result  $do
-     * @return Result
+     * @template T
+     *
+     * @param  callable(): T  $do
+     * @return T
      */
-    private function alone(User $user, callable $do): array
+    private function alone(User $user, callable $do): mixed
     {
-        return DB::transaction(static function () use ($user, $do): array {
+        return DB::transaction(static function () use ($user, $do): mixed {
             DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['ai-post-drafts:'.app(CurrentSite::class)->id().':'.$user->id]);
 
             return $do();
@@ -477,11 +530,17 @@ final readonly class AiPostDrafts
     /** Why the person may not have the post written; the post's own rights and section only. */
     private function entryRefusal(User $user, ?int $entryId): ?string
     {
-        if ($entryId === null) {
+        $entry = $entryId === null ? null : Entry::query()->whereKey($entryId)->first();   // none in the Trash
+
+        return $entryId !== null && $entry === null ? 'right' : $this->entryRefusalOf($user, $entry);
+    }
+
+    private function entryRefusalOf(User $user, ?Entry $entry): ?string
+    {
+        if ($entry === null) {
             return Gate::forUser($user)->allows('create', Entry::class) ? null : 'right';
         }
-        $entry = Entry::query()->whereKey($entryId)->first();   // none in the Trash
-        if ($entry === null || $entry->type !== 'post' || ! Gate::forUser($user)->allows('update', $entry)) {
+        if ($entry->type !== 'post' || ! Gate::forUser($user)->allows('update', $entry)) {
             return 'right';
         }
 
@@ -522,12 +581,13 @@ final readonly class AiPostDrafts
     }
 
     /**
-     * What tells one state of a draft from the next: a step that comes back changes its status or its words.
+     * What tells one state of a draft from the next, by value and in this order: a step that comes back changes
+     * its status or its words.
      *
      * @param  array{ulid: string, run: int, status: string, words_charged: int, ...}|null  $view
      * @return array{string, int, string, int}|null
      */
-    private static function state(?array $view): ?array
+    public static function state(?array $view): ?array
     {
         return $view === null ? null : [$view['ulid'], $view['run'], $view['status'], $view['words_charged']];
     }

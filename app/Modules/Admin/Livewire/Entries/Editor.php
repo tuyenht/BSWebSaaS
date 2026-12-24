@@ -10,6 +10,7 @@ use App\Modules\Admin\Livewire\Concerns\EditsPageOrder;
 use App\Modules\Admin\Livewire\Concerns\EditsPendingChange;
 use App\Modules\Admin\Livewire\Concerns\MovesPostToSection;
 use App\Modules\Admin\Livewire\Concerns\PlacesSharedBlocks;
+use App\Modules\Admin\Livewire\Concerns\PutsAiDraftIntoForm;
 use App\Modules\Admin\Livewire\Concerns\ShowsEntryRevisions;
 use App\Modules\Admin\Livewire\Concerns\StartsPageFromTemplate;
 use App\Modules\Admin\Livewire\Concerns\SuggestsSeoPair;
@@ -182,6 +183,7 @@ final class Editor extends Component
     use EditsPendingChange;
     use MovesPostToSection;
     use PlacesSharedBlocks;
+    use PutsAiDraftIntoForm;
     use ShowsEntryRevisions;
     use StartsPageFromTemplate;
     use SuggestsSeoPair;
@@ -3582,6 +3584,8 @@ final class Editor extends Component
                 'doc' => $this->docNoun(),
                 'undo' => $this->seoUndo !== null,
             ],
+            // «Trợ lý viết bài» (PutsAiDraftIntoForm)
+            'aiWriter' => $this->writerCard($locked),
             'blockImageUrls' => $this->resolveBlockImageUrls($schemas),
             'goneProducts' => $this->goneProductKeys(),
             'looks' => $this->looks(),
@@ -5843,6 +5847,7 @@ final class Editor extends Component
         }
 
         if ($wasNew) {
+            $this->tieAiDraft($entry);
             // The address becomes this entry's edit address, so a reload (or reopening it from the
             // browser's history) keeps editing this entry instead of starting a second one. The
             // form stays as it is: no new page, the focus and the scroll where they were.

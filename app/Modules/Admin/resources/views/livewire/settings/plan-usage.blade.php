@@ -191,7 +191,7 @@
                             <ul class="m-0 list-none p-0">
                                 @foreach ($spent['kinds'] as $x)
                                     <li data-pu-use="{{ $x['kind'] }}" class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-t border-border px-4 py-2.5 text-small first:border-t-0 @[56.25rem]:grid-cols-[minmax(0,1fr)_8.25rem_minmax(0,1.8fr)]">
-                                        <span class="flex min-w-0 items-center gap-2"><x-bs-admin::icon :name="['translate' => 'ri-translate-2', 'seo_pair' => 'ri-google'][$x['kind']] ?? 'ri-sparkling-2'" :class="$glyph.' text-text-muted'" /><span class="min-w-0 font-medium text-text-strong">{{ $x['name'] }}</span></span>
+                                        <span class="flex min-w-0 items-center gap-2"><x-bs-admin::icon :name="['translate' => 'ri-translate-2', 'seo_pair' => 'ri-google', 'write_post' => 'ri-quill-pen'][$x['kind']] ?? 'ri-sparkling-2'" :class="$glyph.' text-text-muted'" /><span class="min-w-0 font-medium text-text-strong">{{ $x['name'] }}</span></span>
                                         <span class="whitespace-nowrap text-end font-semibold text-text tabular-nums">{{ $x['amount'] }}</span>
                                         <span class="col-span-2 min-w-0 text-text-muted @[56.25rem]:col-span-1">{{ $x['hint'] }}</span>
                                     </li>

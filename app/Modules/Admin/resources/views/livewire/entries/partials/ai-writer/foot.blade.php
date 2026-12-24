@@ -8,6 +8,7 @@
         $step === 'brief' => ['start(drawn())', 'ri-list-check-2', __('entries.write_ai.make_outline'), __('entries.write_ai.foot_brief', ['outline' => $n($outlinePrice), 'total' => $n($price)])],
         $step === 'outline' && $order !== [] && $editable => ['write(drawn())', 'ri-sparkling-2', __('entries.write_ai.write_all', ['n' => count($order)]), __('entries.write_ai.foot_outline', ['words' => $n($words), 'price' => $n($price), 'per' => $n($perWord), 'rows' => count($order)])],
         $step === 'draft' && ! $active && ($held ?? []) !== [] => ['insert', 'ri-arrow-left-down-line', __('entries.write_ai.insert'), match (true) {
+            $handed !== null => __('entries.write_ai.inserting'),
             $inserted !== [] => __('entries.write_ai.inserted', ['parts' => implode(', ', array_map(fn (string $part): string => mb_strtolower(__('entries.write_ai.part_'.$part)), $inserted))]),
             $done < $all => __('entries.write_ai.foot_part', ['done' => $done, 'all' => $all]),
             default => __('entries.write_ai.foot_draft'),
@@ -23,7 +24,14 @@
             </x-bs-admin::button>
         @endif
         <span class="flex min-w-0 flex-[1_1_14rem] flex-col gap-0.5 text-caption text-text-muted">
-            <span data-aw-foot>{{ $main[3] }}</span>
+            @if ($step === 'draft' && $handed !== null)
+                {{-- the editor answers in a moment; when nothing comes back, that is said, and the button may be pressed again --}}
+                <span data-aw-foot data-aw-handed wire:key="aw-handed-{{ $handed['no'] }}" role="status" x-data="{ lost: false, timer: null, init() { this.timer = setTimeout(() => { this.lost = true; }, 10000); }, destroy() { clearTimeout(this.timer); } }">
+                    <span x-show="! lost">{{ $main[3] }}</span><span x-show="lost" x-cloak class="font-medium text-warning-text">{{ __('entries.write_ai.insert_lost') }}</span>
+                </span>
+            @else
+                <span data-aw-foot wire:key="aw-foot-said" role="status">{{ $main[3] }}</span>
+            @endif
             <span class="max-[599.98px]:hidden any-pointer-coarse:hidden">{{ __('entries.write_ai.keys') }}</span>
         </span>
         {{-- keyed by what it does: a button that turned into another one under the finger is not pressed --}}

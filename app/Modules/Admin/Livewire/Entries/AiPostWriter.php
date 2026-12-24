@@ -32,10 +32,12 @@ use Livewire\Component;
  * The panel of «Trợ lý viết bài» for one post and language: the brief, the outline, the draft. Every read and
  * write goes through AiPostDrafts, which asks who may in each call; nothing here changes a post.
  *
- *  - The host mounts it once and keeps it mounted, so what was typed stays when the panel is closed. The browser
- *    event `ai-writer-open` shows it. Closed, it draws and reads nothing.
- *  - The host hands over the title, the chosen category (its ulid) and the fields that hold text; the browser
- *    cannot change them. The category of a post not saved yet is asked again before every start.
+ *  - The host mounts it at the first press on its button ($atOnce: it opens as it comes into the page) and keeps
+ *    it mounted, so what was typed stays when the panel is closed. The browser event `ai-writer-open` shows it.
+ *    Closed, it draws and reads nothing.
+ *  - The host hands over the post (its ulid once it is saved), the title, the chosen category (its ulid) and the
+ *    fields that hold text; the browser cannot change them. The category of a post not saved yet is asked again
+ *    before every start.
  *  - $seen is the state of the draft this person was last shown, and is what every action names. It moves only
  *    when that state is drawn in the same answer, so a draft that went on elsewhere is shown, never overwritten.
  *  - A press that spends AI words (start, write, goOn, rewrite, and runStep for them) names the state it was made
@@ -59,8 +61,11 @@ class AiPostWriter extends Component
     private const int SETTLE_POLLS = 24;
 
     /** The post's ulid; null: a post not saved yet. */
-    #[Locked]
+    #[Reactive]
     public ?string $ulid = null;
+
+    #[Locked]
+    public bool $atOnce = false;
 
     #[Locked]
     public string $locale = 'vi';
@@ -414,6 +419,7 @@ class AiPostWriter extends Component
         if ($this->seen === null || $state['ulid'] !== $this->seen['ulid'] || $state['run'] !== $this->seen['run']) {
             // another run may hold other texts: none of them was handed over yet, and no question is about them
             $this->inserted = [];
+            $this->handed = null;
             $this->closeQuestion();
         }
         $this->seen = $state;
@@ -441,6 +447,7 @@ class AiPostWriter extends Component
         $this->queued = 0;
         $this->settling = 0;
         $this->inserted = [];
+        $this->handed = null;
         $this->closeQuestion();
         $this->step = 'brief';
         $this->loadRows([]);
