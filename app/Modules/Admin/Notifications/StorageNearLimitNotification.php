@@ -9,8 +9,8 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Notifications\Channels\SiteDatabaseChannel;
 use App\Modules\Notifications\Contracts\ToSiteDatabase;
+use App\Modules\Notifications\Models\SiteNotification;
 use App\Modules\Notifications\Support\NotificationPreferences;
-use App\Modules\Shared\Support\Bytes;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
@@ -18,9 +18,10 @@ use Illuminate\Notifications\Notification;
 use Throwable;
 
 /**
- * A website has used 80 % or 95 % of its plan's room. Bell and mail by each person's choice. The
- * room left is put in words when the notice is written, in the reader's language. A website with no
- * room left reads its own sentence, and the mail says uploads stop only where they do ($refused).
+ * A website has used 80 % or 95 % of its plan's room. Bell and mail by each person's choice, with the
+ * same sentence. The figures are kept in bytes and worded when read (NoticeWords), in the reader's
+ * language. A website with no room left reads its own sentence, and the mail says uploads stop only
+ * where they do ($refused).
  */
 final class StorageNearLimitNotification extends Notification implements ShouldQueue, ToSiteDatabase
 {
@@ -88,7 +89,7 @@ final class StorageNearLimitNotification extends Notification implements ShouldQ
         return (new MailMessage)
             ->subject(__($full ? 'notifications.mail.storage_full_subject' : 'notifications.mail.storage_near_limit_subject'))
             ->greeting(__('rbac.invitation.mail_greeting'))
-            ->line(__('notifications.'.self::KIND.($full ? '.full' : ''), $this->facts()))
+            ->line((new SiteNotification($this->toSiteDatabase($notifiable)))->summary())
             ->line(__('notifications.mail.storage_near_limit_keep'))
             ->lineIf($this->refused, __('notifications.mail.storage_near_limit_stop'))
             ->line(__('notifications.mail.storage_near_limit_action'));
@@ -98,15 +99,13 @@ final class StorageNearLimitNotification extends Notification implements ShouldQ
      * The figures of the sentence; `sentence` names the one to read when no room is left
      * (SiteNotification::summary()).
      *
-     * @return array{sentence: 'full', limit: string}|array{mark: int, left: string}
+     * @return array{sentence: 'full', limit_bytes: int}|array{mark: int, left_bytes: int, limit_bytes: int}
      */
     private function facts(): array
     {
-        if ($this->isFull()) {
-            return ['sentence' => 'full', 'limit' => Bytes::ofPlan($this->limitBytes, $this->limitBytes)];
-        }
-
-        return ['mark' => $this->mark, 'left' => Bytes::ofPlan(max(0, $this->limitBytes - $this->usedBytes), $this->limitBytes)];
+        return $this->isFull()
+            ? ['sentence' => 'full', 'limit_bytes' => $this->limitBytes]
+            : ['mark' => $this->mark, 'left_bytes' => max(0, $this->limitBytes - $this->usedBytes), 'limit_bytes' => $this->limitBytes];
     }
 
     private function isFull(): bool

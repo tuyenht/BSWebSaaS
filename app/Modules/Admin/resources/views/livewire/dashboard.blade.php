@@ -153,7 +153,7 @@
             $roomWord = $room['full'] ? 'full' : 'near';
             // Who runs the website but is offered no plan now is told only what they can do themselves.
             $roomWay = $roomManage && ! ($roomOffer && $help['mailto'] !== '') ? '_own' : '';
-            $roomLabels = ['entries' => __('dash.tr_entries'), 'products' => __('dash.m_prod'), 'storage' => __('dash.tr_storage')];
+            $roomLabels = ['entries' => __('dash.tr_entries'), 'products' => __('dash.m_prod'), 'storage' => __('dash.st_label')];
             $roomBar = ['ok' => 'bg-primary', 'warn' => 'bg-warning', 'full' => 'bg-danger'];
         @endphp
         <section class="{{ $card }}" aria-labelledby="tq-h-tr" data-state="trial-room" data-k="{{ $roomWord }}">

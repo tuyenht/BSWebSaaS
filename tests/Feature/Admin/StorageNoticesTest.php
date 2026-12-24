@@ -12,9 +12,13 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\SiteFeature;
+use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Services\SiteCounters;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Mail\Events\MessageSent;
+use Illuminate\Notifications\ChannelManager;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
 use Livewire\Livewire;
 
@@ -300,11 +304,38 @@ it('writes to each reader in their own language, numbers included', function (st
     $line = (new SiteNotification(['kind' => $data['kind'], 'data' => $data['data']]))->summary();
     $mail = app(Tenancy::class)->enter(1, fn () => $notice->toMail($user));
 
-    expect($data['data'])->toBe(['mark' => 80, 'left' => $left])
+    expect($data['data'])->toBe(['mark' => 80, 'left_bytes' => (int) round(19.5 * SN_MB), 'limit_bytes' => 100 * SN_MB])
         ->and($line)->toContain($left, '80%')
         ->and($mail->subject)->toBe(__('notifications.mail.storage_near_limit_subject'))
         ->and($mail->introLines)->toBe([$line, __('notifications.mail.storage_near_limit_keep'), __('notifications.mail.storage_near_limit_action')]);
 })->with([['vi', '19,5 MB'], ['en', '19.5 MB'], ['ja', '19.5 MB'], ['zh', '19.5 MB']]);
+
+it('sends, through the queue, in the website’s default language to a reader who picked none', function (): void {
+    Notification::swap(new ChannelManager(app()));
+    $user = snMember();
+    snSite(1, 80.5);
+    app(Tenancy::class)->enter(1, function (): void {
+        SiteLocale::query()->update(['is_default' => false]);
+        SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => true, 'enabled' => true, 'is_public' => true]);
+    });
+    $subjects = [];
+    Event::listen(MessageSent::class, function (MessageSent $event) use (&$subjects): void {
+        $subjects[] = $event->message->getSubject();
+    });
+    app()->setLocale('ja'); // the worker's own language says nothing about the reader
+
+    snRun();
+
+    $bell = app(Tenancy::class)->enter(1, fn () => SiteNotification::query()->where('user_id', $user->id)->sole());
+    $read = function (string $locale) use ($bell): string {
+        app()->setLocale($locale);
+
+        return $bell->summary();
+    };
+    expect($subjects)->toBe([__('notifications.mail.storage_near_limit_subject', locale: 'en')])
+        ->and($read('en'))->toContain('19.5 MB')
+        ->and($read('vi'))->toBe('Dung lượng của website sắp đầy (đã dùng từ 80%) — còn 19,5 MB.');
+});
 
 it('never prints a bare placeholder for a notice with no figures', function (): void {
     $line = (new SiteNotification(['kind' => 'system.storage_near_limit', 'data' => []]))->summary();
