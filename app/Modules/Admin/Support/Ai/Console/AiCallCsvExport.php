@@ -28,8 +28,8 @@ final readonly class AiCallCsvExport
 
     /**
      * Writes the file to $out, counting the calls written in $written as it goes. Returns whether every call
-     * asked for is in it: not when there were more than $most, when the time ran out, or when the browser
-     * went away.
+     * asked for is in it: not when there were more than $most, when the time ran out, when the reader may no
+     * longer see the costs its first line announces, or when the browser went away.
      *
      * @param  resource  $out
      */
@@ -55,10 +55,16 @@ final readonly class AiCallCsvExport
 
                     return false;
                 }
+                if ($seesCost && $call->cost === null) {
+                    // the right to see costs went away while the file was written: no figure is made up for it
+                    $this->unfinished($out);
+
+                    return false;
+                }
                 SpreadsheetText::put($out, [
                     $this->time->forDisplay($call->at)?->format('d/m/Y H:i:s') ?? '',
                     $call->site, $call->job(), $call->model, $call->resultText(), $call->unitsText(),
-                    $seesCost ? AiMoney::exact($call->cost ?? 0) : $call->fallbackText(),
+                    $seesCost ? AiMoney::exact((int) $call->cost) : $call->fallbackText(),
                 ]);
                 $written++;
                 $after = $call->ulid;

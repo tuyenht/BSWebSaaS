@@ -16,6 +16,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\PlatformStaffRoster;
 use Carbon\CarbonImmutable;
 use Database\Seeders\AiCatalogSeeder;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -415,6 +416,46 @@ it('says in the file that it is not whole when there are more calls than it hold
         expect(end($lines))->toBe([__('admin.aic.csv_most', ['n' => $most])]);
     }
 })->with([[2, 2, false], [3, 3, true], [4, 3, true]]);
+
+it('ends the file, without a made-up cost, when the reader may no longer see costs', function (): void {
+    aclgCall('2026-12-20 10:00+07');
+    $user = aclgPerson('billing');
+    $support = DB::connection('pgsql_admin')->table('roles')->where('name', 'support')->value('id');
+    $changed = false;
+    // the group changes after the first line, while the calls are being read
+    DB::listen(function (QueryExecuted $query) use ($user, $support, &$changed): void {
+        if (! $changed && str_contains($query->sql, 'ai_usage_log_page')) {
+            $changed = true;
+            DB::connection('pgsql_admin')->table('model_has_roles')->where('model_id', $user->getKey())->update(['role_id' => $support]);
+            $user->unsetRelations();
+        }
+    });
+    $out = fopen('php://memory', 'w+b');
+    [$from, $until] = app(AiCallLog::class)->range();
+    $written = 0;
+    expect(app(AiCallCsvExport::class)->write($user, AiCallFilter::from('', ''), $from, $until, $out, $written))->toBeFalse()
+        ->and($changed)->toBeTrue()
+        ->and($written)->toBe(0);
+    rewind($out);
+    $lines = aclgCells((string) stream_get_contents($out));
+
+    expect($lines)->toHaveCount(2)->and($lines[0][6])->toBe('Giá vốn (USD)')
+        ->and($lines[1])->toBe([__('admin.audit.csv_unfinished')]);
+});
+
+it('refuses the file during a support session, before any trace of one', function (): void {
+    aclgCall('2026-12-20 10:00+07');
+    $staff = aclgPerson('super_admin');
+    $this->actingAs($staff)
+        ->withSession(['support_session' => ['staff_id' => $staff->id, 'staff_label' => 'Phúc', 'member_id' => $staff->id, 'reason' => 'Kiểm tra',
+            'site_id' => 1, 'expires_at' => now()->addMinutes(30)->getTimestamp(), 'session_ulid' => null]])
+        ->get(aclgUrl())
+        ->assertForbidden();
+
+    expect(AuditLog::query()->count())->toBe(0)
+        ->and(Cache::lock(AiCallExportController::lockKey($staff), 5)->get())->toBeTrue();
+    Cache::lock(AiCallExportController::lockKey($staff), 5)->forceRelease();
+});
 
 it('gives the file one at a time, and only to the console\'s own page', function (): void {
     $user = aclgPerson('support');
