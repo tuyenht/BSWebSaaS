@@ -100,11 +100,11 @@ it('reads for staff who may view billing, and for nobody else', function (): voi
         ->and(fn () => $desk->targets($nobody, 'x'))->toThrow(AuthorizationException::class);
 });
 
-it('keeps an order waiting for 7 days past its time to pay, then lists it as closed', function (): void {
+it('keeps an order waiting for its 7 late days and the 3 staff have to confirm, then lists it as closed', function (): void {
     $staff = pdkStaff();
     pdkOrder('AAAA2222');
     pdkOrder('BBBB3333', 10);   // 3 days past its time
-    pdkOrder('CCCC4444', 15);   // 8 days past it
+    pdkOrder('CCCC4444', 18);   // 11 days past it
     app(CancelCheckout::class)->handle($staff, pdkOrder('DDDD5555'));
     $paid = pdkOrder('EEEE6666');
     app(ConfirmPayment::class)->handle($staff, $paid, 110_000, 'FT1', now());
@@ -118,6 +118,26 @@ it('keeps an order waiting for 7 days past its time to pay, then lists it as clo
         ->and($row)->toMatchArray(['received_vnd' => 110_000, 'reference' => 'FT1', 'status' => 'paid', 'content' => 'BSW EEEE6666'])
         ->and($row)->not->toHaveKey('id');
 });
+
+it('keeps in front of staff, for 3 days, the order whose money came on the last evening of its late days', function (string $purpose): void {
+    $this->travelTo(CarbonImmutable::parse('2026-12-25 01:00', 'UTC'));
+    $staff = pdkStaff();
+    $ulid = pdkOrder('GGGG8888');
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($ulid, $purpose): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->table('billing_checkouts')->where('ulid', $ulid)->update(['purpose' => $purpose]);
+    });
+    $lists = function (string $due) use ($staff, $ulid): array {
+        backdateCheckout($ulid, CarbonImmutable::parse($due, 'Asia/Ho_Chi_Minh')->subDays(7)->utc(), CarbonImmutable::parse($due, 'Asia/Ho_Chi_Minh')->utc());
+
+        return [pdkCodes($staff, PaymentDesk::WAITING), pdkCodes($staff, PaymentDesk::CLOSED)];
+    };
+
+    // 25/12, 08:00 in Vietnam: due on the 17th, late until the end of the 24th, confirmed until the end of the 27th
+    expect($lists('2026-12-17 09:00'))->toBe([['GGGG8888'], []])
+        ->and($lists('2026-12-15 00:00'))->toBe([['GGGG8888'], []])
+        ->and($lists('2026-12-14 23:59'))->toBe([[], ['GGGG8888']]);
+})->with(['an order of services' => ['service'], 'a first plan' => ['new']]);
 
 it('takes late money for a first plan no longer than its plan may still wait', function (int $planDays, int $overdue, int $payDay, int $lateDay): void {
     $ulid = (string) Str::ulid();

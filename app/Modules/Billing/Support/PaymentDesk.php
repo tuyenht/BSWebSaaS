@@ -23,8 +23,9 @@ use stdClass;
  * Every method asks `platform.billing.view` (or a super admin) first; recording money and settling it are the
  * Actions' (ConfirmPayment, ResolveAttention, ResolveAttentionItem), which ask `platform.billing.manage`.
  *
- *  - WAITING: not paid, and past its time to pay by at most ExpireBilling::LATE_DAYS days; a renewal whatever its
- *    age, as it is paid as long as its plan waits for that period (whatever ends the wait cancels it: RollPeriod,
+ *  - WAITING: not paid, and past its time to pay by at most ExpireBilling::LATE_DAYS days, and for an order that
+ *    takes late money (a first plan's, one of services) ExpireBilling::CONFIRM_DAYS more, so staff still find there
+ *    the order a transfer of its last evening is for; a renewal whatever its age, as it is paid as long as its plan waits for that period (whatever ends the wait cancels it: RollPeriod,
  *    OpenRenewal, CancelSubscription, a change of the plan). CLOSED: cancelled, or, but for a renewal, past its
  *    time by longer. PAID;
  *  - `late_until`: until when money received after the time to pay counts as late money (lateUntil()), the last an
@@ -267,15 +268,19 @@ final readonly class PaymentDesk
 
     private static function in(string $list): Builder
     {
-        // an order whose time to pay ended before then is past its late days (lateUntil()); a renewal waits on all the same
+        // an order whose time to pay ended before $taken is past its late days (lateUntil()), before $confirmed past
+        // the days staff have to confirm late money too; a renewal waits on all the same
         $taken = CarbonImmutable::now(SiteTime::DEFAULT_ZONE)->startOfDay()->subDays(ExpireBilling::LATE_DAYS)->utc();
+        $confirmed = CarbonImmutable::now(SiteTime::DEFAULT_ZONE)->startOfDay()->subDays(ExpireBilling::LATE_DAYS + ExpireBilling::CONFIRM_DAYS)->utc();
+        $over = static fn (Builder $q): Builder => $q->where('c.purpose', '<>', 'renew')->where(static fn (Builder $q): Builder => $q
+            ->where('c.expires_at', '<', $confirmed)
+            ->orWhere(static fn (Builder $q): Builder => $q->where('c.expires_at', '<', $taken)->whereIn('c.purpose', ApplyPaidCheckout::CHANGES)));
 
         return match ($list) {
             self::PAID => self::checkouts()->where('c.status', 'paid'),
             self::CLOSED => self::checkouts()->where(static fn (Builder $q): Builder => $q->where('c.status', 'cancelled')
-                ->orWhere(static fn (Builder $q): Builder => $q->whereIn('c.status', ['open', 'expired'])->where('c.expires_at', '<', $taken)->where('c.purpose', '<>', 'renew'))),
-            default => self::checkouts()->whereIn('c.status', ['open', 'expired'])
-                ->where(static fn (Builder $q): Builder => $q->where('c.expires_at', '>=', $taken)->orWhere('c.purpose', 'renew')),
+                ->orWhere(static fn (Builder $q): Builder => $q->whereIn('c.status', ['open', 'expired'])->where($over))),
+            default => self::checkouts()->whereIn('c.status', ['open', 'expired'])->whereNot($over),
         };
     }
 

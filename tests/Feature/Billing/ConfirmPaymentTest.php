@@ -449,7 +449,7 @@ it('applies an order of services with money the bank received by the end of its 
     expect($done->result)->toBe(ConfirmedPayment::APPLIED)
         ->and(cpCheckout($opened)->status)->toBe('paid')
         ->and(cpTransfers())->toBe([]);
-})->with(['in its time to pay' => [fn () => fn (CarbonImmutable $due) => $due->subDay()], 'the last minute of its last late day' => [fn () => cpLastLate(...)]]);
+})->with(['in its time to pay' => [fn (CarbonImmutable $due): CarbonImmutable => $due->subDay()], 'the last minute of its last late day' => [cpLastLate(...)]]);
 
 it('keeps for staff the money of an order of services received a minute after its late days: nothing applied, invoiced or mailed, then refunded', function (): void {
     Event::fake([CheckoutPaid::class]);
