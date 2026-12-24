@@ -640,8 +640,9 @@ it('neither changes the password nor says that anything was done when the connec
 
     expect($met())->toBeTrue()
         ->and($user->fresh()->password)->toBe($before)
-        // this browser goes on with the session it had
+        // this browser goes on with the session it had, under the password it signed in with
         ->and(session()->getId())->toBe($here)
+        ->and(auth()->user()?->getAuthPassword())->toBe($before)
         ->and(dvAlive($device))->toBe($lostAt === SupportSessions::ENDED)->and(dvEndRows($code))->toBe([])
         ->and(AuditLog::query()->whereIn('action', ['auth.password.changed', 'auth.session.signed_out'])->where('actor_id', $user->id)->exists())->toBeFalse();
 })->with([

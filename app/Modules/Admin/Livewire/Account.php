@@ -462,23 +462,25 @@ final class Account extends Component
 
         $hash = Hash::make($this->password);
         try {
-            $others = DB::transaction(function () use ($user, $hash): int {
-                $user->lockUnderSamePassword();
+            [$others, $changed] = DB::transaction(function () use ($user, $hash): array {
+                $changed = $user->lockUnderSamePassword();
                 // Counted while the index still knows the old password; then the new one is saved.
                 $others = $this->signOutOthersQuietly($user);
-                $user->forceFill(['password' => $hash])->save();
-                app(PasskeyService::class)->requirePasswordFirst($user);
-                event(new PasswordChanged($user));
-                // before this browser's session takes the new password: if this undoes the change, it stays signed in
+                $changed->forceFill(['password' => $hash])->save();
+                app(PasskeyService::class)->requirePasswordFirst($changed);
+                event(new PasswordChanged($changed));
                 Audit::record('auth.password.changed', ['actor_id' => $user->getKey(), 'actor_label' => $user->email]);
 
-                return $others;
+                return [$others, $changed];
             });
         } catch (PasswordReplaced) {
             $this->addError('current_password', __('admin.account.pw_current_wrong'));
 
             return;
         }
+        // Only now the signed-in member: this browser's session takes their password at the end of the request
+        // (AuthenticateSession), and one that was undone would sign it out.
+        $user->setRawAttributes($changed->getAttributes(), sync: true);
         // A new session id with the new password: an id copied before the change is worth nothing.
         session()->regenerate(true);
         session()->put('password_hash_'.Cast::string(config('auth.defaults.guard')), $user->getAuthPassword());
