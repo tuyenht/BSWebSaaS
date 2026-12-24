@@ -40,7 +40,9 @@ final class EmailOtpNotification extends Notification implements ShouldBeEncrypt
     public function __construct(
         private readonly string $code,
         private readonly int $minutes,
-    ) {}
+    ) {
+        $this->validUntil(now()->addMinutes($minutes));
+    }
 
     /**
      * @return list<int>
@@ -52,7 +54,7 @@ final class EmailOtpNotification extends Notification implements ShouldBeEncrypt
 
     // Deliberately NO retryUntil(): when both are defined Laravel's retryUntil WINS and $tries is
     // ignored, so a deadline == the 10-min TTL would retry every ~20s (~30 SMTP attempts). $tries +
-    // backoff finish in ~25s — far inside the TTL — so a stale code is never mailed anyway.
+    // backoff finish in ~25s — far inside the TTL; a code past it (a long queue) is not mailed ($validUntil).
 
     public function failed(Throwable $e): void
     {

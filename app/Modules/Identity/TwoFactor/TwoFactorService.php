@@ -3,6 +3,7 @@
 namespace App\Modules\Identity\TwoFactor;
 
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passwords\PasswordReplaced;
 use App\Modules\Shared\Support\Cast;
 use BaconQrCode\Renderer\Image\SvgImageBackEnd;
 use BaconQrCode\Renderer\ImageRenderer;
@@ -83,7 +84,10 @@ final readonly class TwoFactorService
 
     /**
      * Enable 2FA once the user proves possession of the secret. Returns false on a
-     * bad code (nothing is persisted).
+     * bad code (nothing is persisted). Written with the member's row locked, and only while the
+     * account still has the password $user was loaded with.
+     *
+     * @throws PasswordReplaced
      */
     public function enable(User $user, string $secret, string $code): bool
     {
@@ -91,11 +95,16 @@ final readonly class TwoFactorService
             return false;
         }
 
-        $user->forceFill([
-            'two_factor_secret' => $secret,
-            'two_factor_recovery_codes' => $this->generateRecoveryCodes(),
-            'two_factor_confirmed_at' => now(),
-        ])->save();
+        $now = now();
+        $user->getConnection()->transaction(function () use ($user, $secret, $now): void {
+            $user->lockUnderSamePassword();
+            $user->forceFill([
+                'two_factor_secret' => $secret,
+                'two_factor_recovery_codes' => $this->generateRecoveryCodes(),
+                'two_factor_confirmed_at' => $now,
+                'two_factor_secret_set_at' => $now,
+            ])->save();
+        });
 
         return true;
     }
@@ -190,9 +199,12 @@ final readonly class TwoFactorService
      * transaction on the member's row read again under a row lock. Refused, writing nothing, when
      * the account no longer uses the secret the move started from ($from, fingerprint()) or is no
      * longer on, or when that recovery code is gone. The recovery codes are otherwise kept and
-     * two_factor_confirmed_at is never touched. $user is brought up to date with what was stored.
+     * two_factor_confirmed_at is never touched: two_factor_secret_set_at says when the new app was put
+     * in place. $user is brought up to date with what was stored.
      *
      * Returns MOVED, MOVE_WRONG_CODE, MOVE_RECOVERY_GONE or MOVE_CHANGED.
+     *
+     * @throws PasswordReplaced the account no longer has the password $user was loaded with
      */
     public function moveTo(User $user, string $from, string $secret, string $code, ?string $recoveryHash): string
     {
@@ -201,14 +213,12 @@ final readonly class TwoFactorService
         }
 
         $outcome = $user->getConnection()->transaction(function () use ($user, $from, $secret, $recoveryHash): User|string {
-            $locked = $user->newQuery()->whereKey($user->getKey())->lockForUpdate()->first();
-            if (! $locked instanceof User
-                || $locked->two_factor_confirmed_at === null
-                || ! hash_equals($from, $this->fingerprint($locked))) {
+            $locked = $user->lockUnderSamePassword();
+            if ($locked->two_factor_confirmed_at === null || ! hash_equals($from, $this->fingerprint($locked))) {
                 return self::MOVE_CHANGED;
             }
 
-            $changes = ['two_factor_secret' => $secret];
+            $changes = ['two_factor_secret' => $secret, 'two_factor_secret_set_at' => now()];
             if ($recoveryHash !== null) {
                 $codes = $locked->recoveryCodes();
                 $left = array_values(array_filter($codes, static fn (string $c): bool => ! self::digestNames($recoveryHash, $c)));
@@ -229,7 +239,7 @@ final readonly class TwoFactorService
 
         $written = array_intersect_key(
             $outcome->getAttributes(),
-            array_flip(array_filter(['two_factor_secret', 'two_factor_recovery_codes', $user->getUpdatedAtColumn()])),
+            array_flip(array_filter(['two_factor_secret', 'two_factor_secret_set_at', 'two_factor_recovery_codes', $user->getUpdatedAtColumn()])),
         );
         $user->setRawAttributes([...$user->getAttributes(), ...$written])->syncOriginalAttributes(array_keys($written));
 

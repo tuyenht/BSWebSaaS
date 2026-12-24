@@ -11,6 +11,7 @@ use App\Modules\Storefront\EdgeCache\PurgeSiteEdgeCache;
 use App\Modules\Storefront\Markdown\PageFormat;
 use App\Modules\Storefront\Support\RawQuery;
 use App\Modules\Storefront\Support\SiteEmbedCode;
+use App\Modules\Storefront\Tracking\AdPixels;
 use App\Modules\Storefront\Tracking\GoogleTag;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Theme\Theming\StorefrontSettings;
@@ -43,10 +44,10 @@ use Symfony\Component\HttpFoundation\Response;
  * name with no rules shares nothing.
  *
  * The pages' own lifetime is long because a change purges them (Storefront\EdgeCache), and is cut
- * where no purge reaches: on a host outside the platform's zone (a customer's own domain, which our
- * purge cannot name) to `unpurged_s_maxage`, and on every host to the site's next midnight (at least
- * a minute), when what a page shows by date alone — a job's deadline state, "closing soon" — moves
- * with no write to purge it. A page whose item has an end time («Gỡ khỏi website lúc», PageEndTime)
+ * where no purge reaches: on a host outside the edge's zone (a customer's own domain, or a platform
+ * domain that is not that zone, which our purge cannot name) to `unpurged_s_maxage`, and on every
+ * host to the site's next midnight (at least a minute), when what a page shows by date alone — a job's
+ * deadline state, "closing soon" — moves with no write to purge it. A page whose item has an end time («Gỡ khỏi website lúc», PageEndTime)
  * is kept only until then, with no stale window: the edge never shows it past its end, even when the
  * purge of the sweep that takes it down fails.
  */
@@ -85,7 +86,7 @@ final readonly class EdgeCacheHeaders
             // a page carrying the website's extra embed code or its tracking tags: a browser may never
             // show its kept copy without asking first (no stale window), so a visitor who has signed in
             // since gets the page drawn for a session, without them
-            app(SiteEmbedCode::class)->printed() || app(GoogleTag::class)->printed() => sprintf('public, max-age=0, must-revalidate, s-maxage=%d', $lifetime()),
+            app(SiteEmbedCode::class)->printed() || app(GoogleTag::class)->printed() || app(AdPixels::class)->printed() => sprintf('public, max-age=0, must-revalidate, s-maxage=%d', $lifetime()),
             default => sprintf('public, max-age=0, s-maxage=%d, stale-while-revalidate=%d', $lifetime(), $rules === null && app(PageEndTime::class)->secondsLeft() !== null ? 0 : max(0, Cast::int(config($config.'.stale_while_revalidate'), 60))),
         });
 
@@ -97,7 +98,7 @@ final readonly class EdgeCacheHeaders
     {
         $seconds = max(0, Cast::int(config('storefront.edge_cache.s_maxage'), 86400));
 
-        if (PurgeSiteEdgeCache::inZone([$request->getHost()]) === []) {
+        if (PurgeSiteEdgeCache::purgeable([$request->getHost()]) === []) {
             $seconds = min($seconds, max(0, Cast::int(config('storefront.edge_cache.unpurged_s_maxage'), 300)));
         }
 

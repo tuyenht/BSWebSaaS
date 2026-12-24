@@ -8,6 +8,7 @@ use App\Modules\Shared\Support\PreviewMode;
 use App\Modules\Storefront\Http\Controllers\RecordConsent;
 use App\Modules\Storefront\Support\PrivacyPolicyLink;
 use App\Modules\Storefront\Support\ThirdPartyCode;
+use App\Modules\Storefront\Tracking\AdPixels;
 use App\Modules\Storefront\Tracking\GoogleTag;
 use App\Modules\Tenancy\Context\ResolvedHost;
 use App\Modules\Tenancy\Context\SiteResolver;
@@ -32,14 +33,18 @@ use Illuminate\Http\Request;
  * resources/js/sf-consent.js decides in the browser: it shows the bar to a visitor without a choice for
  * this notice, records the choice through RecordConsent, writes it into the `__Host-bs_consent` cookie
  * (ConsentCookie; over plain HTTP on a customer's own domain, `bs_consent`, never on a platform
- * subdomain: `platform`) and tells the Google tag (GoogleTag) through a Consent Mode update.
+ * subdomain: `platform`), tells the Google tag (GoogleTag) through a Consent Mode update and, once the
+ * visitor allows ads, loads Meta Pixel and TikTok Pixel. Their ids (`pixels`, AdPixels) are named only on
+ * a page with the bar and only on the website's own domain (AdPixels::runsOn()), as both write their
+ * cookies on the parent domain. `clears` marks every page of such a website there, the bar or not: turning
+ * ads off deletes those cookies on it too.
  *
  * A group shows only when one of the website's tools needs it, with the names of those tools («Đang
  * dùng»). The words and the tools make the notice (ConsentNotices::shown()), and a choice answers
  * that notice's version.
  *
  * Reads, once per request and only for a website whose «Tích hợp» screen was ever saved and that asks
- * for consent: the switched-on tools (one query), the notice (one query) and the privacy page
+ * for consent: the switched-on tools with the pixels' ids (one query), the notice (one query) and the privacy page
  * (PrivacyPolicyLink, up to three); on a `www.` host, whether the name without it is the website's too
  * (SiteResolver, from the shared cache, which keeps a found name 5 minutes and a missing one 60
  * seconds; up to three queries on a cold cache). Registered scoped: the decision is the request's.
@@ -58,7 +63,7 @@ final class ConsentBanner
 
     private const string PREVIEW = 'storefront.consent-preview';
 
-    /** @var array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool, inert: bool}|false|null */
+    /** @var array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool, inert: bool, clears: bool, pixels: array<string, array{string, bool}>}|false|null */
     private array|false|null $page = null;
 
     public function __construct(
@@ -81,7 +86,7 @@ final class ConsentBanner
     /**
      * What the banner of a page in $locale shows, or null when the page has no banner.
      *
-     * @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool, inert: bool}|null
+     * @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool, inert: bool, clears: bool, pixels: array<string, array{string, bool}>}|null
      */
     public function forPage(string $locale): ?array
     {
@@ -90,7 +95,7 @@ final class ConsentBanner
         return $this->page === false ? null : $this->page;
     }
 
-    /** @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool, inert: bool}|false */
+    /** @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool, inert: bool, clears: bool, pixels: array<string, array{string, bool}>}|false */
     private function decide(string $locale): array|false
     {
         $request = request();
@@ -106,11 +111,14 @@ final class ConsentBanner
             return false;
         }
 
-        $groups = $this->notices->tools();
+        $on = $this->notices->switchedOn();
+        $groups = $this->notices->tools($on);
         if ($groups === []) {
             return false;
         }
         $shown = $this->notices->shown($locale, $groups);
+        $resolved = $request->attributes->get(ResolvedHost::class);
+        $pixels = AdPixels::runsOn($resolved instanceof ResolvedHost ? $resolved : null, $request->getHost()) ? AdPixels::config($on) : [];
 
         return [
             'locale' => $locale,
@@ -123,6 +131,8 @@ final class ConsentBanner
             'cleanup' => $this->cleanup($request),
             'platform' => self::platformSubdomain($request),
             'inert' => false,
+            'clears' => $pixels !== [],
+            'pixels' => $bar ? $pixels : [],
         ];
     }
 
@@ -130,7 +140,7 @@ final class ConsentBanner
      * The bar of the cookie notice's preview in $locale: the member's draft over the platform's default
      * words, or the words a page shows now when there is no draft; never a choice to keep.
      *
-     * @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool, inert: bool}
+     * @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool, inert: bool, clears: bool, pixels: array<string, array{string, bool}>}
      */
     private function preview(string $locale): array
     {
@@ -159,6 +169,8 @@ final class ConsentBanner
             'cleanup' => [],
             'platform' => false,
             'inert' => true,
+            'clears' => false,
+            'pixels' => [],
         ];
     }
 

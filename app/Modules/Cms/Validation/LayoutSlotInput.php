@@ -105,6 +105,10 @@ final readonly class LayoutSlotInput
                 throw new LayoutBlocksRejectedException('blocks_too_many', $slot, $locale, __('layout_slots.err_too_many', ['max' => $max]));
             }
 
+            // a slider still holding one pair of buttons for the whole band is checked and stored with each
+            // slide holding its own: the schema knows no band button, so unmoved ones would go unchecked
+            $blocks = array_values(SlideButtons::moveAll($blocks)['blocks']);
+
             $validator = Validator::make(['blocks' => $blocks], ['blocks' => [$guard]]);
             if ($validator->fails()) {
                 throw new LayoutBlocksRejectedException('blocks_invalid', $slot, $locale, (string) $validator->errors()->first('blocks'));
@@ -121,8 +125,7 @@ final readonly class LayoutSlotInput
             }
 
             $clean = SanitizedPageBody::cleanBody(['blocks' => $blocks])['blocks'];
-            // a slider still holding one pair of buttons for the whole band is stored with each slide holding its own
-            $checked[$locale] = ['blocks' => is_array($clean) ? array_values(SlideButtons::moveAll($clean)['blocks']) : []];
+            $checked[$locale] = ['blocks' => is_array($clean) ? array_values($clean) : []];
         }
 
         return $checked === [] ? null : $checked;

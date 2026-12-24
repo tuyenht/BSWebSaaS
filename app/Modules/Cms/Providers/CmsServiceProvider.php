@@ -8,6 +8,7 @@ use App\Modules\Cms\Console\BlockCategoryKeys;
 use App\Modules\Cms\Console\CountWrongTemplates;
 use App\Modules\Cms\Console\FillMissingUlids;
 use App\Modules\Cms\Console\FlushEntryViews;
+use App\Modules\Cms\Console\OpenLegalDocumentSections;
 use App\Modules\Cms\Console\PruneEntryRevisions;
 use App\Modules\Cms\Console\PublishDueEntries;
 use App\Modules\Cms\Console\PurgeTrashedEntries;
@@ -217,6 +218,7 @@ final class CmsServiceProvider extends ServiceProvider
                 ReconcileCategoryPublicCounts::class,
                 RetirePrivateEntryStatus::class,
                 ReconcileFormPlacements::class,
+                OpenLegalDocumentSections::class,
             ]);
         }
     }
