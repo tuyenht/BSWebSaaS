@@ -36,10 +36,21 @@ final class SitePersonName
      */
     public static function standing(string $userId, int $siteId): Builder
     {
+        return self::roles($siteId)->whereColumn('model_has_roles.model_id', $userId);
+    }
+
+    /** The same for one person known by id. */
+    public static function standingOf(int $personId, int $siteId): Builder
+    {
+        return self::roles($siteId)->where('model_has_roles.model_id', $personId);
+    }
+
+    /** The roles that count on website $siteId, whoever holds them, as the highest site_id among them. */
+    private static function roles(int $siteId): Builder
+    {
         return DB::table('model_has_roles')
             ->join('roles', 'roles.id', '=', 'model_has_roles.role_id')
             ->whereNull('roles.deleted_at')
-            ->whereColumn('model_has_roles.model_id', $userId)
             ->where('model_has_roles.model_type', (new User)->getMorphClass())
             ->whereIn('model_has_roles.site_id', [PermissionRegistry::PLATFORM_TEAM_ID, $siteId])
             ->selectRaw('max(model_has_roles.site_id)');
@@ -100,6 +111,27 @@ final class SitePersonName
         return $person === null ? null : (self::of($person) ?? self::left());
     }
 
+    /** In what capacity somebody acts for the website, given their standing now: a member (false), the platform's staff (true), or neither (null). */
+    public static function byPlatform(mixed $standing): ?bool
+    {
+        return $standing === null ? null : Cast::int($standing) === PermissionRegistry::PLATFORM_TEAM_ID;
+    }
+
+    /**
+     * Who saved a version, by what they were when they saved it (`entry_revisions.by_platform`): the
+     * platform's staff stay «Nhân viên hỗ trợ», a member keeps their name after they leave. Not recorded:
+     * as of() reads them today.
+     */
+    public static function ofVersion(?User $person, ?bool $byPlatform): ?string
+    {
+        return match (true) {
+            $person === null => null,
+            $byPlatform === null => self::of($person),
+            $byPlatform => self::staff(),
+            default => self::member($person->name),
+        };
+    }
+
     /** What a screen with no words of its own says of a person who is not named. */
     public static function left(): string
     {
@@ -109,13 +141,20 @@ final class SitePersonName
     /** @param  mixed  $standing  what standing() answered */
     public static function say(mixed $standing, string $name): ?string
     {
-        if ($standing === null) {
-            return null;
-        }
-        if (Cast::int($standing) === PermissionRegistry::PLATFORM_TEAM_ID) {
-            return Cast::string(__('admin.support.staff'));
-        }
+        return match (self::byPlatform($standing)) {
+            null => null,
+            true => self::staff(),
+            false => self::member($name),
+        };
+    }
 
+    private static function staff(): string
+    {
+        return Cast::string(__('admin.support.staff'));
+    }
+
+    private static function member(string $name): string
+    {
         return trim($name) !== '' ? trim($name) : Cast::string(__('entries.unnamed'));
     }
 }

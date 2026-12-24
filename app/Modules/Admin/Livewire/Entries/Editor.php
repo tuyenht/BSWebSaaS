@@ -3960,7 +3960,7 @@ final class Editor extends Component
     /**
      * Who saved last after this form was loaded, and at what time of the website's day. Who: the newest
      * history version of this language saved by another member since then (history is kept for live
-     * content), named as SitePersonName says; otherwise no one is named.
+     * content), named as SitePersonName::ofVersion() says; otherwise no one is named.
      *
      * @return array{name: string|null, time: string}
      */
@@ -3973,7 +3973,7 @@ final class Editor extends Component
             static fn ($row): bool => $row->created_by !== null && (int) $row->created_by !== $me
                 && ($since === null || $row->created_at->gt($since)),
         );
-        $name = SitePersonName::of($revision?->creator);
+        $name = SitePersonName::ofVersion($revision?->creator, $revision?->by_platform);
 
         $at = $revision?->created_at;
         if (! $at instanceof DateTimeInterface) {

@@ -9,6 +9,7 @@ use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Identity\Models\User;
 use Illuminate\Support\Facades\DB;
 
@@ -32,6 +33,9 @@ use Illuminate\Support\Facades\DB;
  * jsonb equality in the database (key order and number spelling do not matter), in the same query
  * that finds the newest row. It runs in the caller's transaction, so a publish or save that rolls
  * back leaves no revision behind; site_id is written explicitly, never inferred.
+ *
+ * by_platform keeps what the actor was at that moment, a member of the website or the platform's staff
+ * (SitePersonName): their roles may change later, what the history says of the version does not.
  */
 final readonly class RecordEntryRevision
 {
@@ -41,9 +45,11 @@ final readonly class RecordEntryRevision
     public function forAllLocales(Entry $entry, RevisionKind $kind, ?User $actor): int
     {
         $written = 0;
+        $capacity = null;
 
         foreach ($entry->translations()->orderBy('locale')->get() as $translation) {
-            $written += $this->forLocale($entry, $translation, $kind, $actor) ? 1 : 0;
+            [$new, $capacity] = $this->record($entry, $translation, $kind, $actor, $capacity);
+            $written += $new ? 1 : 0;
         }
 
         return $written;
@@ -51,6 +57,18 @@ final readonly class RecordEntryRevision
 
     /** Record one locale; false when it matches the newest revision and nothing was written. */
     public function forLocale(Entry $entry, EntryTranslation $translation, RevisionKind $kind, ?User $actor): bool
+    {
+        return $this->record($entry, $translation, $kind, $actor, null)[0];
+    }
+
+    /**
+     * Compares with the newest revision and writes one that differs. In what capacity the actor saves is read
+     * in the comparison's own statement, for the first language of a call, and handed on to the next.
+     *
+     * @param  array{by_platform: bool|null}|null  $capacity  null while this call has not read it
+     * @return array{bool, array{by_platform: bool|null}} whether a row was written, and the capacity read
+     */
+    private function record(Entry $entry, EntryTranslation $translation, RevisionKind $kind, ?User $actor, ?array $capacity): array
     {
         $snapshot = self::snapshot($entry, $translation);
         $encoded = json_encode($snapshot, JSON_THROW_ON_ERROR);
@@ -62,11 +80,16 @@ final readonly class RecordEntryRevision
             ->orderByDesc('created_at')
             ->orderByDesc('id')
             ->limit(1)
-            ->selectRaw('snapshot = ?::jsonb as same', [$encoded])
-            ->first();
+            ->selectRaw('snapshot = ?::jsonb', [$encoded]);
+        $read = DB::query()->selectSub($newest, 'same');
+        if ($actor !== null && $capacity === null) {
+            $read->selectSub(SitePersonName::standingOf($actor->id, $entry->site_id), SitePersonName::STANDING);
+        }
+        $row = (array) $read->first();
+        $capacity ??= ['by_platform' => SitePersonName::byPlatform($row[SitePersonName::STANDING] ?? null)];
 
-        if ($newest !== null && (bool) ($newest->same ?? false)) {
-            return false;
+        if ((bool) ($row['same'] ?? false)) {
+            return [false, $capacity];
         }
 
         EntryRevision::query()->create([
@@ -76,9 +99,10 @@ final readonly class RecordEntryRevision
             'kind' => $kind,
             'snapshot' => $snapshot,
             'created_by' => $actor?->id,
+            ...$capacity,
         ]);
 
-        return true;
+        return [true, $capacity];
     }
 
     /**

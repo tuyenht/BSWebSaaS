@@ -23,7 +23,8 @@ use Illuminate\Database\Eloquent\Collection;
  * find() takes a ulid and returns the full revision only when it belongs to the current site
  * (global scope + RLS): another site's ulid is simply not found.
  *
- * Who saved a version is named as SitePersonName says; a person it does not name is «Người đã rời website».
+ * Who saved a version is named as SitePersonName::ofVersion() says, by what they were when they saved it;
+ * a person it does not name is «Người đã rời website».
  *
  * It does NO authorization. Callers gate first through EntryPolicy on the revision's entry —
  * `view` to list or read a revision, `update` to restore one (RestoreEntryRevision checks that
@@ -58,7 +59,7 @@ final readonly class EntryRevisions
         }
 
         // One row past the page answers "is there more?" without a second query.
-        $rows = $query->limit($limit + 1)->get(['id', 'ulid', 'site_id', 'entry_id', 'locale', 'kind', 'created_by', 'created_at']);
+        $rows = $query->limit($limit + 1)->get(['id', 'ulid', 'site_id', 'entry_id', 'locale', 'kind', 'created_by', 'by_platform', 'created_at']);
         $hasMore = $rows->count() > $limit;
         $rows = $rows->take($limit)->values();
         $last = $rows->last();
@@ -115,7 +116,7 @@ final readonly class EntryRevisions
     /** @return array{ulid: string, kind: RevisionKind, at: CarbonImmutable, who: string|null} */
     private static function plain(EntryRevision $row): array
     {
-        $who = $row->created_by === null ? null : SitePersonName::orLeft($row->creator);
+        $who = $row->created_by === null ? null : (SitePersonName::ofVersion($row->creator, $row->by_platform) ?? SitePersonName::left());
 
         return ['ulid' => $row->ulid, 'kind' => $row->kind, 'at' => $row->created_at, 'who' => $who];
     }

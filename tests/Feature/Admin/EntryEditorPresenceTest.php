@@ -326,7 +326,7 @@ it('names the platform\'s staff by what they are, in the strip, the question and
     expect(eepHistory($staff, $post)[0])->toBe($who);
 });
 
-it('names a member of the website who is on the platform\'s staff too, and not one whose role was taken away', function (): void {
+it('names a member of the website who is on the platform\'s staff too, and one who left after saving', function (): void {
     [$hoa, $minh, $gone] = [eepMember('Lê Hoa'), eepMember('Trần Minh'), eepMember('Người Cũ')];
     app(PlatformAccess::class)->onPlatform(fn () => $minh->assignRole('support'));
     $post = eepEntry();
@@ -334,6 +334,47 @@ it('names a member of the website who is on the platform\'s staff too, and not o
     $form = eepOpen($hoa, $post);
     eepSave($gone, $post, ['title' => 'Máy tiện CNC']);
     expect(eepAsk($hoa, $form)['name'])->toBe('Người Cũ');
+
+    eepIn(fn () => $gone->syncRoles([]));
+
+    expect(eepAsk($hoa, $form))->toBe(['name' => 'Người Cũ', 'time' => '10:45'])
+        ->and(eepHistory($hoa, $post)[0])->toBe(['Người Cũ', 'Trần Minh']);
+    // an account without a name was still a member's
+    $gone->forceFill(['name' => ' '])->save();
+    expect(eepHistory($hoa, $post)[0])->toBe(['(không tên)', 'Trần Minh']);
+});
+
+it('goes on calling a version the platform\'s staff saved theirs, once they left the staff or joined the website', function (): void {
+    [$hoa, $minh] = [eepMember('Lê Hoa'), eepMember('Trần Minh')];
+    $staff = User::factory()->create(['name' => 'Phúc Kỹ Thuật', 'email' => 'phuc@nen-tang.test']);
+    app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('super_admin'));
+    $staff = $staff->fresh() ?? $staff;
+    $post = eepEntry();
+    eepIn(fn () => app(PublishEntry::class)->handle($post, 'vi', $minh));
+    $form = eepOpen($hoa, $post);
+    eepSave($staff, $post, ['title' => 'Máy tiện CNC']);
+
+    app(PlatformAccess::class)->onPlatform(fn () => $staff->syncRoles([]));
+    [$who, $html] = eepHistory($hoa, $post);
+    expect($who)->toBe(['Nhân viên hỗ trợ', 'Trần Minh'])
+        ->and($html)->not->toContain('Phúc Kỹ Thuật')->not->toContain('phuc@nen-tang.test')
+        ->and(eepAsk($hoa, $form)['name'])->toBe('Nhân viên hỗ trợ');
+
+    // invited to the website later: what they save now is under their name, what they saved then is not
+    eepIn(fn () => grantRole($staff, 'eep-later', ['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish']));
+    $staff = $staff->fresh() ?? $staff;
+    eepSave($staff, $post, ['title' => 'Máy tiện CNC 2027']);
+    expect(eepHistory($hoa, $post)[0])->toBe(['Phúc Kỹ Thuật', 'Nhân viên hỗ trợ', 'Trần Minh']);
+});
+
+it('reads a version that kept no capacity by what its author is today', function (): void {
+    [$hoa, $minh, $gone] = [eepMember('Lê Hoa'), eepMember('Trần Minh'), eepMember('Người Cũ')];
+    $post = eepEntry();
+    eepIn(fn () => app(PublishEntry::class)->handle($post, 'vi', $minh));
+    $form = eepOpen($hoa, $post);
+    eepSave($gone, $post, ['title' => 'Máy tiện CNC']);
+    DB::connection('pgsql_admin')->table('entry_revisions')->update(['by_platform' => null]);
+    expect(eepHistory($hoa, $post)[0])->toBe(['Người Cũ', 'Trần Minh']);
 
     eepIn(fn () => $gone->syncRoles([]));
 
