@@ -1,14 +1,15 @@
-// «Cỡ chữ» before sign-in (layouts/auth.blade.php): the head script and the control's markup are read
-// from the Blade file and run in a DOM without a browser. Covers what storage may hold (only md, lg, xl
-// or xxl as a string counts; anything else is md), the write that keeps the other bs-ui keys, the
-// arrow keys, Esc and leaving the list.
+// «Cỡ chữ» before sign-in (partials/text-size-script and partials/text-size, in the sign-in layout and on
+// the MCP consent page): the head script and the control's markup are read from the Blade files and run in
+// a DOM without a browser. Covers what storage may hold (only md, lg, xl or xxl as a string counts;
+// anything else is md), the write that keeps the other bs-ui keys, the arrow keys, Esc and leaving the list.
 // `node --test tests/js/auth-text-size.test.mjs`.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
 
-const blade = readFileSync(new URL('../../app/Modules/Admin/resources/views/layouts/auth.blade.php', import.meta.url), 'utf8');
+const blade = ['text-size-script', 'text-size']
+    .map((part) => readFileSync(new URL(`../../app/Modules/Admin/resources/views/partials/${part}.blade.php`, import.meta.url), 'utf8')).join('\n');
 const script = blade.match(/<script>\s*(\(function \(\) \{\s*var ZOOM[\s\S]*?\}\)\(\);)\s*<\/script>/)?.[1];
 assert.ok(script, 'the text-size head script is in the blade');
 
