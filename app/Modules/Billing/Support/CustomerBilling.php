@@ -160,9 +160,10 @@ final readonly class CustomerBilling
 
     /**
      * How to pay an order of the current website that waits for its transfer, by its ulid or its order code:
-     * the amount, until when (late once that has passed), and the transfer: the receiving account set now, the
-     * content staff know the order by, the VietQR text and its image. `transfer` is null while no receiving
-     * account is set.
+     * the amount, until when (late once that has passed; a first plan's is FirstPayment::deadline(), which may
+     * come before the order's own expires_at that order() gives), and the transfer: the receiving account set
+     * now, the content staff know the order by, the VietQR text and its image. `transfer` is null while no
+     * receiving account is set.
      *
      * Null when the website has no such order and when a transfer sent now would not pay it: it is paid or
      * cancelled, is paid through a gateway of its own, or is one ConfirmPayment would leave to staff (a plan
@@ -181,14 +182,14 @@ final readonly class CustomerBilling
             ?->leftJoin('subscriptions as s', 's.id', '=', 'c.subscription_id')
             ->whereIn('c.status', ['open', 'expired'])
             ->where('c.gateway', SelfGateway::KEY)
-            ->first(['c.id', 'c.ulid', 'c.code', 'c.purpose', 'c.amount_vnd', 'c.expires_at', 'c.subscription_id', 's.status as plan_status']);
+            ->first(['c.id', 'c.ulid', 'c.code', 'c.purpose', 'c.amount_vnd', 'c.expires_at', 'c.subscription_id', 's.status as plan_status', 's.created_at as plan_made']);
         if ($row === null || ! self::stillBuys($row)) {
             return null;
         }
 
         $code = Cast::string($row->code);
         $amount = Cast::int($row->amount_vnd);
-        $expiresAt = CarbonImmutable::parse(Cast::string($row->expires_at));
+        $expiresAt = $row->purpose === 'new' ? FirstPayment::deadline($row->expires_at, $row->plan_made) : CarbonImmutable::parse(Cast::string($row->expires_at));
         $account = TransferAccount::current();
         $transfer = null;
         if ($account !== null) {
@@ -220,12 +221,13 @@ final readonly class CustomerBilling
 
     /**
      * Whether a transfer sent now for the waiting order $row would be applied to it, by the rules
-     * ConfirmPayment applies it with.
+     * ConfirmPayment applies it with. Of the orders on no subscription only one of services is applied
+     * (ApplyPaidCheckout).
      */
     private static function stillBuys(object $row): bool
     {
         if (($row->subscription_id ?? null) === null) {
-            return true;
+            return ($row->purpose ?? null) === 'service';
         }
         $checkoutId = Cast::int($row->id ?? null);
         $subscriptionId = Cast::int($row->subscription_id);

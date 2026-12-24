@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Billing\Actions\ExpireBilling;
 use App\Modules\Billing\Gateways\VietQrPayload;
 use App\Modules\Billing\Support\CustomerBilling;
 use App\Modules\Billing\Support\FirstPayment;
@@ -12,6 +13,8 @@ use App\Modules\Shared\Billing\TransferInstructions;
 use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Connection;
+use Illuminate\Database\DeadlockException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
@@ -53,7 +56,8 @@ function fppReset(): void
 
 /**
  * An order of 110 000 ₫ of customer $tenant for website $site, with the plan subscription $plan describes (null:
- * none, a service); its ulid. A website has one live plan at a time: the one it had is cancelled first.
+ * none, a service), made when the order was unless $plan says; its ulid. A website has one live plan at a time:
+ * the one it had is cancelled first.
  *
  * @param  array<string, mixed>  $order
  * @param  array<string, mixed>|null  $plan
@@ -68,7 +72,7 @@ function fppOrder(int $tenant = 1, int $site = 1, array $order = [], ?array $pla
         }
         $subscription = $plan === null ? null : $admin->table('subscriptions')->insertGetId([
             'ulid' => (string) Str::ulid(), 'tenant_id' => $tenant, 'site_id' => $site, 'item_id' => 1, 'kind' => 'plan', 'quantity' => 1,
-            'cycle' => 'monthly', 'status' => 'pending', ...$plan,
+            'cycle' => 'monthly', 'status' => 'pending', 'created_at' => $order['created_at'] ?? now()->subDay(), ...$plan,
         ]);
         $admin->table('billing_checkouts')->insert([
             'ulid' => $ulid, 'code' => 'HAND'.Str::upper(Str::random(8)), 'tenant_id' => $tenant, 'site_id' => $site, 'subscription_id' => $subscription,
@@ -115,17 +119,42 @@ function fppState(int $site = 1): array
     return app(Tenancy::class)->enter($site, fn (): array => app(FirstPayment::class)->state());
 }
 
+/** What $user, holding the billing right, is told on website 1: the same state with its days, and the order. */
+function fppFigures(User $user): array
+{
+    return fppAs($user, 1, fn (CustomerBilling $b, User $u): array => app(FirstPayment::class)->figures($u));
+}
+
+/**
+ * $at runs once, on the connection, just before the next query that reads the orders.
+ *
+ * @param  Closure(Connection): mixed  $at
+ */
+function fppAtRead(Closure $at): void
+{
+    $armed = true;
+    DB::connection()->beforeExecuting(function (string $sql, array $bindings, Connection $connection) use (&$armed, $at): void {
+        if ($armed && str_contains($sql, 'billing_checkouts')) {
+            $armed = false;
+            $at($connection);
+        }
+    });
+}
+
 /** What $read answers $user on website $site. */
 function fppAs(User $user, int $site, Closure $read): mixed
 {
     return app(Tenancy::class)->enter($site, fn () => $read(app(CustomerBilling::class), $user->fresh() ?? $user));
 }
 
-it('names the days of a waiting order in Vietnam time', function (string $now, FirstPaymentState $state): void {
+it('names the days of a waiting order in Vietnam time to the billing right alone', function (string $now, FirstPaymentState $state): void {
     fppOrder(order: ['created_at' => '2027-03-03 15:00:00+07', 'expires_at' => '2027-03-10 15:00:00+07']);
+    $owner = blockLibraryUser(1, 'owner');
     $this->travelTo(CarbonImmutable::parse($now));
 
-    expect(fppState())->toBe(['state' => $state, 'received' => null]);
+    expect(fppFigures($owner)['state'])->toBe($state)
+        // a member without the right reads no hint of the date
+        ->and(fppState())->toBe(['state' => $state === FirstPaymentState::Late ? $state : FirstPaymentState::Waiting, 'received' => null]);
 })->with([
     'the last second of the day before the day before' => ['2027-03-08 23:59:59+07', FirstPaymentState::Waiting],
     'the first second of the day before' => ['2027-03-09 00:00:00+07', FirstPaymentState::DueTomorrow],
@@ -136,6 +165,27 @@ it('names the days of a waiting order in Vietnam time', function (string $now, F
     'the deadline, before the nightly pass' => ['2027-03-10 15:00:00+07', FirstPaymentState::Late],
 ]);
 
+it('never gives a first plan ordered again a deadline past the day its subscription is given up', function (): void {
+    $made = CarbonImmutable::parse('2027-03-01 15:00:00+07')->utc();
+    $end = $made->addDays(ExpireBilling::PENDING_MAX_DAYS);
+    // the third order of the same plan, two days before its end, with a week of its own to pay
+    $ulid = fppOrder(order: ['created_at' => $end->subDays(2), 'expires_at' => $end->addDays(5)], plan: ['created_at' => $made]);
+    $owner = blockLibraryUser(1, 'owner');
+    $told = function (CarbonImmutable $now) use ($owner, $ulid): array {
+        $this->travelTo($now);
+        $payment = fppAs($owner, 1, fn (CustomerBilling $b, User $u) => $b->payment($u, $ulid));
+        $figures = fppFigures($owner);
+
+        return [$payment['expires_at']->getTimestamp(), $payment['late'], $figures['order']['expires_at']->getTimestamp(), $figures['state'], fppState()['state']];
+    };
+    $at = $end->getTimestamp();
+
+    expect($told($end->subDays(2)))->toBe([$at, false, $at, FirstPaymentState::Waiting, FirstPaymentState::Waiting])
+        ->and($told($end->subDay()))->toBe([$at, false, $at, FirstPaymentState::DueTomorrow, FirstPaymentState::Waiting])
+        ->and($told($end->subSecond()))->toBe([$at, false, $at, FirstPaymentState::DueToday, FirstPaymentState::Waiting])
+        ->and($told($end))->toBe([$at, true, $at, FirstPaymentState::Late, FirstPaymentState::Late]);
+});
+
 it('is late while an expired order\'s plan still waits, and says nothing once the plan does not', function (): void {
     fppOrder(order: ['status' => 'expired', 'expires_at' => now()->subHour()]);
     expect(fppState()['state'])->toBe(FirstPaymentState::Late);
@@ -144,10 +194,20 @@ it('is late while an expired order\'s plan still waits, and says nothing once th
     expect(fppState()['state'])->toBe(FirstPaymentState::None);
 });
 
-it('says the money is received, with the order to remember, only in the period it started', function (): void {
+it('says the money is received, with a mark of the order to remember, only in the period it started', function (): void {
     $at = now()->subDays(3)->startOfSecond();
-    $ulid = fppOrder(order: fppPaid($at), plan: ['status' => 'active', 'current_period_start' => $at, 'current_period_end' => $at->copy()->addMonth()]);
-    expect(fppState())->toBe(['state' => FirstPaymentState::Received, 'received' => $ulid]);
+    fppOrder(order: fppPaid($at), plan: ['status' => 'active', 'current_period_start' => $at, 'current_period_end' => $at->copy()->addMonth()]);
+    $told = fppState();
+    expect($told['state'])->toBe(FirstPaymentState::Received)
+        // the same each time, whoever asks, and no ulid: that holds the time the order was made
+        ->and($told['received'])->toMatch('/\A[0-9a-f]{32}\z/')
+        ->and(fppState())->toBe($told)
+        ->and(fppFigures(blockLibraryUser(1, 'owner'))['received'])->toBe($told['received']);
+    // keyed: not to be worked out from the ulid alone
+    $key = config('app.key');
+    config(['app.key' => 'another key']);
+    expect(fppState()['received'])->not->toBe($told['received']);
+    config(['app.key' => $key]);
 
     $set = fn (array $values) => DB::connection('pgsql_admin')->transaction(function ($admin) use ($values): void {
         $admin->statement('set local session_replication_role = replica');
@@ -234,7 +294,8 @@ it('gives the end of the paid period once the money is received, and no order wh
     $end = $at->copy()->addMonth();
     $ulid = fppOrder(order: fppPaid($at), plan: ['status' => 'active', 'current_period_start' => $at, 'current_period_end' => $end]);
     $told = fppAs($owner, 1, $figures);
-    expect($told['received'])->toBe($ulid)
+    expect($told['received'])->toBeString()->not->toBe($ulid)
+        ->and($told['order']['ulid'])->toBe($ulid)
         ->and($told['order']['period_end']->getTimestamp())->toBe($end->getTimestamp());
 });
 
@@ -273,6 +334,29 @@ it('tells nothing when the read fails, reports it and leaves the page\'s transac
 
     expect($after)->toBe([['state' => FirstPaymentState::None, 'received' => null], FirstPaymentState::Waiting, true]);
     Exceptions::assertReported(QueryException::class);
+});
+
+it('takes a deadlock as any failed read, and the page\'s transaction stays usable', function (): void {
+    fppOrder();
+    Exceptions::fake();
+    fppAtRead(fn (Connection $connection) => $connection->statement("do $$ begin raise exception 'deadlock detected' using errcode = '40P01'; end $$"));
+
+    $after = app(Tenancy::class)->enter(1, fn (): array => [
+        app(FirstPayment::class)->state(), DB::table('sites')->where('id', 1)->exists(), app(FirstPayment::class)->state()['state'],
+    ]);
+
+    expect($after)->toBe([['state' => FirstPaymentState::None, 'received' => null], true, FirstPaymentState::Waiting]);
+    Exceptions::assertReported(DeadlockException::class);
+});
+
+it('does not carry on when the failure took the page\'s transaction with it', function (): void {
+    fppOrder();
+    fppAtRead(function (Connection $connection): never {
+        $connection->rollBack(0);
+        throw new PDOException('no connection to the server');
+    });
+
+    expect(fn () => fppState())->toThrow(PDOException::class, 'no connection to the server');
 });
 
 it('shows how to pay a waiting order, by its ulid or its code', function (): void {
@@ -318,6 +402,7 @@ it('finds no payment for an order of another website or customer, nor for one a 
         'paid' => fn () => fppOrder(order: fppPaid(now()), plan: $running),
         'cancelled' => fn () => fppOrder(order: ['status' => 'cancelled']),
         'through another gateway' => fn () => fppOrder(order: ['gateway' => 'whmcs']),
+        'a top-up, which no payment applies' => fn () => fppOrder(order: ['purpose' => 'topup'], plan: null),
         'its plan ended' => fn () => fppOrder(order: $over, plan: ['status' => 'expired']),
         'its plan runs already' => fn () => fppOrder(plan: $running),
         'a renewal of a period gone by' => fn () => fppOrder(order: ['purpose' => 'renew', 'composition' => fppRenewal(now()->subMonth())], plan: $running),
@@ -336,9 +421,10 @@ it('finds no payment for an order of another website or customer, nor for one a 
         // an order of services has no plan to wait on
         ->and($payment(fppOrder(plan: null))['late'])->toBeFalse();
 
-    // the renewal of the very next period
-    $renewal = fppOrder(order: ['purpose' => 'renew', 'composition' => fppRenewal($end = now()->addDays(5)->startOfSecond())], plan: [...$running, 'current_period_end' => $end]);
-    expect($payment($renewal)['ulid'])->toBe($renewal);
+    // the renewal of the very next period, of a plan older than a first plan may wait: its own time to pay
+    $renewal = fppOrder(order: ['purpose' => 'renew', 'composition' => fppRenewal($end = now()->addDays(5)->startOfSecond())], plan: [...$running, 'created_at' => now()->subDays(60), 'current_period_end' => $end]);
+    expect($payment($renewal)['ulid'])->toBe($renewal)
+        ->and($payment($renewal)['late'])->toBeFalse();
 });
 
 it('shows how to pay a plan change only while its time to pay runs', function (): void {
@@ -351,6 +437,13 @@ it('shows how to pay a plan change only while its time to pay runs', function ()
 
     $open = $change([]);
     expect($payment($open)['amount_vnd'])->toBe(110_000);
+
+    // the period after this one paid already, by a renewal priced on the plan the change moves from
+    fppOrder(order: [
+        ...fppPaid(now()), 'purpose' => 'renew', 'cycle' => 'monthly', 'composition' => fppRenewal($end),
+        'subscription_id' => DB::table('billing_checkouts')->where('ulid', $open)->value('subscription_id'),
+    ], plan: null);
+    expect($payment($open))->toBeNull();
 
     expect($payment($change(['status' => 'expired', 'created_at' => now()->subDays(9), 'expires_at' => now()->subDay()])))->toBeNull();
 });

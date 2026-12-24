@@ -405,6 +405,59 @@ describe('saved by the customer', function (): void {
             ->and(DB::table('billing_accounts')->count())->toBe(0);
     });
 
+    it('writes nothing for an account owner replaced, or whose customer went to the trash, while the gateway was asked', function (array $change): void {
+        $owner = baccAccountOwner();
+        app(SaveBillingAccount::class)->forCustomer($owner, BACC_SITE, baccInput());
+        $change = array_map(static fn (Closure $value): mixed => $value(), $change);
+        app()->instance(BillingGateway::class, new class($change) implements BillingGateway
+        {
+            /** @param array<string, mixed> $change */
+            public function __construct(private readonly array $change) {}
+
+            public function key(): string
+            {
+                return 'self';
+            }
+
+            public function ensureCustomer(BillingCustomer $customer): string
+            {
+                DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update($this->change);
+
+                return 'fake-'.$customer->tenantUlid;
+            }
+
+            public function openCheckout(CheckoutRequest $request): CheckoutSession
+            {
+                throw new LogicException('not used');
+            }
+
+            public function cancelCheckout(string $checkoutUlid): void
+            {
+                throw new LogicException('not used');
+            }
+        });
+
+        try {
+            expect(fn () => app(SaveBillingAccount::class)->forCustomer($owner, BACC_SITE, baccInput(['buyer_name' => 'Công ty Khác'])))->toThrow(AuthorizationException::class)
+                ->and(baccStored())->toMatchArray(['buyer_name' => 'Công ty TNHH An Vinh'])
+                ->and(AuditLog::query()->where('action', 'billing.account.updated')->count())->toBe(0);
+        } finally {
+            DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['deleted_at' => null]);
+        }
+    })->with([
+        'another owner' => [['owner_user_id' => fn () => User::factory()->create()->getKey()]],
+        'in the trash' => [['deleted_at' => fn () => now()]],
+    ]);
+
+    it('lets staff who are the account owner themselves save, asking neither the website\'s right nor the switch', function (): void {
+        $staff = baccStaff();
+        DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['owner_user_id' => $staff->getKey()]);
+        DB::table('platform_settings')->where('group_name', 'billing')->where('key', CheckoutSwitch::KEY)->update(['value' => 'false']);
+
+        expect(app(SaveBillingAccount::class)->forCustomer($staff, BACC_SITE, baccInput())['created'])->toBeTrue()
+            ->and(AuditLog::query()->where('action', 'billing.account.created')->value('actor_id'))->toBe($staff->getKey());
+    });
+
     it('waits for the platform switch', function (): void {
         $owner = baccAccountOwner();
         DB::table('platform_settings')->where('group_name', 'billing')->where('key', CheckoutSwitch::KEY)->update(['value' => 'false']);

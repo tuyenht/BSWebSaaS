@@ -6,18 +6,21 @@ namespace App\Modules\Billing\Support;
 
 /**
  * Where the payment of a website's first plan stands (FirstPayment). The days are Vietnam's: an order due
- * at any hour of today is DueToday until that moment, then Late.
+ * at any hour of today is DueToday until that moment, then Late. DueTomorrow and DueToday hint at a date, so
+ * only a member holding the billing right is told them (FirstPayment::figures()); any other reads Waiting.
  */
 enum FirstPaymentState: string
 {
     /** Nothing to say: no order, an order cancelled by staff, a plan in a later period, or a read that failed. */
     case None = 'none';
 
-    /** Waiting for the transfer, due the day after tomorrow or later. */
+    /** Waiting for the transfer; in figures(), due the day after tomorrow or later. */
     case Waiting = 'waiting';
 
+    /** figures() only. */
     case DueTomorrow = 'due_tomorrow';
 
+    /** figures() only. */
     case DueToday = 'due_today';
 
     /** The time to pay is over, and a transfer sent now still starts the plan. */

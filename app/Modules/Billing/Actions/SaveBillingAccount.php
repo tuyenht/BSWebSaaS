@@ -97,10 +97,14 @@ final readonly class SaveBillingAccount
 
     /**
      * The same details saved by the customer itself, from its website $siteUlid: whoever may pay for that
-     * website (OpenCheckout::authorizedSite: never in a support session, `billing.manage` on the website, the
-     * platform switch on) AND is the account owner of the customer (tenants.owner_user_id). A member the owner
-     * gave `billing.manage` pays and reads but does not change who the invoices are made out to, and neither do
-     * staff here (handle() is theirs). The customer is the website's, never named by the caller.
+     * website (OpenCheckout::authorizedSite: never in a support session; `billing.manage` on the website and
+     * the platform switch on, neither asked of platform billing staff) AND is the account owner of the customer
+     * (tenants.owner_user_id), asked of everyone. A member the owner gave `billing.manage` pays and reads but
+     * does not change who the invoices are made out to, and staff who are not the account owner use handle().
+     * The customer is the website's, never named by the caller.
+     *
+     * The owner is read again, under a lock, in the transaction that writes: someone who stops being the
+     * account owner while the gateway is asked saves nothing.
      *
      * The support session is read from the request, which a queued job does not have: a caller that queues this
      * refuses the support session itself, before queueing.
@@ -124,16 +128,19 @@ final readonly class SaveBillingAccount
             throw new AuthorizationException;
         }
 
-        return $this->save($actor, $site['tenant'], $customer, $input);
+        return $this->save($actor, $site['tenant'], $customer, $input, asOwner: true);
     }
 
     /**
-     * Steps 1 to 4 of the class, once $actor may save the details of customer $tenantId.
+     * Steps 1 to 4 of the class, once $actor may save the details of customer $tenantId; $asOwner when that is
+     * for being its account owner, which must still hold when the details are written.
      *
      * @param  array<string, mixed>  $input
      * @return array{created: bool, changed: list<string>}
+     *
+     * @throws AuthorizationException $asOwner, and the actor is the account owner no more
      */
-    private function save(User $actor, int $tenantId, string $tenantUlid, array $input): array
+    private function save(User $actor, int $tenantId, string $tenantUlid, array $input, bool $asOwner = false): array
     {
         $customer = self::buyer($tenantUlid, $input);
 
@@ -144,7 +151,7 @@ final readonly class SaveBillingAccount
         }
 
         try {
-            return DB::transaction(fn (): array => $this->write($actor, $tenantId, $tenantUlid, $clientRef, $customer));
+            return DB::transaction(fn (): array => $this->write($actor, $tenantId, $tenantUlid, $clientRef, $customer, $asOwner));
         } catch (QueryException $e) {
             if (($e->errorInfo[0] ?? null) === '23514') {
                 throw new BillingAccountRefused(BillingAccountRefused::INVALID, $e);
@@ -227,13 +234,20 @@ final readonly class SaveBillingAccount
      * Adds the account, or changes the existing one's buyer fields, inside the caller's transaction.
      *
      * @return array{created: bool, changed: list<string>}
+     *
+     * @throws AuthorizationException $asOwner, and the actor is the account owner no more
      */
-    private function write(User $actor, int $tenantId, string $tenantUlid, string $clientRef, BillingCustomer $customer): array
+    private function write(User $actor, int $tenantId, string $tenantUlid, string $clientRef, BillingCustomer $customer, bool $asOwner): array
     {
         // ON CONFLICT and the lock below rely on each statement seeing what others committed before it
         $isolation = Cast::string(DB::scalar("select current_setting('transaction_isolation')"));
         if ($isolation !== 'read committed') {
             throw new LogicException("Billing writes run at READ COMMITTED, not {$isolation}.");
+        }
+
+        // FOR SHARE: the owner stays who it is until the details are written
+        if ($asOwner && DB::selectOne('select 1 as owner from tenants where id = ? and owner_user_id = ? and deleted_at is null for share', [$tenantId, Cast::int($actor->getKey())]) === null) {
+            throw new AuthorizationException;
         }
 
         $gateway = $this->gateway->key();
