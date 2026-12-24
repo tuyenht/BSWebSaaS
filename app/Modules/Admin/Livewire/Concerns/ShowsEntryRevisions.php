@@ -12,6 +12,7 @@ use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\EntryCapReachedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RevisionRestoreRejectedException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
@@ -209,6 +210,10 @@ trait ShowsEntryRevisions
             return false;
         } catch (EntryCapReachedException|SectionReadOnlyException $full) {
             $this->revRefusal = $full->getMessage();
+
+            return false;
+        } catch (PublishBlockedException $blocked) {
+            $this->revRefusal = $blocked->getMessage();
 
             return false;
         } catch (AuthorizationException) {
