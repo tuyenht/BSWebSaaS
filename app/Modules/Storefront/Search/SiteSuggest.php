@@ -83,10 +83,12 @@ final readonly class SiteSuggest
         $site = $this->current->id();
         $select = [];
         $b = [];
-        foreach (['entry_search_words' => 'e', 'product_site_words' => 'p'] as $table => $alias) {
+        // each count in the order of its table's primary key (site_id, locale, word, item), for an exact word and a
+        // prefix alike: with a bare LIMIT the planner may scan the table instead, past the other websites' rows
+        foreach (['entry_search_words' => ['e', 'entry_id'], 'product_site_words' => ['p', 'product_id']] as $table => [$alias, $item]) {
             foreach (array_keys($q->words) as $i) {
                 [$cond, $values] = self::match('word', $q, $i);
-                $select[] = "(select count(*) from (select 1 from {$table} where site_id = ? and locale = ? and {$cond} limit ?) as bounded) as {$alias}{$i}";
+                $select[] = "(select count(*) from (select 1 from {$table} where site_id = ? and locale = ? and {$cond} order by word, {$item} limit ?) as bounded) as {$alias}{$i}";
                 $b = [...$b, $site, $locale, ...$values, SiteSearch::GATHER + 1];
             }
         }

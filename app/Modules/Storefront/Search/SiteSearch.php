@@ -294,10 +294,12 @@ final class SiteSearch
         $site = $this->current->id();
         $select = [];
         $bindings = [];
-        foreach (['entry_search_words' => 'e', 'product_site_words' => 'p'] as $table => $alias) {
+        // each count in the order of its table's primary key (site_id, locale, word, item), for an exact word and a
+        // prefix alike: with a bare LIMIT the planner may scan the table instead, past the other websites' rows
+        foreach (['entry_search_words' => ['e', 'entry_id'], 'product_site_words' => ['p', 'product_id']] as $table => [$alias, $item]) {
             foreach ($q->words as $i => $word) {
                 [$cond, $values] = $this->match('word', $q, $i);
-                $select[] = "(select count(*) from (select 1 from {$table} where site_id = ? and locale = ? and {$cond} limit ?) as bounded) as {$alias}{$i}";
+                $select[] = "(select count(*) from (select 1 from {$table} where site_id = ? and locale = ? and {$cond} order by word, {$item} limit ?) as bounded) as {$alias}{$i}";
                 $bindings = [...$bindings, $site, $locale, ...$values, self::GATHER + 1];
             }
         }
