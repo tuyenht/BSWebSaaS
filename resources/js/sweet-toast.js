@@ -50,8 +50,13 @@ async function bsToast(opts = {}) {
                   if (x) {
                       Object.assign(x.style, { color: '#fff', width: '44px', height: '44px', margin: '-10px -16px -10px 4px', fontSize: '22px', alignSelf: 'center' });
                   }
+                  // the screen's own message (x-bs-admin::toast) stands 8px above it meanwhile (it is 10px from the bottom)
+                  if (el.isConnected) { // not when another toast has already taken its place
+                      document.documentElement.style.setProperty('--toast-over', el.offsetHeight + 18 + 'px');
+                  }
               }
             : undefined,
+        didDestroy: opts.stay ? () => document.documentElement.style.removeProperty('--toast-over') : undefined,
         background: '#212529', // dark slab (design tokens)
         color: '#fff',
         // a refusal carries a sentence: give it a reading width rather than a narrow column on a phone

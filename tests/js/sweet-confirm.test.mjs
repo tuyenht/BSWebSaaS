@@ -1,6 +1,6 @@
 // The confirm dialog's `closed` option (resources/js/sweet-confirm.js) with the real SweetAlert2 in a DOM
 // without a browser: the answer comes once the dialog is gone and the focus is back, and always comes.
-// `node --test tests/js/sweet-confirm.test.mjs`.
+// Also the shared toast (sweet-toast.js). `node --test tests/js/sweet-confirm.test.mjs`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
@@ -96,4 +96,25 @@ test('a result message asked for with the error icon shows the warning glyph, no
     assert.equal(Swal.getHtmlContainer().textContent.trim(), 'Chưa dịch được');
     assert.ok(Swal.getHtmlContainer().querySelector('svg path[d^="M12 22C6.47715"]'));
     Swal.close();
+});
+
+test('while a toast that stays is up, the screen\'s own message is kept above it; the spot goes with the toast, closed or replaced', async () => {
+    const over = () => document.documentElement.style.getPropertyValue('--toast-over');
+    const toast = async (detail) => {
+        document.dispatchEvent(new window.CustomEvent('bs-toast', { detail }));
+        await until(() => Swal.getPopup()?.textContent.includes(detail.text));
+    };
+    await toast({ text: 'giữ chữ của họ', stay: true });
+    await until(() => over() !== '');
+    assert.match(over(), /^\d+px$/);
+    await toast({ text: 'đã lưu' });
+    assert.equal(over(), '');
+    await toast({ text: 'giữ chữ rồi thay ngay', stay: true });
+    await toast({ text: 'đã lưu lần nữa' });
+    await wait(50);
+    assert.equal(over(), '', 'one replaced before it had opened leaves nothing behind');
+    await toast({ text: 'giữ chữ lần hai', stay: true });
+    await until(() => over() !== '');
+    Swal.getCloseButton().click();
+    await until(() => over() === '');
 });

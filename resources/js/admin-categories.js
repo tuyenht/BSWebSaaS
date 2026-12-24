@@ -772,7 +772,9 @@ window.Alpine.data('bsCategories', (cfg) => {
             return cfg.locales.filter((c) => !this.langShown(c)).length;
         },
         get langProg() {
-            return fill(t.langProg, { done: this.pan ? cfg.locales.filter((c) => ['full', 'ai'].includes(this.langSt(c))).length : 0, total: cfg.locales.length });
+            // an AI name whose link is still to come (made on saving) does not count yet
+            const has = (c) => ['full', 'ai'].includes(this.langSt(c)) && !!this.pan.d.slugs[c];
+            return fill(t.langProg, { done: this.pan ? cfg.locales.filter(has).length : 0, total: cfg.locales.length });
         },
         langState(c) {
             if (!this.pan) {
@@ -1127,10 +1129,15 @@ window.Alpine.data('bsCategories', (cfg) => {
                 this.say(cfg.ai.w.busy, 'info');
                 return;
             }
-            const go = (key) => {
+            const go = (key, notice = null) => {
                 const name = (P.d.names[cfg.main] || '').trim();
                 this.say(fill(t.bandOpening, { label: name + ' · ' + (slot === 'before_list' ? t.bandTop : t.bandBot) }), 'info');
-                window.Livewire.navigate(cfg.bandUrl.replace('__key__', encodeURIComponent(key)).replace('__slot__', slot) + '?locale=' + encodeURIComponent(P.lang || cfg.main));
+                const url = cfg.bandUrl.replace('__key__', encodeURIComponent(key)).replace('__slot__', slot) + '?locale=' + encodeURIComponent(P.lang || cfg.main);
+                if (notice) {
+                    window.bsLeaveTo(url, notice); // said in the builder: a toast here goes with this screen
+                    return;
+                }
+                window.Livewire.navigate(url);
             };
             if (P.mode === 'add') {
                 this.save(false, go);
@@ -1161,8 +1168,8 @@ window.Alpine.data('bsCategories', (cfg) => {
             // the button that held focus is hidden now: focus moves on to the empty box's «Chọn ảnh»
             this.$nextTick(() => document.getElementById('cm-cover-pick')?.focus());
         },
-        // `then`: called with the category's key once it is saved (and moved), instead of closing the
-        // drawer with a message — «Sửa trong Trình dựng trang» goes on to the builder.
+        // `then`: called with the category's key (and the notice of a name kept, or null) once it is saved (and
+        // moved), instead of closing the drawer with a message — «Sửa trong Trình dựng trang» goes on to the builder.
         // Only the bands whose choice moved, each with the mode the drawer read when it opened: the
         // server refuses the change once the band was changed elsewhere meanwhile, so blocks nobody
         // here saw are never dropped.
@@ -1241,12 +1248,12 @@ window.Alpine.data('bsCategories', (cfg) => {
                 tell('stay');
                 return;
             }
-            // a name somebody else gave meanwhile was kept instead of the AI's: said with the result
-            const kept = () => {
-                if (r.kept && this.toast && this.toast.tone !== 'error') {
-                    this.say(this.toast.text + ' ' + r.kept, this.toast.tone, { undo: this.toast.undo });
-                }
-            };
+            // a name somebody else gave meanwhile was kept instead of the AI's: a toast of its own, until it is
+            // closed, whatever the save's message is
+            const notice = r.kept ? { text: r.kept, icon: 'error', stay: true, close: cfg.ai.w.close } : null;
+            if (notice && !then) {
+                document.dispatchEvent(new window.CustomEvent('bs-toast', { detail: notice }));
+            }
             const name = data.names[cfg.main];
             this.refreshed();
             if (P.mode === 'edit' && (d.parent || null) !== (P.node.parent || null) && !this.isRootNode) {
@@ -1255,20 +1262,18 @@ window.Alpine.data('bsCategories', (cfg) => {
                 await this.$nextTick();
                 const moved = await this.doMove(P.key, d.parent || null, pos, !!P.confirmed);
                 if (then) {
-                    then(P.key);
+                    then(P.key, notice);
                 } else if (moved === null) {
                     this.say(fill(t.saved, { name }), 'success', { undo: true });
                 }
-                kept();
                 return;
             }
             if (then) {
                 this.panShut();
-                then(r.key);
+                then(r.key, notice);
                 return;
             }
             this.say(fill(P.mode === 'add' ? t.added : t.saved, { name }), 'success');
-            kept();
             if (again) {
                 const keep = d.parent;
                 this.panShut();

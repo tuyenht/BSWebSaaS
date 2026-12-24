@@ -299,16 +299,17 @@ const aiW = {
 };
 const toasts = [];
 document.addEventListener('bs-toast', (e) => toasts.push(e.detail));
+const keptToast = { text: 'kept theirs', icon: 'error', stay: true, close: 'close' };
 const gives = (code) => ({ ok: true, message: '', lines: [], words: 3, left: 900, texts: { name: code === 'ja' ? '会社ニュース' : 'Company news' } });
 
 /** The screen in three languages with «Dịch» on; `answer(code)` is what the AI call gives back. */
-function aiScreen(answer = gives, wire = {}, ai = {}, row = {}) {
+function aiScreen(answer = gives, wire = {}, ai = {}, row = {}, more = {}) {
     toasts.length = 0;
     const asked = [];
     window.Livewire.find = () => ({ aiFill: (item, code, after) => { asked.push([item, code, after]); return Promise.resolve().then(() => answer(code)); } });
-    const made = screen([[R, 1], [node('01A', '01R', 'Tin công ty', row), 2]], wire, {
+    const made = screen([[R, 1], [node('01A', '01R', 'Tin công ty', row), 2], [B, 2]], wire, {
         locales: ['vi', 'en', 'ja'], langNames: names3, bases: { vi: 'web.vn/', en: 'web.vn/en/', ja: 'web.vn/ja/' }, aiLines: true,
-        ai: { main: 'name', on: true, locked: false, left: 1000, per: 3, limitWhy: 'outside', w: aiW, ...ai },
+        ai: { main: 'name', on: true, locked: false, left: 1000, per: 3, limitWhy: 'outside', w: aiW, ...ai }, ...more,
     });
     return { ...made, asked };
 }
@@ -334,9 +335,11 @@ test('a run fills the names of the empty languages in the drawer only, with thei
     assert.deepEqual(calls.filter(([k]) => k === 'save'), []);
     assert.deepEqual(toasts, [{ text: 'did 2 for 6' }]);
     assert.equal(c.panDirty, true);
-    assert.equal(c.langProg, '3/3 phiên bản đủ');
+    assert.equal(c.langProg, '2/3 phiên bản đủ', 'a name whose link is still to come does not count');
     c.pickLang('ja');
     assert.deepEqual([c.langSt('ja'), c.langDot('ja'), c.langState('ja'), c.lineTone, c.lineText], ['ai', 'ai', 'stAi', 'ai', 'lineAi']);
+    c.fSlug = 'kaisha-news';
+    assert.deepEqual([c.langSt('ja'), c.langProg], ['ai', '3/3 phiên bản đủ']);
     c.destroy();
 });
 
@@ -440,7 +443,53 @@ test('saving from the question waits for the language on its way, saves it and a
     const [name, , key, , data] = calls.find(([k]) => k === 'save');
     assert.deepEqual([name, key, data.names, data.aiRead], ['save', '01A', { vi: 'Tin công ty', en: 'Company news' }, { en: '' }]);
     assert.deepEqual([asked.length, c.pan, c.aiBusy], [1, null, false]);
-    assert.equal(c.toast.text, 'saved kept theirs');
+    assert.deepEqual([c.toast.text, toasts], ['saved', [keptToast]]);
+    c.destroy();
+});
+
+test('a name kept for somebody else is said in a toast of its own until it is closed, also when the move after the save is refused', async () => {
+    const save = () => ({ ok: true, key: '01A', kept: 'kept theirs' });
+    const { c } = aiScreen(gives, { save, move: () => ({ ok: false, reason: 'depth_exceeded', message: 'too deep' }) });
+    c.openEdit('01A');
+    c.pan.d.parent = '01B';
+    await c.save();
+    assert.deepEqual([c.toast.text, c.toast.tone, toasts], ['too deep', 'error', [keptToast]]);
+    c.destroy();
+    const moved = aiScreen(gives, { save, move: () => ({ ok: true, undo: 'u1' }) }).c;
+    moved.openEdit('01A');
+    moved.pan.d.parent = '01B';
+    await moved.save();
+    assert.deepEqual([moved.toast.text, moved.toast.undo, toasts], ['saved', true, [keptToast]]);
+    moved.destroy();
+    const plain = aiScreen(gives, { save: () => ({ ok: true, key: '01A' }) }).c;
+    plain.openEdit('01A');
+    await plain.save();
+    assert.deepEqual([plain.toast.text, toasts], ['saved', []]);
+    plain.destroy();
+});
+
+test('saving on the way to the page builder leaves that toast for the builder', async () => {
+    went.length = 0;
+    const left = [];
+    window.bsLeaveTo = (...a) => left.push(a);
+    const answer = { ok: true, key: '01A', kept: 'kept theirs' };
+    const { c } = aiScreen(gives, { save: () => answer, move: () => ({ ok: true }) }, {}, {}, bandCfg);
+    const go = async (parent) => {
+        c.openEdit('01A');
+        c.fName = 'Tin nội bộ';
+        c.pan.d.parent = parent;
+        c.editBand('after_list');
+        c.askAltGo();
+        await wait(5);
+    };
+    const url = 'https://web.vn/admin/taxonomies/01A/bands/after_list?locale=vi';
+    await go('01R');
+    await go('01B');
+    assert.deepEqual([left, went, toasts], [[[url, keptToast], [url, keptToast]], [], []]);
+    delete answer.kept;
+    await go('01R');
+    assert.deepEqual([left.length, went], [2, [url]]);
+    delete window.bsLeaveTo;
     c.destroy();
 });
 

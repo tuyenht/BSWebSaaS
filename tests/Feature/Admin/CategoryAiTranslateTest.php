@@ -122,6 +122,19 @@ function caiCharged(): int
     return app(AiWordQuota::class)->state()['used'];
 }
 
+/** Whether this connection holds the lock every change of website 1's categories takes (TaxonomyTree::lock). */
+function caiTreeLocked(): bool
+{
+    // a lock on one bigint is listed as its two halves, with objsubid 1
+    return DB::scalar(<<<'SQL'
+        select exists (
+            select 1 from pg_locks
+            where locktype = 'advisory' and granted and pid = pg_backend_pid() and objsubid = 1
+                and ((classid::bigint << 32) | objid::bigint) = hashtextextended('taxonomies:1', 0)
+        )
+        SQL) === true;
+}
+
 /** @return array<string, string> the stored names, by language */
 function caiNames(Taxonomy $category): array
 {
@@ -187,6 +200,18 @@ it('charges nothing when the name was given, or the category deleted, while the 
             ->and(caiCharged())->toBe(0);
     });
 })->with(['gone', 'filled']);
+
+it('takes the lock of the website\'s categories before it charges, and never while the AI is working', function (): void {
+    $asking = null;
+    caiFake(function () use (&$asking): void {
+        $asking = caiTreeLocked();
+    });
+    caiIn(['en'], function () use (&$asking): void {
+        expect(caiCall(caiPage($this->editor), 'aiFill', caiItem($this->category->ulid), 'en')['ok'])->toBeTrue()
+            ->and($asking)->toBeFalse()
+            ->and(caiTreeLocked())->toBeTrue();
+    });
+});
 
 it('charges nothing for a fault or an empty answer', function (mixed $answer): void {
     TextTranslationAgent::fake(fn (): array => $answer instanceof Throwable ? throw $answer : ['translations' => $answer]);
@@ -267,6 +292,26 @@ it('refuses a category outside the member\'s limits, and a new one at the top', 
         TextTranslationAgent::assertNeverPrompted();
         expect(caiCall($page, 'aiFill', caiItem($mine->ulid), 'en')['ok'])->toBeTrue()
             ->and(caiCall($page, 'aiFill', caiItem(null, ['parent' => $mine->ulid]), 'en')['ok'])->toBeTrue();
+    });
+});
+
+it('refuses a section the plan does not give, for a stored category and a new one', function (): void {
+    caiFake();
+    aiWordsPlan(1000); // words left, and none of the content sections
+    app(Tenancy::class)->enter(1, fn () => ContentSection::query()->where('key', 'tin-tuc')->update(['key' => 'posts']));
+    config(['tenancy.writes_by_plan' => true]);
+    app()->forgetScopedInstances();
+    caiIn(['en'], function (): void {
+        $page = Livewire::withQueryParams(['section' => 'posts'])->actingAs($this->editor)->test(CategoriesIndex::class);
+        $why = ['ok' => false, 'texts' => [], 'words' => 0, 'message' => __('categories.reason_section_read_only')];
+        expect(caiCall($page, 'aiFill', caiItem($this->category->ulid, ['section' => 'posts']), 'en'))->toMatchArray($why)
+            ->and(caiCall($page, 'aiFill', caiItem(null, ['section' => 'posts']), 'en'))->toMatchArray($why)
+            ->and(caiCharged())->toBe(0);
+        TextTranslationAgent::assertNeverPrompted();
+
+        // the plan is the reason: with its rule off the same category is translated
+        config(['tenancy.writes_by_plan' => false]);
+        expect(caiCall($page, 'aiFill', caiItem($this->category->ulid, ['section' => 'posts']), 'en')['ok'])->toBeTrue();
     });
 });
 
