@@ -14,6 +14,7 @@ use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\SchemaImages;
@@ -51,6 +52,7 @@ final readonly class EntryContentWriter
         private ComponentRegistry $registry,
         private RouteSync $routes,
         private EntryBlockMediaReconciler $media,
+        private SiteLocale $locales,
     ) {}
 
     /**
@@ -360,6 +362,8 @@ final readonly class EntryContentWriter
      * Store the content: the shared fields (template, cover, meta, a page's kind) on the entry, the rest on the
      * locale's translation — created when the entry has lost that language since. Other languages'
      * text is never touched, except their words for the picture, emptied when the picture changes.
+     * The share picture is every language's: it is written only for the language that sets it ($setsShare,
+     * the website's default unless the caller says), and a change of it drops the other versions' own.
      * Returns the saved translation and whether the shared fields changed (they belong to every
      * language's page, so the caller then records every language).
      *
@@ -368,8 +372,9 @@ final readonly class EntryContentWriter
      *
      * @throws RouteConflictException the new address of live content belongs to other content
      */
-    public function write(Entry $entry, string $locale, array $content): array
+    public function write(Entry $entry, string $locale, array $content, ?bool $setsShare = null): array
     {
+        $setsShare ??= $locale === $this->locales->default();
         $coverBefore = [$entry->getAttribute('cover_media_id'), $entry->getAttribute('meta')];
         $entry->fill(self::sharedOf($entry, $content));
         $sharedChanged = $entry->isDirty();
@@ -387,8 +392,7 @@ final readonly class EntryContentWriter
             'excerpt' => $content['excerpt'],
             'seo_title' => $content['seo_title'],
             'seo_description' => $content['seo_description'],
-            'og_image_id' => $content['og_image_id'],
-        ] + (array_key_exists('author_name', $content) ? ['author_name' => $content['author_name']] : [])
+        ] + ($setsShare ? ['og_image_id' => $content['og_image_id']] : []) + (array_key_exists('author_name', $content) ? ['author_name' => $content['author_name']] : [])
             // words for the picture: the content's own; a version saved before they existed keeps this
             // language's while the picture stays, and drops them with a picture it changes
             + (array_key_exists('cover_alt', $content) ? ['cover_alt' => $content['cover_alt']] : ($coverChanged ? ['cover_alt' => null] : []))
@@ -399,7 +403,11 @@ final readonly class EntryContentWriter
             // creates it — within the states a translation can hold (no scheduled/private there).
             $translation->status = in_array($entry->status, self::TRANSLATION_STATES, true) ? $entry->status : 'draft';
         }
+        $shareChanged = $setsShare && ($translation->exists ? $translation->isDirty('og_image_id') : $content['og_image_id'] !== null);
         $translation->save();
+        if ($shareChanged && EntryShareImage::clearOthers($entry, $locale)) {
+            $sharedChanged = true;
+        }
         if ($coverChanged) {
             // the picture is every language's: the other languages' words described the one it replaced
             EntryCoverWords::clearOthers($entry, $locale);

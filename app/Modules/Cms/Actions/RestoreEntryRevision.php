@@ -201,7 +201,11 @@ final readonly class RestoreEntryRevision
         $current = is_array($held) && is_array($held['meta'] ?? null) ? $held['meta'] : $entry->meta;
         $content['meta'] = JobFacts::restored($current, is_array($content['meta'] ?? null) ? $content['meta'] : [], $locale, $this->locales->default());
         $text = ['body' => ['blocks' => $content['blocks'] ?? []]]
-            + array_intersect_key($content, array_flip(['title', 'slug', 'excerpt', 'seo_title', 'seo_description', 'og_image_id', 'author_name', 'cover_alt', 'focus_keyword']));
+            + array_intersect_key($content, array_flip(['title', 'slug', 'excerpt', 'seo_title', 'seo_description', 'author_name', 'cover_alt', 'focus_keyword']));
+        // the share picture is set in the default language only: another language's version brings none back
+        if ($locale === $this->locales->default()) {
+            $text['og_image_id'] = $content['og_image_id'] ?? null;
+        }
         $shared = array_intersect_key($content, array_flip(['template_override', 'cover_media_id', 'meta', 'page_kind']));
 
         try {

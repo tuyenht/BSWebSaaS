@@ -104,6 +104,8 @@ final readonly class EntryDraftApplier
         $sharedChanged = false;
         $written = [];
         $applied = [];
+        // the language whose save set the share picture (the default at that time); none when it was not touched
+        $shareFrom = is_string($shared['share_from'] ?? null) ? $shared['share_from'] : null;
         $skipped = [];
         $dropped = 0;
 
@@ -138,7 +140,7 @@ final readonly class EntryDraftApplier
             }
 
             [$content, $droppedHere] = $this->writer->withoutMissingMedia($content);
-            $result = $this->writer->write($entry, $locale, $content);
+            $result = $this->writer->write($entry, $locale, $content, $shareFrom === null ? null : $locale === $shareFrom);
 
             if ($entry->status === 'published' && $result['translation']->status !== 'published') {
                 $result['translation']->update(['status' => 'published']);
@@ -151,6 +153,11 @@ final readonly class EntryDraftApplier
             $sharedChanged = $sharedChanged || $result['shared_changed'];
             $written[] = $result['translation'];
             $applied[] = $locale;
+        }
+
+        // set or removed, even to what that language already stored: the other versions drop their own
+        if ($shareFrom !== null && in_array($shareFrom, $applied, true) && EntryShareImage::clearOthers($entry, $shareFrom)) {
+            $sharedChanged = true;
         }
 
         // The post's address is composed under its primary category: a new category moves every

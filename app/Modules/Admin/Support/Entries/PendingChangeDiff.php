@@ -56,6 +56,8 @@ final readonly class PendingChangeDiff
         $rows = [];
         $drafts = [];
         usort($locales, static fn (string $a, string $b): int => (array_search($a, $order, true) ?: 0) <=> (array_search($b, $order, true) ?: 0));
+        // the language whose save set the share picture, when the change did: the others' copies are not written
+        $from = $change->content['shared']['share_from'] ?? null;
         foreach ($locales as $code) {
             $text = $change->content['locales'][$code];
             $seen = $live->get($code);
@@ -74,9 +76,13 @@ final readonly class PendingChangeDiff
             }
             // «Ảnh chia sẻ»: the picture a shared link shows, compared by the file it names (a change saved
             // before it was held leaves the live one, so no row)
-            if (array_key_exists('og_image_id', $text)) {
+            if (array_key_exists('og_image_id', $text) && (! is_string($from) || $code === $from)) {
                 $share = MediaRefs::id($text['og_image_id']);
                 $liveShare = $seen instanceof EntryTranslation ? MediaRefs::id($seen->getAttribute('og_image_id')) : null;
+                // set by this change while it has none of its own: what it shows is another version's
+                if ($liveShare === null && $code === $from) {
+                    $liveShare = $live->map(static fn (EntryTranslation $t): ?int => MediaRefs::id($t->getAttribute('og_image_id')))->filter()->first();
+                }
                 if ($share !== $liveShare) {
                     $rows[] = ['code' => $code, 'label' => Cast::string(__('entries.ed.share.label')),
                         'now' => $share !== null ? Cast::string(__('entries.chg.cover_other')) : $empty, 'seen' => $liveShare !== null ? Cast::string(__('entries.chg.cover_other')) : $empty];
@@ -89,6 +95,17 @@ final readonly class PendingChangeDiff
             if (self::keysSorted(BlockIds::strip($nowBlocks)) !== self::keysSorted(BlockIds::strip($wasBlocks))) {
                 $rows[] = ['code' => $code, 'label' => Cast::string(__('entries.chg.f_body')),
                     'now' => $clip($lines->plain($nowBlocks)), 'seen' => $clip($lines->plain($wasBlocks))];
+            }
+        }
+
+        // the other versions' own share pictures go when the change that set it is applied
+        if (is_string($from) && is_array($change->content['locales'][$from] ?? null)) {
+            $share = MediaRefs::id($change->content['locales'][$from]['og_image_id'] ?? null);
+            foreach ($live as $code => $seen) {
+                $own = MediaRefs::id($seen->getAttribute('og_image_id'));
+                if ($code !== $from && $own !== null && $own !== $share) {
+                    $rows[] = ['code' => $code, 'label' => Cast::string(__('entries.ed.share.label')), 'now' => $empty, 'seen' => Cast::string(__('entries.chg.cover_other'))];
+                }
             }
         }
 
