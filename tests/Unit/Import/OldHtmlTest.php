@@ -47,6 +47,11 @@ it('refuses a text that would cost the parser too much, at once and in both read
     'elements inside each other' => [fn (): string => str_repeat('<div>', 40_000), OldHtmlLimit::Open],
     'attributes of one tag' => [fn (): string => '<p'.oldHtmlPieces(40_000, fn (int $i): string => " a$i").'>x</p>', OldHtmlLimit::Attributes],
     'attributes spread over many body tags' => [fn (): string => oldHtmlPieces(40_000, fn (int $i): string => "<body a$i>"), OldHtmlLimit::Attributes],
+    'a new attribute name in every place' => [fn (): string => oldHtmlPieces(600, fn (int $i): string => '<br'.oldHtmlPieces(190, fn (int $k): string => " a$i-$k").'>'), OldHtmlLimit::Attributes],
+    'a new tag name in every place' => [fn (): string => oldHtmlPieces(40_000, fn (int $i): string => "</a$i>"), OldHtmlLimit::Pieces],
+    'formatting ended out of order' => [fn (): string => '<p><b a="'.str_repeat('a', 10_000).'">'.str_repeat('</i>', 900), OldHtmlLimit::Copied],
+    'elements after a comment with an odd end' => [fn (): string => '<!--x--!>'.str_repeat('<div>', 501), OldHtmlLimit::Open],
+    'a script whose end depends on a comment in it' => [fn (): string => '<script><!--<script></script><div>--></script>', OldHtmlLimit::Unclear],
     'more tags than are read' => [fn (): string => str_repeat('<br>', 100_000), OldHtmlLimit::Pieces],
     'comments' => [fn (): string => str_repeat('<!-->', 100_000), OldHtmlLimit::Pieces],
     'signs out of place in a tag' => [fn (): string => '<a '.str_repeat('"', 500_000).'>', OldHtmlLimit::Pieces],
@@ -70,6 +75,10 @@ it('is not fooled by tags that only look closed', function (string $unit): void 
     'a second page start in a drawing' => ['<math><html></div>'],
     'a button in a drawing' => ['<svg><button><span></button></svg>'],
     'a list item that ends the block around it' => ['<li><div><li><ul></div>'],
+    'a cell in no table, for a second table ended the first' => ['<table><tr><table></table><td><b></td></table>'],
+    'formatting in a table but in no cell' => ['<table><b></table>'],
+    'formatting around a table, ended in a cell' => ['<b><table><tr><td></b></td></tr></table>'],
+    'formatting crossed by a block' => ['<b><div></b></div>'],
     'a tag that is text in one reading only' => ['<svg><title><b></title></svg>'],
 ]);
 
@@ -79,8 +88,17 @@ it('reads up to each limit', function (): void {
         ->and(OldHtmlScan::limit(str_repeat('<div>', 501)))->toBe(OldHtmlLimit::Open)
         ->and(OldHtmlScan::limit('<p'.str_repeat(' a', 200).'>'))->toBeNull()
         ->and(OldHtmlScan::limit('<p'.str_repeat(' a', 201).'>'))->toBe(OldHtmlLimit::Attributes)
+        ->and(OldHtmlScan::limit(oldHtmlPieces(2000, fn (int $i): string => "<br a$i><BR A$i>")))->toBeNull()
+        ->and(OldHtmlScan::limit(oldHtmlPieces(2001, fn (int $i): string => "<br a$i>")))->toBe(OldHtmlLimit::Attributes)
+        ->and(OldHtmlScan::limit(oldHtmlPieces(2000, fn (int $i): string => "</a$i></A$i>")))->toBeNull()
+        ->and(OldHtmlScan::limit(oldHtmlPieces(2001, fn (int $i): string => "</a$i>")))->toBe(OldHtmlLimit::Pieces)
         ->and(OldHtmlScan::limit(str_repeat('<br>', 50_000)))->toBeNull()
         ->and(OldHtmlScan::limit(str_repeat('<br>', 50_001)))->toBe(OldHtmlLimit::Pieces);
+});
+
+it('counts a heading as open while formatting is, for the parser puts the next heading inside', function (): void {
+    expect(OldHtmlScan::limit(str_repeat('<div>', 497).'<p><b></p><h2>a<h3>b'))->toBe(OldHtmlLimit::Open)
+        ->and(OldHtmlScan::limit(str_repeat('<div>', 497).'<p></p><h2>a<h3>b'))->toBeNull();
 });
 
 it('reads ordinary markup however often it stands, end tags left out included', function (string $unit): void {
@@ -95,8 +113,17 @@ it('reads ordinary markup however often it stands, end tags left out included', 
     'a drawing' => ['<svg viewBox="0 0 1 1"><title>a</title><desc>b</desc><g><path d="M0 0"/></g></svg>'],
     'HTML inside a drawing' => ['<svg><foreignObject><p>a</p></foreignObject></svg>'],
     'a script that writes tags' => ['<script>if (a<b) { x("<div>"); }</script>'],
+    'formatting ended in the other order' => ['<p><b><i>Máy bơm</b></i> nước</p>'],
+    'a link ended before what is in it' => ['<p><a href="/a"><strong>Máy</a></strong></p>'],
+    'a style ended before what is in it' => ['<p><span style="color:red"><b>Máy</span></b></p>'],
+    'formatting crossed in a cell' => ['<table><tr><td><font size=2><b>Máy</font></b></td><td>1</td></tr></table>'],
+    'formatting left open in a cell' => ['<table><tr><td><b>Máy</td><td><span><font color=red>1</td></tr></table>'],
     'headings' => ['<h2><strong>a</strong></h2><h3>b</h3>'],
 ]);
+
+it('reads one long table with formatting left open in every row', function (string $row): void {
+    expect(OldHtmlScan::limit('<table>'.str_repeat($row, 2000).'</table>'))->toBeNull();
+})->with(['<tr><td><b>Máy</td><td><font color=red>1</td></tr>', '<tr><td><b>Máy<td><i>1', '<tbody><tr><th><a href="/a"><u>Máy</a></tr></tbody>']);
 
 it('reads one drawing of many shapes after its description', function (): void {
     expect(OldHtmlScan::limit('<svg><desc>Created with a tool.</desc><g>'.str_repeat('<path d="M0 0"/>', 2000).'</g></svg>'))->toBeNull();
@@ -108,6 +135,17 @@ it('keeps a few accents on one letter and cuts a pile of them', function (): voi
         ->and(OldHtml::withoutPiledMarks('a'.str_repeat("\u{0301}", 9).'b'))->toBe('a'.str_repeat("\u{0301}", 8).'b');
 });
 
+it('leaves ordinary text and the newest signs as they are', function (string $text): void {
+    expect(OldHtml::withoutPiledMarks($text))->toBe($text);
+})->with([
+    'Vietnamese, letters and accents apart' => [Normalizer::normalize('Nguyễn Thị Diễm thưởng thức phở, giặt ủi', Normalizer::FORM_D)],
+    'Japanese' => ['ガス溶接のご相談は弊社へ。ｶﾞｽ、㎜'],
+    'Japanese, letters and marks apart' => [Normalizer::normalize('ガギグゲゴバビブベボパピプペポ', Normalizer::FORM_D)],
+    'Chinese, a rare sign included' => ["我们销售水泵和压缩机\u{2EBF0}\u{31350}"],
+    'eight emoji newer than most' => [str_repeat("\u{1FAE9}", 8)],
+    'emoji joined and coloured' => ['👩🏽‍🔧👨‍👩‍👧‍👦🇻🇳❤️'],
+]);
+
 it('reads piles of accents without stalling, typed or written as numbers, in text and in links', function (string $html): void {
     $from = hrtime(true);
     $result = TextComparer::compare($html, $html);
@@ -116,6 +154,8 @@ it('reads piles of accents without stalling, typed or written as numbers, in tex
     expect($result->same)->toBeTrue()->and((hrtime(true) - $from) / 1e9)->toBeLessThan(3.0);
 })->with([
     'typed' => ['<p>a'.str_repeat("\u{0301}\u{0323}", 60_000).'</p>'],
+    'accents newer than the patterns know' => ['<p>a'.str_repeat("\u{1E5EE}\u{1E5EF}", 60_000).'</p>'],
+    'newer ones in a link' => ['<a href="/a'.str_repeat("\u{1E5EE}\u{1E5EF}", 60_000).'">x</a>'],
     'as numbers' => ['<p>a'.str_repeat('&#769;&#803;', 24_000).'</p>'],
     'in a link' => ['<a href="/a'.str_repeat('%CC%81%CC%A3', 60_000).'">x</a>'],
     'in the host of a link' => ['<a href="//a'.str_repeat("\u{0301}\u{0323}", 60_000).'">x</a>'],

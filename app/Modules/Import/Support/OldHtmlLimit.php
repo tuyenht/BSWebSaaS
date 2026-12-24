@@ -10,13 +10,13 @@ enum OldHtmlLimit: string
     /** More bytes than MAX_BYTES. */
     case Bytes = 'bytes';
 
-    /** More tags, comments and broken pieces of markup than MAX_PIECES. */
+    /** More tags, comments and broken pieces of markup than MAX_PIECES, or more different tags than MAX_NAMES. */
     case Pieces = 'pieces';
 
     /** More elements open at once than MAX_OPEN. */
     case Open = 'open';
 
-    /** A tag with more attributes than MAX_ATTRIBUTES. */
+    /** A tag with more attributes than MAX_ATTRIBUTES, or more different names of attributes than MAX_NAMES. */
     case Attributes = 'attributes';
 
     /** Formatting left open, which the parser would open again in every later block, up to MAX_COPIED bytes. */

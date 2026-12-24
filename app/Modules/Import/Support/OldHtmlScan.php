@@ -7,8 +7,10 @@ namespace App\Modules\Import\Support;
 /**
  * Looks through an HTML text once, before it is parsed, for what would cost the parser too much: elements
  * open at once (each tag may look through all of them), attributes of one tag (each is compared with the
- * others), formatting left open (`<b>` without its end is opened again, with its attributes, in every later
- * block) and pieces of markup in all, mistakes included, for the parser notes each mistake.
+ * others), different names of tags and of attributes (the parser keeps each in a table that never grows, and
+ * looks through a part of it for every tag and attribute), formatting left open (`<b>` without its end is
+ * opened again, with its attributes, in every later block) and pieces of markup in all, mistakes included,
+ * for the parser notes each mistake.
  *
  * It never counts much less than the parser will hold: an end tag closes an element only where the parser is
  * certain to close it too, everything else stays counted as open to the end of the text. So an ordinary slip
@@ -25,6 +27,9 @@ final readonly class OldHtmlScan
     public const int MAX_OPEN = 500;
 
     public const int MAX_ATTRIBUTES = 200;
+
+    /** Different names in the whole text: of tags, and as many of attributes. */
+    public const int MAX_NAMES = 2_000;
 
     public const int MAX_COPIED = 40_000_000;
 
@@ -78,7 +83,13 @@ final readonly class OldHtmlScan
 
     private const array CELLS = ['td' => 1, 'th' => 1];
 
+    /** What the end of a cell certainly ends with it; formatting opened in the cell is not opened again after it. */
+    private const array IN_CELL = self::IMPLIED + self::FORMATTING + ['span' => 1];
+
     private const array SECTIONS = ['tbody' => 1, 'thead' => 1, 'tfoot' => 1];
+
+    /** The end tags that end the cell they stand in, a cell's own among them. */
+    private const array ENDS_CELL = self::CELLS + self::SECTIONS + ['tr' => 1, 'table' => 1];
 
     /** What the end tag of an element ends with it, where that is more than the element. */
     private const array ENDS = [
@@ -132,6 +143,8 @@ final readonly class OldHtmlScan
         // a character written as a number is a mistake too when its end is missing
         $pieces = substr_count($html, '&#');
         $bodyAttributes = 0;
+        $tags = [];
+        $names = [];
         $copied = 0;
         // `unsure`: the parser may have ended the elements below this place already, so they close only one by one
         $open = ['stack' => [], 'of' => [], 'unsure' => 0, 'formatting' => 0, 'forms' => 0];
@@ -163,6 +176,10 @@ final readonly class OldHtmlScan
             $from = $at;
             $at = $nameAt + strcspn($html, " \t\n\r\f/>", $nameAt);
             $name = strtolower(substr($html, $nameAt, $at - $nameAt));
+            $tags[$name] = true;
+            if (count($tags) > self::MAX_NAMES) {
+                return OldHtmlLimit::Pieces;
+            }
 
             $attributes = -1;
             do {
@@ -174,6 +191,12 @@ final readonly class OldHtmlScan
                     return preg_last_error() === PREG_NO_ERROR ? null : OldHtmlLimit::Unclear;
                 }
                 $at += strlen($m[0]);
+                if (($m[3] ?? '') !== '') {
+                    $names[strtolower($m[3])] = true;
+                    if (count($names) > self::MAX_NAMES) {
+                        return OldHtmlLimit::Attributes;
+                    }
+                }
                 $odd = ($m[3] ?? '').($m[4] ?? '');
                 $pieces += max(0, substr_count($m[1], '/') - 1)
                     + (strpbrk($odd, '"\'<=`') === false ? 0 : (int) preg_match_all('/["\'<=`]/', $odd));
@@ -309,6 +332,10 @@ final readonly class OldHtmlScan
             }
         }
         $through = isset(self::TABLE_PARTS[$name]) ? self::IMPLIED : [];
+        $cell = $through === [] ? null : self::cell($open);
+        if ($cell !== null) {
+            self::cut($open, $cell);
+        }
         foreach (self::REPLACES[$name] ?? [] as $names) {
             $last = count($open['stack']) - 1;
             $at = $last;
@@ -356,7 +383,7 @@ final readonly class OldHtmlScan
             return true;
         }
         if (isset(self::ENDS[$name]) && self::drawings($open) + self::choices($open) === 0) {
-            for ($at = $last; $at >= $open['unsure']; $at--) {
+            for ($at = isset(self::ENDS_CELL[$name]) ? self::cell($open) ?? $last : $last; $at >= $open['unsure']; $at--) {
                 if ($open['stack'][$at]['name'] === $name) {
                     self::cut($open, $at);
 
@@ -367,9 +394,45 @@ final readonly class OldHtmlScan
                 }
             }
         }
+        if ((isset(self::FORMATTING[$name]) || $name === 'span') && self::drawings($open) + self::choices($open) === 0) {
+            // crossed with other formatting (`<b><i></b></i>`): it alone is closed, the others are opened again
+            for ($at = $last; $at >= $open['unsure']; $at--) {
+                $crossed = $open['stack'][$at]['name'];
+                if ($crossed === $name) {
+                    $open['of'][$name]--;
+                    $open['formatting'] -= $open['stack'][$at]['weight'];
+                    array_splice($open['stack'], $at, 1);
+
+                    return true;
+                }
+                if ($crossed !== 'span' && ! isset(self::FORMATTING[$crossed])) {
+                    break;
+                }
+            }
+        }
         $open['unsure'] = $last + 1;
 
         return false;
+    }
+
+    /**
+     * The place of the innermost cell when nothing is open in it but what its end certainly ends.
+     *
+     * @param  Open  $open
+     */
+    private static function cell(array $open): ?int
+    {
+        for ($at = count($open['stack']) - 1; $at >= $open['unsure']; $at--) {
+            $name = $open['stack'][$at]['name'];
+            if (isset(self::CELLS[$name])) {
+                return $at;
+            }
+            if (! isset(self::IN_CELL[$name])) {
+                return null;
+            }
+        }
+
+        return null;
     }
 
     /**

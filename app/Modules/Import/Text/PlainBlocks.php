@@ -14,8 +14,8 @@ use Dom\Text;
 /**
  * An HTML text read as what a visitor reads: its blocks of text (heading, paragraph, list item, table
  * cell, caption), the addresses its links lead to and the number of its pictures and of its players
- * (video, sound, or another page shown inside this one, such as a map). Scripts, styles, drawings and forms
- * are left out. Text is put in one spelling: composed letters, one kind of space, no invisible characters,
+ * (video, sound, or another page shown inside this one, such as a map; those inside another player are the
+ * same one written for other browsers). Scripts, styles, drawings and forms are left out. Text is put in one spelling: composed letters, one kind of space, no invisible characters,
  * plain quotes, dashes and dots. Nothing is fetched.
  */
 final readonly class PlainBlocks
@@ -35,7 +35,7 @@ final readonly class PlainBlocks
 
     private const array LEFT_OUT = ['script', 'style', 'noscript', 'svg', 'form', 'template', 'iframe'];
 
-    private const array PLAYERS = ['iframe', 'video', 'audio'];
+    private const array PLAYERS = ['iframe', 'video', 'audio', 'object', 'embed'];
 
     /** Stands for a line break while a block is read: a control character, which no text keeps. */
     private const string LINE_BREAK = "\x1E";
@@ -88,6 +88,7 @@ final readonly class PlainBlocks
         $links = [];
         $pictures = 0;
         $players = 0;
+        $player = null;
         $buffer = '';
         $kinds = [self::PARAGRAPH];
         $end = static function () use (&$blocks, &$lines, &$buffer, &$kinds): void {
@@ -107,8 +108,9 @@ final readonly class PlainBlocks
                 $buffer .= $node->data;
             } elseif ($node instanceof Element) {
                 $tag = strtolower($node->localName);
-                if (in_array($tag, self::PLAYERS, true)) {
+                if ($player === null && in_array($tag, self::PLAYERS, true)) {
                     $players++;
+                    $player = $node;
                 }
                 if ($tag === 'form') {
                     $end();
@@ -134,11 +136,17 @@ final readonly class PlainBlocks
                         array_pop($kinds);
                     }
                 }
+                if ($node === $player) {
+                    $player = null;
+                }
             }
             while ($node->nextSibling === null) {
                 $node = $node->parentNode;
                 if ($node === null || $node === $body) {
                     break 2;
+                }
+                if ($node === $player) {
+                    $player = null;
                 }
                 if (self::isBlock($node)) {
                     $end();

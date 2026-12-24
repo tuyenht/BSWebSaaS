@@ -7,6 +7,7 @@ namespace App\Modules\Import\WordPress;
 use App\Modules\Import\Support\OldHtml;
 use App\Modules\Import\Support\OldHtmlLimit;
 use App\Modules\Import\Support\SourceAddress;
+use App\Modules\Import\Support\TextKeys;
 use App\Modules\Shared\Support\Cast;
 use Dom\Element;
 
@@ -23,8 +24,11 @@ final readonly class WpHtml
     /** An `src` that only holds the place until a script puts the real picture there. */
     private const string PLACEHOLDER = '~\A(?:\z|data:|about:blank)|/(?:blank|placeholder|lazy|lazyload|spacer|pixel|gr[ae]y|transparent|loading|loader|1x1)(?:[_-]\w+)?\.(?:gif|png|svg|jpg)(?:\?|\z)~i';
 
-    /** A path that leads to a file: in the folder of uploads, or with an ending that is not one of a page. */
-    private const string FILE = '~\A/+wp-content/uploads/|\.(?!(?:html?|php\d?|aspx?|jspx?|cgi)\z)[a-z][a-z0-9]{1,4}\z~i';
+    /**
+     * A path that leads to a file: in the folder of uploads, from the root or from the page it stands on, or
+     * with an ending that is not one of a page.
+     */
+    private const string FILE = '~\A(?:/|\.\.?/)*+wp-content/uploads/|\.(?!(?:[sx]?html?|php\d?|aspx?|jspx?|cgi)\z)[a-z][a-z0-9]{1,4}\z~i';
 
     /** @param list<string> $files the address of each file linked to, once, as it stands in `html` */
     private function __construct(
@@ -55,20 +59,21 @@ final readonly class WpHtml
                 $image->removeAttribute('data-lazy-src');
             }
         }
+        $keys = new TextKeys;
         $files = [];
         foreach ($body->querySelectorAll('a[href], area[href]') as $link) {
             $href = trim(Cast::string($link->getAttribute('href')));
             $path = SourceAddress::pathOn($href, $oldHosts);
             // one written without its host is on the old website too
-            $local = $path ?? (str_starts_with($href, '/') && ! str_starts_with($href, '//') ? $href : null);
+            $local = $path ?? (preg_match('~\A(?:/(?!/)|(?:\.\.?/)*+wp-content/uploads/)~i', $href) === 1 ? $href : null);
             if ($local !== null && preg_match(self::FILE, substr($local, 0, strcspn($local, '?#'))) === 1) {
-                $files[$href] = true;
+                $files[$keys->of($href)] = $href;
             } elseif ($path !== null) {
                 $link->setAttribute('href', $path);
             }
         }
 
-        return new self(OldHtml::withoutPiledMarks(trim($body->innerHTML)), $forms, array_map(strval(...), array_keys($files)));
+        return new self(OldHtml::withoutPiledMarks(trim($body->innerHTML)), $forms, array_values($files));
     }
 
     private static function drop(Element $body, string $selector): int

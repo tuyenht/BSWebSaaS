@@ -32,11 +32,12 @@ final readonly class OldHtml
 
     /**
      * Without the end of a very long run of accents on one letter, which no language has: putting such a run
-     * in order takes time that grows with its square.
+     * in order takes time that grows with its square. `\p{Cn}`: characters newer than this PCRE, for some of
+     * them are accents too. So of such new characters (an emoji, a rare sign) more than 8 in a row are cut.
      */
     public static function withoutPiledMarks(string $text): string
     {
-        return preg_replace('/(\p{M}{8})\p{M}++/u', '$1', $text) ?? '';
+        return preg_replace('/([\p{M}\p{Cn}]{8})[\p{M}\p{Cn}]++/u', '$1', $text) ?? '';
     }
 
     /** The text with each letter and its accents in one form, however long the runs of accents in it are. */

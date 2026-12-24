@@ -3,6 +3,7 @@
 use App\Modules\Import\Support\OldHtmlLimit;
 use App\Modules\Import\Text\TextComparer;
 use App\Modules\Import\Text\TextDifference;
+use App\Modules\Import\WordPress\WpHtml;
 
 /*
  * What differs between an old text and the one written here: words and blocks, never markup.
@@ -140,7 +141,18 @@ it('says how many players were lost', function (string $player): void {
 
     expect($result->same)->toBeFalse()->and($result->factsMissing)->toBe(['players: 1'])
         ->and(TextComparer::compare($player, $player)->same)->toBeTrue();
-})->with(['<iframe src="https://ban-do.example/1"></iframe>', '<video src="a.mp4"></video>', '<audio src="a.mp3"></audio>']);
+})->with([
+    '<iframe src="https://ban-do.example/1"></iframe>', '<video src="a.mp4"></video>', '<audio src="a.mp3"></audio>',
+    '<object data="a.swf"></object>', '<embed src="a.swf">',
+    'one film written for two kinds of browser' => '<object><param name="movie" value="a.swf"><embed src="a.swf"></object>',
+    'one film with an older one in it' => '<video><source src="a.mp4"><object data="a.swf"></object></video>',
+]);
+
+it('counts players beside each other, and reads the words in one', function (): void {
+    $result = TextComparer::compare('<object data="a.swf"><p>Tải phim</p></object><embed src="b.swf"><video></video>', '');
+
+    expect($result->factsMissing)->toBe(['players: 3'])->and(array_column($result->differences, 'old'))->toBe(['Tải phim']);
+});
 
 it('shows one edit once in a long text whose paragraphs were split', function (): void {
     $line = static fn (int $i, string $part): string => implode(' ', array_map(static fn (int $k): string => "từ$i$part$k", range(1, 30)));
@@ -156,6 +168,23 @@ it('calls no cell moved in a long table of the same two words', function (): voi
         .implode('', array_map(static fn (int $i): string => '<td>'.($i % 2 === 0 ? 'Có' : 'Không').'</td>', range(1, 402))).'<td>'.$last.'</td></tr></table>';
 
     expect(textComparerDifferences($table('A', 'B'), $table('C', 'D')))->toBe([['changed', 'A', 'C'], ['changed', 'B', 'D']]);
+});
+
+it('pairs the cells of a long table by their place', function (): void {
+    $cells = array_map(static fn (int $i): string => $i % 2 === 0 ? 'Có' : 'Không', range(0, 404));
+    $edited = $cells;
+    [$edited[0], $edited[202], $edited[404]] = ['Một', 'Hai', 'Ba'];
+
+    expect(textComparerDifferences(textComparerParagraphs($cells), textComparerParagraphs($edited)))
+        ->toBe([['changed', 'Có', 'Một'], ['changed', 'Có', 'Hai'], ['changed', 'Có', 'Ba']]);
+});
+
+it('sees a cell added and another removed, though there are as many as before', function (): void {
+    $cells = array_map(static fn (int $i): string => $i % 2 === 0 ? 'Có' : 'Không', range(0, 409));
+    $shifted = [...array_slice($cells, 1), 'Có Có'];
+
+    expect(textComparerDifferences(textComparerParagraphs($cells), textComparerParagraphs($shifted)))
+        ->toBe([['added', '', 'Không'], ['changed', 'Không', 'Có']]);
 });
 
 it('lists no more differences than its limit, and says there are more', function (): void {
@@ -236,6 +265,30 @@ it('keeps in step past a paragraph removed from a long text', function (): void 
     ]);
 });
 
+it('takes the block that is closest, when blocks alike follow and none stands once', function (): void {
+    $old = array_map(static fn (int $i): string => 'mục'.($i % 30).' máy bơm nước công nghiệp loại lớn giá tốt', range(0, 99));
+    $new = str_replace('tốt', 'rẻ', $old);
+    array_splice($new, 2, 1);
+
+    expect(array_slice(textComparerDifferences(textComparerParagraphs($old), textComparerParagraphs($new)), 0, 4))->toBe([
+        ['changed', 'tốt', 'rẻ'],
+        ['changed', 'tốt', 'rẻ'],
+        ['removed', 'mục2 máy bơm nước công nghiệp loại lớn giá tốt', ''],
+        ['changed', 'tốt', 'rẻ'],
+    ]);
+});
+
+it('stops looking for blocks alike once its work is spent, and shows the rest whole', function (): void {
+    // the long stretches after the twenty paragraphs are compared first, and leave too little for them
+    $text = static fn (string $word, string $stretch): string => textComparerParagraphs(array_fill(0, 20, str_repeat('máy bơm nước lớn ', 212).$word.str_repeat(' máy bơm nước lớn', 212)))
+        .'<p>'.implode(' ', array_map(static fn (int $i): string => "mốc$i ".str_repeat($stretch, 133), range(1, 30))).'</p>';
+
+    $differences = textComparerDifferences($text('tốt', 'a b c '), $text('rẻ', 'b c a '));
+
+    expect($differences[0])->toBe(['changed', 'tốt', 'rẻ'])
+        ->and(array_filter(array_slice($differences, 0, 20), static fn (array $difference): bool => $difference !== ['changed', 'tốt', 'rẻ']))->not->toBe([]);
+});
+
 it('stays quick on the longest texts it takes', function (Closure $old, Closure $new): void {
     $from = hrtime(true);
     $result = TextComparer::compare($old(), $new());
@@ -269,6 +322,20 @@ it('spends no more than a set amount of work on one huge block', function (Closu
         static fn (): string => implode(' ', array_map(static fn (int $i): string => "y x$i n x".($i + 1), range(30000, 1))),
         static fn (): string => implode(' ', array_map(static fn (int $i): string => "z x$i m x".($i + 1), range(30000, 1))),
     ],
+]);
+
+it('reads words, links and files chosen to share one place in an array without stalling', function (Closure $text): void {
+    // PHP gives «Ez» and «FY» the same sum, and so every text made of them
+    $words = array_map(static fn (int $i): string => strtr(sprintf('%015b', $i), ['0' => 'Ez', '1' => 'FY']), range(0, 32_000));
+    [$old, $new] = [$text($words), $text(array_reverse($words))];
+    $from = hrtime(true);
+    $result = TextComparer::compare($old, $new);
+    WpHtml::of($old, []);
+
+    expect($result->notRead)->toBeNull()->and((hrtime(true) - $from) / 1e9)->toBeLessThan(3.0);
+})->with([
+    'words' => [static fn (array $words): string => '<p>'.implode(' ', $words).'</p>'],
+    'links to files' => [static fn (array $words): string => implode('', array_map(static fn (string $word): string => "<a href=/$word.pdf>x</a>", array_slice($words, 0, 18_000)))],
 ]);
 
 it('reads a text nested deeply', function (): void {
