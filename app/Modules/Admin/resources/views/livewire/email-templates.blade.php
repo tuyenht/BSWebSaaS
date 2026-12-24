@@ -187,13 +187,13 @@
         let out = null, next = null;
         if (half !== undefined) {
             const rest = this.aiRest(half, kept, plan);
-            next = { key: half, rest, run: key, at, buttons: (plan.names?.[half] ?? half) + ': ' + rest.map((code) => this.aiFill(this.aiTexts.one, { lang: plan.langs?.[code] ?? code })).join(', ') };
+            if (rest.length) next = { key: half, rest, run: key, at, buttons: (plan.names?.[half] ?? half) + ': ' + rest.map((code) => this.aiFill(this.aiTexts.one, { lang: plan.langs?.[code] ?? code })).join(', ') };
         }
         if (lost) {
             out = { kind: 'err', title: this.aiTold('lost', kept, open, used, plan, changed), lines: [...lines, this.aiTexts.lost] };
         } else if (missed.size || next) {
             {{-- counted as without a translation: nothing of it kept, and nobody else wrote it meanwhile --}}
-            const none = [...missed].filter((k) => ! kept[k] && ! changed.has(k) && jobs.some((job) => job.key === k && ! this.aiByHand(k, job.lang))).length;
+            const none = [...missed].filter((k) => ! kept[k] && ! changed.has(k) && ! jobs.some((job) => job.key === k && this.aiByHand(k, job.lang))).length;
             out = { kind: 'warn', title: [this.aiTold(stopped ? 'stopped' : 'ended', kept, open, used, plan, changed), none ? this.aiFill(this.aiTexts.resMissing, { count: none }) : ''].filter(Boolean).join(' '), lines, next };
         } else if (stopped) {
             this.aiToast(this.aiTold('stopped', kept, open, used, plan, changed), false);

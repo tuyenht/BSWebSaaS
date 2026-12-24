@@ -359,6 +359,17 @@ test('a version saved by hand while the run goes on is not called missing at its
     const next = c.aiRun(null, null);
     assert.deepEqual(c.aiMade, []);
     await next;
+
+    // one language typed by hand is a translation, though the other was refused
+    ({ c } = build({ plan: planOf(one), part: async (key, lang) => { if (lang === 'en') c.aiStored({ key, lang: 'ja' }); return refused('REFUSED'); } }));
+    await c.aiRun(null, null);
+    assert.equal(c.aiRes.title, '');
+
+    // saved while the page is drawn at the end: nothing is left to lead to
+    ({ c, toasts } = build({ plan: planOf(one), part: async () => { c.aiStopPress(); return saved(); }, show: async () => c.aiStored({ key: 'contact', lang: 'ja' }) }));
+    await c.aiRun(null, null);
+    assert.equal(c.aiRes, null);
+    assert.equal(toasts.at(-1).text, 'HAS Contact (English) SPENT 5');
 });
 
 test('«Dừng» once every part is answered changes nothing, and a run is over before another may start', async () => {
