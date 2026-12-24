@@ -432,9 +432,14 @@ it('leaves a page under one in the Trash where it is when it is scheduled betwee
         $screen = $road === 'the editor'
             ? Livewire::actingAs($actor)->test(Editor::class, ['ulid' => $kid->ulid])
             : Livewire::actingAs($actor)->test(Index::class)->set('selected', [$kid->ulid]);
+        // the list looks at the page before it locks the rows, so there it is scheduled between the two; the other
+        // roads lock what they judge in one read, so there it is scheduled once the page tree is locked
         $scheduled = false;
-        DB::listen(function (QueryExecuted $query) use ($kid, &$scheduled): void {
-            if (! $scheduled && plPageLock($query->sql, $query->bindings)) {
+        $treeLocked = false;
+        DB::listen(function (QueryExecuted $query) use ($kid, $road, &$scheduled, &$treeLocked): void {
+            $now = $treeLocked && str_contains($query->sql, 'from "entries"') && ! str_contains($query->sql, 'for update');
+            $treeLocked = $treeLocked || plPageLock($query->sql, $query->bindings);
+            if (! $scheduled && ($road === 'the row' ? $now : $treeLocked)) {
                 $scheduled = true;
                 DB::connection('pgsql_admin')->table('entries')->where('id', $kid->id)->update(['status' => 'scheduled', 'published_at' => now()->addDay()]);
             }
