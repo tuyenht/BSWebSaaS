@@ -10,7 +10,7 @@
 //     picture keeps 13–87% across × 20–80% down plain for the centred text), every slide in turn; only
 //     the drawn pictures (decorative in media.json) are checked, a photo has no decoration to keep clear of;
 //   - plans priced 0: «Liên hệ» with no unit; «years» figures: this year minus the start year;
-//   - empty text elements and text cut off by its box; the template's blocks that drew nothing.
+//   - empty text elements (not a live region, empty until it speaks) and text cut off by its box; the template's blocks that drew nothing.
 //
 //   node scripts/storefront/template-sweep.mjs --pages=<dir> --chrome=<path> [--out=<dir>] [--port=8247]
 //       [--only=slug,slug] [--shots] [--block-shots=slug,slug]
@@ -208,7 +208,7 @@ const MEASURE = String.raw`(async () => {
     const stats = [...document.querySelectorAll('.sf-stat')].map((s) => ({ label: s.querySelector('.sf-stat__label')?.textContent.trim() ?? '', text: s.querySelector('.sr-only')?.textContent.trim() ?? '' }));
     // empty and cut-off text
     const textual = 'main h1, main h2, main h3, main h4, main p, main li, main a, main button, main figcaption, main blockquote, main dt, main dd, main label';
-    const empty = [...document.querySelectorAll(textual)].filter((e) => visible(e) && e.textContent.trim() === '' && !e.querySelector('img, svg, input, select, textarea, iframe, video') && !e.getAttribute('aria-label') && !e.closest('[hidden], [aria-hidden="true"]')).slice(0, 8).map(name);
+    const empty = [...document.querySelectorAll(textual)].filter((e) => visible(e) && e.textContent.trim() === '' && !e.querySelector('img, svg, input, select, textarea, iframe, video') && !e.getAttribute('aria-label') && !e.closest('[hidden], [aria-hidden="true"], [aria-live], [role="status"], [role="alert"]')).slice(0, 8).map(name);
     const clipped = [...document.querySelectorAll(textual + ', main span')].filter((e) => {
         if (!visible(e) || e.closest('.sr-only, [hidden], .sf-rail__list') || e.textContent.trim() === '' || r(e).width <= 1 || r(e).height <= 1) { return false; }
         const cs = getComputedStyle(e);
