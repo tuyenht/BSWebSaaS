@@ -54,6 +54,9 @@ final class PermissionRegistry
         'catalog.view',
         'catalog.manage',
         'settings.manage',
+        // Reading the website's own activity log (who did what, support staff included) and taking its
+        // file: only whoever runs the website by default.
+        'activity.view',
         'users.invite',
         'users.manage',
         'roles.manage',
@@ -131,10 +134,20 @@ final class PermissionRegistry
         return [...self::TENANT_PERMISSIONS, ...self::PLATFORM_PERMISSIONS];
     }
 
+    /**
+     * Permissions that belong to another resource's module and group: the activity log comes with the
+     * website's settings, not as a module of its own.
+     *
+     * @var array<string, string> first part of the name => the resource it belongs to
+     */
+    private const array BELONGS_TO = ['activity' => 'settings'];
+
     /** The resource a permission acts on (`entries.edit.own` → `entries`) — the module-ownership key. */
     public static function prefixOf(string $permission): string
     {
-        return explode('.', $permission, 2)[0];
+        $prefix = explode('.', $permission, 2)[0];
+
+        return self::BELONGS_TO[$prefix] ?? $prefix;
     }
 
     /**
