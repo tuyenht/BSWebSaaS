@@ -10,14 +10,17 @@ use App\Modules\Admin\Support\Locales;
 use App\Modules\Admin\Support\OAuthError;
 use App\Modules\Admin\Support\OAuthFlow;
 use App\Modules\Admin\Support\OAuthNonces;
+use App\Modules\Admin\Support\OAuthRoundTrip;
 use App\Modules\Admin\Support\OAuthState;
 use App\Modules\Admin\Support\PassedFirstStep;
 use App\Modules\Admin\Support\PasskeySignIn;
 use App\Modules\Admin\Support\PlatformSettings;
+use App\Modules\Admin\Support\ProviderMailbox;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\SocialAuth;
 use App\Modules\Admin\Support\SocialLinkGrant;
+use App\Modules\Admin\Support\SocialSignup;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\SocialIdentity;
@@ -31,6 +34,7 @@ use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Exceptions\SiteNotActive;
 use App\Modules\Tenancy\Http\Middleware\EnsureSiteActive;
+use App\Modules\Tenancy\Support\SignupHost;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pipeline\Pipeline;
@@ -73,16 +77,17 @@ use Throwable;
  * to their own account (connectFromConsole). Its callback reads the platform's shared app, enters
  * no website and returns to the console's /account?tab=linked, built from the console's own route,
  * never from the stored origin.
+ *
+ * The customer sign-up host (no website either) starts one flow of its own, a new customer with Google
+ * (SocialSignup): the callback exchanges the code with the platform's shared app and hands the answer
+ * back to that host, for the browser that began.
  */
 final readonly class OAuthController
 {
-    private const int STATE_TTL = 600;
-
-    /** How long the way back from the callback to the origin host may take, for a login and for a link. */
-    private const int LOGIN_TTL = 120;
-
     public function __construct(
         private OAuthFlow $flow,
+        private OAuthRoundTrip $trip,
+        private SocialSignup $signup,
         private SocialAuth $social,
         private SettingsRepository $tenant,
         private PlatformSettings $platform,
@@ -158,39 +163,10 @@ final readonly class OAuthController
             return $this->failLocal($purpose, OAuthError::Failed);
         }
 
-        $origin = $request->getSchemeAndHttpHost();
-        $state = OAuthState::mint($origin);
-        $verifier = Str::random(64);
+        // a link or a sender is finished only while the account still signs in the way it does now
+        $account = in_array($purpose, ['email', 'connect'], true) && $member instanceof User ? $member->signInFingerprint() : null;
 
-        // Bind this flow to the browser that begins it: a random nonce goes into an HttpOnly cookie on
-        // THIS host (OAuthNonces), where finish() and finishOnSite() run too, and only its hash is
-        // stored server-side. Both complete a token only in the browser that holds its nonce.
-        $nonce = Str::random(40);
-
-        Cache::put('oauth-state:'.$state, [
-            'origin' => $origin,
-            'provider' => $provider,
-            'purpose' => $purpose,
-            'verifier' => $verifier,
-            'user_id' => Auth::id(),
-            // a link or a sender is finished only while the account still signs in the way it does now
-            'account' => in_array($purpose, ['email', 'connect'], true) && $member instanceof User ? $member->signInFingerprint() : null,
-            'nonce' => hash('sha256', $nonce),
-        ], self::STATE_TTL);
-
-        return redirect()->away(
-            $this->flow->authorizeUrl($provider, $purpose, $clientId, OAuthFlow::callbackUrl(), $state, $this->pkceChallenge($verifier)),
-        )->withCookie(OAuthNonces::add($request, $nonce, self::nonceMinutes()));
-    }
-
-    /**
-     * The nonce cookie must outlive a login token minted at the very end of the state window (state
-     * TTL) and living LOGIN_TTL beyond it — otherwise a slow consent screen leaves a valid token with
-     * no cookie to match. +1 min of headroom.
-     */
-    private static function nonceMinutes(): int
-    {
-        return intdiv(self::STATE_TTL + self::LOGIN_TTL, 60) + 1;
+        return $this->trip->begin($request, $request->getSchemeAndHttpHost(), $provider, $purpose, $clientId, Auth::id(), $account);
     }
 
     public function callback(Request $request): RedirectResponse
@@ -212,6 +188,16 @@ final readonly class OAuthController
         $nonceHash = Cast::string($data['nonce'] ?? null);
         $account = Cast::string($data['account'] ?? null);
         $host = (string) (parse_url($origin, PHP_URL_HOST) ?: '');
+
+        // The sign-up host is a return target for a sign-up and nothing else, and a sign-up has no other.
+        // It enters no website and signs no one in.
+        $signup = $purpose === SocialSignup::PURPOSE;
+        if ($signup ? ! $this->signup->isOrigin($origin) : SignupHost::is($host)) {
+            return $this->failBack(null, OAuthError::Failed);
+        }
+        if ($signup) {
+            return $this->completeSignup($request, $verifier, $nonceHash);
+        }
 
         // The console host is a return target for a link and nothing else (only a link starts there).
         $console = $this->isConsole($origin);
@@ -262,7 +248,7 @@ final readonly class OAuthController
         // The login token completes only in the browser that began the flow: its payload carries the
         // hash of that browser's nonce (fail closed). The nonce is spent whatever happens next; those
         // of other flows in the browser stay.
-        $cookie = is_array($data) ? OAuthNonces::spend($request, Cast::string($data['nonce'] ?? null), self::nonceMinutes()) : null;
+        $cookie = is_array($data) ? OAuthNonces::spend($request, Cast::string($data['nonce'] ?? null), OAuthRoundTrip::nonceMinutes()) : null;
         if (! is_array($data) || $cookie === null) {
             return redirect()->route('admin.login')->withErrors(['email' => __('admin.oauth_failed')]);
         }
@@ -322,6 +308,35 @@ final readonly class OAuthController
         return redirect()->intended(route('admin.dashboard'))->withCookie($cookie);
     }
 
+    /** The code is exchanged with the platform's shared Google app; the sign-up host decides on the answer. */
+    private function completeSignup(Request $request, string $verifier, string $nonceHash): RedirectResponse
+    {
+        $code = $request->query('code');
+        $error = $request->query('error');
+        // only a person who closed the window or said no is told so; any other error is Google's own
+        if ($error !== null && $error !== 'access_denied') {
+            return $this->signup->noAnswer();
+        }
+        if ($error !== null || ! is_string($code)) {
+            return $this->signup->failed();
+        }
+        $app = $this->signup->credentials();
+        if ($app === null) {
+            return $this->signup->noAnswer();
+        }
+
+        try {
+            $tokens = $this->flow->exchangeCode(SocialSignup::PROVIDER, $code, $app[0], $app[1], OAuthFlow::callbackUrl(), $verifier);
+            $info = $this->flow->userInfo(SocialSignup::PROVIDER, Cast::string($tokens['access_token'] ?? null));
+        } catch (Throwable $e) {
+            report($e);
+
+            return $this->signup->noAnswer();
+        }
+
+        return $this->signup->answer($info, $nonceHash);
+    }
+
     private function complete(Request $request, string $origin, string $provider, string $purpose, string $verifier, int $userId, string $nonceHash, string $account): RedirectResponse
     {
         // The right may have been taken away while the person was at the provider, or the account may
@@ -371,15 +386,14 @@ final readonly class OAuthController
 
     /**
      * Back to the website the member started from, where their session lives: finishOnSite() checks it
-     * and only then stores the provider's answer. Until then the answer waits encrypted, for LOGIN_TTL
-     * at most, under the hash of a single-use token.
+     * and only then stores the provider's answer. Until then the answer waits encrypted
+     * under a single-use token (OAuthRoundTrip).
      *
      * @param  array<string, string>  $answer
      */
     private function bounceToSite(string $origin, string $provider, string $purpose, int $userId, string $nonceHash, string $account, array $answer): RedirectResponse
     {
-        $token = Str::random(48);
-        Cache::put(self::returnKey($token), SecretCipher::encrypt(json_encode([
+        $token = OAuthRoundTrip::hold([
             'origin' => $origin,
             'site' => app(CurrentSite::class)->id(),
             'provider' => $provider,
@@ -388,7 +402,7 @@ final readonly class OAuthController
             'account' => $account,
             'nonce' => $nonceHash,
             'answer' => $answer,
-        ], JSON_THROW_ON_ERROR)), self::LOGIN_TTL);
+        ]);
 
         return redirect()->away($this->originPath($origin, 'oauth/return').'?for='.$purpose.'&token='.$token);
     }
@@ -406,8 +420,8 @@ final readonly class OAuthController
      */
     public function finishOnSite(Request $request): RedirectResponse
     {
-        $data = $this->takeReturn($request->query('token'));
-        $cookie = $data === null ? null : OAuthNonces::spend($request, Cast::string($data['nonce'] ?? null), self::nonceMinutes());
+        $data = OAuthRoundTrip::take($request->query('token'));
+        $cookie = $data === null ? null : OAuthNonces::spend($request, Cast::string($data['nonce'] ?? null), OAuthRoundTrip::nonceMinutes());
         $origin = $request->getSchemeAndHttpHost();
         $purpose = Cast::string($data['purpose'] ?? $request->query('for')) === 'email' ? 'email' : 'connect';
         $member = Auth::user();
@@ -432,32 +446,6 @@ final readonly class OAuthController
         return ($purpose === 'email'
             ? $this->finishEmail($origin, $provider, $answer, $member->id, $account)
             : $this->finishConnect($origin, $provider, $answer, $member->id, $account))->withCookie($cookie);
-    }
-
-    /**
-     * What bounceToSite() left under this token, once: of two requests with the same token only the
-     * first gets it (add() is an atomic set-if-absent). Nothing is written for a token that holds nothing.
-     *
-     * @return array<array-key, mixed>|null
-     */
-    private function takeReturn(mixed $token): ?array
-    {
-        if (! is_string($token) || preg_match('/\A[A-Za-z0-9]{48}\z/', $token) !== 1) {
-            return null;
-        }
-        $key = self::returnKey($token);
-        if (! Cache::has($key) || ! Cache::add($key.':used', 1, self::LOGIN_TTL * 2)) {
-            return null;
-        }
-        $held = Cache::pull($key);
-        $data = is_string($held) ? json_decode(SecretCipher::decrypt($held), true) : null;
-
-        return is_array($data) ? $data : null;
-    }
-
-    private static function returnKey(string $token): string
-    {
-        return 'oauth-return:'.hash('sha256', $token);
     }
 
     /**
@@ -656,11 +644,7 @@ final readonly class OAuthController
      */
     private function vouchesForMailbox(array $info, string $provider, User $user): bool
     {
-        $email = $info[Cast::string(config("oauth.providers.$provider.email_field"), 'email')] ?? null;
-
-        return ($info['email_verified'] ?? false) === true
-            && is_string($email) && $email !== ''
-            && mb_strtolower($email) === mb_strtolower((string) $user->email);
+        return ProviderMailbox::vouchesFor($info, $provider, (string) $user->email);
     }
 
     private function subjectField(string $provider): string
@@ -688,7 +672,7 @@ final readonly class OAuthController
             'provider' => $provider,
             'trusted' => $trusted,
             'account' => $user->signInFingerprint(),
-        ], self::LOGIN_TTL);
+        ], OAuthRoundTrip::RETURN_TTL);
 
         return redirect()->away($this->originPath($origin, 'oauth/finish').'?token='.$token);
     }
@@ -717,11 +701,6 @@ final readonly class OAuthController
         ];
     }
 
-    private function pkceChallenge(string $verifier): string
-    {
-        return rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '=');
-    }
-
     private function originPath(string $origin, string $path): string
     {
         $prefix = trim(Cast::string(config('admin.prefix'), 'admin'), '/');
@@ -748,10 +727,14 @@ final readonly class OAuthController
      * A failure before the origin's site is entered: back to the origin's sign-in page only when it
      * is a verified domain of a site (the same test the success path passes), otherwise to the
      * sign-in page of the console host, which is where the callback itself lives. A flow begun on
-     * the console (only ever a link) goes back to the console's linked accounts.
+     * the console (only ever a link) goes back to the console's linked accounts, one begun on the sign-up
+     * host to the sign-up page.
      */
     private function failBack(?string $origin, OAuthError $error): RedirectResponse
     {
+        if ($origin !== null && $this->signup->isOrigin($origin)) {
+            return $this->signup->failed();
+        }
         if ($origin !== null && $this->isConsole($origin)) {
             return $this->failTo($origin, 'connect', $error);
         }

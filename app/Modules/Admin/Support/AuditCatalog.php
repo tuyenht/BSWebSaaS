@@ -26,13 +26,17 @@ final class AuditCatalog
             'auth.password.reset', 'auth.password.forgot_throttled', 'auth.password.reset_send_failed',
             'auth.password.changed', 'auth.session.signed_out', 'auth.2fa.enabled', 'auth.2fa.disabled', 'auth.2fa.recovery_regenerated', 'auth.2fa.moved', 'auth.2fa.locked', 'auth.passkey.added', 'auth.passkey.renamed', 'auth.passkey.removed', 'auth.social.linked', 'auth.social.notice_failed', 'auth.social.unlinked', 'auth.social.facebook_deletion',
             'identity.email.changed', 'identity.email.change_locked', 'identity.email.code_throttled', 'identity.email.code_send_failed',
-            'identity.email.notice_failed', 'signup.code.send_failed',
+            'identity.email.notice_failed', 'identity.email.reversed', 'identity.email.given_back', 'signup.code.send_failed',
         ],
         'members' => [
             'rbac.role.assigned', 'rbac.role.revoked', 'rbac.role.created', 'rbac.role.updated', 'rbac.role.deleted', 'rbac.role.restored', 'rbac.role.purged',
             'rbac.invitation.sent', 'rbac.invitation.accepted', 'rbac.invitation.revoked', 'rbac.invitation.send_failed',
             'cms.category_scopes.changed', 'cms.category_scopes.cleared', 'cms.category_scopes.invited', 'identity.profile.updated',
             'rbac.owner.recovered',
+        ],
+        'platform_staff' => [
+            'platform.staff.invited', 'platform.staff.invitation_resent', 'platform.staff.invitation_revoked', 'platform.staff.invitation_send_failed',
+            'platform.staff.joined', 'platform.staff.role_changed', 'platform.staff.removed',
         ],
         'content' => [
             'entries.status.changed', 'entries.change.applied', 'entries.change.discarded', 'entries.change.folded',
@@ -236,11 +240,21 @@ final class AuditCatalog
         'auth.password.forgot_throttled',
         'auth.password.reset_send_failed',
         'auth.social.facebook_deletion',
+        // who works for the platform: never a website's business
+        'platform.staff.invited',
+        'platform.staff.invitation_resent',
+        'platform.staff.invitation_revoked',
+        'platform.staff.invitation_send_failed',
+        'platform.staff.joined',
+        'platform.staff.role_changed',
+        'platform.staff.removed',
         'auth.social.notice_failed',
         'identity.email.change_locked',
         'identity.email.code_throttled',
         'identity.email.code_send_failed',
         'identity.email.notice_failed',
+        'identity.email.reversed',
+        'identity.email.given_back',
         'signup.code.send_failed',
         'rbac.invitation.send_failed',
         'forms.lead_files.swept',
@@ -270,7 +284,6 @@ final class AuditCatalog
      * @var list<string>
      */
     public const array SITE_HIDDEN_UNNAMED = [
-        'identity.email.reversed',    // nobody can press the undo yet: its sentence comes with its page
         'tenancy.plan.discarded', 'platform.ai.writing_guide.set', 'platform.ai.writing_guide.cleared', 'content.entry_authors_filled', 'rbac.owner.recovered_notice_failed',
         'auth.2fa.disabled_notice_failed', 'auth.2fa.enabled_notice_failed', 'auth.2fa.moved_notice_failed', 'auth.2fa.passkey_added_notice_failed', 'auth.2fa.passkey_removed_notice_failed',
         'billing.account.created', 'billing.account.updated', 'billing.ai_costing.set', 'billing.attention_item.resolved', 'billing.catalog_defaults.filled', 'billing.cost.recorded',

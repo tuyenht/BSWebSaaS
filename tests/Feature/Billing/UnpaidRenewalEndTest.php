@@ -293,6 +293,10 @@ it('writes the promised day in the website\'s own time zone', function (): void 
 });
 
 it('keeps the plan on day 13, reminds once three days before the day, and ends the plan once the days staff have after it are over: the website back on its customer\'s plan with what it holds, its order cancelled', function (): void {
+    // room for both websites once this one pays no more: it is not past its customer's limit
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('plan_features')->updateOrInsert(['plan_id' => urePlan('plan.lpk'), 'feature_key' => 'sites.max'], ['value' => '2']);
+    $admin->table('tenants')->where('id', 1)->update(['plan_id' => urePlan('plan.lpk')]);
     $sub = ureLapsed();
     $order = ureOrder($sub);
     $entry = app(Tenancy::class)->enter(1, fn (): int => (int) Entry::query()->create(['type' => 'post', 'status' => 'draft'])->id);

@@ -9,6 +9,7 @@ use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiReserve;
 use App\Modules\Shared\Ai\AiSlot;
 use App\Modules\Shared\Ai\AiTask;
+use App\Modules\Shared\Ai\TranslationContext;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlainText;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -81,8 +82,14 @@ use Throwable;
  *  - The mark: «AI vừa dịch — chưa kiểm» on the language bar and the report under it, kept in the
  *    cache (marks()) until that version is next saved from the editor (forget()). Written after commit.
  *
+ * An editor that keeps every language in one form until «Lưu» (AiFormTexts, board 12's file drawer) uses
+ * fill() instead of plan() and run(): the same guards, hold, charge and record, but the source is the
+ * form's, only boxes still empty are filled, and the texts are handed back to the form: nothing is
+ * written and nothing is marked.
+ *
  * Every read and write runs in the current site's tenant context. Holds no state.
  *
+ * @phpstan-type Filled array{ok: bool, tone: string, message: string, lines: list<string>, words: int, left: int|null, texts: array<string, string>}
  * @phpstan-type Result array{ok: bool, tone: string, message: string, lines: list<string>, words: int, left: int|null}
  * @phpstan-type Plan array{ok: bool, tone: string, message: string, codes: list<string>, words: int, parts: int, version: string}
  * @phpstan-type Source array{refused: Result|null, texts: list<string>, words: int, saved: array{fields: array<string, string>, body: array<array-key, mixed>, segments: list<array{id: string, type: string, text: string}>}}
@@ -174,15 +181,37 @@ final readonly class AiTranslationRun
         // what is sent: the fields, then the body's segments, each distinct text once
         $texts = array_values(array_unique([...array_values($saved['fields']), ...array_column($saved['segments'], 'text')]));
         $words = AiWordQuota::words($texts);
-        $max = max(1, Cast::int(config('bs-ai.translate.max_words'), 4000));
-        if ($words > $max) {
+        $max = self::maxWords();
+        $over = self::over($texts, $words);
+        if ($over === 'long') {
             return self::unsendable(__($item->words('long'), ['words' => self::number($words), 'max' => self::number($max)]));
         }
-        if (array_sum(array_map(mb_strlen(...), $texts)) > $max * self::CHARS_PER_WORD) {
+        if ($over === 'size') {
             return self::unsendable(__($item->words('size'), ['max' => self::number($max * self::CHARS_PER_WORD)]));
         }
 
         return ['refused' => null, 'texts' => $texts, 'words' => $words, 'saved' => $saved];
+    }
+
+    /** The most words one call sends (`bs-ai.translate.max_words`). */
+    private static function maxWords(): int
+    {
+        return max(1, Cast::int(config('bs-ai.translate.max_words'), 4000));
+    }
+
+    /**
+     * Which limit of one call the texts pass, or null: `long` too many words, `size` too many characters.
+     *
+     * @param  list<string>  $texts
+     * @return 'long'|'size'|null
+     */
+    private static function over(array $texts, int $words): ?string
+    {
+        return match (true) {
+            $words > self::maxWords() => 'long',
+            array_sum(array_map(mb_strlen(...), $texts)) > self::maxWords() * self::CHARS_PER_WORD => 'size',
+            default => null,
+        };
     }
 
     /**
@@ -205,6 +234,180 @@ final readonly class AiTranslationRun
         if ($why !== null) {
             return self::refuse($why);
         }
+
+        return $this->guarded($item->partKey($to), function () use ($item, $to, $version): ?array {
+            // read again under the job's lock: a part that wrote this language lets the lock go only after
+            // its commit, so one that finished since the check above is seen here, before anything is paid;
+            // for «Dịch lại» the version must still be the one confirmed, so a confirmation sent again is
+            // refused here
+            if ($version === null && $this->filled($item, $to)) {
+                return self::refuse(__('entries.ai.err_filled', ['lang' => LangBar::name($to)]));
+            }
+            $why = $version !== null ? self::said(self::replaceRefusal($item, $to, $version)) : $item->writeRefusal([$to]);
+
+            return $why !== null ? self::refuse($why) : null;
+        }, function (AiSlot $slot, bool &$reached, bool &$partial) use ($item, $from, $to, $source, $version): array {
+            return $this->translate($item, $from, $to, $source, $slot, $version, $reached, $partial);
+        });
+    }
+
+    /**
+     * One language of a form: the filled source boxes whose box in $to is empty, translated and handed
+     * back by box. Refused before anything is held when the source cannot be sent, no box is empty, or
+     * this language and those still to come ($after) need more words together than are left. A box somebody
+     * filled while the AI worked is left out, and the words charged are those of the boxes handed back;
+     * none of them, or an item deleted meanwhile, charges nothing. A refusal of tone `warn` is about this
+     * language only (nothing left to fill in it): a run over several goes on with the next one.
+     *
+     * @param  list<string>  $after
+     * @return Filled
+     */
+    public function fill(AiFormTexts $form, string $from, string $to, array $after = []): array
+    {
+        $source = $form->source();
+        if ($source === []) {
+            return self::unfilled($form->sourceMissing());
+        }
+        foreach ($source as $box => $text) {
+            if (mb_strlen($text) > $form->limit($box)) {
+                return self::unfilled($form->tooLong($box));
+            }
+        }
+        $open = self::openTexts($form, $source, $to);
+        if ($open === []) {
+            return [...self::unfilled(__('entries.ai.err_filled', ['lang' => LangBar::name($to)])), 'tone' => 'warn'];
+        }
+        $texts = array_values(array_unique($open));
+        $words = AiWordQuota::words($texts);
+        if (self::over($texts, $words) !== null) {
+            return self::unfilled(__('admin.ai_form.too_much', ['max' => self::number(self::maxWords())]));
+        }
+        $total = $words;
+        foreach ($after as $code) {
+            $total += AiWordQuota::words(array_values(array_unique(self::openTexts($form, $source, $code))));
+        }
+        if ($after !== []) {
+            $state = $this->quota->state();
+            if ($total > $state['left']) {
+                return self::unfilled(AiWordsShort::tooFew($total, $state));
+            }
+        }
+
+        $kept = [];
+        $result = $this->guarded($form->partKey($to), static fn (): null => null, function (AiSlot $slot, bool &$reached, bool &$partial) use ($form, $from, $to, $open, $texts, $words, &$kept): array {
+            return $this->translateForm($form, $from, $to, $open, $texts, $words, $slot, $reached, $partial, $kept);
+        });
+
+        return [...$result, 'texts' => $result['ok'] ? $kept : []];
+    }
+
+    /**
+     * Hold the words, call the AI, and charge the words of the boxes that came back and are still empty.
+     *
+     * @param  array<string, string>  $open  the source text by box to fill
+     * @param  list<string>  $texts  the same texts, each once, as sent
+     * @param  bool  $reached  set once the AI is called
+     * @param  bool  $partial  set when fewer than PARTIAL_MIN_PERCENT of the words held came back
+     * @param  array<string, string>  $kept  set to the texts handed back, by box
+     * @return Result
+     */
+    private function translateForm(AiFormTexts $form, string $from, string $to, array $open, array $texts, int $words, AiSlot $slot, bool &$reached, bool &$partial, array &$kept): array
+    {
+        $toName = LangBar::name($to);
+        $asked = $this->ask($slot, $texts, $words, $from, $to, static fn (): TranslationContext => $form->context($from, $to, $texts), $reached);
+        if ($asked['refused'] !== null) {
+            return $asked['refused'];
+        }
+        $values = [];
+        $cut = [];
+        foreach ($open as $box => $text) {
+            $answer = $asked['byText'][$text] ?? '';
+            $whole = $form->keepsLines($box) ? PlainText::lines($answer) : PlainText::line($answer);
+            if (PlainText::hasVisible($whole)) {
+                $values[$box] = self::fit($whole, $form->limit($box));
+                $cut[$box] = $values[$box] !== $whole;
+            }
+        }
+        if ($values === []) {
+            $this->ai->failed(AiTask::Translate, $slot->siteId);
+            $this->record($slot, 'failed', 'no_answer');
+
+            return self::refuse(__('entries.ai.err_failed'));
+        }
+
+        // the item first, as every writer of it takes it: a box is handed back only while nobody filled it
+        $there = $form->lock();
+        $still = $there ? array_intersect_key($values, array_flip($form->empty($to))) : [];
+        if ($still === []) {
+            // the AI was paid for and nothing is handed back: counted toward the pause, and recorded
+            $this->ai->failed(AiTask::Translate, $slot->siteId);
+            $this->record($slot, 'skipped', $there ? 'filled' : 'gone');
+
+            return $there
+                ? [...self::refuse(__('entries.ai.err_filled', ['lang' => $toName])), 'tone' => 'warn']
+                : self::refuse(__('admin.ai_form.gone'));
+        }
+        $paid = $this->pay($slot, $words, array_values(array_unique(array_intersect_key($open, $still))), $partial);
+        if ($paid['refused'] !== null) {
+            return $paid['refused'];
+        }
+        // what the AI left out counts toward the pause, not a box somebody filled while it worked
+        $back = AiWordQuota::words(array_values(array_unique(array_intersect_key($open, $values))));
+        $partial = $back * 100 < $words * self::PARTIAL_MIN_PERCENT;
+        $kept = $still;
+
+        $lines = [];
+        foreach ([
+            'admin.ai_form.not_back' => count($open) - count($values),
+            'admin.ai_form.filled' => count($values) - count($still),
+            'admin.ai_form.cut' => count(array_filter(array_intersect_key($cut, $still))),
+        ] as $line => $count) {
+            if ($count > 0) {
+                $lines[] = Cast::string(__($line, ['lang' => $toName, 'count' => $count]));
+            }
+        }
+        $remaining = AiWordQuota::charged($asked['state'], $paid['used'])['left'];
+
+        return [
+            'ok' => true,
+            'tone' => $lines !== [] ? 'warn' : 'ok',
+            'message' => Cast::string(__('entries.ai.done', ['lang' => $toName, 'words' => self::number($paid['words']), 'left' => self::number($remaining)])),
+            'lines' => $lines,
+            'words' => $paid['words'],
+            'left' => $remaining,
+        ];
+    }
+
+    /**
+     * The source texts whose box in $to may be filled now, by box.
+     *
+     * @param  array<string, string>  $source
+     * @return array<string, string>
+     *
+     * @phpstan-impure
+     */
+    private static function openTexts(AiFormTexts $form, array $source, string $to): array
+    {
+        return array_intersect_key($source, array_flip($form->empty($to)));
+    }
+
+    /** @return Filled a language of a form not translated, and why: nothing is handed back or charged */
+    public static function unfilled(mixed $message): array
+    {
+        return [...self::refuse($message), 'texts' => []];
+    }
+
+    /**
+     * One part behind the guards every part has: the pause, one part per job at a time and the slots;
+     * then $ready under the job's lock (a refusal, or null to go on) and $work in a savepoint. A part
+     * that ends without a charge, or throws, lets its slot and its hold go.
+     *
+     * @param  Closure(): (Result|null)  $ready
+     * @param  Closure(AiSlot, bool &$reached, bool &$partial): Result  $work  sets its second argument once the AI is called, its third when under PARTIAL_MIN_PERCENT of the words held came back
+     * @return Result
+     */
+    private function guarded(string $job, Closure $ready, Closure $work): array
+    {
         $siteId = app(CurrentSite::class)->id();
         $paused = $this->ai->pausedFor(AiTask::Translate, $siteId);
         if ($paused === null) {
@@ -214,7 +417,7 @@ final readonly class AiTranslationRun
             return self::refuse(__('entries.ai.err_paused', ['minutes' => max(1, (int) ceil($paused / 60))]));
         }
         // one part per item and language at a time: a second tab asking the same is refused before it pays
-        $slot = $this->ai->acquire(AiTask::Translate, $siteId, $item->partKey($to));
+        $slot = $this->ai->acquire(AiTask::Translate, $siteId, $job);
         if ($slot === null) {
             return self::refuse(__('entries.ai.err_busy'));
         }
@@ -223,19 +426,15 @@ final readonly class AiTranslationRun
         $partial = false;
         $written = false;
         try {
-            // read again under the job's lock: a part that wrote this language lets the lock go only after
-            // its commit, so one that finished since the check above is seen here, before anything is paid
-            // (inside the try: the slot goes in the finally, even when the read fails); for «Dịch lại» the
-            // version must still be the one confirmed, so a confirmation sent again is refused here
-            if ($version === null && $this->filled($item, $to)) {
-                return self::refuse(__('entries.ai.err_filled', ['lang' => LangBar::name($to)]));
+            // inside the try: the slot goes in the finally, even when the read fails
+            $refused = $ready();
+            if ($refused !== null) {
+                return $refused;
             }
-            $why = $version !== null ? self::said(self::replaceRefusal($item, $to, $version)) : $item->writeRefusal([$to]);
-            if ($why !== null) {
-                return self::refuse($why);
-            }
-            $result = DB::transaction(function () use ($item, $from, $to, $source, $slot, $version, &$reached, &$partial): array {
-                return $this->translate($item, $from, $to, $source, $slot, $version, $reached, $partial);
+            $result = DB::transaction(function () use ($work, $slot, &$reached, &$partial): array {
+                /** @var bool $reached */
+                /** @var bool $partial */
+                return $work($slot, $reached, $partial);
             });
             $written = $result['ok'];
         } catch (AiWriteRefused $e) {
@@ -300,39 +499,12 @@ final readonly class AiTranslationRun
         $saved = $source['saved'];
         $fields = $saved['fields'];
 
-        // held before the call, beside every running part of the subscription's websites: past the
-        // month's words and the paid ones nothing is sent
-        $state = $this->quota->state($this->ai->period());
-        if ($words > $state['left']) {
-            return self::refuse(AiWordsShort::tooFew($words, $state));
-        }
-        $why = match ($this->ai->reserve($slot, $words, $state['limit'])) {
-            AiReserve::Held => null,
-            AiReserve::Full => 'entries.ai.err_held',
-            AiReserve::Expiring => AiWordsShort::expiringKey(),
-            AiReserve::Busy => 'entries.ai.err_busy',
-        };
-        if ($why !== null) {
-            return self::refuse(__($why));
-        }
-
         // built before the call: a fault reading the website's own data is not the AI's failure
-        $context = $item->context($from, $to, $fields, $texts);
-        $reached = true;
-        $slot->begin();
-        try {
-            $answers = $this->ai->translate($texts, $from, $to, $context, $slot);
-        } catch (Throwable $e) {
-            report($e);
-            $answers = [];
+        $asked = $this->ask($slot, $texts, $words, $from, $to, static fn (): TranslationContext => $item->context($from, $to, $fields, $texts), $reached);
+        if ($asked['refused'] !== null) {
+            return $asked['refused'];
         }
-        $byText = [];
-        foreach ($texts as $i => $text) {
-            $answer = $answers[$i] ?? null;
-            if (is_string($answer) && PlainText::hasVisible($answer)) {
-                $byText[$text] = $answer;
-            }
-        }
+        ['state' => $state, 'byText' => $byText] = $asked;
         // a body text whose answer the item cannot write (nothing left once cleaned up) did not come
         // back: never written, never charged
         foreach ($saved['segments'] as $segment) {
@@ -377,25 +549,11 @@ final readonly class AiTranslationRun
         }
         // only what came back translated is paid for (the count is not additive: its length floor is
         // over the whole list, so the translated texts are counted, never the missed ones subtracted)
-        $held = $words;
-        $returned = AiWordQuota::words($answered);
-        $words = min($held, $returned);
-        $charged = $this->ai->settle($slot, 'ok', $words);
-        if ($charged === null) {
-            // the part's hold ran out while the AI worked (its words may have gone elsewhere): nothing
-            // written, nothing charged
-            $now = $this->quota->state($slot->hold()?->period);
-            // the paid call counts toward the pause (after the read, so an error there counts it once)
-            // and is recorded with nothing charged
-            $this->ai->failed(AiTask::Translate, $slot->siteId);
-            $this->record($slot, 'skipped', 'expired');
-
-            return self::refuse(AiWordsShort::tooFew($words, $now));
+        $paid = $this->pay($slot, $words, $answered, $partial);
+        if ($paid['refused'] !== null) {
+            return $paid['refused'];
         }
-
-        // under half the words held came back: written and charged for what came back, and counted
-        // toward the pause by run() once the request commits
-        $partial = $returned * 100 < $held * self::PARTIAL_MIN_PERCENT;
+        ['words' => $words, 'used' => $charged] = $paid;
 
         $byId = [];
         foreach ($saved['segments'] as $segment) {
@@ -452,6 +610,86 @@ final readonly class AiTranslationRun
             'words' => $words,
             'left' => $remaining,
         ];
+    }
+
+    /**
+     * Hold $words for the part and ask the AI for $texts: the answers that show something, by the text
+     * they translate, with the month's words as read before the hold. `refused` when the words are not
+     * there to hold (nothing sent).
+     *
+     * @param  list<string>  $texts
+     * @param  Closure(): TranslationContext  $context
+     * @param  bool  $reached  set once the AI is called
+     * @return array{refused: Result|null, state: array{used: int, limit: int, left: int, from_lots: int, lots_left: int}, byText: array<string, string>}
+     */
+    private function ask(AiSlot $slot, array $texts, int $words, string $from, string $to, Closure $context, bool &$reached): array
+    {
+        // held before the call, beside every running part of the subscription's websites: past the
+        // month's words and the paid ones nothing is sent
+        $state = $this->quota->state($this->ai->period());
+        $refuse = static fn (mixed $message): array => ['refused' => self::refuse($message), 'state' => $state, 'byText' => []];
+        if ($words > $state['left']) {
+            return $refuse(AiWordsShort::tooFew($words, $state));
+        }
+        $why = match ($this->ai->reserve($slot, $words, $state['limit'])) {
+            AiReserve::Held => null,
+            AiReserve::Full => 'entries.ai.err_held',
+            AiReserve::Expiring => AiWordsShort::expiringKey(),
+            AiReserve::Busy => 'entries.ai.err_busy',
+        };
+        if ($why !== null) {
+            return $refuse(__($why));
+        }
+
+        $about = $context();
+        $reached = true;
+        $slot->begin();
+        try {
+            $answers = $this->ai->translate($texts, $from, $to, $about, $slot);
+        } catch (Throwable $e) {
+            report($e);
+            $answers = [];
+        }
+        $byText = [];
+        foreach ($texts as $i => $text) {
+            $answer = $answers[$i] ?? null;
+            if (is_string($answer) && PlainText::hasVisible($answer)) {
+                $byText[$text] = $answer;
+            }
+        }
+
+        return ['refused' => null, 'state' => $state, 'byText' => $byText];
+    }
+
+    /**
+     * Charge the part for the source texts it brought back ($answered), never more than it held.
+     *
+     * @param  list<string>  $answered
+     * @param  bool  $partial  set when fewer than PARTIAL_MIN_PERCENT of the words held came back
+     * @return array{refused: Result|null, words: int, used: int} `words` charged, `used` the month's words after
+     */
+    private function pay(AiSlot $slot, int $held, array $answered, bool &$partial): array
+    {
+        $returned = AiWordQuota::words($answered);
+        $words = min($held, $returned);
+        $charged = $this->ai->settle($slot, 'ok', $words);
+        if ($charged === null) {
+            // the part's hold ran out while the AI worked (its words may have gone elsewhere): nothing
+            // written, nothing charged
+            $now = $this->quota->state($slot->hold()?->period);
+            // the paid call counts toward the pause (after the read, so an error there counts it once)
+            // and is recorded with nothing charged
+            $this->ai->failed(AiTask::Translate, $slot->siteId);
+            $this->record($slot, 'skipped', 'expired');
+
+            return ['refused' => self::refuse(AiWordsShort::tooFew($words, $now)), 'words' => 0, 'used' => 0];
+        }
+
+        // under half the words held came back: written and charged for what came back, and counted
+        // toward the pause by guarded() once the request commits
+        $partial = $returned * 100 < $held * self::PARTIAL_MIN_PERCENT;
+
+        return ['refused' => null, 'words' => $words, 'used' => $charged];
     }
 
     /**

@@ -9,6 +9,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Events\InvitationAccepted;
 use App\Modules\Rbac\Exceptions\InvitationRejectedException;
+use App\Modules\Rbac\Exceptions\PlatformStaffMemberException;
 use App\Modules\Rbac\Models\Invitation;
 use App\Modules\Rbac\Support\SiteHeadcount;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -62,7 +63,7 @@ final readonly class AcceptInvitation
     /**
      * Join the site with the account that is signed in.
      *
-     * @throws InvitationRejectedException invalid · expired · wrong_account · no_longer_valid · user_limit_join
+     * @throws InvitationRejectedException invalid · expired · wrong_account · no_longer_valid · platform_staff · user_limit_join
      */
     public function asSignedInUser(#[SensitiveParameter] string $token, User $user): Invitation
     {
@@ -141,7 +142,7 @@ final readonly class AcceptInvitation
         return $invitation;
     }
 
-    /** @throws InvitationRejectedException no_longer_valid · user_limit_join */
+    /** @throws InvitationRejectedException no_longer_valid · platform_staff · user_limit_join */
     private function join(Invitation $invitation, User $user): void
     {
         $inviter = $invitation->inviter()->first();
@@ -157,6 +158,8 @@ final readonly class AcceptInvitation
             foreach ($roles as $role) {
                 $this->assign->handle($inviter, $user, $role);
             }
+        } catch (PlatformStaffMemberException) {
+            throw new InvitationRejectedException('platform_staff');   // asked under the lock both sides take
         } catch (AuthorizationException) {
             throw new InvitationRejectedException('no_longer_valid');
         }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Middleware;
 
 use App\Modules\Admin\Errors\AdminAddressNotAllowed;
+use App\Modules\Admin\Support\AccountRecoveryPages;
 use App\Modules\Admin\Support\AdminAddressLimit;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -22,7 +23,10 @@ use Symfony\Component\HttpFoundation\Response;
  * (bootstrap/app.php), so a visitor's own X-Forwarded-For or CF-Connecting-IP header never chooses
  * it.
  *
- * The one way past is a live «Đăng nhập hỗ trợ» session for this very website (support is how a
+ * Not under the limit: the two pages where a person gets their own account back with a mailed link, and
+ * their updates (AccountRecoveryPages says which and why).
+ *
+ * The one way past for the rest is a live «Đăng nhập hỗ trợ» session for this very website (support is how a
  * locked-out owner gets back in): never "any platform account". On the admin pages and Livewire
  * updates EnforceSupportSession runs first and ends a session that is out of time, for another
  * website, of staff who lost the right or switched off by the owner, so only a live one reaches
@@ -41,7 +45,7 @@ final class RestrictAdminAddress
      */
     public function handle(Request $request, Closure $next): Response
     {
-        if ($this->admits($request)) {
+        if ($this->admits($request) || AccountRecoveryPages::updatedBy($request)) {
             return $next($request);
         }
 

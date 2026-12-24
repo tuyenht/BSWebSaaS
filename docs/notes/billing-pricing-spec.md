@@ -330,7 +330,7 @@ Cột: `item_id` PK FK, `active_count` int CHECK ≥ 0, `updated_at`.
 | `ai_credit_lots` | hàm `ai_credit_grant` (gọi từ `ApplyPaidCheckout`) và phần trừ trong `ai_usage_settle` | `ai_owner` |
 
 - Nhân viên hỗ trợ chỉ được xem (canvas G:259-262): quyền `platform.billing.view` (vai trò `support` chỉ có quyền xem; vai trò `billing` có cả xem và `platform.billing.manage`), kiểm bằng `BillingAccess::authorizeView()`.
-- Phía website: quyền `billing.manage` («Thanh toán») để xem đơn, hóa đơn điện tử và trả tiền cho website. Mặc định chỉ chủ website có (mẫu `owner`); mẫu `admin` không có (`PermissionRegistry::ADMIN_EXCLUDED`); chủ giao được cho người khác trong «Nhóm quyền». Đọc qua `Billing\Support\CustomerBilling` (lọc `tenant_id` và `site_id` của website hiện tại, hóa đơn chỉ qua lần thu của nó) sau `CustomerBillingPolicy`. `rbac:sync` lúc triển khai thêm quyền cho các vai trò chủ website đã có, không cần migration.
+- Phía website: quyền `billing.manage` («Thanh toán») để xem đơn, hóa đơn điện tử và trả tiền cho website. Mặc định chỉ chủ website có (mẫu `owner`); mẫu `admin` không có (`PermissionRegistry::ADMIN_EXCLUDED`); chủ giao được cho người khác trong «Nhóm quyền». Đọc qua `Billing\Support\CustomerBilling` (lọc `tenant_id` và `site_id` của website hiện tại, hóa đơn chỉ qua lần thu của nó) sau `CustomerBillingPolicy`. Một lối đọc qua website khác: `waitingOrder()` cho đúng chủ tài khoản xem đơn và cách trả của website cùng khách đang chờ khoản đầu, vì admin của website đó có thể đang đóng. `rbac:sync` lúc triển khai thêm quyền cho các vai trò chủ website đã có, không cần migration.
 
 ### 2.4 Entitlement sau khi đổi
 - **Thứ tự đọc:** ghi đè của website (`site_features`) → gói của **website** (`sites.plan_id` → `plan_features`) → mặc định.

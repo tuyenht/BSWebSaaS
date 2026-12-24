@@ -9,6 +9,8 @@
     $isOn = $t['on'];
     $name = IntegrationsSettings::toolName($key);
     $isWebhook = $key === TrackingProviders::WEBHOOK;
+    $isPixel = in_array($key, \App\Modules\Storefront\Tracking\AdPixels::TOOLS, true);
+    $live = $t['connected'] && $t['waits'] === null;
     $addressSaved = $isWebhook && ($secretSaved[$key] ?? false);
     $addressHidden = $addressSaved && ! ($secretReplace[$key] ?? false);
     $id = trim((string) ($ids[$key] ?? ''));
@@ -65,8 +67,8 @@
                 </div>
             @endif
         </div>
-        <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $isOn ? 'true' : 'false' }}" wire:click="toggle('{{ $key }}')"
-                aria-label="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}" title="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}"></button>
+        <x-bs-admin::switch :checked="$isOn" wire:click="toggle('{{ $key }}')"
+            aria-label="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}" title="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}" />
     </div>
 
     @if ($isOn)
@@ -104,7 +106,11 @@
                             </label>
                         @endforeach
                     </div>
-                    <p class="mt-2 text-caption leading-normal text-text-muted">{{ __('admin.int.load_note.'.($def['heavy'] ? 'heavy_'.$t['strategy'] : 'tag_'.$t['strategy'])) }}</p>
+                    <p class="mt-2 text-caption leading-normal text-text-muted">{{ __('admin.int.load_note.'.match (true) {
+                        $def['heavy'] => 'heavy_'.$t['strategy'],
+                        $isPixel && $t['strategy'] === 'idle' => 'pixel_idle',
+                        default => 'tag_'.$t['strategy'],
+                    }) }}</p>
                 </fieldset>
             @endif
 
@@ -175,9 +181,15 @@
                 @if ($t['held'])
                     @include('admin::livewire.integrations.paused-status')
                 @else
-                    <p class="flex items-center gap-1.5 text-caption {{ $t['connected'] ? 'text-success-text' : 'text-text-muted' }}">
-                        <x-bs-admin::icon :name="$t['connected'] ? 'ri-checkbox-circle-fill' : 'ri-time'" class="{{ $glyph }}" />
-                        {{ $t['connected'] ? ($t['serverRun'] || $isWebhook ? __('admin.int.conn_server') : __('admin.int.conn_browser')) : __('admin.int.status_wait') }}
+                    <p class="flex items-center gap-1.5 text-caption {{ $live ? 'text-success-text' : 'text-text-muted' }}" data-int-status>
+                        <x-bs-admin::icon :name="$live ? 'ri-checkbox-circle-fill' : 'ri-time'" class="{{ $glyph }}" />
+                        {{ __('admin.int.'.match (true) {
+                            ! $t['connected'] => 'status_wait',
+                            $t['waits'] !== null => 'conn_wait_'.$t['waits'],
+                            $isPixel && $t['serverRun'] => 'conn_both',
+                            $t['serverRun'] || $isWebhook => 'conn_server',
+                            default => 'conn_browser',
+                        }) }}
                     </p>
                 @endif
                 @if ($t['canTest'])
@@ -188,6 +200,19 @@
                     </button>
                 @endif
             </div>
+            @if ($isPixel && $t['canTest'])
+                {{-- what the test found for a pixel with no own domain (board c-integrations-panel); the line is always
+                     there, out of sight while it has nothing to say, so that the words are announced --}}
+                @php $said = $t['waits'] === 'domain' && in_array($key, $needsDomain, true); @endphp
+                <x-bs-admin::alert color="info" role="status" :data-int-needs-domain="$said" :class="$said ? '[overflow-wrap:anywhere]' : 'sr-only'">
+                    @if ($said)
+                        <span class="flex items-start gap-2 text-caption leading-normal">
+                            <x-bs-admin::icon name="ri-information" class="{{ $chipIcon }} mt-px" />
+                            <span class="min-w-0 flex-1">{{ __('admin.int.test_needs_own_domain', ['name' => $name]) }}</span>
+                        </span>
+                    @endif
+                </x-bs-admin::alert>
+            @endif
         </div>
     @endif
 </div>

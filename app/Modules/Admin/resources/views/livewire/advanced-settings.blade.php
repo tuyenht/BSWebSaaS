@@ -78,8 +78,8 @@
                     <span class="{{ $chip }} bg-surface-muted text-text-muted" data-adv-chip="off"><x-bs-admin::icon name="ri-checkbox-blank-circle" class="{{ $small }}" />{{ __('admin.adv.mt.chip_off') }}</span>
                 @endif
                 <span class="inline-flex min-h-hit shrink-0 items-center">
-                    <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $maintenanceOn ? 'true' : 'false' }}" aria-label="{{ __('admin.adv.mt.switch') }}"
-                            @if ($readOnly) disabled aria-disabled="true" @else wire:click="toggleMaintenance" @endif></button>
+                    <x-bs-admin::switch :checked="$maintenanceOn" aria-label="{{ __('admin.adv.mt.switch') }}"
+                        :disabled="$readOnly" wire:click="toggleMaintenance" />
                 </span>
             </div>
 
@@ -142,8 +142,8 @@
                     <span class="{{ $chip }} bg-surface-muted text-text-muted" data-adv-ip-chip="off"><x-bs-admin::icon name="ri-checkbox-blank-circle" class="{{ $small }}" />{{ __('admin.adv.ip.chip_off') }}</span>
                 @endif
                 <span class="inline-flex min-h-hit shrink-0 items-center">
-                    <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $ipOn ? 'true' : 'false' }}" aria-label="{{ __('admin.adv.ip.switch') }}"
-                            @if ($readOnly) disabled aria-disabled="true" @else wire:click="toggleIp" @endif></button>
+                    <x-bs-admin::switch :checked="$ipOn" aria-label="{{ __('admin.adv.ip.switch') }}"
+                        :disabled="$readOnly" wire:click="toggleIp" />
                 </span>
             </div>
 
@@ -244,8 +244,8 @@
                     <span class="{{ $chip }} bg-surface-muted text-text-muted" data-adv-code-chip="off"><x-bs-admin::icon name="ri-checkbox-blank-circle" class="{{ $small }}" />{{ __('admin.adv.cd.chip_off') }}</span>
                 @endif
                 <span class="inline-flex min-h-hit shrink-0 items-center">
-                    <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $codeOn ? 'true' : 'false' }}" aria-label="{{ __('admin.adv.cd.switch') }}"
-                            @if ($readOnly) disabled aria-disabled="true" @else wire:click="toggleCode" @endif></button>
+                    <x-bs-admin::switch :checked="$codeOn" aria-label="{{ __('admin.adv.cd.switch') }}"
+                        :disabled="$readOnly" wire:click="toggleCode" />
                 </span>
             </div>
 
@@ -316,8 +316,8 @@
                     <span class="{{ $chip }} bg-surface-muted text-text-muted" data-adv-support-chip="off"><x-bs-admin::icon name="ri-checkbox-blank-circle" class="{{ $small }}" />{{ __('admin.adv.sp.chip_off') }}</span>
                 @endif
                 <span class="inline-flex min-h-hit shrink-0 items-center">
-                    <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $supportOn ? 'true' : 'false' }}" aria-labelledby="adv-sp-h" aria-describedby="adv-sp-d"
-                            @if ($readOnly || $inSupport) disabled aria-disabled="true" @else wire:click="toggleSupport" @endif></button>
+                    <x-bs-admin::switch :checked="$supportOn" aria-labelledby="adv-sp-h" aria-describedby="adv-sp-d"
+                        :disabled="$readOnly || $inSupport" wire:click="toggleSupport" />
                 </span>
             </div>
 
