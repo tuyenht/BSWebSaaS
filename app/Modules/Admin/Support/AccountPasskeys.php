@@ -195,9 +195,10 @@ final readonly class AccountPasskeys
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
             passkeyAdded: $added,
             host: $passkey->rp_id,
-            // where the switch is on, the mail says the new passkey signs in alone; on the console one that
-            // may be copied to another device never does (PasskeyFirstSignIn)
-            passkeyAlone: $added && ! ($console && $passkey->synced()) && app(PasskeyFirstSwitch::class)->on(),
+            // where the switch is on, the mail says the new passkey signs in alone; one that asks for no
+            // fingerprint, face or PIN never does, nor on the console one that may be copied to another device
+            // (PasskeyFirstSignIn)
+            passkeyAlone: $added && $passkey->askedThePerson() && ! ($console && $passkey->synced()) && app(PasskeyFirstSwitch::class)->on(),
             onConsole: $console,
             // after the commit: nobody is told of a passkey change that was rolled back
         ))->forCurrentSite()->locale(app()->getLocale())->tellAfterCommit($user);

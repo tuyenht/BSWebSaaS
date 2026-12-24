@@ -299,6 +299,23 @@ it('says on the account page and in the mail what a passkey is for, by the websi
     });
 })->with(['switched on' => [true], 'switched off' => [false]]);
 
+it('does not write that a key signs in alone when it asked for no fingerprint, face or PIN', function (): void {
+    Notification::fake();
+    $member = blockLibraryUser(1, 'owner');
+    pfsStore(true);
+
+    pfsOn('a.test', function () use ($member): void {
+        $key = new SoftPasskey('a.test');
+        $answer = $key->create((string) app(AccountPasskeys::class)->options($member, 'password'), userVerified: false);
+        expect(app(AccountPasskeys::class)->add($member, $answer, 'Khóa USB'))->not->toBeNull();
+    });
+
+    Notification::assertSentTo($member, fn (TwoFactorDisabledNotification $notice): bool => str_ends_with(
+        $notice->toMail($member)->introLines[0],
+        'Từ nay khóa này dùng được ở bước 2 khi đăng nhập trên a.test.',
+    ));
+});
+
 it('tells platform staff what a passkey is for by the console’s switch and the passkey they added', function (bool $on, bool $synced): void {
     Notification::fake();
     $staff = pfsSuperAdmin();
