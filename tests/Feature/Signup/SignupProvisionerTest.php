@@ -9,6 +9,7 @@ use App\Modules\Signup\Actions\CompleteSignup;
 use App\Modules\Signup\Actions\RetrySignupWebsite;
 use App\Modules\Signup\Data\SignupCompletion;
 use App\Modules\Signup\Jobs\ProvisionSignupWebsite;
+use App\Modules\Signup\Notifications\SignupWelcomeNotification;
 use App\Modules\Signup\Notifications\WebsiteReadyNotification;
 use App\Modules\Signup\Support\PendingSignups;
 use App\Modules\Signup\Support\SignupProgress;
@@ -161,6 +162,7 @@ it('refuses an email that got an account after its code was proved, before the i
         ->and(Tenant::query()->whereNotNull('owner_user_id')->count())->toBe(0)
         ->and(app(PendingSignups::class)->proved($token))->toBeNull();
     Queue::assertNothingPushed();
+    Notification::assertSentTimes(SignupWelcomeNotification::class, 0);
 });
 
 it('refuses an email taken at the very moment of the insert, under the unique key', function (): void {
@@ -184,6 +186,7 @@ it('refuses an email taken at the very moment of the insert, under the unique ke
         ->and(User::query()->count())->toBe(1)
         ->and(Tenant::query()->whereNotNull('owner_user_id')->count())->toBe(0);
     Queue::assertNothingPushed();
+    Notification::assertSentTimes(SignupWelcomeNotification::class, 0);
 });
 
 it('makes nothing from a sign-up whose code was never proved, or that is gone', function (): void {
