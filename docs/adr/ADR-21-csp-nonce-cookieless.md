@@ -22,7 +22,7 @@
 
 ## [COUNCIL] Thay đổi
 - Thêm `spatie/laravel-csp` (dependency — COUNCIL). `AddSecurityHeaders::storefrontCsp()` tĩnh → policy động per‑site + Report‑Only; **admin nhánh giữ nguyên omission**.
-- Lượt xem trang cookieless (nhẹ, first‑party): bảng `page_view_daily` (migration 2174), đếm từ beacon có sẵn `POST /_view/{ulid}`. **Lưu:** website, ngày (theo múi giờ của website), tổng lượt xem, hiện đếm trang và bài viết. Bảng này không có cookie, mã khách, địa chỉ IP hay trang nào được xem; ngoài bảng, cùng beacon đó cộng vào tổng lượt xem của từng trang (`entries.view_count`) và bộ giới hạn (`VisitorLimit`) đếm theo địa chỉ trong một phút. Giữ 400 ngày (`page-views:prune`). Số mang tính tham khảo (mất lượt khi Valkey hỏng), **không bao giờ dùng để tính tiền**.
+- Lượt xem trang cookieless (nhẹ, first‑party): bảng `page_view_daily` (migration 2174), đếm từ beacon `POST /_view/{ulid}` (trang, bài viết) và `POST /_view` (các trang còn lại). **Lưu:** website, ngày (theo múi giờ của website), tổng lượt xem của trang, bài viết, trang danh mục, danh sách tin và sản phẩm, trang thẻ và trang sản phẩm. Bảng này không có cookie, mã khách, địa chỉ IP hay trang nào được xem; ngoài bảng, lượt xem một trang hay bài viết còn cộng vào tổng của chính nó (`entries.view_count`) và bộ giới hạn (`VisitorLimit`) đếm theo địa chỉ trong một phút. Giữ 400 ngày (`page-views:prune`). Số mang tính tham khảo (mất lượt khi Valkey hỏng), **không bao giờ dùng để tính tiền**.
 - Đồng bộ doc: NEW#2 annotate §29:633 (design‑intent "admin nonce" ↔ as‑built omission) để doc tự‑nhất‑quán.
 
 ## Hệ quả
