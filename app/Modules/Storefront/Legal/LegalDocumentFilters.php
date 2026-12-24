@@ -13,7 +13,8 @@ use Illuminate\Http\Request;
  * of document by its address (`loai`), the year issued (`nam`), the issuer (`co_quan`), the state
  * (`hieu_luc`) and the document the page goes on after (`sau`, a ulid). An empty value, which the plain
  * form sends for every field left alone, asks for nothing. A value that is no such thing (`invalid`)
- * matches no document; it is never shown again on the page. The pages have no numbers: an address that asks
+ * matches no document; it is never shown again on the page. Words shorter than the site search takes are
+ * not looked for (`short`): the list is as if nothing was typed, and the page says why. The pages have no numbers: an address that asks
  * for another than the first by one (`numbered`) is none of theirs. An address that names a filter, set or empty,
  * asks the whole section, on whichever of its pages it is opened.
  */
@@ -22,7 +23,8 @@ final readonly class LegalDocumentFilters
     public const array KEYS = ['q', 'loai', 'nam', 'co_quan', 'hieu_luc'];
 
     /**
-     * @param  string  $text  the words typed, spaces squeezed and cut to the field's length
+     * @param  string  $text  the words looked for: what was typed, spaces squeezed and cut to the field's length
+     * @param  string  $short  what was typed, when it is too short to be looked for
      * @param  string|null  $after  the document the page goes on after, as the address gives it (nothing says yet that there is one)
      * @param  bool  $asked  the address names a filter, set or empty: it is not the plain list's own address
      * @param  bool  $placed  the address names a document to go on after, real or not
@@ -30,6 +32,7 @@ final readonly class LegalDocumentFilters
      */
     private function __construct(
         public string $text,
+        public string $short,
         public ?string $kind,
         public ?int $year,
         public ?string $issuer,
@@ -67,8 +70,11 @@ final readonly class LegalDocumentFilters
         $page = $request->query('page');
         $number = is_string($page) ? filter_var($page, FILTER_VALIDATE_INT) : false;
 
+        $text = str_replace("\0", '', SearchText::from($raw['q'])->text);
+        $short = $text !== '' && mb_strlen($text) < SearchText::MIN_LENGTH ? $text : '';
+
         return new self(
-            str_replace("\0", '', SearchText::from($raw['q'])->text),
+            $short === '' ? $text : '', $short,
             $kind, $year, $issuer, $state, $after,
             array_intersect(self::KEYS, array_map('strval', array_keys($request->query->all()))) !== [],
             $placed,
@@ -83,10 +89,10 @@ final readonly class LegalDocumentFilters
         return $this->text !== '' || $this->kind !== null || $this->year !== null || $this->issuer !== null || $this->state !== null;
     }
 
-    /** Whether one of the four choices behind «Lọc» is set. */
-    public function chosen(): bool
+    /** How many of the four choices are set: the number the phone's «Lọc» button says. */
+    public function chosen(): int
     {
-        return $this->kind !== null || $this->year !== null || $this->issuer !== null || $this->state !== null;
+        return count(array_filter([$this->kind, $this->year, $this->issuer, $this->state], static fn (mixed $value): bool => $value !== null));
     }
 
     /**

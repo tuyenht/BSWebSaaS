@@ -1,13 +1,18 @@
 {{--
     The body of the list of official documents («Văn bản»), inside the category layout's page: the breadcrumb,
-    the heading, the filters (a plain GET form, no script), then the documents, newest day issued first: a table
+    the heading, the filters (plain GET forms, no script), then the documents, newest day issued first: a table
     from 1024px, cards below it. Under the list only "previous" and "next": no page numbers and no total. With
     no document at all, or none found, one empty block in place of the list. $legalDocuments comes from
     LegalDocumentListPage; every text is Blade-escaped, and a filter value that is none is never printed.
+    Below 1024px the page shows the search box and «Lọc», which opens the whole form as a sheet (the browser's
+    popover: Esc, a tap outside and the focus going back are its own). The box outside the sheet is a form of
+    its own that carries the chosen filters along.
 --}}
 @php
     $sfLegal = $legalDocuments;
     $sfRows = $sfLegal['rows'];
+    $sfTyped = $sfLegal['short'] !== '' ? $sfLegal['short'] : $sfLegal['text'];
+    $sfShort = $sfLegal['short'] !== '' ? __('storefront.legal_documents.short', ['min' => \App\Modules\Storefront\Search\SearchText::MIN_LENGTH]) : '';
 @endphp
     <main class="sf-legal" id="noi-dung" tabindex="-1">
         @include('theme::partials.sf-breadcrumb', ['crumbs' => $crumbsShown ?? $breadcrumb ?? []])
@@ -25,34 +30,68 @@
             <p>{{ __('storefront.legal_documents.empty_text') }}</p>
         </div>
 @else
-        <form class="sf-legal__form" role="search" aria-label="{{ __('storefront.legal_documents.filters') }}" action="{{ $sfLegal['action'] }}" method="get">
-            <div class="sf-legal__q">
-                <button type="submit" class="sf-legal__go" aria-label="{{ __('storefront.search.go') }}" title="{{ __('storefront.search.go') }}">@include('theme::partials.sf-icon', ['name' => 'search', 'size' => 20, 'stroke' => 2])</button>
-                <input type="search" name="q" value="{{ $sfLegal['text'] }}" maxlength="{{ \App\Modules\Storefront\Search\SearchText::MAX_LENGTH }}" aria-label="{{ __('storefront.legal_documents.search_label') }}" placeholder="{{ __('storefront.legal_documents.search_example') }}" autocomplete="off" enterkeyhint="search">
-            </div>
-            <input class="sf-legal__toggle" type="checkbox" id="sf-legal-filter"{{ $sfLegal['open'] ? ' checked' : '' }}>
+        <form class="sf-legal__find" role="search" aria-label="{{ __('storefront.legal_documents.search_label') }}" action="{{ $sfLegal['action'] }}" method="get">
+            @include('theme::partials.legal-search', ['typed' => $sfTyped, 'describedBy' => $sfShort !== '' ? 'sf-legal-short' : null])
+@foreach ($sfLegal['choices'] as $sfChoice)
+@foreach ($sfChoice['options'] as $sfOption)
+@if ($sfOption['on'])
+            <input type="hidden" name="{{ $sfChoice['name'] }}" value="{{ $sfOption['value'] }}">
+@endif
+@endforeach
+@endforeach
+@if ($sfShort !== '')
+            <p class="sf-legal__hint" id="sf-legal-short" role="status">{{ $sfShort }}</p>
+@endif
             <div class="sf-legal__bar">
-                <label class="sf-legal__filter" for="sf-legal-filter">{{ __('storefront.legal_documents.filter') }}<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 6h16M7 12h10M10 18h4"/></svg></label>
+                <button type="button" class="sf-legal__filter" popovertarget="sf-legal-sheet">{{ $sfLegal['chosen'] > 0 ? __('storefront.legal_documents.filter_count', ['count' => $sfLegal['chosen']]) : __('storefront.legal_documents.filter') }}<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 6h16M7 12h10M10 18h4"/></svg></button>
                 <span class="sf-legal__order">{{ __('storefront.legal_documents.newest') }}</span>
             </div>
-@foreach ($sfLegal['choices'] as $sfChoice)
-            <select class="sf-legal__sel" name="{{ $sfChoice['name'] }}" aria-label="{{ $sfChoice['label'] }}">
-                <option value="">{{ $sfChoice['label'] }}</option>
-@foreach ($sfChoice['options'] as $sfOption)
-                <option value="{{ $sfOption['value'] }}"{{ $sfOption['on'] ? ' selected' : '' }}>{{ $sfOption['label'] }}</option>
-@endforeach
-            </select>
-@endforeach
         </form>
+        <form class="sf-legal__form" role="search" aria-label="{{ __('storefront.legal_documents.filters') }}" action="{{ $sfLegal['action'] }}" method="get">
+            <div class="sf-legal__panel" id="sf-legal-sheet" popover role="group" aria-labelledby="sf-legal-sheet-h">
+                <div class="sf-legal__sheet-h">
+                    <b id="sf-legal-sheet-h">{{ __('storefront.legal_documents.filters') }}</b>
+                    <button type="button" class="sf-legal__x" popovertarget="sf-legal-sheet" popovertargetaction="hide" aria-label="{{ __('storefront.legal_documents.close') }}" title="{{ __('storefront.legal_documents.close') }}" autofocus>@include('theme::partials.sf-icon', ['name' => 'close', 'size' => 20])</button>
+                </div>
+                @include('theme::partials.legal-search', ['typed' => $sfTyped, 'describedBy' => $sfShort !== '' ? 'sf-legal-short-wide' : null])
+@foreach ($sfLegal['choices'] as $sfChoice)
+                <select class="sf-legal__sel{{ array_filter(array_column($sfChoice['options'], 'on')) !== [] ? ' sf-legal__sel--on' : '' }}" name="{{ $sfChoice['name'] }}" aria-label="{{ $sfChoice['label'] }}">
+                    <option value="">{{ $sfChoice['label'] }}</option>
+@foreach ($sfChoice['options'] as $sfOption)
+                    <option value="{{ $sfOption['value'] }}"{{ $sfOption['on'] ? ' selected' : '' }}>{{ $sfOption['label'] }}</option>
+@endforeach
+                </select>
+@endforeach
+                <span class="sf-legal__order sf-legal__order--sheet">{{ __('storefront.legal_documents.newest') }}</span>
+                <div class="sf-legal__act">
+                    <button type="submit" class="sf-legal__apply">{{ __('storefront.legal_documents.filter') }}</button>
+@if ($sfLegal['filtering'])
+                    <a class="sf-legal__btn sf-legal__reset" href="{{ $sfLegal['plain'] }}">{{ __('storefront.legal_documents.clear') }}</a>
+@endif
+                </div>
+            </div>
+        </form>
+@if ($sfShort !== '')
+        <p class="sf-legal__hint sf-legal__hint--wide" id="sf-legal-short-wide" role="status">{{ $sfShort }}</p>
+@endif
 @if ($sfRows === [])
         <div class="sf-legal__empty">
+@if ($sfLegal['text'] !== '')
             @include('theme::partials.sf-icon', ['name' => 'search', 'size' => 32, 'stroke' => 1.6])
+@else
+            <svg class="sf-legal__nofilter" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12.5 3H3a1 1 0 0 0-.7 1.7l7.2 8a2 2 0 0 1 .5 1.3v6a1 1 0 0 0 .6.9l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .5-1.3l.4-.5M16.5 3.5l5 5M21.5 3.5l-5 5"/></svg>
+@endif
             <h2 class="sf-legal__empty-t">{{ $sfLegal['text'] !== '' ? __('storefront.legal_documents.none_for', ['q' => $sfLegal['text']]) : __('storefront.legal_documents.none') }}</h2>
             <p>{{ __('storefront.legal_documents.none_hint') }}</p>
             <a class="sf-legal__btn" href="{{ $sfLegal['plain'] }}">{{ __('storefront.legal_documents.clear') }}</a>
         </div>
 @else
-        <p class="sf-legal__cnt">{{ __('storefront.legal_documents.newest') }}</p>
+        <div class="sf-legal__cnt">
+            <p>{{ __('storefront.legal_documents.newest') }}</p>
+@if ($sfLegal['filtering'])
+            <a class="sf-legal__btn sf-legal__drop" href="{{ $sfLegal['plain'] }}">{{ __('storefront.legal_documents.clear') }}</a>
+@endif
+        </div>
         <table class="sf-legal__table">
             <thead>
                 <tr>

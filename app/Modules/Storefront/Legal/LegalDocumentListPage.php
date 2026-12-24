@@ -80,7 +80,10 @@ final readonly class LegalDocumentListPage
                 // nothing to look in yet: no filter, no page asked for, and no document
                 'none' => $rows === [] && ! $filters->on() && ! $filters->invalid && $filters->after === null,
                 'text' => $filters->text,
-                'open' => $filters->chosen(),
+                'short' => $filters->short,
+                // whether «Bỏ mọi lọc» has anything to drop
+                'filtering' => $filters->on(),
+                'chosen' => $filters->chosen(),
                 // a page that goes on after no document costs no read of the years and issuers
                 'choices' => $this->choices($locale, $kinds, $page === null && $filters->placed ? [] : $all, $taxonomy, $root, $filters),
             ],
