@@ -10,6 +10,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Support\DisplayDate;
 use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -192,6 +193,7 @@ final readonly class PostDetail
             ->selectRaw("'{$slot}'::text as slot")
             ->where('entries.type', 'post')
             ->where('entries.status', 'published')
+            ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'))
             ->where('entries.id', '!=', $post->id)
             ->whereHas('translations', fn (Builder $query) => $query->where('locale', $locale)->where('status', 'published'));
     }
