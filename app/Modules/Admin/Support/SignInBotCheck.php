@@ -21,7 +21,7 @@ final class SignInBotCheck
     public const string RESET = 'reset';
 
     /** @param  string|null  $page  RESET for the reset request; null for the sign-in */
-    public static function observe(string $payload, ?string $page = null): ?BotCheckResult
+    public static function observe(?string $payload, ?string $page = null): ?BotCheckResult
     {
         return app(BotCheckGauge::class)->observe(BotCheckScope::Login, self::website(), '', $payload, request()->userAgent(), $page);
     }

@@ -68,7 +68,7 @@ final class Login extends Component
     public string $turnstileToken = '';
 
     /** The background check's answer, sent through a hidden wire:model field (send-check partial): only counted. */
-    public string $botCheck = '';
+    public ?string $botCheck = '';
 
     /**
      * Cloudflare Turnstile tokens are single-use: a successful verify consumes the token, and a

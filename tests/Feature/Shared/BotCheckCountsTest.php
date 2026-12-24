@@ -93,7 +93,10 @@ it('prints the rates per page and per website', function (): void {
         // neither page has a Turnstile number: a dash, never a zero that reads as a result
         ->toMatch('/\| all +\| login +(\|[^|]+){5}\| - +\| - +\|/')
         ->toMatch('/\| all +\| reset +(\|[^|]+){5}\| - +\| - +\|/')
+        // its challenges are in the sign-in's number
+        ->toMatch('/\| all +\| reset +\| - +\| 1 /')->toContain('so they are in the sign-in\'s number')
         // what the numbers cannot tell
+        ->toContain('are what the sender said')
         ->toContain('`missing` holds both bots and people whose script did not run')
         ->toContain('p95: solving only');
 });

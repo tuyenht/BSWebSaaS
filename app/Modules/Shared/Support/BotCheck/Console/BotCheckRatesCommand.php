@@ -57,6 +57,8 @@ final class BotCheckRatesCommand extends Command
             $this->table(self::COLUMNS, array_slice($perWebsite, 0, $limit));
         }
         $this->line('Still solving, Failed: parts of «Would refuse»; the browser was not done yet, or got no answer (our address, or a browser that cannot).');
+        $this->line('Both, and p95, are what the sender said. Where Turnstile is not asked, do not take them off «Would refuse»: a script can send the same words.');
+        $this->line('Issued: the reset page asks for its challenges at the sign-in\'s address, so they are in the sign-in\'s number.');
         $this->line('Turnstile passed: a part of «Would refuse» as well. Turnstile refused: posts it turned away itself, not in «Checked». Not counted for sign-in and reset (-).');
         $this->line('Turnstile is asked only on the platform\'s own addresses. On any other domain nothing tells bots from people there: `missing` holds both bots and people whose script did not run.');
         $this->line('p95: solving only; the time to fetch the script, the worker and the challenge comes on top.');
@@ -83,7 +85,7 @@ final class BotCheckRatesCommand extends Command
 
     /**
      * @param  array<string, array<string, int>>  $pages
-     * @return list<array{string, string, int, int, string, string, string, int|string, int|string, string, string}>
+     * @return list<array{string, string, int|string, int, string, string, string, int|string, int|string, string, string}>
      */
     private function rows(string $website, array $pages): array
     {
@@ -92,7 +94,7 @@ final class BotCheckRatesCommand extends Command
             $rates = BotCheckCounts::rates($page, $numbers);
             $byTurnstile = $page === BotCheckScope::Contact->value;
             $rows[] = [
-                $website, $page, $numbers['issued'] ?? 0, $rates['checked'],
+                $website, $page, $page === 'reset' ? '-' : ($numbers['issued'] ?? 0), $rates['checked'],
                 $this->share($rates['refused'], $rates['checked']), $this->share($rates['waiting'], $rates['checked']), $this->share($rates['failed'], $rates['checked']),
                 $byTurnstile ? $rates['turnstile_only'] : '-', $byTurnstile ? $rates['turnstile_refused'] : '-', $this->band($rates['p95']['phone']), $this->band($rates['p95']['desktop']),
             ];

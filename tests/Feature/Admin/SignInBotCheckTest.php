@@ -74,6 +74,14 @@ it('ends a shape the page never sends as Livewire ends it for the Turnstile toke
     expect(signInChecksCounted())->toBe([])->and(signInChecksCounted('reset'))->toBe([]);
 })->with(['sign-in' => [Login::class], 'reset' => [ForgotPassword::class]]);
 
+it('counts an emptied answer as missing, on both pages', function (): void {
+    $user = 'nobody@example.test';
+    Livewire::test(Login::class)->set('email', $user)->set('password', 'wrong-password')->set('botCheck', null)->call('login')->assertHasErrors('email');
+    Livewire::test(ForgotPassword::class)->set('email', $user)->set('botCheck', null)->call('submit')->assertHasNoErrors()->assertSet('sent', true);
+
+    expect(signInChecksCounted())->toEqual(['missing' => 1])->and(signInChecksCounted('reset'))->toEqual(['missing' => 1]);
+});
+
 it('signs in while the store of used answers is down', function (): void {
     $answer = solvedSignIn();
     app(RateLimiter::class);

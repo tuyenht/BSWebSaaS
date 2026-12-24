@@ -62,7 +62,7 @@ final class ForgotPassword extends Component
     public string $email = '';
 
     /** The background check's answer, sent through a hidden wire:model field (send-check partial): only counted. */
-    public string $botCheck = '';
+    public ?string $botCheck = '';
 
     /** The uniform "link sent" line shows; the view words it, so it follows a language switch. */
     public bool $sent = false;
