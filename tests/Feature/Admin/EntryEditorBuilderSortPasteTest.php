@@ -800,9 +800,10 @@ it('neither offers nor keeps a category of the documents section while the plan 
 });
 
 it('keeps the picked products of this website, in their order, and leaves out the others', function (): void {
+    enableCatalog();
     $foreign = app(Tenancy::class)->enter(2, fn (): string => StorefrontCards::product('Máy site hai', 'may-site-hai')->ulid);
     app(Tenancy::class)->enter(1, function () use ($foreign): void {
-        $member = espMember();
+        $member = espMember(['entries.view', 'entries.create', 'entries.edit.any', 'catalog.view']);
         $first = StorefrontCards::product('Máy A', 'may-a');
         $gone = StorefrontCards::product('Máy B', 'may-b');
         $last = StorefrontCards::product('Máy C', 'may-c');
