@@ -157,6 +157,7 @@ it('names the items to look at before it publishes, and none where the press pub
         // the wording a ready-made page comes with is an item to look at
         $draft = bmbPage($publisher, [['type' => 'cta', 'props' => ['heading' => '10:30 – 14:00']]]);
         bmbOpen($publisher, $draft)->assertSeeHtml('data-pf="warn"')->assertSeeHtml('data-pb-ask="1"')
+            ->assertSeeHtml('data-pb-parts="1 mục nên xem"')->assertSeeHtml('data-pb-print="')->assertDontSeeHtml('data-pb-print=""')
             ->assertSeeHtml('id="pb-pf-arm"')
             ->assertSee(__('entries.pb.arm_note', ['button' => __('entries.publish')]));
         bmbOpen($sender, $draft)->assertSeeHtml('data-pb-ask="0"')->assertDontSeeHtml('id="pb-pf-arm"');
@@ -167,8 +168,11 @@ it('names the items to look at before it publishes, and none where the press pub
         ->and(PreflightPanel::toAsk([$item('warn', 'vi'), $item('warn', 'en')], 'vi', true))->toBe(2)
         // an error of this language stops it: the editor says so, nothing to agree to
         ->and(PreflightPanel::toAsk([$item('warn', 'vi'), $item('err', 'vi')], 'vi', true))->toBe(0)
-        ->and(PreflightPanel::toAsk([$item('warn', 'vi'), $item('err', 'en')], 'vi', true))->toBe(1)
-        ->and(PreflightPanel::toAsk([$item('warn', 'vi'), $item('err', 'vi')], 'vi', false))->toBe(1);
+        ->and(PreflightPanel::toAsk([$item('warn', 'vi'), $item('err', 'en')], 'vi', true))->toBe(2)
+        // where errors stop nothing they are named too, alone or with others
+        ->and(PreflightPanel::toAsk([$item('warn', 'vi'), $item('err', 'vi')], 'vi', false))->toBe(2)
+        ->and(PreflightPanel::toAsk([$item('err', 'vi')], 'vi', false))->toBe(1)
+        ->and(PreflightPanel::view([$item('err', 'vi'), $item('warn', 'vi')], 'vi', [])['parts'])->toBe('1 lỗi phải sửa · 1 mục nên xem');
 });
 
 it('lists a block’s parts under its row, each naming its block, a list with its count', function (): void {

@@ -10,7 +10,7 @@ import { ARM, ARM_REST } from '../../resources/js/admin-builder-main.js';
 const later = globalThis.setTimeout;
 const wait = (ms) => new Promise((done) => later(done, ms));
 
-const SAY = { arm_toast: 'Còn :n mục', arm_off: 'trở lại «:button»', call_lost: 'mất kết nối', err_403: 'không có quyền' };
+const SAY = { arm_toast: 'Còn :parts', arm_off: 'trở lại «:button»', call_lost: 'mất kết nối', err_403: 'không có quyền' };
 
 function open(t, { ask = 0, main = 'publish', narrow = false } = {}) {
     const dom = new JSDOM(`<body><div id="r"><button id="main" data-pb-label="Cập nhật"></button><button data-pb-pick="1" id="row"></button>
@@ -27,7 +27,7 @@ function open(t, { ask = 0, main = 'publish', narrow = false } = {}) {
     const b = builder({ preview: '/p', say: SAY, lib: {} });
     const $ = (id) => w.document.getElementById(id);
     b.$root = $('r');
-    b.$refs = { main: $('main'), live: { dataset: { pbAsk: String(ask), pbMain: main, pbCount: '3' } } };
+    b.$refs = { main: $('main'), live: { dataset: { pbAsk: ask === null ? '' : String(ask), pbPrint: 'a', pbParts: `${ask} mục`, pbMain: main, pbCount: '3' } } };
     b.$nextTick = (f) => (f ? f() : Promise.resolve());
     b.open = true;
     b.sel = 1;
@@ -98,9 +98,79 @@ test('with items to look at it asks once more for ten seconds; a double press is
     await b.runMain();
     assert.deepEqual(calls, ['publish']);
     assert.equal(b.armed, false);
+    assert.equal(b.toast, null, '«Bấm lại…» is gone with the question');
     b.said = '';
     t.mock.timers.tick(ARM);
     assert.equal(b.said, '', 'the time of a press that went through says nothing');
+});
+
+test('the second press agrees to what was named only: other items ask again', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    const { b, calls } = open(t, { ask: 1 });
+    await b.runMain();
+    b.dirty = true;
+    b.$wire.$commit = async () => {
+        calls.push('$commit');
+        Object.assign(b.$refs.live.dataset, { pbAsk: '4', pbPrint: 'b', pbParts: '4 mục' });
+    };
+    t.mock.timers.tick(ARM_REST);
+    await b.runMain();
+    assert.deepEqual(calls, ['$commit'], 'the page has other items now');
+    assert.equal(b.armed, true);
+    assert.equal(b.toast.text, 'Còn 4 mục');
+    // as many items, but not the same ones
+    b.$refs.live.dataset.pbPrint = 'c';
+    t.mock.timers.tick(ARM_REST);
+    await b.runMain();
+    assert.deepEqual(calls, ['$commit']);
+    t.mock.timers.tick(ARM_REST);
+    await b.runMain();
+    assert.deepEqual(calls, ['$commit', 'publish']);
+});
+
+test('what was typed did not reach the editor: said, and nothing is published', async (t) => {
+    const { b, calls } = open(t);
+    b.dirty = true;
+    b.$wire.$commit = async () => {
+        calls.push('$commit');
+        throw { status: 0 };
+    };
+    await b.runMain();
+    assert.deepEqual(calls, ['$commit', '$commit']);
+    assert.deepEqual([b.toast.text, b.toast.tone, b.dirty, b.busy], ['mất kết nối', 'error', true, false]);
+});
+
+test('a page not checked yet is checked first; with no answer it is not published', async (t) => {
+    const { b, calls } = open(t, { ask: null });
+    b.$wire.openBuilder = async () => {
+        calls.push('openBuilder');
+    };
+    await b.runMain();
+    assert.deepEqual(calls, ['openBuilder']);
+    assert.equal(b.toast.tone, 'error');
+    b.$wire.openBuilder = async () => {
+        b.$refs.live.dataset.pbAsk = '2';
+    };
+    await b.runMain();
+    assert.deepEqual(calls, ['openBuilder']);
+    assert.equal(b.armed, true);
+});
+
+test('the ten seconds are over with the press, however long its call takes', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    const { b, calls } = open(t, { ask: 1 });
+    await b.runMain();
+    let land;
+    b.dirty = true;
+    b.$wire.$commit = () => new Promise((done) => (land = done));
+    t.mock.timers.tick(ARM - 100);
+    const press = b.runMain();
+    await wait(1);
+    t.mock.timers.tick(500);
+    land();
+    await press;
+    assert.deepEqual(calls, ['publish']);
+    assert.equal(b.said ?? '', '');
 });
 
 test('nothing left to look at, or the builder closed: the button is itself again', async (t) => {

@@ -16,7 +16,7 @@ use App\Modules\Shared\Support\Cast;
  * @phpstan-import-type Item from PublishChecklist
  *
  * @phpstan-type PanelItem array{err: bool, tag: string, text: string, pick: int|null, at: string|null, href: string|null}
- * @phpstan-type Panel array{state: 'ok'|'err'|'warn', title: string, badge: array{n: int, label: string, err: bool}|null, items: list<PanelItem>}
+ * @phpstan-type Panel array{state: 'ok'|'err'|'warn', title: string, parts: string, badge: array{n: int, label: string, err: bool}|null, items: list<PanelItem>}
  */
 final class PreflightPanel
 {
@@ -39,6 +39,7 @@ final class PreflightPanel
         ]);
 
         return [
+            'parts' => implode(' · ', $parts),
             'state' => $items === [] ? 'ok' : ($errors > 0 ? 'err' : 'warn'),
             'title' => Cast::string($items === [] ? __('entries.pf.ready') : __('entries.pf.title', ['parts' => implode(' · ', $parts)])),
             'badge' => $items === [] ? null : [
@@ -66,17 +67,16 @@ final class PreflightPanel
     }
 
     /**
-     * How many items to look at the bar's main button names before it publishes («Vẫn đăng»), the number the
-     * title says. None while an error of this language stops the publication ($enforced): the editor refuses
-     * it and names the errors.
+     * How many items the bar's main button names before it publishes («Vẫn đăng»): every one the title says,
+     * an error the website does not stop at included. None while an error of this language stops the
+     * publication ($enforced): the editor refuses it and names the errors.
      *
      * @param  list<Item>  $items  PublishChecklist::check()
      */
     public static function toAsk(array $items, string $locale, bool $enforced): int
     {
-        $errors = array_filter($items, static fn (array $item): bool => $item['level'] === 'err');
-        $stopped = array_filter($errors, static fn (array $item): bool => $item['locale'] === $locale);
+        $stops = array_filter($items, static fn (array $item): bool => $item['level'] === 'err' && $item['locale'] === $locale);
 
-        return $enforced && $stopped !== [] ? 0 : count($items) - count($errors);
+        return $enforced && $stops !== [] ? 0 : count($items);
     }
 }

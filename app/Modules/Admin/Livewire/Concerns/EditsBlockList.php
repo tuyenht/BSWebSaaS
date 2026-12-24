@@ -880,6 +880,7 @@ trait EditsBlockList
      * The site's colours for each set, so a "Bộ màu" card shows the band it paints: `light` is the
      * page itself, the others the roles ThemeResolver derives. `readable`: the heading and the body text
      * on the band and the words on the button all reach 4.5:1; null when a colour cannot be measured.
+     * `light` paints no band: its words stand on the page's own background, and on the surface in cards.
      *
      * @return array<string, array{bg: string, head: string, body: string, button: string, button_text: string, readable: bool|null}>
      */
@@ -897,8 +898,14 @@ trait EditsBlockList
             ];
         }
 
-        return array_map(static function (array $c): array {
-            $ratios = [ReadableColor::ratio($c['head'], $c['bg']), ReadableColor::ratio($c['body'], $c['bg']), ReadableColor::ratio($c['button_text'], $c['button'])];
+        $page = $variables['page'] ?? ReadableColor::mix($variables['surface'], $variables['ink'], ThemeResolver::PAGE_SURFACE_SHARE) ?? '';
+
+        return array_map(static function (array $c) use ($colours, $page): array {
+            $ratios = [ReadableColor::ratio($c['button_text'], $c['button'])];
+            foreach ($c === $colours['light'] ? [$c['bg'], $page] : [$c['bg']] as $behind) {
+                $ratios[] = ReadableColor::ratio($c['head'], $behind);
+                $ratios[] = ReadableColor::ratio($c['body'], $behind);
+            }
 
             return $c + ['readable' => in_array(null, $ratios, true) ? null : min($ratios) >= ReadableColor::AA_NORMAL_TEXT];
         }, $colours);

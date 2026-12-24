@@ -211,9 +211,9 @@ export function typeParts({ mark }) {
         },
 
         // the page could not load the part that types: said once, not at every drawing, until a page has it
-        // again; a message that offers «Hoàn tác» is left alone, the next drawing says it
+        // again; a message that offers «Hoàn tác» or says what failed is left alone, the next drawing says it
         typeOff() {
-            if (!this.offSaid && !this.toast?.undo) {
+            if (!this.offSaid && !this.toast?.undo && this.toast?.tone !== 'error') {
                 this.offSaid = true;
                 this.toast = { text: this.say('ie_off'), tone: 'info', seq: ++this.toastSeq };
             }

@@ -99,7 +99,7 @@
                 </div>
                 @if (($builder['main']['live'] ?? false) && $preflight['ask'] > 0)
                     {{-- while the bar's button reads «Vẫn đăng» (board 27 `pfArm`) --}}
-                    <p class="pb-pf__arm" id="pb-pf-arm" x-show="armed" style="display: none">{{ __('entries.pb.arm_note', ['button' => $builder['main']['label']]) }}</p>
+                    <p class="pb-pf__arm" id="pb-pf-arm" x-show="armed" style="display: none">{{ __($preflight['state'] === 'err' ? 'entries.pb.arm_note_err' : 'entries.pb.arm_note', ['button' => $builder['main']['label']]) }}</p>
                 @endif
                 @if ($preflight['items'] !== [])
                     {{-- the browser keeps the list it has (wire:ignore) while its key stays the same: an answer that

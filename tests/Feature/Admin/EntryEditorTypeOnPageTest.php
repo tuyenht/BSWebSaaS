@@ -184,6 +184,30 @@ it('names the field of every text drawn from one, and none for what the theme sa
     });
 });
 
+it('draws every block with the classes it has on the website, however long its named texts are', function (): void {
+    $partner = fn (string $name, string $variant): array => ['type' => 'partners', 'props' => ['variant' => $variant, 'logos' => [['name' => $name], ['name' => 'An Vinh']]]];
+    $long = str_repeat('a', 25);
+    $blocks = array_column(typeOnPageOwnWords(), 0);
+    foreach (['grid', 'slider'] as $variant) {
+        array_push($blocks, $partner('An Vinh', $variant), $partner($long, $variant));
+    }
+    $classes = static function (string $html): array {
+        preg_match_all('/ class="([^"]*)"/', $html, $found);
+
+        return $found[1];
+    };
+
+    app(Tenancy::class)->enter(1, function () use ($blocks, $partner, $long, $classes): void {
+        $marks = app(WordMarks::class);
+        $renderer = app(BlockRenderer::class);
+        foreach ($blocks as $block) {
+            expect($classes($renderer->render(['blocks' => $marks->put([$block])])))->toBe($classes($renderer->render(['blocks' => [$block]])), $block['type']);
+        }
+        expect($renderer->render(['blocks' => [$partner($long, 'grid')]]))->toContain('partners__name--long')
+            ->and($renderer->render(['blocks' => [$partner('An Vinh', 'grid')]]))->not->toContain('partners__name--long');
+    });
+});
+
 it('draws the same lines of a price with its fields named, and never takes a member’s own unseen characters for a name', function (): void {
     $plan = fn (string $features): array => ['type' => 'pricing', 'props' => ['heading' => 'Giá', 'plans' => [['name' => 'Gói A', 'price' => 1000, 'features' => $features], ['name' => 'Gói B', 'price' => 2000]]]];
     $foreign = WordMarks::of('cta_label');

@@ -644,6 +644,9 @@ test('a page that cannot be typed on is said once, and again only after one that
     e.b.toast = { text: 'REMOVED', undo: true, seq: 1 };
     e.from({ type: 'notype' });
     assert.equal(e.b.toast.text, 'REMOVED', '«Hoàn tác» is not taken away');
+    e.b.toast = { text: 'FAILED', tone: 'error', seq: 2 };
+    e.from({ type: 'notype' });
+    assert.equal(e.b.toast.text, 'FAILED', 'nor is what failed');
     assert.equal(off(), 'OFF');
     assert.equal(off(), null, 'the next drawing says nothing new');
     // a click on words there keeps the block chosen, and their field is marked in the panel

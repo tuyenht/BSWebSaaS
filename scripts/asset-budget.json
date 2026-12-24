@@ -10,7 +10,7 @@
     },
     "resources/css/admin-builder.css": {
       "js": 0,
-      "css": 7085
+      "css": 7541
     },
     "resources/css/storefront.css": {
       "js": 0,
@@ -98,7 +98,7 @@
     },
     "resources/css/sf-builder-bridge.css": {
       "js": 0,
-      "css": 1608
+      "css": 1715
     },
     "resources/js/app.js": {
       "js": 34410,
@@ -117,7 +117,7 @@
       "css": 0
     },
     "resources/js/sf-builder-bridge.js": {
-      "js": 5595,
+      "js": 6061,
       "css": 0
     },
     "resources/js/sf-footer-rot.js": {
@@ -263,7 +263,7 @@
       "css": 0
     },
     "resources/js/admin-builder.js": {
-      "js": 15631,
+      "js": 18291,
       "css": 0
     },
     "resources/js/sf-builder-type.js": {

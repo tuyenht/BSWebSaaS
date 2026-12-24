@@ -110,7 +110,7 @@ final readonly class ValidPageJson implements ValidationRule
         }
 
         if (count($value) > self::MAX_BLOCKS) {
-            $fail(__('entries.err_blocks_too_many', ['max' => self::MAX_BLOCKS]));
+            $fail(__('entries.err_blocks_too_many'));
 
             return;
         }

@@ -1674,7 +1674,7 @@ final class Editor extends Component
      * being edited in this language, every other language as it would go live (its pending change's
      * bodies when one is open).
      *
-     * @return array{state: 'ok'|'err'|'warn', title: string, badge: array{n: int, label: string, err: bool}|null, items: list<array{err: bool, tag: string, text: string, pick: int|null, href: string|null}>, print: string, shown: bool, ask: int}|null
+     * @return array{state: 'ok'|'err'|'warn', title: string, parts: string, badge: array{n: int, label: string, err: bool}|null, items: list<array{err: bool, tag: string, text: string, pick: int|null, href: string|null}>, print: string, shown: bool, ask: int}|null
      */
     private function preflightPanel(?Entry $row): ?array
     {
@@ -4975,7 +4975,7 @@ final class Editor extends Component
             'main' => $this->builderMain($actions),
             'count' => count($body),
             'kb' => (string) Number::format($bytes / 1024, precision: 1, locale: app()->getLocale()),
-            'pct' => min(100, (int) round($bytes * 100 / ValidPageJson::MAX_BYTES)),
+            'pct' => min(100, intdiv($bytes * 100, ValidPageJson::MAX_BYTES)), // 100 only once it is full
             'over' => count($body) > ValidPageJson::MAX_BLOCKS || $bytes > ValidPageJson::MAX_BYTES,
             'maxBlocks' => ValidPageJson::MAX_BLOCKS,
             'maxKb' => intdiv(ValidPageJson::MAX_BYTES, 1024),

@@ -281,6 +281,16 @@ it('draws how full the page is, amber from 80 % and red past what a save accepts
             ->assertSeeHtml('rounded-full bg-warning-text')
             ->assertDontSee('Trang đã quá dài');
 
+        // nearly full is not full: 100 % is said only with the bar red
+        $c->set('blocks', $filled(0.997))
+            ->assertSee('Đã dùng 99%')
+            ->assertSeeHtml('rounded-full bg-warning-text');
+
+        // too many blocks: red, whatever share of the bytes they take
+        $c->set('blocks', array_fill(0, ValidPageJson::MAX_BLOCKS + 1, ['type' => 'cta', 'props' => []]))
+            ->assertViewHas('builder', fn (array $b): bool => $b['over'] === true && $b['pct'] < 80)
+            ->assertSeeHtml('rounded-full bg-danger-text');
+
         $c->set('blocks', $filled(1.01))
             ->assertSee('Đã dùng 100%')
             ->assertSeeHtml('rounded-full bg-danger-text')
@@ -300,6 +310,20 @@ it('says under each colour set whether its heading, text and button can be read'
             ->assertViewHas('schemeColours', fn (array $sets): bool => $sets['light']['readable'] === false && $sets['dark']['readable'] === true)
             ->assertSee('Khó đọc')
             ->assertSee('Dễ đọc');
+    });
+});
+
+it('judges the light set on the page it is drawn on, not only on the white of a card', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.create', 'entries.edit.any']);
+        // 4.54:1 on the surface, 4.28:1 on the page behind it
+        SiteSetting::create(['group_name' => 'theme', 'key' => 'tokens', 'value' => ['surface' => '#ffffff', 'ink' => '#111111', 'body' => '#767676']]);
+        $page = pbPage($editor, [['type' => 'cta', 'props' => ['heading' => 'Một']]]);
+
+        Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])
+            ->assertViewHas('schemeColours', fn (array $sets): bool => $sets['light']['readable'] === false);
     });
 });
 
