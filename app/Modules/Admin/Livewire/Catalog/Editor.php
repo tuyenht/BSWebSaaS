@@ -18,6 +18,7 @@ use App\Modules\Catalog\Actions\ChangeProductStatus;
 use App\Modules\Catalog\Actions\FlagProduct;
 use App\Modules\Catalog\Actions\RenameProduct;
 use App\Modules\Catalog\Exceptions\ProductEditRefused;
+use App\Modules\Catalog\Exceptions\ProductsReadOnlyException;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductTranslation;
 use App\Modules\Catalog\Models\ProductTranslationDraft;
@@ -47,6 +48,7 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use Carbon\CarbonImmutable;
 use DateTimeInterface;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -66,6 +68,7 @@ use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
+use Throwable;
 
 /**
  * The catalog product editor — a STRUCTURED form (name/slug/description/summary/category/
@@ -108,7 +111,7 @@ use Livewire\Component;
  * (board 09, Concerns\TranslatesWithAi): an empty version filled by AI from the saved default-language
  * version, charged to the month's AI words exactly as the post editor's (Support\Catalog\ProductAiItem,
  * Support\Ai\AiTranslationRun), behind the same gate as a save (the catalog module, update on the
- * stored product); while the plan gives no AI words the bar shows the board's «Dịch — đang khóa».
+ * stored product); while the plan gives no AI words and no paid lot is live the bar shows the board's «Dịch — đang khóa».
  *
  * What AI writes is a DRAFT of that language (ProductTranslationDraft), never on the website. Opening
  * that language opens the draft, marked «Bản nháp» in the "Đăng" card; «Lưu nháp» saves it keeping it a
@@ -431,7 +434,8 @@ final class Editor extends Component
     private function open(?string $ulid): void
     {
         $this->screen = 'form';
-        if (! $this->entitled()) {
+        // a new product in a plan that takes none: the same card, before anything is typed
+        if (! $this->entitled() || ($ulid === null && ! app(PlanWrites::class)->productsWritable())) {
             $this->screen = 'plan';
 
             return;
@@ -568,10 +572,13 @@ final class Editor extends Component
         }
     }
 
+    /** $asDraft: «Khôi phục»; with no products in the plan nobody could publish it again, so a slip comes back as it was. */
     private function bringBack(bool $asDraft): void
     {
         abort_if($this->ulid === null, 404);
         abort_unless($this->entitled(), 403);
+        $said = $asDraft;
+        $asDraft = $asDraft && app(PlanWrites::class)->productsWritable();
 
         $back = DB::transaction(function () use ($asDraft): ?Product {
             $product = Product::onlyTrashed()->where('ulid', $this->ulid)->lockForUpdate()->first();
@@ -580,6 +587,7 @@ final class Editor extends Component
                 return Product::query()->where('ulid', $this->ulid)->first();
             }
             $this->authorize('restore', $product);
+            ProductsReadOnlyException::guardRestore($product);
             $product->restore();
             if ($asDraft) {
                 $product->forceFill(['status' => 'draft'])->save();
@@ -602,9 +610,26 @@ final class Editor extends Component
         $this->canEdit = Gate::allows('update', $back);
         $this->mayTrash = $this->canEdit && $this->mayDelete($back);
         $this->readLangBar($back);
-        if ($asDraft) {
-            $this->dispatch('bs-toast', text: Cast::string(__('catalog.ed.toast_restored')));
+        if ($said) {
+            $this->dispatch('bs-toast', text: Cast::string(__($asDraft ? 'catalog.ed.toast_restored' : 'catalog.toast_undone')));
         }
+    }
+
+    /**
+     * A write the website's plan does not take, refused outside a save («Khôi phục», «Hoàn tác»): said in
+     * words, nothing written, the screen as it was.
+     */
+    public function exception(Throwable $e, callable $stopPropagation): void
+    {
+        if ($e instanceof ProductsReadOnlyException) {
+            $stopPropagation();
+            $this->sayPlanRefusal($e);
+        }
+    }
+
+    private function sayPlanRefusal(ProductsReadOnlyException $refused): void
+    {
+        $this->dispatch('bs-toast', text: $refused->getMessage(), stay: true, close: Cast::string(__('admin.close')));
     }
 
     /** Close the message the member (or its timer) names; a newer message stays. */
@@ -1186,7 +1211,8 @@ final class Editor extends Component
     /**
      * A button save a field stopped: how many fields need fixing, in a message that stays until it is
      * closed, and the cursor in the first of them (the page opens «Thêm tùy chọn» and the price card
-     * when the field is inside them).
+     * when the field is inside them). Not when the website's plan takes no product write: commit() said so,
+     * and no field fixed would let the save through.
      */
     private function sayWhatToFix(MessageBag $errors): void
     {
@@ -1194,7 +1220,7 @@ final class Editor extends Component
         foreach ($errors->keys() as $key) {
             $fields[Str::before($key, '.')] = true;
         }
-        if (! $this->saveFailed || $fields === []) {
+        if (! $this->saveFailed || $fields === [] || ! app(PlanWrites::class)->productsWritable()) {
             return;
         }
 
@@ -1871,6 +1897,18 @@ final class Editor extends Component
      */
     private function commit(bool $quiet): bool
     {
+        try {
+            ProductsReadOnlyException::guard();
+        } catch (ProductsReadOnlyException $refused) {
+            // the plan takes no product write: nothing is written and the form keeps every field as typed;
+            // a draft saving itself says it once, then the save note goes on saying it is not saved
+            if (! $quiet || ! $this->saveFailed) {
+                $this->sayPlanRefusal($refused);
+            }
+            $this->saveFailed = true;
+
+            return false;
+        }
         $wasNew = $this->ulid === null;
         $wasLive = $this->liveUrl !== null;
         $wasStatus = $this->publishFrom ?? $this->status;
@@ -2869,6 +2907,11 @@ final class Editor extends Component
         $this->authorizeEdit();
     }
 
+    private function aiClosed(): ?string
+    {
+        return app(PlanWrites::class)->productsWritable() ? null : 'catalog.err_plan_read_only';
+    }
+
     /** «Dịch bằng AI»: the stored product, read once per request (the gate reads it first). */
     private function aiItem(): AiTranslatable
     {
@@ -2890,7 +2933,7 @@ final class Editor extends Component
         $this->readLangBar($this->checked ??= $this->resolveOrFail(Cast::string($this->ulid)));
     }
 
-    /** Board 09 draws «Dịch — đang khóa» while the plan gives no AI words. */
+    /** Board 09 draws «Dịch — đang khóa» while the plan gives no AI words and no paid lot is live. */
     private function aiLockable(): bool
     {
         return true;

@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\Support;
 
+use App\Modules\Catalog\Support\ContactPageSetting;
 use App\Modules\Catalog\Support\ProductIndexLink;
 use App\Modules\Cms\Navigation\MenuResolver;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Shared\Support\PreviewMode;
+use App\Modules\Storefront\Markdown\PageFormat;
 use App\Modules\Tenancy\Context\SiteIdentity;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Chrome\FloatingContact;
@@ -91,6 +93,11 @@ final readonly class PageChrome
             'footerMenu' => $footer === null ? [] : ($menus[$footer['region']] ?? []),
             'header' => $header,
             'drawerProducts' => $drawerProducts,
+            // The contact page for the header's quote button, which stands there only while no menu is assigned:
+            // looked up only then (null: not looked up; '': no such page in this language, the button calls the site's phone).
+            'headerQuote' => $header !== null && ! $hasDrawer
+                ? (string) app(ProductDetail::class)->quoteLink($locale, ContactPageSetting::ulid($this->settings->get(ContactPageSetting::GROUP, ContactPageSetting::KEY)))
+                : null,
             'footer' => $footer,
             // null = off or no channel to show.
             // A channel's own icon picture costs one media query for the page (none when no channel has one).
@@ -110,6 +117,8 @@ final readonly class PageChrome
             'webAnalytics' => PreviewMode::on() ? null : WebAnalytics::token($this->settings->get('storefront', 'web_analytics')),
             // The logo and footer home links stay in the page's language (/en for an English page).
             'homeUrl' => $this->paths->publicUrl('/', $locale),
+            // The website's llms.txt in the page's language, named by the head of a page AI tools may read (PageReadings).
+            'llmsUrl' => $this->paths->publicUrl(PageFormat::INDEX_PATH, $locale),
             // The site search page in the page's language, for the header button, the 404 page's box and the
             // search page itself; null while the site has search switched off ("Có tìm kiếm", on unless set off).
             'search' => StorefrontChrome::searchOn($headerRaw) ? $this->paths->searchUrl($locale) : null,

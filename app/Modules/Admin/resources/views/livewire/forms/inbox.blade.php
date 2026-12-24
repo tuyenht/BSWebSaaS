@@ -224,7 +224,8 @@
     $h2 = 'm-0 text-[calc(1.125rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong [overflow-wrap:anywhere]';
 @endphp
 <div class="leads group/kl @container/kl flex flex-col gap-4 max-[599.98px]:gap-2 [@media(max-height:500px)]:gap-2" data-open="{{ $opened ? '1' : '0' }}"
-     x-on:leads-export-ready.window="window.location.assign($event.detail.url)">
+     x-on:leads-export-ready.window="window.location.assign($event.detail.url)"
+     x-on:kl-file-gone.window="requestAnimationFrame(() => (document.getElementById('kl-att-h') ?? document.getElementById('kl-lead-h'))?.focus())">
 
     <x-bs-admin::screen-head :title="__('leads.title')" gap="0.5rem" :crumb="[['label' => __('leads.title')]]"
         :desc="__('leads.desc')" :mdesc="__('leads.mdesc')"
@@ -388,12 +389,12 @@
                 </x-bs-admin::alert>
             @endif
 
-            {{-- «Thư rác»: the leads held in the last hour and not released yet (board 16 .kl-heldb) --}}
+            {{-- «Thư rác»: the leads held in the last hour and not released yet (board 16 .kl-heldb); who may only view has no button to release them --}}
             @if ($tab === 'spam' && $heldHour > 0)
                 <x-bs-admin::alert color="warning" role="status" class="mx-3 my-2" data-state="leads-held">
                     <div class="flex items-start gap-2">
                         <x-bs-admin::icon name="ri-time" class="size-[min(1.5rem,calc(1.125rem+var(--user-text-boost)))] shrink-0" />
-                        <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">{{ __('leads.held_band', ['n' => $num($heldHour)]) }}</span>
+                        <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">{{ $canManage ? __('leads.held_band', ['n' => $num($heldHour)]) : __('leads.held_band_view', ['n' => $num($heldHour), 'days' => LeadRetention::SPAM_DAYS]) }}</span>
                     </div>
                 </x-bs-admin::alert>
             @endif
@@ -480,7 +481,7 @@
                     </x-bs-admin::button>
                 </div>
                 <div class="flex flex-col gap-2 border-b border-border p-4">
-                    <h2 class="{{ $h2 }} scroll-mt-2">{{ $d['name'] }}</h2>
+                    <h2 id="kl-lead-h" tabindex="-1" class="{{ $h2 }} scroll-mt-2">{{ $d['name'] }}</h2>
                     <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-small text-text-muted">
                         @php $dSt = $d['chip']; @endphp
                         <span class="{{ $pill }} {{ $stTone[$dSt] ?? $stTone['read'] }}"><x-bs-admin::icon :name="$stIcons[$dSt] ?? 'ri-mail-open'" class="size-[calc(0.8125rem+var(--user-text-boost))]" />{{ __('leads.st_'.$dSt) }}</span>
@@ -598,11 +599,25 @@
 
                     @if ($files !== [])
                         {{-- «Tệp đính kèm»: each file the visitor sent, kept or not. «Tải về» for a member
-                             given the files permission; a support session never opens one. --}}
-                        <section class="flex min-w-0 flex-col gap-2" aria-labelledby="kl-att-h">
-                            <h3 id="kl-att-h" class="m-0 text-[calc(0.875rem+var(--user-text-boost))] font-semibold leading-[1.45] text-text-strong">{{ __('leads.files_title', ['n' => $num(count($files))]) }}</h3>
+                             given the files permission; a support session never opens one. A CV says the day it goes
+                             by itself, and who may erase the lead can delete it now: «Xoá» asks in the file's own
+                             row, one question at a time (another lead starts with none), «Hủy» or Escape puts the
+                             focus back on «Xoá», and neither closes it while the delete is on its way. --}}
+                        <section wire:key="kl-att-{{ $open->ulid }}" class="flex min-w-0 flex-col gap-2" aria-labelledby="kl-att-h"
+                            x-data="{
+                                ask: '',
+                                askFor(id) { this.ask = id; this.$nextTick(() => document.getElementById('kl-fn-' + id)?.focus()) },
+                                keep() {
+                                    const id = this.ask;
+                                    if (id === '' || document.getElementById('kl-fn-' + id)?.disabled) { return }
+                                    this.ask = '';
+                                    this.$nextTick(() => document.getElementById('kl-fx-' + id)?.focus());
+                                },
+                            }" x-on:kl-file-gone.window="ask = ''" x-on:keydown.escape="if (ask !== '') { $event.stopPropagation(); keep() }">
+                            <h3 id="kl-att-h" tabindex="-1" class="m-0 text-[calc(0.875rem+var(--user-text-boost))] font-semibold leading-[1.45] text-text-strong">{{ __('leads.files_title', ['n' => $num(count($files))]) }}</h3>
                             <ul class="m-0 flex list-none flex-col gap-2 p-0">
                                 @foreach ($files as $file)
+                                    @php $fileJs = Js::from($file['ulid']); $deletable = $canDeleteFile && $file['purge'] !== ''; @endphp
                                     <li class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-border-strong bg-surface-muted px-3 py-2" wire:key="kl-f-{{ $file['ulid'] }}">
                                         <x-bs-admin::icon :name="$file['icon']" @class(['size-[calc(1.25rem+var(--user-text-boost))] shrink-0', 'text-danger-text' => $file['bad'], 'text-text-muted' => ! $file['bad']]) />
                                         <span class="flex min-w-0 flex-[1_1_12em] flex-col gap-1">
@@ -615,10 +630,30 @@
                                             @elseif (! $canFiles)
                                                 <span class="flex items-start gap-1 text-[calc(0.8125rem+var(--user-text-boost))] leading-[1.45] text-text-muted"><x-bs-admin::icon name="ri-lock" class="mt-px size-4 shrink-0" />{{ __('leads.file_no_perm') }}</span>
                                             @endif
+                                            @if ($file['purge'] !== '')
+                                                <span class="flex items-start gap-1.5 text-[calc(0.8125rem+var(--user-text-boost))] leading-[1.45] text-text-muted"><x-bs-admin::icon name="ri-timer" class="mt-px size-4 shrink-0" /><span class="min-w-0">{{ trans_choice('leads.file_purge', $file['months'], ['count' => $file['months'], 'date' => $file['purge']]) }}</span></span>
+                                            @endif
+                                            @if ($deletable)
+                                                <span role="group" aria-label="{{ __('leads.file_delete_group') }}" aria-describedby="kl-fq-{{ $file['ulid'] }}" x-show="ask === {{ $fileJs }}" x-cloak
+                                                    class="mt-1.5 flex flex-wrap items-center gap-2 text-[calc(0.8125rem+var(--user-text-boost))] leading-[1.45] text-danger-text">
+                                                    <span id="kl-fq-{{ $file['ulid'] }}">{{ __('leads.file_delete_ask') }}</span>
+                                                    <x-bs-admin::button size="sm" variant="outline" color="secondary" id="kl-fn-{{ $file['ulid'] }}" x-on:click="keep()" wire:loading.attr="disabled" wire:target="deleteFile">{{ __('admin.cancel') }}</x-bs-admin::button>
+                                                    <x-bs-admin::button size="sm" color="danger" wire:click="deleteFile({{ $fileJs }})" wire:loading.attr="aria-disabled" wire:target="deleteFile">
+                                                        <x-bs-admin::icon name="ri-delete-bin" class="size-4" wire:loading.remove wire:target="deleteFile" />
+                                                        <x-bs-admin::icon name="ri-loader-4" class="size-4 motion-safe:animate-spin" wire:loading wire:target="deleteFile" />
+                                                        {{ __('leads.file_delete_ok') }}
+                                                    </x-bs-admin::button>
+                                                </span>
+                                            @endif
                                         </span>
                                         @if (! $file['bad'] && ! $support && $canFiles)
                                             <x-bs-admin::button variant="outline" class="ms-auto shrink-0" :href="route('admin.forms.file', $file['ulid'])" :navigate="false" aria-label="{{ __('leads.file_download_aria', ['name' => $file['name']]) }}" title="{{ __('leads.file_download_aria', ['name' => $file['name']]) }}">
                                                 <x-bs-admin::icon name="ri-download-2" class="size-4" /> {{ __('leads.file_download') }}
+                                            </x-bs-admin::button>
+                                        @endif
+                                        @if ($deletable)
+                                            <x-bs-admin::button variant="outline" color="danger" class="ms-auto shrink-0" id="kl-fx-{{ $file['ulid'] }}" x-show="ask !== {{ $fileJs }}" x-on:click="askFor({{ $fileJs }})" aria-label="{{ __('leads.file_delete_aria', ['name' => $file['name']]) }}" title="{{ __('leads.file_delete_aria', ['name' => $file['name']]) }}">
+                                                <x-bs-admin::icon name="ri-delete-bin" class="size-4" /> {{ __('leads.file_delete') }}
                                             </x-bs-admin::button>
                                         @endif
                                     </li>

@@ -317,6 +317,15 @@ it('shows a support row as the staff member on behalf of the member, with the re
         ->assertDontSee('Lý do của phiên');
 });
 
+it('says why a support session ended, whatever the reason', function (string $why): void {
+    $row = auditRow('support.session.ended', ['site_id' => 1, 'meta' => ['why' => $why]]);
+
+    Livewire::actingAs(auditOperator('support'))->test(Index::class)
+        ->call('openDetail', $row->ulid)
+        ->assertSee(__('admin.audit.meta.why_'.$why))
+        ->assertDontSee('admin.audit.meta.why_');
+})->with(['left', 'expired', 'replaced', 'logged_out', 'member_ended', 'ended_by', 'another_site', 'another_host', 'staff_lost_right', 'staff_taken_back', 'switched_off', 'site_inactive', 'member_removed']);
+
 it('reads one page with a fixed number of queries, however many rows it shows', function (): void {
     $budget = function (int $rows): int {
         DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity cascade');

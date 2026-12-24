@@ -7,11 +7,14 @@ namespace App\Modules\Admin\Livewire\Forms;
 use App\Modules\Admin\Livewire\Forms\Concerns\GatesFormScreens;
 use App\Modules\Admin\Support\LangBar;
 use App\Modules\Admin\Support\MailNotifyTo;
+use App\Modules\Admin\Support\Search\SearchQuery;
+use App\Modules\Admin\Support\ThanksPageSearch;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\FormPagePaths;
 use App\Modules\Forms\Actions\SaveForm;
 use App\Modules\Forms\Exceptions\NotifyEmailRefused;
 use App\Modules\Forms\Models\Form;
+use App\Modules\Forms\Support\CvKeepingPeriod;
 use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Forms\Support\FormLangStates;
@@ -50,7 +53,9 @@ use Livewire\Component;
  * the kind is offered only while the website may newly add it (FormFieldTypes::addableFileKinds: the
  * platform's forms.file_kinds, and for drawings and pictures the plan's forms.attachments, asked even
  * while config('forms.attachments_by_plan') is off), and the type not at all when it may add none. A
- * field keeps a kind it may no longer add, shown as picked.
+ * field keeps a kind it may no longer add, shown as picked. While the platform takes CVs, a CV field
+ * also asks how long a CV is kept (CvKeepingPeriod): never chosen for the member, required to save, and
+ * said after the consent box's sentence the way the website says it.
  *
  * @phpstan-import-type Draft from FormDraft
  * @phpstan-import-type DraftField from FormDraft
@@ -65,6 +70,11 @@ final class FormEditor extends Component
 
     /** The most pages the thank-you page picker lists (the chosen one is added to them). */
     public const int THANKS_PICKER_MAX = 200;
+
+    /** Past that, a search replaces the select: most pages it lists, and most shown before anything is typed. */
+    public const int THANKS_FOUND_MAX = 20;
+
+    public const int THANKS_RECENT = 8;
 
     /** @var array<string, array{state: string, entry: Entry|null}> the pages looked up in this request, by ulid */
     private array $pageStates = [];
@@ -156,6 +166,9 @@ final class FormEditor extends Component
     /** The thank-you page's ulid (a published page of this website), '' while none is chosen. */
     public string $thanksPage = '';
 
+    /** What is typed in the thank-you page search (a website with more pages than the select lists). */
+    public string $thanksSearch = '';
+
     /** The preview shows the thank-you sentence instead of the form. */
     public bool $showThanks = false;
 
@@ -163,7 +176,7 @@ final class FormEditor extends Component
     #[Locked]
     public array $saved = ['name' => '', 'success' => '', 'active' => true, 'emails' => [], 'fields' => [], 'redirect' => null];
 
-    /** @var array<string, true> what the member has left or tried to save: 'name', 'success', 'f:<key>' */
+    /** @var array<string, true> what the member has left or tried to save: 'name', 'success', 'redirect', 'f:<key>' (a field's texts), 'k:<key>' (its keeping period) */
     #[Locked]
     public array $touched = [];
 
@@ -220,22 +233,24 @@ final class FormEditor extends Component
     public function updating(string $property, mixed $value): void
     {
         // in another language than the main one only its texts change; what every language shares is locked
-        $shared = $this->translating() && ($property === 'newEmail' || $property === 'active' || $property === 'afterPage' || $property === 'thanksPage'
-            || preg_match('/^fields\.\d+\.(type|required|accept|max_files)$/', $property) === 1);
+        $shared = $this->translating() && ($property === 'newEmail' || $property === 'active' || $property === 'afterPage' || $property === 'thanksPage' || $property === 'thanksSearch'
+            || preg_match('/^fields\.\d+\.(type|required|accept|max_files|keep_months)$/', $property) === 1);
         $scalar = $shared ? false : match ($property) {
             'name', 'success', 'newEmail' => is_string($value),
             'active', 'showThanks', 'afterPage' => is_bool($value),
             'thanksPage' => is_string($value) && strlen($value) <= 64,
+            'thanksSearch' => is_string($value) && mb_strlen($value) <= SearchQuery::MAX_LENGTH,
             'openKey' => $value === null || is_string($value),
             default => null,
         };
-        if (! $shared && $scalar === null && preg_match('/^fields\.(\d+)\.(label|type|required|choices|accept|max_files)$/', $property, $m) === 1) {
+        if (! $shared && $scalar === null && preg_match('/^fields\.(\d+)\.(label|type|required|choices|accept|max_files|keep_months)$/', $property, $m) === 1) {
             // only a row the draft has, with a value of the column's own kind
             $scalar = isset($this->fields[(int) $m[1]]) && match ($m[2]) {
                 'required' => is_bool($value),
                 'type' => is_string($value) && (array_key_exists($value, $this->kinds()) || ($value === FormFieldTypes::FILE && $this->keepsFile($this->fields[(int) $m[1]]))),
                 'accept' => is_string($value) && (in_array($value, FormFieldTypes::addableFileKinds(), true) || $value === ($this->savedKind($this->fields[(int) $m[1]]['key']) ?? '')),
                 'max_files' => (is_int($value) || (is_string($value) && ctype_digit($value))) && (int) $value >= 1 && (int) $value <= FormFieldTypes::MAX_FILES,
+                'keep_months' => CvKeepingPeriod::months($value) !== null,
                 default => is_string($value),
             };
         }
@@ -264,6 +279,14 @@ final class FormEditor extends Component
     public function touchThanksPage(): void
     {
         $this->touched['redirect'] = true;
+    }
+
+    /** A CV field's keeping period is left: its message shows from then on while none is chosen. */
+    public function touchPeriod(string $key): void
+    {
+        if ($this->indexOf($key) !== null && ! $this->translating()) {
+            $this->touched['k:'.$key] = true;
+        }
     }
 
     public function toggleField(string $key): void
@@ -307,7 +330,7 @@ final class FormEditor extends Component
                 $key = $type.'_'.base_convert((string) $n++, 10, 36);
             } while ($this->indexOf($key) !== null || ! FormFieldTypes::isUsableKey($key));
         }
-        $this->fields[] = $this->fileSettings(['key' => $key, 'type' => $type, 'label' => '', 'required' => false, 'choices' => '', 'accept' => '', 'max_files' => 0]);
+        $this->fields[] = $this->fileSettings(['key' => $key, 'type' => $type, 'label' => '', 'required' => false, 'choices' => '', 'accept' => '', 'max_files' => 0, 'keep_months' => null]);
         $this->openKey = $key;
         $this->dispatch('bm-focus', id: 'bm-l-'.$key);
     }
@@ -383,7 +406,7 @@ final class FormEditor extends Component
             return;
         }
         $this->touched[$first] = true;
-        if (str_starts_with($first, 'f:')) {
+        if (str_starts_with($first, 'f:') || str_starts_with($first, 'k:')) {
             $this->openKey = substr($first, 2);
             $this->dispatch('bm-focus', id: $this->errorsByKey()[$first]['id']);
 
@@ -534,6 +557,9 @@ final class FormEditor extends Component
             'fileRows' => array_flip(array_column(array_filter($this->fields, $this->keepsFile(...)), 'key')),
             'fileKinds' => FormFieldTypes::addableFileKinds(),
             'fileMaxMb' => LeadFileStorage::maxBytes() / (1024 * 1024),
+            // the CV fields asking for a keeping period: key => whether the saved one is being changed
+            'cvPeriods' => $this->cvPeriods(),
+            'consentText' => $this->consentText(),
             'sendLabel' => __('forms.submit_button', [], $this->locale),
             'privacyLabel' => __('forms.privacy_link', [], $this->locale),
             'thanksDefault' => __('form_builder.thanks_default', [], $this->locale),
@@ -590,6 +616,9 @@ final class FormEditor extends Component
             if ($msg !== null) {
                 $out['f:'.$f['key']] = $msg;
             }
+            if ($this->needsPeriod($f)) {
+                $out['k:'.$f['key']] = ['msg' => __('form_builder.cv_keep_error'), 'id' => 'bm-k-'.$f['key']];
+            }
         }
         if (mb_strlen(trim($this->success)) > FormDraft::MAX_SUCCESS) {
             $out['success'] = ['msg' => __('form_builder.too_long', ['max' => FormDraft::MAX_SUCCESS]), 'id' => 'bm-thx'];
@@ -626,6 +655,7 @@ final class FormEditor extends Component
                     : FormDraft::lines(Cast::string($f['choices']), unique: false)), // repeats kept: two choices can show the same words
                 'accept' => Cast::string($f['accept']),
                 'max_files' => Cast::int($f['max_files']),
+                'keep_months' => CvKeepingPeriod::months($f['keep_months'] ?? null),
             ]), $this->fields),
         ];
     }
@@ -672,14 +702,18 @@ final class FormEditor extends Component
     }
 
     /**
-     * What the «Trang cảm ơn» picker and its notes show, only in page mode: the website's published pages
-     * (the most recently changed ones, never more than THANKS_PICKER_MAX), each as «title — address» in the
-     * main language, the chosen page put first whatever its state and even when it is past the limit, and
-     * for it its address in the language open. The published pages are found by the (site_id, type,
-     * status) index; no index serves a recency order, so the newest are picked from that one website's
-     * published pages.
+     * What the «Trang cảm ơn» picker and its notes show, only in page mode. Up to THANKS_PICKER_MAX published
+     * pages: a select of all of them, each as «title — address» in the main language, the chosen page put
+     * first whatever its state. Past that: a search (ThanksPageSearch) in their place. The chosen page's
+     * address is given in the language open. The published pages are found by the (site_id, type, status)
+     * index; no index serves a recency order, so the newest are picked from that one website's published
+     * pages, and one more than the select holds is read to know which of the two to show.
      *
-     * @return array{options: list<array{ulid: string, title: string, disabled: bool}>, state: string, title: string, path: string|null, missing: bool}|null
+     * The search is asked again on every update of the editor while a text is in its box, so the list never
+     * shows a page renamed, unpublished or added meanwhile as it was before; ThanksPageSearch bounds what
+     * that costs whatever the website holds.
+     *
+     * @return array{options: list<array{ulid: string, title: string, disabled: bool}>, search: array{chosen: array{title: string, path: string|null}|null, rows: list<array{ulid: string, title: string, path: string|null}>, query: string, more: bool, partial: bool}|null, state: string, title: string, path: string|null, missing: bool}|null
      */
     private function thanksView(): ?array
     {
@@ -689,30 +723,58 @@ final class FormEditor extends Component
         $chosen = trim($this->thanksPage);
         $current = $chosen !== '' ? $this->thanksPageState($chosen) : ['state' => '', 'entry' => null];
         $pages = Entry::query()->where('type', 'page')->where('status', 'published')
-            ->with(['translations' => fn ($q) => $q->select(['id', 'entry_id', 'locale', 'title'])])
-            ->orderByDesc('updated_at')->orderByDesc('id')->limit(self::THANKS_PICKER_MAX)->get(['id', 'ulid', 'status']);
+            ->orderByDesc('updated_at')->orderByDesc('id')->limit(self::THANKS_PICKER_MAX + 1)->get(['id', 'ulid', 'status']);
+        $many = $pages->count() > self::THANKS_PICKER_MAX;
+        $query = SearchQuery::from($this->thanksSearch);
+        $found = $many ? app(ThanksPageSearch::class)->find($query, self::THANKS_FOUND_MAX) : null;
+        $shown = match (true) {
+            ! $many => $pages,
+            $found !== null => $found['pages'],
+            default => $pages->take(self::THANKS_RECENT),
+        };
+        if ($found === null) {
+            $shown->load(['translations' => fn ($q) => $q->select(['id', 'entry_id', 'locale', 'title'])]);
+        }
         $titles = [];
-        foreach ($pages as $page) {
+        foreach ($shown as $page) {
             $titles[$page->ulid] = $this->pageTitle($page);
         }
         $chosenLive = $current['state'] === 'live' && $current['entry'] !== null;
-        if ($chosenLive && ! isset($titles[$chosen])) {
-            $titles[$chosen] = $this->pageTitle($current['entry']);
-        }
         $links = app(PageLinks::class);
-        $mainPaths = $links->paths(array_keys($titles), $this->source);
+        $mainPaths = $links->paths(array_values(array_unique([...array_keys($titles), ...($chosenLive ? [$chosen] : [])])), $this->source);
+
+        // the chosen page as it is named whatever its state: published, no longer published, or deleted
+        $chosenTitle = match (true) {
+            $chosen === '' => null,
+            $chosenLive => $this->pageTitle($current['entry']),
+            $current['entry'] !== null && $current['state'] === 'off' => (string) __('form_builder.thanks_page_off_option', ['title' => $this->pageTitle($current['entry'])]),
+            default => (string) __('form_builder.thanks_page_gone_option'),
+        };
+
         $options = [];
-        foreach ($titles as $ulid => $title) {
-            $options[$ulid] = ['ulid' => $ulid, 'title' => isset($mainPaths[$ulid]) ? $title.' — '.$mainPaths[$ulid] : $title, 'disabled' => false];
-        }
-        // the chosen page leads the list, as the board shows it, even when it is past the limit
-        $lead = [];
-        if ($chosen !== '' && ! $chosenLive) {
-            $entry = $current['entry'];
-            $lead[$chosen] = ['ulid' => $chosen, 'title' => $entry !== null && $current['state'] === 'off' ? __('form_builder.thanks_page_off_option', ['title' => $this->pageTitle($entry)]) : __('form_builder.thanks_page_gone_option'), 'disabled' => true];
-        } elseif ($chosenLive) {
-            $lead[$chosen] = $options[$chosen];
-            unset($options[$chosen]);
+        $search = null;
+        if ($many) {
+            $rows = [];
+            foreach ($titles as $ulid => $title) {
+                $rows[] = ['ulid' => $ulid, 'title' => $title, 'path' => $mainPaths[$ulid] ?? null];
+            }
+            $search = [
+                'chosen' => $chosenTitle === null ? null : ['title' => $chosenTitle, 'path' => $chosenLive ? ($mainPaths[$chosen] ?? null) : null],
+                'rows' => $rows,
+                'query' => $found === null ? '' : $query->text,
+                'more' => $found !== null && $found['more'],
+                'partial' => $found !== null && $found['partial'],
+            ];
+        } else {
+            foreach ($titles as $ulid => $title) {
+                $options[$ulid] = ['ulid' => $ulid, 'title' => isset($mainPaths[$ulid]) ? $title.' — '.$mainPaths[$ulid] : $title, 'disabled' => false];
+            }
+            // the chosen page leads the list, as the board shows it
+            if ($chosenTitle !== null) {
+                $lead = $chosenLive && isset($options[$chosen]) ? $options[$chosen] : ['ulid' => $chosen, 'title' => $chosenTitle, 'disabled' => ! $chosenLive];
+                unset($options[$chosen]);
+                $options = [$chosen => $lead] + $options;
+            }
         }
         $path = null;
         $missing = false;
@@ -724,7 +786,8 @@ final class FormEditor extends Component
         }
 
         return [
-            'options' => array_values($lead + $options),
+            'options' => array_values($options),
+            'search' => $search,
             'state' => $current['state'],
             'title' => $current['entry'] !== null ? $this->pageTitle($current['entry']) : '',
             'path' => $path,
@@ -770,8 +833,8 @@ final class FormEditor extends Component
 
     /**
      * $field with its file settings made whole: a file field gets a kind it may have (unless it has one,
-     * the kind it was saved with, else the first the website takes) and 1 to 5 files (3 unless set); any
-     * other field '' and 0.
+     * the kind it was saved with, else the first the website takes) and 1 to 5 files (3 unless set), a CV
+     * field the keeping period chosen for it, if any; any other field '', 0 and none.
      *
      * @param  DraftField  $field
      * @return DraftField
@@ -779,7 +842,7 @@ final class FormEditor extends Component
     private function fileSettings(array $field): array
     {
         if ($field['type'] !== FormFieldTypes::FILE) {
-            return [...$field, 'accept' => '', 'max_files' => 0];
+            return [...$field, 'accept' => '', 'max_files' => 0, 'keep_months' => null];
         }
         $kinds = FormFieldTypes::addableFileKinds();
         $saved = $this->savedKind($field['key']);
@@ -788,7 +851,66 @@ final class FormEditor extends Component
             : ($saved ?? $kinds[0] ?? FormFieldTypes::DEFAULT_KIND);
         $max = (int) $field['max_files'];
 
-        return [...$field, 'accept' => $accept, 'max_files' => $max >= 1 && $max <= FormFieldTypes::MAX_FILES ? $max : FormFieldTypes::DEFAULT_MAX_FILES];
+        return [
+            ...$field,
+            'accept' => $accept,
+            'max_files' => $max >= 1 && $max <= FormFieldTypes::MAX_FILES ? $max : FormFieldTypes::DEFAULT_MAX_FILES,
+            'keep_months' => $accept === CvKeepingPeriod::KIND ? CvKeepingPeriod::months($field['keep_months'] ?? null) : null,
+        ];
+    }
+
+    /**
+     * Whether $field takes CVs and has no keeping period chosen: such a form is not saved (SaveForm).
+     *
+     * @param  DraftField  $field
+     */
+    private function needsPeriod(array $field): bool
+    {
+        return $field['type'] === FormFieldTypes::FILE && $field['accept'] === CvKeepingPeriod::KIND
+            && CvKeepingPeriod::required() && CvKeepingPeriod::months($field['keep_months'] ?? null) === null;
+    }
+
+    /**
+     * The fields that show «Thời hạn giữ CV», none while the platform takes no CV: key => whether the
+     * period now chosen is another one than the form was saved with.
+     *
+     * @return array<string, bool>
+     */
+    private function cvPeriods(): array
+    {
+        if (! CvKeepingPeriod::required()) {
+            return [];
+        }
+        $saved = array_column($this->saved['fields'], 'keep_months', 'key');
+        $out = [];
+        foreach ($this->fields as $f) {
+            if ($f['type'] === FormFieldTypes::FILE && $f['accept'] === CvKeepingPeriod::KIND) {
+                $months = CvKeepingPeriod::months($f['keep_months'] ?? null);
+                $before = $saved[$f['key']] ?? null;
+                $out[$f['key']] = $months !== null && $before !== null && $months !== $before;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * The consent box's sentence as the website shows it for this draft, in the language open: with a CV
+     * field, how long a CV is kept follows it (the shortest period of its CV fields), or where to choose it.
+     */
+    private function consentText(): string
+    {
+        $keys = $this->cvPeriods();
+        if ($keys === []) {
+            return $this->consentLabel;
+        }
+        $months = CvKeepingPeriod::shortest(array_map(
+            fn (array $f): ?int => isset($keys[$f['key']]) ? CvKeepingPeriod::months($f['keep_months'] ?? null) : null,
+            $this->fields,
+        ));
+        $kept = $months === null ? (string) __('form_builder.cv_kept_none', [], $this->locale) : CvKeepingPeriod::sentence($months, $this->locale);
+
+        return trim($this->consentLabel.' '.$kept);
     }
 
     private function indexOf(string $key): ?int

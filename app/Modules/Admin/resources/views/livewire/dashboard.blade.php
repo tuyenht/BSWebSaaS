@@ -138,6 +138,57 @@
         :desc="$headDesc"
         :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('dashboard', __('admin.dashboard'), $guideSteps, $guideWorkflows)" />
 
+    {{-- The member's sign-in opened the paused website again (SiteReopenedNotice): said on one visit, until «Đã hiểu». --}}
+    @if ($reopened)
+        <x-bs-admin::alert color="success" role="status" data-state="site-reopened" class="border border-success-base/25"><div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <x-bs-admin::icon name="ri-checkbox-circle" class="size-ic shrink-0" />
+            <span class="min-w-0 flex-[1_1_15rem]"><b>{{ __('dash.reopened') }}</b> {{ __('dash.reopened_text') }}@if ($reopenedIdleDays !== null) {{ __('dash.reopened_idle', ['days' => $reopenedIdleDays]) }}@endif</span>
+            <x-bs-admin::button variant="outline" color="neutral" wire:click="ackReopened" class="max-w-full shrink-0"><span>{{ __('admin.hint.ok') }}</span></x-bs-admin::button>
+        </div></x-bs-admin::alert>
+    @endif
+
+    {{-- The free trial near or at a limit (Support\Dashboard\TrialRoom). Every meter the member may see, each with its own state. --}}
+    @if ($room !== null)
+        @php
+            $roomWord = $room['full'] ? 'full' : 'near';
+            // Who runs the website but is offered no plan now is told only what they can do themselves.
+            $roomWay = $roomManage && ! ($roomOffer && $help['mailto'] !== '') ? '_own' : '';
+            $roomLabels = ['entries' => __('dash.tr_entries'), 'products' => __('dash.m_prod'), 'storage' => __('dash.tr_storage')];
+            $roomBar = ['ok' => 'bg-primary', 'warn' => 'bg-warning', 'full' => 'bg-danger'];
+        @endphp
+        <section class="{{ $card }}" aria-labelledby="tq-h-tr" data-state="trial-room" data-k="{{ $roomWord }}">
+            <div class="{{ $ch }}">
+                <h2 id="tq-h-tr" class="{{ $h2 }}">{{ __('dash.tr_title_'.$roomWord) }}</h2>
+                <span class="{{ $chip }} {{ $tones[$room['full'] ? 'danger' : 'warn'] }}"><x-bs-admin::icon name="ri-error-warning" class="size-ic-sm" />{{ __('dash.tr_chip_'.$roomWord) }}</span>
+            </div>
+            <div class="flex min-w-0 flex-col items-start gap-3 p-4">
+                <p class="m-0 text-body leading-[1.55]">{{ __('dash.tr_text_'.$roomWord.$roomWay) }}</p>
+                <div class="grid w-full grid-cols-[repeat(auto-fit,minmax(min(100%,12.5rem),1fr))] gap-x-5 gap-y-3">
+                    @foreach ($room['rows'] as $row)
+                        @php
+                            $rowValue = __('dash.tr_value', ['used' => $row['used'], 'limit' => $row['limit']]);
+                            $rowSay = $row['state'] === 'full' ? __('dash.tr_row_full') : __($row['key'] === 'storage' ? 'dash.tr_left_size' : 'dash.tr_left', ['left' => $row['left']]);
+                        @endphp
+                        <div class="flex min-w-0 flex-col gap-1.5" data-meter="{{ $row['key'] }}" data-k="{{ $row['state'] }}">
+                            <div class="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-body">
+                                <span>{{ $roomLabels[$row['key']] }}</span><b class="font-semibold text-text-strong">{{ $rowValue }}</b>
+                            </div>
+                            <div class="h-2 overflow-hidden rounded bg-surface-hover ring-1 ring-inset ring-border" role="progressbar" aria-label="{{ $roomLabels[$row['key']] }}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ $row['pct'] }}" aria-valuetext="{{ $rowValue }}. {{ $rowSay }}">
+                                <span class="block h-full rounded {{ $roomBar[$row['state']] }}" style="width: {{ $row['pct'] }}%"></span>
+                            </div>
+                            <div class="{{ $ts }}">{{ $rowSay }}</div>
+                        </div>
+                    @endforeach
+                </div>
+                @if (! $roomManage)
+                    <p class="m-0 {{ $ts }}">{{ __('dash.tr_ask') }}</p>
+                @elseif ($roomOffer && $help['mailto'] !== '')
+                    <x-bs-admin::plan-lock size="md" tone="primary" icon="ri-price-tag-3" :href="$help['mailto']" />
+                @endif
+            </div>
+        </section>
+    @endif
+
     {{-- 1 · Việc cần làm hôm nay --}}
     @if ($todoItems !== [] || $todoFailed)
         <section class="{{ $card }}" aria-labelledby="tq-h-todo" data-guide="dash-todo">
@@ -217,7 +268,7 @@
     @if ($ggOn && ! $ggAway)
         @include('admin::partials.google-steps', [
             'gg' => $google['data'], 'ggId' => 'tq-h-gg', 'ggHidMsg' => __('admin.gsteps.hidden_text_dash'),
-            'ggSeoUrl' => route('admin.settings.seo'), 'ggDomainUrl' => $google['domains'], 'ggRestoreHere' => false,
+            'ggSeoUrl' => route('admin.settings.seo'), 'ggSitemapUrl' => route('admin.settings.seo', ['open' => 'sitemap']), 'ggDomainUrl' => $google['domains'], 'ggRestoreHere' => false,
         ])
     @endif
 

@@ -3,9 +3,11 @@
 use App\Modules\Admin\Support\AuditCatalog;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Support\EntryBytes;
 use App\Modules\Cms\Support\EntryTrash;
 use App\Modules\Media\Models\Media;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Services\SiteCounters;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -115,7 +117,7 @@ it('deletes only posts and pages trashed over the retention window, in every web
         expect(DB::connection('pgsql_admin')->table('entries')->whereIn('id', $gone[$site])->exists())->toBeFalse();
     }
 
-    // one audit row per website, written in that website and counting its own rows only
+    // one audit row per chunk, here one per website, written in that website and counting its own rows only
     $audit = DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'entries.entry.purged')->orderBy('site_id')->get();
     expect($audit)->toHaveCount(2)
         ->and($audit->pluck('site_id')->map(fn ($id): int => (int) $id)->all())->toBe([1, 2]);
@@ -196,6 +198,40 @@ it('empties a Trash larger than one chunk', function (): void {
     $this->artisan('entries:purge-trash')->expectsOutputToContain('Purged 205 post(s)')->assertSuccessful();
 
     expect(DB::connection('pgsql_admin')->table('entries')->where('site_id', 1)->count())->toBe(0);
+});
+
+it('keeps the chunks already deleted when a later one fails, goes on with the next website and ends as failed', function (): void {
+    $this->travelTo(Carbon::parse('2027-01-15 10:00:00', 'UTC'));
+    $old = now()->subDays(60)->utc()->toDateTimeString().'+00';
+    $admin = DB::connection('pgsql_admin');
+    foreach ([1 => 205, 2 => 3] as $site => $count) {
+        $admin->table('entries')->insert(array_map(fn (int $i): array => [
+            'ulid' => (string) Str::ulid(), 'site_id' => $site, 'type' => 'post', 'status' => 'draft', 'meta' => '{"card": "Thẻ"}', 'created_at' => $old, 'updated_at' => $old, 'deleted_at' => $old,
+        ], range(1, $count)));
+    }
+    $last = (int) $admin->table('entries')->where('site_id', 1)->max('id');
+    Entry::deleting(function (Entry $entry) use (&$last): void {
+        throw_if($entry->id === $last, RuntimeException::class, 'the last post of the first website cannot go');
+    });
+
+    $this->artisan('counters:reconcile')->assertSuccessful();   // the rows above were written past the models
+    $stored = fn (int $site): int => app(Tenancy::class)->enter($site, fn (): int => app(SiteCounters::class)->read([EntryBytes::METRIC])['values'][EntryBytes::METRIC]);
+    $each = strlen('{"card": "Thẻ"}');
+    expect([$stored(1), $stored(2)])->toBe([205 * $each, 3 * $each]);
+
+    $this->artisan('entries:purge-trash')->expectsOutputToContain('Purged 203 post(s)')->assertFailed();
+
+    $audited = fn (int $site) => $admin->table('audit_logs')->where('action', 'entries.entry.purged')->where('site_id', $site)->orderBy('id')->pluck('meta')
+        ->map(fn ($meta): int => json_decode((string) $meta, true)['entries'])->all();
+    expect($admin->table('entries')->where('site_id', 1)->count())->toBe(5)
+        ->and($admin->table('entries')->where('site_id', 2)->count())->toBe(0)
+        ->and($audited(1))->toBe([200])
+        ->and($audited(2))->toBe([3])
+        ->and([$stored(1), $stored(2)])->toBe([5 * $each, 0]);   // the failed chunk took nothing off, here or on the next website
+
+    $last = 0;
+    $this->artisan('entries:purge-trash')->expectsOutputToContain('Purged 5 post(s)')->assertSuccessful();
+    expect($admin->table('entries')->where('site_id', 1)->count())->toBe(0);
 });
 
 it('counts entries trashed before the purge began from the day it began', function (): void {

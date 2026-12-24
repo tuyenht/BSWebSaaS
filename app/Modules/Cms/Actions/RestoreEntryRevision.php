@@ -5,17 +5,24 @@ declare(strict_types=1);
 namespace App\Modules\Cms\Actions;
 
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Enums\RevisionKind;
+use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\RevisionRestoreRejectedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Support\EntryContentWriter;
 use App\Modules\Cms\Support\JobFacts;
+use App\Modules\Cms\Support\PageCap;
+use App\Modules\Cms\Support\ScheduledSubPages;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
+use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Components\SlideButtons;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -55,12 +62,15 @@ final readonly class RestoreEntryRevision
         private RecordEntryRevision $revisions,
         private SiteLocale $locales,
         private SaveEntryDraft $changes,
+        private ScheduledSubPages $scheduledSubPages,
     ) {}
 
     /**
      * @return int how many media references were dropped because the media no longer exists
      *
      * @throws AuthorizationException the actor may not edit this entry
+     * @throws SectionReadOnlyException the plan does not give the entry's section
+     * @throws EntryCapReachedException the version would make one page more than the plan holds
      * @throws RevisionRestoreRejectedException one of its REASONS
      */
     public function handle(EntryRevision $revision, User $actor): int
@@ -96,24 +106,49 @@ final readonly class RestoreEntryRevision
                 if ($locked->trashed()) {
                     throw new RevisionRestoreRejectedException('entry_trashed');
                 }
-                // approved for later: it goes live as it was approved, so nothing is written until «Hủy hẹn giờ»
-                if ($locked->approvedForLater()) {
-                    throw new RevisionRestoreRejectedException('approved_later');
+                // scheduled: it goes live as it was approved, or as those who may publish it left it, so this
+                // member writes nothing until «Hủy hẹn giờ»
+                $lock = $this->changes->scheduleLock($locked, $actor);
+                if ($lock !== null) {
+                    throw new RevisionRestoreRejectedException($lock);
                 }
                 $entry->setRawAttributes($locked->getAttributes(), true);
+                app(SectionWrites::class)->guard($entry);
+                // Only the default language's version brings a share picture back.
+                if ($revision->locale !== $this->locales->default()) {
+                    $content['og_image_id'] = null;
+                }
                 // The pictures the version names, checked in this transaction: the files kept stay
                 // FOR KEY SHARE until it commits, so a purge meanwhile cannot leave an id naming nothing.
+                $picked = $content['og_image_id'];
                 [$content, $dropped] = $this->writer->withoutMissingMedia($content);
+                $shareGone = $picked !== null && $content['og_image_id'] === null;
 
                 // Live content this member's save would hold back goes into the pending change, as their save does.
                 if ($this->changes->holdsBack($entry, $actor)) {
-                    $this->intoChange($entry, $revision->locale, $content, $actor);
+                    $this->intoChange($entry, $revision->locale, $content, $actor, $shareGone);
+                    // the change keeps its own share picture: nothing of it is left empty
+                    if ($shareGone) {
+                        $dropped--;
+                    }
 
                     return true;
                 }
+                // the version's link, when it is another one, is part of the address of the pages under it
+                $below = $this->scheduledSubPages->heldBy($entry, $actor, [$revision->locale => $content['slug']]);
+                if ($below !== null) {
+                    throw new RevisionRestoreRejectedException('subpage_scheduled', title: $below);
+                }
 
                 $content['meta'] = JobFacts::restored($entry->meta, $content['meta'], $revision->locale, $this->locales->default());
-                $written = $this->writer->write($entry, $revision->locale, $content);
+                // a legal text the version makes an ordinary page again is one more page of the website's own
+                if (array_key_exists('page_kind', $content)) {
+                    $full = app(PageCap::class)->refusalOfKind($entry, PageKind::tryFrom((string) $content['page_kind']));
+                    if ($full !== null) {
+                        throw new EntryCapReachedException($full);
+                    }
+                }
+                $written = $this->writer->write($entry, $revision->locale, $content, null, $shareGone);
 
                 // The shared fields (template, cover, meta) belong to every language's page: when the
                 // restore changed them, each language's current state is recorded so its own history
@@ -182,16 +217,26 @@ final readonly class RestoreEntryRevision
      *
      * @throws RevisionRestoreRejectedException change_pending · snapshot_incompatible · locale_disabled · entry_trashed
      */
-    private function intoChange(Entry $entry, string $locale, array $content, User $actor): void
+    private function intoChange(Entry $entry, string $locale, array $content, User $actor, bool $shareGone): void
     {
         // the job card onto the card as the change holds it (or the website shows it): read under the
         // entry's row lock, which every writer of the change takes first
-        $held = EntryDraft::query()->where('entry_id', $entry->id)->first()?->content['shared'] ?? null;
+        $change = EntryDraft::query()->where('entry_id', $entry->id)->first();
+        $held = $change?->content['shared'] ?? null;
         $current = is_array($held) && is_array($held['meta'] ?? null) ? $held['meta'] : $entry->meta;
         $content['meta'] = JobFacts::restored($current, is_array($content['meta'] ?? null) ? $content['meta'] : [], $locale, $this->locales->default());
         $text = ['body' => ['blocks' => $content['blocks'] ?? []]]
-            + array_intersect_key($content, array_flip(['title', 'slug', 'excerpt', 'seo_title', 'seo_description', 'og_image_id', 'author_name', 'cover_alt', 'focus_keyword']));
+            + array_intersect_key($content, array_flip(['title', 'slug', 'excerpt', 'seo_title', 'seo_description', 'author_name', 'cover_alt', 'focus_keyword']));
         $shared = array_intersect_key($content, array_flip(['template_override', 'cover_media_id', 'meta', 'page_kind']));
+        // The share picture is set in the default language only: another language's version brings none back,
+        // and a picture that left the library leaves the change's as it is. One that differs from that
+        // language's live picture names the language, so approving writes it even after the default changes;
+        // one that equals it takes away any name the change holds, and the website's pictures stay as they are.
+        if ($locale === $this->locales->default() && ! $shareGone) {
+            $text['og_image_id'] = $content['og_image_id'] ?? null;
+            $differs = MediaRefs::id($text['og_image_id']) !== MediaRefs::id($entry->translationFor($locale)?->og_image_id);
+            $shared['share_from'] = $differs ? $locale : null;
+        }
 
         try {
             $this->changes->handle($entry, $actor, $locale, $text, $shared);

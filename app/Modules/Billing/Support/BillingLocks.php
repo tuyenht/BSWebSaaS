@@ -57,6 +57,14 @@ use Throwable;
  * counters never waits on one that holds the customer row and waits on the counters. A writer that takes
  * the row FOR SHARE and then judges the trial takes it FOR NO KEY UPDATE first (TrialSiteGuard::fallBack()),
  * so two such writers never both hold it shared and wait to raise it.
+ *
+ * The platform's promotions (billing_promotions) are not a stage yet: no order uses one. Their staff Actions
+ * take the promotion FOR UPDATE first, and only while it is a draft then the items it names FOR SHARE. An
+ * order that uses one is to count it late, between the counters and the website's stage, several in ascending
+ * id, by the conditional UPDATE of its uses and money; the use itself, written with the order, holds the
+ * promotion FOR KEY SHARE, on which that UPDATE does not wait. The two directions make no circle while both of these hold:
+ * nothing locks an item, a subscription or a checkout after an approved promotion, and an order asks only for
+ * an approved one (its UPDATE and the guard of a use name the state), so it never waits on a draft.
  */
 final class BillingLocks
 {

@@ -165,6 +165,9 @@ final readonly class SignupWebsiteController
         $ready = $state === SignupProgress::READY && is_string($hostname);
         $fresh = $made['at'] !== null && $made['at'] > now()->subMinutes(SignupHandoff::ISSUE_MINUTES)->getTimestamp();
         $prefix = trim(Cast::string(config('admin.prefix', 'admin')), '/');
+        // 4b names the account's email in its text, 4d and 4h in the header
+        $named = $state === SignupProgress::FAILED && in_array($reason, ['trial_used', 'account_gone'], true);
+        $email = $ready || $named ? Cast::string(User::query()->whereKey($made['user'])->value('email')) : null;
 
         // the page shows the account's email and its website's address: never kept by a browser or a cache
         $page = response()->view('signup::progress', [
@@ -173,7 +176,8 @@ final readonly class SignupWebsiteController
             'retryable' => $state === SignupProgress::FAILED && in_array($reason, SignupProgress::RETRYABLE, true) && $input !== null,
             'input' => $input,
             'hostname' => $hostname,
-            'email' => $ready ? Cast::string(User::query()->whereKey($made['user'])->value('email')) : null,
+            'email' => $ready ? $email : null,
+            'accountEmail' => $named && $email !== '' ? $email : null,
             // «Mở trang quản trị» signs in by a one-time link while one may still be issued; after that
             // (or once it was refused) it leads to the website's own sign-in page
             'handoff' => $ready && $fresh && $notice !== 'handoff_refused',
@@ -287,7 +291,7 @@ final readonly class SignupWebsiteController
     /** @return array<string> what was typed, to fill the form again */
     private static function typed(Request $request): array
     {
-        return array_filter($request->only(['name', 'slug', 'type', 'template']), is_string(...));
+        return SignupController::kept($request, ['name', 'slug', 'type', 'template']);
     }
 
     /** Step 3's checks; $own: the address the customer's run already holds, which is not "taken" from it. */

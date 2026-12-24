@@ -8,6 +8,7 @@ use App\Modules\Cms\Console\BlockCategoryKeys;
 use App\Modules\Cms\Console\CountWrongTemplates;
 use App\Modules\Cms\Console\FillMissingUlids;
 use App\Modules\Cms\Console\FlushEntryViews;
+use App\Modules\Cms\Console\OpenLegalDocumentSections;
 use App\Modules\Cms\Console\PruneEntryRevisions;
 use App\Modules\Cms\Console\PublishDueEntries;
 use App\Modules\Cms\Console\PurgeTrashedEntries;
@@ -30,12 +31,14 @@ use App\Modules\Cms\Listeners\KeepCustomRolesWithinCategoryScope;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Models\LegalDocumentDetail;
 use App\Modules\Cms\Models\Menu;
 use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Navigation\MenuTargets;
 use App\Modules\Cms\Navigation\SpecialLinks;
 use App\Modules\Cms\Observers\ContentBlockObserver;
+use App\Modules\Cms\Observers\EntryBytesObserver;
 use App\Modules\Cms\Observers\EntryCountsObserver;
 use App\Modules\Cms\Observers\EntryObserver;
 use App\Modules\Cms\Observers\EntryTranslationCountsObserver;
@@ -52,6 +55,7 @@ use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\CategoryItemCounts;
 use App\Modules\Cms\Support\CategoryPublicCounts;
 use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Cms\Support\EntryBytesReconciler;
 use App\Modules\Cms\Support\EntryCountsReconciler;
 use App\Modules\Cms\Support\EntryCoverUsage;
 use App\Modules\Cms\Support\EntryReviewReach;
@@ -98,6 +102,8 @@ final class CmsServiceProvider extends ServiceProvider
         $this->app->scoped(CategoryItemCounts::class);
         // The page and post totals of "Tổng quan", recounted nightly by counters:reconcile.
         $this->app->tag([EntryCountsReconciler::class], CounterReconciler::TAG);
+        // What the pages and posts take of the plan's storage, recounted nightly too.
+        $this->app->tag([EntryBytesReconciler::class], CounterReconciler::TAG);
         $this->app->scoped(CategoryPublicCounts::class);
 
         // The blocks of the slots around posts, lists and products: reads the request's settings memo
@@ -161,6 +167,10 @@ final class CmsServiceProvider extends ServiceProvider
         Entry::observe(EntryCountsObserver::class);
         // ... and a language going live or off, which moves an entry on or off the website.
         EntryTranslation::observe(EntryTranslationCountsObserver::class);
+        // What the website's pages and posts take of its storage (EntryBytes), in the same transaction.
+        Entry::observe(EntryBytesObserver::class);
+        EntryTranslation::observe(EntryBytesObserver::class);
+        LegalDocumentDetail::observe(EntryBytesObserver::class);
         // A file deleted for good is no entry's cover any more (its id, and a value left beside it in meta). Registered
         // here, before MediaServiceProvider's observer drops the usage rows that find those entries.
         // Media never depends on Cms: Cms listens.
@@ -170,12 +180,15 @@ final class CmsServiceProvider extends ServiceProvider
         // Deleting a shared block drops its body's usage rows (polymorphic, no FK cascade).
         ContentBlock::observe(ContentBlockObserver::class);
 
+        // These three read the current website, so each is built by the request's own application when the
+        // event fires: named by class, the dispatcher would build it from the application Octane booted,
+        // which knows no website.
         // A member's category limits on a site follow their roles there (left the site, or never limited).
-        Event::listen(SiteMembershipChanged::class, ForgetMemberCategoryScopes::class);
+        Event::listen(static fn (SiteMembershipChanged $event) => app(ForgetMemberCategoryScopes::class)->handle($event));
         // An accepted invitation's category limits become the new member's, in the accepting transaction.
-        Event::listen(InvitationAccepted::class, CopyInvitationCategoryScopes::class);
+        Event::listen(static fn (InvitationAccepted $event) => app(CopyInvitationCategoryScopes::class)->handle($event));
         // A limited actor never makes a custom role work on their axis when it did not before.
-        Event::listen(CustomRolePermissionsAdding::class, KeepCustomRolesWithinCategoryScope::class);
+        Event::listen(static fn (CustomRolePermissionsAdding $event) => app(KeepCustomRolesWithinCategoryScope::class)->handle($event));
 
         // "Tự thêm trang mới": a published page joins the menus that asked for new pages.
         Event::listen(EntryPublished::class, AddPublishedPageToMenu::class);
@@ -200,6 +213,7 @@ final class CmsServiceProvider extends ServiceProvider
                 ReconcileCategoryPublicCounts::class,
                 RetirePrivateEntryStatus::class,
                 ReconcileFormPlacements::class,
+                OpenLegalDocumentSections::class,
             ]);
         }
     }

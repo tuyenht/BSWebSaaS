@@ -8,6 +8,7 @@ use App\Modules\Admin\Console\EnsureMailMonths;
 use App\Modules\Admin\Console\FillPdfPages;
 use App\Modules\Admin\Console\MediaRefsById;
 use App\Modules\Admin\Console\PruneAiUsage;
+use App\Modules\Admin\Console\PruneEmailChangeReversals;
 use App\Modules\Admin\Console\PruneMailLogs;
 use App\Modules\Admin\Console\PurgeTemporaryUploads;
 use App\Modules\Admin\Console\ReconcileBlockUsage;
@@ -32,6 +33,7 @@ use App\Modules\Admin\Listeners\SendLeadAcknowledgement;
 use App\Modules\Admin\Listeners\SetTenantReplyTo;
 use App\Modules\Admin\Listeners\TellSiteAboutDomain;
 use App\Modules\Admin\Livewire\Account;
+use App\Modules\Admin\Livewire\Activity\Index as ActivityIndex;
 use App\Modules\Admin\Livewire\AdminUiSettings;
 use App\Modules\Admin\Livewire\Blocks\Editor as BlockEditor;
 use App\Modules\Admin\Livewire\Blocks\Library as BlockLibrary;
@@ -61,6 +63,7 @@ use App\Modules\Admin\Livewire\Platform\Audit\Index as PlatformAuditIndex;
 use App\Modules\Admin\Livewire\Platform\Plans\Edit as PlatformPlansEdit;
 use App\Modules\Admin\Livewire\Platform\Plans\Index as PlatformPlansIndex;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PlatformPricingIndex;
+use App\Modules\Admin\Livewire\Platform\SearchResults as PlatformSearchResults;
 use App\Modules\Admin\Livewire\Platform\Sites\Detail as PlatformSitesDetail;
 use App\Modules\Admin\Livewire\Platform\Sites\Index as PlatformSitesIndex;
 use App\Modules\Admin\Livewire\Platform\Support\Index as PlatformSupportIndex;
@@ -86,6 +89,9 @@ use App\Modules\Admin\Support\Mail\MailLogWriter;
 use App\Modules\Admin\Support\Mail\MailSendContext;
 use App\Modules\Admin\Support\Mail\MailTemplateMail;
 use App\Modules\Admin\Support\Mail\MailTemplates;
+use App\Modules\Admin\Support\Mail\SiteSmtpTransport;
+use App\Modules\Admin\Support\Mail\UnsentTransport;
+use App\Modules\Admin\Support\NoticeWords;
 use App\Modules\Admin\Support\SecretCipherBox;
 use App\Modules\Admin\Support\SecurityReminder;
 use App\Modules\Admin\Support\Settings\BranchList;
@@ -97,6 +103,8 @@ use App\Modules\Admin\Theme\AdminChromeResolver;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Forms\Events\LeadReceived;
 use App\Modules\Identity\Models\User;
+use App\Modules\Notifications\Contracts\NoticeWording;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Contracts\AiUsageBook;
 use App\Modules\Shared\Contracts\MailFailureRecorder;
@@ -117,10 +125,12 @@ use Illuminate\Contracts\View\View as ViewContract;
 use Illuminate\Http\Request;
 use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Mail\Events\MessageSent;
+use Illuminate\Mail\Transport\LogTransport;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
@@ -130,6 +140,7 @@ use Livewire\Blaze\Blaze;
 use Livewire\Livewire;
 use Symfony\Component\Mailer\Transport\Smtp\Auth\XOAuth2Authenticator;
 use Symfony\Component\Mailer\Transport\Smtp\EsmtpTransport;
+use Symfony\Component\Mailer\Transport\TransportInterface;
 
 use function Livewire\on;
 
@@ -175,6 +186,7 @@ final class AdminServiceProvider extends ServiceProvider
         $this->app->bind(AiUsageBook::class, AiQuotaBook::class);
         // Billing's SchedulePrice refuses a price under the floor; the costs behind it are read here.
         $this->app->bind(PriceFloor::class, CatalogPriceFloor::class);
+        $this->app->bind(NoticeWording::class, NoticeWords::class);
     }
 
     public function boot(): void
@@ -182,7 +194,7 @@ final class AdminServiceProvider extends ServiceProvider
         View::addNamespace('admin', $this->app->basePath('app/Modules/Admin/resources/views'));
 
         if ($this->app->runningInConsole()) {
-            $this->commands([CheckSocialApps::class, FillPdfPages::class, MediaRefsById::class, ReconcileBlockUsage::class, ReconcileContentUsage::class, RecoverSiteOwnerCommand::class, RekeySiteMedia::class, EnsureMailMonths::class, PruneMailLogs::class, EnsureAiUsageMonths::class, PruneAiUsage::class, PurgeTemporaryUploads::class, SetWritingGuide::class, SliderSlideButtons::class]);
+            $this->commands([CheckSocialApps::class, FillPdfPages::class, MediaRefsById::class, ReconcileBlockUsage::class, ReconcileContentUsage::class, RecoverSiteOwnerCommand::class, RekeySiteMedia::class, EnsureMailMonths::class, PruneMailLogs::class, EnsureAiUsageMonths::class, PruneAiUsage::class, PruneEmailChangeReversals::class, PurgeTemporaryUploads::class, SetWritingGuide::class, SliderSlideButtons::class]);
         }
 
         // Meta's data-deletion callback and its status page: per IP, a burst Meta never needs.
@@ -288,6 +300,7 @@ final class AdminServiceProvider extends ServiceProvider
         Livewire::component('admin.entries.review-changes', ReviewChanges::class);
         Livewire::component('admin.users.index', UsersIndex::class);
         Livewire::component('admin.roles.index', RolesIndex::class);
+        Livewire::component('admin.activity.index', ActivityIndex::class);
         Livewire::component('admin.menus.index', MenusIndex::class);
         Livewire::component('admin.blocks.library', BlockLibrary::class);
         Livewire::component('admin.blocks.editor', BlockEditor::class);
@@ -304,6 +317,7 @@ final class AdminServiceProvider extends ServiceProvider
         Livewire::component('admin.platform.plans.index', PlatformPlansIndex::class);
         Livewire::component('admin.platform.plans.edit', PlatformPlansEdit::class);
         Livewire::component('admin.platform.pricing.index', PlatformPricingIndex::class);
+        Livewire::component('admin.platform.search-results', PlatformSearchResults::class);
 
         // Password-reset mail is NOT the framework default notification: ForgotPassword dispatches
         // the queued ResetPasswordLinkNotification with a request-built URL (plane + host resolve
@@ -356,6 +370,20 @@ final class AdminServiceProvider extends ServiceProvider
             return $transport;
         });
 
+        // The server a website typed in, reached only at the address TenantMailer checked.
+        Mail::extend('site_smtp', fn (array $config): SiteSmtpTransport => SiteSmtpTransport::fromConfig($config));
+
+        // The mailer of a mail no outbox could be set up for (TenantMailer): it sends nothing and writes
+        // nothing the mail says to any log. A developer's machine keeps the framework's log transport,
+        // so mails can be read in the application log there.
+        Mail::extend('log', function (array $config): TransportInterface {
+            $channel = $config['channel'] ?? null;
+
+            return app()->environment('local')
+                ? new LogTransport(Log::channel(is_string($channel) ? $channel : null))
+                : new UnsentTransport;
+        });
+
         // Stamp the tenant's reply-to onto outgoing mail so replies reach the customer, not the
         // shared platform inbox (stateless per-message — no Octane reply-to leak).
         Event::listen(MessageSending::class, SetTenantReplyTo::class);
@@ -370,7 +398,8 @@ final class AdminServiceProvider extends ServiceProvider
         // A visitor's form reached the website: their «Xác nhận đã nhận liên hệ» mail (template `contact`).
         Event::listen(LeadReceived::class, SendLeadAcknowledgement::class);
 
-        // When each session signed in: an ended session the index may have forgotten is told apart by it.
+        // When and on which host each session signed in: an ended session the index may have forgotten is
+        // told apart by the time, and a session holds on its own host only (SessionHost).
         Event::listen(SignedIn::class, TrackSignedInDevice::signedIn(...));
 
         // The dynamic menu (content_sections ∩ permissions) for every admin layout render.
@@ -380,7 +409,12 @@ final class AdminServiceProvider extends ServiceProvider
 
         // Operator console nav (platform plane) — data-driven by platform permissions.
         View::composer('admin::layouts.platform', function (ViewContract $view): void {
-            $view->with('platformNav', app(PlatformNav::class)->sections(Auth::user(), Route::currentRouteName()));
+            $user = Auth::user();
+            $view->with('platformNav', app(PlatformNav::class)->sections($user, Route::currentRouteName()));
+            // The top-bar search shows to whoever the results page (platform.search) lets in: an operator
+            // with the authenticator app on. Both answers are already known here (no query of their own).
+            $view->with('consoleSearch', $user instanceof User && $user->two_factor_confirmed_at !== null
+                && app(PlatformAccess::class)->isOperator($user));
         });
 
         // Resolved admin-chrome theme (app → site → user) as <html data-*> attributes,

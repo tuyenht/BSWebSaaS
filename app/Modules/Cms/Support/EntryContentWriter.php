@@ -13,7 +13,9 @@ use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Media\Models\Media;
+use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\SchemaImages;
@@ -51,6 +53,7 @@ final readonly class EntryContentWriter
         private ComponentRegistry $registry,
         private RouteSync $routes,
         private EntryBlockMediaReconciler $media,
+        private SiteLocale $locales,
     ) {}
 
     /**
@@ -329,6 +332,18 @@ final readonly class EntryContentWriter
     }
 
     /**
+     * Whether writing this content as $locale would change the share picture every language shows: only the
+     * default language sets it.
+     *
+     * @param  EntryContent  $content
+     */
+    public function changesShare(Entry $entry, string $locale, array $content): bool
+    {
+        return $locale === $this->locales->default()
+            && MediaRefs::id($entry->translationFor($locale)?->og_image_id) !== $content['og_image_id'];
+    }
+
+    /**
      * The entry's fields the content writes. A page's layout always follows the kind it ends up with
      * (the content's, else the one it has): a version saved before pages had a kind cannot put back a
      * layout its kind does not give.
@@ -360,16 +375,21 @@ final readonly class EntryContentWriter
      * Store the content: the shared fields (template, cover, meta, a page's kind) on the entry, the rest on the
      * locale's translation — created when the entry has lost that language since. Other languages'
      * text is never touched, except their words for the picture, emptied when the picture changes.
+     * The share picture is every language's: it is written only for the language that sets it ($setsShare,
+     * the website's default unless the caller says), and a change of it drops the other versions' own.
      * Returns the saved translation and whether the shared fields changed (they belong to every
      * language's page, so the caller then records every language).
+     * With $shareGone the content's picture is none only because its file left the library: that is not a
+     * removal, and the other versions keep their own.
      *
      * @param  EntryContent  $content
      * @return array{translation: EntryTranslation, shared_changed: bool}
      *
      * @throws RouteConflictException the new address of live content belongs to other content
      */
-    public function write(Entry $entry, string $locale, array $content): array
+    public function write(Entry $entry, string $locale, array $content, ?bool $setsShare = null, bool $shareGone = false): array
     {
+        $setsShare ??= $locale === $this->locales->default();
         $coverBefore = [$entry->getAttribute('cover_media_id'), $entry->getAttribute('meta')];
         $entry->fill(self::sharedOf($entry, $content));
         $sharedChanged = $entry->isDirty();
@@ -387,8 +407,7 @@ final readonly class EntryContentWriter
             'excerpt' => $content['excerpt'],
             'seo_title' => $content['seo_title'],
             'seo_description' => $content['seo_description'],
-            'og_image_id' => $content['og_image_id'],
-        ] + (array_key_exists('author_name', $content) ? ['author_name' => $content['author_name']] : [])
+        ] + ($setsShare ? ['og_image_id' => $content['og_image_id']] : []) + (array_key_exists('author_name', $content) ? ['author_name' => $content['author_name']] : [])
             // words for the picture: the content's own; a version saved before they existed keeps this
             // language's while the picture stays, and drops them with a picture it changes
             + (array_key_exists('cover_alt', $content) ? ['cover_alt' => $content['cover_alt']] : ($coverChanged ? ['cover_alt' => null] : []))
@@ -399,12 +418,14 @@ final readonly class EntryContentWriter
             // creates it — within the states a translation can hold (no scheduled/private there).
             $translation->status = in_array($entry->status, self::TRANSLATION_STATES, true) ? $entry->status : 'draft';
         }
+        $shareChanged = $setsShare && ($translation->exists ? $translation->isDirty('og_image_id') : $content['og_image_id'] !== null);
         $translation->save();
+        if ($shareChanged && ! $shareGone && EntryShareImage::clearOthers($entry, $locale)) {
+            $sharedChanged = true;
+        }
         if ($coverChanged) {
             // the picture is every language's: the other languages' words described the one it replaced
-            // (the website then says the picture's own words, else the title)
-            EntryTranslation::query()->where('entry_id', $entry->id)->where('locale', '!=', $locale)
-                ->whereNotNull('cover_alt')->update(['cover_alt' => null]);
+            EntryCoverWords::clearOthers($entry, $locale);
         }
 
         // Live content at a new address: move the route and leave a 301, children included. Not

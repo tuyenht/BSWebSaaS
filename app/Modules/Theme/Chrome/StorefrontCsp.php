@@ -35,8 +35,8 @@ namespace App\Modules\Theme\Chrome;
  *   base-uri     'self'            – prevent base-tag injection attacks
  *   form-action  'self'            – constrain POST submission targets
  *
- * header($extra) adds the sources of the website's tracking tags (Storefront\Tracking\GoogleTag): the
- * hosts each tag loads from and reports to, and its fixed init script's sha256 hash — never a nonce,
+ * header($extra) adds the sources of the website's tracking tags (Storefront\Tracking\GoogleTag
+ * and AdPixels): the hosts each tag loads from and reports to, and Google's fixed init script's sha256 hash — never a nonce,
  * since the edge keeps one page for every visitor and answers 304 by ETag. While a new tag's list is
  * proved, it is sent as Content-Security-Policy-Report-Only (reporting()) beside a looser enforced one.
  *

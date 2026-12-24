@@ -9,14 +9,13 @@ use App\Modules\Tenancy\Context\CurrentSite;
 /**
  * Defense layer #3 (design.md §5): explicitly clear the "current site" singleton at
  * the end of every Octane request/task/tick — belt-and-suspenders on top of the
- * scoped binding's automatic flush, so request A never leaks into request B.
+ * scoped binding's automatic flush, so request A never leaks into request B. Resolved when it runs:
+ * Octane builds this listener from the base application, whose CurrentSite is not the request's.
  */
-final readonly class FlushTenancyContext
+final class FlushTenancyContext
 {
-    public function __construct(private CurrentSite $current) {}
-
     public function handle(): void
     {
-        $this->current->clear();
+        app(CurrentSite::class)->clear();
     }
 }

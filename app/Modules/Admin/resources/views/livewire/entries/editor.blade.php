@@ -79,19 +79,22 @@
         @endif
         @if ($scheduleBand !== null)
             {{-- A scheduled entry (board 07's band, the list's «Hủy hẹn giờ»): when it goes live, and the way back to a
-                 draft, asked first (Editor::unschedule). The time itself is changed in the "Đăng" card. --}}
+                 draft, asked first (Editor::unschedule). The time itself is changed in the "Đăng" card. On one
+                 locked for the member: when, and why it cannot be edited; the button for those who may cancel. --}}
             <x-bs-admin::alert role="status" color="warning" icon="ri-time" data-sched-band>
                 <div class="flex flex-wrap items-start gap-2.5">
                     <div class="flex min-w-0 flex-[1_1_16.25rem] flex-col gap-0.5 [overflow-wrap:anywhere]">
                         <b class="font-semibold text-text-strong">{{ $scheduleBand['head'] }}</b>
                         <span>{{ $scheduleBand['sub'] }}</span>
                     </div>
-                    <div class="flex max-w-full flex-[0_1_auto] flex-wrap gap-2">
-                        <x-bs-admin::button variant="outline" color="secondary" size="sm" data-unsched
-                                            x-data x-on:click="$bsConfirm({ icon: 'warning', title: {{ Js::from($scheduleBand['ask']['title']) }}, text: {{ Js::from($scheduleBand['ask']['text']) }}, confirm: {{ Js::from($scheduleBand['ask']['confirm']) }}, cancel: {{ Js::from($scheduleBand['ask']['cancel']) }} }).then(ok => { ok && $wire.unschedule() })">
-                            <x-bs-admin::icon name="ri-close-circle" :class="$glyph" /> {{ __('entries.unsched') }}
-                        </x-bs-admin::button>
-                    </div>
+                    @if ($scheduleBand['ask'] !== null)
+                        <div class="flex max-w-full flex-[0_1_auto] flex-wrap gap-2">
+                            <x-bs-admin::button variant="outline" color="secondary" size="sm" data-unsched
+                                                x-data x-on:click="$bsConfirm({ icon: 'warning', title: {{ Js::from($scheduleBand['ask']['title']) }}, text: {{ Js::from($scheduleBand['ask']['text']) }}, confirm: {{ Js::from($scheduleBand['ask']['confirm']) }}, cancel: {{ Js::from($scheduleBand['ask']['cancel']) }} }).then(ok => { ok && $wire.unschedule() })">
+                                <x-bs-admin::icon name="ri-close-circle" :class="$glyph" /> {{ __('entries.unsched') }}
+                            </x-bs-admin::button>
+                        </div>
+                    @endif
                 </div>
             </x-bs-admin::alert>
         @endif
@@ -885,7 +888,7 @@
             @include('admin::livewire.entries.partials.builder.insert')
         @endif
     @endif
-    <x-bs-admin::unsaved-dialog :count="$changes" :label="$frame['title']" :save="$leave['method']" discard="discardChanges" :body="$leave['body']" :save-label="$leave['save']" :discard-label="$leave['discard']" />
+    <x-bs-admin::unsaved-dialog :count="$changes" :label="$frame['title']" :save="$leave['method'] ?? 'save'" :saveable="$leave['method'] !== null" discard="discardChanges" :body="$leave['body']" :save-label="$leave['save']" :discard-label="$leave['discard']" />
 
     @if ($stale !== null)
         {{-- Someone else saved since this form was loaded (Editor::askBeforeOverwrite; design 07, the

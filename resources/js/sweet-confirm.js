@@ -36,6 +36,8 @@ const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', 
  *   a question whose second Enter must not make the change (a shortcut opened it) asks for it.
  * @param {string} [opts.note] a line of its own under the text (with `opts.noteIcon`, trusted icon markup from the
  *   server, drawn before it): what the answer leads to, e.g. «Bản dịch lại thành thay đổi chờ duyệt».
+ * @param {boolean} [opts.closed] answer only once the dialog is gone and the focus is back on its opener: for a caller
+ *   whose next step moves the focus itself (else the dialog, closing later, takes it back).
  * @param {string} [opts.deny] a third button between the two (e.g. «Thoát không lưu»); with it the answer is
  *   'confirm', 'deny' or false instead of true / false, and on a phone the three buttons stack.
  */
@@ -44,8 +46,14 @@ async function bsConfirm(opts = {}) {
     const danger = opts.danger !== false; // default: destructive styling
     const isTrash = typeof opts.icon === 'string' && opts.icon.startsWith('trash');
 
+    let gone;
+    const closed = opts.closed ? new Promise((resolve) => (gone = resolve)) : null;
     const result = await Swal.fire({
-        title: opts.title ?? '',
+        // another dialog or a toast opened meanwhile takes this one's place without didClose
+        ...(closed ? { didClose: gone, didDestroy: gone } : {}),
+        // The title and the button words may carry a name someone typed, and SweetAlert2 reads both as HTML:
+        // every caller passes plain text, so they are escaped here, once for all dialogs.
+        title: escapeHtml(opts.title ?? ''),
         // a note is a second line with its own icon, so the body is built as HTML from escaped text
         ...(opts.note
             ? { html: `<p class="bs-swal-text">${escapeHtml(opts.text ?? '')}</p><p class="bs-swal-note">${opts.noteIcon ?? ''}<span>${escapeHtml(opts.note)}</span></p>` }
@@ -55,8 +63,8 @@ async function bsConfirm(opts = {}) {
         iconHtml: isTrash ? BIN_SVG : (opts.icon === 'logout' ? LOGOUT_SVG : (opts.icon === 'publish' ? PUBLISH_SVG : undefined)),
         iconColor: opts.icon === 'publish' ? adminColor('--color-success-text') : undefined,
         showCancelButton: true,
-        confirmButtonText: opts.confirm ?? 'OK',
-        cancelButtonText: opts.cancel ?? 'Cancel',
+        confirmButtonText: escapeHtml(opts.confirm ?? 'OK'),
+        cancelButtonText: escapeHtml(opts.cancel ?? 'Cancel'),
         confirmButtonColor: danger ? adminColor('--color-danger-base', '#f06548') : adminColor('--color-primary'),
         cancelButtonColor: adminColor('--color-text-faint', '#adb5bd'),
         reverseButtons: true, // Cancel on the left, primary action on the right (platform norm)
@@ -65,13 +73,14 @@ async function bsConfirm(opts = {}) {
         // drops something in the danger colour (admin-builder.css)
         ...(opts.deny ? {
             showDenyButton: true,
-            denyButtonText: opts.deny,
+            denyButtonText: escapeHtml(opts.deny),
             cancelButtonColor: adminColor('--color-surface', '#fff'),
             denyButtonColor: adminColor('--color-surface', '#fff'),
             customClass: { actions: 'bs-swal-stack', cancelButton: 'bs-swal-out', denyButton: 'bs-swal-out bs-swal-out--danger' },
         } : {}),
     });
 
+    await closed;
     if (opts.deny) {
         return result.isConfirmed ? 'confirm' : (result.isDenied ? 'deny' : false);
     }

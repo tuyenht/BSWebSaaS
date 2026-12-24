@@ -51,6 +51,9 @@ import './admin-nav-loading.js';
 // The «Chọn ảnh» picker: its frame shows the moment an opener is clicked, and no picker click is sent twice.
 import './admin-picker-wait.js';
 
+// The picker's grid and list as one listbox: arrow keys, one Tab stop (Alpine.data 'bsPickList').
+import './admin-pick-list.js';
+
 // Where a toast stands while a dialog is open, so it never covers the dialog's buttons (window.bsToastSpot).
 import './admin-toast-spot.js';
 
@@ -67,6 +70,8 @@ import './admin-top-search.js';
 import './admin-nav.js';
 // The settings frame's section menu: its search box and the phone list page (Alpine.data 'bsSetNav').
 import './admin-settings-nav.js';
+// A button that brings a switch further down the page into view and focuses it (window.bsShowSwitch).
+import './admin-show-switch.js';
 
 // A screen's «Hướng dẫn» (x-bs-admin::guide): its drawer and cards download on the first press.
 document.addEventListener('click', (e) => {
@@ -95,6 +100,19 @@ document.addEventListener('livewire:navigated', () => {
     }
     import('./admin-guide.js').then((m) => m.offer(), () => {});
 });
+
+// The background bot check of the sign-in page and the reset request (page-check.js): fetched only where its field is.
+// Also when a link inside the admin ends on the sign-in page (the session was over): that opens it without a load.
+let checkField;
+const mountCheck = () => {
+    const field = document.querySelector('[data-bs-check]');
+    if (field && field !== checkField) {
+        checkField = field;
+        import('./page-check.js').then((m) => m.signIn(field)).catch(() => {});
+    }
+};
+mountCheck();
+document.addEventListener('livewire:navigated', mountCheck);
 
 let uploader = null;
 

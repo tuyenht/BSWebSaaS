@@ -76,12 +76,25 @@ it('prints the bar, the dialog and the footer link where the website asks for co
         ->and(substr_count($html, 'data-sf-consent-bar hidden>'))->toBe(1)
         ->and($html)->toContain('data-sf-consent="'.e(json_encode(['l' => 'vi', 'v' => $version, 'p' => '/_consent', 'g' => ['analytics', 'ads'], 's' => 1], JSON_UNESCAPED_SLASHES)).'">')
         // the board's words, the three buttons, the dialog and its groups with the tools in use
-        ->toContain('Website dùng cookie')->toContain('>Từ chối</button>')->toContain('>Tùy chọn</button>')->toContain('>Đồng ý tất cả</button>')
+        ->toContain('Website dùng cookie')->toContain('>Từ chối</button>')->toContain('>Tùy chọn</button>')->toContain('>Đồng ý</button>')->toContain('>Đồng ý tất cả</button>')
         ->toContain('<dialog class="sf-cookie-dlg"')->toContain('Cài đặt cookie')
         ->toContain('Đang dùng: Google Analytics 4')->toContain('Đang dùng: Google Ads')
         ->toContain('aria-label="Đóng, không đổi lựa chọn"')
         // the footer's link that opens the dialog again
         ->toContain('data-sf-consent-open');
+
+    // the buttons in Tab order, with their kinds: a text link, an outlined button, the filled one
+    preg_match_all('~<button type="button" class="(sf-cookie__btn[^"]*)" data-sf-consent-do="([a-z]+)"[^>]*>([^<]+)</button>~', $html, $buttons, PREG_SET_ORDER);
+    expect(array_map(fn (array $b): array => array_slice($b, 1), $buttons))->toBe([
+        ['sf-cookie__btn sf-cookie__btn--link', 'options', 'Tùy chọn'],
+        ['sf-cookie__btn sf-cookie__btn--line', 'reject', 'Từ chối'],
+        ['sf-cookie__btn', 'accept', 'Đồng ý'],
+        ['sf-cookie__btn sf-cookie__btn--link', 'reject', 'Từ chối'],
+        ['sf-cookie__btn sf-cookie__btn--line', 'save', 'Lưu lựa chọn'],
+        ['sf-cookie__btn', 'accept', 'Đồng ý tất cả'],
+    ])
+        // the line that says what was saved carries its three wordings
+        ->and($html)->toContain('<span data-all="Đã lưu: cho phép mọi loại cookie." data-choice="Đã lưu lựa chọn: :groups.">Đã lưu: chỉ dùng cookie cần thiết.</span>');
 
     // nothing pre-checked: only «Cần thiết» is on, and it cannot be switched
     preg_match_all('~role="switch" aria-checked="(true|false)"[^>]*>~', $html, $switches);
@@ -368,7 +381,7 @@ it('links the website’s privacy page in the bar and the footer when it has one
     cgOn(1, 'ga4', 'G-AAAA1111');
     $html = (string) cgGet($this, 'http://a.test/')->assertOk()->getContent();
     // none yet: the sentence and the footer show no link
-    expect($html)->not->toContain('Chính sách bảo vệ dữ liệu cá nhân');
+    expect($html)->not->toContain('Chính sách bảo vệ dữ liệu cá nhân')->not->toContain('Chính sách dữ liệu cá nhân');
 
     app(Tenancy::class)->enter(1, function (): void {
         $entry = Entry::query()->create(['type' => 'page', 'status' => 'published', 'published_at' => now()]);
@@ -377,8 +390,35 @@ it('links the website’s privacy page in the bar and the footer when it has one
     });
     $html = (string) cgGet($this, 'http://a.test/')->assertOk()->getContent();
 
-    expect(substr_count($html, 'chinh-sach-bao-mat">Chính sách bảo vệ dữ liệu cá nhân</a>'))->toBe(2);
+    // the bar's short name right after its sentence, the footer's full one
+    expect($html)->toContain('«Cài đặt cookie» cuối trang. <a href="/chinh-sach-bao-mat">Chính sách dữ liệu cá nhân</a></p>')
+        ->and(substr_count($html, 'chinh-sach-bao-mat">Chính sách bảo vệ dữ liệu cá nhân</a>'))->toBe(1);
+
+    // a notice published with words around the link keeps them
+    DB::connection('pgsql_admin')->table('consent_notices')->insert([
+        'site_id' => 1, 'locale' => 'vi', 'version' => '2',
+        'text' => json_encode(['body' => 'Câu riêng.', 'policy_before' => 'Xem', 'policy' => 'Chính sách của chúng tôi', 'policy_after' => '.', 'tools' => ['analytics' => ['Google Analytics 4']]], JSON_THROW_ON_ERROR),
+        'created_at' => now(),
+    ]);
+    expect((string) cgGet($this, 'http://a.test/')->assertOk()->getContent())
+        ->toContain('Câu riêng. Xem <a href="/chinh-sach-bao-mat">Chính sách của chúng tôi</a>.</p>');
 });
+
+it('stands the bar and the saved line on the phone’s bottom contact strip exactly where the page prints one', function (?string $layout, bool $docked): void {
+    cgOn(1, 'ga4', 'G-AAAA1111');
+    if ($layout !== null) {
+        app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'floating_contact', 'value' => [
+            'enabled' => true, 'theme' => $layout, 'layout' => $layout, 'position' => 'right', 'offset_x' => 20, 'offset_y' => 24,
+            'channels' => [['key' => 'phone', 'on' => true, 'value' => '0901234567'], ['key' => 'zalo', 'on' => true, 'value' => '0901234567']],
+        ]]));
+    }
+    $html = (string) cgGet($this, 'http://a.test/')->assertOk()->getContent();
+
+    expect(str_contains($html, '<nav class="sf-fc-bar '))->toBe($docked)
+        ->and(str_contains($html, '<div class="sf-cookie sf-cookie--dock" role="region"'))->toBe($docked)
+        ->and(str_contains($html, '<div class="sf-cookie-toast sf-cookie-toast--dock" role="status">'))->toBe($docked)
+        ->and(substr_count($html, '--dock'))->toBe($docked ? 2 : 0);
+})->with(['no floating contact' => [null, false], 'round buttons' => ['vertical', false], 'round buttons and the strip' => ['combo', true], 'the strip alone' => ['horizontal', true]]);
 
 it('reads the tools, the words and the privacy page once per page, and nothing for a website without tools', function (): void {
     cgOn(1, 'ga4', 'G-AAAA1111');

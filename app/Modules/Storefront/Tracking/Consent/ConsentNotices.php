@@ -55,12 +55,45 @@ final class ConsentNotices
     /**
      * The named parts of the banner and its «Cài đặt cookie» dialog, each a storefront translation
      * `storefront.cookie.<part>`: what a snapshot holds, and the parts a website's own published
-     * text may replace.
+     * text may replace. `accept` is the bar's button, `accept_all` the dialog's; `saved_choice` holds
+     * `:groups`, where the page puts the names of the groups that are on.
      */
     public const array PARTS = [
         'region', 'title', 'body', 'policy_before', 'policy', 'policy_after', 'reject', 'options', 'accept',
-        'settings', 'close', 'intro', 'gpc', 'necessary', 'necessary_desc', 'analytics', 'analytics_desc',
+        'accept_all', 'settings', 'close', 'intro', 'gpc', 'necessary', 'necessary_desc', 'analytics', 'analytics_desc',
         'ads', 'ads_desc', 'in_use', 'always_on', 'on', 'off', 'reject_all', 'save', 'saved_none',
+        'saved_all', 'saved_choice',
+    ];
+
+    /**
+     * The words around the policy link that notices published earlier hold and still show. The
+     * platform has none of its own: the link follows the text by itself.
+     */
+    private const array AROUND_POLICY = ['policy_before', 'policy_after'];
+
+    /**
+     * The default words of the parts a website may type itself, as they read before today's, by language
+     * and part. A published snapshot holds the default words of its day for the parts the website left
+     * blank, so these tell such a part from words the website typed. When a default of one of these
+     * parts changes, its old words are added here.
+     */
+    private const array EARLIER_DEFAULTS = [
+        'vi' => [
+            'body' => ['Cookie cần thiết giúp website chạy. Nếu bạn đồng ý, chúng tôi dùng thêm cookie để đếm lượt xem và hiện quảng cáo phù hợp. Đổi lựa chọn bất cứ lúc nào ở «Cài đặt cookie» cuối trang.'],
+            'accept' => ['Đồng ý tất cả'],
+        ],
+        'en' => [
+            'body' => ['Essential cookies keep the site working. With your consent we also use cookies to count visits and show relevant ads. Change your choice any time under “Cookie settings” at the bottom of the page.'],
+            'accept' => ['Accept all'],
+        ],
+        'ja' => [
+            'body' => ['必須の Cookie はサイトの動作に必要です。同意いただいた場合は、閲覧数の計測と関連する広告の表示のために追加の Cookie を使用します。ページ下部の「Cookie 設定」からいつでも選択を変更できます。'],
+            'accept' => ['すべて同意'],
+        ],
+        'zh' => [
+            'body' => ['必要的 Cookie 用于保证网站正常运行。如您同意，我们还会使用 Cookie 统计访问量并展示相关广告。您可随时在页面底部的“Cookie 设置”中更改选择。'],
+            'accept' => ['全部同意'],
+        ],
     ];
 
     /** The groups a visitor chooses on the banner, as TrackingProviders names a tool's consent group. */
@@ -234,27 +267,28 @@ final class ConsentNotices
     /**
      * The website's own versions (never the platform's), newest first, at most $limit: each label
      * once, with the languages published under it (in code order), when it was published and the
-     * name of the account that published it (null: none recorded, or the account is gone). One
-     * query.
+     * name of the account that published it (null: none recorded, or the account is gone). The
+     * versions named in $also are listed too, however old, in the same order. One query.
      *
+     * @param  list<string>  $also
      * @return list<array{version: string, locales: list<string>, published_at: CarbonImmutable, author: string|null}>
      */
-    public function versions(int $limit): array
+    public function versions(int $limit, array $also = []): array
     {
+        $named = $also === [] ? '' : ' or g.version in ('.implode(',', array_fill(0, count($also), '?')).')';
         $rows = DB::select(
             'select g.version, g.locales, g.published_at, u.name as author
              from (
                  select version, max(id) as last_id, max(created_at) as published_at, max(published_by) as published_by,
-                        json_agg(locale order by locale)::text as locales
+                        json_agg(locale order by locale)::text as locales, row_number() over (order by max(id) desc) as position
                  from consent_notices
                  where site_id = ? and version not like ?
                  group by version
-                 order by max(id) desc
-                 limit ?
              ) g
              left join users u on u.id = g.published_by
+             where g.position <= ?'.$named.'
              order by g.last_id desc',
-            [app(CurrentSite::class)->id(), self::DEFAULT_PREFIX.'%', max(1, $limit)],
+            [app(CurrentSite::class)->id(), self::DEFAULT_PREFIX.'%', max(1, $limit), ...$also],
         );
 
         $versions = [];
@@ -306,10 +340,27 @@ final class ConsentNotices
     {
         $text = [];
         foreach (self::PARTS as $part) {
-            $text[$part] = (string) __('storefront.cookie.'.$part, [], $locale);
+            $text[$part] = in_array($part, self::AROUND_POLICY, true) ? '' : (string) __('storefront.cookie.'.$part, [], $locale);
         }
 
         return $text;
+    }
+
+    /**
+     * Every default the platform has or had in $locale, by part: today's, then the earlier ones. A
+     * language without words of its own takes the fallback language's, as defaultText() does.
+     *
+     * @return array<string, list<string>>
+     */
+    public static function defaultsEver(string $locale): array
+    {
+        $earlier = self::EARLIER_DEFAULTS[$locale] ?? self::EARLIER_DEFAULTS[app()->getFallbackLocale()] ?? [];
+        $ever = [];
+        foreach (self::defaultText($locale) as $part => $word) {
+            $ever[$part] = [$word, ...($earlier[$part] ?? [])];
+        }
+
+        return $ever;
     }
 
     /**
@@ -328,50 +379,59 @@ final class ConsentNotices
     }
 
     /**
-     * The tools the website switched on that wait for consent, by banner group (GROUPS), each with
-     * their names in catalog order; only groups with a tool. None on a website whose plan lacks
-     * `tracking.integrations`, as none of its tools is printed (read in the same query).
+     * The tools the website switched on that wait for consent, by key, each with its id (one
+     * TrackingProviders accepts) and whether it loads with the page (its load strategy). None on a
+     * website whose plan lacks `tracking.integrations`, as none of its tools is printed (read in the
+     * same query). One query.
      *
-     * @return array<string, list<string>>
+     * @return array<string, array{id: string, now: bool}>
      */
-    public function tools(): array
+    public function switchedOn(): array
     {
-        $byGroup = [];
-        foreach (TrackingProviders::all() as $key => $tool) {
-            if ($tool['consent'] !== null) {
-                $byGroup[$key] = $tool['consent'];
-            }
-        }
-
-        $on = [];
         if (! app(CurrentSite::class)->hasId()) {
             return [];
         }
+        $asked = array_keys(array_filter(TrackingProviders::all(), fn (array $tool): bool => $tool['consent'] !== null));
         // the plan's tracking.integrations rides the same read: without it no tool is printed, so none is asked for
         [$allowed, $bindings] = SiteIntegrations::allowedColumn();
         $rows = SiteIntegration::query()
-            ->select(['id', 'provider', 'public_id'])
+            ->select(['id', 'provider', 'public_id', 'load_strategy'])
             ->selectRaw($allowed, $bindings)
             ->where('enabled', true)
-            ->whereIn('provider', array_keys($byGroup))
+            ->whereIn('provider', $asked)
             ->whereNotNull('public_id')
             ->get();
+        $on = [];
         foreach ($rows as $row) {
             if (! SiteIntegrations::allowedFrom($row->getAttribute('integrations_allowed'))) {
                 return [];
             }
             // checked again here, as GoogleTag does: a hand-edited row never asks for anything
-            if (TrackingProviders::accepts($row->provider, (string) $row->public_id)) {
-                $on[$row->provider] = true;
+            $id = (string) $row->public_id;
+            if (TrackingProviders::accepts($row->provider, $id)) {
+                $on[$row->provider] = ['id' => $id, 'now' => ($row->load_strategy ?? TrackingProviders::recommendedStrategy($row->provider)) === 'now'];
             }
         }
 
+        return $on;
+    }
+
+    /**
+     * The names of the tools $on (switchedOn(), read now when not given) by banner group (GROUPS), in
+     * catalog order; only groups with a tool.
+     *
+     * @param  array<string, array{id: string, now: bool}>|null  $on
+     * @return array<string, list<string>>
+     */
+    public function tools(?array $on = null): array
+    {
+        $on ??= $this->switchedOn();
         $groups = [];
         foreach (self::GROUPS as $group => $consent) {
             $names = [];
-            foreach ($byGroup as $key => $toolGroup) {
-                if ($toolGroup === $consent && isset($on[$key])) {
-                    $names[] = TrackingProviders::all()[$key]['name'];
+            foreach (TrackingProviders::all() as $key => $tool) {
+                if ($tool['consent'] === $consent && isset($on[$key])) {
+                    $names[] = $tool['name'];
                 }
             }
             if ($names !== []) {
@@ -448,13 +508,19 @@ final class ConsentNotices
      * What a page of $locale shows with $tools, and the published notice that holds exactly that
      * (null when it is the platform's version).
      *
+     * One exception to «a version names everything shown»: a notice published before a part existed
+     * (`accept_all`, `saved_all`, `saved_choice`) does not hold that part. The page fills it (the
+     * dialog's accept word from the notice's own `accept`, the lines said after a choice from today's
+     * default words) and keeps the notice's version, so its visitors are not asked again over words
+     * that do not change what they agreed to. Publishing again puts the part in the snapshot.
+     *
      * @param  array<string, list<string>>  $tools
      * @return array{version: string, text: array<string, string>, notice: ConsentNotice|null}
      */
     private function page(string $locale, array $tools): array
     {
         $own = $this->current($locale);
-        $words = self::words(self::defaultText($locale), $own === null ? [] : $own->text);
+        $words = self::words(self::defaultText($locale), $own === null ? [] : self::withDialogAccept($own->text));
         if ($own !== null && self::sameTools($own->text['tools'] ?? [], $tools)) {
             return ['version' => $own->version, 'text' => $words, 'notice' => $own];
         }
@@ -488,6 +554,18 @@ final class ConsentNotices
             ->where('locale', $locale)
             ->where('version', $version)
             ->first();
+    }
+
+    /**
+     * A published text that names one accept button (`accept` alone, no `accept_all`) said it on the bar
+     * and in the dialog alike: the dialog keeps that word.
+     *
+     * @param  array<mixed>  $own
+     * @return array<mixed>
+     */
+    private static function withDialogAccept(array $own): array
+    {
+        return isset($own['accept']) ? $own + ['accept_all' => $own['accept']] : $own;
     }
 
     /**

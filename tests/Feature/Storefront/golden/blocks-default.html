@@ -11,6 +11,8 @@
 <meta name="theme-color" content="#3b82f6">
     <meta name="description" content="Từ bản vẽ đến sản phẩm">
     <link rel="canonical" href="http://mau.platform.test/khoi">
+    <link rel="alternate" type="text/markdown" title="Markdown" href="http://mau.platform.test/khoi?format=markdown">
+    <link rel="describedby" type="text/plain" title="llms.txt" href="http://mau.platform.test/llms.txt">
 
 
 <meta property="og:title" content="Các khối">
@@ -230,7 +232,7 @@ Xem bản đồ</button>
                     <h2 class="lead-form__heading">Liên hệ</h2>
         
                 <form class="lead-form__form" method="POST" action="/forms/contact" novalidate>
-            
+                        
             <input type="hidden" name="locale" value="vi">
             
             
@@ -285,6 +287,8 @@ Xem bản đồ</button>
                     <p>Mạng đang chập chờn, nội dung bạn gõ vẫn còn. Bấm Gửi lại khi có mạng</p>
                     <button type="submit" class="lead-form__retry">Gửi lại</button>
                 </div>
+                
+                <p class="lead-form__live sr-only" aria-live="polite" data-sending="Đang gửi…"></p>
                                     </form>
             </section>
 <section class="page-band">

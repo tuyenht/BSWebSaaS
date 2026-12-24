@@ -84,6 +84,8 @@
                                 $fe = $err('f:'.$key);
                                 $labelBad = $fe !== null && ($shown['f:'.$key]['id'] ?? '') === 'bm-l-'.$key;
                                 $choicesBad = $fe !== null && ! $labelBad;
+                                $keepErr = $err('k:'.$key);
+                                $rowErr = $fe ?? $keepErr;
                             @endphp
                             <div role="listitem" wire:key="bm-f-{{ $key }}" @unless ($translating) wire:sort:item="{{ $key }}" @endunless @class(['flex flex-col bg-surface', 'border-t border-border' => $i > 0])>
                                 <div class="flex min-h-13 flex-wrap items-center gap-2 py-1.5 pe-2 ps-1">
@@ -96,7 +98,7 @@
                                             <span class="inline-flex items-center gap-1"><x-bs-admin::icon :name="$icons[$f['type']] ?? 'ri-text'" class="size-4" /> {{ __('form_builder.type.'.$f['type']) }}</span>
                                             @if ($f['required'])<span class="font-semibold text-danger-text">* {{ __('form_builder.required') }}</span>@endif
                                             @if ($missing)<span class="inline-flex items-center gap-1 text-warning-text"><span class="lb-dot" data-k="partial" aria-hidden="true"></span>{{ __('form_builder.field_missing_lang', ['lang' => $langName]) }}</span>@endif
-                                            @if ($fe !== null && ! $open)<span class="inline-flex items-center gap-1 text-danger-text"><x-bs-admin::icon name="ri-error-warning" class="size-4" />{{ $fe }}</span>@endif
+                                            @if ($rowErr !== null && ! $open)<span class="inline-flex items-center gap-1 text-danger-text"><x-bs-admin::icon name="ri-error-warning" class="size-4 shrink-0" />{{ $rowErr }}</span>@endif
                                         </span>
                                     </div>
                                     <div class="flex shrink-0 items-center gap-1" wire:sort:ignore>
@@ -174,6 +176,31 @@
                                                     <span class="text-small text-text-muted">{{ __('form_builder.file_bigger') }}</span>
                                                 </p>
                                             </div>
+                                            @if (isset($cvPeriods[$key]))
+                                                {{-- «Thời hạn giữ CV»: never chosen for the member. Once one is chosen, picking the empty
+                                                     line again puts the chosen one back (the server takes the four periods only). The
+                                                     select grows with the member's text size so its words are not cut. --}}
+                                                <div class="flex flex-col gap-1.5"
+                                                    x-on:change.capture="if ($event.target.value === '') { $event.stopPropagation(); $event.target.value = $wire.fields[{{ $i }}]?.keep_months ?? '' }">
+                                                    <label for="bm-k-{{ $key }}" class="{{ $lab }}">{{ __('form_builder.cv_keep_label') }} <span class="text-danger-text" aria-hidden="true">*</span></label>
+                                                    <select id="bm-k-{{ $key }}" class="field {{ $in }} max-w-[calc(16rem+var(--user-text-boost)*12)] disabled:opacity-60" wire:model.live="fields.{{ $i }}.keep_months" wire:blur="touchPeriod({{ Js::from($key) }})" @disabled($translating)
+                                                        aria-required="true" aria-describedby="{{ $keepErr !== null ? 'bm-kh-'.$key.' ' : '' }}bm-kh2-{{ $key }}" @if ($keepErr !== null) aria-invalid="true" @endif>
+                                                        <option value="">{{ __('form_builder.cv_keep_choose') }}</option>
+                                                        @foreach (\App\Modules\Forms\Support\CvKeepingPeriod::MONTHS as $months)
+                                                            <option value="{{ $months }}">{{ trans_choice('form_builder.cv_keep_n', $months, ['count' => $months]) }}</option>
+                                                        @endforeach
+                                                    </select>
+                                                    @if ($keepErr !== null)
+                                                        <x-bs-admin::field-error id="bm-kh-{{ $key }}">{{ $keepErr }}</x-bs-admin::field-error>
+                                                    @endif
+                                                    <p id="bm-kh2-{{ $key }}" class="{{ $hint }}">{{ __('form_builder.cv_keep_hint') }}</p>
+                                                    {{-- said politely by the live line, which is there from the start; the drawn one is for the eye --}}
+                                                    <x-bs-admin::sr-live>{{ $cvPeriods[$key] ? __('form_builder.cv_keep_changed') : '' }}</x-bs-admin::sr-live>
+                                                    @if ($cvPeriods[$key])
+                                                        <p aria-hidden="true" class="m-0 flex items-start gap-1.5 text-small text-info-text"><x-bs-admin::icon name="ri-information" class="mt-0.5 size-4 shrink-0" /><span class="min-w-0 [overflow-wrap:anywhere]">{{ __('form_builder.cv_keep_changed') }}</span></p>
+                                                    @endif
+                                                </div>
+                                            @endif
                                         @endif
                                         @if (\App\Modules\Forms\Support\FormFieldTypes::isChoice($f['type']))
                                             <div>
@@ -200,7 +227,7 @@
                         <div role="listitem" @class(['flex items-start gap-2.5 bg-surface-muted p-3', 'border-t border-border' => $fields !== []])>
                             <x-bs-admin::icon name="ri-lock" class="mt-0.5 size-5 shrink-0 text-text-muted" />
                             <div class="flex min-w-0 flex-col gap-1.5">
-                                <b class="font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $consentLabel }} <span class="text-primary-text underline">{{ __('form_builder.privacy') }}</span></b>
+                                <b class="font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $consentText }} <span class="text-primary-text underline">{{ __('form_builder.privacy') }}</span></b>
                                 <span class="flex flex-wrap gap-1.5">
                                     <span class="inline-flex min-h-5.5 items-center gap-1 rounded-full bg-danger-soft px-2 py-0.5 text-caption font-semibold text-danger-text"><x-bs-admin::icon name="ri-checkbox" class="size-3.5" />{{ __('form_builder.consent_chip_required') }}</span>
                                     <span class="inline-flex min-h-5.5 items-center gap-1 rounded-full bg-surface-hover px-2 py-0.5 text-caption font-semibold text-text"><x-bs-admin::icon name="ri-lock" class="size-3.5" />{{ __('form_builder.consent_chip_locked') }}</span>
@@ -257,14 +284,18 @@
                     @if ($afterPage && $thanks !== null)
                         <div>
                             <label for="bm-thp" class="{{ $lab }}">{{ __('form_builder.thanks_page_label') }} <span class="text-danger-text" aria-hidden="true">*</span>@if ($translating)<x-bs-admin::shared-chip :why="$sharedWhy" class="ms-auto" />@endif</label>
-                            <select id="bm-thp" class="field {{ $in }} disabled:opacity-60" wire:model.live="thanksPage" wire:blur="touchThanksPage" @disabled($translating) aria-required="true"
-                                @if ($thpDescribed = trim(($err('redirect') ? 'bm-thp-e ' : '').($thanks['state'] === 'live' && $thanks['path'] !== null ? 'bm-thp-h' : ''))) aria-describedby="{{ $thpDescribed }}" @endif
-                                @if ($err('redirect')) aria-invalid="true" @endif>
-                                <option value="" disabled @selected(trim($thanksPage) === '')>{{ __('form_builder.thanks_page_choose') }}</option>
-                                @foreach ($thanks['options'] as $page)
-                                    <option value="{{ $page['ulid'] }}" @disabled($page['disabled']) @selected(trim($thanksPage) === $page['ulid'])>{{ $page['title'] }}</option>
-                                @endforeach
-                            </select>
+                            @if ($thanks['search'] === null)
+                                <select id="bm-thp" class="field {{ $in }} disabled:opacity-60" wire:model.live="thanksPage" wire:blur="touchThanksPage" @disabled($translating) aria-required="true"
+                                    @if ($thpDescribed = trim(($err('redirect') ? 'bm-thp-e ' : '').($thanks['state'] === 'live' && $thanks['path'] !== null ? 'bm-thp-h' : ''))) aria-describedby="{{ $thpDescribed }}" @endif
+                                    @if ($err('redirect')) aria-invalid="true" @endif>
+                                    <option value="" disabled @selected(trim($thanksPage) === '')>{{ __('form_builder.thanks_page_choose') }}</option>
+                                    @foreach ($thanks['options'] as $page)
+                                        <option value="{{ $page['ulid'] }}" @disabled($page['disabled']) @selected(trim($thanksPage) === $page['ulid'])>{{ $page['title'] }}</option>
+                                    @endforeach
+                                </select>
+                            @else
+                                @include('admin::livewire.forms.partials.thanks-search', ['search' => $thanks['search']])
+                            @endif
                             @if ($err('redirect'))
                                 <x-bs-admin::field-error id="bm-thp-e" class="mt-1.5">{{ $err('redirect') }}</x-bs-admin::field-error>
                             @endif
@@ -394,7 +425,7 @@
                                 </span>
                             @endif
                         @endforeach
-                        <span class="flex items-start gap-2 text-small font-semibold text-text-strong"><span class="mt-0.5 size-4 shrink-0 rounded-sm border border-border-input bg-surface"></span><span class="[overflow-wrap:anywhere]">{{ $consentLabel }} <u>{{ $privacyLabel }}</u> *</span></span>
+                        <span class="flex items-start gap-2 text-small font-semibold text-text-strong"><span class="mt-0.5 size-4 shrink-0 rounded-sm border border-border-input bg-surface"></span><span class="[overflow-wrap:anywhere]">{{ $consentText }} <u>{{ $privacyLabel }}</u> *</span></span>
                         <span class="inline-flex min-h-10 items-center self-start rounded bg-primary px-4.5 font-semibold text-white">{{ $sendLabel }}</span>
                     @endif
                 </div>

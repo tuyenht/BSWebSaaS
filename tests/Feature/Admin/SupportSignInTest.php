@@ -129,6 +129,7 @@ it('signs the staff member in as the chosen member, on record, and tells the own
         ->assertRedirect(route('admin.dashboard'));
 
     $this->assertAuthenticatedAs($editor);
+    expect(session('signed_in_host'))->toBe('a.test');
 
     $entered = AuditLog::query()->where('action', 'support.session.entered')->sole();
     expect($entered->actor_id)->toBe($editor->getKey())
@@ -152,6 +153,17 @@ it('names the staff member and the platform in the owner notice', function (): v
     expect($row['kind'])->toBe('security.support_sign_in')
         ->and(__('notifications.security.support_sign_in', $row['data']))
         ->toContain('Staff support')->toContain('Nền tảng X')->toContain('Sửa menu')->not->toContain(':platform');
+});
+
+it('stores no name for a staff member without one, so each reader reads the words in their own language', function (): void {
+    $owner = supportMember(1, 'owner');
+    $staff = platformStaff('support');
+    $staff->forceFill(['name' => ' '])->save();
+
+    enterSupport($this, supportToken($staff, supportMember(1, 'editor')))->assertStatus(303);
+
+    Notification::assertSentTo($owner, SupportSignInNotification::class,
+        fn (SupportSignInNotification $notice): bool => $notice->toSiteDatabase($owner)['data']['staff'] === '');
 });
 
 it('lets each link work once, within a minute, in the browser it was made for, on its own site', function (string $case): void {
@@ -212,7 +224,7 @@ it('ends a session on a customer\'s own domain with the website\'s sign-in page,
         'site_id' => 1, 'hostname' => 'congty-a.test', 'kind' => 'custom', 'is_primary' => false, 'is_redirect' => false,
         'verified_at' => now(), 'ssl_status' => 'active', 'created_at' => now(), 'updated_at' => now(),
     ]);
-    enterSupport($this, supportToken(platformStaff('support'), $owner, 15))->assertStatus(303);
+    enterSupport($this, supportToken(platformStaff('support'), $owner, 15), host: 'congty-a.test')->assertStatus(303);
 
     $this->travel(16)->minutes();
 
@@ -586,7 +598,7 @@ it('switches only the session\'s language for support staff, never the member\'s
     $owner = supportMember(1, 'owner');
 
     enterSupport($this, supportToken(platformStaff('support'), $owner))->assertStatus(303);
-    $this->get('http://a.test/admin/locale?set=en')->assertRedirect();
+    $this->get('http://a.test/admin/locale?set=en', ['X-Livewire-Navigate' => '1'])->assertRedirect();
 
     expect($owner->fresh()->preferences['locale'] ?? null)->toBeNull()
         ->and(session('locale'))->toBe('en');

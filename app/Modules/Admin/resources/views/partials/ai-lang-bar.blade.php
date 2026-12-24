@@ -16,7 +16,7 @@
      run is sent, with `replace` and the plan's fingerprint of the version (refused once it changed). The wrapper only shares the run's state between the card and the button. --}}
 <div class="contents" wire:key="ai-bar-{{ md5(($aiBar['ask']['note'] ?? '').'|'.$locale) }}" @if ($aiRuns) x-data="{
          aiBusy: false, aiAsking: false, aiAskText: '', aiAskDone: null, aiPending: [], aiStop: false, aiMany: false, aiTitle: '', aiWords: 0, aiTotal: 0, aiDone: 0, aiCharged: 0, aiLeft: null,
-         aiBar: {{ Js::from(['targets' => $aiBar['targets'] ?? [], 'names' => $aiBar['names'] ?? [], 'label' => $aiBar['label'] ?? '', 'many' => $aiBar['many'] ?? false, 'replace' => $aiBar['replace'] ?? false, 'ask' => $aiBar['ask'] ?? [], 'job' => $aiBar['job'] ?? []]) }},
+         aiBar: {{ Js::from(['close' => __('admin.close'), 'targets' => $aiBar['targets'] ?? [], 'names' => $aiBar['names'] ?? [], 'label' => $aiBar['label'] ?? '', 'many' => $aiBar['many'] ?? false, 'replace' => $aiBar['replace'] ?? false, 'ask' => $aiBar['ask'] ?? [], 'job' => $aiBar['job'] ?? []]) }},
          aiNum(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.') },
          aiFill(text, values) { return Object.entries(values).reduce((s, [k, v]) => s.replaceAll(':' + k, v), String(text ?? '')) },
          aiAskBox(text) {
@@ -28,7 +28,7 @@
          aiAskEnd(ok) { this.aiAsking = false; const done = this.aiAskDone; this.aiAskDone = null; if (done) done(ok) },
          aiBack() { this.$nextTick(() => this.$refs.aiBtn && this.$refs.aiBtn.focus()) },
          aiDrop(codes) { this.aiPending = this.aiPending.filter((c) => ! codes.includes(c)) },
-         aiToast(text, error) { $dispatch('bs-toast', error ? { text, icon: 'error', stay: true } : { text }) },
+         aiToast(text, error) { $dispatch('bs-toast', error ? { text, icon: 'error', stay: true, close: this.aiBar.close } : { text }) },
          aiUnit() {
              return this.aiMany
                  ? this.aiFill(this.aiBar.job.unitMany, { done: this.aiDone, total: this.aiTotal, words: this.aiNum(this.aiWords * this.aiTotal) })
@@ -92,7 +92,7 @@
          },
      }" @endif>
     @if ($aiBar['locked'] ?? false)
-        {{-- board 09 #spe-ai-lock: above the bar while the plan gives no AI words, what the assistant does and that the
+        {{-- board 09 #spe-ai-lock: above the bar while the plan gives no AI words and no paid lot is live, what the assistant does and that the
              plan has none; «Xem gói nâng cấp» for a member who manages the website (the platform's support mailbox, as
              every plan lock leads today) --}}
         <div id="spe-ai-lock" role="note" class="flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface-muted px-3 py-2 text-small leading-normal text-text" data-ai-lock-band>
@@ -136,7 +136,7 @@
      opens in this editor with its own link, through the unsaved-changes question, its first field focused. --}}
 <x-bs-admin::lang-bar :langs="$langBar" :manage="$langManage" :focus="$focus" :ai-lines="$aiMarks[$locale]['lines'] ?? []" :busy="$aiRuns">
     @if ($aiBar['locked'] ?? false)
-        {{-- board 09 «Dịch — đang khóa»: the plan gives no AI words; the line under it says so, with «Xem gói
+        {{-- board 09 «Dịch — đang khóa»: the plan gives no AI words and no paid lot is live; the line under it says so, with «Xem gói
              nâng cấp» for a member who manages the website (where a website asks for a higher plan today: the
              platform's support mailbox, as every plan lock does). Pressed, it says why in a message that stays
              until it is closed, with the lock (board 09 SG16) --}}

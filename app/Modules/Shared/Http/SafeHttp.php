@@ -5,17 +5,20 @@ declare(strict_types=1);
 namespace App\Modules\Shared\Http;
 
 use Closure;
-use Illuminate\Http\Client\ConnectionException;
+use ErrorException;
+use GuzzleHttp\Psr7\Exception\MalformedUriException;
+use Illuminate\Http\Client\HttpClientException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 
 /**
  * The SSRF choke point for every request the APP makes to an address it does not own (an image
- * link an admin pasted, a site's own public address for the SEO check). Every hop is validated:
+ * link an admin pasted, a site's own public address for the SEO check, a domain whose certificate is
+ * asked for). Every hop is validated:
  * http(s) only, no private/reserved IPs (literal or DNS-resolved, IPv6 with an IPv4 inside
- * included), the request pinned to the verified IP (CURLOPT_RESOLVE) so a DNS rebind cannot slip
- * past, redirects followed by hand and re-validated, the body streamed so a caller reads only
- * what it needs. Answers of any status come back; what a status means is the caller's business.
+ * included), the connection made only to the verified IP (PinnedTransport), redirects followed by
+ * hand and re-validated, the whole call held to one time and one size, body included. Answers of
+ * any status come back; what a status means is the caller's business.
  *
  * NOT final on purpose, and the resolver is a constructor argument: tests drive the guard (a
  * hostname resolving to a private address, or a public one Http::fake then answers) without real
@@ -25,6 +28,9 @@ class SafeHttp
 {
     public const int MAX_REDIRECTS = 3;
 
+    /** The most of a body that is taken when the caller names no limit. */
+    public const int MAX_BYTES = 10 * 1024 * 1024;
+
     /**
      * @param  (Closure(string): list<string>)|null  $resolver  every A/AAAA answer for a host; real DNS when null
      */
@@ -33,46 +39,34 @@ class SafeHttp
     /**
      * GET with manual redirect handling — every hop re-passes the gate. `$sameHost` refuses a
      * redirect to any other host, to another port, or from https down to http; http → https on the
-     * same host (each on its default port) is fine. `$budget` caps the time of all hops together,
-     * in seconds; each hop is also held to `$timeout`.
+     * same host (each on its default port) is fine.
+     *
+     * Time and size hold for the whole call: `$budget` (`$timeout` when null) covers every hop and
+     * the body, in seconds, and no hop takes longer than `$timeout`. A name lookup counts too but
+     * cannot be cut short: a slow one ends the call as soon as it returns. The body is taken up to
+     * `$maxBytes`, counted unpacked; read it with readUpTo() and the same limit. With 0 only the
+     * status and headers are waited for.
      *
      * @param  array<string, string>  $headers
-     * @return array{response: Response, url: string} the final answer (body unread) and its address
+     * @return array{response: Response, url: string} the final answer and its address
      *
      * @throws SafeHttpException
      */
-    public function get(string $url, array $headers = [], float $timeout = 10, float $connectTimeout = 5, bool $sameHost = false, ?float $budget = null): array
+    public function get(string $url, array $headers = [], float $timeout = 10, float $connectTimeout = 5, bool $sameHost = false, ?float $budget = null, int $maxBytes = self::MAX_BYTES): array
     {
         $started = hrtime(true);
 
         for ($hop = 0; $hop <= self::MAX_REDIRECTS; $hop++) {
-            // Resolve + validate ONCE, then PIN the request to that exact IP (CURLOPT_RESOLVE).
-            // Without pinning, cURL re-resolves the host and a DNS-rebind (TTL 0: public on the
-            // check, private on the fetch) would walk straight past the guard to 169.254.169.254.
+            // Resolved and checked ONCE per hop; the connection then goes to that answer alone.
             $conn = $this->safeConnection($url);
 
-            $hopTimeout = $timeout;
-            if ($budget !== null) {
-                $left = $budget - (hrtime(true) - $started) / 1e9;
-                if ($left <= 0) {
-                    throw new SafeHttpException('fetch_unreachable');
-                }
-                $hopTimeout = min($timeout, $left);
-            }
-
-            try {
-                $response = Http::withOptions([
-                    'allow_redirects' => false,
-                    'stream' => true,
-                    'curl' => [CURLOPT_RESOLVE => ["{$conn['host']}:{$conn['port']}:{$conn['ip']}"]],
-                ])
-                    ->timeout($hopTimeout)->connectTimeout(min($connectTimeout, $hopTimeout))
-                    ->withHeaders($headers)
-                    ->get($url);
-            } catch (ConnectionException) {
-                // A timeout or a refused connection is the address's problem, not a server error.
+            // cURL counts whole milliseconds and takes 0 for "no limit"
+            $left = min($timeout, ($budget ?? $timeout) - (hrtime(true) - $started) / 1e9);
+            if ($left < 0.001) {
                 throw new SafeHttpException('fetch_unreachable');
             }
+
+            $response = $this->send($conn, $url, $headers, $left, min($connectTimeout, $left), $maxBytes);
 
             if ($response->redirect()) {
                 $location = (string) $response->header('Location');
@@ -96,8 +90,24 @@ class SafeHttp
     }
 
     /**
-     * The body up to `$cap` bytes, streamed — a lying Content-Length can never balloon memory — and
-     * whether more was left unread.
+     * The status of the one answer the address itself gives: a redirect is an answer and is not
+     * followed, and no body is taken. For a caller that wants to know whether the address answers at
+     * all, its certificate verified. `$timeout` seconds hold the connection and the answer together; the
+     * name lookup before them is not counted.
+     *
+     * @throws SafeHttpException
+     */
+    public function status(string $url, float $timeout = 10): int
+    {
+        $response = $this->send($this->safeConnection($url), $url, [], $timeout, $timeout, 0);
+        self::discard($response);
+
+        return $response->status();
+    }
+
+    /**
+     * The body up to `$cap` bytes and whether more was left. `$cap` is at most the `$maxBytes` the
+     * answer was asked with: past it the rest was never taken.
      *
      * @return array{0: string, 1: bool}
      */
@@ -125,17 +135,31 @@ class SafeHttp
     }
 
     /**
-     * Every A/AAAA answer for the host from real DNS.
+     * Every A/AAAA answer for the host from real DNS, the A ones first; none when the lookup fails.
+     * The two are asked for one after the other: a name server that fails for one of them leaves the
+     * other's answers standing. The host is asked for as a full name (its closing dot), so the
+     * machine's search list adds no further wait when a name server stays silent.
      *
+     * @param  (Closure(string, int): (list<array<string, mixed>>|false))|null  $query  dns_get_record when null
      * @return list<string>
      */
-    public static function lookup(string $host): array
+    public static function lookup(string $host, ?Closure $query = null): array
     {
+        $query ??= dns_get_record(...);
+        $name = rtrim($host, '.').'.';
+
         $ips = [];
-        foreach (dns_get_record($host, DNS_A + DNS_AAAA) ?: [] as $record) {
-            $ip = $record['ip'] ?? $record['ipv6'] ?? null;
-            if (is_string($ip)) {
-                $ips[] = $ip;
+        foreach ([DNS_A, DNS_AAAA] as $type) {
+            try {
+                $records = $query($name, $type) ?: [];
+            } catch (ErrorException) {
+                continue;    // a DNS fault arrives as a PHP warning
+            }
+            foreach ($records as $record) {
+                $ip = $record['ip'] ?? $record['ipv6'] ?? null;
+                if (is_string($ip)) {
+                    $ips[] = $ip;
+                }
             }
         }
 
@@ -154,13 +178,36 @@ class SafeHttp
     }
 
     /**
+     * One request to an address that passed safeConnection(), and to that address alone.
+     *
+     * @param  array{port: int, ip: string}  $conn
+     * @param  array<string, string>  $headers
+     */
+    private function send(array $conn, string $url, array $headers, float $timeout, float $connectTimeout, int $maxBytes): Response
+    {
+        try {
+            return Http::setHandler(new PinnedTransport($conn['ip'], $conn['port'], $maxBytes))
+                ->withOptions(['allow_redirects' => false])
+                ->timeout($timeout)->connectTimeout($connectTimeout)
+                ->withHeaders($headers)
+                ->get($url);
+        } catch (HttpClientException $e) {
+            // A timeout, a refused connection or an answer cut short is the address's problem,
+            // not a server error.
+            throw new SafeHttpException('fetch_unreachable', previous: $e);
+        } catch (MalformedUriException $e) {
+            throw new SafeHttpException('url_invalid', previous: $e);    // an address no request can be written for
+        }
+    }
+
+    /**
      * Validate http(s) + host, resolve to a single publicly-routable IP, and return the exact
-     * (host, port, ip) the request must be pinned to. EVERY resolved address is checked — a
+     * (port, ip) the request must be pinned to. EVERY resolved address is checked — a
      * hostname that resolves to even one private IP is rejected — and the pinned IP is one of
      * those verified answers. A host is either a plain IP literal or a name: number-like
      * spellings of an address are refused outright.
      *
-     * @return array{host: string, port: int, ip: string}
+     * @return array{port: int, ip: string}
      */
     private function safeConnection(string $url): array
     {
@@ -175,15 +222,15 @@ class SafeHttp
 
         $literal = trim($host, '[]');
         if (filter_var($literal, FILTER_VALIDATE_IP) !== false) {
-            self::assertPublicIp($literal);
+            $this->assertPublicIp($literal);
 
-            return ['host' => $host, 'port' => $port, 'ip' => $literal];
+            return ['port' => $port, 'ip' => $literal];
         }
 
-        // cURL reads a host whose last label is a number (0x7f.0.0.1, 2130706433, 127.1,
-        // 0177.0.0.1) as an IPv4 address and connects to it, ignoring the pin below. No real
-        // hostname ends that way, so it is refused here rather than left to DNS: a resolver that
-        // answered for such a name (a wildcard search domain) would be vouching for loopback.
+        // A host whose last label is a number (0x7f.0.0.1, 2130706433, 127.1, 0177.0.0.1) is another
+        // spelling of an IPv4 address. No real hostname ends that way, so it is refused here rather
+        // than left to DNS: a resolver that answered for such a name (a wildcard search domain)
+        // would be vouching for loopback.
         if (preg_match('/(^|\.)(\d+|0x[0-9a-f]*)\.?$/i', $host) === 1) {
             throw new SafeHttpException('url_invalid');
         }
@@ -193,17 +240,23 @@ class SafeHttp
             throw new SafeHttpException('host_unresolvable');
         }
         foreach ($ips as $ip) {
-            self::assertPublicIp($ip);
+            $this->assertPublicIp($ip);
         }
 
-        return ['host' => $host, 'port' => $port, 'ip' => $ips[0]];
+        return ['port' => $port, 'ip' => $ips[0]];
     }
 
-    private static function assertPublicIp(string $ip): void
+    private function assertPublicIp(string $ip): void
     {
-        if (! self::isPublicIp($ip)) {
+        if (! $this->allowsIp($ip)) {
             throw new SafeHttpException('private_address');
         }
+    }
+
+    /** Whether a request may go to the address. Protected so tests can serve from this machine. */
+    protected function allowsIp(string $ip): bool
+    {
+        return self::isPublicIp($ip);
     }
 
     /** Whether a connection to the address stays on the public internet. */

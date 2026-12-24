@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Support\Ai;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Admin\Support\Settings\ConsentNoticeWords;
 use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiReserve;
 use App\Modules\Shared\Ai\AiSlot;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Support\Cast;
@@ -22,7 +23,7 @@ use Throwable;
  *
  * The words are held and charged as AiSeoRun's are (AiTask::Translate, one slot per language as a job):
  *  - refused with nothing sent and nothing charged: AI off, nothing to translate, more characters than
- *    the block's fields hold (MAX_CHARS), fewer words left this month than the call sends, paused after
+ *    the block's fields hold (MAX_CHARS), fewer words left (the month's and the paid ones) than the call sends, paused after
  *    repeated failures, every slot taken or the same language already running;
  *  - the source words sent are held (AiGateway::reserve) and the words of the texts that came back
  *    are charged (never more than were held) in a savepoint of the request's transaction; a call that
@@ -45,6 +46,15 @@ final readonly class ConsentNoticeAiRun
     public function __construct(private AiGateway $ai, private AiWordQuota $quota) {}
 
     /**
+     * The sentence for a month with too few AI words left: only a member who may buy more
+     * (AiWordsShort::mayBuy()) is told to; anyone else is told whom to ask.
+     */
+    public static function outMessage(): string
+    {
+        return Cast::string(__(AiWordsShort::mayBuy() ? 'admin.int.cn.ai_out' : 'admin.int.cn.ai_out_ask'));
+    }
+
+    /**
      * @param  array<string, string>  $source  the default language's words to translate, by part (none blank)
      * @return Result the translated words by part when `failed` is false and `texts` is not empty
      */
@@ -64,7 +74,7 @@ final readonly class ConsentNoticeAiRun
         $units = max(1, AiWordQuota::words($texts));
         $state = $this->quota->state($this->ai->period());
         if ($state['left'] < $units) {
-            return self::refuse(__('admin.int.cn.ai_out'), $state['left']);
+            return self::refuse(self::outMessage(), $state['left']);
         }
         $siteId = app(CurrentSite::class)->id();
         $paused = $this->ai->pausedFor(AiTask::Translate, $siteId);
@@ -79,9 +89,13 @@ final readonly class ConsentNoticeAiRun
         $reached = false;
         $charged = false;
         try {
-            $held = $this->ai->reserve($slot, $units, $state['limit']);
-            if ($held !== true) {
-                return self::refuse(__('admin.int.cn.ai_paused'));
+            $why = match ($this->ai->reserve($slot, $units, $state['limit'])) {
+                AiReserve::Held => null,
+                AiReserve::Expiring => 'entries.ai.err_expiring',
+                AiReserve::Full, AiReserve::Busy => 'admin.int.cn.ai_paused',
+            };
+            if ($why !== null) {
+                return self::refuse(__($why));
             }
             $reached = true;
             $slot->begin();
@@ -134,7 +148,7 @@ final readonly class ConsentNoticeAiRun
             $slot->release();
         });
 
-        return ['texts' => $out, 'failed' => false, 'left' => max(0, $state['limit'] - $used), 'message' => ''];
+        return ['texts' => $out, 'failed' => false, 'left' => AiWordQuota::charged($state, $used)['left'], 'message' => ''];
     }
 
     /** Records a call that charged nothing, its hold going with it; best effort, as AiSeoRun's. */

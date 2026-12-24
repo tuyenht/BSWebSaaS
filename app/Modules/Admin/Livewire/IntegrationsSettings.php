@@ -8,9 +8,12 @@ use App\Modules\Admin\Livewire\Concerns\RestoresSettingsSection;
 use App\Modules\Admin\Livewire\Concerns\TracksSavedState;
 use App\Modules\Admin\Notifications\TrackingHelpRequestNotification;
 use App\Modules\Admin\Support\SettingsRepository;
+use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Storefront\Tracking\AdPixels;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Storefront\Tracking\SiteIntegrations;
 use App\Modules\Storefront\Tracking\TestEvent;
@@ -24,6 +27,7 @@ use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\SiteVerification;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
@@ -56,7 +60,10 @@ use Livewire\Component;
  * Every tracking tool needs the plan's `tracking.integrations` (off on the free trial): without it a tool
  * is not switched on, given an id, token or address, nor tested, and the website prints none
  * (SiteIntegrations::FEATURE_INTEGRATIONS); a tool may still be switched off, and what was stored while
- * the plan had it stays. The ownership codes and the consent mode stay open on every plan.
+ * the plan had it stays. The ownership codes and the consent mode stay open on every plan. While the
+ * plan lacks it the page says so above the tools, shows each saved tool as paused and leaves them all
+ * out of the summary; «Xem gói nâng cấp» is for the website's owner while the platform invites
+ * upgrades, any other member is told to ask the owner.
  *
  * «Gửi sự kiện thử» on a connected tool checks the SAVED tool through Storefront\Tracking\TestEvent
  * (nothing is written into the customer's account), a few times a minute per member and website.
@@ -175,6 +182,9 @@ final class IntegrationsSettings extends Component
      */
     #[Locked]
     public ?array $undo = null;
+
+    /** Whether the plan has the tools, for what this request draws; not sent to the browser, so it cannot be set there. */
+    private ?bool $allowed = null;
 
     public function boot(): void
     {
@@ -319,7 +329,7 @@ final class IntegrationsSettings extends Component
             default => __('admin.int.test_'.$outcome->value, ['name' => $name]),
         };
         $tone = match (true) {
-            in_array($outcome, [TestEventOutcome::NotPrinted, TestEventOutcome::WaitingConsent], true) => 'info',
+            in_array($outcome, [TestEventOutcome::NotPrinted, TestEventOutcome::WaitingConsent, TestEventOutcome::ConsentOff, TestEventOutcome::NeedsOwnDomain], true) => 'info',
             $outcome->passed() => 'success',
             default => 'error',
         };
@@ -564,7 +574,12 @@ final class IntegrationsSettings extends Component
 
     public function render(): View
     {
+        $paused = ! $this->planAllows();
+        $planOwner = $paused && $this->actingUser()->hasRole('owner');
         $view = view('admin::livewire.integrations-settings', [
+            'paused' => $paused,
+            'planOwner' => $planOwner,
+            'planOffer' => $planOwner && app(UpgradeInvitation::class)->isOn(),
             'changes' => $this->unsavedCount(),
             'stamp' => $this->stampText(),
             'board' => $this->board(),
@@ -577,7 +592,10 @@ final class IntegrationsSettings extends Component
     /**
      * What the page draws from the draft: per tool its state and badges, and the summary column —
      * the data groups collected, the script weight estimate against the 30 KB budget and the hosts
-     * the website lets scripts load from. The weights are the catalog's estimates, as on the board.
+     * the website lets scripts load from. The weights are the catalog's estimates, as on the board. A tool
+     * that also sends from the server leaves the browser when the website's server switch is on, except Meta
+     * Pixel and TikTok Pixel: a page that carries them loads them either way, and they count only there.
+     * Without the plan's tools nothing of theirs runs: a connected one is held, and none is summed.
      *
      * @return array{tools: array<string, array<string, mixed>>, marketingOn: bool, cats: list<string>, kb: int, over: bool, hint: string|null, origins: list<string>, dupGtm: bool}
      */
@@ -587,11 +605,14 @@ final class IntegrationsSettings extends Component
         $shared = false;
         $origins = [];
         $cats = [];
-        $marketingOn = $this->serverSide;   // the server row sends marketing events too
+        $running = $this->planAllows();
+        $serverSide = $running && $this->serverSide;
+        $marketingOn = $serverSide;   // the server row sends marketing events too
         $heavyNow = 0;
         $serverSavings = 0;
+        $printed = null;   // whether the website's pages carry its pixels, asked once and only for one switched on
         $tools = [];
-        if ($this->serverSide) {
+        if ($serverSide) {
             $cats['marketing'] = true;
         }
         foreach (TrackingProviders::all() as $key => $tool) {
@@ -608,9 +629,12 @@ final class IntegrationsSettings extends Component
             $serverRun = $this->serverSide && $tool['server'];
             $strategy = (string) ($this->strategy[$key] ?? TrackingProviders::recommendedStrategy($key) ?? '');
             $token = self::TOKEN_NAMES[$key] ?? null;
+            $held = $connected && ! $running;
+            $connected = $connected && $running;
             $tools[$key] = [
                 'on' => $on,
                 'connected' => $connected,
+                'held' => $held,
                 'needsInput' => $needsInput,
                 'serverRun' => $serverRun,
                 'strategy' => $strategy,
@@ -620,14 +644,18 @@ final class IntegrationsSettings extends Component
                 // «Gửi sự kiện thử», as the board draws it: on every connected tool (none of them is verification-only)
                 'canTest' => $connected,
             ];
-            if (! $on) {
+            if (! $on || ! $running) {
                 continue;
             }
             if ($tool['consent'] !== null) {
                 $cats[$tool['consent']] = true;
                 $marketingOn = $marketingOn || $tool['consent'] === 'marketing';
             }
-            if ($tool['server']) {
+            $pixel = in_array($key, AdPixels::TOOLS, true);
+            if ($pixel && ! ($connected && ($printed ??= $this->consentMode !== 'off' && AdPixels::runsOnMainAddress()))) {
+                continue;
+            }
+            if ($tool['server'] && ! $pixel) {
                 $serverSavings += $tool['kb'];
             }
             $deferrable = ! $tool['heavy'] && TrackingProviders::strategies($key) !== [];
@@ -637,7 +665,7 @@ final class IntegrationsSettings extends Component
             if ($tool['heavy'] && $strategy === 'now') {
                 $heavyNow += $tool['kb'] - 2;
             }
-            if ($serverRun) {
+            if ($serverRun && ! $pixel) {
                 $shared = true;
 
                 continue;
@@ -658,7 +686,7 @@ final class IntegrationsSettings extends Component
                 $origins[$host] = true;
             }
         }
-        if ($this->serverSide) {
+        if ($serverSide) {
             $shared = true;
         }
         if ($shared) {
@@ -925,7 +953,15 @@ final class IntegrationsSettings extends Component
      */
     private function savedTracking(): array
     {
-        $saved = app(SettingsRepository::class)->get('tracking', 'config') ?? [];
+        return self::trackingShape(app(SettingsRepository::class)->get('tracking', 'config'));
+    }
+
+    /**
+     * @param  array<array-key, mixed>|null  $saved
+     * @return array{consent_mode: string, server_side: bool, consent_off_at: string|null}
+     */
+    private static function trackingShape(?array $saved): array
+    {
         $mode = $saved['consent_mode'] ?? null;
         $at = $saved['consent_off_at'] ?? null;
 
@@ -960,6 +996,59 @@ final class IntegrationsSettings extends Component
     private function integrationsAllowed(): bool
     {
         return SiteIntegrations::allowed();
+    }
+
+    /** integrationsAllowed() for drawing the page: opening it reads it with the settings (loadSettings()). */
+    private function planAllows(): bool
+    {
+        if ($this->allowed !== null) {
+            return $this->allowed;
+        }
+        if (! app(CurrentSite::class)->hasId()) {
+            return false;
+        }
+        [$column, $bindings] = SiteIntegrations::allowedColumn();
+
+        return $this->allowed = SiteIntegrations::allowedFrom(DB::scalar("select {$column}", $bindings));
+    }
+
+    private function actingUser(): User
+    {
+        $user = auth()->user();
+        assert($user instanceof User);
+
+        return $user;
+    }
+
+    /**
+     * The two stored settings the page opens with, and in the same statement whether the plan has the
+     * tools (no row stored yet: planAllows() asks on its own).
+     *
+     * @return array{verification: array<array-key, mixed>, tracking: array<array-key, mixed>|null}
+     */
+    private function loadSettings(): array
+    {
+        $this->allowed = null;
+        $query = SiteSetting::query()->select(['id', 'group_name', 'key', 'value']);
+        if (app(CurrentSite::class)->hasId()) {
+            $query->selectRaw(...SiteIntegrations::allowedColumn());
+        }
+        $rows = $query->where(function ($where): void {
+            $where->where(fn ($pair) => $pair->where('group_name', 'storefront')->where('key', 'verification'))
+                ->orWhere(fn ($pair) => $pair->where('group_name', 'tracking')->where('key', 'config'));
+        })->get();
+
+        $first = $rows->first();
+        if ($first !== null) {
+            $this->allowed = SiteIntegrations::allowedFrom($first->getAttribute('integrations_allowed'));
+        }
+        $value = static function (string $group) use ($rows): ?array {
+            $stored = $rows->firstWhere('group_name', $group)?->value;
+
+            return is_array($stored) ? $stored : null;
+        };
+
+        return ['verification' => $value('storefront') ?? [], 'tracking' => $value('tracking')];
     }
 
     /**
@@ -1014,7 +1103,7 @@ final class IntegrationsSettings extends Component
 
     private function load(): void
     {
-        $saved = app(SettingsRepository::class)->get('storefront', 'verification') ?? [];
+        ['verification' => $saved, 'tracking' => $storedTracking] = $this->loadSettings();
         foreach (array_keys(SiteVerification::PROVIDERS) as $provider) {
             $row = $saved[$provider] ?? null;
             $row = is_array($row) ? $row : [];
@@ -1053,7 +1142,7 @@ final class IntegrationsSettings extends Component
         $this->ids[TrackingProviders::WEBHOOK] = '';
         $this->secretSaved[TrackingProviders::WEBHOOK] = isset($rows[TrackingProviders::WEBHOOK]) && $box->webhook() !== null;
 
-        $tracking = $this->savedTracking();
+        $tracking = self::trackingShape($storedTracking);
         $this->consentMode = $tracking['consent_mode'];
         $this->serverSide = $tracking['server_side'];
         $this->rememberSaved();

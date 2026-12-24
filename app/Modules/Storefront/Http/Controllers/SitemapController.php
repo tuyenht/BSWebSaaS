@@ -6,9 +6,14 @@ namespace App\Modules\Storefront\Http\Controllers;
 
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Media\Services\MediaUrlResolver;
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Storefront\Http\Middleware\StorefrontSession;
+use App\Modules\Storefront\Support\RawQuery;
 use App\Modules\Storefront\Support\SitemapRoutes;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Theme\Theming\SiteSeo;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -27,6 +32,9 @@ use Symfony\Component\HttpFoundation\Response;
  * Query Budget, but N+1 is still avoided: one query per file, the checks being correlated
  * subqueries rather than id lists loaded into PHP.
  *
+ * A long file (`cms.sitemap.keep_from`) is kept a few minutes, so a client asking again and again reads the
+ * kept copy; an address with a query string is sent to the plain one, which the edge can keep.
+ *
  * A site whose search settings hide it from Google, or turn the sitemap off, has none: every
  * sitemap address answers 404 (SiteSeo, read without a new query).
  */
@@ -44,18 +52,22 @@ final readonly class SitemapController
         private SitemapRoutes $routes,
         private SiteSeo $seo,
         private MediaUrlResolver $media,
+        private CurrentSite $site,
     ) {}
 
     public function __invoke(Request $request): Response
     {
         abort_unless($this->seo->sitemapOn(), 404);
+        if (($whole = $this->plainAddress($request) ?? $this->kept($request, 0)) !== null) {
+            return $whole;
+        }
         $max = $this->routes->maxUrls();
         $plan = $this->routes->cachedPlan();
 
         if ($plan === null || count($plan) <= 1) {
             $routes = $this->routes->slice(null, $max + 1);
             if (count($routes) <= $max) {
-                return $this->urlset($request, $routes);
+                return $this->urlset($request, $routes, 0);
             }
 
             // The probe proved more than one file; a one-page plan still cached from when the
@@ -66,7 +78,7 @@ final readonly class SitemapController
             }
             if (count($plan) <= 1) {
                 // The site shrank between the two reads: still one file.
-                return $this->urlset($request, array_slice($routes, 0, $max));
+                return $this->urlset($request, array_slice($routes, 0, $max), 0);
             }
         }
 
@@ -82,8 +94,11 @@ final readonly class SitemapController
     public function page(Request $request, string $page): Response
     {
         abort_unless($this->seo->sitemapOn(), 404);
-        $plan = $this->routes->plan();
         $n = (int) $page;
+        if (($whole = $this->plainAddress($request) ?? $this->kept($request, $n)) !== null) {
+            return $whole;
+        }
+        $plan = $this->routes->plan();
 
         // A site that fits in one file has no numbered pages: /sitemap.xml is all of it.
         abort_if(count($plan) <= 1 || $n < 1 || $n > count($plan), 404);
@@ -93,13 +108,14 @@ final readonly class SitemapController
         $routes = $this->routes->slice($plan[$n - 1], $this->routes->maxUrls(), $plan[$n] ?? null);
         abort_if($routes === [], 404);
 
-        return $this->urlset($request, $routes);
+        return $this->urlset($request, $routes, $n);
     }
 
     /**
      * @param  list<array{path: string, locale: string, lastmod: string|null, image: string|null}>  $routes
+     * @param  int  $file  the n of /sitemap-{n}.xml, 0 for /sitemap.xml
      */
-    private function urlset(Request $request, array $routes): Response
+    private function urlset(Request $request, array $routes, int $file): Response
     {
         $base = $this->base($request);
         $xml = '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="'.self::XMLNS.'" xmlns:image="'.self::XMLNS_IMAGE.'">';
@@ -116,7 +132,36 @@ final readonly class SitemapController
             $xml .= '</url>';
         }
 
-        return $this->xml($xml.'</urlset>');
+        $xml .= '</urlset>';
+        if (count($routes) >= Cast::int(config('cms.sitemap.keep_from'), 1000)) {
+            Cache::put($this->keepKey($request, $file), gzencode($xml, 6), Cast::int(config('cms.sitemap.keep_seconds'), 300));
+        }
+
+        return $this->xml($xml);
+    }
+
+    /** A sitemap has one address: with a query string, which no edge keeps, it answers with that address. */
+    private function plainAddress(Request $request): ?Response
+    {
+        return RawQuery::of($request) === '' ? null : redirect()->to($request->url(), 301);
+    }
+
+    /**
+     * The file as it was built within `cms.sitemap.keep_seconds`, when it was long enough to keep. The edge may
+     * not share it: a publish empties the edge, which then takes a freshly built file only.
+     */
+    private function kept(Request $request, int $file): ?Response
+    {
+        $kept = Cache::get($this->keepKey($request, $file));
+        $xml = is_string($kept) ? @gzdecode($kept) : false;
+
+        return is_string($xml) ? $this->xml($xml, ['Cache-Control' => StorefrontSession::PRIVATE]) : null;
+    }
+
+    /** One key a file, however its address was written: the website, the address its links start with, the file's number. */
+    private function keepKey(Request $request, int $file): string
+    {
+        return 'sitemap-file:'.$this->site->id().':'.$file.':'.sha1($this->base($request));
     }
 
     private function base(Request $request): string
@@ -129,8 +174,9 @@ final readonly class SitemapController
         return htmlspecialchars($value, ENT_XML1 | ENT_QUOTES, 'UTF-8');
     }
 
-    private function xml(string $xml): Response
+    /** @param  array<string, string>  $headers */
+    private function xml(string $xml, array $headers = []): Response
     {
-        return response($xml, 200, ['Content-Type' => 'application/xml']);
+        return response($xml, 200, ['Content-Type' => 'application/xml', ...$headers]);
     }
 }

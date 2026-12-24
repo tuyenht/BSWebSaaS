@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Cms\Support;
 
 use App\Modules\Cms\Actions\RecordEntryRevision;
+use App\Modules\Cms\Enums\PageKind;
+use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Models\Entry;
@@ -31,7 +33,7 @@ use Illuminate\Auth\Access\AuthorizationException;
  * delete the change: approving, applying and folding differ exactly there, so each caller decides. Runs in the caller's
  * transaction, after the caller locked the entry row.
  *
- * @phpstan-type AppliedChange array{locales: list<string>, all_locales: bool, translations: list<EntryTranslation>, dropped_media: int, skipped: list<string>}
+ * @phpstan-type AppliedChange array{locales: list<string>, all_locales: bool, translations: list<EntryTranslation>, dropped_media: int, skipped: list<string>, skipped_kind: string|null}
  */
 final readonly class EntryDraftApplier
 {
@@ -44,13 +46,15 @@ final readonly class EntryDraftApplier
         private RouteSync $routes,
         private SiteLocale $siteLocales,
         private EntryCategoryWriter $categories,
+        private PageCap $pages,
     ) {}
 
     /**
      * Apply the change. Strict (approving, applying): content that no longer passes the checks, or
      * a language the site has switched off since, refuses the whole change. Lenient (folding into
      * content that is leaving the website): such a language, or such a category, is skipped and
-     * reported, so taking content offline never fails on it.
+     * reported, so taking content offline never fails on it. `skipped_kind` is the page's kind the change
+     * held and the plan's number of pages left out (PageCap::staysLegal), null when none was.
      *
      * `all_locales` is true when a field every language shares (template, cover, meta, a page's kind, category)
      * changed — the caller then records every language's revision.
@@ -63,6 +67,7 @@ final readonly class EntryDraftApplier
      *
      * @throws EntryDraftRejectedException content_invalid|category_governed|locale_disabled (strict only)
      * @throws AuthorizationException the new category lies outside the actor's limits (strict only)
+     * @throws EntryCapReachedException the change would make one page more than the plan holds (strict, a person acting)
      * @throws RouteConflictException a new address of live content belongs to other content
      */
     public function apply(Entry $entry, EntryDraft $change, bool $lenient = false, ?User $actor = null): array
@@ -81,9 +86,28 @@ final readonly class EntryDraftApplier
         }
 
         $snapshotShared = array_intersect_key($shared, array_flip(self::SNAPSHOT_SHARED));
+        // a legal text the change makes an ordinary page is one more page of the website's own: over the
+        // plan's number a person's approval is refused, and what no person decides now (content leaving the
+        // website, a scheduled time) goes on with the page's kind left as it is, the picked one reported
+        $skippedKind = null;
+        if (array_key_exists('page_kind', $snapshotShared)) {
+            $kind = is_string($snapshotShared['page_kind']) ? PageKind::tryFrom($snapshotShared['page_kind']) : null;
+            if ($lenient || $actor === null) {
+                if ($this->pages->staysLegal($entry, $kind)) {
+                    $skippedKind = ($kind ?? PageKind::Standard)->value;
+                    unset($snapshotShared['page_kind']);
+                }
+            } elseif (($refusal = $this->pages->refusalOfKind($entry, $kind)) !== null) {
+                throw new EntryCapReachedException($refusal);
+            }
+        }
         $sharedChanged = false;
         $written = [];
         $applied = [];
+        // the language whose picture is written (EntryShareImage::setBy); a named one drops the others' own
+        $shareFrom = EntryShareImage::setBy($change);
+        $named = is_string($shared['share_from'] ?? null);
+        $shareGone = false;
         $skipped = [];
         $dropped = 0;
 
@@ -117,8 +141,16 @@ final readonly class EntryDraftApplier
                 continue;
             }
 
+            // a language that writes no picture brings none, so a missing one is not counted
+            $setsShare = $locale === $shareFrom;
+            if (! $setsShare) {
+                $content['og_image_id'] = null;
+            }
+            $picked = $content['og_image_id'];
             [$content, $droppedHere] = $this->writer->withoutMissingMedia($content);
-            $result = $this->writer->write($entry, $locale, $content);
+            $gone = $picked !== null && $content['og_image_id'] === null;
+            $shareGone = $shareGone || $gone;
+            $result = $this->writer->write($entry, $locale, $content, $setsShare, $gone);
 
             if ($entry->status === 'published' && $result['translation']->status !== 'published') {
                 $result['translation']->update(['status' => 'published']);
@@ -131,6 +163,12 @@ final readonly class EntryDraftApplier
             $sharedChanged = $sharedChanged || $result['shared_changed'];
             $written[] = $result['translation'];
             $applied[] = $locale;
+        }
+
+        // set or removed, even to what that language already stored: the other versions drop their own
+        // (a picture that left the library is not a removal)
+        if ($named && ! $shareGone && in_array($shareFrom, $applied, true) && EntryShareImage::clearOthers($entry, (string) $shareFrom)) {
+            $sharedChanged = true;
         }
 
         // The post's address is composed under its primary category: a new category moves every
@@ -148,6 +186,7 @@ final readonly class EntryDraftApplier
             'translations' => $written,
             'dropped_media' => $dropped,
             'skipped' => $skipped,
+            'skipped_kind' => $skippedKind,
         ];
     }
 

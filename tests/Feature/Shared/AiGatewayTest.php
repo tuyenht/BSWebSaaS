@@ -4,6 +4,7 @@ use App\Modules\Admin\Support\Ai\AiAttempt;
 use App\Modules\Admin\Support\Ai\AiUsageLedger;
 use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiHold;
+use App\Modules\Shared\Ai\AiReserve;
 use App\Modules\Shared\Ai\AiSlot;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Contracts\AiUsageBook;
@@ -102,22 +103,22 @@ it('holds a part\'s units only when they fit beside the subscription\'s other ru
     $holds = fn (): array => DB::connection('pgsql_admin')->table('ai_usage_holds')->orderBy('id')->pluck('units', 'site_id')->all();
 
     app(Tenancy::class)->enter(1, function () use ($ai, $a, $b, $holds): void {
-        expect($ai->reserve($a, 60, 100))->toBeTrue()
+        expect($ai->reserve($a, 60, 100))->toBe(AiReserve::Held)
             ->and($a->hold()?->units)->toBe(60)
             ->and($a->hold()?->seconds)->toBe(AiGateway::holdSeconds(AiTask::Translate))
             ->and($holds())->toBe([1 => 60])
             // 60 held by the other part: 50 more do not fit in 100
-            ->and($ai->reserve($b, 50, 100))->toBeFalse()
+            ->and($ai->reserve($b, 50, 100))->toBe(AiReserve::Full)
             ->and($b->hold())->toBeNull()
-            ->and($ai->reserve($b, 40, 100))->toBeTrue();
+            ->and($ai->reserve($b, 40, 100))->toBe(AiReserve::Held);
     });
 
     // a finished part's hold goes with it, and the room is the other website's of the same customer
     app(Tenancy::class)->enter(1, fn () => $a->release());
     $c = $ai->acquire(AiTask::Translate, 2);
     expect($holds())->toBe([1 => 40])
-        ->and(app(Tenancy::class)->enter(2, fn () => $ai->reserve($c, 61, 100)))->toBeFalse()
-        ->and(app(Tenancy::class)->enter(2, fn () => $ai->reserve($c, 60, 100)))->toBeTrue();
+        ->and(app(Tenancy::class)->enter(2, fn () => $ai->reserve($c, 61, 100)))->toBe(AiReserve::Full)
+        ->and(app(Tenancy::class)->enter(2, fn () => $ai->reserve($c, 60, 100)))->toBe(AiReserve::Held);
     app(Tenancy::class)->enter(1, fn () => $b->release());
     app(Tenancy::class)->enter(2, fn () => $c->release());
     expect($holds())->toBe([]);
@@ -130,7 +131,7 @@ it('answers «cannot say» when the book cannot be reached, holding nothing', fu
     $slot = $ai->acquire(AiTask::Translate, 1);
 
     // outside a website context the ledger refuses: the caller refuses as busy
-    expect($ai->reserve($slot, 10, 100))->toBeNull()
+    expect($ai->reserve($slot, 10, 100))->toBe(AiReserve::Busy)
         ->and($slot->hold())->toBeNull();
     $slot->release();
 });
@@ -163,7 +164,7 @@ it('reads the book under the hold lock when given a closure, so a charge made si
         ));
     });
 
-    expect(app(Tenancy::class)->enter(1, fn (): ?bool => $ai->reserve($slot, 50, 100)))->toBeFalse()
+    expect(app(Tenancy::class)->enter(1, fn (): AiReserve => $ai->reserve($slot, 50, 100)))->toBe(AiReserve::Full)
         ->and($slot->hold())->toBeNull()
         ->and(DB::connection('pgsql_admin')->table('ai_usage_holds')->count())->toBe(0);
     $slot->release();
@@ -193,6 +194,11 @@ it('lets a database error while reading the book reach the caller, holding nothi
             throw $e;
         }
 
+        public function refusedByExpiry(AiHold $hold): bool
+        {
+            return false;
+        }
+
         public function settle(AiHold $hold, string $attemptUlid, string $status, int $units, ?string $errorCode = null, ?int $latencyMs = null, int $inputTokens = 0, int $outputTokens = 0, int $costMicroUsd = 0, int $cacheReadTokens = 0, int $cacheWriteTokens = 0): ?int
         {
             return null;
@@ -209,7 +215,7 @@ it('lets a database error while reading the book reach the caller, holding nothi
 
     // waiting too long for another part's hold is «busy», not an error
     $book->state = '55P03';
-    expect($ai->reserve($slot, 10, 100))->toBeNull()
+    expect($ai->reserve($slot, 10, 100))->toBe(AiReserve::Busy)
         ->and($slot->hold())->toBeNull();
     $slot->release();
 });

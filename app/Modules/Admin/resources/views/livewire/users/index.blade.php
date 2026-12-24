@@ -130,8 +130,8 @@
             <x-bs-admin::group-row class="px-2" :groups="array_map(fn (string $k): array => ['key' => $k, 'label' => __('admin.members.ist_'.$k), 'count' => $invCounts[$k] ?? 0], \App\Modules\Admin\Support\Members\InvitationDirectory::STATES)"
                 :active="$state" model="state" :label="__('admin.members.ist_label')" />
         @endif
-        <div class="flex flex-wrap items-center gap-3 pb-3 min-[600px]:px-4 min-[600px]:pt-4">
-            <div class="min-w-0 flex-[1_1_12rem] text-body min-[900px]:max-w-[30em]">
+        <div class="flex flex-wrap items-center gap-3 pb-3 min-[600px]:px-4 min-[600px]:pt-4 min-[900px]:flex-nowrap">
+            <div class="min-w-0 flex-[1_1_12rem] text-body min-[900px]:min-w-45 min-[900px]:flex-[0_1_16.25rem]">
                 <x-bs-admin::search id="members-search" :label="__($onInvites ? 'admin.members.inv_search_label' : 'admin.members.search_label')" :placeholder="__($onInvites ? 'admin.members.inv_search_hint' : 'admin.members.search_hint')"
                     :clear-label="__('admin.members.search_clear')" clear-action="clearSearch" :clear-on="$q !== ''"
                     maxlength="{{ MemberDirectory::SEARCH_MAX }}" wire:model.live.debounce.300ms="search" data-guide="search" />
@@ -142,15 +142,26 @@
                 </div>
             @endif
             @if ($sections !== [])
-                <x-bs-admin::filter-panel opens="dropdown" class="shrink-0 flex-nowrap min-[900px]:ms-auto" :sections="$sections" :label="__('admin.list.filter')"
+                <x-bs-admin::filter-panel opens="dropdown" class="shrink-0 flex-nowrap" :sections="$sections" :label="__('admin.list.filter')"
                     :active="count($groups)" :results="__('admin.members.f_see', ['n' => $num($matched), 'unit' => $unit])" clear="clearGroups" />
             @endif
             @php
                 $sortKeys = $onInvites ? \App\Modules\Admin\Support\Members\InvitationDirectory::SORTS : MemberDirectory::SORTS;
                 $sortOn = $onInvites ? $invSort : $sort;
             @endphp
-            <x-bs-admin::sort-menu :class="$sections === [] ? 'min-[900px]:ms-auto' : ''" :options="array_map(fn (string $k): array => ['key' => $k, 'label' => __('admin.members.sort_'.$k)], $sortKeys)"
+            <x-bs-admin::sort-menu class="min-[900px]:ms-auto" :options="array_map(fn (string $k): array => ['key' => $k, 'label' => __('admin.members.sort_'.$k)], $sortKeys)"
                 :active="$sortOn" :lit="$sortOn !== $sortKeys[0]" set="setSort" />
+            {{-- columns belong to the table form only: the cards always show every field --}}
+            @php
+                $colLocked = $onInvites ? ['col_email', 'col_exp_'.$state] : ['col_name', 'col_roles'];
+                $colOptions = $onInvites
+                    ? ['roles' => 'col_roles', 'by' => 'col_by', 'sent' => 'col_sent']
+                    : ['email' => 'col_email', 'status' => 'col_status'];
+            @endphp
+            <x-bs-admin::cols-menu wire:key="members-cols-{{ $onInvites ? 'invites' : 'members' }}" class="hidden @min-[56.25rem]/lt:block" id="{{ $onInvites ? 'invites-cols' : 'members-cols' }}"
+                :locked="array_map(fn (string $k): string => __('admin.members.'.$k), $colLocked)"
+                :options="array_map(fn (string $k): string => __('admin.members.'.$k), $colOptions)"
+                :selected="$onInvites ? $inviteCols : $memberCols" :model="$onInvites ? 'inviteCols' : 'memberCols'" />
         </div>
 
         <x-bs-admin::filter-status class="-mx-3 -mt-1 mb-2 min-[600px]:mx-1"
@@ -193,7 +204,7 @@
                     <x-bs-admin::button variant="outline" color="secondary" wire:click="$refresh"><x-bs-admin::icon name="ri-refresh" class="size-4" />{{ __('admin.members.retry') }}</x-bs-admin::button>
                 </div>
             @else
-                <x-bs-admin::list kind="facts" data-cols="people" :label="__('admin.members.list_label')">
+                <x-bs-admin::list kind="facts" data-cols="people" data-hide="{{ implode(' ', array_diff(\App\Modules\Admin\Livewire\Users\Index::MEMBER_COLS, $memberCols)) }}" :label="__('admin.members.list_label')">
                     @if ($rows->isNotEmpty())
                         <x-bs-admin::list.head>
                             <x-bs-admin::list.cell head col="chk">
@@ -226,7 +237,7 @@
                                     <x-bs-admin::avatar :name="$member->name" size="md" class="mt-1.5 hidden shrink-0 min-[600px]:inline-flex" />
                                     <div class="min-w-0 flex-1">
                                         <x-bs-admin::list.name>{{ $member->name }}@if ($you) <x-bs-admin::badge color="primary" soft pill class="ms-1 align-middle">{{ __('admin.members.you') }}</x-bs-admin::badge>@endif</x-bs-admin::list.name>
-                                        <p class="list-sub m-0"><span class="list-sub-em">{!! $email($member->email) !!}</span></p>
+                                        <p class="list-sub m-0" data-col="email"><span class="list-sub-em">{!! $email($member->email) !!}</span></p>
                                         <p class="list-line m-0">
                                             <span class="list-sub-em">{!! $email($member->email) !!}</span>
                                             <x-bs-admin::status-pill status="active">{{ $statusLabel }}</x-bs-admin::status-pill>
@@ -351,7 +362,7 @@
                                     <span class="text-body font-medium text-text-strong [overflow-wrap:anywhere]">{{ RoleLabel::for($role) }}</span>
                                     <span class="text-small text-text-muted">{{ $fixed ? __('admin.members.role_fixed') : $describe($role) }}</span>
                                 </label>
-                                <button type="button" class="inline-flex min-h-control-row items-center text-sm font-medium text-primary-text transition-colors hover:underline any-pointer-coarse:min-h-hit" aria-label="{{ __('admin.members.x_more_aria', ['role' => RoleLabel::for($role)]) }}"
+                                <button type="button" class="inline-flex min-h-control-row items-center text-body font-medium text-primary-text transition-colors hover:underline any-pointer-coarse:min-h-hit" aria-label="{{ __('admin.members.x_more_aria', ['role' => RoleLabel::for($role)]) }}"
                                     wire:click="openExplain({{ Js::from($role->name) }})">{{ __('admin.members.x_more') }}</button>
                             </span>
                         </x-bs-admin::option-row>
@@ -519,7 +530,7 @@
                                         <span class="text-body font-medium text-text-strong [overflow-wrap:anywhere]">{{ RoleLabel::for($role) }}</span>
                                         <span class="text-small text-text-muted">{{ $describe($role) }}</span>
                                     </label>
-                                    <button type="button" class="inline-flex min-h-control-row items-center text-sm font-medium text-primary-text transition-colors hover:underline any-pointer-coarse:min-h-hit" aria-label="{{ __('admin.members.x_more_aria', ['role' => RoleLabel::for($role)]) }}"
+                                    <button type="button" class="inline-flex min-h-control-row items-center text-body font-medium text-primary-text transition-colors hover:underline any-pointer-coarse:min-h-hit" aria-label="{{ __('admin.members.x_more_aria', ['role' => RoleLabel::for($role)]) }}"
                                         wire:click="openExplain({{ Js::from($role->name) }})">{{ __('admin.members.x_more') }}</button>
                                 </span>
                             </x-bs-admin::option-row>

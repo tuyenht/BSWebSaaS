@@ -1,6 +1,8 @@
 <?php
 
 use App\Modules\Shared\Contracts\DomainProvisioner;
+use App\Modules\Shared\Http\SafeHttp;
+use App\Modules\Shared\Http\SafeHttpException;
 use App\Modules\Tenancy\Actions\AttachDomain;
 use App\Modules\Tenancy\Actions\CheckDomain;
 use App\Modules\Tenancy\Actions\EnableHttps;
@@ -11,6 +13,7 @@ use App\Modules\Tenancy\Domains\CaddyOnDemandProvisioner;
 use App\Modules\Tenancy\Domains\DnsLookup;
 use App\Modules\Tenancy\Domains\DomainHealth;
 use App\Modules\Tenancy\Domains\HttpsRetries;
+use App\Modules\Tenancy\Domains\OwnershipProof;
 use App\Modules\Tenancy\Domains\UnsecuredDomains;
 use App\Modules\Tenancy\Events\DomainMadePrimary;
 use App\Modules\Tenancy\Events\DomainNeedsAttention;
@@ -27,6 +30,7 @@ use Illuminate\Queue\Jobs\FakeJob;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
@@ -93,6 +97,16 @@ function httpsReason(Closure $run): ?string
     }
 
     return null;
+}
+
+/** Site $siteId attaches the name another site has and proves it: the other site loses it. */
+function takeOver(int $siteId, string $host, FakeDns $dns): void
+{
+    $dns->txt['_site-verification.'.$host] = [app(OwnershipProof::class)->recordValue($siteId, $host)];
+    httpsOnSite($siteId, function () use ($host): void {
+        app(AttachDomain::class)->handle($host);
+        app(CheckDomain::class)->handle($host);
+    });
 }
 
 /** Stands in for the web server: answers what the test says a certificate request does. */
@@ -197,18 +211,58 @@ it('lets a failed domain try again after the wait', function (): void {
     expect($row->ssl_status)->toBe('pending')->and($row->failure_reason)->toBeNull();
 });
 
+/** The provisioner for a domain whose name answers $ips. */
+function certificateProbe(string ...$ips): CaddyOnDemandProvisioner
+{
+    return new CaddyOnDemandProvisioner(new SafeHttp(static fn (string $host): array => array_values($ips)));
+}
+
 it('asks the web server for the certificate with one HTTPS request to the domain', function (): void {
     Http::fake(['https://shop.example/*' => Http::response('', 301, ['Location' => 'https://elsewhere.example/'])]);
 
-    expect((new CaddyOnDemandProvisioner)->ensureCertificate('shop.example'))->toBeNull();   // any answer = the handshake worked
+    expect(certificateProbe('93.184.216.34')->ensureCertificate('shop.example'))->toBeNull();   // any answer = the handshake worked
 
+    Http::assertSentCount(1);
     Http::assertSent(fn ($request): bool => $request->url() === 'https://shop.example/');
+});
+
+it('sends no request for a domain that does not point at the public internet', function (string ...$ips): void {
+    Http::fake();
+    Exceptions::fake();
+
+    expect(certificateProbe(...$ips)->ensureCertificate('shop.example'))->toBe('certificate_not_issued');
+
+    Http::assertNothingSent();
+    Exceptions::assertReported(fn (RuntimeException $e): bool => str_contains($e->getMessage(), 'shop.example') && $e->getPrevious() instanceof SafeHttpException);
+})->with([
+    'a private address' => ['10.0.0.7'],
+    'this machine' => ['127.0.0.1'],
+    'one public answer and one private' => ['93.184.216.34', '192.168.1.5'],
+    'an IPv6 address that carries a private one' => ['::ffff:169.254.169.254'],
+    'no address at all' => [],
+]);
+
+it('sends the request straight to the web server when the platform names one', function (): void {
+    config(['tenancy.custom_domains.tls_endpoint' => 'caddy:443']);
+    $seen = null;
+    Http::fake(function ($request, array $options) use (&$seen) {
+        $seen = [$request->url(), $options['curl'][CURLOPT_CONNECT_TO] ?? null, $options['allow_redirects'] ?? null];
+
+        return Http::response('', 200);
+    });
+
+    expect(certificateProbe()->ensureCertificate('shop.example'))->toBeNull()
+        ->and($seen)->toBe(['https://shop.example/', ['shop.example:443:caddy:443'], false]);
 });
 
 it('reports a certificate that could not be issued', function (): void {
     Http::fake(fn () => throw new ConnectionException('SSL: no alternative certificate subject name matches'));
+    Exceptions::fake();
 
-    expect((new CaddyOnDemandProvisioner)->ensureCertificate('shop.example'))->toBe('certificate_not_issued');
+    expect(certificateProbe('93.184.216.34')->ensureCertificate('shop.example'))->toBe('certificate_not_issued');
+
+    // the log says what the connection itself said
+    Exceptions::assertReported(fn (RuntimeException $e): bool => str_contains((string) $e->getPrevious()?->getPrevious()?->getMessage(), 'no alternative certificate subject name'));
 });
 
 // ── HTTPS on its own, once the name goes live ───────────────────────────────────────────────
@@ -482,8 +536,8 @@ it('gives the connection the whole tls_timeout: the web server holds the handsha
         return Http::response('', 200);
     });
 
-    expect((new CaddyOnDemandProvisioner)->ensureCertificate('shop.example'))->toBeNull()
-        ->and($seen)->toBe(['connect' => 45, 'total' => 45]);
+    expect(certificateProbe('93.184.216.34')->ensureCertificate('shop.example'))->toBeNull()
+        ->and($seen)->toEqual(['connect' => 45, 'total' => 45]);
 });
 
 // ── The first own domain becomes primary ────────────────────────────────────────────────────
@@ -699,6 +753,60 @@ it('holds the name from the first failed try, so another site taking it over wai
 
     $job->assertReleased();
     expect(IssueDomainCertificate::heldUntil('shop.example'))->toBeGreaterThanOrEqual(now()->getTimestamp() + 3500);
+
+    // Another site proves the name is its own; the five minutes between requests are long past.
+    RateLimiter::clear('domain-https:shop.example');
+    takeOver(2, 'shop.example', $this->dns);
+
+    expect(httpsReason(fn () => httpsOnSite(2, fn () => app(EnableHttps::class)->handle('shop.example'))))->toBe('too_many_attempts')
+        ->and(httpsRow('shop.example')->ssl_status)->toBeNull();
+    Queue::assertPushed(IssueDomainCertificate::class, 1);   // the first site's
+});
+
+it('holds the name while the first try still runs, so a takeover meanwhile starts no try of its own', function (?string $outcome, ?string $second): void {
+    $this->freezeTime();
+    liveDomain(1, 'shop.example', $this->dns);
+    httpsOnSite(1, fn () => app(EnableHttps::class)->handle('shop.example'));
+    RateLimiter::clear('domain-https:shop.example');   // a slow queue ran the first try more than five minutes later
+    $seen = new stdClass;
+    app()->instance(DomainProvisioner::class, new class($outcome, $seen, $this->dns) implements DomainProvisioner
+    {
+        public function __construct(private ?string $outcome, private stdClass $seen, private FakeDns $dns) {}
+
+        #[Override]
+        public function ensureCertificate(string $host): ?string
+        {
+            takeOver(2, $host, $this->dns);
+            $this->seen->during = httpsReason(fn () => httpsOnSite(2, fn () => app(EnableHttps::class)->handle($host)));
+
+            return $this->outcome;
+        }
+    });
+
+    app()->call([certificateJob(1), 'handle']);
+
+    expect($seen->during)->toBe('too_many_attempts')
+        ->and(httpsReason(fn () => httpsOnSite(2, fn () => app(EnableHttps::class)->handle('shop.example'))))->toBe($second);
+})->with([
+    'it fails: held for the hour' => ['certificate_not_issued', 'too_many_attempts'],
+    'it gets the certificate: nothing failed, nothing is held' => [null, null],
+]);
+
+it('keeps the name held when the first try broke before it could answer', function (): void {
+    $this->freezeTime();
+    liveDomain(1, 'shop.example', $this->dns);
+    httpsOnSite(1, fn () => app(EnableHttps::class)->handle('shop.example'));
+    app()->instance(DomainProvisioner::class, new class implements DomainProvisioner
+    {
+        #[Override]
+        public function ensureCertificate(string $host): ?string
+        {
+            throw new RuntimeException('killed');
+        }
+    });
+
+    expect(fn () => app()->call([certificateJob(1), 'handle']))->toThrow(RuntimeException::class, 'killed');
+    expect(EnableHttps::waitSeconds('shop.example'))->toBe(3600);
 });
 
 it('stays quiet when an automatic retry fails again', function (): void {

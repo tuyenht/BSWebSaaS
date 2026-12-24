@@ -1,5 +1,6 @@
-{{-- The consent banner (Storefront\Tracking\Consent\ConsentBanner; board c-dong-y-cookie, parts 1–4):
-     the «Cài đặt cookie» dialog, the line that says a refusal was saved and the room that keeps the end
+{{-- The consent banner (Storefront\Tracking\Consent\ConsentBanner; board c-dong-y-cookie, parts 1–4 and 6):
+     the «Cài đặt cookie» dialog, the line that says what was saved (after a refusal,
+     everything allowed, or a choice of groups; the script picks the words) and the room that keeps the end
      of the page clear of the bar. The bar itself is printed hidden right after the skip link
      (theme::partials.consent-bar, with the script that shows it before the first paint). Printed once,
      after the footer, only where the website asks for consent for a tool it switched on;
@@ -10,11 +11,16 @@
      `c` names the website's own parent domain where a refusal also deletes Google's cookies
      (ConsentBanner), only when there is one. `s` marks a platform subdomain, where the script never
      keeps or reads the plain `bs_consent`, even over plain HTTP. `i` marks the cookie notice's preview in the
-     admin, where the script sends nothing and keeps nothing. Prints nothing anywhere else. --}}
+     admin, where the script sends nothing and keeps nothing. `t` marks a website with a pixel switched on, on
+     its own domain: turning ads off deletes the pixels' cookies, on a page that runs none too. `x` names
+     the website's Meta Pixel and TikTok Pixel (AdPixels: id, and whether it loads with the page) and `u`
+     their code (sf-ad-pixels.js), which the script loads only once the visitor allows ads. Prints nothing
+     anywhere else. --}}
 @php
     $sfConsent = app(\App\Modules\Storefront\Tracking\Consent\ConsentBanner::class)->forPage((string) ($lang ?? 'vi'));
     $sfCt = $sfConsent['text'] ?? [];
-    $sfConsentConfig = $sfConsent === null ? '' : json_encode(['l' => $sfConsent['locale'], 'v' => $sfConsent['version'], 'p' => $sfConsent['path'], 'g' => array_keys($sfConsent['groups'])] + ($sfConsent['cleanup'] === [] ? [] : ['c' => $sfConsent['cleanup']]) + ($sfConsent['platform'] ? ['s' => 1] : []) + ($sfConsent['inert'] ? ['i' => 1] : []), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+    $sfPixels = app(\App\Modules\Storefront\Tracking\AdPixels::class)->take($sfConsent['pixels'] ?? []);
+    $sfConsentConfig = $sfConsent === null ? '' : json_encode(['l' => $sfConsent['locale'], 'v' => $sfConsent['version'], 'p' => $sfConsent['path'], 'g' => array_keys($sfConsent['groups'])] + ($sfConsent['cleanup'] === [] ? [] : ['c' => $sfConsent['cleanup']]) + ($sfConsent['platform'] ? ['s' => 1] : []) + ($sfConsent['inert'] ? ['i' => 1] : []) + ($sfConsent['clears'] ? ['t' => 1] : []) + ($sfPixels === [] ? [] : ['x' => $sfPixels, 'u' => \Illuminate\Support\Facades\Vite::asset('resources/js/sf-ad-pixels.js')]), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
 @endphp
 @if ($sfConsent !== null)
 @if ($sfConsent['bar'])
@@ -49,11 +55,11 @@
 @endforeach
     </div>
     <div class="sf-cookie-dlg__foot">
-        <button type="button" class="sf-cookie__btn" data-sf-consent-do="reject">{{ $sfCt['reject_all'] }}</button>
+        <button type="button" class="sf-cookie__btn sf-cookie__btn--link" data-sf-consent-do="reject">{{ $sfCt['reject_all'] }}</button>
         <button type="button" class="sf-cookie__btn sf-cookie__btn--line" data-sf-consent-do="save">{{ $sfCt['save'] }}</button>
-        <button type="button" class="sf-cookie__btn" data-sf-consent-do="accept">{{ $sfCt['accept'] }}</button>
+        <button type="button" class="sf-cookie__btn" data-sf-consent-do="accept">{{ $sfCt['accept_all'] }}</button>
     </div>
 </dialog>
-<div class="sf-cookie-toast" role="status"><span class="sf-cookie-toast__box" hidden>@include('theme::partials.sf-icon', ['name' => 'check', 'size' => 20])<span>{{ $sfCt['saved_none'] }}</span></span></div>
+<div class="sf-cookie-toast{{ ! empty($floatingContact) && $floatingContact['layout'] !== 'vertical' ? ' sf-cookie-toast--dock' : '' }}" role="status"><span class="sf-cookie-toast__box" hidden>@include('theme::partials.sf-icon', ['name' => 'check', 'size' => 20])<span data-all="{{ $sfCt['saved_all'] }}" data-choice="{{ $sfCt['saved_choice'] }}">{{ $sfCt['saved_none'] }}</span></span></div>
 @vite(['resources/js/sf-consent.js'])
 @endif

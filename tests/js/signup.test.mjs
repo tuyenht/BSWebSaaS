@@ -161,3 +161,100 @@ test('step 4a says a lost connection under the bar, keeps asking (waiting longer
     assert.equal(p.reloads(), 0);
     assert.equal(p.live().length, 1);
 });
+
+const TURNSTILE = readFileSync(new URL('../../resources/js/sf-turnstile.js', import.meta.url), 'utf8');
+
+/**
+ * A sign-up form that sends once and carries the bot check, with both of the page's scripts running.
+ * answer() is Cloudflare's: its script loaded, then a token. $sent counts what really left the page.
+ */
+function botForm() {
+    const p = page(`<form method="post" action="/dang-ky" novalidate data-su-once>
+        <input id="email" name="email"><div class="cf-turnstile" data-sitekey="k"></div><button id="go">Gửi</button></form>`);
+    const w = p.dom.window;
+    // the script's «after this event» waits run, its long one (no answer at all) never does here
+    const soon = (fn, ms = 0) => (ms === 0 ? setTimeout(fn, 0) : 0);
+    new w.Function('setTimeout', TURNSTILE)(soon);
+    const sent = [];
+    // on window, after every listener of the page, as the browser's own send comes last
+    w.addEventListener('submit', (e) => {
+        if (!e.defaultPrevented) {
+            sent.push(p.doc.querySelector('[name="cf-turnstile-response"]')?.value ?? '');
+        }
+        e.preventDefault(); // jsdom cannot send a form
+    });
+
+    return {
+        ...p,
+        sent,
+        press: () => p.doc.getElementById('go').click(),
+        /** then() runs the moment the token is there, before the script goes on with a held press. */
+        async answer(then = () => {}) {
+            w.turnstile = {
+                render: (box, { callback }) => {
+                    box.innerHTML = '<input type="hidden" name="cf-turnstile-response" value="token">';
+                    callback('token');
+                    then();
+                },
+            };
+            p.doc.querySelector('script[src^="https://challenges.cloudflare.com/"]').onload();
+            for (let i = 0; i < 5; i++) {
+                await settle();
+            }
+        },
+    };
+}
+
+test('a form pressed before the bot check has answered goes out by itself once it answers, and only once', async () => {
+    const p = botForm();
+    p.press();
+    p.press();
+    await settle();
+    assert.deepEqual(p.sent, [], 'held until the check answers');
+
+    await p.answer();
+    assert.deepEqual(p.sent, ['token']);
+
+    // on its way now: another press sends nothing more
+    p.press();
+    assert.deepEqual(p.sent, ['token']);
+});
+
+test('the 8 seconds a form stays sent are counted from the send that left, not from the press the bot check held', async () => {
+    const p = botForm();
+    p.press();
+    await p.answer();
+    assert.equal(p.sent.length, 1);
+
+    assert.equal(p.live().length, 1, 'the wait of the held press is over');
+    assert.equal(await p.next(), 8000);
+    p.press();
+    assert.equal(p.sent.length, 2);
+});
+
+test('a press that goes out just after the token arrived is not followed by the one held for the check', async () => {
+    const p = botForm();
+    p.press();
+    assert.equal(await p.next(), 8000); // the wait for the check outlived the «sent» mark
+    await p.answer(p.press);
+    assert.deepEqual(p.sent, ['token']);
+    assert.equal(p.doc.getElementById('go').hasAttribute('aria-busy'), false);
+});
+
+test('a press stopped as already sent, just after the token arrived, leaves the held one to go out', async () => {
+    const p = botForm();
+    p.press();
+    await p.answer(p.press);
+    assert.deepEqual(p.sent, ['token']);
+});
+
+test('a browser without requestSubmit sends the held press once too', async () => {
+    const p = botForm();
+    const form = p.doc.querySelector('form');
+    form.requestSubmit = undefined;
+    form.submit = () => p.sent.push('submit()');
+    p.press();
+    await p.answer();
+    p.press();
+    assert.deepEqual(p.sent, ['submit()']);
+});

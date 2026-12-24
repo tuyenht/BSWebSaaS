@@ -1,10 +1,12 @@
 <?php
 
 use App\Modules\Admin\Livewire\Account;
+use App\Modules\Admin\Notifications\SocialLinkedNotification;
 use App\Modules\Admin\Support\OAuthState;
 use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SettingsRepository;
+use App\Modules\Admin\Support\SocialLinkGrant;
 use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\SocialIdentity;
 use App\Modules\Identity\Models\User;
@@ -183,7 +185,9 @@ it('lists linked accounts on the console with «Bỏ liên kết» and a «Liên
     app(Tenancy::class)->enter(1, fn () => grantRole($member, 'editor', ['entries.view']));
     $this->flushSession();
     $site = (string) $this->actingAs($member->fresh())->get('http://a.test/admin/account?tab=linked')->assertOk()->getContent();
-    expect($site)->toContain(e(route('admin.oauth.start', ['provider' => 'google', 'purpose' => 'connect'])));
+    expect($site)->toContain("openDialog('link', 'google')")
+        // the start is reached through the password only, never by a plain link
+        ->not->toContain('/oauth/google/start');
 });
 
 it('puts «Tài khoản của tôi» in the console\'s user menu and «Tùy chọn thông báo» on its notifications page', function (): void {
@@ -364,10 +368,16 @@ function consoleGoogleReady(): void
     app(PlatformSettings::class)->put('oauth_social', 'google', ['client_id' => 'g-app', 'client_secret' => SecretCipher::encrypt('g-secret'), 'enabled' => true]);
 }
 
+/** The grant the account page leaves in the session once the operator's password was right. */
+function consoleLinkGrant(User $operator): array
+{
+    return [SocialLinkGrant::KEY => ['user' => $operator->id, 'provider' => 'google', 'host' => config('tenancy.platform_host'), 'until' => now()->getTimestamp() + 60]];
+}
+
 /** Starts a link on the console as $operator and returns the state sent to the provider. */
 function consoleLinkStart(object $test, User $operator, string $query = ''): string
 {
-    $location = (string) $test->actingAs($operator)->post(consoleUrl('/oauth/google/start'.$query))->headers->get('Location');
+    $location = (string) $test->actingAs($operator)->withSession(consoleLinkGrant($operator))->post(consoleUrl('/oauth/google/start'.$query))->headers->get('Location');
     parse_str((string) parse_url($location, PHP_URL_QUERY), $params);
 
     return (string) ($params['state'] ?? '');
@@ -399,7 +409,7 @@ it('starts a console link only for a signed-in operator, as a link, on the platf
     $this->flushSession();
 
     $operator = consoleOperator();
-    $this->actingAs($operator)->post(consoleUrl('/oauth/google/start?purpose=login'))
+    $this->actingAs($operator)->withSession(consoleLinkGrant($operator))->post(consoleUrl('/oauth/google/start?purpose=login'))
         ->assertRedirectContains('accounts.google.com/o/oauth2/v2/auth')
         ->assertRedirectContains('client_id=g-app')
         ->assertRedirectContains('code_challenge_method=S256');
@@ -443,7 +453,58 @@ it('links the account to the signed-in operator and comes back to the console\'s
     // the code was exchanged with the platform's shared app, never a website's own
     Http::assertSent(fn ($request): bool => str_contains($request->url(), 'oauth2.googleapis.com')
         && $request['client_id'] === 'g-app' && $request['client_secret'] === 'g-secret');
-    $this->actingAs($operator)->get((string) $back)->assertOk()->assertSee(__('admin.account.linked_done'));
+    $this->actingAs($operator)->get((string) $back)->assertOk()
+        ->assertSee(__('admin.account.linked_done_staff'))->assertDontSee(__('admin.account.linked_done'));
+});
+
+it('promises the operator no signing in by a linked account', function (): void {
+    consoleGoogleReady();
+
+    $this->actingAs(consoleOperator())->get(consoleUrl('/account?tab=linked'))->assertOk()
+        ->assertSee(__('admin.account.linked_intro_staff'))->assertDontSee(__('admin.account.linked_intro'))
+        ->assertSee(__('admin.account.linked_meta_no_staff', ['provider' => 'Google']))->assertDontSee(__('admin.account.linked_meta_no', ['provider' => 'Google']))
+        ->assertDontSee(__('admin.account.linked_auto'));
+});
+
+it('starts the console\'s link once the operator\'s password was right, and promises a notice by email only', function (): void {
+    consoleGoogleReady();
+    $operator = consoleOperator();
+    RateLimiter::clear('confirm-identity:'.$operator->id);
+
+    $page = consoleAccountPage($operator)->set('tab', 'linked')->call('openDialog', 'link', 'google')
+        ->assertSee(__('admin.account.dlg_link_body_console'))->assertDontSee(__('admin.account.dlg_link_body'));
+    $page->set('confirmPassword', 'sai')->call('linkProvider')->assertNotDispatched('account-link-start');
+    expect(session()->has(SocialLinkGrant::KEY))->toBeFalse();
+
+    $page->set('confirmPassword', 'old-password-123')->call('linkProvider')
+        ->assertDispatched('account-link-start', provider: 'google')->assertNoRedirect()->assertSet('dialogOpen', false);
+    expect(session(SocialLinkGrant::KEY))->toMatchArray(['user' => $operator->id, 'provider' => 'google', 'host' => config('tenancy.platform_host')]);
+});
+
+it('tells the operator of a console link by mail only, with no word of signing in by it', function (): void {
+    consoleGoogleReady();
+    Http::fake([
+        'oauth2.googleapis.com/*' => Http::response(['access_token' => 'at']),
+        'openidconnect.googleapis.com/*' => Http::response(['sub' => 'g-op', 'email' => 'op@gmail.example', 'email_verified' => true]),
+    ]);
+    Notification::fake();
+    $operator = consoleOperator();
+    $state = consoleLinkStart($this, $operator);
+    $this->get(consoleCallback('code=the-code&state='.urlencode($state)))->assertRedirectContains('oauth=connected');
+
+    Notification::assertSentToTimes($operator, SocialLinkedNotification::class, 1);
+    Notification::assertSentTo($operator, SocialLinkedNotification::class, function (SocialLinkedNotification $notice, array $channels) use ($operator): bool {
+        foreach (['vi', 'en', 'ja', 'zh'] as $locale) {
+            app()->setLocale($locale);
+            [$told, $todo] = $notice->toMail($operator)->introLines;
+            expect($told)->toContain('Google')->not->toContain('social_linked')->not->toContain(':at')
+                ->and($todo)->toBe(__('notifications.mail.social_linked_action_staff'))->not->toContain('social_linked');
+        }
+        app()->setLocale('vi');
+        expect($notice->toMail($operator)->introLines[0])->toContain('đã được liên kết với tài khoản của bạn lúc')->not->toContain('đăng nhập');
+
+        return $channels === ['mail'] && $notice->tenantSiteId === null;
+    });
 });
 
 it('links nothing when the consent comes back to someone other than the operator who started it', function (): void {

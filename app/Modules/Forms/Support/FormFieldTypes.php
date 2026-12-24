@@ -23,7 +23,8 @@ use Illuminate\Validation\Rule;
  * validation (jsonb), all optional: {"max_length": n} (text kinds), {"min": n, "max": n} (number),
  * {"max_choices": n} (checkboxes), {"not_past": true} (date).
  * A file field («Tệp đính kèm»): options {"accept": "cad"|"cv"|"img"} (LeadFileKinds::KINDS, the
- * board's three fixed kinds; the visitor never types extensions), validation {"max_files": 1..5}.
+ * board's three fixed kinds; the visitor never types extensions), validation {"max_files": 1..5} and, for a CV
+ * only, {"keep_months": 1|3|6|12} (CvKeepingPeriod).
  * Its answer is never kept in the lead's data: each file sent becomes a row of
  * form_submission_files (SubmitForm → StoreLeadFile), and the rules here only ask that what was
  * sent under its name is files.
@@ -81,6 +82,9 @@ final class FormFieldTypes
      */
     private const int UPLOADS_CAP = 20;
 
+    /** The longest text put back in a field that takes no free text (a number, a day, one choice, a tick). */
+    private const int KEPT_SHORT = 255;
+
     /** A number answer: at most 15 digits before the point and 6 after — never an exponent. */
     private const string NUMBER_PATTERN = '/^-?\d{1,15}(\.\d{1,6})?$/D';
 
@@ -97,14 +101,16 @@ final class FormFieldTypes
     /**
      * Whether a visitor can answer this field: a type the block draws, under a usable key, and a
      * choice field with at least one choice (with none it could never be answered — a required
-     * one would make the whole form impossible to send). A field that fails is neither shown nor kept.
+     * one would make the whole form impossible to send); a file field with a kind the website takes, and a
+     * CV field with a keeping period to tell its sender. A field that fails is neither shown nor kept.
      */
     public static function isCollectable(FormField $field): bool
     {
         return in_array($field->type, self::DRAWN_TYPES, true)
             && self::isUsableKey($field->key)
             && (! self::isChoice($field->type) || self::choiceValues($field) !== [])
-            && ($field->type !== self::FILE || in_array(self::fileKind($field), self::fileKinds(), true));
+            && ($field->type !== self::FILE || in_array(self::fileKind($field), self::fileKinds(), true))
+            && ($field->type !== self::FILE || self::fileKind($field) !== CvKeepingPeriod::KIND || CvKeepingPeriod::of($field) !== null);
     }
 
     /**
@@ -240,6 +246,34 @@ final class FormFieldTypes
         }
 
         return [$field->key.'.*' => ['string', 'distinct', Rule::in(self::choiceValues($field))]];
+    }
+
+    /**
+     * What of an answer goes back into its field after a refused send: the picks that are choices of the field, or
+     * one text of at most keptText() characters. Null for a file (a browser never takes one back) and for a value the
+     * field cannot show.
+     *
+     * @return string|list<string>|null
+     */
+    public static function keptAnswer(FormField $field, mixed $value): string|array|null
+    {
+        if ($field->type === self::FILE) {
+            return null;
+        }
+        if ($field->type === 'checkboxes') {
+            return is_array($value) ? array_values(array_filter(self::choiceValues($field), fn (string $choice): bool => in_array($choice, $value, true))) : null;
+        }
+
+        return self::keptText($value, isset(self::MAX_LENGTH[$field->type]) ? self::maxLength($field->type, Cast::arr($field->validation)) : self::KEPT_SHORT);
+    }
+
+    /**
+     * One typed text as it goes back into a field that takes $max characters: up to twice that, so a text that is too
+     * long comes back whole enough to be shortened.
+     */
+    public static function keptText(mixed $value, int $max): ?string
+    {
+        return is_scalar($value) ? mb_substr((string) $value, 0, $max * 2) : null;
     }
 
     /**

@@ -9,10 +9,13 @@ use App\Modules\Admin\Support\AccountPasskeys;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\EmailChange;
 use App\Modules\Admin\Support\EmailOtp;
+use App\Modules\Admin\Support\PassedFirstStep;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\SiteTime;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\View\View;
@@ -41,24 +44,34 @@ final class EmailOtpChallenge extends Component
 
     public string $code = '';
 
-    /** What the last "Gửi lại mã" did: 'sent' (said in a toast), 'wait' or '' (none). The view words the wait, so it follows a language switch. */
+    /** What the last send did: 'sent' (said in a toast), 'wait' (a code went out moments ago), 'cap' (an hourly cap is full) or '' (none). The view words it, so it follows a language switch. */
     public string $resent = '';
 
     /** Whether a code went out for this sign-in: step one sends none to a member with a passkey for this host. */
     #[Locked]
     public bool $codeSent = true;
 
+    /** Unix time from which a code can be mailed again after an hourly cap refused one; 0 when the last one went out. */
+    #[Locked]
+    public int $capUntil = 0;
+
     public function mount(): mixed
     {
-        if (! session()->has('2fa.user_id')) {
+        $user = PassedFirstStep::member();
+        if ($user === null) {
             return $this->redirectRoute(AdminPlane::prefix().'.login', navigate: false);
         }
-        if ($this->usesAuthenticator(User::find(session('2fa.user_id')))) {
+        if ($this->usesAuthenticator($user)) {
             return $this->toAuthenticatorStep();
         }
 
         $this->preparePasskey();
         $this->codeSent = ! $this->hasPasskey();
+        // step one asked for a code and an hourly cap stopped it: say so, not «vừa gửi»; a cap that has
+        // lifted since holds nothing back any more
+        $held = PassedFirstStep::codeHeldUntil();
+        $this->capUntil = $held > now()->getTimestamp() ? $held : 0;
+        $this->resent = $this->capUntil > 0 ? 'cap' : '';
 
         return null;
     }
@@ -68,10 +81,10 @@ final class EmailOtpChallenge extends Component
         return true;
     }
 
-    /** The code way of a passkey holder starts with «Gửi mã 6 số tới …» until a code went out. */
+    /** The code way of a passkey holder starts with «Gửi mã 6 số tới …» until a code went out or an hourly cap refused one. */
     protected function codeFocusId(): string
     {
-        return $this->codeSent || ! $this->passkeyReady() ? 'code' : 'step2-send';
+        return $this->codeSent || ! $this->passkeyReady() || PassedFirstStep::codeHeldUntil() !== 0 ? 'code' : 'step2-send';
     }
 
     /** No passkey way here after all (a browser without passkeys, or none left): the code goes out now. */
@@ -90,7 +103,7 @@ final class EmailOtpChallenge extends Component
 
     /**
      * Sends the first code of this sign-in. A code still outstanding (sent within the cooldown) is
-     * the one to type; an hourly cap says wait. $quiet: sent because the passkey way closed, which
+     * the one to type; an hourly cap says from when, over the code's field and «Gửi lại mã». $quiet: sent because the passkey way closed, which
      * the screen's line already says, so no toast.
      */
     private function sendFirstCode(bool $quiet): mixed
@@ -98,8 +111,8 @@ final class EmailOtpChallenge extends Component
         if ($this->phase !== 'code' || $this->codeSent) {
             return null;
         }
-        $user = User::find(session('2fa.user_id'));
-        if (! $user instanceof User) {
+        $user = PassedFirstStep::member();
+        if ($user === null) {
             return $this->redirectRoute(AdminPlane::prefix().'.login', navigate: false);
         }
         if ($this->usesAuthenticator($user)) {
@@ -114,12 +127,13 @@ final class EmailOtpChallenge extends Component
             return null;
         }
         if (! $otp->send($user)) {
-            $this->resent = 'wait';
+            $this->notSent($user);
+            $this->focusField($this->codeFocusId());
 
             return null;
         }
 
-        $this->codeSent = true;
+        $this->noteSent();
         $this->resent = '';
         if (! $quiet) {
             $this->dispatch('bs-toast', text: __('auth.step2_sent_toast', ['email' => EmailChange::mask($user->email, '•••')]));
@@ -134,9 +148,9 @@ final class EmailOtpChallenge extends Component
      * the app on is asked for it however they reached this step: a code mailed to the inbox must
      * never replace it (that inbox may be exactly what was taken, e.g. with a Google account).
      */
-    private function usesAuthenticator(mixed $user): bool
+    private function usesAuthenticator(User $user): bool
     {
-        return $user instanceof User && $user->two_factor_confirmed_at !== null;
+        return $user->two_factor_confirmed_at !== null;
     }
 
     private function toAuthenticatorStep(): mixed
@@ -154,17 +168,17 @@ final class EmailOtpChallenge extends Component
         // one message at a time: the last try's line goes
         $this->resetErrorBag();
         // a code that cannot be one is said so, and costs no try
-        if (preg_match('/^\d{6}$/', (string) preg_replace('/\s+/', '', $this->code)) !== 1) {
-            $this->addError('code', __('auth.step2_err_format'));
+        $typed = (string) preg_replace('/\s+/', '', $this->code);
+        if (preg_match('/^\d{6}$/', $typed) !== 1) {
+            // nothing typed because none was mailed: say how to get one
+            $this->addError('code', __($typed === '' && $this->noCode(PassedFirstStep::member()) ? 'auth.step2_hint_email_none' : 'auth.step2_err_format'));
             $this->focusField('code');
 
             return null;
         }
 
-        $user = User::find(session('2fa.user_id'));
-        if (! $user instanceof User) {
-            session()->forget('2fa.user_id');
-
+        $user = PassedFirstStep::member();
+        if ($user === null) {
             return $this->redirectRoute(AdminPlane::prefix().'.login', navigate: false);
         }
         if ($this->usesAuthenticator($user)) {
@@ -172,18 +186,27 @@ final class EmailOtpChallenge extends Component
         }
 
         // Defense in depth: never authenticate a non-operator on the platform plane, even if a
-        // 2fa.user_id were somehow staged. The login gate already rejects them and host-only session
-        // cookies isolate the planes; this enforces the operator-only rule at the point Auth::login
-        // happens, so the invariant survives any future change to session-cookie scope.
+        // first step were somehow staged. The login gate already rejects them and a passed first step
+        // holds only on its own host (PassedFirstStep); this enforces the operator-only rule at the
+        // point Auth::login happens, whatever changes there.
         if (AdminPlane::isPlatform() && ! app(PlatformAccess::class)->isOperator($user)) {
-            session()->forget('2fa.user_id');
+            PassedFirstStep::end();
 
             return $this->redirectRoute(AdminPlane::prefix().'.login', navigate: false);
         }
 
+        $rlKey = self::verifyKey($user);
+        // A cap held the code back and no earlier one still works: say how to get one. No code is checked
+        // here, so no try is counted; someone out of tries still gets the wait below.
+        if ($this->noCode($user) && ! RateLimiter::tooManyAttempts($rlKey, self::ATTEMPTS)) {
+            $this->addError('code', __('auth.step2_hint_email_none'));
+            $this->focusField('code');
+
+            return null;
+        }
+
         // Each try is counted before its code is checked (an atomic increment), so codes sent side
         // by side get no more than ATTEMPTS checks between them; a right code clears the count.
-        $rlKey = self::verifyKey($user);
         if (RateLimiter::hit($rlKey, self::DECAY) > self::ATTEMPTS) {
             // Hard cap: burn the code so it can't be brute-forced — a fresh one is required.
             app(EmailOtp::class)->invalidate($user);
@@ -209,8 +232,7 @@ final class EmailOtpChallenge extends Component
 
         RateLimiter::clear($rlKey);
         // A Google/Facebook sign-in that reached this step: the log says which one.
-        $via = Cast::string(session()->pull('2fa.via'));
-        session()->forget('2fa.user_id');
+        $via = PassedFirstStep::finish();
         Auth::login($user);
         session()->regenerate();
         Audit::record('auth.login.succeeded', [
@@ -233,7 +255,12 @@ final class EmailOtpChallenge extends Component
         if ($this->phase !== 'code') {
             return;
         }
-        $user = User::find(session('2fa.user_id'));
+        $user = PassedFirstStep::member();
+        if ($user === null) {
+            $this->redirectRoute(AdminPlane::prefix().'.login', navigate: false);
+
+            return;
+        }
         if ($this->usesAuthenticator($user)) {
             $this->toAuthenticatorStep();
 
@@ -242,7 +269,7 @@ final class EmailOtpChallenge extends Component
 
         // Locked out after too many wrong codes: a new code would be refused until the wait is over,
         // so none is sent; the wait stays on screen instead of a "sent" that cannot be used.
-        if ($user instanceof User && RateLimiter::tooManyAttempts(self::verifyKey($user), self::ATTEMPTS)) {
+        if (RateLimiter::tooManyAttempts(self::verifyKey($user), self::ATTEMPTS)) {
             $this->resent = '';
             $this->resetErrorBag();
             $this->addError('code', __('auth.otp_locked', ['seconds' => max(1, RateLimiter::availableIn(self::verifyKey($user)))]));
@@ -251,15 +278,14 @@ final class EmailOtpChallenge extends Component
             return;
         }
 
-        // canResend = the cooldown gate; send() returns false when an hourly abuse cap is hit. Either
-        // way the user sees the same "wait" message (no signal about which limit stopped them).
-        if ($user instanceof User && app(EmailOtp::class)->canResend($user) && app(EmailOtp::class)->send($user)) {
+        // canResend = the cooldown gate; send() returns false when an hourly abuse cap is hit, and the
+        // screen then says from when a code can go out again (never which cap stopped it).
+        if (app(EmailOtp::class)->canResend($user) && app(EmailOtp::class)->send($user)) {
             // The old code no longer counts: empty the field and drop its error so only the new
             // code's notice shows, then put the cursor there for the code from the new email.
             $this->reset('code');
             $this->resetErrorBag();
-            $this->resent = 'sent';
-            $this->codeSent = true;
+            $this->noteSent();
             $this->dispatch('bs-toast', text: __('auth.step2_resent_toast', ['email' => EmailChange::mask($user->email, '•••')]));
             $this->focusField('code');
 
@@ -268,8 +294,66 @@ final class EmailOtpChallenge extends Component
 
         // One message at a time: the wait replaces the last wrong-code line (the code stays, selected).
         $this->resetErrorBag();
-        $this->resent = 'wait';
-        $this->focusField('code');
+        $shown = $this->capUntil > now()->getTimestamp();
+        $this->notSent($user);
+        // the cap's line was already on the screen: the toast shows that the press was answered
+        $capText = $shown ? $this->capView($user)['capText'] : null;
+        if ($capText !== null) {
+            $this->dispatch('bs-toast', text: $capText);
+        }
+        // with the cap lifted a passkey holder is back at «Gửi mã 6 số tới …», with no field to go to
+        $this->focusField($this->codeFocusId());
+    }
+
+    /** A code went out: nothing holds the next one back but the short wait. */
+    private function noteSent(): void
+    {
+        $this->codeSent = true;
+        $this->capUntil = 0;
+        $this->resent = 'sent';
+        PassedFirstStep::holdCode(0);
+    }
+
+    /** No code went out: a full hourly cap says from when one can, else one went out moments ago. */
+    private function notSent(User $user): void
+    {
+        $this->capUntil = app(EmailOtp::class)->opensAt($user);
+        $this->resent = $this->capUntil > 0 ? 'cap' : 'wait';
+        PassedFirstStep::holdCode($this->capUntil);
+    }
+
+    /**
+     * The sentence of a full hourly cap while it holds, whether the last code asked for did not go out
+     * ($codeHeld: the screen then keeps «Gửi lại mã», not the first send), and whether no code is there to
+     * type because of it (still so once the cap has lifted, until one goes out). Shown only to someone
+     * whose first step passed, so it tells a stranger nothing about an account.
+     *
+     * @return array{capText: ?string, codeHeld: bool, noCode: bool}
+     */
+    private function capView(?User $user): array
+    {
+        if ($user === null || PassedFirstStep::codeHeldUntil() === 0) {
+            return ['capText' => null, 'codeHeld' => false, 'noCode' => false];
+        }
+
+        $noCode = $this->noCode($user);
+        $left = $this->capUntil - now()->getTimestamp();
+        $opens = app(SiteTime::class)->forDisplay(CarbonImmutable::createFromTimestampUTC($this->capUntil));
+
+        return [
+            'capText' => $left <= 0 ? null : Cast::string(__($noCode ? 'auth.step2_cap_none' : 'auth.step2_cap_stands', [
+                'time' => (string) $opens?->format('H:i'),
+                'minutes' => (int) ceil($left / 60),
+            ])),
+            'codeHeld' => true,
+            'noCode' => $noCode,
+        ];
+    }
+
+    /** The last code asked for did not go out, and no earlier one can still be used. */
+    private function noCode(?User $user): bool
+    {
+        return $user !== null && PassedFirstStep::codeHeldUntil() !== 0 && ! app(EmailOtp::class)->outstanding($user);
     }
 
     private static function verifyKey(User $user): string
@@ -279,8 +363,8 @@ final class EmailOtpChallenge extends Component
 
     public function render(): View
     {
-        $user = $this->phase === 'code' ? User::find(session('2fa.user_id')) : null;
-        $view = view('admin::livewire.email-otp-challenge', $this->stepTwoView($user instanceof User ? $user : null));
+        $user = $this->phase === 'code' ? PassedFirstStep::member() : null;
+        $view = view('admin::livewire.email-otp-challenge', [...$this->stepTwoView($user), ...$this->capView($user)]);
         $view->title(__('auth.step2_title'));
 
         return $view;

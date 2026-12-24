@@ -90,6 +90,8 @@ final class FeatureRegistry
             // (invitations, domain notices) are held back to the next day only past ten times this
             // (config mail.quota.abuse_multiplier); security mails and contact-form notices are never
             // held, and mail through the website's own outbox is counted, never limited (MailQuotaGate).
+            // An invitation always leaves through the shared outbox: for it, a value under the default
+            // here counts as the default.
             'mail.platform_daily' => ['name' => 'Số thư qua hộp thư chung mỗi ngày', 'kind' => 'limit', 'default' => 30, 'scope' => 'site'],
             // AI words per calendar month (Asia/Ho_Chi_Minh), one pool shared by all the customer's
             // websites (ai_usage_monthly). A plan's value is what one purchased plan brings (owner
@@ -126,12 +128,17 @@ final class FeatureRegistry
             // plan built from the sales catalog carries its included images (PlanComposition).
             'ai.images_monthly' => ['name' => 'Số ảnh AI mỗi tháng', 'kind' => 'limit', 'default' => 0, 'scope' => 'tenant', 'pooled' => self::AI_PER_WEBSITE],
             // The features below are sold through the sales catalog (billing-catalog.json) and, all but
-            // forms.attachments and sections.legal_documents, declared only: no code reads them yet. Customers from before
+            // forms.attachments, the sections.* keys, module.catalog and site.pages_max, declared only: no
+            // code reads them yet. Customers from before
             // them keep what they used freely (billing:keep-existing-features writes it for their plans
             // and for websites with no plan) before any code starts checking one.
-            // Pages of its own a website may have (the one-page site: 1; the multi-page site: 30).
+            // Pages of its own a website may have (the one-page site: 1; the multi-page site: 30): PageCap says
+            // which count and refuses a new one over it, while config('tenancy.writes_by_plan') is on (off as shipped).
             'site.pages_max' => ['name' => 'Số trang riêng tối đa', 'kind' => 'limit', 'default' => 1, 'scope' => 'site'],
-            // The content sections a website may run.
+            // The content sections a website may write in (PlanWrites::SECTIONS says which section each decides): while
+            // config('tenancy.writes_by_plan') is on, a website without one keeps and reads its posts, takes
+            // them offline and deletes them, and adds, changes and publishes none (Cms SectionWrites). What the
+            // website shows is not decided by them yet.
             'sections.news' => ['name' => 'Mục Tin tức', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
             'sections.services' => ['name' => 'Mục Dịch vụ', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
             'sections.projects' => ['name' => 'Mục Dự án, công trình', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
@@ -142,7 +149,8 @@ final class FeatureRegistry
             // customer used it before and billing:keep-existing-features keeps nothing for it.
             'sections.legal_documents' => ['name' => 'Mục Văn bản, quy định', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
             // The products module and the contact forms with their inbox, as sold (the modules' own keys in
-            // ModuleCatalog still decide what the admin shows).
+            // ModuleCatalog still decide what the admin shows). Products: while config('tenancy.writes_by_plan')
+            // is on, a website without them keeps and reads what it has and adds or changes none (PlanWrites).
             'module.catalog' => ['name' => 'Sản phẩm', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
             'module.contacts' => ['name' => 'Biểu mẫu và hộp thư khách', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
             // The floating contact buttons and support bar.

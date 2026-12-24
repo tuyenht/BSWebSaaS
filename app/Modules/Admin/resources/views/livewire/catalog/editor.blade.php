@@ -75,7 +75,7 @@
         @endunless
         @if (count($langBar) > 1)
             {{-- The language bar (board 09) with «Dịch sang N ngôn ngữ» / «Dịch bản X», or «Dịch — đang khóa» while
-                 the plan gives no AI words; a version opens with its name field focused. --}}
+                 the plan gives no AI words and no paid lot is live; a version opens with its name field focused. --}}
             @include('admin::partials.ai-lang-bar', ['focus' => 'catalog-name', 'planOn' => $mayOpenSettings, 'glyph' => 'size-[1.15em] shrink-0'])
         @endif
         <div class="grid min-w-0 items-start gap-4 @min-[64rem]:grid-cols-3"
@@ -352,8 +352,8 @@
                                 <x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $glyph }}" /><span>{{ __('catalog.ed.video_stored_no_image') }}</span>
                             </p>
                         @endif
-                        @error('imageMediaIds') <p class="mt-1 text-sm text-danger-text">{{ $message }}</p> @enderror
-                        @error('imageMediaIds.*') <p class="mt-1 text-sm text-danger-text">{{ $message }}</p> @enderror
+                        @error('imageMediaIds') <p class="mt-1 text-body text-danger-text">{{ $message }}</p> @enderror
+                        @error('imageMediaIds.*') <p class="mt-1 text-body text-danger-text">{{ $message }}</p> @enderror
                     </div>
                 </section>
 
@@ -475,7 +475,7 @@
                                 @endif
                             </div>
                         @endif
-                        @error('description') <p class="mt-1 text-sm text-danger-text">{{ $message }}</p> @enderror
+                        @error('description') <p class="mt-1 text-body text-danger-text">{{ $message }}</p> @enderror
                     </div>
                 </section>
 

@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Livewire\Concerns;
 use App\Modules\Admin\Support\Ai\AiTranslatable;
 use App\Modules\Admin\Support\Ai\AiTranslationRun;
 use App\Modules\Admin\Support\Ai\AiWordQuota;
+use App\Modules\Admin\Support\Ai\AiWordsShort;
 use App\Modules\Admin\Support\LangBar;
 use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiTask;
@@ -52,7 +53,8 @@ use Throwable;
  * ones other than its default, and refuses while the form holds unsaved changes (AI translates the
  * SAVED source). Without the provider's key the button is drawn disabled with the reason and the
  * endpoints refuse. An editor that draws the plan's lock (aiLockable(): the product editor, board 09)
- * shows «Dịch — đang khóa» while its plan gives no AI words, and its endpoints refuse then too. Used by
+ * shows «Dịch — đang khóa» while its plan gives no AI words and no paid lot is live, and its endpoints
+ * refuse then too. Used by
  * the content editor (Entries\Editor) and the product editor (Catalog\Editor), whose properties
  * (`ulid`, `locale`, `multiLocale`) and hooks below it reads.
  *
@@ -61,6 +63,9 @@ use Throwable;
  */
 trait TranslatesWithAi
 {
+    /** The sentence for no word left, asked once a request: who is offered to buy costs a permission read. */
+    private ?string $aiOutWords = null;
+
     /**
      * The AI button of the language bar (readAiBar), read with the bar; empty: no button.
      *
@@ -155,7 +160,7 @@ trait TranslatesWithAi
         $why = $this->aiRefusal($code);
         if ($why !== null || ! is_string($code)) {
             $message = Cast::string(__($why ?? 'entries.ai.err_language'));
-            $this->dispatch('bs-toast', text: $message, icon: 'error', stay: true);
+            $this->dispatch('bs-toast', text: $message, icon: 'error', stay: true, close: __('admin.close'));
 
             return self::aiRefused($message);
         }
@@ -163,7 +168,7 @@ trait TranslatesWithAi
         $confirmed = $replace === true && is_string($version) && $version !== '' ? $version : null;
         $result = app(AiTranslationRun::class)->run($this->aiItem(), app(SiteLocale::class)->default(), $code, $confirmed);
         if (! $result['ok']) {
-            $this->dispatch('bs-toast', text: $result['message'], icon: 'error', stay: true);
+            $this->dispatch('bs-toast', text: $result['message'], icon: 'error', stay: true, close: __('admin.close'));
 
             return $result;
         }
@@ -189,8 +194,9 @@ trait TranslatesWithAi
 
     /**
      * Why $code cannot be translated into now (a lang key), or null: an item saved, a site in several
-     * languages, $code one of its enabled ones other than the default, AI on, the plan giving AI words
-     * where the editor draws its lock, and no unsaved change.
+     * languages, $code one of its enabled ones other than the default, the item open to changes under the
+     * website's plan (aiClosed()), AI on, the plan or a paid lot giving AI
+     * words where the editor draws its lock, and no unsaved change.
      */
     private function aiRefusal(mixed $code): ?string
     {
@@ -199,10 +205,14 @@ trait TranslatesWithAi
             || $code === $languages->default() || ! in_array($code, $languages->enabled(), true)) {
             return 'entries.ai.err_language';
         }
+        $closed = $this->aiClosed();
+        if ($closed !== null) {
+            return $closed;
+        }
         if (! AiGateway::enabled(AiTask::Translate)) {
             return 'entries.ai.off';
         }
-        if ($this->aiLockable() && app(AiWordQuota::class)->state()['limit'] <= 0) {
+        if ($this->aiLockable() && self::aiNoWords(app(AiWordQuota::class)->state())) {
             return 'catalog.ai.locked';
         }
 
@@ -219,7 +229,7 @@ trait TranslatesWithAi
      * The button as the bar draws it: its words, the versions it fills, why it is off, and the month's
      * AI words (one query, only while AI is on). Empty for a member who may not edit this item
      * ($mayEdit, asked only while AI is on). Where the editor draws the plan's lock (aiLockable()) and
-     * the plan gives no AI words, `locked` (board 09 «Dịch — đang khóa»), with no quota.
+     * the plan gives no AI words and no paid lot does, `locked` (board 09 «Dịch — đang khóa»), with no quota.
      *
      * @param  Closure(): bool  $mayEdit
      * @param  list<array{code: string, label: string, kind: string, done: int, total: int, href: string, current: bool, source: bool, public: bool, live: bool}>  $items
@@ -274,14 +284,14 @@ trait TranslatesWithAi
             $why = Cast::string(__('entries.ai.off'));
         } else {
             $state = app(AiWordQuota::class)->state();
-            $locked = $this->aiLockable() && $state['limit'] <= 0;
+            $locked = $this->aiLockable() && self::aiNoWords($state);
         }
         if ($locked) {
             $why = Cast::string(__('catalog.ai.lock_tip'));
         } elseif ($state !== null) {
             ['quota' => $quota, 'quotaTip' => $quotaTip, 'low' => $low] = self::aiQuotaWords($state);
             if ($state['left'] <= 0) {
-                $why = Cast::string(__('entries.ai.err_out'));
+                $why = $this->aiOutWords ??= AiWordsShort::out();
             }
         }
         if ($why === null && $targets === []) {
@@ -339,9 +349,21 @@ trait TranslatesWithAi
     }
 
     /**
-     * The month's words as the bar says them: the chip, its tooltip, and whether few are left.
+     * The plan has no AI assistant and no paid lot stands in for it: a customer who bought words uses them.
      *
-     * @param  array{used: int, limit: int, left: int}  $state
+     * @param  array{used: int, limit: int, left: int, from_lots: int, lots_left: int}  $state
+     */
+    private static function aiNoWords(array $state): bool
+    {
+        return $state['limit'] <= 0 && $state['left'] <= 0;
+    }
+
+    /**
+     * The month's words as the bar says them: the chip, its tooltip, and whether few are left. The
+     * tooltip's «đã dùng» is what the month's allowance paid, beside the allowance; the paid words left
+     * stand on their own while there are some. The chip counts both.
+     *
+     * @param  array{used: int, limit: int, left: int, from_lots: int, lots_left: int}  $state
      * @return array{quota: string, quotaTip: string, low: bool}
      */
     private static function aiQuotaWords(array $state): array
@@ -350,19 +372,20 @@ trait TranslatesWithAi
 
         return [
             'quota' => Cast::string(__($state['left'] > 0 ? 'entries.ai.quota' : 'entries.ai.quota_out', ['left' => $left])),
-            'quotaTip' => Cast::string(__('entries.ai.quota_tip', [
+            'quotaTip' => Cast::string(__($state['lots_left'] > 0 ? 'entries.ai.quota_tip_lots' : 'entries.ai.quota_tip', [
                 'limit' => number_format($state['limit'], 0, ',', '.'),
-                'used' => number_format($state['used'], 0, ',', '.'),
+                'used' => number_format($state['used'] - $state['from_lots'], 0, ',', '.'),
                 'left' => $left,
+                'lots' => number_format($state['lots_left'], 0, ',', '.'),
             ])),
-            'low' => $state['left'] <= 0 || $state['limit'] >= $state['left'] * 5,
+            'low' => AiWordQuota::low($state),
         ];
     }
 
     /**
      * Another AI job of this editor just read the month's words: a bar that shows them says the same.
      *
-     * @param  array{used: int, limit: int, left: int}  $state
+     * @param  array{used: int, limit: int, left: int, from_lots: int, lots_left: int}  $state
      */
     private function aiQuotaShown(array $state): void
     {
@@ -371,7 +394,7 @@ trait TranslatesWithAi
         }
         $this->aiBar = ['left' => $state['left'], ...self::aiQuotaWords($state)] + $this->aiBar;
         if ($state['left'] <= 0) {
-            $this->aiBar['why'] = Cast::string(__('entries.ai.err_out'));
+            $this->aiBar['why'] = $this->aiOutWords ??= AiWordsShort::out();
         }
     }
 
@@ -395,6 +418,9 @@ trait TranslatesWithAi
     /** The editor's gate of a change to the stored item (403 / 404 otherwise). */
     abstract private function aiAuthorize(): void;
 
+    /** Why the website's plan takes no change to this item (a lang key), so no AI word is spent on it; null when it does. */
+    abstract private function aiClosed(): ?string;
+
     /** The stored item the editor shows, as the AI run fills it. */
     abstract private function aiItem(): AiTranslatable;
 
@@ -407,6 +433,6 @@ trait TranslatesWithAi
     /** Read the language bar (and the AI button) again after a version was written. */
     abstract private function aiRefreshBar(): void;
 
-    /** Whether the editor draws the plan's lock while its plan gives no AI words (board 09). */
+    /** Whether the editor draws the plan's lock while its plan gives no AI words and no paid lot is live (board 09). */
     abstract private function aiLockable(): bool;
 }

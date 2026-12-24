@@ -6,9 +6,11 @@ use App\Modules\Admin\Errors\SupportChannels;
 use App\Modules\Admin\Livewire\Concerns\ManagesGoogleSteps;
 use App\Modules\Admin\Support\Dashboard\DashboardReader;
 use App\Modules\Admin\Support\Dashboard\StatCards;
-use App\Modules\Admin\Support\Dashboard\StorageCard;
+use App\Modules\Admin\Support\Dashboard\TrialRoom;
 use App\Modules\Admin\Support\GoogleSteps;
+use App\Modules\Admin\Support\SiteReopenedNotice;
 use App\Modules\Admin\Support\UpgradeInvitation;
+use App\Modules\Billing\Support\PauseReason;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\UserPreferences;
@@ -65,11 +67,36 @@ final class Dashboard extends Component
     /** 'success', or 'error' for a card that still does not read after "Thử lại" (it stays until closed). */
     public string $toastTone = 'success';
 
+    /** «Website đã mở lại»: the member's sign-in opened the website again, said on this visit until put away. */
+    #[Locked]
+    public bool $reopened = false;
+
+    /** After how many days without a visit it had been paused; null: for another reason, or not known. */
+    #[Locked]
+    public ?int $reopenedIdleDays = null;
+
     /** The card "Thử lại" was pressed on, for this request only (render() says how it went). */
     private ?string $retried = null;
 
     /** Whether the platform invites upgrades, read once per request for the locked cards (null: not read yet). */
     private ?bool $invites = null;
+
+    public function mount(): void
+    {
+        $siteId = app(CurrentSite::class)->id();
+        if (SiteReopenedNotice::take(request(), $siteId)) {
+            $this->reopened = true;
+            $this->reopenedIdleDays = app(PauseReason::class)->idleDays($siteId);
+        }
+    }
+
+    /** «Đã hiểu» on «Website đã mở lại»: the line goes, the focus moves to the page title. */
+    public function ackReopened(): void
+    {
+        $this->actor();
+        $this->reopened = false;
+        $this->dispatch('dash-focus', id: 'tq-h1');
+    }
 
     /**
      * "Thử lại" on a card: the next render reads it again (every card is read on each render).
@@ -115,7 +142,12 @@ final class Dashboard extends Component
         $user = $this->actor();
         $reader = app(DashboardReader::class);
         $modules = app(Entitlement::class)->entitledModuleKeys();
-        $site = Site::query()->whereKey(app(CurrentSite::class)->id())->first(['id', 'ulid', 'name']);
+        // The free trial's meters this member may see; what they need from the website rides its read.
+        $roomEntries = $user->can('entries.view');
+        $roomProducts = $user->can('catalog.view') && in_array('catalog', $modules, true);
+        $roomStorage = in_array('media', $modules, true) && ($user->can('media.view') || $user->can('settings.manage'));
+        $trialRoom = $roomEntries || $roomProducts || $roomStorage ? app(TrialRoom::class) : null;
+        $site = $this->site($trialRoom?->expressions() ?? []);
 
         $canDomains = $user->can('domains.manage');
         $canLeads = $user->can('forms.view') && in_array('contacts', $modules, true);
@@ -161,6 +193,11 @@ final class Dashboard extends Component
         $mine = $isWriter ? $this->read(fn (): array => $reader->mine($user, $workflowOn)) : null;
         $recent = $user->can('entries.view') ? $this->read(fn (): array => $reader->recent($user, $editor)) : null;
 
+        // «Website dùng thử sắp đầy / đã đầy»: nothing off the trial or under 80 %, and nothing when it cannot be read.
+        $room = $trialRoom !== null && $site?->getAttribute(TrialRoom::ON_TRIAL) === true
+            ? $this->read(fn (): ?array => $trialRoom->card($site->getAttributes(), $roomEntries, $roomProducts, $roomStorage, app()->getLocale()))['data']
+            : null;
+
         // The guide's role box names the website's approval flows, on the first draw only (the guide part
         // keeps what it printed through redraws); null when they cannot be read, so the box says nothing of them.
         $guideWorkflows = Livewire::isLivewireRequest() ? null : $this->read(fn (): array => $reader->workflowNames())['data'];
@@ -170,6 +207,9 @@ final class Dashboard extends Component
 
         $view = view('admin::livewire.dashboard', [
             'siteName' => $site instanceof Site ? $site->name : '',
+            'room' => $room,
+            'roomManage' => $room !== null && $user->can('settings.manage'),
+            'roomOffer' => $room !== null && $user->can('settings.manage') && $this->invites(),
             'todo' => $todo,
             'domains' => $groups !== null ? $reader->domainProblems($groups) : [],
             'start' => $start,
@@ -198,6 +238,34 @@ final class Dashboard extends Component
     }
 
     /**
+     * The website's row, with the extra columns asked for read in the same statement. Those are read in a
+     * savepoint: when they fail, the row is read again without them and the page stands.
+     *
+     * @param  array<string, array{0: string, 1: list<int|string>}>  $also  column => the SQL and its bindings
+     */
+    private function site(array $also): ?Site
+    {
+        $query = static fn () => Site::query()->whereKey(app(CurrentSite::class)->id())->select(['id', 'ulid', 'name']);
+        if ($also !== []) {
+            $read = $this->read(function () use ($query, $also): ?Site {
+                $site = $query();
+                foreach ($also as $column => [$sql, $bindings]) {
+                    /** @var literal-string $raw built from the constants of TrialRoom::expressions(); the values go in the bindings */
+                    $raw = "({$sql}) as {$column}";
+                    $site->selectRaw($raw, $bindings);
+                }
+
+                return $site->first();
+            });
+            if ($read['ok']) {
+                return $read['data'];
+            }
+        }
+
+        return $query()->first();
+    }
+
+    /**
      * One card's read inside a savepoint of the request's tenancy transaction: a failed read is
      * reported and leaves the transaction usable for the rest of the page.
      *
@@ -218,11 +286,12 @@ final class Dashboard extends Component
     }
 
     /**
-     * The «Dung lượng thư viện» card: its figures (StorageCard) when the media module is on, read in
-     * a savepoint like every card; else locked, with the plans offered only while the platform
-     * invites upgrades (read in a savepoint too: when it cannot be read the lock offers nothing).
+     * The «Dung lượng thư viện» card: the library meter's own figures (MediaStorage::figures()) when the
+     * media module is on, read in a savepoint like every card; else locked, with the plans offered only
+     * while the platform invites upgrades (read in a savepoint too: when it cannot be read the lock
+     * offers nothing).
      *
-     * @return array{locked: bool, upsell: bool, link: bool, read: array{ok: bool, data: array{pct: int, warn: bool, used: string, limit: string}|null}|null}
+     * @return array{locked: bool, upsell: bool, link: bool, read: array{ok: bool, data: array{pct: int, over: bool, warn: bool, used: string, limit: string, left: string}|null}|null}
      */
     private function storage(bool $mediaOn, bool $link): array
     {
@@ -234,7 +303,7 @@ final class Dashboard extends Component
         return ['locked' => false, 'upsell' => false, 'link' => $link, 'read' => $this->read(function () use ($locale): array {
             $usage = app(MediaStorage::class)->usage();
 
-            return StorageCard::figures($usage['used'], $usage['limit'], $locale);
+            return MediaStorage::figures($usage['used'], $usage['limit'], $locale);
         })];
     }
 

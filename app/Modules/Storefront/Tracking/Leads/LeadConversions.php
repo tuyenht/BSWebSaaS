@@ -43,6 +43,9 @@ use Throwable;
  * Reads only to check a cookie that grants Analytics or Ads against the notice shown now (the tools in
  * use and the website's newest notice, two queries); everything else comes from the request and the
  * lead already in memory. The one write is LeadAttributions' row, only when the page had a source.
+ * That read runs in a savepoint of its own: a failed query would otherwise abort the request's
+ * transaction and the lead with it. When it fails the fault is reported and no consent counts; the
+ * webhook job and the lead stay.
  * Each job is pushed once the request's transaction has committed (a rolled-back lead sends
  * nothing), and a queue that cannot take it is reported, never shown to the visitor or allowed to
  * lose their lead.
@@ -192,8 +195,20 @@ final readonly class LeadConversions
         }
         // resolved per call: the website and its notices are the request's
         $notices = app(ConsentNotices::class);
+        $level = DB::transactionLevel();
+        try {
+            $shown = DB::transaction(static fn (): string => $notices->shown($locale, $notices->tools())['version']);
+        } catch (Throwable $e) {
+            if (DB::transactionLevel() < $level) {
+                // the connection dropped and the lead with it: there is nothing to tell a tool about
+                throw $e;
+            }
+            report($e);
 
-        return $notices->shown($locale, $notices->tools())['version'] === $answered ? $consent : ConsentCookie::none();
+            return ConsentCookie::none();
+        }
+
+        return $shown === $answered ? $consent : ConsentCookie::none();
     }
 
     /**

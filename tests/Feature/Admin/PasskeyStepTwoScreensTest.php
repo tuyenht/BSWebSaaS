@@ -18,6 +18,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
@@ -72,7 +73,7 @@ function s2Stage(User $user): void
 {
     Auth::logout();
     session()->forget(['passkey.assert', 'passkey.register', AccountPasskeys::FRESH_GRANT]);
-    session(['2fa.user_id' => $user->id]);
+    stageSecondStep($user);
 }
 
 /** The screen for $user's way through the step. */
@@ -750,6 +751,25 @@ it('says the offer’s prompt ended without a passkey, and lets the member try a
     expect(Passkey::query()->where('user_id', $user->id)->count())->toBe(1);
 });
 
+it('keeps no offered passkey when the account got another password after the sign-in', function (): void {
+    [$user, $secret] = s2Member(true);
+    s2Stage($user);
+
+    $page = Livewire::test(TwoFactorChallenge::class)->set('code', totpCode((string) $secret))->call('verify')->assertSet('phase', 'offer');
+    $response = (new SoftPasskey('site-a.test'))->create($page->get('offerOptions'));
+    $page->call('offerBegin');
+    $came = justBeforeMemberLock(fn () => DB::table('users')->where('id', $user->id)->update(['password' => Hash::make('mua-ca-phe-luc-7-gio')]));
+
+    $page->call('offerCreated', $response)
+        ->assertSet('phase', 'offer')
+        ->assertSet('offerError', true)
+        ->assertSee(__('auth.step2_offer_error'))
+        ->assertNoRedirect();
+
+    expect($came())->toBeTrue()
+        ->and(Passkey::query()->where('user_id', $user->id)->count())->toBe(0);
+});
+
 it('goes on when the offer’s options are spent', function (): void {
     [$user, $secret] = s2Member(true);
     s2Stage($user);
@@ -831,4 +851,50 @@ it('keeps the offer challenge and the account screen challenge apart', function 
     $asked = (new SoftPasskey('site-a.test'))->create((string) $accounts->options($user, 'password'));
     expect($accounts->add($user, $asked, afterSignIn: true))->toBeNull()
         ->and(Passkey::query()->where('user_id', $user->id)->count())->toBe(0);
+});
+
+it('takes the send button away when an hourly cap refuses a passkey holder\'s code, and gives the field with the reason', function (): void {
+    Notification::fake();
+    app()->setLocale('vi');
+    $this->travelTo('2026-12-24 03:00:00');
+    [$user] = s2Member(false);
+    s2Key($user);
+    s2Stage($user);
+    foreach (range(1, 6) as $ignored) {
+        RateLimiter::hit('email-otp-send:'.$user->id, 3600);
+    }
+    $line = __('auth.step2_cap_none', ['time' => '11:00', 'minutes' => 60]);
+
+    s2InSite(function () use ($user, $line): void {
+        $page = Livewire::test(EmailOtpChallenge::class)->assertDontSee('trong một giờ qua')
+            ->call('useMethod', 'code')->assertSeeHtml('id="step2-send"')
+            ->call('sendCode')
+            ->assertDontSeeHtml('id="step2-send"')->assertDontSee(__('auth.step2_send_hint'))
+            ->assertSee($line)->assertSeeHtml('id="code"')->assertSeeHtml('aria-describedby="step2-cap"')
+            ->assertSee(__('auth.otp_resend'))
+            ->assertDispatched('auth-focus', field: 'code');
+        Notification::assertNotSentTo($user, EmailOtpNotification::class);
+
+        // the passkey's own screen says nothing of the mail, and coming back lands in the field
+        $page->call('useMethod', 'pk')->assertDontSee($line)->assertSee(__('auth.step2_pk_use'));
+        $page->call('useMethod', 'code')->assertSee($line)->assertDispatched('auth-focus', field: 'code');
+    });
+});
+
+it('puts the cap\'s line in the place of the passkey\'s', function (): void {
+    Notification::fake();
+    app()->setLocale('vi');
+    [$user] = s2Member(false);
+    s2Key($user);
+    s2Stage($user);
+    foreach (range(1, 6) as $ignored) {
+        RateLimiter::hit('email-otp-send:'.$user->id, 3600);
+    }
+
+    s2InSite(function (): void {
+        // a browser without passkeys: the code is asked for at once, and the cap stops it
+        Livewire::test(EmailOtpChallenge::class)->set('pkSupported', false)
+            ->assertSee('trong một giờ qua')->assertDontSee(__('auth.step2_pk_unsupported'))
+            ->assertSeeHtml('id="code"')->assertSee(__('auth.otp_resend'));
+    });
 });

@@ -247,7 +247,7 @@ it('keeps a paused website paused for any other member, and shows them the pause
 
     $html = $this->actingAs($editor)->get('http://a.test/admin')->assertForbidden()->getContent();
 
-    expect($html)->toContain('data-te-page="suspended"');
+    expect($html)->toContain('data-te-page="paused-member"');
 
     expect(idleRow(1))->toBe(['status' => 'paused', 'seen' => null])
         ->and(idleAudit())->toBe([]);
@@ -383,6 +383,7 @@ it('lets a paused website through only to the sign-in pages and to the signed-in
         'admin.locale',
         'admin.login',
         'admin.oauth.finish',
+        'admin.oauth.return',
         'admin.oauth.start',
         'admin.otp.challenge',
         'admin.password.request',
@@ -391,5 +392,6 @@ it('lets a paused website through only to the sign-in pages and to the signed-in
         'admin.session.state',
         'admin.two-factor.challenge',
         'admin.verification.verify',
+        'storefront.bot-check', // the background check of the sign-in and reset pages
     ]);
 });

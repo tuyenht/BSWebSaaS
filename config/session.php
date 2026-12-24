@@ -122,14 +122,17 @@ return [
     |--------------------------------------------------------------------------
     |
     | Here you may change the name of the session cookie that is created by
-    | the framework. Typically, you should not need to change this value
-    | since doing so does not grant a meaningful security improvement.
+    | the framework. Where the cookie is sent over HTTPS only, for the whole
+    | host and with no Domain, its name starts with "__Host-": browsers then
+    | accept it only from the host it belongs to, so each website, the
+    | console and the sign-up page keep a session cookie of their own.
     |
     */
 
     'cookie' => env(
         'SESSION_COOKIE',
-        Str::slug((string) env('APP_NAME', 'laravel')).'-session'
+        (filter_var(env('SESSION_SECURE_COOKIE'), FILTER_VALIDATE_BOOL) && env('SESSION_PATH', '/') === '/' && in_array(env('SESSION_DOMAIN'), [null, ''], true) ? '__Host-' : '')
+            .Str::slug((string) env('APP_NAME', 'laravel')).'-session'
     ),
 
     /*

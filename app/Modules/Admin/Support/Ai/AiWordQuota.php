@@ -19,8 +19,10 @@ use Illuminate\Support\Facades\DB;
  * decision 1), month by calendar month in Asia/Ho_Chi_Minh (Shared\Contracts\AiUsageBook::period(),
  * owner decision 9). A word is a source word sent to the AI provider.
  *
- *  - state(): the month's pooled use and the limit in ONE statement (the limit read in SQL beside
- *    the use). The units a running part holds are not «used» here: AiGateway::reserve() checks them.
+ *  - state(): the month's pooled use, the limit and the customer's live credit lots (words bought once,
+ *    spent after the allowance) in ONE statement (the limit read in SQL beside the use). What is left is
+ *    the room the ledger holds against: what the allowance has not paid yet, plus the lots. The units a
+ *    running part holds are not «used» here: AiGateway::reserve() checks them.
  *  - words(): how many words a list of texts counts.
  *  - charge() / refund(): the P0 per-website book (`ai_word_usage`), kept for its tests until the
  *    contract step drops that table. Nothing charges it any more: the translate gateway holds and
@@ -46,24 +48,62 @@ final readonly class AiWordQuota
     public const int RAW_CHARS = 16;
 
     /**
-     * The words of this month: used by the subscription's websites together, the limit and what is
-     * left (never below 0).
+     * The words of this month: `used` by the subscription's websites together, `from_lots` the part of
+     * them credit lots paid, `limit` the month's allowance, `lots_left` what the live lots still hold,
+     * and what is `left` of both (never below 0).
+     *
+     * `limit` never includes the lots, and it is what AiGateway::reserve() takes: the ledger adds the
+     * lots itself, so a limit raised by them would count them twice and leave them unspent.
      *
      * @param  string|null  $period  the month to read (period()); the running one when null
-     * @return array{used: int, limit: int, left: int}
+     * @return array{used: int, limit: int, left: int, from_lots: int, lots_left: int}
      */
     public function state(?string $period = null): array
     {
         $entitlement = app(Entitlement::class);
         [$limitSql, $limitBindings] = $entitlement->featureValueExpression(self::FEATURE);
         $row = (array) DB::selectOne(
-            "SELECT ({$limitSql}) AS lim, p.used FROM public.ai_usage_pool(?::date, 'words') AS p",
+            "SELECT ({$limitSql}) AS lim, p.used, p.from_lots, p.lots_left FROM public.ai_usage_pool(?::date, 'words') AS p",
             [...$limitBindings, $period ?? $this->period()],
         );
         $used = Cast::int($row['used'] ?? 0);
+        $fromLots = Cast::int($row['from_lots'] ?? 0);
+        $lotsLeft = Cast::int($row['lots_left'] ?? 0);
         $limit = max(0, Cast::int($entitlement->valueFrom($row['lim'] ?? null, self::FEATURE)));
 
-        return ['used' => $used, 'limit' => $limit, 'left' => max(0, $limit - $used)];
+        return [
+            'used' => $used,
+            'limit' => $limit,
+            'left' => max(0, $limit - ($used - $fromLots)) + $lotsLeft,
+            'from_lots' => $fromLots,
+            'lots_left' => $lotsLeft,
+        ];
+    }
+
+    /**
+     * $state once the ledger answered that the month's use is now $used: the allowance pays first, then
+     * the lots, as the ledger does. Computed, never read again: a paid call's answer must not depend on
+     * one more query. For display only: a lot or an allowance changed during the call shows at the next
+     * read, and a use lower than before is a month that has just turned, counted from nothing.
+     *
+     * @param  array{used: int, limit: int, left: int, from_lots: int, lots_left: int}  $state  read before the call
+     * @return array{used: int, limit: int, left: int, from_lots: int, lots_left: int}
+     */
+    public static function charged(array $state, int $used): array
+    {
+        [$before, $paid] = $used < $state['used'] ? [0, 0] : [$state['used'], $state['from_lots']];
+        $room = max(0, $state['limit'] - ($before - $paid));
+        $byLots = min($state['lots_left'], max(0, $used - $before - $room));
+        $fromLots = $paid + $byLots;
+        $lotsLeft = $state['lots_left'] - $byLots;
+
+        return [
+            'used' => $used,
+            'limit' => $state['limit'],
+            'left' => max(0, $state['limit'] - ($used - $fromLots)) + $lotsLeft,
+            'from_lots' => $fromLots,
+            'lots_left' => $lotsLeft,
+        ];
     }
 
     /**
@@ -114,6 +154,18 @@ final readonly class AiWordQuota
     public function period(): string
     {
         return app(AiUsageBook::class)->period();
+    }
+
+    /**
+     * Whether few words are left, the one rule of the «sắp hết» colour: a fifth or less of what the month
+     * had (the paid words counted), or fewer than one «Gợi ý tiêu đề & mô tả» holds. It stops nothing.
+     *
+     * @param  array{used: int, limit: int, left: int, from_lots: int, lots_left: int}  $state
+     */
+    public static function low(array $state): bool
+    {
+        return $state['limit'] + $state['from_lots'] + $state['lots_left'] >= $state['left'] * 5
+            || $state['left'] < AiSeoRun::units();
     }
 
     /**

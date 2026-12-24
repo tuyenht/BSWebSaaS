@@ -8,6 +8,7 @@ use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Models\FormSubmissionFile;
 use App\Modules\Forms\Notifications\LeadMailCeiling;
 use App\Modules\Forms\Notifications\NewLeadNotification;
+use App\Modules\Forms\Support\CvKeepingPeriod;
 use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Forms\Support\LeadCounts;
@@ -39,7 +40,7 @@ use Throwable;
  * (`forms.lead_ceilings.submissions_per_site_per_hour`, per site_id) counts only a lead that passed
  * the honeypot and the bot check, weighed by $ceilingWeight plus each file kept with it (at most the
  * field's «Số tệp tối đa» per field, whatever the sender sends; a refused file is given back), so
- * posts a bot cannot get past the check never use it up. On a customer's own domain no bot check is
+ * posts a bot cannot get past the check never use it up; a save that rolls back gives its weight back. On a customer's own domain no bot check is
  * asked yet, so there it counts every lead that passed the honeypot (and, before this, the
  * controller's cross-site check). A lead past the ceiling is never refused: it is held («Bị giữ lại»),
  * stored in «Thư rác» (status 'spam', is_spam) with is_held, which tells it from what the filter judged.
@@ -59,7 +60,9 @@ use Throwable;
  * up to the field's «Số tệp tối đa» each goes through StoreLeadFile (kept, or refused with a row),
  * the rest are recorded as refused unread. Each file runs in its own savepoint, so one that cannot
  * be written (the disk is down) is reported and left out while the lead and the other files stay:
- * a file never costs the visitor their lead. A spam or held lead keeps no file at all. The lead comes back
+ * a file never costs the visitor their lead. A CV is kept for the smaller of the period its sender was shown
+ * and the field's own (CvKeepingPeriod::agreed), the shortest when the form has several; sent from a page that showed none, it is recorded as
+ * refused, and so is a file from a page that showed one for a field that takes no CV any more. A spam or held lead keeps no file at all. The lead comes back
  * with the rows written as its `files` relation, and the email says how many came.
  */
 final readonly class SubmitForm
@@ -75,6 +78,7 @@ final readonly class SubmitForm
      * @param  string|null  $host  the host the form was posted to; null (no request) checks the token unbound
      * @param  int  $ceilingWeight  what the lead itself weighs on the website's hourly submission ceiling (1 from a
      *                              request; each file kept with it adds one); 0 counts nothing (no request: an import, a test)
+     * @param  array<array-key, mixed>  $cvMonths  the months the page showed for each CV field, by its key, as posted
      */
     public function handle(
         Form $form,
@@ -85,14 +89,25 @@ final readonly class SubmitForm
         array $files = [],
         ?string $host = null,
         int $ceilingWeight = 0,
+        array $cvMonths = [],
     ): FormSubmission {
         $ip = $meta['ip'] ?? null;
-        $data = $this->recordConsent($form, $data);
+        $shownMonths = $cvMonths;
+        $cvMonths = $this->agreedCvMonths($form, $cvMonths);
+        $data = $this->recordConsent($form, $data, $cvMonths);
         $isSpam = $this->isSpam($honeypot, $turnstileToken, $ip, $host);
         // Each file counts up to its field's number (the most that can be kept): what the sender sends
         // past it weighs nothing; the files then not kept are given back below.
         $fileWeight = $ceilingWeight > 0 ? $this->keepableFiles($form, $files) : 0;
-        $overCeiling = ! $isSpam && $this->overCeiling($form, $ceilingWeight + $fileWeight);
+        $counted = $isSpam ? 0 : $ceilingWeight + $fileWeight;
+        $overCeiling = $this->overCeiling($form, $counted);
+        $hourEndsBy = LimiterGiveBack::endsBy(self::CEILING_SECONDS);
+        if ($counted > 0) {
+            // whatever is still counted for this lead goes back if its save rolls back, so failed tries never use the hour up
+            LimiterGiveBack::onRollBack($this->ceilingKey($form), $hourEndsBy, static function () use (&$counted): int {
+                return $counted;
+            });
+        }
 
         // Cap to the column limits at the storage boundary. name/email/phone are validated upstream,
         // but source_url (the Referer) is unbounded — without this an over-long URL trips Postgres'
@@ -117,9 +132,11 @@ final readonly class SubmitForm
         // number, in this same transaction (written at its commit, like the day count above)
         app(LeadSpamReview::class)->received($submission);
 
-        $submission->setRelation('files', new Collection($isSpam || $overCeiling ? [] : $this->keepFiles($form, $submission, $files)));
+        $submission->setRelation('files', new Collection($isSpam || $overCeiling ? [] : $this->keepFiles($form, $submission, $files, $cvMonths, $shownMonths)));
         if (! $isSpam) {
-            $this->giveBack($form, $fileWeight - $submission->files->where('status', FormSubmissionFile::STORED)->count());
+            $unkept = max(0, $fileWeight - $submission->files->where('status', FormSubmissionFile::STORED)->count());
+            $this->giveBack($form, $unkept, $hourEndsBy);
+            $counted -= $unkept;
         }
 
         if ($overCeiling) {
@@ -135,11 +152,19 @@ final readonly class SubmitForm
             ]);
 
             // The visitor's own confirmation («Xác nhận đã nhận liên hệ») is the website's mail
-            // template, so it is sent where the templates live; a fault there never costs the lead.
+            // template, so it is sent where the templates live; a fault there never costs the lead: a
+            // savepoint of its own, as a failed query would otherwise undo the whole save at the commit.
             if (is_string($submission->email) && $submission->email !== '') {
+                $level = DB::transactionLevel();
                 try {
-                    event(new LeadReceived($submission, $submission->email, app()->getLocale()));
+                    $received = new LeadReceived($submission, $submission->email, app()->getLocale());
+                    DB::transaction(static function () use ($received): void {
+                        event($received);
+                    });
                 } catch (Throwable $e) {
+                    if (DB::transactionLevel() < $level) {
+                        throw $e;   // the connection dropped, and the lead with it
+                    }
                     report($e);
                 }
             }
@@ -150,17 +175,21 @@ final readonly class SubmitForm
 
     /**
      * A ticked checkbox is kept as the sentence the visitor agreed to, in the language they read
-     * it in — the evidence of consent; the submission's created_at says when. Reads the form's
+     * it in — the evidence of consent; the submission's created_at says when. The consent box's own ends
+     * with how long a CV of this lead is kept: the number read on the form, or a smaller one when the
+     * field's setting was shortened after the page was drawn. Reads the form's
      * fields as loaded (the lead request loads them with the form), so no second lookup.
      *
      * @param  array<string, mixed>  $data
+     * @param  array<string, int|null>  $cvMonths
      * @return array<string, mixed>
      */
-    private function recordConsent(Form $form, array $data): array
+    private function recordConsent(Form $form, array $data, array $cvMonths): array
     {
         foreach ($form->fields as $field) {
             if ($field->type === 'checkbox' && ! empty($data[$field->key])) {
-                $data[$field->key] = FormDraft::text($field->label, app()->getLocale()) ?: true;
+                $data[$field->key] = trim(FormDraft::text($field->label, app()->getLocale())
+                    .($field->key === Form::CONSENT_KEY ? ' '.CvKeepingPeriod::sentence(CvKeepingPeriod::shortest($cvMonths)) : '')) ?: true;
             }
         }
 
@@ -168,26 +197,58 @@ final readonly class SubmitForm
     }
 
     /**
+     * How many months a CV of each CV field the form collects is kept, by field key: one number for the
+     * whole form, as its consent sentence says; null for a field the page the lead came from showed none
+     * of the periods for.
+     *
+     * @param  array<array-key, mixed>  $shown
+     * @return array<string, int|null>
+     */
+    private function agreedCvMonths(Form $form, array $shown): array
+    {
+        $months = [];
+        foreach ($form->fields as $field) {
+            if (CvKeepingPeriod::of($field) !== null && FormFieldTypes::isCollectable($field)) {
+                $months[$field->key] = CvKeepingPeriod::agreed($field, $shown[$field->key] ?? null);
+            }
+        }
+        $shortest = CvKeepingPeriod::shortest($months);
+
+        return array_map(static fn (?int $own): ?int => $own === null ? null : $shortest, $months);
+    }
+
+    /**
+     * A field that no longer takes CVs keeps no file from a page that said how long it keeps them: such a
+     * file would have no end.
+     *
      * @param  array<string, list<UploadedFile>>  $files
+     * @param  array<string, int|null>  $cvMonths
+     * @param  array<array-key, mixed>  $shownMonths  as the page posted them
      * @return list<FormSubmissionFile>
      */
-    private function keepFiles(Form $form, FormSubmission $lead, array $files): array
+    private function keepFiles(Form $form, FormSubmission $lead, array $files, array $cvMonths, array $shownMonths): array
     {
         $rows = [];
+        $level = DB::transactionLevel();
         foreach ($form->fields as $field) {
             if ($field->type !== FormFieldTypes::FILE || ! FormFieldTypes::isCollectable($field)) {
                 continue;
             }
             $kind = FormFieldTypes::fileKind($field);
-            $max = FormFieldTypes::maxFiles($field);
+            $max = $kind !== CvKeepingPeriod::KIND && CvKeepingPeriod::months($shownMonths[$field->key] ?? null) !== null
+                ? 0
+                : FormFieldTypes::maxFiles($field);
             $i = 0;
             foreach ($files[$field->key] ?? [] as $file) {
                 $i++;
                 try {
                     $row = DB::transaction(fn (): ?FormSubmissionFile => $i <= $max
-                        ? $this->storeFile->handle($lead, $field->key, $kind, $file)
+                        ? $this->storeFile->handle($lead, $field->key, $kind, $file, $cvMonths[$field->key] ?? null)
                         : $this->storeFile->refuse($lead, $field->key, $file));
                 } catch (Throwable $e) {
+                    if (DB::transactionLevel() < $level) {
+                        throw $e;   // the connection dropped, and the lead with it
+                    }
                     report($e);
 
                     continue;
@@ -222,16 +283,16 @@ final readonly class SubmitForm
      * Takes the files counted but not kept (refused, not written, or a lead past the ceiling) off the
      * website's hour. A counter store that fails keeps the higher count: reported, never thrown.
      */
-    private function giveBack(Form $form, int $files): void
+    private function giveBack(Form $form, int $files, int $hourEndsBy): void
     {
         if ($files <= 0) {
             return;
         }
         try {
             // One atomic step: the hour may have ended between the count and this give-back (an expired
-            // counter stays expired), and another lead may be counting at this moment (its count stays);
+            // counter stays expired, a new hour's is left alone), and another lead may be counting at this moment (its count stays);
             // the counter never goes below zero.
-            LimiterGiveBack::apply('lead-site:'.Cast::int($form->site_id), $files);
+            LimiterGiveBack::apply($this->ceilingKey($form), $files, $hourEndsBy);
         } catch (Throwable $e) {
             report($e);
         }
@@ -247,8 +308,13 @@ final readonly class SubmitForm
             return false;
         }
 
-        return RateLimiter::increment('lead-site:'.Cast::int($form->site_id), self::CEILING_SECONDS, $weight)
+        return RateLimiter::increment($this->ceilingKey($form), self::CEILING_SECONDS, $weight)
             > Cast::int(config('forms.lead_ceilings.submissions_per_site_per_hour'));
+    }
+
+    private function ceilingKey(Form $form): string
+    {
+        return 'lead-site:'.Cast::int($form->site_id);
     }
 
     /** Narrow to a non-empty string capped to $limit characters (the column width), else null. */

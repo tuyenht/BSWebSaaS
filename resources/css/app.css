@@ -140,6 +140,7 @@
     --color-info-text: #026fa2;
     --color-warning-text: #906405;
     --color-danger-text: #bf371a;
+    --color-toast-danger: #f2836f;                 /* an error's edge and icon on a message box (its fill is --color-text-strong, dark here) */
     --color-success-soft: color-mix(in oklab, var(--color-success-base) 10%, transparent);
     --color-info-soft: color-mix(in oklab, var(--color-info-base) 10%, transparent);
     --color-warning-soft: color-mix(in oklab, var(--color-warning-base) 10%, transparent);
@@ -703,7 +704,7 @@ button:not(:disabled) {
 /* Heading levels by weight and size: the panel title, then each group, then each choice's label. */
 .block-look > legend {
     margin-bottom: 0.25rem;
-    font-size: 1rem;
+    font-size: var(--text-lead);
     font-weight: 700;
 }
 .block-look__group {
@@ -776,7 +777,7 @@ button:not(:disabled) {
 }
 .block-look__hint {
     color: var(--color-text-muted);
-    font-size: 0.8125rem;
+    font-size: var(--text-small);
 }
 .block-look__warn {
     padding: 0.5rem 0.75rem;
@@ -784,7 +785,7 @@ button:not(:disabled) {
     border-radius: 0.25rem;
     background: var(--color-warning-soft);
     color: var(--color-text);
-    font-size: 0.8125rem;
+    font-size: var(--text-small);
 }
 .block-look summary {
     min-height: var(--spacing-control);

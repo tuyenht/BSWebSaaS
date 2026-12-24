@@ -7,17 +7,26 @@ namespace App\Modules\Storefront\Http\Controllers;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Forms\Actions\SubmitForm;
 use App\Modules\Forms\Models\Form;
+use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Models\FormSubmissionFile;
+use App\Modules\Forms\Support\CvKeepingPeriod;
 use App\Modules\Shared\Contracts\PageLinks;
+use App\Modules\Shared\Support\BotCheck\BotCheckGauge;
+use App\Modules\Shared\Support\BotCheck\BotCheckScope;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ClientAddress;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Shared\Support\TurnstileHosts;
+use App\Modules\Shared\Support\TurnstileVerifier;
 use App\Modules\Storefront\Http\Requests\StoreLeadRequest;
 use App\Modules\Storefront\Tracking\Leads\LeadConversions;
 use App\Modules\Tenancy\Context\SiteResolver;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Validation\ValidationException;
+use RuntimeException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
 
 /**
@@ -43,6 +52,18 @@ use Throwable;
  * counting one more) a person is never refused: the lead is held in «Thư rác» to review and mailed to
  * nobody, and the owner gets one digest mail for the hour.
  *
+ * The background bot check (Shared\Contracts\BotChallenge, sent by sf-lead-form.js in `_check`) is only counted,
+ * once the lead is saved, for a post whose honeypot is empty: it never changes what happens to a lead.
+ *
+ * A save that fails on the server (not a refusal) is reported, rolled back whole and answered the same
+ * way: back to the form with what was typed and a banner with its own retry (files have to be chosen
+ * again: a browser keeps none). Nothing after the save can undo the lead: a read that may fail runs in
+ * its own savepoint, is reported and falls back (no conversion, the ordinary thank-you card). A database
+ * connection that drops during such a read takes the lead with it: the answer is the same banner. When the
+ * drop is met between two reads, by the statement that opens a savepoint, or after the save's last query,
+ * or when the commit fails, the answer is the server's error page and the form shows the banner when it is
+ * next opened. None of these ever leaves a thank-you.
+ *
  * The endpoint has no CSRF token (the page is cached at the edge), so it refuses a post another
  * website sends: `Sec-Fetch-Site: cross-site`, or an `Origin` naming another host. A header that is
  * missing (an old browser) or an opaque `Origin: null` (a privacy setting, a sandboxed page) is let
@@ -50,7 +71,8 @@ use Throwable;
  * (a page under the same registrable domain, e.g. another website on the same platform base) passes
  * only with an `Origin` that is one of this website's own hosts; with no or an opaque `Origin` it
  * refuses, as the form itself always posts same-origin. The refusal gives the form back on this
- * website with what was typed and one plain sentence, never filed silently.
+ * website with one plain sentence, never filed silently. What was typed comes back with every refusal,
+ * within the bounds of StoreLeadRequest.
  */
 final readonly class FormSubmissionController
 {
@@ -63,6 +85,9 @@ final readonly class FormSubmissionController
     private const int DECAY_SECONDS = 60;
 
     private const int UNKNOWN_COUNT_SECONDS = 35 * 86400;
+
+    /** The hidden field with the background check's answer. No form field can have this name: theirs start with a letter. */
+    private const string CHECK_FIELD = '_check';
 
     public function __construct(private SubmitForm $submit, private PageLinks $pages, private LeadConversions $conversions, private SiteResolver $sites) {}
 
@@ -108,31 +133,57 @@ final readonly class FormSubmissionController
 
         $sent = array_sum(array_map(count(...), $files));
 
-        $lead = $this->submit->handle(
-            $form,
-            $data,
-            honeypot: $request->string('company_website')->toString(),
-            turnstileToken: $request->string('cf-turnstile-response')->toString(),
-            meta: [
-                'ip' => $request->ip(),
-                'user_agent' => $request->userAgent(),
-                'source_url' => $request->headers->get('referer'),
-            ],
-            files: $files,
-            host: $request->getHost(),
-            // The lead and each file kept with it count toward the website's hour, once SubmitForm has
-            // found the lead clean: a post that fails the checks never uses the hour up.
-            ceilingWeight: 1,
-        );
+        // the request's own transaction, which holds the lead until its commit; read before the save, as a
+        // connection dropped inside the save takes it down
+        $level = DB::transactionLevel();
+        try {
+            // A savepoint inside the request's tenant transaction: a fault part way through the save rolls
+            // all of it back, so the send can be tried again without ever giving two leads.
+            $lead = DB::transaction(fn (): FormSubmission => $this->submit->handle(
+                $form,
+                $data,
+                honeypot: $request->string('company_website')->toString(),
+                turnstileToken: $request->string('cf-turnstile-response')->toString(),
+                meta: [
+                    'ip' => $request->ip(),
+                    'user_agent' => $request->userAgent(),
+                    'source_url' => $request->headers->get('referer'),
+                ],
+                files: $files,
+                host: $request->getHost(),
+                // The lead and each file kept with it count toward the website's hour, once SubmitForm has
+                // found the lead clean: a post that fails the checks never uses the hour up.
+                ceilingWeight: 1,
+                // how long the page this was sent from said a CV is kept
+                cvMonths: Cast::arr($request->input(CvKeepingPeriod::POSTED)),
+            ));
+            if (DB::transactionLevel() < $level) {
+                throw new RuntimeException('The connection dropped during the save of a lead.');
+            }
+        } catch (ValidationException|HttpExceptionInterface $e) {
+            throw $e;
+        } catch (Throwable $e) {
+            report($e);
+
+            // back to the form with what was typed, where the «Chưa gửi được» banner offers the retry
+            return back()->withInput()->with('form_send_failed', true);
+        }
         // what the checks refused; a lead held past the website's ceiling passed them
         $refused = $lead->status === 'spam' && ! $lead->isHeld();
         if ($failures !== null && $refused) {
-            RateLimiter::hit($failures, self::DECAY_SECONDS);
+            try {
+                RateLimiter::hit($failures, self::DECAY_SECONDS);
+            } catch (Throwable $e) {
+                report($e);
+            }
         }
+
+        $this->observeCheck($request, $form, $refused);
 
         // The website's tracking tools learn of a real lead from here only (the page is kept at the
         // edge, the page after a post prints no tag): queued once the lead is saved, if consent allows.
-        // A fault here must never cost the visitor their saved lead or their confirmation.
+        // A fault here must never cost the visitor their saved lead or their confirmation: capture() runs
+        // each of its queries in a savepoint (none may fail outside one), and what it queued stays queued.
         try {
             $this->conversions->capture($request, $lead);
         } catch (Throwable $e) {
@@ -141,7 +192,7 @@ final readonly class FormSubmissionController
 
         $thankYou = $this->thankYouPath($form);
         if ($thankYou !== null) {
-            return redirect()->to($thankYou, 303);
+            return $this->unlessLost($request, redirect()->to($thankYou, 303), $level);
         }
 
         $confirmation = $form->successMessageFor(app()->getLocale()) ?? (string) __('forms.submit_success');
@@ -151,10 +202,47 @@ final readonly class FormSubmissionController
         // website's ceiling): the thank-you card says how many. A spam lead keeps none and is told nothing more.
         $missed = $refused ? 0 : $sent - $lead->files->where('status', FormSubmissionFile::STORED)->count();
 
-        return $missed > 0 ? $back->with('form_files_missed', $missed) : $back;
+        return $this->unlessLost($request, $missed > 0 ? $back->with('form_files_missed', $missed) : $back, $level);
     }
 
-    /** Back to the form, keeping what was typed, with the wait the bound $throttle has left. */
+    /** Counts how the background bot check would have judged this post. */
+    private function observeCheck(StoreLeadRequest $request, Form $form, bool $refused): void
+    {
+        if (trim($request->string('company_website')->toString()) !== '') {
+            return; // the honeypot already tells what sent it
+        }
+        $asked = TurnstileHosts::covers($request->getHost()) && app(TurnstileVerifier::class)->isConfigured();
+        app(BotCheckGauge::class)->observe(
+            BotCheckScope::Contact,
+            Cast::int($form->site_id),
+            $form->key,
+            $request->input(self::CHECK_FIELD),
+            $request->userAgent(),
+            turnstile: $asked ? ! $refused : null, // with an empty honeypot, only Turnstile refuses (SubmitForm)
+        );
+    }
+
+    /**
+     * $thanks, turned into the «Chưa gửi được» answer when the lead is gone: the request's transaction (the
+     * $level it was saved at) went with a dropped connection since the save, or rolls back after all (its
+     * commit failed, or a failed query was swallowed). The session is saved after the transaction and would
+     * otherwise show the thank-you card on the next page.
+     */
+    private function unlessLost(StoreLeadRequest $request, RedirectResponse $thanks, int $level): RedirectResponse
+    {
+        $form = url()->previous();
+        $lost = static function () use ($request, $thanks, $form): void {
+            $request->session()->forget(['form_success', 'form_success_key', 'form_files_missed']);
+            $thanks->setTargetUrl($form)->setStatusCode(302);
+            $thanks->withInput()->with('form_send_failed', true);
+        };
+        // nothing is left to roll back once the connection dropped, so a callback would never run
+        DB::transactionLevel() < $level ? $lost() : DB::afterRollBack($lost);
+
+        return $thanks;
+    }
+
+    /** Back to the form, with what StoreLeadRequest keeps of the answers and the wait the bound $throttle has left. */
     private function rateLimited(string $throttle): RedirectResponse
     {
         return back()->withInput()->withErrors([
@@ -206,7 +294,8 @@ final readonly class FormSubmissionController
     /**
      * The thank-you page's path in the visitor's language: only a ulid that PageLinks resolves to a
      * published page of this site (another site's ulid, a post, a draft, a trashed page or any other value
-     * resolves to nothing), and only a path on this site — never an absolute or `//host` link.
+     * resolves to nothing), and only a path on this site — never an absolute or `//host` link. Read in a
+     * savepoint: when it fails, the lead stays and the visitor gets the ordinary thank-you card.
      */
     private function thankYouPath(Form $form): ?string
     {
@@ -214,12 +303,17 @@ final readonly class FormSubmissionController
         if (! is_string($ulid) || $ulid === '') {
             return null;
         }
-        $path = $this->pages->paths([$ulid], app()->getLocale())[$ulid] ?? null;
-        // PageLinks answers for any published entry; only a page may be a thank-you page, never a post
-        if (! SafeLink::isSitePath($path) || ! Entry::query()->where('ulid', $ulid)->where('type', 'page')->exists()) {
+        try {
+            return DB::transaction(function () use ($ulid): ?string {
+                $path = $this->pages->paths([$ulid], app()->getLocale())[$ulid] ?? null;
+
+                // PageLinks answers for any published entry; only a page may be a thank-you page, never a post
+                return SafeLink::isSitePath($path) && Entry::query()->where('ulid', $ulid)->where('type', 'page')->exists() ? $path : null;
+            });
+        } catch (Throwable $e) {
+            report($e);
+
             return null;
         }
-
-        return $path;
     }
 }

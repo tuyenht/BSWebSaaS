@@ -111,7 +111,9 @@ it('renames or moves a block without changing its code, and refuses a change fro
             ->and(blockRefusal(fn () => app(UpdateContentBlock::class)->handle($this->editor, $block, 'Tên', 'popup', $next)))->toBe('region_invalid');
     });
 
-    expect(blockAuditCodes())->toBe(['cms.content_block.created', 'cms.content_block.updated']);
+    expect(blockAuditCodes())->toBe(['cms.content_block.created', 'cms.content_block.updated'])
+        // the log names the block by the name it has now
+        ->and(AuditLog::query()->where('action', 'cms.content_block.updated')->sole()->meta['name'] ?? null)->toBe('Chân trang mới');
 });
 
 it('saves a language checked and cleaned like a page body, and moves the block\'s date', function (): void {
