@@ -15,7 +15,7 @@ trait ReadsAsSentence
     /** The sentence the reader sees, e.g. "Anh Nam giao bài «Bàn giao dây chuyền» cho bạn". */
     public function summary(): string
     {
-        $placeholders = [];
+        $placeholders = $this->missingFacts();
         foreach ($this->data as $key => $value) {
             if (is_scalar($value)) {
                 $placeholders[$key] = (string) $value;
@@ -37,6 +37,16 @@ trait ReadsAsSentence
         $line = __($key, $placeholders);
 
         return is_string($line) ? $line : $key;
+    }
+
+    /**
+     * What stands in for a fact the notice was stored without, placeholder => words: any real one replaces it.
+     *
+     * @return array<string, string>
+     */
+    protected function missingFacts(): array
+    {
+        return [];
     }
 
     /**

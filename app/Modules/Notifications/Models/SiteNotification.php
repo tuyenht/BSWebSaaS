@@ -54,11 +54,9 @@ class SiteNotification extends Model
      *
      * @return array<string, string>
      */
-    protected function sentenceFacts(): array
+    protected function missingFacts(): array
     {
-        return $this->kind === 'system.storage_near_limit'
-            ? array_diff_key(['mark' => '80', 'left' => '—', 'limit' => '—'], array_filter($this->data, is_scalar(...)))
-            : [];
+        return $this->kind === 'system.storage_near_limit' ? ['mark' => '80', 'left' => '—', 'limit' => '—'] : [];
     }
 
     /**
