@@ -6,8 +6,10 @@
     Names, paths and descriptions are only ever shown as text.
 --}}
 @php
-    $u = fn (string $key, array $r = []): string => __('categories.ui_'.$key, $r);
-    $supWhy = __('categories.reason_support_session');
+    // a section with words of its own («Loại văn bản» for «Chuyên mục») reads them, every other the general ones
+    $words = fn (string $key, array $r = []): string => \App\Modules\Admin\Support\SectionWords::text($section, 'categories.'.$key, $r);
+    $u = fn (string $key, array $r = []): string => $words('ui_'.$key, $r);
+    $supWhy = $words('reason_support_session');
     $j = fn (string $text): string => \Illuminate\Support\Js::from($text)->toHtml();
     $noun = $products ? $u('noun_products') : $u('noun_posts');
     $layoutName = fn (?string $name): string => $name === null ? $u('tpl_default') : (\Illuminate\Support\Facades\Lang::has('categories.ui_layout_'.$name) ? $u('layout_'.$name) : $name);
@@ -16,7 +18,7 @@
 <div class="@container">
 @if ($state !== 'data')
     <div class="mx-auto flex w-full max-w-[1400px] flex-col gap-4">
-        <x-bs-admin::screen-head :title="$label !== '' ? __('categories.title', ['section' => $label, 'lower' => mb_strtolower($label)]) : $u('crumb')"
+        <x-bs-admin::screen-head :title="$label !== '' ? $words('title', ['section' => $label, 'lower' => mb_strtolower($label)]) : $u('crumb')"
             :crumb="$label !== '' ? [['label' => $label, 'url' => $listUrl], ['label' => $u('crumb')]] : [['label' => $u('crumb')]]" :guide="false" />
         <x-bs-admin::card>
             <div class="mx-auto flex max-w-xl flex-col items-center gap-3 py-8 text-center">
@@ -72,7 +74,7 @@
             'bandSite' => $bandSite, 'bandUrl' => $bandUrl, 'open' => $open, 'flash' => $flash,
         ];
         // a few names to start from, for the standard sections (a section of the website's own has none)
-        $exampleSet = ['posts' => 'n', 'services' => 's', 'projects' => 'j', 'catalog' => 'p'][$screen['section']['key']] ?? null;
+        $exampleSet = ['posts' => 'n', 'services' => 's', 'projects' => 'j', 'legal_documents' => 'n', 'catalog' => 'p'][$screen['section']['key']] ?? null;
         $examples = $exampleSet === null ? [] : array_map(fn (int $i): string => 'ex_'.$exampleSet.$i, [1, 2, 3]);
         $namePh = $u($examples[0] ?? ($products ? 'ex_p1' : 'ex_n1'));
         $roleText = $support ? $u('role_text_support') : ($limitNames !== null ? $u('role_text_limited', ['list' => implode(', ', $limitNames)]) : $u('role_text'));
@@ -85,10 +87,10 @@
     @endphp
     <div x-ignore wire:ignore.self data-bs-lazy="bsCategories" x-data="bsCategories(@js($config))" x-on:category-cover-picked.window="coverPicked($event.detail)"
         class="mx-auto flex w-full max-w-[1400px] flex-col gap-4">
-        <x-bs-admin::screen-head :title="__('categories.title', ['section' => $label, 'lower' => $lowerLabel])"
+        <x-bs-admin::screen-head :title="$words('title', ['section' => $label, 'lower' => $lowerLabel])"
             :crumb="[['label' => $label, 'url' => $listUrl], ['label' => $u('crumb')]]"
             :desc="$products ? $u('desc_products') : $u('desc_posts', ['section' => $lowerLabel])"
-            :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print($products ? 'catalog_cats' : 'cats', __('categories.title', ['section' => $label, 'lower' => $lowerLabel]), fill: ['list' => $support || $limitNames === null ? '' : implode(', ', $limitNames)])">
+            :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print($products ? 'catalog_cats' : 'cats', $words('title', ['section' => $label, 'lower' => $lowerLabel]), fill: ['list' => $support || $limitNames === null ? '' : implode(', ', $limitNames)])">
             <x-bs-admin::button class="shrink-0" x-on:click="openAdd(null)" aria-disabled="{{ $off }}" :title="$offWhy" data-guide="add"
                 :label="$u('add')" :short="__('admin.list.add_short')">
                 <x-bs-admin::icon name="ri-add" class="size-4" />
@@ -223,7 +225,7 @@
                                 $count = $n['items'] > 0 ? $n['items'].' '.$noun : ($products ? $u('no_products') : $u('no_posts'));
                                 $slug = '/'.($n['slugs'][$main] ?? '');
                                 $tpl = $layoutName($n['listTemplate']);
-                                $lockWhy = ! $isRoot && ! $n['movable'] ? __('categories.reason_outside_category_limits') : null;
+                                $lockWhy = ! $isRoot && ! $n['movable'] ? $words('reason_outside_category_limits') : null;
                                 $data = collect($n)->only(['key', 'parent', 'name', 'names', 'slugs', 'descriptions', 'seoTitles', 'seoDescriptions', 'trail', 'listTemplate', 'detailTemplate', 'cover', 'items', 'locked', 'editable', 'movable', 'bands'])->all();
                                 $canChild = $canManage && ! $support && $r['level'] < $depth;
                                 $changeOff = $lockWhy !== null || ! $canManage || $support;
@@ -398,7 +400,7 @@
                     <label for="cm-name" class="text-small font-semibold text-text-strong">{{ $u('f_name') }} <span class="text-danger-text" aria-hidden="true">*</span>@if ($multi) <x-bs-admin::lang-chip :code="$main" x="cur" />@endif</label>
                     <x-bs-admin::input id="cm-name" maxlength="{{ $screen['limits']['name'] }}" aria-required="true" aria-describedby="cm-name-m" x-model="fName"
                         x-bind:dir="'ltr'" x-on:blur="pan && cur === {{ $j($main) }} && (pan.touched = true)" x-bind:aria-invalid="pan && nameBad ? 'true' : null" placeholder="{{ $namePh }}" />
-                    <p id="cm-name-m" x-show="pan && nameBad" role="alert" class="text-small text-danger-text">{{ __('categories.reason_name_invalid') }}</p>
+                    <p id="cm-name-m" x-show="pan && nameBad" role="alert" class="text-small text-danger-text">{{ $words('reason_name_invalid') }}</p>
                     <p x-show="!(pan && nameBad)" class="text-small text-text-muted">{{ $u('f_name_hint') }}</p>
                 </div>
 
@@ -410,7 +412,7 @@
                             x-model="fSlug" x-on:blur="slugBlur()" aria-describedby="cm-slug-m" x-bind:aria-invalid="pan && slugBad ? 'true' : null"
                             class="field min-w-0 flex-1 border-0 bg-transparent px-2 font-mono" />
                     </div>
-                    <p id="cm-slug-m" x-show="pan && slugBad" role="alert" class="text-small text-danger-text">{{ __('categories.reason_slug_invalid') }}</p>
+                    <p id="cm-slug-m" x-show="pan && slugBad" role="alert" class="text-small text-danger-text">{{ $words('reason_slug_invalid') }}</p>
                     <p x-show="pan && slugOk" class="flex items-center gap-1 text-small text-success-text"><x-bs-admin::icon name="ri-checkbox-circle" class="size-4" /> {{ $u('slug_ok') }}</p>
                     <p class="text-small text-text-muted [overflow-wrap:anywhere]" x-text="pan ? slugHint : ''"></p>
                     <span x-show="pan && slugRegen"><x-bs-admin::button size="sm" variant="ghost" color="primary" x-on:click="regen()"><x-bs-admin::icon name="ri-refresh" class="size-4" /> {{ $u('regen') }}</x-bs-admin::button></span>
@@ -569,7 +571,7 @@
                     <template x-for="g in (mv && mv.groups) || []" :key="g.section || 'top'">
                         <div class="flex flex-col gap-1.5">
                             <p class="mt-2 text-caption font-semibold uppercase tracking-wide text-text-muted" x-text="g.label + (g.current ? {{ $j(' '.$u('mv_current')) }} : '')"></p>
-                            <p x-show="g.locked" role="note" class="text-small text-text-muted">{{ __('categories.reason_workflow_governed') }}</p>
+                            <p x-show="g.locked" role="note" class="text-small text-text-muted">{{ $words('reason_workflow_governed') }}</p>
                             <template x-for="o in g.options" :key="o.key || 'top'">
                                 <label class="flex min-h-hit cursor-pointer items-start gap-3 rounded border border-border px-3 py-2 has-[:checked]:border-primary-text has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-70"
                                     x-bind:style="'padding-left:' + (12 + Math.max(0, o.level - 1) * 16) + 'px'">
@@ -618,10 +620,10 @@
                                     </select>
                                 </div>
                                 <template x-if="!del.merge">
-                                    <label class="flex min-h-hit items-start gap-3" x-bind:class="del.p.governed || del.p.limitedMembers.length ? 'opacity-70' : ''"><input type="radio" name="cm-di" class="mt-1" x-bind:checked="!delMove" x-bind:disabled="del.p.governed || del.p.limitedMembers.length > 0" x-on:change="delPick('items', 'detach')" /><span>{{ $u('items_detach') }}<span class="block text-small text-text-muted"
-                                        x-text="del.p.limitedMembers.length ? fill({{ $j($u('detach_scoped')) }}, { n: del.p.limitedMembers.length }) : del.p.governed ? {{ $j($u('detach_gov', ['section' => $label])) }} : {{ $j($products ? $u('detach_sub_products') : $u('detach_sub_posts')) }}"></span></span></label>
+                                    <label class="flex min-h-hit items-start gap-3" x-bind:class="del.p.governed || del.p.kindRequired || del.p.limitedMembers.length ? 'opacity-70' : ''"><input type="radio" name="cm-di" class="mt-1" x-bind:checked="!delMove" x-bind:disabled="del.p.governed || del.p.kindRequired || del.p.limitedMembers.length > 0" x-on:change="delPick('items', 'detach')" /><span>{{ $u('items_detach') }}<span class="block text-small text-text-muted"
+                                        x-text="del.p.limitedMembers.length ? fill({{ $j($u('detach_scoped')) }}, { n: del.p.limitedMembers.length }) : del.p.kindRequired ? {{ $j($words('reason_document_kind_required')) }} : del.p.governed ? {{ $j($u('detach_gov', ['section' => $label])) }} : {{ $j($products ? $u('detach_sub_products') : $u('detach_sub_posts')) }}"></span></span></label>
                                 </template>
-                                <p x-show="del.p.governed" role="note" class="text-small text-text-muted">{{ __('categories.reason_workflow_governed') }}</p>
+                                <p x-show="del.p.governed" role="note" class="text-small text-text-muted">{{ $words('reason_workflow_governed') }}</p>
                             </fieldset>
                         </template>
                         <template x-if="del.p && del.p.limitedMembers.length">

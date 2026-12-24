@@ -10,6 +10,7 @@ use App\Modules\Admin\Support\Categories\CategoryDeletePreview;
 use App\Modules\Admin\Support\Categories\CategoryMoveTargets;
 use App\Modules\Admin\Support\Categories\CategoryScreen;
 use App\Modules\Admin\Support\Categories\CategorySections;
+use App\Modules\Admin\Support\SectionWords;
 use App\Modules\Admin\Support\SeoFields;
 use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
 use App\Modules\Cms\Actions\Taxonomies\DeleteTaxonomy;
@@ -511,7 +512,7 @@ final class Index extends Component
             }
             // a support session only looks: search, filters and the editor's fields, never a change
             if (app(SupportSession::class)->active()) {
-                return $this->refused('support_session');
+                return $this->refused('support_session', section: $found['key']);
             }
 
             return DB::transaction(function () use ($run, $found): array {
@@ -520,7 +521,7 @@ final class Index extends Component
                 return $run($found);
             });
         } catch (TaxonomyChangeRejectedException $refusal) {
-            return $this->refused($refusal->reason, $refusal->count);
+            return $this->refused($refusal->reason, $refusal->count, $found['key']);
         }
     }
 
@@ -777,11 +778,13 @@ final class Index extends Component
     }
 
     /**
+     * A refusal in the words of $section («loại văn bản» in «Văn bản»), the general ones without it.
+     *
      * @return array{ok: false, reason: string, message: string}
      */
-    private function refused(string $reason, int $count = 0): array
+    private function refused(string $reason, int $count = 0, ?string $section = null): array
     {
-        return ['ok' => false, 'reason' => $reason, 'message' => __('categories.reason_'.$reason, ['depth' => TaxonomyRules::MAX_DEPTH, 'count' => $count])];
+        return ['ok' => false, 'reason' => $reason, 'message' => SectionWords::text($section, 'categories.reason_'.$reason, ['depth' => TaxonomyRules::MAX_DEPTH, 'count' => $count])];
     }
 
     /**

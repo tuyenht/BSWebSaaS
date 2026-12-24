@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Categories;
 
+use App\Modules\Admin\Support\SectionWords;
 use App\Modules\Cms\Exceptions\TaxonomyChangeRejectedException;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\LegalDocumentKinds;
 use App\Modules\Cms\Taxonomy\CategoryLimitGuard;
 use App\Modules\Cms\Taxonomy\TaxonomyRules;
 use App\Modules\Cms\Taxonomy\TaxonomyTree;
@@ -25,6 +27,7 @@ use Illuminate\Support\Facades\Gate;
  *  - the tree stays within TaxonomyRules::MAX_DEPTH levels: the parent's level plus the height of
  *    the moved branch (depth_exceeded);
  *  - posts whose section runs an approval workflow never leave it (workflow_governed);
+ *  - a document type stays in «Văn bản» and no other category comes in, with posts or without (section_locked);
  *  - a member limited to some categories moves only onto a parent inside them
  *    (outside_category_limits), and nobody takes a branch into or out of another member's limits
  *    without being able to set those limits by hand (changes_member_limits);
@@ -70,7 +73,7 @@ final readonly class CategoryMoveTargets
         $governed = $from !== null && $items > 0 && $this->workflows->forCategory($moving) !== null;
 
         $context = [
-            'forest' => $forest, 'moving' => $moving, 'branch' => $branch, 'height' => $height, 'from' => $from,
+            'section' => $section['key'], 'forest' => $forest, 'moving' => $moving, 'branch' => $branch, 'height' => $height, 'from' => $from,
             'items' => $items, 'governed' => $governed, 'limited' => CategoryScopes::isAxis($moving->vocabulary) && $this->scopes->isLimited($viewer, $moving->vocabulary), 'viewer' => $viewer,
             'limits' => $this->scopes->siteLimits(), 'before' => $forest->ancestors($moving->id),
         ];
@@ -123,6 +126,7 @@ final readonly class CategoryMoveTargets
         $level = $parentId === null ? 0 : $forest->level($parentId);
         $to = $parentId === null ? null : $forest->sectionOf($parentId);
         $current = $forest->parentOf($moving->id) === $parentId;
+        $from = is_string($context['from']) ? $context['from'] : null;
         $changesSection = $to !== $context['from'] && $context['items'] > 0;
 
         $reason = null;
@@ -132,6 +136,8 @@ final readonly class CategoryMoveTargets
             $reason = 'depth_exceeded';
         } elseif ($changesSection && $context['governed']) {
             $reason = 'workflow_governed';
+        } elseif (LegalDocumentKinds::crosses($from, $to)) {
+            $reason = 'section_locked';
         } elseif ($context['limited'] && ($parentId === null || ! $this->scopes->coversId($viewer, $parentId, $moving->vocabulary))) {
             $reason = 'outside_category_limits';
         } elseif (! $this->mayChangeReach($context, $parentId === null ? [] : [...$forest->ancestors($parentId), $parentId], $memo)) {
@@ -147,7 +153,7 @@ final readonly class CategoryMoveTargets
             'current' => $current,
             'ok' => ! $current && $reason === null,
             'reason' => $reason,
-            'message' => $reason === null ? null : __('categories.reason_'.$reason, ['depth' => TaxonomyRules::MAX_DEPTH]),
+            'message' => $reason === null ? null : SectionWords::text(Cast::string($context['section']), 'categories.reason_'.$reason, ['depth' => TaxonomyRules::MAX_DEPTH]),
             'confirm' => ! $current && $reason === null && $changesSection,
         ];
     }

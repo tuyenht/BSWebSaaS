@@ -270,7 +270,7 @@ it('speaks of documents, not posts, in the button, the menus and the messages, a
     });
 });
 
-it('has a general text behind each of the section\'s own, with the same blanks to fill', function (string $locale): void {
+it('has a general text behind each of the section\'s own, with no blank it does not fill', function (string $locale): void {
     $texts = (array) json_decode((string) file_get_contents(lang_path($locale.'.json')), true);
     $blanks = static function (string $text): array {
         preg_match_all('/:[a-z]+/', $text, $found);
@@ -284,6 +284,6 @@ it('has a general text behind each of the section\'s own, with the same blanks t
     foreach ($own as $key => $text) {
         $general = $texts[substr($key, strlen('sections.legal_documents.'))] ?? null;
         expect($general)->toBeString($key)
-            ->and($blanks($text))->toBe($blanks($general), $key);
+            ->and(array_diff($blanks($text), $blanks($general)))->toBe([], $key);
     }
 })->with(['vi', 'en', 'ja', 'zh']);

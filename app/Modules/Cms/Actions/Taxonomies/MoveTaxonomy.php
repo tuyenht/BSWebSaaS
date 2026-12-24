@@ -15,6 +15,7 @@ use App\Modules\Cms\Routing\CategoryRelinker;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\CategoryPublicCounts;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\LegalDocumentKinds;
 use App\Modules\Cms\Support\LegalDocumentPublication;
 use App\Modules\Cms\Taxonomy\CategoryLimitGuard;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
@@ -39,7 +40,9 @@ use Illuminate\Support\Facades\DB;
  * (workflow_governed): the editor refuses the same re-filing post by post, and a category move must
  * not be the way around it. A move that would leave published posts (in the Trash too) as official
  * documents without what one must have is refused as well, confirmed or not (documents_incomplete,
- * LegalDocumentPublication); a publish that has not committed when the move checks is not seen.
+ * LegalDocumentPublication); a publish that has not committed when the move checks is not seen. A
+ * document type never leaves its section and no other category comes in, with posts or without
+ * (section_locked, LegalDocumentKinds).
  * Reordering under the current parent skips those checks, so a tree that predates the rules can
  * still be sorted. On a new parent the branch's structural paths are
  * rewritten and — where the permalink presets carry the category chain — the posts and products
@@ -65,6 +68,7 @@ final readonly class MoveTaxonomy
         private CategoryLimitGuard $limits,
         private CategoryPublicCounts $publicCounts,
         private LegalDocumentPublication $documents,
+        private LegalDocumentKinds $kinds,
     ) {}
 
     /**
@@ -110,6 +114,10 @@ final readonly class MoveTaxonomy
                 throw new TaxonomyChangeRejectedException('section_changed');
             }
 
+            $locked = $reparented && $this->sections->boundAmong([$taxonomy->id]) === [] && LegalDocumentKinds::crosses(
+                $this->sections->forCategory($taxonomy)['key'] ?? null,
+                $parent === null ? null : ($this->sections->forCategory($parent)['key'] ?? null),
+            );
             $unfinished = $reparented ? $this->documents->unfinishedOnline() : [];
 
             $siblings = $this->siblings($taxonomy->vocabulary, $newParent, except: $taxonomy->id);
@@ -149,6 +157,10 @@ final readonly class MoveTaxonomy
                 if ($left > 0) {
                     $this->sections->flush();   // what it remembers now is the tree that rolls back
                     throw new TaxonomyChangeRejectedException('documents_incomplete', count: $left);
+                }
+                if ($locked) {
+                    $this->sections->flush();   // as above
+                    throw new TaxonomyChangeRejectedException('section_locked');
                 }
             }
 

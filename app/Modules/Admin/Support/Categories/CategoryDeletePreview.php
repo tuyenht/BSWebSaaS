@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Categories;
 
+use App\Modules\Admin\Support\SectionWords;
 use App\Modules\Cms\Actions\Taxonomies\DeleteTaxonomy;
 use App\Modules\Cms\Enums\CategoryChildrenOnDelete;
 use App\Modules\Cms\Models\MenuItem;
@@ -11,6 +12,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\SiteLocale;
 use Illuminate\Support\Facades\Gate;
@@ -29,8 +31,10 @@ use Illuminate\Support\Facades\Gate;
  *    addresses of the open invitations whose limits do;
  *  - locked: a section is built on one of them (never deleted); allowed: TaxonomyPolicy delete;
  *    governed: the section runs an approval workflow, so its posts may not leave it;
+ *    kindRequired: documents go, and each must keep a type, so they are moved, never detached;
  *  - targets: where the items can go — same vocabulary, outside what goes (for a merge, outside
- *    the whole branch) — each with its refusal reason (workflow_governed, outside_category_limits).
+ *    the whole branch) — each with its refusal reason (workflow_governed,
+ *    document_kind_required — for documents, a place that is no document type — outside_category_limits).
  * A merge is a delete with the items moved and the sub-categories lifted (MergeTaxonomy).
  * A bounded number of queries, whatever the size of the tree.
  */
@@ -59,6 +63,8 @@ final readonly class CategoryDeletePreview
         $from = $forest->sectionOf($taxonomy->id);
         $governed = $from !== null && $items > 0 && $this->workflows->forCategory($taxonomy) !== null;
 
+        $kindRequired = $from === LegalDocumentSection::KEY && $items > 0;
+
         $to = $target === null ? null : $forest->sectionOf($target->id);
         $leaving = $from !== null && $items > 0 && ($target === null || $to !== $from) ? $items : 0;
         // judged on the axis of the category's own vocabulary (posts, products); other vocabularies are never limited
@@ -83,6 +89,8 @@ final readonly class CategoryDeletePreview
                 $reason = null;
                 if ($governed && $forest->sectionOf($id) !== $from) {
                     $reason = 'workflow_governed';
+                } elseif ($kindRequired && ($forest->sectionOf($id) !== $from || $forest->isSectionRoot($id))) {
+                    $reason = 'document_kind_required';
                 } elseif ($limited && ! $this->scopes->coversId($viewer, $id, $taxonomy->vocabulary)) {
                     $reason = 'outside_category_limits';
                 }
@@ -93,7 +101,7 @@ final readonly class CategoryDeletePreview
                     'root' => $forest->isSectionRoot($id),
                     'ok' => $reason === null,
                     'reason' => $reason,
-                    'message' => $reason === null ? null : __('categories.reason_'.$reason),
+                    'message' => $reason === null ? null : SectionWords::text($section['key'], 'categories.reason_'.$reason),
                 ];
             }
             if ($options !== []) {
@@ -117,6 +125,7 @@ final readonly class CategoryDeletePreview
             'locked' => $this->sections->boundAmong($gone) !== [],
             'allowed' => Gate::forUser($viewer)->allows('delete', $taxonomy),
             'governed' => $governed,
+            'kindRequired' => $kindRequired,
             'targets' => $groups,
         ];
     }

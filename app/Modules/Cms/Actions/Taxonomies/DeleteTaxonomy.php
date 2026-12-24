@@ -23,6 +23,7 @@ use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\LegalDocumentKinds;
 use App\Modules\Cms\Support\LegalDocumentPublication;
 use App\Modules\Cms\Taxonomy\CategoryLimitGuard;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
@@ -49,7 +50,9 @@ use Illuminate\Support\Facades\DB;
  * workflow never leave it this way, confirmed or not (workflow_governed): the editor refuses the same
  * re-filing post by post, and a category change must not be the way around it.
  * Published posts (in the Trash too) that the delete would leave as official documents without what one
- * must have stop it, confirmed or not (documents_incomplete, LegalDocumentPublication).
+ * must have stop it, confirmed or not (documents_incomplete, LegalDocumentPublication). So does any
+ * document, a draft or one in the Trash too, that would be left without a type (document_kind_required,
+ * LegalDocumentKinds).
  *
  * Members limited to a deleted category (member_category_scopes) never end up limited to nothing —
  * which reads as "every category": with a target their limit moves onto it, without one (items
@@ -88,6 +91,7 @@ final readonly class DeleteTaxonomy
         private CategoryLimitGuard $limits,
         private BlockMediaUsage $usage,
         private LegalDocumentPublication $documents,
+        private LegalDocumentKinds $kinds,
     ) {}
 
     /**
@@ -140,6 +144,7 @@ final readonly class DeleteTaxonomy
             }
 
             $unfinished = $this->documents->unfinishedOnline();
+            $untyped = $this->kinds->deleteLeavesNone($taxonomy, $deleted, $targetId);
 
             $slugs = TaxonomyTranslation::query()->whereIn('taxonomy_id', $deleted)->orderBy('taxonomy_id')->pluck('slug')->all();
             $retired = SiteRoute::query()->whereIn('taxonomy_id', $deleted)->get(['locale', 'path']);
@@ -202,6 +207,10 @@ final readonly class DeleteTaxonomy
             if ($left > 0) {
                 $this->sections->flush();   // what it remembers now is the tree that rolls back
                 throw new TaxonomyChangeRejectedException('documents_incomplete', count: $left);
+            }
+            if ($untyped) {
+                $this->sections->flush();   // as above
+                throw new TaxonomyChangeRejectedException('document_kind_required');
             }
             // Their block slots' "in use" rows in the library are polymorphic (no foreign key): dropped
             // here, after the rows, so a slot save that held a category row has committed and is seen.

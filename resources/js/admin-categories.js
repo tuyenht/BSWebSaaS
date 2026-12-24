@@ -512,7 +512,7 @@ window.Alpine.data('bsCategories', (cfg) => {
                 if (D.target && !r.targets.some((g) => g.options.some((o) => o.key === D.target && o.ok))) {
                     D.target = '';
                 }
-                if (r.governed && D.items === 'detach') {
+                if ((r.governed || r.kindRequired) && D.items === 'detach') {
                     D.items = 'reassign';
                 }
             } catch {
