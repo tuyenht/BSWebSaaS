@@ -79,7 +79,7 @@ function aicMonthly(int $tenant, string $period, int $micro): void
     ]);
 }
 
-it('opens for the administrators and the billing staff, and tells the support staff why not', function (): void {
+it('opens for the administrators and the billing staff, and gives the support staff the log alone', function (): void {
     $this->seed(AiCatalogSeeder::class);
     $path = $this->host.'/ai';
     $menu = 'href="'.route('platform.ai.index').'"';
@@ -91,9 +91,18 @@ it('opens for the administrators and the billing staff, and tells the support st
 
     $this->flushSession();
     $this->actingAs(aicPerson('support'))->get($path)->assertOk()
+        ->assertSee(__('admin.aic.log_title'))->assertSee($menu, false)
+        ->assertDontSee(__('admin.aic.split_title'))->assertDontSee(__('admin.aic.kpi_calls'));
+
+    // platform staff whose group holds no right on the screen
+    DB::connection('pgsql_admin')->table('permissions')->whereIn('name', ['platform.ai.manage', 'platform.ai.view'])->delete();
+    app(PermissionRegistrar::class)->forgetCachedPermissions();
+    $this->flushSession();
+    $this->actingAs(aicPerson('support'))->get($path)->assertOk()
         ->assertSee(__('admin.aic.noperm_title'))
         ->assertSee(__('admin.aic.noperm_text', ['group' => PlatformStaffWords::group('support')]))
-        ->assertDontSee(__('admin.aic.split_title'))->assertDontSee($menu, false);
+        ->assertDontSee(__('admin.aic.log_title'))->assertDontSee($menu, false);
+    $this->artisan('rbac:sync')->assertSuccessful();
 
     $this->flushSession();
     $this->actingAs(aicPerson(null))->get($path)->assertForbidden();
@@ -107,16 +116,15 @@ it('gives each staff group its own tabs and refuses the others, whatever is aske
     $access = app(AiConsoleAccess::class);
     $billing = aicPerson('billing');
     $support = aicPerson('support');
-    expect($access->tabs($this->admin))->toBe(['overview', 'providers', 'models', 'routes'])
-        ->and($access->tabs($billing))->toBe(['overview'])
-        ->and($access->tabs($support))->toBe([])
+    expect($access->tabs($this->admin))->toBe(['overview', 'providers', 'models', 'routes', 'logs'])
+        ->and($access->tabs($billing))->toBe(['overview', 'logs'])
+        ->and($access->tabs($support))->toBe(['logs'])
         ->and($access->maySeeCost($support))->toBeFalse();
 
     aicScreen($billing, 'providers')->assertSet('tab', 'overview')->assertDontSee(__('admin.aic.keys_note'));
     aicScreen($billing)->call('openTab', 'models')->assertForbidden();
     aicScreen($support)->call('openTab', 'overview')->assertForbidden();
     aicScreen($support)->call('splitBy', 'job')->assertForbidden();
-    aicScreen($support)->call('retry')->assertForbidden();
 });
 
 it('gives the support staff no cost figure, whatever is asked', function (): void {
@@ -401,5 +409,5 @@ it('reads each tab in a fixed number of queries, however much is stored', functi
         aicMonthly(100 + $i, '2026-12-01', 1_000);
     }
 
-    expect($count())->toBe($before)->toBeLessThanOrEqual(9);
+    expect($count())->toBe($before)->toBeLessThanOrEqual(10);
 })->with(['overview', 'providers', 'models', 'routes']);

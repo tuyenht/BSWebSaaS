@@ -169,7 +169,8 @@ final readonly class AiConsoleData
         return $lines;
     }
 
-    private static function jobOf(string $task): string
+    /** The job a stored task belongs to; the task itself when no job covers it. */
+    public static function jobOf(string $task): string
     {
         foreach (self::JOBS as $job => $tasks) {
             if (in_array($task, $tasks, true)) {

@@ -1,15 +1,18 @@
 @php
     use App\Modules\Admin\Models\Ai\AiModelPrice;
+    use App\Modules\Admin\Support\Ai\Console\AiCallFilter as Calls;
     use App\Modules\Admin\Support\Ai\Console\AiConsoleAccess as Access;
     use App\Modules\Admin\Support\Ai\Console\AiConsoleData as Data;
     use App\Modules\Admin\Support\Ai\Console\AiMoney;
+    use Illuminate\Support\Js;
+    use Illuminate\Support\Number;
 
     $h2 = 'm-0 text-[calc(1rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong';
     $card = 'min-w-0 rounded-md border border-border bg-surface shadow-card';
     $head = 'flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-3';
     $sub = 'm-0 text-small text-text-muted [overflow-wrap:anywhere]';
     $glyph = 'size-[1.15em] shrink-0';
-    $icons = [Access::OVERVIEW => 'ri-dashboard-3', Access::PROVIDERS => 'ri-building', Access::MODELS => 'ri-cpu', Access::ROUTES => 'ri-route'];
+    $icons = [Access::OVERVIEW => 'ri-dashboard-3', Access::PROVIDERS => 'ri-building', Access::MODELS => 'ri-cpu', Access::ROUTES => 'ri-route', Access::LOG => 'ri-file-list-3'];
     $jobIcons = ['translate' => 'ri-translate-2', 'seo' => 'ri-search-eye', 'label' => 'ri-quill-pen', 'post' => 'ri-article', 'research' => 'ri-global', 'image' => 'ri-image-ai'];
     $capIcons = ['text' => 'ri-text', 'text_long' => 'ri-article', 'image_gen' => 'ri-image-ai', 'web_search' => 'ri-global'];
     $attention = $catalog?->attention() ?? [];
@@ -35,7 +38,9 @@
     };
     // the AI may already run on the connection of the server's own settings, with no provider entered here:
     // what it has cost is shown before the first steps are
-    $empty = $catalog !== null && $manages && $catalog->providers->isEmpty() && ($tab !== Access::OVERVIEW || $cost === 0);
+    $empty = $catalog !== null && $manages && $catalog->providers->isEmpty() && $tab !== Access::LOG && ($tab !== Access::OVERVIEW || $cost === 0);
+    // tenths of a second or of a percent, from whole numbers, as the reader's language writes them
+    $tenths = fn (int $n): string => (string) Number::format($n / 10, maxPrecision: 1, locale: app()->getLocale());
 @endphp
 <div class="@container/ai flex flex-col gap-4" x-data
      x-on:aic-focus.window="$nextTick(() => requestAnimationFrame(() => { const at = document.activeElement; if (! at || at === document.body) document.getElementById($event.detail.id)?.focus(); }))">
@@ -48,15 +53,18 @@
         </div>
     @else
         <x-bs-admin::screen-head :title="__('admin.aic.title')" :crumb="[['label' => __('admin.aic.title')]]" :desc="__('admin.aic.desc')" />
+        @if ($tabs === [Access::LOG])
+            <x-bs-admin::alert color="info" icon="ri-eye" role="note">{{ __('admin.aic.support_note') }}</x-bs-admin::alert>
+        @endif
         <x-bs-admin::count-tabs :tabs="$tabRow" :active="$tab" action="openTab" panel="ai-panel" :label="__('admin.aic.tabs_label')" />
 
-        <p wire:loading.delay wire:target="openTab,splitBy,retry" class="sr-only" role="status">{{ __('admin.aic.loading') }}</p>
+        <p wire:loading.delay wire:target="openTab,splitBy,retry,q,pick,clearLog,older,newer" class="sr-only" role="status">{{ __('admin.aic.loading') }}</p>
 
         {{-- Dimmed, never hidden, while it reads: the pressed button keeps the focus. The key replaces the content
              of another tab or state whole, so a button that is gone has lost the focus, and aic-focus gives it to the open tab. --}}
-        <div id="ai-panel" role="tabpanel" aria-labelledby="ai-panel-tab-{{ $tab }}" class="flex min-w-0 flex-col gap-4 transition-opacity" wire:key="ai-panel-{{ $catalog === null ? 'error' : $tab }}"
-             wire:loading.delay.class="opacity-60" wire:target="openTab,splitBy,retry">
-            @if ($catalog === null)
+        <div id="ai-panel" role="tabpanel" aria-labelledby="ai-panel-tab-{{ $tab }}" class="flex min-w-0 flex-col gap-4 transition-opacity" wire:key="ai-panel-{{ $failed ? 'error' : $tab }}"
+             wire:loading.delay.class="opacity-60" wire:target="openTab,splitBy,retry,q,pick,clearLog,older,newer">
+            @if ($failed)
                 <div class="flex flex-col items-start gap-3 {{ $card }} px-4 py-5" role="alert">
                     <h2 class="{{ $h2 }}">{{ __('admin.aic.error_title') }}</h2>
                     <p class="m-0 max-w-[66ch] text-body">{{ __('admin.aic.error_text') }}</p>
@@ -89,6 +97,26 @@
                             <div class="mt-1 h-2 overflow-hidden rounded bg-surface-hover" role="img" aria-label="{{ __('admin.aic.kpi_meter', ['n' => $pct]) }}">
                                 <i @class(['block h-full rounded', 'bg-warning-base' => $pct > 80, 'bg-primary-text' => $pct <= 80]) style="width:{{ min(100, $pct) }}%"></i>
                             </div>
+                        @endif
+                    </div>
+                    @php
+                        $kpiCalls = [];
+                        if ($today !== null && $today['calls'] > 0) {
+                            if ($today['half'] !== null && $today['most'] !== null) {
+                                $kpiCalls[] = __('admin.aic.kpi_waits', ['half' => $tenths(intdiv($today['half'] + 100, 100)), 'most' => $tenths(intdiv($today['most'] + 100, 100))]);
+                            }
+                            foreach (['ok', 'fallback', 'refused'] as $key) {
+                                if ($key === 'ok' || $today[$key] > 0) {
+                                    $kpiCalls[] = __('admin.aic.kpi_'.$key, ['n' => $tenths(intdiv($today[$key] * 1000 + intdiv($today['calls'], 2), $today['calls']))]);
+                                }
+                            }
+                        }
+                    @endphp
+                    <div class="flex flex-col gap-1 {{ $card }} p-4">
+                        <span class="text-small text-text-muted">{{ __('admin.aic.kpi_calls') }}</span>
+                        <span class="text-[calc(1.375rem+var(--user-text-boost))] font-bold leading-tight tabular-nums text-text-strong">{{ $today === null ? '—' : Number::format($today['calls'], locale: app()->getLocale()) }}</span>
+                        @if ($kpiCalls !== [])
+                            <span class="text-caption text-text-muted">{{ implode(' · ', $kpiCalls) }}</span>
                         @endif
                     </div>
                 </div>
@@ -156,6 +184,83 @@
                         </div>
                     </section>
                 </div>
+            @elseif ($tab === Access::LOG)
+                <section class="{{ $card }}" aria-labelledby="ai-log-t">
+                    <div class="{{ $head }}">
+                        <div class="min-w-0 flex-[1_1_13.75rem]">
+                            <h2 class="{{ $h2 }}" id="ai-log-t">{{ __('admin.aic.log_title') }}</h2>
+                            <p class="{{ $sub }}">{{ __('admin.aic.log_text') }}</p>
+                        </div>
+                        <x-bs-admin::button size="sm" variant="outline" color="secondary" :navigate="false" :href="route('platform.ai.export', array_filter(['q' => $q, 'res' => $res], fn (string $v): bool => $v !== ''))">
+                            <x-bs-admin::icon name="ri-download-2" :class="$glyph" />{{ __('admin.aic.export') }}
+                        </x-bs-admin::button>
+                    </div>
+                    <div class="flex flex-col gap-3 p-4">
+                        <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+                            <div class="min-w-0 max-w-[22.5rem] flex-[1_1_15rem]">
+                                <x-bs-admin::search :label="__('admin.aic.log_search')" :placeholder="__('admin.aic.log_search_hint')" wire:model.live.debounce.400ms="q" maxlength="100" />
+                            </div>
+                            <div class="flex flex-wrap gap-2" role="group" aria-label="{{ __('admin.aic.log_filter') }}">
+                                @foreach (['', ...array_keys(Calls::RESULTS)] as $key)
+                                    <button type="button" wire:key="ai-res-{{ $key }}" wire:click="pick('{{ $key }}')" aria-pressed="{{ $res === $key ? 'true' : 'false' }}"
+                                        @class(['inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-small focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text', 'border-primary-text bg-primary-soft font-semibold text-primary-text' => $res === $key, 'border-border-input bg-surface text-text-strong' => $res !== $key])>{{ __('admin.aic.res_'.($key === '' ? 'all' : $key)) }}@if ($counts !== null) <b class="font-semibold text-text-muted">{{ Number::format($counts[$key], locale: app()->getLocale()) }}</b>@endif</button>
+                                @endforeach
+                            </div>
+                        </div>
+                        @if ($calls === null || $calls['rows'] === [])
+                            <div class="flex flex-col items-start gap-3 py-5">
+                                <h2 class="{{ $h2 }}">{{ __('admin.aic.log_none') }}</h2>
+                                <p class="m-0 max-w-[66ch] text-body">{{ __('admin.aic.log_none_text') }}</p>
+                                <x-bs-admin::button variant="outline" color="secondary" wire:click="clearLog">{{ __('admin.aic.log_clear') }}</x-bs-admin::button>
+                            </div>
+                        @else
+                            @php $day = $time->now()->toDateString(); @endphp
+                            {{-- takes the focus so that the arrow keys can scroll it where the columns do not fit --}}
+                            <div class="relative overflow-x-auto focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text" tabindex="0" role="region" aria-labelledby="ai-log-t">
+                                <table class="w-full min-w-[42.5rem] border-collapse text-body tabular-nums [&_td]:border-b [&_td]:border-border [&_td]:px-3 [&_td]:py-2.5 [&_td]:align-top [&_th]:border-b [&_th]:border-border [&_th]:bg-surface-muted [&_th]:px-3 [&_th]:py-2.5 [&_th]:text-small [&_th]:font-semibold [&_th]:text-text-muted">
+                                    <caption class="sr-only">{{ __('admin.aic.log_title') }}</caption>
+                                    <thead>
+                                        <tr>
+                                            @foreach (['at', 'site', 'job', 'model', 'result', 'units', $seesCost ? 'cost' : 'fallback'] as $key)
+                                                <th scope="col" class="{{ in_array($key, ['units', 'cost', 'fallback'], true) ? 'text-end' : 'text-start' }}">{{ __('admin.aic.log_'.$key) }}</th>
+                                            @endforeach
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach ($calls['rows'] as $call)
+                                            @php
+                                                $at = $time->forDisplay($call->at);
+                                                [$ink, $icon] = match ($call->result) {
+                                                    Calls::OK => ['success', 'ri-checkbox-circle'],
+                                                    Calls::FALLBACK => ['warning', 'ri-route'],
+                                                    Calls::REFUSED => ['secondary', 'ri-forbid'],
+                                                    default => ['danger', 'ri-close-circle'],
+                                                };
+                                            @endphp
+                                            <tr wire:key="ai-call-{{ $call->ulid }}">
+                                                <td class="whitespace-nowrap">{{ $at?->toDateString() === $day ? __('admin.aic.log_today', ['time' => $at->format('H:i')]) : $at?->format('d/m/Y H:i') }}</td>
+                                                <td class="[overflow-wrap:anywhere]">{{ $call->site }}</td>
+                                                <td>{{ $call->job() }}</td>
+                                                <td>{{ $call->model }}</td>
+                                                <td><x-bs-admin::badge :color="$ink" soft class="whitespace-nowrap"><x-bs-admin::icon :name="$icon" :class="$glyph" />{{ $call->resultText() }}</x-bs-admin::badge></td>
+                                                <td class="text-end">{{ $call->unitsText() }}</td>
+                                                <td class="text-end">{{ $seesCost ? AiMoney::usd($call->cost ?? 0) : $call->fallbackText() }}</td>
+                                            </tr>
+                                        @endforeach
+                                    </tbody>
+                                </table>
+                            </div>
+                            <nav class="flex justify-end gap-2" aria-label="{{ __('admin.audit.pager') }}">
+                                <x-bs-admin::button size="sm" variant="outline" color="secondary" :disabled="$calls['newer'] === null" wire:click="newer({{ Js::from((string) $calls['newer']) }})">
+                                    <x-bs-admin::icon name="chevron-left" class="size-4" />{{ __('admin.pagination.previous') }}
+                                </x-bs-admin::button>
+                                <x-bs-admin::button size="sm" variant="outline" color="secondary" :disabled="$calls['older'] === null" wire:click="older({{ Js::from((string) $calls['older']) }})">
+                                    {{ __('admin.pagination.next') }}<x-bs-admin::icon name="chevron-right" class="size-4" />
+                                </x-bs-admin::button>
+                            </nav>
+                        @endif
+                    </div>
+                </section>
             @elseif ($tab === Access::PROVIDERS)
                 @php $cols = '@min-[64rem]/ai:grid @min-[64rem]/ai:grid-cols-[minmax(12.5rem,1fr)_14.375rem_9.375rem_9rem]'; @endphp
                 <div class="{{ $card }}">

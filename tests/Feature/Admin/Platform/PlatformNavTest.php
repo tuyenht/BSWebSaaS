@@ -130,7 +130,7 @@ it('drops a heading whose links the operator may not see', function (): void {
         ->and($sections[1]->key)->toBe('plans');
 
     expect(array_map(fn (NavSection $s): string => $s->key, app(PlatformNav::class)->sections(navAs('support'), null)))
-        ->toBe(['customers', 'operations']);
+        ->toBe(['customers', 'plans', 'operations']); // plans: the AI screen, for its log
 });
 
 it('returns no sections for a guest', function (): void {

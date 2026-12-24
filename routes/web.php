@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Http\Controllers\AccessRequestController;
+use App\Modules\Admin\Http\Controllers\AiCallExportController;
 use App\Modules\Admin\Http\Controllers\AuditExportController;
 use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
 use App\Modules\Admin\Http\Controllers\FacebookDataDeletionController;
@@ -247,6 +248,9 @@ Route::domain((string) config('tenancy.platform_host'))
         Route::get('/staff', StaffIndex::class)->name('platform.staff.index');
         // «Điều phối AI», read only; which tabs a staff group opens is checked by the component on every request.
         Route::get('/ai', AiConsoleIndex::class)->name('platform.ai.index');
+        // «Xuất CSV» of its log: the calls the tab's search and result select; the controller asks who may read
+        // them, and "not a support session", itself.
+        Route::get('/ai/export', AiCallExportController::class)->middleware('throttle:10,1')->name('platform.ai.export');
         // "Đăng nhập hỗ trợ": every support session, read out of the audit trail; needs
         // platform.sites.impersonate (checked by the component on every request, actions included).
         Route::get('/support', SupportSessionsIndex::class)->name('platform.support.index');
