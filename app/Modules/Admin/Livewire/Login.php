@@ -3,6 +3,7 @@
 namespace App\Modules\Admin\Livewire;
 
 use App\Modules\Admin\Livewire\Concerns\FocusesAuthField;
+use App\Modules\Admin\Livewire\Concerns\PasskeyInsteadOfPassword;
 use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\EmailOtp;
@@ -25,12 +26,14 @@ use Livewire\Component;
  * Tenant admin login (session). Authenticates the global user against the peppered
  * Argon2id hasher; per-site authority is enforced downstream by EntryPolicy. Failed
  * attempts are rate-limited per email+IP to blunt brute-force / credential stuffing.
- * The second step is mandatory for every account (see the 2FA branch below).
+ * The second step is mandatory for every account (see the 2FA branch below). A passkey may stand in for
+ * both where its switch is on (PasskeyInsteadOfPassword; off by default, and the page shows nothing of it).
  */
 #[Layout('admin::layouts.auth')]
 final class Login extends Component
 {
     use FocusesAuthField;
+    use PasskeyInsteadOfPassword;
     use SwitchesLocale;
 
     public string $email = '';

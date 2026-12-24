@@ -39,7 +39,7 @@ final readonly class AuditEntryView
     /** Values of `why`, `factor`, `provider`, `context` and `confirmed` that have words; any other value is left out. */
     private const array WORDED = [
         'why' => ['left', 'expired', 'replaced', 'logged_out', 'member_ended', 'ended_by', 'another_site', 'another_host', 'staff_lost_right', 'staff_taken_back', 'switched_off', 'site_inactive', 'member_removed'],
-        'factor' => ['email_otp', 'totp', 'recovery', 'social', 'passkey'],
+        'factor' => ['email_otp', 'totp', 'recovery', 'social', 'passkey', 'passkey_primary'],
         'provider' => ['google', 'facebook', 'microsoft', 'yahoo'],
         'context' => ['after_sign_in'],
         'confirmed' => ['password'],
