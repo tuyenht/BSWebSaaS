@@ -1727,7 +1727,8 @@ label.text-base {
 }
 
 /* Signing in with a passkey instead of the password: the second button under «Đăng nhập», the line under it
-   while the browser asks, and the button inside the message box. */
+   while the browser asks, and the button inside the message box. Plain px: the zoom of .auth-main already
+   gives them the picked text size. */
 .auth-passkey {
   width: 100%;
   min-height: 44px;
@@ -1738,7 +1739,7 @@ label.text-base {
   color: #1d4ed8;
   font: inherit;
   font-weight: 600;
-  font-size: calc(15px * var(--auth-zoom, 1));
+  font-size: 15px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1761,7 +1762,7 @@ label.text-base {
 }
 .auth-note {
   margin: 0;
-  font-size: calc(13px * var(--auth-zoom, 1));
+  font-size: 13px;
   line-height: 1.5;
   color: #334155;
 }

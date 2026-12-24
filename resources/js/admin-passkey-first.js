@@ -1,6 +1,6 @@
 // The sign-in card's passkey button and the browser's own offer in the e-mail field (signing in with a
 // passkey instead of the password). Lazy part `bsPasskeyFirst` (admin-lazy.js), on the page only where the
-// switch is on. `pk` (on, busy, want, msg) belongs to the form around it, which draws it. The server makes
+// switch is on. `pk` (on, busy, want, msg, tried) belongs to the form around it, which draws it. The server makes
 // the options and checks every answer (Livewire\Concerns\PasskeyInsteadOfPassword); it keeps one challenge
 // per session, the newest, so one browser request runs at a time: the offer ends before the button's begins,
 // and begins again after a try that failed. `node --test tests/js/admin-passkey-first.test.mjs`.
@@ -8,6 +8,9 @@ import { FRESH_MS, getPasskey, signalUnknown, supported } from './admin-passkey.
 
 /** How long an answer waits for the bot check, as the password form does (partials/turnstile-field). */
 const BOT_WAIT_MS = 15_000;
+
+/** The part of the session's life in which the browser's offer is still renewed by itself. */
+const SESSION_SHARE = 0.9;
 
 /** Whether the browser can offer passkeys by itself in a field marked `webauthn`. */
 async function canOffer(w = globalThis) {
@@ -42,7 +45,8 @@ async function botToken() {
     }
 }
 
-export function bsPasskeyFirst() {
+/** @param {number} lifetime seconds an idle session lives on the server */
+export function bsPasskeyFirst(lifetime) {
     return {
         /** Counts what was begun; what an older turn still waits for is dropped when it comes. */
         turn: 0,
@@ -54,13 +58,22 @@ export function bsPasskeyFirst() {
         request: null,
         /** The server's pending challenge, still unused: { email, options, at }. */
         held: null,
+        /** When the server last answered this page: the session lives on from there. */
+        heardAt: performance.timeOrigin,
         field: null,
         onFocus: null,
+        /** Ends the listening to the page's own calls. */
+        unhook: [],
         init() {
             if (!supported()) {
-                this.pk.on = this.pk.busy = false;
+                this.gone(this.pk.want);
                 return;
             }
+            this.unhook = [
+                this.$wire.$interceptRequest(({ onSuccess }) => onSuccess(() => (this.heardAt = Date.now()))),
+                // the form's own error shows again only with a new answer to the form
+                this.$wire.$intercept('login', ({ onSuccess }) => onSuccess(() => (this.pk.tried = false))),
+            ];
             // an offer whose challenge ran out is made anew when the person comes back to the field
             this.onFocus = () => this.offer();
             this.field = document.getElementById('email');
@@ -103,6 +116,9 @@ export function bsPasskeyFirst() {
             if (this.trying || !this.pk.on || (this.offeredAt && Date.now() - this.offeredAt < FRESH_MS)) {
                 return;
             }
+            if (Date.now() - this.heardAt > lifetime * 1000 * SESSION_SHARE) {
+                return; // the session may be over: a call nobody asked for would take the page away while they type
+            }
             let turn = ++this.turn;
             const since = this.offeredAt = Date.now();
             try {
@@ -119,7 +135,9 @@ export function bsPasskeyFirst() {
                 }
                 if (got.result !== 'ready') {
                     this.offeredAt = 0;
-                    this.pk.on = got.result !== 'switched_off';
+                    if (got.result === 'switched_off') {
+                        this.gone(false);
+                    }
                     return;
                 }
                 const answer = await this.ask(got.options, 'conditional');
@@ -149,7 +167,7 @@ export function bsPasskeyFirst() {
             this.trying = true;
             this.offeredAt = 0;
             this.pk.want = false;
-            this.pk.busy = true;
+            this.pk.busy = this.pk.tried = true;
             this.pk.msg = '';
             return ++this.turn;
         },
@@ -209,7 +227,7 @@ export function bsPasskeyFirst() {
             }
             this.idle();
             if (result === 'switched_off') {
-                this.pk.on = false;
+                this.gone(true);
                 return;
             }
             this.pk.msg = result === 'removed_key' ? 'refused' : result;
@@ -224,6 +242,14 @@ export function bsPasskeyFirst() {
             this.trying = false;
             this.pk.busy = this.pk.want = false;
         },
+        /** The button goes away: the focus it has, or lost while it could not be pressed, goes to the password. */
+        gone(pressed) {
+            const at = document.activeElement;
+            if (at === this.$refs.passkey || (pressed && at === document.body)) {
+                document.getElementById('password')?.focus();
+            }
+            this.pk.on = this.pk.busy = this.pk.want = false;
+        },
         /** The call to the server was lost (the admin's own notice says so): the button can be pressed again. */
         lost(turn) {
             if (turn === this.turn) {
@@ -233,6 +259,7 @@ export function bsPasskeyFirst() {
         },
         destroy() {
             this.turn++;
+            this.unhook.forEach((stop) => stop());
             this.field?.removeEventListener('focus', this.onFocus);
             this.close();
         },

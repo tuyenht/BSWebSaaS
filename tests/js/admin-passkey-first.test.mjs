@@ -9,6 +9,7 @@ const CRED = { toJSON: () => ({ id: 'AQID' }) };
 let log;
 let gets;
 let field;
+let password;
 let box;
 
 Object.defineProperty(globalThis, 'navigator', { configurable: true, writable: true, value: {} });
@@ -16,7 +17,7 @@ globalThis.window = {};
 globalThis.document = {
     body: {},
     readyState: 'complete',
-    getElementById: () => field,
+    getElementById: (id) => (id === 'password' ? password : field),
     querySelector: () => box,
 };
 const { bsPasskeyFirst } = await import('../../resources/js/admin-passkey-first.js');
@@ -27,6 +28,7 @@ beforeEach(() => {
     box = null;
     globalThis.window = {};
     document.activeElement = document.body;
+    password = { focus: () => log.push(['password']) };
     field = { value: '', validity: { valid: true }, addEventListener: (type, fn) => (field[type] = fn), removeEventListener: () => {} };
     globalThis.PublicKeyCredential = {
         isConditionalMediationAvailable: async () => true,
@@ -51,14 +53,19 @@ beforeEach(() => {
 });
 
 /** The part inside its form, with the server's answers. */
-function card({ verify = [], options } = {}) {
+function card({ verify = [], options, lifetime = 7200 } = {}) {
     let n = 0;
-    const el = Object.assign(bsPasskeyFirst(), {
-        pk: { on: true, busy: false, want: false, msg: '' },
+    const heard = {};
+    const el = Object.assign(bsPasskeyFirst(lifetime), {
+        pk: { on: true, busy: false, want: false, msg: '', tried: false },
+        heard,
         $refs: { passkey: { focus: () => log.push(['focus']) } },
         $nextTick: (fn) => fn(),
         $wire: {
             $set: (key, value) => log.push(['set', key, value]),
+            // Livewire's own hooks: `heard.login()` is an answer to the form, `heard.any()` one to any call
+            $intercept: (name, cb) => (cb({ onSuccess: (fn) => (heard[name] = fn) }), () => delete heard[name]),
+            $interceptRequest: (cb) => (cb({ onSuccess: (fn) => (heard.any = fn) }), () => delete heard.any),
             passkeyFirstOptions: async (email) => {
                 log.push(['options', email]);
                 return options?.() ?? { result: 'ready', options: JSON.stringify({ challenge: `c${++n}` }) };
@@ -75,7 +82,7 @@ test('offers the passkeys in the e-mail field with no address and no message', a
     el.init();
     await wait();
     assert.deepEqual(log, [['options', null], ['open', 'conditional', 'c1']]);
-    assert.deepEqual(el.pk, { on: true, busy: false, want: false, msg: '' });
+    assert.deepEqual(el.pk, { on: true, busy: false, want: false, msg: '', tried: false });
 });
 
 test('ends the offer before the button\'s request, with the typed address, and begins it again after a cancel', async () => {
@@ -91,7 +98,7 @@ test('ends the offer before the button\'s request, with the typed address, and b
     log = [];
     gets.at(-1).fail('NotAllowedError');
     await wait();
-    assert.deepEqual(el.pk, { on: true, busy: false, want: false, msg: 'cancel' });
+    assert.deepEqual(el.pk, { on: true, busy: false, want: false, msg: 'cancel', tried: true });
     assert.deepEqual(log, [['focus'], ['options', null], ['open', 'conditional', 'c3']]);
 });
 
@@ -169,6 +176,82 @@ test('tells a used-up ceiling before any prompt, and takes the button away once 
     assert.equal(gets.length, 0);
 });
 
+test('keeps the form\'s own error away once a passkey was tried, until the form is answered again', async () => {
+    const el = card();
+    el.init();
+    await wait();
+    assert.equal(el.pk.tried, false, 'the browser\'s own offer is no try');
+    el.start();
+    await wait();
+    gets.at(-1).fail('NotAllowedError');
+    await wait();
+    assert.equal(el.pk.tried, true);
+    el.pk.msg = ''; // the form is sent
+    el.stop();
+    assert.equal(el.pk.tried, true, 'the answer is not here yet');
+    el.heard.login();
+    assert.equal(el.pk.tried, false);
+
+    gets.at(-1).answer(CRED); // a passkey picked in the e-mail field is a try too
+    await wait();
+    assert.equal(el.pk.tried, true);
+    el.destroy();
+    assert.deepEqual(el.heard, {});
+});
+
+test('moves the focus to the password when the button that had it goes away, and takes it from no other field', async () => {
+    const off = () => ({ result: 'switched_off' });
+    const button = {};
+    const gone = async (active, go) => {
+        const el = card({ options: off });
+        Object.assign(button, el.$refs.passkey);
+        el.$refs.passkey = button;
+        document.activeElement = active;
+        log = [];
+        go(el);
+        await wait();
+        assert.equal(el.pk.on, false);
+        return log.some(([what]) => what === 'password');
+    };
+    assert.equal(await gone(document.body, (el) => el.start()), true, 'pressed: it lost the focus while it waited');
+    assert.equal(await gone(field, (el) => el.start()), false, 'the person is typing by now');
+    assert.equal(await gone(button, (el) => el.offer()), true, 'the offer finds the switch off');
+    assert.equal(await gone(document.body, (el) => el.offer()), false, 'nobody pressed it');
+
+    delete globalThis.PublicKeyCredential;
+    assert.equal(await gone(document.body, (el) => { el.pk.want = true; el.init(); }), true);
+    assert.equal(await gone(document.body, (el) => el.init()), false);
+});
+
+test('leaves the server alone once the session may be over, unless the button asks', async (t) => {
+    const born = Date.now();
+    let now = born;
+    t.mock.method(Date, 'now', () => now);
+    const asked = () => log.filter(([what]) => what === 'options').length;
+    const el = card({ lifetime: 3600 });
+    el.init();
+    await wait();
+    assert.equal(asked(), 1);
+
+    now = born + 40 * 60_000;
+    el.heard.any(); // any answer to this page counts, a wrong password too
+    now = born + 80 * 60_000;
+    field.focus();
+    await wait();
+    assert.equal(asked(), 2, 'counted from the last answer, not from the opening');
+
+    now = born + 101 * 60_000;
+    field.focus();
+    await wait();
+    assert.equal(asked(), 2);
+    gets.at(-1).fail('NotAllowedError'); // the old offer is closed
+    await wait();
+    assert.equal(asked(), 2);
+    el.start();
+    await wait();
+    assert.equal(asked(), 3);
+});
+
 test('drops the button\'s try when the password form is sent', async () => {
     const el = card();
     el.start();
@@ -241,5 +324,5 @@ test('lets the button be pressed again when a call to the server is lost', async
     const el = card({ options: () => { throw new Error('offline'); } });
     el.start();
     await wait();
-    assert.deepEqual(el.pk, { on: true, busy: false, want: false, msg: '' });
+    assert.deepEqual(el.pk, { on: true, busy: false, want: false, msg: '', tried: true });
 });

@@ -12,5 +12,5 @@
     <span x-show="pk.busy" x-cloak>{{ __('auth.pk_first_wait') }}</span>
 </button>
 <p class="auth-note" role="status" x-show="pk.on &amp;&amp; pk.busy" x-cloak>{{ __('auth.step2_pk_hint_wait') }}</p>
-<div hidden x-ignore wire:ignore.self data-bs-lazy="bsPasskeyFirst" x-data="bsPasskeyFirst"
+<div hidden x-ignore wire:ignore.self data-bs-lazy="bsPasskeyFirst" x-data="bsPasskeyFirst({{ max(1, (int) config('session.lifetime')) * 60 }})"
      x-on:passkey-first-start.window="start()" x-on:passkey-first-stop.window="stop()"></div>

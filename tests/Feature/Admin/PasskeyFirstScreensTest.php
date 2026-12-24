@@ -105,11 +105,20 @@ it('shows none of it where the switch is off, whatever the other switches say', 
     expect($html)->not->toMatch('/pk\.|asskey|webauthn|auth-note/')->toContain('autocomplete="username"')->toContain('<form wire:submit="login" class="auth-form">');
 });
 
+it('tells the script how long the session lives, and lets the button go when the script cannot load', function (): void {
+    pfsStore(true);
+    config(['session.lifetime' => 90]);
+    $html = pfsOn('a.test', fn (): string => Livewire::test(Login::class)->html());
+
+    expect($html)->toContain('x-data="bsPasskeyFirst(5400)"')
+        ->toMatch('/<form [^>]*x-on:bs-lazy-failed="[^"]*pk\.on = pk\.busy = pk\.want = false"/');
+});
+
 it('keeps one message at a time: the password form’s own line gives way to the passkey’s', function (): void {
     pfsStore(true);
     $html = pfsOn('a.test', fn (): string => Livewire::test(Login::class)->set('email', 'nobody@example.test')->set('password', 'wrong')->call('login')->html());
 
-    expect($html)->toMatch('/<div class="auth-alert auth-alert--error" x-show="! pk\.msg">'.preg_quote(e(__('auth.invalid_credentials')), '/').'/');
+    expect($html)->toMatch('/<div class="auth-alert auth-alert--error" x-show="! \(pk\.msg \|\| pk\.busy \|\| pk\.tried\)">'.preg_quote(e(__('auth.invalid_credentials')), '/').'/');
 });
 
 it('draws the same card whoever’s address was typed', function (): void {
