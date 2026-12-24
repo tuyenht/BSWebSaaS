@@ -57,6 +57,8 @@ Shared            (interface + tiện ích thuần — không phụ thuộc modu
        └─ Provisioning (genesis — ráp mọi module theo từng site)
        └─ Monitoring   (thư báo lỗi production cho người vận hành; chỉ dùng Shared + Tenancy\Context,
                         KHÔNG module nào phụ thuộc nó — nối từ bootstrap/app.php)
+       └─ Mcp          (kết nối MCP của website: mcp_grants, cùng bảng oauth_* của Laravel Passport; được dùng
+                        Import, Cms, Rbac, Identity, Tenancy, Shared; KHÔNG module nào phụ thuộc nó)
 ```
 
 Nợ khái niệm (không phải chu trình code, ghi để không tăng thêm): bảng `workflow_log.entry_id` có FK
@@ -74,13 +76,13 @@ Cạnh được arch test ép (ngoài "Tenancy không dùng module tính năng n
 - **Identity** nằm dưới **Rbac**; **Storefront** độc lập với **Admin**.
 - Module tính năng không chạm thẳng `Tenancy\Models` (dùng bề mặt công khai: trait
   `BelongsToSite`, các lớp `Tenancy\Context` — `Tenancy`, `CurrentSite`, `SiteLocale`,
-  `SiteTime`, `PermalinkConfig`, `SiteDirectory`, `SiteIdentity`, `BrandMediaIds`, `ContentSections`, `SiteSettings`
+  `SiteTime`, `DueSites`, `PermalinkConfig`, `SiteDirectory`, `SiteIdentity`, `BrandMediaIds`, `ContentSections`, `SiteSettings`
   (chỉ đọc nhóm trong `READABLE_GROUPS`; nhóm chứa thông tin đăng nhập như `email`, `oauth_social`
   không mở) — và đường ghi `Tenancy\Actions`,
   vd `ConfigureSiteLocale` bật/tắt ngôn ngữ theo hạn mức gói, `RememberModuleState` giữ trạng thái riêng
   của một module). Việc chạy nền quét mọi website đi qua
-  `Tenancy::eachSite()` (vào ngữ cảnh từng site) hoặc `Tenancy::siteIds()` (chỉ lấy id theo keyset,
-  không vào site) — không module nào tự nạp bảng `sites`. Ngoại lệ: shell `Admin` + orchestrator
+  `Tenancy::eachSite()` (vào ngữ cảnh từng site), `Tenancy::siteIds()` (chỉ lấy id theo keyset,
+  không vào site), hoặc `DueSites` (lịch mỗi phút: chỉ id của website đang có việc tới hạn) — không module nào tự nạp bảng `sites`. Ngoại lệ: shell `Admin` + orchestrator
   `Provisioning` được đọc model registry của Tenancy (vd `ContentSection`). Luật được ép
   **từng module một** (`tests/Arch/ModuleBoundariesTest.php`), không còn ngoại lệ: 5 chỗ đọc thẳng
   có từ trước khi luật được sửa đã chuyển sang `Tenancy\Context` (27/09).
