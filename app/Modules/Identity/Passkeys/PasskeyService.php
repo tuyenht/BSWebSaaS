@@ -6,6 +6,9 @@ namespace App\Modules\Identity\Passkeys;
 
 use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passwords\PasswordReplaced;
+use App\Modules\Shared\Support\Cast;
+use Carbon\CarbonInterface;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use ParagonIE\ConstantTime\Base64UrlSafe;
@@ -116,6 +119,8 @@ final readonly class PasskeyService
      * is refused, when the member already holds MAX_PER_HOST passkeys on this host, or when the
      * same authenticator credential is already on record (for anyone). With no name given, it is
      * called after its provider, else after the device $userAgent names (PasskeyProviders).
+     *
+     * @throws PasswordReplaced the account no longer has the password $user was loaded with
      */
     public function register(User $user, string $host, string $response, ?string $name = null, string $userAgent = ''): ?Passkey
     {
@@ -148,7 +153,7 @@ final readonly class PasskeyService
     {
         return DB::transaction(function () use ($user, $host, $credentialId, $record, $label): ?Passkey {
             // the member row is the lock that makes the cap hold for adds sent side by side
-            User::query()->whereKey($user->id)->lockForUpdate()->value('id');
+            $user->lockUnderSamePassword();
             if (Passkey::query()->where('user_id', $user->id)->where('rp_id', $host)->count() >= self::MAX_PER_HOST
                 || Passkey::query()->where('credential_id', $credentialId)->exists()) {
                 return null;
@@ -294,6 +299,12 @@ final readonly class PasskeyService
         $passkey?->delete();
 
         return $passkey;
+    }
+
+    /** Removes the member's passkeys added at $since or later, on every host. Returns how many. */
+    public function removeAddedSince(User $user, CarbonInterface $since): int
+    {
+        return Cast::int(Passkey::query()->where('user_id', $user->id)->where('created_at', '>=', $since)->delete());
     }
 
     /** @return list<PublicKeyCredentialDescriptor> */
