@@ -116,7 +116,8 @@ final readonly class StorefrontController
             return redirect()->to($redirectTo, 301);
         }
         // The default language's code before a dotted path (`/vi/gioi-thieu.html`): the address is never
-        // rewritten (`/vi//evil.example/x`), but a stored redirect answers as it does without the code.
+        // rewritten (`/vi//evil.example/x`), but a stored redirect and a page's `.md` address answer as they do
+        // without the code.
         if ($redirectTo !== null) {
             [$locale, $path] = $this->localeContext(RedirectRules::withoutCode($requestPath, $default, every: true), $default);
         }

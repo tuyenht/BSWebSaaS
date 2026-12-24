@@ -408,6 +408,7 @@ it('reads a page out in its own language, with that language\'s llms.txt', funct
         ->and($response->headers->get('Link'))->toContain('<'.PM_HOST.'/en/llms.txt>; rel="describedby"')
         ->and(pmGet('/en/about-us')->getContent())->toContain('title="llms.txt" href="'.PM_HOST.'/en/llms.txt"');
     pmGet('/en/about-us.md')->assertStatus(301)->assertRedirect(PM_HOST.'/en/about-us?format=markdown');
+    pmGet('/vi/en/about-us.md')->assertStatus(301)->assertRedirect(PM_HOST.'/en/about-us?format=markdown');
 });
 
 it('sends the short spellings to the one address', function (string $asked, string $target): void {
