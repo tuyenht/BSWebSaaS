@@ -2723,6 +2723,7 @@
     "admin.overview.new_window": "過去30日間（:from – :to）",
     "admin.overview.active": "稼働中 :n",
     "admin.overview.suspended": "一時停止 :n",
+    "admin.overview.paused": "休止中 :n",
     "admin.overview.provisioning": "準備中 :n",
     "admin.overview.archived": "アーカイブ :n",
     "admin.overview.see_customers": "顧客を見る",

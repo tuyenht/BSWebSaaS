@@ -2723,6 +2723,7 @@
     "admin.overview.new_window": "in the last 30 days (:from – :to)",
     "admin.overview.active": "Active :n",
     "admin.overview.suspended": "Suspended :n",
+    "admin.overview.paused": "Paused :n",
     "admin.overview.provisioning": "Setting up :n",
     "admin.overview.archived": "Archived :n",
     "admin.overview.see_customers": "View customers",

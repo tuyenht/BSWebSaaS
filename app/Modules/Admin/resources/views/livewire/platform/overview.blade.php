@@ -27,7 +27,10 @@
         $stats['sites'] = ['label' => __('admin.overview.sites'), 'icon' => 'ri-window', 'n' => $w['all'],
             'parts' => [
                 ['bg-success', __('admin.overview.active', ['n' => $num($w['active'])])], ['bg-info', __('admin.overview.provisioning', ['n' => $num($w['provisioning'])])],
-                ['bg-warning', __('admin.overview.suspended', ['n' => $num($w['suspended'])])], ['bg-text-faint', __('admin.overview.archived', ['n' => $num($w['archived'])])],
+                ['bg-warning', __('admin.overview.suspended', ['n' => $num($w['suspended'])])],
+                // named only while there are some, so that the parts always add up to the number above
+                ...($w['paused'] > 0 ? [['bg-info', __('admin.overview.paused', ['n' => $num($w['paused'])])]] : []),
+                ['bg-text-faint', __('admin.overview.archived', ['n' => $num($w['archived'])])],
             ],
             'go' => __('admin.overview.see_sites'), 'url' => route('platform.sites.index')];
     }

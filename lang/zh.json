@@ -2723,6 +2723,7 @@
     "admin.overview.new_window": "最近 30 天（:from – :to）",
     "admin.overview.active": "运行中 :n",
     "admin.overview.suspended": "已暂停 :n",
+    "admin.overview.paused": "休眠中 :n",
     "admin.overview.provisioning": "正在创建 :n",
     "admin.overview.archived": "已归档 :n",
     "admin.overview.see_customers": "查看客户",
