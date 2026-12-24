@@ -220,9 +220,10 @@ final class Editor extends Component
     public ?array $undoVideo = null;
 
     /**
-     * What «Lấy bản mới» replaced and «Hoàn tác» puts back: the fields changed here and not saved, as typed.
+     * What «Lấy bản mới» replaced and «Hoàn tác» puts back: the fields changed here and not saved, as typed,
+     * each with what the newer version put in its place (as tracked() writes it).
      *
-     * @var array<string, mixed>
+     * @var array<string, array{typed: mixed, took: string}>
      */
     #[Locked]
     public array $undoTyped = [];
@@ -615,17 +616,20 @@ final class Editor extends Component
      * exactly as it was (its status kept, like the list's undo) and the form shows again with what was
      * typed; after «Bỏ khỏi sản phẩm» the picture goes back where it stood; after «Lấy bản mới» what was
      * changed here and not saved comes back over the newer version. A message without one (or already
-     * closed) does nothing.
+     * closed) does nothing; $seq is the message it was pressed on, so a second click never undoes the next one.
      */
-    public function undoLast(): void
+    public function undoLast(?int $seq = null): void
     {
         // only who could make the change can take it back (a member who may only read has nothing to undo)
         abort_unless($this->canEdit, 403);
+        if ($seq !== null && $seq !== $this->toastSeq) {
+            return;
+        }
         $undo = $this->undo;
         $image = $this->undoImage;
         $video = $this->undoVideo;
         $expiry = $this->undoExpiry;
-        $typed = $this->undoTyped;
+        $typed = $this->stillTaken();
         $this->clearToast();
         if ($undo === 'trash' && $this->screen === 'trash') {
             $this->bringBack(asDraft: false);
@@ -1425,7 +1429,7 @@ final class Editor extends Component
             return;
         }
         $name = $this->stale['name'];
-        $typed = [];
+        $typed = $this->stillTaken();   // what an earlier newer version replaced, still offered, stays offered
         foreach ($this->tracked() as $field => $value) {
             if (($this->saved[$field] ?? '') !== $value) {
                 $typed[$field] = $this->{$field};
@@ -1433,12 +1437,15 @@ final class Editor extends Component
         }
 
         $this->resetChanges();
+        $took = $this->tracked();
+        $this->undoTyped = [];
+        foreach ($typed as $field => $value) {
+            $this->undoTyped[$field] = ['typed' => $value, 'took' => $took[$field]];
+        }
         $this->dispatch('admin-editor-set-html', target: 'description', html: $this->description);
         $said = Cast::string($name !== null ? __('catalog.ed.stale_taken', ['name' => $name]) : __('catalog.ed.stale_taken_anon'));
-        // what an earlier newer version replaced, still offered, stays with it
-        $this->undoTyped = $typed + $this->undoTyped;
-        $this->takenMsg = $this->undoTyped !== [] ? $said : '';
-        $this->say($said, $this->undoTyped !== [] ? 'taken' : null);
+        $this->takenMsg = $typed !== [] ? $said : '';
+        $this->say($said, $typed !== [] ? 'taken' : null);
     }
 
     /**
@@ -1453,10 +1460,24 @@ final class Editor extends Component
     }
 
     /**
+     * What «Lấy bản mới» replaced, in the fields that still hold what it put there: one typed in again or
+     * saved with another value since is the member's later word, and stays.
+     *
+     * @return array<string, mixed>
+     */
+    private function stillTaken(): array
+    {
+        $now = $this->undoTyped === [] ? [] : $this->tracked();
+
+        return array_map(static fn (array $kept): mixed => $kept['typed'],
+            array_filter($this->undoTyped, static fn (array $kept, string $field): bool => ($now[$field] ?? null) === $kept['took'], ARRAY_FILTER_USE_BOTH));
+    }
+
+    /**
      * What «Lấy bản mới» replaced, back in the form and unsaved: only the fields the member had changed, so
      * the rest stays the newer version's.
      *
-     * @param  array<string, mixed>  $typed  kept by the server (takeNewer)
+     * @param  array<string, mixed>  $typed  kept by the server (stillTaken)
      */
     private function putBackTyped(array $typed): void
     {
@@ -2149,6 +2170,11 @@ final class Editor extends Component
 
         try {
             $product = DB::transaction(fn (): ?Product => $this->persist($quiet));
+        } catch (ProductsReadOnlyException $refused) {
+            // the plan stopped taking product writes since the check above: said by exception()
+            $this->fill($before);
+
+            throw $refused;
         } catch (ExpiredContentException|LangDraftChanged|RouteConflictException|UniqueConstraintViolationException|ValidationException $e) {
             // nothing was kept: a value shown as stored would be taken for one the member changed
             $this->fill($before);

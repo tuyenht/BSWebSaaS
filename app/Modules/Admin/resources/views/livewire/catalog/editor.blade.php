@@ -630,7 +630,7 @@
     </x-bs-admin::editor-frame>
 
     {{-- «Hoàn tác» after a picture is taken off the product; after «Lấy bản mới» it holds the only copy of what was typed, so it stays (the save bar along the bottom of a narrow editor: raised above it) --}}
-    <x-bs-admin::toast :message="$toastMsg" :seq="$toastSeq" dismiss="closeToast" :undo="$undo !== null ? 'undoLast' : null" :sticky="$undo === 'taken'" :raised="$canEdit" />
+    <x-bs-admin::toast :message="$toastMsg" :seq="$toastSeq" dismiss="closeToast" :undo="$undo !== null ? 'undoLast('.$toastSeq.')' : null" :sticky="$undo === 'taken'" :raised="$canEdit" />
 
     <x-bs-admin::unsaved-dialog :count="$changes" :label="$frame['title']" save="save" discard="resetChanges" :body="$leave['body']" :save-label="$leave['save']" />
 

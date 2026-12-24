@@ -422,6 +422,46 @@ it('keeps offering what «Lấy bản mới» replaced, also after another messa
     });
 });
 
+it('puts back only what nothing newer stands in since', function (): void {
+    [$a, $b] = pssMembers();
+
+    app(Tenancy::class)->enter(1, function () use ($a, $b): void {
+        $product = pssProduct();
+        $mine = pssOpen($b, $product)->set('name', 'Đồ gá hàn khung')->set('summary', 'Tóm tắt của Hà')->set('price', '700.000')->set('stock', '20');
+        pssOpen($a, $product)->set('price', '900.000')->call('save')->assertHasNoErrors();
+        $this->actingAs($b);
+        $mine->call('save')->call('takeNewer')->assertSet('undo', 'taken')->assertSet('stock', '5');
+
+        // typed again, and another price saved: both are later than what is offered back
+        $mine->set('summary', 'Gõ lại')->set('price', '850.000')->call('save')->assertHasNoErrors()->assertSet('stale', null)->assertSet('undo', 'taken');
+        $mine->set('summary', 'Gõ lại lần nữa');
+
+        // a click meant for a message no longer there does nothing
+        $mine->call('undoLast', $mine->get('toastSeq') - 1)->assertSet('name', 'Đồ gá hàn')->assertSet('undo', 'taken');
+        $mine->call('undoLast', $mine->get('toastSeq'))
+            ->assertSet('name', 'Đồ gá hàn khung')->assertSet('stock', '20')
+            ->assertSet('summary', 'Gõ lại lần nữa')->assertSet('price', '850.000')->assertSet('undoTyped', []);
+        expect($product->fresh()->price)->toBe(850000);
+    });
+});
+
+it('keeps offering what the first «Lấy bản mới» replaced after a second one', function (): void {
+    [$a, $b] = pssMembers();
+
+    app(Tenancy::class)->enter(1, function () use ($a, $b): void {
+        $product = pssProduct();
+        $mine = pssOpen($b, $product)->set('name', 'Đồ gá hàn khung');
+        $theirs = pssOpen($a, $product)->set('price', '900.000')->call('save')->assertHasNoErrors();
+        $this->actingAs($b);
+        $mine->call('save')->call('takeNewer')->set('summary', 'Tóm tắt của Hà');
+        $this->actingAs($a);
+        $theirs->set('name', 'Đồ gá kẹp')->call('save')->assertHasNoErrors();
+        $this->actingAs($b);
+        $mine->call('save')->call('takeNewer')->assertSet('name', 'Đồ gá kẹp')
+            ->call('undoLast')->assertSet('name', 'Đồ gá hàn khung')->assertSet('summary', 'Tóm tắt của Hà')->assertSet('price', '900.000');
+    });
+});
+
 it('raises no question between two languages of one product', function (): void {
     [$a, $b] = pssMembers();
 
