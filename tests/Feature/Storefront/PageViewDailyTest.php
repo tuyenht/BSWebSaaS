@@ -5,6 +5,7 @@ use App\Modules\Storefront\EdgeCache\EdgeCachePurges;
 use App\Modules\Storefront\Http\Controllers\RecordEntryView;
 use App\Modules\Storefront\Models\PageViewDaily;
 use App\Modules\Storefront\Support\PageViewCounter;
+use App\Modules\Storefront\Support\PageViewStart;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Carbon\CarbonImmutable;
@@ -35,7 +36,7 @@ afterEach(function (): void {
     $this->travelBack();
 });
 
-/** Empty both view buffers of the test sites (and of site 999, which does not exist): Valkey outlives a test's tables. */
+/** Empty both view buffers of the test sites (and of site 999, which does not exist) and the day counting began: both outlive a test's tables. */
 function pvdForget(): void
 {
     $keys = ['page_views:dirty'];
@@ -43,6 +44,15 @@ function pvdForget(): void
         array_push($keys, "page_views:{$site}", "page_views:flushing:{$site}", "page_views:applying:{$site}", "entry_views:{$site}");
     }
     Redis::del(...$keys);
+    DB::table('platform_settings')->where('group_name', PageViewStart::GROUP)->delete();
+}
+
+/** The stored moment counting began, as the dashboard reads it. */
+function pvdStart(): ?string
+{
+    [$sql, $bindings] = PageViewStart::expression();
+
+    return PageViewStart::from(DB::selectOne("select ({$sql}) as at", $bindings)->at)?->toIso8601ZuluString();
 }
 
 /** The site's rows as day → views, read inside its own context. */
@@ -308,11 +318,35 @@ it('writes a website’s waiting days with one statement and a fixed number of q
 
     $this->artisan('page-views:flush')->assertSuccessful();
 
-    // the site context, its check (strict here, a sample in production), the timezone, the upsert
-    expect(count($queries))->toBeLessThanOrEqual(4)
+    // once a run: the day counting began; per website: its context, the check of it (strict here, a
+    // sample in production), the timezone, the upsert
+    expect(count($queries))->toBeLessThanOrEqual(5)
         ->and(array_filter($queries, fn (string $sql): bool => str_contains($sql, 'page_view_daily')))->toHaveCount(1)
         ->and(array_sum(pvdRows(1)))->toBe(200);
 });
+
+it('writes down when counting began on its first run, without a visitor too, and never again', function (): void {
+    expect(pvdStart())->toBeNull();
+
+    $this->travelTo(CarbonImmutable::parse('2026-12-24 05:00', 'UTC'));
+    $this->artisan('page-views:flush')->assertSuccessful();
+    expect(pvdStart())->toBe('2026-12-24T05:00:00Z');
+
+    $this->travelTo(CarbonImmutable::parse('2026-12-25 05:00', 'UTC'));
+    $statements = [];
+    DB::listen(function ($query) use (&$statements): void {
+        $statements[] = $query->sql;
+    });
+    $this->artisan('page-views:flush')->assertSuccessful();
+
+    expect($statements)->toHaveCount(1)
+        ->and(pvdStart())->toBe('2026-12-24T05:00:00Z')
+        ->and(DB::table('platform_settings')->where('group_name', PageViewStart::GROUP)->count())->toBe(1);
+});
+
+it('reads no start from a value that is not a moment', function (mixed $stored): void {
+    expect(PageViewStart::from($stored))->toBeNull();
+})->with([null, '', 'soon', 7]);
 
 it('purges nothing from the edge cache when the views are written or removed', function (): void {
     $edge = edgeCacheRecorder();

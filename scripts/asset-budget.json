@@ -345,6 +345,10 @@
     "resources/js/admin-consent-notice.js": {
       "js": 1016,
       "css": 0
+    },
+    "resources/js/admin-views-chart.js": {
+      "js": 1161,
+      "css": 0
     }
   }
 }

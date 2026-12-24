@@ -25,6 +25,7 @@ use App\Modules\Admin\Livewire\AdvancedSettings;
 use App\Modules\Admin\Livewire\Blocks\Library as BlockLibrary;
 use App\Modules\Admin\Livewire\Catalog\Editor;
 use App\Modules\Admin\Livewire\Catalog\Index;
+use App\Modules\Admin\Livewire\Dashboard;
 use App\Modules\Admin\Livewire\EmailTemplates;
 use App\Modules\Admin\Livewire\Entries\ReviewChanges;
 use App\Modules\Admin\Livewire\Entries\ReviewInbox;
@@ -124,6 +125,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\PlatformStaffRoster;
 use App\Modules\Shared\Http\SafeHttp;
 use App\Modules\Storefront\Models\ContactClickDaily;
+use App\Modules\Storefront\Models\PageViewDaily;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -275,6 +277,55 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
         file_put_contents($dir.'/'.$name.'.html', $html);
     }
+
+    // «Lượt xem website» with numbers (the plain dashboard above shows it before the first view): 7 days, then
+    // the year, a website that began to count four days ago and a range without a view. A press's card is put in place of the page's own.
+    $viewsDay = fn (int $ago): string => now('Asia/Ho_Chi_Minh')->subDays($ago)->toDateString();
+    app(Tenancy::class)->enter(1, function () use ($viewsDay): void {
+        foreach (range(0, 380) as $ago) {
+            PageViewDaily::query()->create(['day' => $viewsDay($ago), 'views' => 2600 + ($ago * 7919) % 1900]);
+        }
+    });
+    app('livewire')->flushState();
+    $viewsPage = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin')->assertOk()->getContent();
+    expect($viewsPage)->toContain('data-bs-lazy="bsViewsChart"');
+    file_put_contents($dir.'/dashboard-views.html', $viewsPage);
+    $viewsCard = '~<section[^>]*data-views-chart>.*?</section>~s';
+    foreach (['dashboard-views-30d' => '30d', 'dashboard-views-year' => 'year', 'dashboard-views-since' => '7d', 'dashboard-views-none' => '7d'] as $name => $range) {
+        if ($name === 'dashboard-views-none') {
+            app(Tenancy::class)->enter(1, fn () => PageViewDaily::query()->update(['views' => 0]));
+            app(Tenancy::class)->enter(1, fn () => PageViewDaily::query()->create(['day' => $viewsDay(20), 'views' => 3]));
+        }
+        if ($name === 'dashboard-views-since') {
+            app(Tenancy::class)->enter(1, fn () => PageViewDaily::query()->where('day', '<', $viewsDay(4))->delete());
+            app(Tenancy::class)->enter(1, fn () => PageViewDaily::query()->update(['views' => DB::raw('views % 4')]));
+        }
+        $html = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($owner)->test(Dashboard::class)->call('setViewsRange', $range)->html());
+        expect(preg_match($viewsCard, $html, $card))->toBe(1);
+        file_put_contents($dir.'/'.$name.'.html', (string) preg_replace_callback($viewsCard, fn (): string => $card[0], $viewsPage));
+    }
+    // The year of a website counted since the middle of a month, and the card when its numbers cannot be read.
+    app(Tenancy::class)->enter(1, fn () => PageViewDaily::query()->delete());
+    $viewsSince = now('Asia/Ho_Chi_Minh')->startOfMonth()->subMonths(3)->addDays(14);
+    app(Tenancy::class)->enter(1, function () use ($viewsSince): void {
+        for ($day = $viewsSince->copy(); $day <= now('Asia/Ho_Chi_Minh'); $day = $day->copy()->addDay()) {
+            PageViewDaily::query()->create(['day' => $day->toDateString(), 'views' => 100]);
+        }
+    });
+    $viewsLost = false;
+    DB::listen(function ($query) use (&$viewsLost): void {
+        if ($viewsLost && str_contains($query->sql, 'page_view_daily')) {
+            throw new QueryException('pgsql', $query->sql, [], new RuntimeException('connection lost'));
+        }
+    });
+    foreach (['dashboard-views-first-month' => 'Đếm từ ngày', 'dashboard-views-error' => __('dash.ch_error')] as $name => $says) {
+        $viewsLost = $name === 'dashboard-views-error';
+        $html = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($owner)->test(Dashboard::class)->call('setViewsRange', 'year')->html());
+        expect(preg_match($viewsCard, $html, $card))->toBe(1)->and($card[0])->toContain($says);
+        file_put_contents($dir.'/'.$name.'.html', (string) preg_replace_callback($viewsCard, fn (): string => $card[0], $viewsPage));
+    }
+    $viewsLost = false;
+    app(Tenancy::class)->enter(1, fn () => PageViewDaily::query()->delete());
 
     // The Tùy chọn tab with the owner's own high contrast on: <html data-contrast="high"> from the
     // server, the switch on. Taken off again so every other screen renders with the defaults.
