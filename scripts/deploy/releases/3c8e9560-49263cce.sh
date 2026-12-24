@@ -194,7 +194,7 @@ rel_no_band_buttons() { # proves that no page, draft, saved version or shared bl
     local got sql
     sql=$(rel_band_sql)
     got=$(q "$sql") || die "không đếm được băng chuyển ảnh còn giữ nút kiểu cũ"
-    [ "$got" = none ] || die "còn băng chuyển ảnh giữ nút chung cho cả băng (bảng=số dòng): $got. Lên bản này thì các nút đó mất. Code đang chạy chưa đổi, website vẫn đủ nút. Nhắn AI: cần một bước riêng anh duyệt, chạy lệnh cms:slider-slide-buttons trên code đang chạy (chuyển nút về từng ảnh), rồi chạy tiếp từ bước này. Dòng nào lệnh đó không chuyển được thì AI phải làm tệp khai báo mới"
+    [ "$got" = none ] || die "còn băng chuyển ảnh giữ nút chung cho cả băng (bảng=số dòng): $got. Dòng nào còn nút có chữ thì lên bản này là nút đó mất (nút để trống, bài trong thùng rác và phiên bản cũ thì không mất gì, nhưng phép đếm này không tách riêng). Code đang chạy chưa đổi, website vẫn đủ nút. Nhắn AI: cần một bước riêng anh duyệt, chạy lệnh cms:slider-slide-buttons trên code đang chạy (chuyển nút về từng ảnh), rồi chạy tiếp từ bước này. Dòng nào lệnh đó không chuyển được thì AI phải làm tệp khai báo mới"
     echo "OK   không băng chuyển ảnh nào còn giữ nút chung cho cả băng"
 }
 
