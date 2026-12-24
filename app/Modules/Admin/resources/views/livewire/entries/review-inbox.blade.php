@@ -567,6 +567,12 @@
                 </div>
 
                 {{-- The only place approval actions live (design: foot of the reader), with the walk through the list --}}
+                @if ($reader['closed'] !== null)
+                    <x-bs-admin::alert color="warning" icon="ri-lock" role="note" class="mx-4 mb-2" data-inbox-read-only>
+                        <strong class="block font-semibold">{{ __('admin.inbox.ro_head') }}</strong>
+                        <span class="block">{{ __('entries.err_plan_section_read_only', ['section' => $reader['closed']]) }}</span>
+                    </x-bs-admin::alert>
+                @endif
                 <div @class([
                     'flex flex-wrap items-center gap-2 border-t border-border bg-surface-muted px-4 py-3 lg:rounded-b-md max-[599.98px]:[&_[data-inbox-act]]:flex-[1_1_8.75rem]',
                     'max-lg:pb-[calc(0.75rem+env(safe-area-inset-bottom))]' => $detail,

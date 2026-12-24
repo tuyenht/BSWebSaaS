@@ -196,6 +196,18 @@ final readonly class SectionWrites
         return $this->closed($section($to)) && $section($from) !== $section($to);
     }
 
+    /** The name of the section with this key when it is closed, or null: what a screen says it is about. */
+    public function closedName(?string $sectionKey): ?string
+    {
+        return $sectionKey !== null && $this->closed($sectionKey) ? $this->resolver->labelOf($sectionKey) : null;
+    }
+
+    /** closedName() of the section $entry is filed in. */
+    public function closedNameOf(Entry $entry): ?string
+    {
+        return $this->closedName($this->sectionOf($entry));
+    }
+
     /** The section's key when any section is closed; null otherwise, without a query. */
     private function sectionOf(Entry $entry): ?string
     {

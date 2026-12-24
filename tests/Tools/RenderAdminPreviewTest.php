@@ -118,6 +118,7 @@ use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Tenancy\Services\SiteCounters;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Theming\AiCrawlerCheck;
+use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use Database\Seeders\BillingCatalogSeeder;
 use Dom\HTMLDocument;
 use Illuminate\Database\QueryException;
@@ -2506,6 +2507,46 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
+    // The posts list and its Trash, a post, the pages list at the plan's number of pages and the approval
+    // inbox, as a plan that gives neither the news section nor another page shows them: for the owner.
+    config(['tenancy.writes_by_plan' => true]);
+    app('auth')->forgetGuards();
+    $this->flushSession();
+    [$newsPost, $newsWaiting] = app(Tenancy::class)->enter(1, function () use ($owner): array {
+        SiteFeature::query()->updateOrCreate(['feature_key' => 'sections.news'], ['value' => false]);
+        SiteFeature::query()->updateOrCreate(['feature_key' => 'site.pages_max'], ['value' => 1]);
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
+        $category = ContentSection::query()->where('key', 'posts')->firstOrFail()->taxonomy_id;
+        $written = [];
+        foreach (['published' => 'Bài đã đăng', 'pending' => 'Bài đang chờ duyệt'] as $status => $title) {
+            $post = Entry::query()->create(['type' => 'post', 'status' => $status, 'workflow_state' => $status, 'author_id' => $owner->id, 'meta' => [], 'published_at' => $status === 'published' ? now()->subDay() : null]);
+            $post->translations()->create(['locale' => 'vi', 'title' => $title, 'slug' => 'bai-chi-xem-'.$status, 'status' => $status === 'published' ? 'published' : 'draft', 'body' => ['blocks' => []]]);
+            $post->assignCategories([(int) $category]);
+            $written[] = $post->ulid;
+        }
+
+        return $written;
+    });
+    app(Tenancy::class)->enter(1, fn () => Entry::query()->create(['type' => 'post', 'status' => 'draft', 'meta' => [], 'deleted_at' => now()->subHour()])
+        ->assignCategories([(int) ContentSection::query()->where('key', 'posts')->firstOrFail()->taxonomy_id]));
+    foreach ([
+        'posts-plan' => '/admin/content?section=posts',
+        'posts-trash-plan' => '/admin/content?section=posts&tab=trash',
+        'pages-plan-full' => '/admin/content',
+        'post-editor-plan' => '/admin/content/'.$newsPost.'/edit',
+    ] as $name => $path) {
+        app()->forgetScopedInstances();
+        $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
+        expect($html)->toContain('data-read-only-strip');
+        file_put_contents($dir.'/'.$name.'.html', $html);
+    }
+    app()->forgetScopedInstances();
+    $reviewPage = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/review?tab=queue')->assertOk()->getContent();
+    $inbox = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot(Livewire::actingAs($owner)->test(ReviewInbox::class)->set('tab', 'queue')->call('open', $newsWaiting)));
+    expect($inbox)->toContain('data-inbox-read-only');
+    file_put_contents($dir.'/review-inbox-plan.html', $swap($reviewPage, $inbox, 'app\\.modules\\.admin\\.livewire\\.entries\\.review-inbox'));
+    config(['tenancy.writes_by_plan' => false]);
+
     // a floor, not the exact number: branches that each add a screen do not all have to edit this line
     expect(count(glob($dir.'/*.html') ?: []))->toBeGreaterThanOrEqual(254);
 });

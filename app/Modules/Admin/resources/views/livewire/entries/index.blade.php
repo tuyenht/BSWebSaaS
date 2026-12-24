@@ -194,6 +194,11 @@
     @if ($roleNote)
         @include('admin::livewire.entries.partials.role-card', ['note' => $roleNote, 'copy' => false])
     @endif
+    @if ($closed !== null)
+        <x-bs-admin::read-only-strip :title="__('entries.ro_title', ['section' => $closed])" :text="__('entries.ro_text')" />
+    @elseif ($pagesFull !== null)
+        <x-bs-admin::read-only-strip :title="__('entries.ro_pages_title', ['max' => $pagesFull])" :text="__('entries.ro_pages_text')" />
+    @endif
     @if ($isPost)
         <div wire:ignore class="contents" data-guide-role-box>
             @if ($tourRoleNote)
@@ -399,7 +404,7 @@
                 </div>
             @endif
             @if ($tab === 'trash')
-                <x-bs-admin::trash-note class="@max-[56.25rem]/lt:order-3" :text="__('entries.trash_note', ['days' => $num(\App\Modules\Cms\Support\EntryTrash::days())])" />
+                <x-bs-admin::trash-note class="@max-[56.25rem]/lt:order-3" :text="__($closed === null ? 'entries.trash_note' : 'entries.ro_trash_note', ['days' => $num(\App\Modules\Cms\Support\EntryTrash::days()), 'section' => (string) $closed])" />
             @endif
             <template x-ref="tick"><x-bs-admin::icon name="ri-check" class="list-box-i" /></template>
             <div x-ref="rows" data-fold-wait class="min-w-0 @max-[56.25rem]/lt:order-3 max-[599.98px]:rounded-md max-[599.98px]:border max-[599.98px]:border-border max-[599.98px]:bg-surface max-[599.98px]:[&_.list-g]:border-t-0">
@@ -470,7 +475,7 @@
                         $isLive = $status === 'published' && ! $trashed;
                         $slugLeaf = $t?->slug;
                         $slugPrefix = ($path !== null && $slugLeaf) ? \Illuminate\Support\Str::beforeLast($path, $slugLeaf) : '/';
-                        $quickEdit = ($rowEditable[$entry->ulid] ?? false) && ! $trashed;
+                        $quickEdit = $closed === null && ($rowEditable[$entry->ulid] ?? false) && ! $trashed;
                         $may = $rowCan[$entry->ulid];
                         // outside the member's limits: «🔒 Xem» and the reason instead of «Sửa», its items locked
                         $out = $trashed ? null : $may['out'];
@@ -580,7 +585,7 @@
                                     <x-bs-admin::list.langs :locales="$locales" :source="$locale" :name="$title" show="vLangs"
                                         :has="$entry->translations->pluck('locale')->all()"
                                         :href="$quickEdit ? fn (string $lc): string => route('admin.entries.edit', ['ulid' => $entry->ulid, 'locale' => $lc]) : null"
-                                        :why="$trashed ? __('entries.lc_why_trashed') : __('entries.lc_why_view_only', ['noun' => __('entries.noun_'.$entry->type)])" />
+                                        :why="$closed !== null ? __('entries.ro_title', ['section' => $closed]) : ($trashed ? __('entries.lc_why_trashed') : __('entries.lc_why_view_only', ['noun' => __('entries.noun_'.$entry->type)]))" />
                                     {{-- a page's «Mẫu trang»: the layout its kind gives (a plain page: «Mặc định»), as board 05 names every row's --}}
                                     @if (! $isPost)
                                         <span class="list-m" data-for="tpl" x-show="vTpl">{{ __('entries.meta_tpl', ['name' => \App\Modules\Admin\Support\Entries\PageKindNames::template(\App\Modules\Admin\Support\Entries\PageKindNames::shown($entry))]) }}</span>
@@ -671,7 +676,7 @@
                                             </button>
                                         </div>
                                     </div>
-                                @elseif ($may['publish'] && ! $trashed)
+                                @elseif ($may['publish'] && ! $trashed && ($closed === null || $status === 'published'))
                                     {{-- the status menu as board 05 draws it: «Đổi trạng thái» over the statuses in one order, Đã đăng ·
                                          Hẹn giờ đăng · Bản nháp · Gỡ khỏi website (a live row only, what it does on a small second line),
                                          each with its colour dot; the row's own status is not listed. The live Home page stays published:
@@ -690,6 +695,9 @@
                                             } elseif ($opt === 'archived' ? $status === 'published' : $opt !== $status) {
                                                 $stOpts[] = $opt;
                                             }
+                                        }
+                                        if ($closed !== null) {
+                                            $stOpts = ['archived'];
                                         }
                                         $stMenu = $menuKit->menu('panel:st', array_map(fn (string $opt): string => match (true) {
                                             $opt === 'unsched' => 'unsched',
@@ -804,7 +812,7 @@
                         <x-bs-admin::list.cell col="act">
                             <x-bs-admin::list.actions-kit :name="$title" :kit="$rowMenu">
                                 @if ($trashed)
-                                    @if ($may['delete'])
+                                    @if ($may['delete'] && ($closed === null || \App\Modules\Tenancy\Entitlement\PlanWrites::justTrashed($entry->deleted_at)))
                                         <x-bs-admin::button size="sm" variant="soft" color="primary" wire:click="restore('{{ $entry->ulid }}')">
                                             <x-bs-admin::icon name="ri-arrow-go-back" class="size-4" /> {{ __('entries.action_restore') }}
                                         </x-bs-admin::button>

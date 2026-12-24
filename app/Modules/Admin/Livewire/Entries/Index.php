@@ -58,6 +58,7 @@ use App\Modules\Cms\Support\EntryTrash;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\HomePages;
 use App\Modules\Cms\Support\LegalDocumentSection;
+use App\Modules\Cms\Support\PageCap;
 use App\Modules\Cms\Support\PageRules;
 use App\Modules\Cms\Support\ScheduledSubPages;
 use App\Modules\Cms\Support\SectionWrites;
@@ -74,6 +75,7 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
@@ -355,6 +357,9 @@ final class Index extends Component
         'translations:id,entry_id,locale,title,slug,status',
         'routes:id,entry_id,locale,path',
     ];
+
+    /** closedSection()'s answer, asked once a request; false until then. */
+    private false|string|null $shut = false;
 
     /**
      * Every later request of this screen — each action and each live property change, through the
@@ -2261,7 +2266,34 @@ final class Index extends Component
         if ($before !== []) {
             $message = Cast::string(__('entries.trashed_many', ['count' => count($all), 'noun' => __('entries.noun_'.$this->entryType)]));
         }
+        $closed = $this->closedSection();
+        if ($closed !== null) {
+            $message = Cast::string(__('entries.ro_trashed_late', ['message' => preg_replace('/[.。]$/u', '', $message), 'section' => $closed]));
+        }
         $this->say($message, $all);
+    }
+
+    /** The name of the section this list shows when the website's plan does not give it (SectionWrites), or null. */
+    private function closedSection(): ?string
+    {
+        if ($this->shut !== false) {
+            return $this->shut;
+        }
+        $writes = app(SectionWrites::class);
+        if ($this->entryType !== 'post' || ! $writes->limits()) {
+            return $this->shut = null;
+        }
+        $section = $this->resolveSection();
+
+        return $this->shut = $section instanceof ContentSection && $writes->closed($section->key) ? $section->localizedLabel() : null;
+    }
+
+    /** Whether the workflow's move with this key leads off the website. */
+    private static function offMove(Workflow $flow, string $key): bool
+    {
+        $to = $flow->states->firstWhere('key', $flow->transitions->firstWhere('key', $key)?->to_state);
+
+        return $to instanceof WorkflowState && ! $to->is_published && ! $to->is_initial;
     }
 
     /**
@@ -3098,7 +3130,10 @@ final class Index extends Component
         // Thùng rác only where the policy allows them on that row. A row outside their limits that
         // their role could otherwise edit (any page, for a limited member) shows «🔒 Xem» and the
         // reason, with its items locked under that reason.
-        $canCreate = $user->can('entries.create');
+        // a section the website's plan does not give is read only for everyone: nothing is added, published,
+        // copied or changed there; taking off the website and the Trash stay
+        $closed = $this->closedSection();
+        $canCreate = $closed === null && $user->can('entries.create');
         $editAny = $user->can('entries.edit.any');
         $editOwn = $user->can('entries.edit.own');
         $deleteAny = $user->can('entries.delete.any');
@@ -3111,6 +3146,11 @@ final class Index extends Component
         $addLock = $type === 'page' && $canCreate && $scopes->isLimited($user)
             ? EntryRefusal::scopeWhy('page', $scopeRefusal ?? $scopes->refusal($user)) : null;
         $childLock = $addLock === null ? null : (preg_replace('/[.。]$/u', '', $addLock) ?? $addLock);
+        // the plan's number of pages is reached: the add button locked with the plan's words, no «Thêm trang con»
+        $pagesFull = $type === 'page' && $canCreate ? app(PageCap::class)->reached() : null;
+        if ($pagesFull !== null) {
+            $addLock = Cast::string(__('entries.err_pages_full', ['max' => $pagesFull, 'legal' => PageCap::LEGAL_FREE]));
+        }
         $levels = $read['levels'];
         $pageUlids = [];
         $rowCovered = [];
@@ -3133,7 +3173,7 @@ final class Index extends Component
             $rowEditable[$ulid] = $edit;
             $rowCan[$ulid] = [
                 'publish' => $publish,
-                'send' => $edit && ! $publish && $entry->status === EntryStatus::Draft->value && $user->can('submit', $entry),
+                'send' => $closed === null && $edit && ! $publish && $entry->status === EntryStatus::Draft->value && $user->can('submit', $entry),
                 'delete' => $user->can('delete', $entry),
                 'duplicate' => $canCreate && $covered,
                 'out' => ! $covered && ($editAny || ($editOwn && $own))
@@ -3156,7 +3196,7 @@ final class Index extends Component
                 'preview' => ! $entry->trashed() && $entry->status !== EntryStatus::Published->value && $user->can('preview', $entry)
                     ? route('admin.entries.preview', ['ulid' => $ulid]) : null,
             ];
-            if ($type === 'page' && $canCreate && ! $entry->trashed() && ! $rowCan[$ulid]['home'] && ($levels[$ulid] ?? 1) < PageRules::MAX_DEPTH) {
+            if ($type === 'page' && $canCreate && $pagesFull === null && ! $entry->trashed() && ! $rowCan[$ulid]['home'] && ($levels[$ulid] ?? 1) < PageRules::MAX_DEPTH) {
                 if ($childLock !== null) {
                     $rowCan[$ulid]['childWhy'] = $childLock;
                 } else {
@@ -3257,6 +3297,17 @@ final class Index extends Component
         $rowStep = $workflow !== null && $stepOn ? self::rowSteps($workflow, $rows->items()) : [];
         $rowMoves = $flow !== null ? self::rowMoves($flow, $rows->items(), $user) : [];
         $rowLater = $flow !== null ? self::rowLater($flow, $rows->items(), $rowMoves) : [];
+        if ($closed !== null && $flow !== null) {
+            // of the workflow's moves only those that take a post off the website
+            $rowLater = [];
+            foreach ($rows->items() as $item) {
+                $ulid = $item['entry']->ulid;
+                if (isset($rowMoves[$ulid])) {
+                    $live = $item['entry']->status === EntryStatus::Published->value;
+                    $rowMoves[$ulid] = array_values(array_filter($rowMoves[$ulid], static fn (array $move): bool => $live && self::offMove($flow, $move['key'])));
+                }
+            }
+        }
         $roleNote = $roleShows ? PostRoleNote::with($user, $workflow, $postSection->localizedLabel(), $scoped) : null;
 
         $canDelete = $deleteAny || $deleteOwn;
@@ -3331,6 +3382,8 @@ final class Index extends Component
             // «Chuyển đến…» says the address follows the new parent only where page addresses nest
             'scopeRefusal' => $scopeRefusal,
             'addLock' => $addLock,
+            'closed' => $closed,
+            'pagesFull' => $pagesFull,
             'counts' => $counts,
             'facets' => $read['facets'],
             'activeChips' => [...$catChips, ...$this->activeChips($read['facets'])],
@@ -3362,7 +3415,7 @@ final class Index extends Component
             'canPublish' => $user->can('entries.publish'),
             'canCreate' => $canCreate,
             // a sender's bulk «Gửi duyệt» (bulkPublish sends their drafts for review)
-            'canSend' => ! $user->can('entries.publish') && $user->can('entries.submit'),
+            'canSend' => $closed === null && ! $user->can('entries.publish') && $user->can('entries.submit'),
             'canDelete' => $canDelete,
             // whoever may delete (their own or any) reaches the Trash, to restore what they removed
             'canSeeTrash' => $canDelete,
@@ -3417,7 +3470,10 @@ final class Index extends Component
         $specs = [];
         if ($this->tab === 'trash') {
             if ($deleter) {
-                $specs[] = ['restore', 'entries.action_restore', 'ri-arrow-go-back', 'primary', 'bulkRestore', fn (Entry $e): ?string => $this->whyNotRestore($e, $user)];
+                // past its minutes in the Trash a post of a closed section does not come back: the bar counts it out;
+                // the run itself leaves the refusal, in the plan's words, to the server
+                $specs[] = ['restore', 'entries.action_restore', 'ri-arrow-go-back', 'primary', 'bulkRestore', fn (Entry $e): ?string => $this->whyNotRestore($e, $user)
+                    ?? ($this->closedSection() !== null && ! PlanWrites::justTrashed($e->deleted_at) ? 'entries.ro_skip_late' : null)];
                 $specs[] = ['destroy', 'entries.action_destroy', 'ri-delete-bin-2', 'danger', 'bulkForceDelete', fn (Entry $e): ?string => $this->whyNotForceDelete($e, $user)];
             }
         } else {
@@ -3455,6 +3511,12 @@ final class Index extends Component
             if ($deleter) {
                 $specs[] = ['trash', 'entries.action_trash', 'ri-delete-bin', 'danger', 'bulkTrash', fn (Entry $e): ?string => $this->whyNotTrash($e, $user, $homes, $parents)];
             }
+        }
+
+        // a section the plan does not give: of the status buttons only those that take off the website, no copy
+        if ($this->tab !== 'trash' && $this->closedSection() !== null) {
+            $specs = array_values(array_filter($specs, static fn (array $spec): bool => in_array($spec[0], ['unpublish', 'trash'], true)
+                || (isset($spec[6]) && $flow !== null && self::offMove($flow, $spec[6]))));
         }
 
         $actions = [];

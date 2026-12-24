@@ -887,3 +887,109 @@ describe('the categories screen', function (): void {
             ->assertDontSeeHtml('data-read-only-strip'));
     });
 });
+
+describe('the posts screens over a section the plan does not give', function (): void {
+    it('list it read only, and leave an open section and the switch off as they were', function (): void {
+        $live = pscPost($this->news, 'published');
+        $draft = pscPost($this->news);
+        pscPost($this->services);
+
+        pscIn(function () use ($live, $draft): void {
+            $open = fn (string $section) => Livewire::actingAs($this->member)->test(Index::class, ['section' => $section]);
+
+            $open('posts')
+                ->assertViewHas('closed', 'Tin tức')
+                ->assertViewHas('canCreate', false)
+                ->assertViewHas('rowCan', fn (array $rows): bool => collect($rows)->every(fn (array $can): bool => ! $can['duplicate'] && ! $can['send'] && $can['delete']))
+                ->assertSee(__('entries.ro_title', ['section' => 'Tin tức']))
+                ->assertDontSeeHtml(route('admin.entries.edit', ['ulid' => $draft->ulid]))
+                ->assertDontSeeHtml('data-guide="add"')
+                ->set('selected', [$live->ulid, $draft->ulid])
+                ->assertViewHas('bulk', fn (array $bulk): bool => array_column($bulk, 'key') === ['unpublish', 'trash']);
+            $open('services')
+                ->assertViewHas('closed', null)
+                ->assertViewHas('canCreate', true)
+                ->assertDontSeeHtml('data-read-only-strip');
+        });
+
+        config(['tenancy.writes_by_plan' => false]);
+        pscIn(fn () => Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts'])
+            ->assertViewHas('closed', null)->assertViewHas('canCreate', true)->assertDontSeeHtml('data-read-only-strip'));
+    });
+
+    it('bring back from the Trash only what went there a moment ago', function (): void {
+        $slip = pscPost($this->news);
+        $old = pscPost($this->news);
+        pscIn(function () use ($slip, $old): void {
+            $slip->delete();
+            $old->delete();
+        });
+        DB::connection('pgsql_admin')->table('entries')->where('id', $old->id)->update(['deleted_at' => now()->subHour()]);
+
+        pscIn(function () use ($slip, $old): void {
+            Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts'])
+                ->call('setTab', 'trash')
+                ->assertSeeHtml("restore('{$slip->ulid}')")
+                ->assertDontSeeHtml("restore('{$old->ulid}')")
+                ->set('selected', [$slip->ulid, $old->ulid])
+                ->assertViewHas('bulk', fn (array $bulk): bool => $bulk[0]['key'] === 'restore' && $bulk[0]['ok'] === 1)
+                ->assertViewHas('bulkSkip', fn (?string $skip): bool => str_contains((string) $skip, __('entries.ro_skip_late')))
+                ->call('bulkRestore');
+            expect(Entry::query()->whereKey($slip->id)->exists())->toBeTrue()
+                ->and(Entry::onlyTrashed()->whereKey($old->id)->exists())->toBeTrue();
+        });
+    });
+
+    it('open its post read only, and still take it off the website', function (): void {
+        $live = pscPost($this->news, 'published');
+
+        pscIn(function () use ($live): void {
+            Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $live->ulid])
+                ->assertViewHas('closed', 'Tin tức')
+                ->assertViewHas('actions', fn (array $actions): bool => $actions['primary'] === null && $actions['secondary'] === null)
+                ->assertSeeHtml('data-read-only-strip')
+                ->assertSeeHtml('data-status-btn')
+                ->assertViewHas('statusPanel', fn (array $panel): bool => array_column(array_filter($panel['options'], fn (array $option): bool => $option['why'] === ''), 'key') === ['published', 'archived'])
+                ->call('takeOffline')
+                ->assertDispatched('bs-toast', fn (string $name, array $params): bool => $params['text'] === __('entries.ro_toast_off'));
+            expect($live->fresh()->status)->toBe('archived');
+        });
+    });
+
+    it('keep approving for publishing out of the inbox, and keep giving a post back', function (): void {
+        pscIn(fn () => app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true));
+        $post = pscPost($this->news, 'pending', ['workflow_state' => 'pending']);
+
+        pscIn(function () use ($post): void {
+            Livewire::actingAs($this->member)->test(ReviewInbox::class)->set('tab', 'queue')->call('open', $post->ulid)
+                ->assertSeeHtml('data-inbox-read-only')
+                ->assertSee(__('admin.inbox.ro_head'))
+                ->assertDontSeeHtml('data-inbox-act="approve"')
+                ->assertSeeHtml('data-inbox-act="reject"')
+                ->call('togglePick', $post->ulid)
+                ->assertViewHas('bulk', fn (array $bulk): bool => $bulk['ready'] === 0);
+        });
+    });
+});
+
+it('locks the add button of the pages list at the plan\'s number of pages, and only then', function (): void {
+    $page = pscIn(function (): Entry {
+        $page = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => []]);
+        $page->translations()->create(['locale' => 'vi', 'title' => 'Giới thiệu', 'slug' => 'gioi-thieu', 'status' => 'draft', 'body' => ['blocks' => []]]);
+
+        return $page;
+    });
+
+    // the plan of website 1 names no number of pages, so the default holds: one
+    pscIn(fn () => Livewire::actingAs($this->member)->test(Index::class)
+        ->assertViewHas('pagesFull', 1)
+        ->assertViewHas('closed', null)
+        ->assertSee(__('entries.ro_pages_title', ['max' => 1]))
+        ->assertSee(__('entries.err_pages_full', ['max' => 1, 'legal' => 10]))
+        ->assertViewHas('rowCan', fn (array $rows): bool => $rows[$page->ulid]['child'] === null)
+        ->assertSeeHtml(route('admin.entries.edit', ['ulid' => $page->ulid])));
+
+    config(['tenancy.writes_by_plan' => false]);
+    pscIn(fn () => Livewire::actingAs($this->member)->test(Index::class)
+        ->assertViewHas('pagesFull', null)->assertDontSeeHtml('data-read-only-strip'));
+});

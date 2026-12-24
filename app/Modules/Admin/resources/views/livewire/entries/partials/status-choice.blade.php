@@ -5,6 +5,7 @@
      (Editor::updatedStatusTo), which checks it again; nothing moves until the save, and the line under the button
      says so («Chưa áp dụng…»), otherwise it says what the saved status means. Arrows, Home and End walk the list,
      Enter or Space picks, Esc closes; the focus comes back to the button.
+     In a section the plan does not give ($panel['now']) only leaving the website may be picked, and it applies at once.
      Needs: $panel (Editor::statusPanel), $label, $glyph. --}}
 @php
     use Illuminate\Support\Js;
@@ -44,6 +45,8 @@
         choose(key, why) {
             if (why) { this.$bsToast({ text: why, icon: {{ Js::from($lockMark) }}, stay: true, close: {{ Js::from(__('admin.close')) }} }); return; }
             this.close(true);
+            @if ($panel['now']) if (key === 'archived') { this.$wire.takeOffline(); } return; @endif
+
             if (key !== this.$wire.statusTo) { this.$wire.set('statusTo', key); }
         },
      }" x-on:click.outside="open && ! sheet() && close(false)" x-on:keydown.escape="if (open) { $event.stopPropagation(); close(true); }">
@@ -76,7 +79,7 @@
                 @foreach ($panel['options'] as $o)
                     @php $sel = $o['key'] === $panel['current']; @endphp
                     <li role="option" id="entry-st-o-{{ $o['key'] }}" tabindex="-1" wire:key="st-o-{{ $o['key'] }}" data-st="{{ $o['key'] }}"
-                        aria-selected="{{ $sel ? 'true' : 'false' }}" @if ($o['why'] !== '') aria-disabled="true" @endif
+                        aria-selected="{{ $sel ? 'true' : 'false' }}" @if ($o['why'] !== '') aria-disabled="true" @if ($panel['now']) aria-describedby="entry-ro" @endif @endif
                         x-on:click="choose({{ Js::from($o['key']) }}, {{ Js::from($o['why']) }})"
                         class="grid min-h-menu-row cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2.5 gap-y-0.5 rounded px-2.5 py-2 text-text-strong any-pointer-coarse:min-h-menu-row-touch hover:bg-surface-hover focus:bg-surface-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-text aria-disabled:cursor-not-allowed aria-disabled:text-text-muted">
                         <span class="flex h-[calc(1.125rem+var(--user-text-boost))] items-center" aria-hidden="true"><span class="size-2 rounded-full" style="{{ $dot($o['key']) }}"></span></span>
