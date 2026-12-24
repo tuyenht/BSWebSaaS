@@ -10,6 +10,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Http\Request;
+use Illuminate\Support\Js;
 use Livewire\Livewire;
 
 /*
@@ -279,7 +280,10 @@ it('draws the text size steps and "follow the device" in the panel, in the websi
     $html = (string) $this->actingAs($user)->get('http://a.test/admin')->assertOk()->getContent();
 
     expect(lookHtmlTag($html))->toContain('data-text-size="lg"')
-        ->and($html)->toContain('role="radiogroup" aria-labelledby="ct-fs-h"', 'data-size="md"', 'data-size="lg"', 'data-size="xl"', 'data-size="xxl"')
+        ->and($html)->toContain('role="radiogroup" aria-labelledby="ct-fs-h"', ':data-size="opt[0]"', (string) Js::from([
+            ['md', '0.875rem', __('admin.account.fs_md')], ['lg', '1rem', __('admin.account.fs_lg')],
+            ['xl', '1.125rem', __('admin.account.fs_xl')], ['xxl', '1.25rem', __('admin.account.fs_xxl')],
+        ]))
         ->toContain(e(__('admin.account.fs_site')), e(__('admin.account.fs_reset')), 'name="ct-scheme" value="auto"', 'ownTextSize: false', 'data-look-meta');
 });
 
