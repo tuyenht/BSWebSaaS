@@ -165,7 +165,8 @@ final readonly class GoogleSignupController
     private function received(Request $request, array $answer): RedirectResponse
     {
         $email = EmailAddress::normalize($answer['email']);
-        if ($email === null) {
+        // an answer nobody can date proves nothing (GoogleAccount::fromArray says the same of a card)
+        if ($email === null || $answer['at'] <= 0) {
             return $this->stopped($request, SignupController::GOOGLE_FAILED);
         }
         $account = new GoogleAccount($answer['sub'], $email, $answer['vouched'], $answer['at'], mb_substr(trim($answer['name']), 0, SignupController::MAX_NAME));
@@ -196,7 +197,7 @@ final readonly class GoogleSignupController
             return $this->stopped($request, SignupController::GOOGLE_LINKED);
         }
         if ($again !== null) {
-            SignupMade::keepReturned($session, $again);
+            SignupMade::keepReturned($session, $again, $account->at);
 
             return redirect()->route('signup.progress', status: 303);
         }

@@ -1059,6 +1059,27 @@ it('names its purpose in the provider settings of Google alone', function (): vo
     }
 });
 
+it('takes nothing for proved from an answer or a card nobody can date', function (?int $at): void {
+    spComplete(spProved('an.nguyen@gmail.com'));
+    // never proved as far as the row says: no earlier proof stands in the way
+    DB::table('users')->update(['email_verified_at' => null]);
+    $before = (array) DB::table('users')->first();
+    $answer = ['sub' => 'g-100', 'email' => 'an.nguyen@gmail.com', 'name' => 'An', 'vouched' => true] + ($at === null ? [] : ['at' => $at]);
+
+    sgGoogle();
+    sgBegin();
+    $token = OAuthRoundTrip::hold(['purpose' => 'signup', 'origin' => 'https://signup.test', 'nonce' => hash('sha256', (string) $GLOBALS['sgJar'][SG_NONCE]), 'answer' => $answer]);
+    sgSend('GET', '/dang-ky/google/tro-ve?token='.$token)->assertRedirect('https://signup.test/dang-ky');
+    sgFailed(sgPage());
+
+    expect((array) DB::table('users')->first())->toBe($before)
+        ->and(SocialIdentity::query()->count())->toBe(0)
+        ->and(sgAt(SignupWebsiteController::MADE))->toBeNull()
+        ->and(sgAt(GoogleCards::KEY))->toBeNull()
+        ->and(GoogleAccount::fromArray($answer))->toBeNull()
+        ->and(GoogleAccount::fromArray(['at' => 1] + $answer))->not->toBeNull();
+})->with(['no time' => [null], 'a time of nothing' => [0]]);
+
 it('opens step 4 again for an account without a website once Google proves its mailbox, and Google is its way in', function (): void {
     $done = spComplete(spProved('an.nguyen@gmail.com'));
     $user = User::query()->sole();
@@ -1069,7 +1090,7 @@ it('opens step 4 again for an account without a website once Google proves its m
     sgSend('GET', sgCallback(sgBegin()))->assertRedirect('https://signup.test/dang-ky/tien-do');
 
     $after = $user->fresh();
-    expect(sgAt(SignupWebsiteController::MADE))->toBe(['customer' => $done->customer, 'user' => $user->id, 'stamp' => SignupMade::stampOf(User::query()->sole()), 'at' => now()->getTimestamp(), 'returned' => true])
+    expect(sgAt(SignupWebsiteController::MADE))->toBe(['customer' => $done->customer, 'user' => $user->id, 'stamp' => SignupMade::stampOf(User::query()->sole()), 'at' => now()->getTimestamp(), 'returned' => true, 'proved' => now()->getTimestamp()])
         // Google proved the mailbox just now
         ->and($after?->email_verified_at?->getTimestamp())->toBe(now()->getTimestamp())
         ->and($after?->password)->toBe('')
