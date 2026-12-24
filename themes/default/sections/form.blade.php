@@ -40,7 +40,7 @@
     if ($sfFormKey !== '') {
         request()->attributes->set('lead_form_seen.'.$sfFormKey, $sfNth + 1);
     }
-    $sfBase = 'lf-'.trim((string) preg_replace('/[^a-z0-9]+/', '_', mb_strtolower($sfFormKey)), '_');
+    $sfBase = \App\Modules\Forms\Components\FormComponent::domId($sfFormKey);
     $sfTaken = (int) request()->attributes->get('lead_form_ids.'.$sfBase, 0);
     request()->attributes->set('lead_form_ids.'.$sfBase, $sfTaken + 1);
     $sfFormId = $sfBase.($sfTaken > 0 ? '--'.($sfTaken + 1) : '');

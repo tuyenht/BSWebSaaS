@@ -832,6 +832,17 @@ it('names at most three of the things left out of a pasted block, those with a n
     });
 });
 
+it('shortens a long name in the message of a paste', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = espMember();
+        Form::query()->create(['key' => 'dai', 'name' => ['vi' => str_repeat('a', 90)], 'status' => 'disabled']);
+        espClip($member, ['type' => 'form', 'props' => ['form_key' => 'dai']]);
+
+        espEditor($member, espPage($member, [espCta('A')]))->call('openBuilder')->call('pasteBlock')
+            ->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(1, 'biểu mẫu «'.str_repeat('a', 60).'…»'));
+    });
+});
+
 it('pastes formatted text with its pictures shown by address, without those gone from the library', function (): void {
     $foreign = app(Tenancy::class)->enter(2, fn (): int => StorefrontCards::media('anh-site-hai')->id);
     app(Tenancy::class)->enter(1, function () use ($foreign): void {

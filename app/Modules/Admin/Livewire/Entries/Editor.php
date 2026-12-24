@@ -1697,8 +1697,11 @@ final class Editor extends Component
     /** The entry as the form has it: a post with its main category, or a page of its kind. */
     protected function anchorHost(): AnchorHost
     {
+        $category = $this->categoryId;
+
+        // read once however many languages and panels ask
         return $this->type === 'post'
-            ? AnchorHost::post(fn (): ?Taxonomy => $this->categoryId === null ? null : Taxonomy::query()->whereKey($this->categoryId)->first())
+            ? AnchorHost::post(fn (): ?Taxonomy => once(fn (): ?Taxonomy => $category === null ? null : Taxonomy::query()->whereKey($category)->first()))
             : AnchorHost::page(PageKind::tryFrom($this->pageKind));
     }
 

@@ -4,13 +4,20 @@ declare(strict_types=1);
 
 namespace App\Modules\Cms\Queries;
 
+use App\Modules\Cms\Models\ContentBlock;
+use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Support\AnchorHost;
 use App\Modules\Cms\Support\LayoutSlotBlocks;
 use App\Modules\Cms\Support\ReusableBlockExpander;
+use App\Modules\Forms\Components\FormComponent;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Theme\Components\BlockReference;
+use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\StyleProps;
 use App\Modules\Theme\Rendering\ArticleToc;
 use App\Modules\Theme\Rendering\LayoutSlots;
+use Illuminate\Database\Query\JoinClause;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Whether a link to a place (#anchor) leads somewhere on the page as visitors get it: the one answer of
@@ -21,8 +28,9 @@ use App\Modules\Theme\Rendering\LayoutSlots;
  * top of any page.
  *
  * The page's own blocks answer without a query; the shared blocks, then the layout's slots, are read only
- * when a link is still without a place. Not known here: the rows of «Danh sách bài» in its alternating
- * look, whose ids come from the posts listed.
+ * when a link is still without a place. So are the ids two blocks print from what they show: a form's (from
+ * its key, no query) and, one query, the rows of «Danh sách bài» in its alternating look (the slugs of the
+ * posts listed: any published post of this website in this language counts).
  */
 final readonly class PageAnchors
 {
@@ -44,16 +52,118 @@ final readonly class PageAnchors
             && ! ($host->contents && str_starts_with($anchor, ArticleToc::PREFIX)));
         $left = array_diff($left, self::of($blocks));
 
+        $drawn = $blocks;
         if ($left !== [] && BlockReference::ulids($blocks) !== []) {
-            $left = array_diff($left, self::of($this->expander->expand(['blocks' => $blocks], [], $locale)['body']['blocks'] ?? []));
+            $expanded = $this->expander->expand(['blocks' => $blocks], [], $locale)['body']['blocks'] ?? [];
+            $drawn = is_array($expanded) ? array_values(array_filter($expanded, is_array(...))) : [];
+            $left = array_diff($left, self::of($drawn));
         }
         if ($left !== [] && $host->post) {
             foreach ($this->expander->expand(['blocks' => $blocks], $this->slotBlocks($locale, $host), $locale)['slots'] as $list) {
                 $left = array_diff($left, self::of($list));
+                $drawn = [...$drawn, ...$list];
             }
+        }
+        if ($left !== []) {
+            $left = array_diff($left, self::formIds($drawn));
+        }
+        if ($left !== [] && self::hasZigzag($drawn)) {
+            $left = array_diff($left, self::postSlugs(array_values($left), $locale));
         }
 
         return array_values($left);
+    }
+
+    /**
+     * The name of the shared block of $blocks that holds each of these anchors in $locale (the first that
+     * does, as the page is drawn). One query for the names.
+     *
+     * @param  list<string>  $anchors
+     * @param  array<array-key, mixed>  $blocks
+     * @return array<string, string> anchor → name
+     */
+    public function sharedNames(array $anchors, array $blocks, string $locale): array
+    {
+        $ulids = $anchors === [] ? [] : BlockReference::ulids(array_values($blocks));
+        if ($ulids !== []) {
+            // all the bodies in one read (none when missing() has read them), then each block's own from those
+            $this->expander->expand(['blocks' => array_values($blocks)], [], $locale);
+        }
+        $holders = [];
+        foreach ($ulids as $ulid) {
+            $inside = $this->expander->expand(['blocks' => [['type' => BlockReference::TYPE, 'props' => ['block' => $ulid]]]], [], $locale)['body']['blocks'] ?? [];
+            foreach (array_intersect($anchors, self::of($inside)) as $anchor) {
+                $holders[$anchor] ??= $ulid;
+            }
+        }
+        if ($holders === []) {
+            return [];
+        }
+        $names = [];
+        foreach (ContentBlock::query()->whereIn('ulid', array_values(array_unique($holders)))->get(['ulid', 'name']) as $block) {
+            $names[strtoupper($block->ulid)] = $block->name;
+        }
+
+        return array_filter(array_map(static fn (string $ulid): string => $names[$ulid] ?? '', $holders), static fn (string $name): bool => $name !== '');
+    }
+
+    /**
+     * The ids the form blocks print (sections/form): the form's own, a number after it from the second copy.
+     *
+     * @param  list<array<array-key, mixed>>  $blocks
+     * @return list<string>
+     */
+    private static function formIds(array $blocks): array
+    {
+        $ids = [];
+        $copies = [];
+        foreach ($blocks as $block) {
+            if (($block['type'] ?? null) !== 'form') {
+                continue;
+            }
+            $key = is_array($block['props'] ?? null) ? Cast::string($block['props']['form_key'] ?? '') : '';
+            $base = FormComponent::domId($key !== '' ? $key : FormComponent::DEFAULT_KEY);
+            $copies[$base] = ($copies[$base] ?? 0) + 1;
+            $ids[] = $copies[$base] > 1 ? $base.'--'.$copies[$base] : $base;
+        }
+
+        return $ids;
+    }
+
+    /** @param  list<array<array-key, mixed>>  $blocks */
+    private static function hasZigzag(array $blocks): bool
+    {
+        foreach ($blocks as $block) {
+            if (($block['type'] ?? null) === 'entry_grid' && is_array($block['props'] ?? null) && ($block['props']['variant'] ?? null) === 'zigzag') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Which of these are the slug of a published post of this website in $locale: the id of that post's row
+     * (sections/entry_grid). No more than one list of posts holds.
+     *
+     * @param  list<string>  $wanted
+     * @return list<string>
+     */
+    private static function postSlugs(array $wanted, string $locale): array
+    {
+        return array_values(array_map(Cast::string(...), EntryTranslation::query()
+            ->join('entries', function (JoinClause $join): void {
+                $join->on('entries.site_id', '=', 'entry_translations.site_id')->on('entries.id', '=', 'entry_translations.entry_id');
+            })
+            ->where('entries.type', 'post')
+            ->where('entries.status', 'published')
+            ->whereNull('entries.deleted_at')
+            ->where('entry_translations.locale', $locale)
+            // read as text: the comparison the (site_id, locale, (slug::text)) index serves under RLS
+            ->whereIn(DB::raw('entry_translations.slug::text'), $wanted)
+            ->limit(ListDisplay::LIMIT_MAX)
+            ->pluck('entry_translations.slug')
+            ->all()));
     }
 
     /** @return array<string, list<array<array-key, mixed>>> */

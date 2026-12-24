@@ -389,6 +389,9 @@ it('reminds about a button leading to a place no block of the page has, in each 
             ->and(collect($gone('vi'))->pluck('level')->unique()->all())->toBe(['warn'])
             ->and($checklist->errors($bodies))->toBe([]);
 
+        // the places cost no query while the page's own blocks answer; a lost one adds, per language, one
+        // read of the shared blocks' bodies here (and one of the posts' slugs on a page with the
+        // alternating list of posts, as below)
         DB::flushQueryLog();
         DB::enableQueryLog();
         $checklist->check($bodies);
@@ -447,6 +450,14 @@ it('has no reminder for a place the page gets when it is published, and one for 
         $views = app(ButtonActions::class)->views($blocks, ['cta' => $registry->schemaFor('cta')], ['open' => null, 'touched' => [], 'searching' => [], 'queries' => [], 'results' => []], 'vi', fn (): string => '', $host);
         $wrong = collect($views)->filter(fn (array $v): bool => $v['kind'] === 'anchor' && $v['error'] !== null)->pluck('value.anchor')->values()->all();
         expect($wrong)->toBe(['khoi-chung-draft', 'mat-roi', 'Sai Neo']);
+
+        // a place in use that no block of the page holds is in the button's list, so it shows as chosen:
+        // a shared block's by the block's name, any other by the place's own; a lost one is not listed
+        $chosen = fn (string $anchor): ?array => collect(collect($views)->firstWhere('value.anchor', $anchor)['anchors'] ?? [])->firstWhere('id', $anchor);
+        $named = fn (string $anchor): string => __('entries.btn_anchor_name', ['id' => $anchor]);
+        expect($chosen('khoi-chung-published'))->toBe(['id' => 'khoi-chung-published', 'label' => 'Khối published', 'meta' => $named('khoi-chung-published'), 'icon' => 'ri-hashtag'])
+            ->and($chosen('duoi-bai'))->toBe(['id' => 'duoi-bai', 'label' => $named('duoi-bai'), 'meta' => '', 'icon' => 'ri-hashtag'])
+            ->and($chosen('khoi-chung-draft'))->toBeNull();
     });
 });
 
@@ -474,6 +485,66 @@ it('reads the bodies of shared blocks only for a link the page\'s own blocks do 
         };
         // the page's own anchor: none; the Vietnamese page's link into the shared block: one read, for that language
         expect($bodies('dau-trang'))->toBe(0)->and($bodies('trong-khoi'))->toBe(1);
+    });
+});
+
+it('has no reminder for the id a form block prints, or a row of the alternating list of posts', function (): void {
+    $siteId = StorefrontCards::site();
+    app(Tenancy::class)->enter($siteId, function (): void {
+        StorefrontCards::post(StorefrontCards::news(), 'Bài đã đăng', 'bai-da-dang');
+        $draft = StorefrontCards::post(StorefrontCards::news(), 'Bài nháp', 'bai-nhap');
+        $draft->forceFill(['status' => 'draft', 'published_at' => null])->save();
+    });
+    $to = fn (string $anchor): array => pubCheckCta('A', ['button_label' => 'Xem', 'button_url' => '#'.$anchor]);
+    $grid = fn (string $variant): array => ['type' => 'entry_grid', 'props' => ['taxonomy_slug' => 'tin-tuc', 'variant' => $variant]];
+    $form = ['type' => 'form', 'props' => ['form_key' => 'contact']];
+
+    app(Tenancy::class)->enter($siteId, function () use ($to, $grid, $form): void {
+        $checklist = app(PublishChecklist::class);
+        $checklist->errors([]);
+        $lost = fn (array $blocks): array => collect($checklist->check(['vi' => $blocks]))->pluck('text')
+            ->map(fn (string $text): ?string => preg_match('/\(#([^)]+)\)/', $text, $m) === 1 ? $m[1] : null)->filter()->values()->all();
+
+        // a second copy of a form numbers its id; there is no third here
+        expect($lost([$form, $form, $to('lf-contact'), $to('lf-contact--2'), $to('lf-contact--3')]))->toBe(['lf-contact--3'])
+            ->and($lost([$grid('zigzag'), $to('bai-da-dang'), $to('bai-nhap'), $to('khong-co')]))->toBe(['bai-nhap', 'khong-co'])
+            // another look prints no row id
+            ->and($lost([$grid('list'), $to('bai-da-dang')]))->toBe(['bai-da-dang']);
+
+        // what the check of places costs: nothing while each is found; with a lost one, one read of the
+        // posts' slugs for a page that has the alternating list, and nothing for a page without it
+        $queries = function (array $blocks) use ($checklist): int {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $checklist->check(['vi' => $blocks]);
+            $count = count(DB::getQueryLog());
+            DB::disableQueryLog();
+
+            return $count;
+        };
+        $own = pubCheckCta('Đầu', ['anchor_id' => 'dau']);
+        foreach (['zigzag' => 1, 'list' => 0] as $variant => $more) {
+            expect($queries([$own, $grid($variant), $to('mat')]) - $queries([$own, $grid($variant), $to('dau')]))->toBe($more);
+        }
+    });
+});
+
+it('reads a post\'s category once for the places of every language and panel', function (): void {
+    $siteId = StorefrontCards::site();
+    $member = pubCheckMember($siteId);
+    $post = pubCheckPost($siteId, [], author: $member);
+
+    app(Tenancy::class)->enter($siteId, function () use ($post, $member): void {
+        $editor = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])->instance();
+        $host = fn (): AnchorHost => (fn (): AnchorHost => $this->anchorHost())->call($editor);
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        expect($host()->category())->not->toBeNull();
+        $host()->category();
+        $host()->category();
+        expect(count(DB::getQueryLog()))->toBe(1);
+        DB::disableQueryLog();
     });
 });
 

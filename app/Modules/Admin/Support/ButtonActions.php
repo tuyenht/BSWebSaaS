@@ -156,6 +156,9 @@ final class ButtonActions
         $files = $this->files(array_values(array_unique($fileUlids)));
         $anchors = $this->anchors($blocks, $schemas);
         $gone = $places === [] ? [] : $this->places->missing($places, $blocks, $locale, $host ?? AnchorHost::page());
+        // a place in use that the page's own list does not show (in a shared block, say) is listed too
+        $elsewhere = array_values(array_diff(array_unique($places), $gone, array_column($anchors, 'id')));
+        $shared = $this->places->sharedNames($elsewhere, $blocks, $locale);
         $searches = [];
 
         $views = [];
@@ -185,6 +188,11 @@ final class ButtonActions
             }
             if ($kind === 'anchor') {
                 $view['anchors'] = $anchors;
+                $place = trim(Cast::string($value['anchor'] ?? ''));
+                if (in_array($place, $elsewhere, true)) {
+                    $named = Cast::string(__('entries.btn_anchor_name', ['id' => $place]));
+                    $view['anchors'][] = ['id' => $place, 'label' => $shared[$place] ?? $named, 'meta' => isset($shared[$place]) ? $named : '', 'icon' => 'ri-hashtag'];
+                }
             }
             if ($kind === 'tel' || $kind === 'zalo') {
                 $digits = (string) preg_replace('/\D/', '', Cast::string($value['phone'] ?? ''));

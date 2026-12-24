@@ -60,7 +60,7 @@ trait AppliesPageTemplates
         // «Hoàn tác» would refuse this layout: it is not taken away. One past the size a save takes holds no more either
         $stays = $had > 0 && ! $this->canComeBack();
         $tooBig = $stays && ! $this->fitsSave($this->keptLayout());
-        $why = Cast::string($tooBig ? __('entries.tpl.err_undo_big', ['max' => intdiv(ValidPageJson::MAX_BYTES, 1024)]) : __('entries.pb.undo_refused'));
+        $why = Cast::string($tooBig ? __('entries.tpl.err_undo_big', ['max' => intdiv(ValidPageJson::MAX_BYTES, 1024)]) : __('entries.tpl.err_undo_parts'));
         if ($had > 0 && (($mode !== 'append' && $mode !== 'replace') || ! $this->askedOnThisLayout($asked))) {
             $page = trim($this->title);
 

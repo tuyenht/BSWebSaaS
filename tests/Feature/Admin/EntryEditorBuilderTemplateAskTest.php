@@ -477,7 +477,9 @@ it('does not replace a page «Hoàn tác» could not bring back for its count or
         $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid]);
         $version = $component->get('layoutVersion');
         $had = count($component->get('blocks'));
-        $refused = __('entries.pb.undo_refused');
+        // said before anything was tried: not the words of a failed «Hoàn tác», and with a next step
+        $refused = __('entries.tpl.err_undo_parts');
+        expect($refused)->not->toBe(__('entries.pb.undo_refused'));
         $full = __('entries.tpl.err_full', ['n' => 1, 'max' => ValidPageJson::MAX_BLOCKS]);
 
         $component->call('applyPageTemplate', $key)->assertReturned(fn (mixed $r): bool => $r['ask']['why'] === ($over === 'blocks' ? $refused.' '.$full : $refused)
@@ -743,7 +745,13 @@ it('draws the question and the «Áp nhầm» line in the template dialog, still
             ->assertSeeHtml('ask_text')
             ->assertSeeHtml('ask_replace')
             // a call that did not come back is said in the builder's words, under the box's title once
-            ->assertSeeHtml('call_lost');
+            ->assertSeeHtml('call_lost')
+            // a turned-off answer says so and is described by the reason, which has that id
+            ->assertSeeHtml('id="tpl-ask-why"')
+            ->assertSeeHtml("x-bind:aria-disabled=\"((busy !== null) || (!! ask && !! ask.why)) ? 'true' : 'false'\"")
+            ->assertSeeHtml("x-bind:aria-describedby=\"(!! ask && !! ask.why) ? 'tpl-ask-why' : null\"")
+            ->assertSeeHtml("x-bind:aria-disabled=\"busy !== null || (ask && ask.both) ? 'true' : 'false'\"")
+            ->assertSeeHtml("x-bind:aria-describedby=\"ask && ask.both ? 'tpl-ask-why' : null\"");
         // «Đang chèn mẫu…» is read out by the shared live region, its words written into the script
         // (a Blade directive is not compiled inside a component's attribute: Alpine would get it raw)
         $html = $component->html();

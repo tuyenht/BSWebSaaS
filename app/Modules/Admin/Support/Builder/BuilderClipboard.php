@@ -21,6 +21,7 @@ use App\Modules\Theme\Components\SchemaHtml;
 use App\Modules\Theme\Components\SchemaImages;
 use App\Modules\Theme\Rendering\RichHtml;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
 use Throwable;
 
 /**
@@ -41,6 +42,9 @@ final readonly class BuilderClipboard
     public const string BLOCK = 'builder-clip';
 
     public const int HOURS = 24;
+
+    /** The most of one name the message shows: it stays until closed, on a phone too. */
+    private const int NAME_SHOWN = 60;
 
     /** The most things the paste's message names; the rest are counted. */
     private const int NAMED = 3;
@@ -273,7 +277,7 @@ final readonly class BuilderClipboard
         $count = array_filter($count);
         // the ones with a name first: a count says less
         foreach (array_slice($named, 0, self::NAMED) as [$kind, $name]) {
-            $said[] = Cast::string(__('entries.pb.gone_'.$kind.'_named', ['name' => $name]));
+            $said[] = Cast::string(__('entries.pb.gone_'.$kind.'_named', ['name' => Str::limit($name, self::NAME_SHOWN, '…')]));
             $rest--;
         }
         foreach (array_slice($count, 0, self::NAMED - count($said), true) as $kind => $n) {
