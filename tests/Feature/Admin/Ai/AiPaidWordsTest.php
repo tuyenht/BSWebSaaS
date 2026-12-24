@@ -522,9 +522,6 @@ it('tells the paid words that run out too soon from the words other parts hold',
             'period' => now('Asia/Ho_Chi_Minh')->startOfMonth()->toDateString(), 'book' => 'words', 'units' => $elsewhere,
             'expires_at' => now()->addMinutes(5), 'created_at' => now()->subSecond()]);
     }
-    // another customer's lot about to run out explains nothing here
-    apwLot(7000, tenant: 2, seconds: 90);
-
     app(Tenancy::class)->enter(1, function () use ($units, $answer): void {
         $ai = app(AiGateway::class);
         $slot = $ai->acquire(AiTask::Translate, 1, 'apw-ending');
@@ -540,6 +537,22 @@ it('tells the paid words that run out too soon from the words other parts hold',
     'the ending ones alone' => [0, 40, 0, 40, AiReserve::Expiring],
     'too few with the ending ones too, another part holding some' => [30, 40, 30, 50, AiReserve::Full],
     'nothing ends, another part holds the rest' => [70, 0, 30, 50, AiReserve::Full],
+]);
+
+it('counts only the paid words of the website\'s own customer as about to run out', function (int $tenant, bool $byExpiry): void {
+    apwMonth(100);
+    apwLot(70);
+    apwLot(40, tenant: $tenant, seconds: 90);
+
+    // 100 of the month's 100 used: 80 fit only with the customer's own ending lot, 50 fit without it
+    app(Tenancy::class)->enter(1, function () use ($tenant, $byExpiry): void {
+        $units = $tenant === 1 ? 80 : 50;
+        $period = app(AiGateway::class)->period();
+        expect(app(AiUsageLedger::class)->refusedByExpiry($period, 'words', $units, 100, 120))->toBe($byExpiry);
+    });
+})->with([
+    'its own lot' => [1, true],
+    'the lot of another customer' => [2, false],
 ]);
 
 it('says that paid words are about to run out wherever a call is refused for it, with nothing sent or charged', function (): void {
