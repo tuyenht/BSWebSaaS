@@ -142,7 +142,9 @@ it('counts a news list\'s search with the search page\'s, and asks a visitor pas
 
 it('sends a sitemap address with a query string to the plain one', function (): void {
     seedHomepage(1, 'Trang A');
-    $this->get('http://a.test/sitemap.xml?x=1')->assertStatus(301)->assertRedirect('http://a.test/sitemap.xml');
+    foreach (['x=1', '=1', '&&'] as $query) {
+        $this->get('http://a.test/sitemap.xml?'.$query)->assertStatus(301)->assertRedirect('http://a.test/sitemap.xml');
+    }
     $this->get('http://a.test/sitemap-1.xml?x=1')->assertStatus(301)->assertRedirect('http://a.test/sitemap-1.xml');
     $this->get('http://a.test/sitemap.xml')->assertOk();
 });

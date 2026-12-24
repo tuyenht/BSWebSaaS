@@ -8,6 +8,7 @@ use App\Modules\Admin\Console\EnsureMailMonths;
 use App\Modules\Admin\Console\FillPdfPages;
 use App\Modules\Admin\Console\MediaRefsById;
 use App\Modules\Admin\Console\PruneAiUsage;
+use App\Modules\Admin\Console\PruneEmailChangeReversals;
 use App\Modules\Admin\Console\PruneMailLogs;
 use App\Modules\Admin\Console\PurgeTemporaryUploads;
 use App\Modules\Admin\Console\ReconcileBlockUsage;
@@ -101,6 +102,7 @@ use App\Modules\Admin\Theme\AdminChromeResolver;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Forms\Events\LeadReceived;
 use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Contracts\AiUsageBook;
 use App\Modules\Shared\Contracts\MailFailureRecorder;
@@ -189,7 +191,7 @@ final class AdminServiceProvider extends ServiceProvider
         View::addNamespace('admin', $this->app->basePath('app/Modules/Admin/resources/views'));
 
         if ($this->app->runningInConsole()) {
-            $this->commands([CheckSocialApps::class, FillPdfPages::class, MediaRefsById::class, ReconcileBlockUsage::class, ReconcileContentUsage::class, RecoverSiteOwnerCommand::class, RekeySiteMedia::class, EnsureMailMonths::class, PruneMailLogs::class, EnsureAiUsageMonths::class, PruneAiUsage::class, PurgeTemporaryUploads::class, SetWritingGuide::class, SliderSlideButtons::class]);
+            $this->commands([CheckSocialApps::class, FillPdfPages::class, MediaRefsById::class, ReconcileBlockUsage::class, ReconcileContentUsage::class, RecoverSiteOwnerCommand::class, RekeySiteMedia::class, EnsureMailMonths::class, PruneMailLogs::class, EnsureAiUsageMonths::class, PruneAiUsage::class, PruneEmailChangeReversals::class, PurgeTemporaryUploads::class, SetWritingGuide::class, SliderSlideButtons::class]);
         }
 
         // Meta's data-deletion callback and its status page: per IP, a burst Meta never needs.
@@ -404,7 +406,12 @@ final class AdminServiceProvider extends ServiceProvider
 
         // Operator console nav (platform plane) — data-driven by platform permissions.
         View::composer('admin::layouts.platform', function (ViewContract $view): void {
-            $view->with('platformNav', app(PlatformNav::class)->sections(Auth::user(), Route::currentRouteName()));
+            $user = Auth::user();
+            $view->with('platformNav', app(PlatformNav::class)->sections($user, Route::currentRouteName()));
+            // The top-bar search shows to whoever the results page (platform.search) lets in: an operator
+            // with the authenticator app on. Both answers are already known here (no query of their own).
+            $view->with('consoleSearch', $user instanceof User && $user->two_factor_confirmed_at !== null
+                && app(PlatformAccess::class)->isOperator($user));
         });
 
         // Resolved admin-chrome theme (app → site → user) as <html data-*> attributes,

@@ -44,7 +44,7 @@ final readonly class SupportSignInController
         $link = is_string($token) && $token !== ''
             ? $this->signIn->redeem($token, $this->current->id(), (string) $request->userAgent())
             : null;
-        $staff = $link !== null ? User::query()->find($link['staff_id']) : null;
+        $staff = $link !== null ? $this->signIn->staffOf($link['staff_id'], $link['account']) : null;
         $member = $link !== null ? User::query()->find($link['member_id']) : null;
 
         if ($link === null || ! $staff instanceof User || ! $member instanceof User) {

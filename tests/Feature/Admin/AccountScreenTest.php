@@ -234,6 +234,32 @@ it('counts each password try before the password is checked, so tries sent side 
     Hash::swap($real);
 });
 
+it('keeps the session on the password it signed in with while the authenticator app is turned on', function (): void {
+    Notification::fake();
+    $user = accountMember();
+    $signedInWith = $user->getAuthPassword();
+    $replaced = Hash::make('another-password-456');
+    $done = false;
+    // the password is replaced just after the app was stored
+    DB::listen(function ($query) use ($user, $replaced, &$done): void {
+        if (! $done && str_starts_with($query->sql, 'update "users"') && str_contains($query->sql, '"two_factor_confirmed_at"')) {
+            $done = true;
+            DB::table('users')->where('id', $user->id)->update(['password' => $replaced]);
+        }
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        $page = accountPage($user)->set('tab', 'security')->call('openDialog', 'enable')
+            ->set('confirmPassword', 'old-password-123')->call('startTwoFactor')->call('twoFactorNext');
+        $page->set('tfaCode', (new Google2FA)->getCurrentOtp((string) session('account.tfa_secret')))->call('confirmTwoFactor')
+            ->assertHasNoErrors()->assertCount('recoveryCodes', 8);
+    });
+
+    expect($done)->toBeTrue()
+        ->and($user->fresh()->getAuthPassword())->toBe($replaced)
+        ->and(auth()->user()?->getAuthPassword())->toBe($signedInWith);
+});
+
 it('turns two-step sign-in on in three steps, on record, warns the member and shows the codes once', function (): void {
     Notification::fake();
     $user = accountMember();
@@ -381,6 +407,7 @@ it('turns two-step sign-in off only with the password, on record, and warns the 
 
     expect($user->fresh()->two_factor_confirmed_at)->toBeNull()
         ->and($user->fresh()->two_factor_secret)->toBeNull()
+        ->and($user->fresh()->two_factor_secret_set_at)->toBeNull()
         ->and(auditCount('auth.2fa.disabled', $user))->toBe(1);
     Notification::assertSentTo($user, TwoFactorDisabledNotification::class);
 });
@@ -592,6 +619,7 @@ it('only lets support staff look: every change is refused during a support sessi
     'regenerate codes' => ['regenerateRecoveryCodes', []],
     'turn two-step off' => ['disableTwoFactor', []],
     'unlink' => ['unlinkProvider', []],
+    'link' => ['linkProvider', []],
     'language' => ['setLocale', ['en']],
     'scheme' => ['setScheme', ['dark']],
     'text size' => ['setTextSize', ['xl']],

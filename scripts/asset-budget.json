@@ -185,7 +185,11 @@
       "css": 0
     },
     "resources/js/sf-consent.js": {
-      "js": 3411,
+      "js": 4040,
+      "css": 0
+    },
+    "resources/js/sf-ad-pixels.js": {
+      "js": 673,
       "css": 0
     },
     "resources/js/storefront.js": {
@@ -295,7 +299,7 @@
       "css": 0
     },
     "resources/js/admin-search-quick.js": {
-      "js": 1633,
+      "js": 1751,
       "css": 0
     },
     "resources/js/admin-consent-notice.js": {
