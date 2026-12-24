@@ -42,6 +42,8 @@ use Throwable;
  *    savepoint. A call that writes nothing charges nothing, is recorded with its cost and counts
  *    toward the pause after repeated failures; a rollback of the request takes the charge and the copy
  *    back together.
+ *  - A copy that holds the AI's words is marked with it until someone saves it (MailTemplateStore::add);
+ *    one worded by the code alone is not.
  *  - One part of a website at a time (the job's lock, kept until the request commits, so the next part
  *    sees what this one wrote).
  *
@@ -49,7 +51,7 @@ use Throwable;
  * Runs in the current site's tenant context. Holds no state.
  *
  * @phpstan-type Texts array{subject: string, body: string}
- * @phpstan-type Result array{ok: bool, stop: bool, message: string, words: int, left: int|null}
+ * @phpstan-type Result array{ok: bool, stop: bool, message: string, words: int, left: int|null, changed?: bool}
  */
 final readonly class MailTemplateAiRun
 {
@@ -88,26 +90,28 @@ final readonly class MailTemplateAiRun
 
     /**
      * One part. `stop`: the next part would be refused or fail the same way, so the run ends here.
+     * `changed`: someone wrote the source or this very copy meanwhile, so the language may have its copy.
      *
      * @return Result
      */
     public function run(string $key, string $to): array
     {
         $names = ['name' => Cast::string(__('admin.mt_n_'.$key)), 'lang' => Cast::string(Locales::label($to))];
+        $changed = Cast::string(__('admin.mt_ai_changed', $names));
         if (! AiGateway::enabled(AiTask::Translate)) {
             return self::stop(__('entries.ai.off'));
         }
         $source = $this->sources([$key])[$key] ?? null;
         if ($source === null || MailTemplateCopies::read($key)->has($key, $to)) {
-            return self::skip(__('admin.mt_ai_changed', $names));
+            return self::skip($changed, true);
         }
         ['ships' => $ships, 'send' => $send] = $this->parts($key, $source, $to);
         if ($send === []) {
-            $kept = DB::transaction(fn (): bool => $this->write($key, $to, $source, [...$source, ...$ships]));
+            $kept = DB::transaction(fn (): bool => $this->write($key, $to, $source, [...$source, ...$ships], false));
 
             return $kept
                 ? ['ok' => true, 'stop' => false, 'message' => '', 'words' => 0, 'left' => $this->quota->state()['left']]
-                : self::skip(__('admin.mt_ai_changed', $names));
+                : self::skip($changed, true);
         }
 
         $units = self::count($send);
@@ -137,12 +141,12 @@ final readonly class MailTemplateAiRun
         try {
             // read again under the lock: a part that wrote this copy lets the lock go only after its commit
             if (! $this->still($key, $to, $source)) {
-                return self::skip(__('admin.mt_ai_changed', $names));
+                return self::skip($changed, true);
             }
             $why = match ($this->ai->reserve($slot, $units, $state['limit'])) {
                 AiReserve::Held => null,
                 AiReserve::Full => 'entries.ai.err_held',
-                AiReserve::Expiring => 'entries.ai.err_expiring',
+                AiReserve::Expiring => AiWordsShort::expiringKey(),
                 AiReserve::Busy => 'entries.ai.err_busy',
             };
             if ($why !== null) {
@@ -178,9 +182,9 @@ final readonly class MailTemplateAiRun
                 return self::skip(__('admin.mt_ai_same', $names));
             }
             // the copy and its charge in one savepoint: neither is ever kept without the other
-            $used = DB::transaction(function () use ($key, $to, $source, $texts, $slot, $units, $names): int {
-                if (! $this->write($key, $to, $source, $texts)) {
-                    throw new AiWriteRefused(Cast::string(__('admin.mt_ai_changed', $names)));
+            $used = DB::transaction(function () use ($key, $to, $source, $texts, $slot, $units, $changed): int {
+                if (! $this->write($key, $to, $source, $texts, true)) {
+                    throw new AiWriteRefused($changed);
                 }
 
                 return $this->ai->settle($slot, 'ok', $units)
@@ -192,7 +196,7 @@ final readonly class MailTemplateAiRun
             $slot->unsettled();
             $this->spent($slot, 'skipped', 'refused');
 
-            return self::skip($e->getMessage());
+            return self::skip($e->getMessage(), $e->getMessage() === $changed);
         } catch (Throwable $e) {
             $slot->unsettled();
             if ($reached) {
@@ -353,19 +357,19 @@ final readonly class MailTemplateAiRun
 
     /**
      * Keeps the copy while its source is still $source and the language still has none; false (nothing
-     * written) when either changed since it was read.
+     * written) when either changed since it was read. $ai: the AI wrote words of it.
      *
      * @param  Texts  $source
      * @param  Texts  $texts
      */
-    private function write(string $key, string $to, array $source, array $texts): bool
+    private function write(string $key, string $to, array $source, array $texts, bool $ai): bool
     {
         // the website's row of the source, locked until the request commits: a save or «Về mẫu gốc» of
         // it is either seen by the reads below or waits, and a waiting «Về mẫu gốc» then takes this copy
         // away too (MailTemplateStore::forgetAll)
         MailTemplate::query()->where('template_key', $key)->where('locale', $this->locales->default())->lockForUpdate()->first(['id']);
 
-        return $this->still($key, $to, $source) && $this->store->add($key, $to, $texts['subject'], $texts['body']);
+        return $this->still($key, $to, $source) && $this->store->add($key, $to, $texts['subject'], $texts['body'], $ai);
     }
 
     /**
@@ -414,8 +418,8 @@ final readonly class MailTemplateAiRun
     }
 
     /** @return Result */
-    private static function skip(mixed $message): array
+    private static function skip(mixed $message, bool $changed = false): array
     {
-        return ['ok' => false, 'stop' => false, 'message' => Cast::string($message), 'words' => 0, 'left' => null];
+        return ['ok' => false, 'stop' => false, 'message' => Cast::string($message), 'words' => 0, 'left' => null, 'changed' => $changed];
     }
 }
