@@ -123,9 +123,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
 
+    # Every job takes its service images from Google's mirror of Docker Hub (same tags, same digests):
+    # Docker Hub now and then refuses the hosted runners, and a refused image fails the job before a test runs.
     services:
       postgres:
-        image: pgvector/pgvector:pg17
+        image: mirror.gcr.io/pgvector/pgvector:pg17
         env:
           POSTGRES_DB: bswebsaas
           POSTGRES_USER: bsweb
@@ -139,7 +141,7 @@ jobs:
           --health-retries 12
 
       valkey:
-        image: valkey/valkey:8.1-alpine
+        image: mirror.gcr.io/valkey/valkey:8.1-alpine
         ports:
           - 6379:6379
         options: >-
@@ -227,7 +229,7 @@ jobs:
 
     services:
       postgres:
-        image: pgvector/pgvector:pg17
+        image: mirror.gcr.io/pgvector/pgvector:pg17
         env:
           POSTGRES_DB: bswebsaas
           POSTGRES_USER: bsweb
@@ -241,7 +243,7 @@ jobs:
           --health-retries 12
 
       valkey:
-        image: valkey/valkey:8.1-alpine
+        image: mirror.gcr.io/valkey/valkey:8.1-alpine
         ports:
           - 6379:6379
         options: >-
@@ -482,7 +484,7 @@ jobs:
 
     services:
       postgres:
-        image: pgvector/pgvector:pg17
+        image: mirror.gcr.io/pgvector/pgvector:pg17
         env:
           POSTGRES_DB: bswebsaas
           POSTGRES_USER: bsweb
@@ -496,7 +498,7 @@ jobs:
           --health-retries 12
 
       valkey:
-        image: valkey/valkey:8.1-alpine
+        image: mirror.gcr.io/valkey/valkey:8.1-alpine
         ports:
           - 6379:6379
         options: >-
@@ -797,7 +799,7 @@ jobs:
 
     services:
       postgres:
-        image: pgvector/pgvector:pg17
+        image: mirror.gcr.io/pgvector/pgvector:pg17
         env:
           POSTGRES_DB: bswebsaas
           POSTGRES_USER: bsweb
@@ -811,7 +813,7 @@ jobs:
           --health-retries 12
 
       valkey:
-        image: valkey/valkey:8.1-alpine
+        image: mirror.gcr.io/valkey/valkey:8.1-alpine
         ports:
           - 6379:6379
         options: >-
