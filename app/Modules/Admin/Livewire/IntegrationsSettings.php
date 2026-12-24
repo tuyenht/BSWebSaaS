@@ -15,6 +15,7 @@ use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Storefront\Tracking\AdPixels;
+use App\Modules\Storefront\Tracking\ChatWidget;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Storefront\Tracking\SiteIntegrations;
 use App\Modules\Storefront\Tracking\TestEvent;
@@ -191,6 +192,10 @@ final class IntegrationsSettings extends Component
     #[Locked]
     public array $needsDomain = [];
 
+    /** @var array<string, 'ready'|'both'> live chat → what its test found, said in its own row */
+    #[Locked]
+    public array $chatFound = [];
+
     public function boot(): void
     {
         // Defense-in-depth: the livewire/update endpoint bypasses route middleware, so
@@ -225,6 +230,9 @@ final class IntegrationsSettings extends Component
             return;
         }
         $this->on[$provider] = $on;
+        if (in_array($provider, ChatWidget::TOOLS, true)) {
+            $this->chatFound = [];   // only one chat shows, so switching either changes what is true of both
+        }
         // Switching on starts at the recommended choices; off forgets them, as the board does.
         unset($this->strategy[$provider], $this->scope[$provider], $this->sample[$provider]);
         if ($on) {
@@ -300,6 +308,7 @@ final class IntegrationsSettings extends Component
         }
         $name = self::toolName($tool);
         $this->needsDomain = array_values(array_diff($this->needsDomain, [$tool]));
+        unset($this->chatFound[$tool]);
         if (array_intersect($this->unsavedFields(), ['tool.'.$tool, 'secret.'.$tool, 'server_side']) !== []) {
             $this->notify(__('admin.int.test_save_first', ['name' => $name]), 'error');
 
@@ -327,6 +336,12 @@ final class IntegrationsSettings extends Component
         if ($outcome === TestEventOutcome::NeedsOwnDomain) {
             // said under the tool itself, and it stays there: nothing failed, the address has to change
             $this->needsDomain[] = $tool;
+
+            return;
+        }
+        if (in_array($tool, ChatWidget::TOOLS, true) && in_array($outcome, [TestEventOutcome::TagPrinted, TestEventOutcome::TagMissing], true)) {
+            // a saved chat is missing from the website only because the one preferred to it is on
+            $this->chatFound[$tool] = $outcome === TestEventOutcome::TagPrinted ? 'ready' : 'both';
 
             return;
         }
@@ -609,6 +624,8 @@ final class IntegrationsSettings extends Component
      * Pixel and TikTok Pixel: a page that carries them loads them either way, and they count only there.
      * Without the plan's tools nothing of theirs runs: a connected one is held, and none is summed. A pixel
      * that no visitor gets (AdPixels::waitsFor()) says why and counts neither as data collected nor as weight.
+     * A live chat weighs nothing: it loads only when a visitor presses its button. Of two switched on, the
+     * second says that only one shows.
      *
      * @return array{tools: array<string, array<string, mixed>>, cats: list<string>, kb: int, over: bool, hint: string|null, origins: list<string>, dupGtm: bool, pixelsOff: list<string>, pixelsSent: list<string>, adsSaved: bool}
      */
@@ -684,6 +701,13 @@ final class IntegrationsSettings extends Component
             if ($tool['server'] && ! $pixel) {
                 $serverSavings += $tool['kb'];
             }
+            if (in_array($key, ChatWidget::TOOLS, true)) {
+                foreach ($tool['csp'] as $host) {
+                    $origins[$host] = true;
+                }
+
+                continue;
+            }
             $deferrable = ! $tool['heavy'] && TrackingProviders::strategies($key) !== [];
             if ($deferrable && $strategy === 'now') {
                 $heavyNow += (int) round($tool['kb'] * 0.65);
@@ -716,6 +740,11 @@ final class IntegrationsSettings extends Component
             foreach ($tool['csp'] as $host) {
                 $origins[$host] = true;
             }
+        }
+        $chatOn = false;
+        foreach (ChatWidget::TOOLS as $key) {
+            $tools[$key]['chat'] = $chatOn && $tools[$key]['connected'] ? 'both' : ($this->chatFound[$key] ?? '');
+            $chatOn = $chatOn || $tools[$key]['connected'];
         }
         if ($serverSide) {
             $shared = true;
@@ -1137,7 +1166,7 @@ final class IntegrationsSettings extends Component
 
     private function load(): void
     {
-        $this->needsDomain = [];
+        $this->needsDomain = $this->chatFound = [];
         ['verification' => $saved, 'tracking' => $storedTracking] = $this->loadSettings();
         foreach (array_keys(SiteVerification::PROVIDERS) as $provider) {
             $row = $saved[$provider] ?? null;
@@ -1158,7 +1187,7 @@ final class IntegrationsSettings extends Component
             $this->ids[$tool] = $row instanceof SiteIntegration ? (string) $row->public_id : '';
             if ($on) {
                 $this->recommend($tool);
-                if ($row->load_strategy !== null) {
+                if (in_array($row->load_strategy, TrackingProviders::strategies($tool), true)) {
                     $this->strategy[$tool] = $row->load_strategy;
                 }
                 if ($row->tag_scope !== null) {

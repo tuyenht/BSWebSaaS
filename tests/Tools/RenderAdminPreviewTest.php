@@ -1466,6 +1466,9 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     // and Google Analytics 4 connected, so its «Gửi sự kiện thử» is drawn
     app(Tenancy::class)->enter(1, function (): void {
         SiteIntegration::query()->updateOrCreate(['provider' => 'ga4'], ['enabled' => true, 'public_id' => 'G-8XY2AVML7Q', 'load_strategy' => 'idle']);
+        // both live chats: the second one's row says that only one shows
+        SiteIntegration::query()->updateOrCreate(['provider' => 'tawk'], ['enabled' => true, 'public_id' => '64f1a2b3c4d5e6f7a8b9c0d1/1habcde', 'load_strategy' => 'facade']);
+        SiteIntegration::query()->updateOrCreate(['provider' => 'zalo_oa'], ['enabled' => true, 'public_id' => '1234567890', 'load_strategy' => 'facade']);
         SiteSetting::query()->updateOrCreate(['group_name' => 'tracking', 'key' => 'config'], ['value' => ['consent_mode' => 'mode', 'server_side' => false, 'consent_off_at' => null]]);
     });
     // first on a plan without the tools (the saved ones paused, «Xem gói nâng cấp» for the owner), then with them
@@ -1486,7 +1489,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     try {
         $this->flushSession();
         $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/integrations')->assertOk()->getContent();
-        expect($html)->toContain('Xác minh &amp; Công cụ', 'wire:model.live.blur="tokens.google"', 'wire:click="sendTest(\'ga4\')"');
+        expect($html)->toContain('Xác minh &amp; Công cụ', 'wire:model.live.blur="tokens.google"', 'wire:click="sendTest(\'ga4\')"', 'data-int-chat="both"');
         file_put_contents($dir.'/integrations.html', $html);
     } finally {
         DB::connection('pgsql_admin')->table('site_features')->where('site_id', 1)->where('feature_key', 'tracking.integrations')->delete();

@@ -22,6 +22,7 @@ use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Lang;
 use Livewire\Attributes\Authorize;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -39,6 +40,7 @@ const ITE_GA4 = 'G-ABC123XYZ';
 const ITE_META = '123456789012345';
 const ITE_TIKTOK = 'CABCDEFGHIJK12345';
 const ITE_GADS = 'AW-11223344';
+const ITE_TAWK = '64f1a2b3c4d5e6f7a8b9c0d1/1habcde';
 const ITE_TOKEN = 'EAAG-meta-secret-token-ite-0001';
 const ITE_SECRET = 'ga4-api-secret-ite-0001';
 const ITE_TIKTOK_TOKEN = 'tiktok-access-token-ite-0001';
@@ -579,3 +581,49 @@ it('keeps every token argument out of stack traces', function (): void {
 
     expect($checked)->toBeGreaterThanOrEqual(9);
 });
+
+it('offers a chat no way to load but the visitor’s press, and counts it in neither the weight nor its hint', function (): void {
+    iteTool('tawk', ITE_TAWK);
+    // a row saved while the page still offered the choice
+    DB::connection('pgsql_admin')->table('site_integrations')->where('provider', 'tawk')->update(['load_strategy' => 'now']);
+
+    itePage(function (Testable $page): void {
+        $html = $page->assertSet('strategy.tawk', 'facade')->set('strategy.tawk', 'now')->assertSet('strategy.tawk', 'facade')->html();
+        expect($html)->toContain('Widget chỉ tải khi khách bấm nút chat')->toContain('Tải khi bấm')
+            ->not->toContain('int-load-tawk')->not->toContain('>Nặng<')
+            ->and($page->viewData('board'))->toMatchArray(['kb' => 0, 'hint' => null, 'origins' => ['*.tawk.to']]);
+    });
+});
+
+it('says in the chat’s own row that its button is on the website, until something about it changes', function (): void {
+    iteTool('tawk', ITE_TAWK);
+    $ready = 'Nút «Chat» đã có trên website. Mở website và bấm thử để xem khung chat.';
+
+    itePage(function (Testable $page) use ($ready): void {
+        $page->assertDontSee($ready)->assertDontSeeHtml('data-int-chat')
+            ->call('sendTest', 'tawk')->assertSet('toast', '')->assertSee($ready)->assertSeeHtml('data-int-chat="ready"')
+            ->call('toggle', 'tawk')->call('toggle', 'tawk')->assertDontSee($ready);
+    });
+    Http::assertNothingSent();
+});
+
+it('says that only one chat shows for as long as both are switched on, before and after the test', function (): void {
+    iteTool('tawk', ITE_TAWK);
+    iteTool('zalo_oa', '1234567890');
+    $both = 'Website chỉ hiện một khung chat. Tawk.to đang bật nên Zalo OA chưa hiện. Tắt Tawk.to nếu muốn dùng Zalo OA.';
+
+    itePage(function (Testable $page) use ($both): void {
+        expect($page->assertSee($both)->html())->toContain('data-int-chat="both"')
+            ->and($page->viewData('board')['tools']['tawk']['chat'])->toBe('');
+        $page->call('sendTest', 'zalo_oa')->assertSet('toast', '')->assertSee($both)
+            ->call('toggle', 'tawk')->assertDontSee($both)
+            // switched off here but not saved yet: the website still shows Tawk.to
+            ->call('sendTest', 'zalo_oa')->assertSet('toast', '')->assertSee($both);
+    });
+});
+
+it('has the chat rows’ words in all four languages', function (string $locale): void {
+    foreach (['chat_click', 'chat_ready', 'chat_both'] as $key) {
+        expect(Lang::has('admin.int.'.$key, $locale, false))->toBeTrue("{$locale}: admin.int.{$key}");
+    }
+})->with(['vi', 'en', 'ja', 'zh']);

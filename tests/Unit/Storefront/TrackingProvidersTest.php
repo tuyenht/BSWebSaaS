@@ -60,8 +60,10 @@ it('says whose id a wrong one looks like', function (): void {
         ->and(TrackingProviders::foreignOwner('ga4', 'hello'))->toBeNull();
 });
 
-it('offers a click-to-load choice only for heavy widgets and campaign-only visits only for browser-only ad tags', function (): void {
-    expect(TrackingProviders::strategies('zalo_oa'))->toBe(['facade', 'idle', 'now'])
+it('offers a click-to-load choice only for the tag manager, no choice for a chat, and campaign-only visits only for browser-only ad tags', function (): void {
+    expect(TrackingProviders::strategies('gtm'))->toBe(['facade', 'idle', 'now'])
+        ->and(TrackingProviders::strategies('zalo_oa'))->toBe(['facade'])
+        ->and(TrackingProviders::strategies('tawk'))->toBe(['facade'])
         ->and(TrackingProviders::strategies('ga4'))->toBe(['idle', 'now'])
         ->and(TrackingProviders::strategies('nope'))->toBe([])
         ->and(TrackingProviders::recommendedStrategy('tawk'))->toBe('facade')

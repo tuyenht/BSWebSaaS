@@ -257,8 +257,9 @@ final class TrackingProviders
     }
 
     /**
-     * The load strategies the page offers for the tool: a heavy widget may wait for a click, a
-     * consent-gated tag may wait for an idle moment, anything else loads with the page (none offered).
+     * The load strategies the page offers for the tool: a live chat always waits for the visitor's click
+     * (ChatWidget), another heavy tool may wait for one, a consent-gated tag may wait for an idle moment,
+     * anything else loads with the page (none offered).
      *
      * @return list<'facade'|'idle'|'now'>
      */
@@ -268,6 +269,7 @@ final class TrackingProviders
 
         return match (true) {
             $tool === null => [],
+            in_array($key, ChatWidget::TOOLS, true) => ['facade'],
             $tool['heavy'] => ['facade', 'idle', 'now'],
             self::deferrable($tool) => ['idle', 'now'],
             default => [],

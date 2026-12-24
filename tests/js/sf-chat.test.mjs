@@ -186,6 +186,28 @@ test('a yes that ended at a refusal stays ended, whatever the visitor allows aft
     assert.equal(p.scripts().length, 0);
 });
 
+test('a page shown again by the Back button takes the yes as the other pages left it', () => {
+    const back = (p) => p.w.dispatchEvent(Object.assign(new p.w.Event('pageshow'), { persisted: true }));
+    const p = page(TAWK, { cookie: own(YES), visits: { 'sf-chat-ok': `tawk __Host-bs_consent=${YES}` } });
+    // on the next page the visitor refused, then allowed counting only
+    p.w.sessionStorage.removeItem('sf-chat-ok');
+    p.d.cookie = own('v2.100.vi:n1');
+    back(p);
+    p.press();
+    assert.equal(p.ask.hidden, false);
+    assert.equal(p.scripts().length, 0);
+
+    // a browser that keeps nothing: the page's own yes stays
+    const q = page(TAWK, { storage: () => { throw new Error('blocked'); } });
+    q.press();
+    q.d.getElementById('agree').click();
+    q.tawk();
+    q.w.Tawk_API.onChatMinimized();
+    back(q);
+    q.press();
+    assert.equal(q.ask.hidden, true);
+});
+
 test('«Thử lại» after a refusal chosen while the failure was shown reads the sentence first', () => {
     const p = page(TAWK, said(TAWK));
     p.press();

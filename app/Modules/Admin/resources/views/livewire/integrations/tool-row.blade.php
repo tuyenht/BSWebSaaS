@@ -10,6 +10,7 @@
     $name = IntegrationsSettings::toolName($key);
     $isWebhook = $key === TrackingProviders::WEBHOOK;
     $isPixel = in_array($key, \App\Modules\Storefront\Tracking\AdPixels::TOOLS, true);
+    $isChat = in_array($key, \App\Modules\Storefront\Tracking\ChatWidget::TOOLS, true);
     $live = $t['connected'] && $t['waits'] === null;
     $addressSaved = $isWebhook && ($secretSaved[$key] ?? false);
     $addressHidden = $addressSaved && ! ($secretReplace[$key] ?? false);
@@ -93,7 +94,12 @@
                 @endif
             </div>
 
-            @if ($strategies !== [])
+            @if ($isChat)
+                <p class="{{ $choiceBox }} flex items-start gap-1.5 text-caption leading-normal text-text">
+                    <x-bs-admin::icon :name="$strategyIcons['facade']" class="{{ $small }} mt-px text-primary-text" />
+                    <span class="min-w-0">{{ __('admin.int.chat_click') }}</span>
+                </p>
+            @elseif ($strategies !== [])
                 <fieldset class="{{ $choiceBox }}">
                     <legend class="sr-only">{{ __('admin.int.load_title') }}</legend>
                     <div class="{{ $choiceTitle }}" aria-hidden="true"><x-bs-admin::icon name="ri-rocket-2" class="{{ $small }} text-primary-text" />{{ __('admin.int.load_title') }}</div>
@@ -200,15 +206,21 @@
                     </button>
                 @endif
             </div>
-            @if ($isPixel && $t['canTest'])
-                {{-- what the test found for a pixel with no own domain (board c-integrations-panel); the line is always
-                     there, out of sight while it has nothing to say, so that the words are announced --}}
-                @php $said = $t['waits'] === 'domain' && in_array($key, $needsDomain, true); @endphp
-                <x-bs-admin::alert color="info" role="status" :data-int-needs-domain="$said" :class="$said ? '[overflow-wrap:anywhere]' : 'sr-only'">
+            @if (($isPixel || $isChat) && $t['canTest'])
+                {{-- what the test found for a pixel with no own domain or for a live chat, and that only one of two chats
+                     shows (board c-integrations-panel); the line is always there, out of sight while it has nothing to
+                     say, so that the words are announced --}}
+                @php
+                    $noDomain = $isPixel && $t['waits'] === 'domain' && in_array($key, $needsDomain, true);
+                    $chat = $isChat ? $t['chat'] : '';
+                    $said = $noDomain || $chat !== '';
+                @endphp
+                <x-bs-admin::alert color="info" role="status" :data-int-needs-domain="$noDomain" :data-int-chat="$chat === '' ? false : $chat"
+                                   :class="$said ? '[overflow-wrap:anywhere]' : 'sr-only'">
                     @if ($said)
                         <span class="flex items-start gap-2 text-caption leading-normal">
                             <x-bs-admin::icon name="ri-information" class="{{ $chipIcon }} mt-px" />
-                            <span class="min-w-0 flex-1">{{ __('admin.int.test_needs_own_domain', ['name' => $name]) }}</span>
+                            <span class="min-w-0 flex-1">{{ $noDomain ? __('admin.int.test_needs_own_domain', ['name' => $name]) : __('admin.int.chat_'.$chat) }}</span>
                         </span>
                     @endif
                 </x-bs-admin::alert>

@@ -229,11 +229,16 @@ export function start(w, { wait = WAIT } = {}) {
 
     // The yes: the provider's name and the cookie choice it was given beside ('' = none yet).
     let yes = null;
-    try {
-        yes = w.sessionStorage.getItem(KEY);
-    } catch {
-        // this page remembers it
-    }
+    const recall = () => {
+        try {
+            yes = w.sessionStorage.getItem(KEY);
+        } catch {
+            // this page remembers it
+        }
+    };
+    recall();
+    // a page the browser kept whole and shows again: another page may have ended the yes meanwhile
+    w.addEventListener('pageshow', (e) => e.persisted && recall());
     const choice = () => (d.cookie.match(/(^|; )(__Host-)?bs_consent=[^;]*/g) ?? []).join('').replace(/; /g, '');
     const say = () => {
         yes = `${c.t} ${choice()}`;
