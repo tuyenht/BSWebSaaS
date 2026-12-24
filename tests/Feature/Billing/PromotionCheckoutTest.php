@@ -564,6 +564,23 @@ it('counts one use when an expired order is replaced by a new one with the same 
         ->and(pcoUses($promotion))->toBe([1, 29_900, 2, 1]);
 });
 
+it('leaves an expired order and the use it holds as they were when a new one is refused at another amount', function (): void {
+    $promotion = pcoPromotion(maxUses: 1);
+    $first = pcoPlan();
+    pcoPast($first->ulid, '1 hour');
+    app(ExpireBilling::class)->checkouts();
+    $open = fn (int $shown): OpenedCheckout => app(OpenCheckout::class)->plan(pcoStaff(), PCO_SITE, 'plan.biz', 'monthly', PCO_RETURN, shownVnd: $shown, promotionCode: 'CHAOHE');
+
+    expect(pcoRefusal(fn () => $open(328_900)))->toBe(CheckoutRefused::TOTAL_CHANGED)
+        ->and(pcoCheckout($first->ulid)->status)->toBe('expired')
+        ->and(DB::table('billing_checkouts')->count())->toBe(1)
+        ->and(pcoUses($promotion))->toBe([1, 29_900, 1, 0]);
+
+    $open(296_010);
+    expect(pcoCheckout($first->ulid)->status)->toBe('cancelled')
+        ->and(pcoUses($promotion))->toBe([1, 29_900, 2, 1]);
+});
+
 it('takes a late transfer at the discounted total after the promotion ended', function (): void {
     $promotion = pcoPromotion();
     $opened = pcoPlan();

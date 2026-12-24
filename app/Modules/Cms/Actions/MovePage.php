@@ -302,7 +302,8 @@ final readonly class MovePage
      * files under no category, so no approval workflow governs it (EntryWorkflowResolver); one pending
      * change on any live one holds the move back; and the right to publish is asked once per author
      * among them, the only thing about a page that right turns on (`entries.edit.own`). The scheduled ones
-     * are judged where every write of a page's link judges them (ScheduledSubPages).
+     * are judged where every write of a page's link judges them, those in the Trash with them
+     * (ScheduledSubPages::heldByMove()).
      *
      * @param  list<int>  $branch  the pages under it (PageRules::subPageIds()), their rows locked
      *
@@ -317,14 +318,13 @@ final readonly class MovePage
         if ($this->changes->holdsBack($page, $user)) {
             throw new PageMoveRejectedException('change_held');
         }
-        if ($this->changes->scheduleLock($page, $user) !== null) {
-            throw new PageMoveRejectedException('page_scheduled');
+        $lock = $this->changes->scheduleLock($page, $user);
+        if ($lock !== null) {
+            throw new PageMoveRejectedException('page_scheduled', sentence: Cast::string(__('entries.err_'.$lock)));
         }
-        if ($branch === []) {
-            return;
-        }
-        [$live, $scheduled] = Entry::query()->whereKey($branch)->where('type', 'page')->whereIn('status', ['published', 'scheduled'])
-            ->orderBy('id')->get()->partition(static fn (Entry $sub): bool => $sub->status === 'published');
+        $subs = $branch === [] ? new EloquentCollection : Entry::query()->whereKey($branch)->where('type', 'page')->whereIn('status', ['published', 'scheduled'])
+            ->orderBy('id')->get();
+        [$live, $scheduled] = $subs->partition(static fn (Entry $sub): bool => $sub->status === 'published');
         if ($live->isNotEmpty() && EntryDraft::query()->whereIn('entry_id', $live->pluck('id'))->exists()) {
             throw new PageMoveRejectedException('subpage_held');
         }
@@ -337,9 +337,9 @@ final readonly class MovePage
                 throw new PageMoveRejectedException('subpage_held');
             }
         }
-        $held = $this->scheduledSubPages->firstLocked($scheduled, $user);
+        $held = $this->scheduledSubPages->heldByMove($page, $scheduled, $user);
         if ($held !== null) {
-            throw new PageMoveRejectedException('subpage_scheduled', title: $held);
+            throw new PageMoveRejectedException('subpage_scheduled', sentence: $held);
         }
     }
 

@@ -11,6 +11,7 @@ use App\Modules\Admin\Http\Controllers\LeadFileDownloadController;
 use App\Modules\Admin\Http\Controllers\LocaleSwitchController;
 use App\Modules\Admin\Http\Controllers\MediaFileDownloadController;
 use App\Modules\Admin\Http\Controllers\OAuthController;
+use App\Modules\Admin\Http\Controllers\PricePageController;
 use App\Modules\Admin\Http\Controllers\QuickSearchController;
 use App\Modules\Admin\Http\Controllers\SessionController;
 use App\Modules\Admin\Http\Controllers\SupportBackController;
@@ -113,6 +114,7 @@ use App\Modules\Storefront\Http\Controllers\RecordConsent;
 use App\Modules\Storefront\Http\Controllers\RecordContactClick;
 use App\Modules\Storefront\Http\Controllers\RecordCspReport;
 use App\Modules\Storefront\Http\Controllers\RecordEntryView;
+use App\Modules\Storefront\Http\Controllers\RecordPageView;
 use App\Modules\Storefront\Http\Controllers\SearchController;
 use App\Modules\Storefront\Http\Controllers\SearchSuggestController;
 use App\Modules\Storefront\Http\Controllers\SitemapController;
@@ -209,6 +211,17 @@ Route::domain((string) config('tenancy.platform_host'))
         // guest signs in on the way and lands there after).
         Route::get('/'.config('admin.prefix', 'admin'), fn () => redirect()->route('platform.tenants.index'))
             ->name('platform.admin-address');
+    });
+
+// The platform's public price page, one address per language: read by anyone, so no session and no cookie;
+// the language is the address's, never a visitor's choice kept elsewhere. Closed until it is switched on
+// (config billing.price_page.enabled).
+Route::domain((string) config('tenancy.platform_host'))
+    ->middleware([OwnSpeculationRules::class, 'web'])
+    ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
+    ->group(function (): void {
+        Route::get('/bang-gia', [PricePageController::class, 'show'])->name('platform.price-page');
+        Route::get('/en/pricing', [PricePageController::class, 'show'])->name('platform.price-page.en');
     });
 
 // …and any deeper «/admin/…» address there is an unknown console address (the same answer as the
@@ -344,6 +357,8 @@ if (($signupHost = SignupHost::host()) !== null) {
                 Route::post('/dang-ky/thu-lai', [SignupWebsiteController::class, 'retry'])->name('signup.retry');
                 Route::post('/dang-ky/vao-quan-tri', [SignupWebsiteController::class, 'handoff'])->name('signup.handoff');
             });
+            // «Đăng xuất» and «Đăng nhập tài khoản khác» on step 4: never refused by the count of posts, it only forgets
+            Route::post('/dang-ky/dang-xuat', [SignupWebsiteController::class, 'leave'])->name('signup.leave');
             // back from Google (oauth.callback sends the browser here, with a single-use token or nothing)
             Route::get('/dang-ky/google/tro-ve', [GoogleSignupController::class, 'back'])->name('signup.google.return');
             // step 4, the website being made (its page, or JSON for signup.js), for the account made in this browser only
@@ -719,14 +734,20 @@ Route::get(IssueBotCheck::PATH.'/{scope}', IssueBotCheck::class)
     ->middleware([SetCurrentSite::class, 'site.active:paused'])
     ->name('storefront.bot-check');
 
-// ── Storefront page views — POST /_view/{entry ulid}, sent by the visitor's browser (sf-view.js)
-//    so a page served from the edge is counted too. Public like the lead form: no session, no
-//    cookie, no CSRF token (it records a tally, acts as nobody); per-IP rate limit, bots ignored.
+// ── Storefront page views — POST /_view/{entry ulid} for a page or post, POST /_view for the website's
+//    other pages (lists, tags, products), sent by the visitor's browser (sf-view.js) so a page served
+//    from the edge is counted too. Public like the lead form: no session, no
+//    cookie, no CSRF token (it records a tally, acts as nobody); one per-IP rate limit for both, bots and
+//    posts another website sends ignored.
 Route::post('/_view/{entry}', RecordEntryView::class)
     ->where('entry', '[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}')
     ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
     ->middleware([SetCurrentSite::class, 'site.active'])
     ->name('storefront.views.record');
+Route::post(RecordPageView::PATH, RecordPageView::class)
+    ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
+    ->middleware([SetCurrentSite::class, 'site.active'])
+    ->name('storefront.views.record-page');
 
 // ── Storefront contact button taps — POST /_click, sent by the visitor's browser (sendBeacon) when a
 //    contact button is tapped. Public like the page views: no session, no cookie, no CSRF token; the

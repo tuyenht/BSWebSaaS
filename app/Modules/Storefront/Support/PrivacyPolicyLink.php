@@ -93,22 +93,43 @@ final class PrivacyPolicyLink
         return $this->memo[$memoKey] = $this->find($locale, $chosen);
     }
 
-    private function find(string $locale, ?string $chosen): ?string
+    /**
+     * The page url() points a visitor of $locale at, with what the editor's permission check reads;
+     * null when there is none. One query (the choice aside, which rides the settings read).
+     */
+    public function page(string $locale): ?Entry
+    {
+        if (! $this->current->hasId()) {
+            return null;
+        }
+        $default = $this->locales->default();
+
+        return $this->candidates(array_values(array_unique([$locale, $default])), $default, $this->chosen())
+            ?->select(['id', 'ulid', 'type', 'parent_id', 'author_id'])
+            ->orderBy('id')
+            ->first();
+    }
+
+    /**
+     * The pages a privacy link may point at for a visitor whose language is one of $locales, the
+     * website's choice first; null when nothing could match.
+     *
+     * @param  list<string>  $locales
+     * @return Builder<Entry>|null
+     */
+    private function candidates(array $locales, string $default, ?string $chosen): ?Builder
     {
         $slugs = array_values(array_filter(Cast::arr(config('cms.privacy_page_slugs')), is_string(...)));
         if ($slugs === [] && $chosen === null) {
             return null;
         }
 
-        $default = $this->locales->default();
-        $locales = array_values(array_unique([$locale, $default]));
-
         $bySlug = static fn (Builder $query): Builder => self::live($query)->whereHas('translations', fn (Builder $query) => $query
             ->where('locale', $default)
             ->where('status', 'published')
             ->whereIn('slug', $slugs));
 
-        $query = Entry::query()->select(['id', 'type', 'parent_id']);
+        $query = Entry::query();
 
         if ($chosen === null) {
             $query->where($bySlug);
@@ -120,7 +141,16 @@ final class PrivacyPolicyLink
                 ->orderByRaw('(ulid = ?) desc', [$chosen]);
         }
 
-        $page = $query
+        return $query;
+    }
+
+    private function find(string $locale, ?string $chosen): ?string
+    {
+        $default = $this->locales->default();
+        $locales = array_values(array_unique([$locale, $default]));
+
+        $page = $this->candidates($locales, $default, $chosen)
+            ?->select(['id', 'type', 'parent_id'])
             ->with([
                 'translations' => fn (Relation $query) => $query
                     ->select(['id', 'entry_id', 'locale', 'slug'])

@@ -314,7 +314,7 @@ describe('refusals', function (): void {
         foreach (['vi', 'en', 'ja', 'zh'] as $locale) {
             app()->setLocale($locale);
             foreach (EntryLanguageRejectedException::REASONS as $reason) {
-                expect((new EntryLanguageRejectedException($reason))->userMessage())->not->toStartWith('entries.');
+                expect((new EntryLanguageRejectedException($reason))->userMessage())->not->toStartWith('entries.')->not->toBe('', $reason);
             }
         }
     });

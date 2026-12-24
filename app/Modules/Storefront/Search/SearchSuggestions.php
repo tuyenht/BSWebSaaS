@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\Search;
 
+use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Cms\Routing\CategoryDependents;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Support\DisplayDate;
@@ -288,8 +289,9 @@ final readonly class SearchSuggestions
      * read here by parent_id up to TaxonomyRules::MAX_DEPTH); the count is the one that layout lists:
      * the category's own items, or its whole branch on a card layout and on the catalog root (whose
      * page lists every product). A branch with a part the website's plan hides, or with the documents of a
-     * section that is off, has no count of its own
-     * (the stored total holds the hidden items too): it reads as none, and the row shows its kind alone.
+     * section that is off, has no count of its own (the stored total holds the hidden items too): it reads
+     * as none, and the row shows its kind alone. So does every category that lists products while the website
+     * hides the ones out of stock: the one of the products section and any below it.
      *
      * @param  list<int>  $ids
      * @return array<int, array{name: string, slug: string, vocabulary: string, template: string|null, path: string|null, count: int}>
@@ -301,6 +303,7 @@ final readonly class SearchSuggestions
         }
         $site = $this->current->id();
         $hidden = app(HiddenSections::class)->categories();
+        $soldOutHidden = app(CatalogMode::class)->hidesOutOfStock();
         [$documents, $documentBindings] = app(LegalDocumentSection::class)->hiddenBelow('t.path');
         $rows = DB::table('taxonomies as t')
             ->join('taxonomy_translations as tt', fn (JoinClause $join) => $join->on('tt.taxonomy_id', '=', 't.id')->where('tt.site_id', '=', $site)->where('tt.locale', '=', $locale))
@@ -316,6 +319,11 @@ final readonly class SearchSuggestions
             ->when($hidden !== [], fn (Builder $query) => $query->selectRaw(
                 'exists (select 1 from taxonomies below where below.site_id = ? and below.id = any (?::bigint[]) and below.path <@ t.path) as hidden_below',
                 [$site, '{'.implode(',', $hidden).'}'],
+            ))
+            ->when($soldOutHidden, fn (Builder $query) => $query->selectRaw(
+                'exists (select 1 from content_sections cs join taxonomies top on top.site_id = cs.site_id and top.id = cs.taxonomy_id'
+                ." where cs.site_id = ? and cs.key = 'products' and (t.id = top.id or t.parent_id = top.id or t.path <@ top.path)) as sold_out_hidden",
+                [$site],
             ))
             ->get();
         $out = [];
@@ -337,6 +345,7 @@ final readonly class SearchSuggestions
                 'template' => $template,
                 'path' => Cast::stringOrNull($row['path'] ?? null),
                 'count' => match (true) {
+                    (bool) ($row['sold_out_hidden'] ?? false) => 0,
                     ! $branch => Cast::int($row['public_own_count'] ?? 0),
                     (bool) ($row['hidden_below'] ?? false) || (bool) ($row['documents_below'] ?? false) => 0,
                     default => Cast::int($row['public_tree_count'] ?? 0),

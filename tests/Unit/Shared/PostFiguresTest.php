@@ -94,6 +94,7 @@ it('finds a figure the material does not hold, with its exact words', function (
     'a share in digits' => ['Chiếm 1/3 thị phần', ['number: 1/3']],
     'a thousand' => ['Join a thousand customers', ['number: a thousand']],
     'a short address' => ['Xem bit.ly nhé', ['contact: bit.ly']],
+    'an address with a wide dot' => ['Xem evil-site。com hay vidu．vn nhé', ['contact: evil-site。com', 'contact: vidu．vn']],
     'an address of another ending' => ['Xem zalo.me, evil.ru, xưởng.vn', ['contact: zalo.me', 'contact: evil.ru', 'contact: xưởng.vn']],
     'the same figure twice' => ['Giảm 30%, đúng 30%', ['percentage: 30%']],
 ]);
