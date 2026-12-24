@@ -789,6 +789,7 @@ it('neither offers nor keeps a category of the documents section while the plan 
     expect($tried())->toBe([true, true]);
 
     $plan(false);
+    app()->forgetScopedInstances();   // the next request reads the list anew
     expect($tried())->toBe([false, false]);
 });
 
