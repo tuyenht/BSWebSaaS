@@ -663,6 +663,25 @@ it('marks a version the AI wrote, on its row and in the editor on that language,
     }, $member);
 });
 
+it('marks a mail that is always sent on its row too', function (): void {
+    mtAiOn();
+    mtAiOpen(function (Testable $c): void {
+        $c->call('$refresh')->assertDontSeeHtml(MT_AI_MARK);
+        app(MailTemplateStore::class)->add('pwchanged', 'en', 'Password changed', '<p>Hello</p>', true);
+        $c->call('$refresh')->assertSeeHtml(MT_AI_MARK)->assertSeeHtml('title="'.e(__('admin.mt_ai_mark_row_tip')).'"');
+    });
+});
+
+it('words a stop, the editor and the note as the owner drew them', function (): void {
+    expect(__('admin.mt_ai_stopped_more', ['done' => 3, 'name' => 'Xác nhận đơn hàng', 'langs' => 'English', 'rest' => '日本語', 'words' => '420'], 'vi'))
+        ->toBe('Đã dừng — giữ 3 mẫu đã dịch xong. Mẫu «Xác nhận đơn hàng» mới có bản English, chưa có bản 日本語. Chỉ trừ 420 từ AI cho phần đã dịch.')
+        ->and(__('admin.mt_ai_stopped_again', [], 'vi'))->toBe('Bấm nút Dịch lần nữa để dịch nốt.')
+        ->and(__('admin.mt_ai_read', [], 'vi'))->toBe('Thư gửi đi dùng bản dịch ngay, nên hãy đọc lại.')
+        ->and(__('admin.mt_ai_stopping', ['done' => 3, 'total' => 8], 'vi'))->toBe('Đang dừng… chờ phần đang dịch về (đã xong 3 trên 8 mẫu)')
+        ->and(__('admin.mt_ai_stopping_said', [], 'vi'))->toBe('Đang dừng — chờ phần đang dịch về.')
+        ->and(__('admin.mt_ai_ed_run', ['done' => 1, 'total' => 2], 'vi'))->toBe('Đang dịch mẫu này… đã xong 1 trên 2 ngôn ngữ. Bấm Dừng để giữ bản đã xong.');
+});
+
 it('does not mark a version worded by the code alone, nor one the AI did not get to write', function (): void {
     mtAiOn(answer: fn (array $t): array => ['Thank you', mtAiAnswer($t[1])]);
     mtAiOpen(function (Testable $c): void {
@@ -802,9 +821,12 @@ it('draws the note under the editor\'s languages: how far the open one is, else 
         mtAiPut('contact', 'en', 'Thanks', '<p>Thanks</p>');
         $c->call('open', 'contact')->assertSee(__('admin.mt_ln_src', ['code' => 'VI', 'count' => 2]).__('admin.mt_ln_src_miss', ['count' => 2]))
             // the open mail has its English version: its button has nothing to do, so no line says to press it
-            ->call('pickLang', 'en')->assertSee('Mẫu này đã có đủ bản dịch')->assertDontSeeHtml('data-mt-lang-note')
-            ->call('pickLang', 'ja')->assertSee(__('admin.mt_ln_empty', ['lang' => $ja, 'source' => Locales::label('vi')]));
-        $c->call('open', 'team_invite')->call('pickLang', 'en')->assertSee(__('admin.mt_ln_partial', ['count' => 1, 'lang' => $en]));
+            ->call('pickLang', 'en')->assertSee('Mẫu này đã có đủ bản dịch')
+            ->assertSee(__('admin.mt_ln_has', ['lang' => $en]).__('admin.mt_ln_others', ['count' => 1]))
+            // the note speaks of the open mail: what its button translates, and how many other mails lack the language
+            ->call('pickLang', 'ja')->assertSee(__('admin.mt_ln_one', ['lang' => $ja, 'button' => __('entries.ai.to_one', ['lang' => $ja])]).__('admin.mt_ln_others', ['count' => 1]));
+        $c->call('open', 'team_invite')->call('pickLang', 'en')->assertSee(__('admin.mt_ln_one', ['lang' => $en, 'button' => __('entries.ai.to_one', ['lang' => $en])]))
+            ->assertDontSee(trim((string) __('admin.mt_ln_others', ['count' => 1])));
         mtAiPut('team_invite', 'en', 'Join', '<p><a href="{accept_url}">Accept</a></p>');
         $c->call('open', 'contact')->call('pickLang', 'en')->assertSee(__('admin.mt_ln_ok', ['lang' => $en]));
 
@@ -815,7 +837,7 @@ it('draws the note under the editor\'s languages: how far the open one is, else 
     mtAiOpen(function (Testable $c): void {
         // while AI is off no line says to press the button
         $c->call('open', 'contact')->assertDontSeeHtml('data-mt-lang-note')
-            ->call('pickLang', 'ja')->assertDontSeeHtml('data-mt-lang-note')
+            ->call('pickLang', 'ja')->assertSee(__('admin.mt_ln_one_off', ['lang' => Locales::label('ja')]))->assertDontSee(trim((string) __('admin.mt_ln_others', ['count' => 1])))
             ->call('pickLang', 'en')->assertSee(__('admin.mt_ln_ok', ['lang' => Locales::label('en')]));
     }, $member);
 });
@@ -829,13 +851,14 @@ it('never calls a language complete in a mail that lacks it, though every mail c
         mtAiPut('contact', 'en', 'Thanks', '<p>Thanks</p>');
         mtAiPut('welcome', 'vi', 'Chào', '<p>Chào</p>');   // a mail nothing sends yet is not among those counted
         $c->call('open', 'welcome')->call('pickLang', 'en')->assertDontSee(__('admin.mt_ln_ok', ['lang' => $en]))
-            ->assertSee(__('admin.mt_ln_partial', ['count' => 1, 'lang' => $en]))->assertSeeHtml('x-on:click="aiRun(');
+            ->assertSee(__('admin.mt_ln_one', ['lang' => $en, 'button' => __('entries.ai.to_one', ['lang' => $en])]))->assertSeeHtml('x-on:click="aiRun(');
         mtAiPut('team_invite', 'vi', 'Mời bạn', '<p><a href="{accept_url}">Nhận</a></p>');
-        $c->call('$refresh')->assertSee(__('admin.mt_ln_partial', ['count' => 2, 'lang' => $en]));
-        $c->call('open', 'contact')->call('pickLang', 'en')->assertDontSeeHtml('data-mt-lang-note');
+        $c->call('$refresh')->assertSee(__('admin.mt_ln_others', ['count' => 1]));
+        // the open mail has it, another does not: said, with no word of pressing its button
+        $c->call('open', 'contact')->call('pickLang', 'en')->assertSee(__('admin.mt_ln_has', ['lang' => $en]).__('admin.mt_ln_others', ['count' => 1]));
     }, $member);
     config(['ai.providers.anthropic.key' => null]);
-    mtAiOpen(fn (Testable $c) => $c->call('open', 'welcome')->call('pickLang', 'en')->assertDontSeeHtml('data-mt-lang-note'), $member);
+    mtAiOpen(fn (Testable $c) => $c->call('open', 'welcome')->call('pickLang', 'en')->assertSee(__('admin.mt_ln_one_off', ['lang' => Locales::label('en')])), $member);
 });
 
 it('draws the run, its stop button and its outcome once, above the list and above whatever mail is open', function (?string $key, bool $button): void {
@@ -843,11 +866,16 @@ it('draws the run, its stop button and its outcome once, above the list and abov
     mtAiOpen(function (Testable $c) use ($key, $button): void {
         mtAiPut();
         $html = $key === null ? $c->call('$refresh')->html() : $c->call('open', $key)->html();
+        // on the list the run stands by the button and its outcome under the toolbar; above an open mail otherwise
         foreach (['data-mt-ai-run', 'data-mt-ai-stop', 'data-mt-ai-result="warn"', 'data-mt-ai-result="err"'] as $part) {
             expect(preg_match_all('/<(?:div|button)\b(?:[^>"]|"[^"]*")*\s'.preg_quote($part, '/').'(?=[\s=>])/', $html, $found, PREG_OFFSET_CAPTURE))->toBe(1, $part);
             $body = strpos($html, $key === null ? '<section' : 'data-bs-lazy="bsEmailTpl"');
-            expect($body)->toBeInt()->and($found[0][0][1])->toBeLessThan($body);
+            expect($body)->toBeInt();
+            $key === null ? expect($found[0][0][1])->toBeGreaterThan($body) : expect($found[0][0][1])->toBeLessThan($body);
         }
+        // in an editor with the translate button, «Dừng» takes its place and the note says the run
+        expect(preg_match_all('/\sdata-mt-ai-ed-stop(?=[\s=>])/', $html))->toBe($key !== null && $button ? 1 : 0)
+            ->and(preg_match_all('/\sdata-mt-ai-note(?=[\s=>])/', $html))->toBe($key !== null && $button ? 1 : 0);
         expect(preg_match('/\sdata-mt-ai(?=[\s=])/', $html))->toBe($button ? 1 : 0)
             ->and(preg_match('/<button\b(?:[^>"]|"[^"]*")*\sdata-mt-back(?=[\s=])/', $html))->toBe($key === null ? 0 : 1);
     });
