@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Cms\Support;
 
+use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Exceptions\LegalDocumentRejectedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\SectionResolver;
@@ -25,7 +26,8 @@ use Illuminate\Support\Facades\Gate;
  *
  * sync() writes the whole ordered list (add, remove, reorder and «make it the main file» are one call),
  * under the rules of SaveLegalDocument: the section on, the post's row locked first, the right to change
- * the post (EntryPolicy::update), a post filed under the section, one transaction. It takes PDF, JPEG,
+ * the post (EntryPolicy::update), a scheduled post written only by a member it is not locked for
+ * (SaveEntryDraft::scheduleLock), a post filed under the section, one transaction. It takes PDF, JPEG,
  * PNG and WebP files of the current website that are not in the Trash, at most MAX_BYTES each, each once,
  * at most MAX_FILES; anything else refuses the whole call. A file the document already has is not judged
  * again by type and size, so one the library replaced since never blocks a save. A list that is already
@@ -54,13 +56,13 @@ final readonly class LegalDocumentFiles
     /** @var list<string> */
     public const array MIMES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
 
-    public function __construct(private LegalDocumentSection $section, private SectionResolver $sections) {}
+    public function __construct(private LegalDocumentSection $section, private SectionResolver $sections, private SaveEntryDraft $changes) {}
 
     /**
      * @param  list<string>  $mediaUlids  every file of the document, the main one first; empty takes them all off
      *
      * @throws LegalDocumentRejectedException off · not_in_section · too_many_files · file_twice · file_missing · file_type · file_size
-     * @throws AuthorizationException the member may not change this post
+     * @throws AuthorizationException the member may not change this post, or not while it is scheduled
      * @throws ModelNotFoundException the post left meanwhile (purged), or is another website's
      */
     public function sync(Entry $entry, array $mediaUlids, User $actor): void
@@ -77,6 +79,10 @@ final readonly class LegalDocumentFiles
 
             if (! Gate::forUser($actor)->allows('update', $entry)) {
                 throw new AuthorizationException(__('entries.err_update_forbidden'));
+            }
+            $lock = $this->changes->scheduleLock($entry, $actor);
+            if ($lock !== null) {
+                throw new AuthorizationException(__('entries.err_'.$lock));
             }
             if ($entry->type !== 'post' || ($this->sections->forEntry($entry)['key'] ?? null) !== LegalDocumentSection::KEY) {
                 throw new LegalDocumentRejectedException('not_in_section');

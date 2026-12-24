@@ -27,6 +27,7 @@ use App\Modules\Forms\Notifications\NewLeadNotification;
 use App\Modules\Shared\Support\MailPlainText;
 use App\Modules\Shared\Support\PlainTextMarkdown;
 use App\Modules\Signup\Notifications\SignupCodeNotification;
+use App\Modules\Signup\Notifications\SignupWelcomeNotification;
 use App\Modules\Signup\Notifications\WebsiteReadyNotification;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Mail\Markdown;
@@ -101,6 +102,11 @@ function mptCases(): array
             return new NewLeadNotification($submission, $form, 0, 'https://a.test/admin/leads/01ABC');
         }, ['https://a.test/admin/leads/01ABC']],
         'signup code' => [fn () => new SignupCodeNotification('Lan', '482913', 10), []],
+        'signup welcome' => [function () {
+            config(['signup.sign_in_url' => 'https://a.test/admin/login']);
+
+            return new SignupWelcomeNotification('Lan');
+        }, ['https://a.test/admin/login']],
         'website ready' => [fn () => new WebsiteReadyNotification('Lan', 'An Vinh', 'anvinh.test'), ['https://anvinh.test/']],
     ];
 }

@@ -164,14 +164,16 @@ function deleteAllPlans(): void
 }
 
 /**
- * Takes back the AI credit lots (aiCreditLotsDown), the custom plan's sets (2127, 2128, 2129) and the price
- * tiers (2130), for a test that rolls back an earlier billing migration whose tables they hold or whose
- * guards they replace; customPlanSetsUp() builds them again, after that test's own up(). 2130's down(),
- * then 2127's, undo all four (2128's indexes and 2129's constraint go with the columns they cover), so this
- * also runs inside a transaction the test opened. Run as the migrator runs them: on the privileged connection.
+ * Takes back the platform's promotions (billingPromotionsDown), the AI credit lots (aiCreditLotsDown), the
+ * custom plan's sets (2127, 2128, 2129) and the price tiers (2130), for a test that rolls back an earlier
+ * billing migration whose tables they hold or whose guards they replace; customPlanSetsUp() builds them again,
+ * after that test's own up(). 2130's down(), then 2127's, undo all four (2128's indexes and 2129's constraint
+ * go with the columns they cover), so this also runs inside a transaction the test opened. Run as the migrator
+ * runs them: on the privileged connection.
  */
 function customPlanSetsDown(): void
 {
+    billingPromotionsDown();
     aiCreditLotsDown();
     $tiers = require database_path('migrations/2130_01_01_000000_create_billing_item_price_tiers.php');
     $migration = require database_path('migrations/2127_01_01_000000_create_subscription_item_sets.php');
@@ -188,9 +190,11 @@ function customPlanSetsDown(): void
             try {
                 DB::transaction($down);
             } catch (Throwable $e) {
-                // a refused rollback (a customer on the custom plan) takes nothing back, so the credit lots
-                // taken back above, already committed, come back too: a later test in the same lane needs them
+                // a refused rollback (a customer on the custom plan) takes nothing back, so the credit lots and
+                // the promotions taken back above, already committed, come back too: a later test in the same
+                // lane needs them
                 aiCreditLotsUp();
+                billingPromotionsUp();
 
                 throw $e;
             }
@@ -200,7 +204,7 @@ function customPlanSetsDown(): void
     }
 }
 
-/** Builds the custom plan's sets, the price tiers and the AI credit lots again (customPlanSetsDown), each file as the migrator runs it: 2128 outside a transaction. */
+/** Builds the custom plan's sets, the price tiers, the AI credit lots and the promotions again (customPlanSetsDown), each file as the migrator runs it: 2128 outside a transaction. */
 function customPlanSetsUp(): void
 {
     $default = DB::getDefaultConnection();
@@ -214,6 +218,34 @@ function customPlanSetsUp(): void
         DB::setDefaultConnection($default);
     }
     aiCreditLotsUp();
+    billingPromotionsUp();
+}
+
+/**
+ * Takes back the platform's promotions, whose tables hold checkouts and catalog items, on the privileged
+ * connection, inside the caller's transaction when it has one. Refused, with nothing taken back, once a
+ * promotion was approved or used. billingPromotionsUp() builds them again, empty.
+ */
+function billingPromotionsDown(): void
+{
+    billingPromotionsRun('down');
+}
+
+function billingPromotionsUp(): void
+{
+    billingPromotionsRun('up');
+}
+
+function billingPromotionsRun(string $way): void
+{
+    $default = DB::getDefaultConnection();
+    DB::setDefaultConnection('pgsql_admin');
+    try {
+        $migration = require database_path('migrations/2140_01_01_000000_create_billing_promotion_tables.php');
+        DB::transactionLevel() > 0 ? $migration->{$way}() : DB::transaction(fn () => $migration->{$way}());
+    } finally {
+        DB::setDefaultConnection($default);
+    }
 }
 
 /**
