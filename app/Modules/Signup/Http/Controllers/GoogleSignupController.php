@@ -164,6 +164,7 @@ final readonly class GoogleSignupController
     /** @param  array{sub: string, email: string, name: string, vouched: bool}  $answer */
     private function received(Request $request, array $answer): RedirectResponse
     {
+        $provedAt = now()->getTimestamp();
         $email = EmailAddress::normalize($answer['email']);
         if ($email === null) {
             return $this->stopped($request, SignupController::GOOGLE_FAILED);
@@ -177,7 +178,7 @@ final readonly class GoogleSignupController
             $elsewhere = $linked && EmailAddress::normalize(Cast::string(User::query()->whereKey($owner)->value('email'))) !== $email;
             $taken = $linked || ($account->vouched && User::query()->where('email', $email)->exists());
             // proved by Google alone when it runs the mailbox; any other address is mailed a code first
-            $again = $taken && ! $elsewhere && $account->vouched ? $this->reopen->handle($email, ReopenSignup::BY_GOOGLE, null, $account) : null;
+            $again = $taken && ! $elsewhere && $account->vouched ? $this->reopen->handle($email, ReopenSignup::BY_GOOGLE, $provedAt, null, $account) : null;
             $trialUsed = ! $taken && $account->vouched && $this->claims->isClaimed(TrialClaimKind::Email, $email);
         } catch (Throwable $e) {
             // nothing is kept

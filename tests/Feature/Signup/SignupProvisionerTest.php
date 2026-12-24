@@ -49,6 +49,31 @@ afterEach(function (): void {
     spReset();
 });
 
+it('dates the email by its proof and the terms by the making of the account', function (): void {
+    Queue::fake();
+    $token = spProved();
+    $provedAt = app(PendingSignups::class)->provedAt($token);
+    $this->travel(20)->minutes();
+
+    $result = spComplete($token);
+
+    $user = User::query()->findOrFail($result->user);
+    expect($provedAt)->toBeInt()
+        ->and($user->email_verified_at?->getTimestamp())->toBe($provedAt)
+        ->and($user->terms_accepted_at?->getTimestamp())->toBe($result->at)
+        ->and($result->at)->toBeGreaterThanOrEqual($provedAt + 20 * 60);
+});
+
+it('makes nothing from a proof nobody can date', function (): void {
+    Queue::fake();
+    $token = spProved();
+    SignupStore::repository()->forget('signup:proved-at:'.hash('sha256', $token));
+
+    expect(spComplete($token)->refusal)->toBe(SignupCompletion::GONE)
+        ->and(User::query()->count())->toBe(0);
+    Queue::assertNothingPushed();
+});
+
 it('makes the account, its customer on the free trial and a history row from a proved sign-up, then queues the website', function (): void {
     Queue::fake();
     // person names repeat: a customer with the same name already exists
@@ -636,7 +661,7 @@ it('forgets a result kept for a customer that was never committed, once its clai
     Queue::fake();
     $token = spProved();
     $key = hash('sha256', $token);
-    $ghost = SignupCompletion::made((string) Str::ulid(), 999_999_999);
+    $ghost = SignupCompletion::made((string) Str::ulid(), 999_999_999, 'stamp', now()->getTimestamp());
     // the process was killed after it wrote its result, before its commit
     SignupStore::repository()->put('signup:completed:'.$key, $ghost->toArray(), now()->addHours(24));
     SignupStore::repository()->put('signup:completing:'.$key, 1, 60);
@@ -674,7 +699,7 @@ it('answers a kept result whose customer was committed just before the lock was 
     $made = spComplete(spProved());
     $token = spProved();
     $key = hash('sha256', $token);
-    $kept = SignupCompletion::made((string) Str::ulid(), (int) $made->user);
+    $kept = SignupCompletion::made((string) Str::ulid(), (int) $made->user, (string) $made->stamp, (int) $made->at);
     SignupStore::repository()->put('signup:completed:'.$key, $kept->toArray(), now()->addHours(24));
     // the press that kept the result commits its customer between the first look and the lock
     DB::listen(function (QueryExecuted $query) use ($made, $kept): void {
@@ -721,7 +746,7 @@ it('answers the result another press put while this one waited for the lock, and
     $made = spComplete(spProved());
     $token = spProved();
     $key = hash('sha256', $token);
-    $kept = SignupCompletion::made((string) Str::ulid(), (int) $made->user);
+    $kept = SignupCompletion::made((string) Str::ulid(), (int) $made->user, (string) $made->stamp, (int) $made->at);
     SignupStore::repository()->put('signup:completed:'.$key, $kept->toArray(), now()->addHours(24));
     // another press of the same sign-up forgot the lapsed result and finished first
     DB::listen(function (QueryExecuted $query) use ($made, $key): void {
@@ -759,7 +784,7 @@ it('answers busy, and keeps the result, while the press that kept it is still in
     Queue::fake();
     $token = spProved();
     $key = hash('sha256', $token);
-    $kept = SignupCompletion::made((string) Str::ulid(), 999_999_999);
+    $kept = SignupCompletion::made((string) Str::ulid(), 999_999_999, 'stamp', now()->getTimestamp());
     // a press wrote its result and still holds its transaction open, past its one-minute claim
     SignupStore::repository()->put('signup:completed:'.$key, $kept->toArray(), now()->addHours(24));
     config(['database.connections.signup_other' => config('database.connections.'.config('database.default'))]);

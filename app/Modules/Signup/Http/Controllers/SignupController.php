@@ -52,7 +52,8 @@ use Throwable;
  * way), so the form tells nobody whether an address has an account. Only whoever proves the code —
  * the owner of the mailbox — learns it, at step 2: they are told so, or, when the account's first website was
  * never opened, step 4 opens again for it (ReopenSignup): the password typed this time is the account's from
- * then on, and the rest that was typed is dropped.
+ * then on, and the rest that was typed is dropped. Unless the email was proved again since, elsewhere: then
+ * they are told so too.
  *
  * Every step here that mails a code (step 1, «Gửi lại mã» and «Gửi mã tới email mới») passes the bot check
  * first, failing closed (SignupTurnstile); Google's card mails its first code without one
@@ -148,8 +149,8 @@ final readonly class SignupController
             return $this->page('website', ['types' => $this->wizard->types(), 'base' => SiteWizard::base()]);
         }
 
-        // the account was made in this browser: its website's progress (a pair its account no longer
-        // owns is dropped, and the sign-up starts again)
+        // the account was made in this browser: its website's progress (a pair that no longer holds,
+        // SignupMade::held(), is dropped, and the sign-up starts again)
         $made = SignupMade::read($session);
         if ($made !== null) {
             if (SignupMade::customerOf($made) !== null) {
@@ -404,7 +405,9 @@ final readonly class SignupController
         // (PendingSignups::proved), so pressing «Xác minh» again finishes it; nothing has to be redone.
         try {
             $taken = User::query()->where('email', $result->email)->exists();
-            $account = $taken ? $this->reopen->handle($result->email, ReopenSignup::BY_CODE, $result->password(), $result->google) : null;
+            // when this code was proved, which a press after a failed read did some time ago
+            $provedAt = $this->signups->provedAt($token) ?? 0;
+            $account = $taken ? $this->reopen->handle($result->email, ReopenSignup::BY_CODE, $provedAt, $result->password(), $result->google) : null;
             $trialUsed = ! $taken && $this->claims->isClaimed(TrialClaimKind::Email, $result->email);
         } catch (Throwable $e) {
             report($e);
@@ -415,8 +418,6 @@ final readonly class SignupController
         $session->forget([self::TOKEN, self::UNSENT]);
 
         if ($account !== null) {
-            // read before the sign-up is forgotten; a press after a failed read proved it some time ago
-            $provedAt = $this->signups->provedAt($token) ?? 0;
             $this->signups->forget($token);
             $session->forget(self::VERIFIED);
             SignupMade::keepReturned($session, $account, $provedAt);

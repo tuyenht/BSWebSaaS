@@ -6,7 +6,6 @@ namespace App\Modules\Signup\Http\Controllers;
 
 use App\Modules\Admin\Support\Sites\SiteWizard;
 use App\Modules\Admin\Theme\AdminBrandColor;
-use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Signup\Actions\CompleteSignup;
@@ -47,9 +46,10 @@ use Throwable;
  * - The proved sign-up is read from the session only (SignupController::VERIFIED), never from the
  *   request: a form cannot name another sign-up.
  * - Once the account is made, or found again for a person who came back (ReopenSignup), the session holds
- *   only the customer's ulid and the account's id (MADE), with their times (SignupMade). The progress, the
- *   retry and the hand-off trust that pair alone (and read the ownership again), never a customer named in
- *   the request.
+ *   only the customer's ulid and the account's id (MADE), with their times and how the account was entered
+ *   then (SignupMade). The progress, the retry and the hand-off trust that pair alone (and read the ownership
+ *   again), never a customer named in the request. Once the account is entered another way the pair stands for
+ *   nobody, and every one of them leads to step 1, which drops it.
  */
 final readonly class SignupWebsiteController
 {
@@ -100,7 +100,9 @@ final readonly class SignupWebsiteController
             }
             $session->forget(SignupController::VERIFIED);
 
-            return SignupMade::read($session) !== null
+            $made = SignupMade::read($session);
+
+            return $made !== null && SignupMade::customerOf($made) !== null
                 ? redirect()->route('signup.progress', status: 303)
                 : redirect()->route('signup.start', status: 303)->withErrors(['form' => __('signup.page.error.gone')]);
         }
@@ -120,7 +122,7 @@ final readonly class SignupWebsiteController
         }
 
         // the proved email got its account meanwhile (another browser of the same person)
-        $account = $result->refusal === SignupCompletion::EMAIL_TAKEN && $proved !== null ? $this->reopened($proved) : null;
+        $account = $result->refusal === SignupCompletion::EMAIL_TAKEN && $proved !== null ? $this->reopened($proved, $provedAt) : null;
         if ($account !== null) {
             $session->forget(SignupController::VERIFIED);
             // the proof may be much older than this press: the hand-off's time counts from it
@@ -146,17 +148,17 @@ final readonly class SignupWebsiteController
     private function keepMade(Session $session, SignupCompletion $result): RedirectResponse
     {
         $session->forget(SignupController::VERIFIED);
-        SignupMade::keep($session, (string) $result->customer, (int) $result->user);
+        SignupMade::keep($session, (string) $result->customer, (int) $result->user, (string) $result->stamp, (int) $result->at);
 
         return redirect()->route('signup.progress', status: 303);
     }
 
-    /** @return array{customer: string, user: int}|null the account to go on with; null when there is none, or it cannot be read now */
-    private function reopened(PendingSignup $proved): ?array
+    /** @return array{customer: string, user: int, stamp: string}|null the account to go on with; null when there is none, or it cannot be read now */
+    private function reopened(PendingSignup $proved, int $provedAt): ?array
     {
         $byGoogle = $proved->google !== null && $proved->google->vouched && $proved->google->email === $proved->email;
         try {
-            return $this->reopen->handle($proved->email, $byGoogle ? ReopenSignup::BY_GOOGLE : ReopenSignup::BY_CODE, $proved->password(), $proved->google);
+            return $this->reopen->handle($proved->email, $byGoogle ? ReopenSignup::BY_GOOGLE : ReopenSignup::BY_CODE, $provedAt, $proved->password(), $proved->google);
         } catch (Throwable $e) {
             // «email này đã có tài khoản» stays true: signing up again finds the account
             report($e);
@@ -167,13 +169,14 @@ final readonly class SignupWebsiteController
 
     /**
      * Step 4: the page for the state the run is in, or, for a script that asks for JSON, the state
-     * alone. Not found unless the session stands for the account and the account still owns the customer.
+     * alone. Not found when the session stands for no account; one whose pair no longer holds
+     * (SignupMade::held()) is sent to step 1, and its script told "not found", which draws the page again.
      * With EDITING, step 3's form instead, while there is still a name and an address to choose.
      *
      * One address gives both, chosen by the Accept header: every answer says so (Vary: Accept), so a
      * cache never hands the page to the script or the JSON to the browser, and the JSON is never kept.
      */
-    public function progress(Request $request): JsonResponse|Response
+    public function progress(Request $request): JsonResponse|RedirectResponse|Response
     {
         $session = $request->session();
         $made = SignupMade::read($session);
@@ -181,6 +184,9 @@ final readonly class SignupWebsiteController
         if ($made === null || $owner === null) {
             if ($request->wantsJson()) {
                 return self::json(['state' => 'unknown'], 404);
+            }
+            if ($made !== null) {
+                return redirect()->route('signup.start', status: 303)->setVary('Accept', false);
             }
             abort(404, '', ['Vary' => 'Accept']);
         }
@@ -335,6 +341,9 @@ final readonly class SignupWebsiteController
     {
         $session = $request->session();
         $made = SignupMade::read($session);
+        if ($made !== null && SignupMade::customerOf($made) === null) {
+            $made = null;
+        }
         $verified = $session->get(SignupController::VERIFIED);
         // a proof that expired (or a session at step 2) checks nothing, as show() draws no step 3 for it
         if ($made === null && (! is_string($verified) || $this->signups->find($verified) === null)) {
@@ -361,13 +370,13 @@ final readonly class SignupWebsiteController
     {
         $session = $request->session();
         $made = SignupMade::read($session);
-        if ($made === null) {
+        $customer = $made === null ? null : SignupMade::customerOf($made);
+        if ($made === null || $customer === null) {
             return redirect()->route('signup.start', status: 303);
         }
 
         $editing = $request->has(self::EDITING);
-        $customer = SignupMade::customerOf($made);
-        $asks = $customer === null || SignupStage::websites($customer) === SignupStage::NO_WEBSITE;
+        $asks = SignupStage::websites($customer) === SignupStage::NO_WEBSITE;
         $website = null;
         if ($asks && ($editing || $request->hasAny(['name', 'slug', 'type', 'template']))) {
             $validator = $this->websiteValidator($request, $this->ownAddress($made));
@@ -396,17 +405,17 @@ final readonly class SignupWebsiteController
     {
         $session = $request->session();
         $made = SignupMade::read($session);
-        if ($made === null) {
+        $held = $made === null ? null : SignupMade::held($made);
+        if ($made === null || $held === null) {
             return redirect()->route('signup.start', status: 303);
         }
 
         $record = $this->progress->get($made['customer']);
-        $customer = SignupMade::fresh($made) ? SignupMade::customerOf($made) : null;
-        $site = $customer === null || ($record['state'] ?? null) !== SignupProgress::READY || ! is_string($record['site'] ?? null)
+        $site = ! SignupMade::fresh($made) || ($record['state'] ?? null) !== SignupProgress::READY || ! is_string($record['site'] ?? null)
             ? null
-            : DB::table('sites')->where('ulid', $record['site'])->where('tenant_id', $customer)->where('status', 'active')->whereNull('deleted_at')->value('id');
-        $user = $site === null ? null : User::query()->find($made['user']);
-        $token = $user instanceof User && is_string($record['hostname'] ?? null) ? $this->handoff->issue($user, Cast::int($site), (string) $request->userAgent()) : null;
+            : DB::table('sites')->where('ulid', $record['site'])->where('tenant_id', $held['customer'])->where('status', 'active')->whereNull('deleted_at')->value('id');
+        // the account as the check above read it: the link is good for no later way in
+        $token = $site !== null && is_string($record['hostname'] ?? null) ? $this->handoff->issue($held['account'], Cast::int($site), (string) $request->userAgent()) : null;
         if ($token === null || ! is_string($record['hostname'] ?? null)) {
             $session->flash(self::NOTICE, 'handoff_refused');
 
@@ -473,7 +482,7 @@ final readonly class SignupWebsiteController
      * The address the customer's run already holds, which is not "taken" from it: only while a website
      * of theirs holds it (one another customer took meanwhile is taken again, and the form says so).
      *
-     * @param  array{customer: string, user: int, at: int|null, proved: int|null, returned: bool}  $made
+     * @param  array{customer: string, user: int, stamp: string|null, at: int|null, proved: int|null, returned: bool}  $made
      */
     private function ownAddress(array $made): ?string
     {

@@ -8,6 +8,7 @@ use App\Modules\Signup\Http\Controllers\SignupWebsiteController;
 use App\Modules\Signup\Jobs\ProvisionSignupWebsite;
 use App\Modules\Signup\Support\PendingSignups;
 use App\Modules\Signup\Support\SignupHandoff;
+use App\Modules\Signup\Support\SignupMade;
 use App\Modules\Signup\Support\SignupProgress;
 use App\Modules\Signup\Support\SignupStore;
 use App\Modules\Tenancy\Models\Site;
@@ -372,7 +373,7 @@ it('offers the one-time sign-in only on 4b, and the website’s own sign-in page
         ->toContain('href="https://tanphat.platform.test/admin/login"');
 });
 
-it('shows step 4 only to the browser that made the account: not found for another account’s customer, page or JSON', function (): void {
+it('shows step 4 only to the browser that made the account, and sends one naming another account’s customer to step 1', function (): void {
     wpMade();
     $mine = $GLOBALS['wpSession'];
     $made = app('session')->driver()->get(SignupWebsiteController::MADE);
@@ -383,8 +384,8 @@ it('shows step 4 only to the browser that made the account: not found for anothe
 
     $other = User::factory()->create();
     $GLOBALS['wpSession'] = $mine;
-    wpSessionPut(SignupWebsiteController::MADE, ['customer' => $made['customer'], 'user' => $other->id, 'at' => now()->getTimestamp()]);
-    wpSend('GET', '/dang-ky/tien-do')->assertNotFound();
+    wpSessionPut(SignupWebsiteController::MADE, ['user' => $other->id, 'stamp' => SignupMade::stampOf($other)] + $made);
+    wpSend('GET', '/dang-ky/tien-do')->assertStatus(303)->assertRedirect(route('signup.start'));
     wpSend('GET', '/dang-ky/tien-do', json: true)->assertNotFound();
 
     // the step-1 address drops a pair its account does not own and starts again
@@ -573,7 +574,8 @@ it('answers a second press of step 3 that read the session before the first one 
 
 it('sends a post over the limit to step 1, not step 4, when the session’s account no longer owns its customer', function (): void {
     $customer = wpMade();
-    wpSessionPut(SignupWebsiteController::MADE, ['customer' => $customer, 'user' => User::factory()->create()->id, 'at' => now()->getTimestamp()]);
+    $other = User::factory()->create();
+    wpSessionPut(SignupWebsiteController::MADE, ['customer' => $customer, 'user' => $other->id, 'stamp' => SignupMade::stampOf($other), 'at' => now()->getTimestamp()]);
     config(['signup.posts_per_ip_per_minute' => 1]);
     $limiter = SignupStore::limiter();
     $key = 'signup:posts:'.app(PendingSignups::class)->network(SP_IP);

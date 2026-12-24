@@ -26,6 +26,7 @@ use App\Modules\Signup\Notifications\SignupCodeNotification;
 use App\Modules\Signup\Support\GoogleCards;
 use App\Modules\Signup\Support\PendingSignups;
 use App\Modules\Signup\Support\SignupHandoff;
+use App\Modules\Signup\Support\SignupMade;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Domain;
@@ -888,7 +889,7 @@ it('refuses, never fails, when the link is taken between the look and the insert
 });
 
 it('never signs in with an empty password', function (): void {
-    $made = DB::transaction(fn () => app(CreateSignupCustomer::class)->handle('An', 'an.nguyen@gmail.com', null, null, '1', false, CarbonImmutable::now(), ['provider' => 'google', 'sub' => 'g-1', 'email' => 'an.nguyen@gmail.com']));
+    $made = DB::transaction(fn () => app(CreateSignupCustomer::class)->handle('An', 'an.nguyen@gmail.com', null, null, '1', false, CarbonImmutable::now(), CarbonImmutable::now(), ['provider' => 'google', 'sub' => 'g-1', 'email' => 'an.nguyen@gmail.com']));
     $user = $made['user']->fresh();
 
     expect($user->getAuthPassword())->toBe('');
@@ -902,7 +903,7 @@ it('never signs in with an empty password', function (): void {
 });
 
 it('makes no account and no sign-up without one way to sign in', function (): void {
-    expect(fn () => DB::transaction(fn () => app(CreateSignupCustomer::class)->handle('An', 'a@gmail.com', '', null, '1', false, CarbonImmutable::now())))->toThrow(LogicException::class)
+    expect(fn () => DB::transaction(fn () => app(CreateSignupCustomer::class)->handle('An', 'a@gmail.com', '', null, '1', false, CarbonImmutable::now(), CarbonImmutable::now())))->toThrow(LogicException::class)
         ->and(fn () => app(PendingSignups::class)->start('An', 'a@gmail.com', null, '', null, null, '1', false, SP_IP))->toThrow(LogicException::class)
         ->and(fn () => app(PendingSignups::class)->start('An', 'a@gmail.com', null, 'mat-khau-dai-1', null, null, '1', false, SP_IP, google: new GoogleAccount('g', 'a@gmail.com', true)))->toThrow(LogicException::class)
         ->and(User::query()->count())->toBe(0);
@@ -975,23 +976,27 @@ it('tells a customer whose link is spent to sign in as they signed up, naming no
     }
 });
 
-it('sends a person who signed up with Google to the website\'s sign-in page when its admin cannot be opened', function (bool $password): void {
+it('sends a person who signed up with Google to the website\'s sign-in page when its admin cannot be opened', function (): void {
     sgMadeWebsite();
-    if ($password) {
-        // set one since: any way in works, so the page names none
-        User::query()->where('email', 'an.nguyen@gmail.com')->sole()->forceFill(['password' => SP_PASSWORD])->save();
-    }
     // the account's one hand-off is spent
     expect(app(SignupHandoff::class)->claim(User::query()->where('email', 'an.nguyen@gmail.com')->sole()))->toBeTrue();
     sgSend('POST', '/dang-ky/vao-quan-tri')->assertRedirect('https://signup.test/dang-ky/tien-do');
 
     $page = sgSend('GET', '/dang-ky/tien-do')->assertOk();
-    expect(sgText($page))->toContain(...($password
-            ? [__('signup.page.progress.ready'), __('signup.handoff.invalid')]
-            : [__('signup.page.progress.unopened'), __('signup.handoff.google'), __('signup.page.google.sign_in')]))
-        ->not->toContain(__($password ? 'signup.handoff.google' : 'signup.handoff.invalid'))
+    expect(sgText($page))->toContain(__('signup.page.progress.unopened'), __('signup.handoff.google'), __('signup.page.google.sign_in'))
+        ->not->toContain(__('signup.handoff.invalid'))
         ->and((string) $page->getContent())->toContain('href="https://tanphat.platform.test/admin/login"');
-})->with(['no password' => [false], 'a password set since' => [true]]);
+});
+
+it('sends the browser that signed up with Google to step 1 once the account has a password', function (): void {
+    sgMadeWebsite();
+    User::query()->where('email', 'an.nguyen@gmail.com')->sole()->forceFill(['password' => SP_PASSWORD])->save();
+
+    sgSend('POST', '/dang-ky/vao-quan-tri')->assertRedirect('https://signup.test/dang-ky');
+    sgSend('GET', '/dang-ky/tien-do')->assertRedirect('https://signup.test/dang-ky');
+    sgPage();
+    expect(sgAt(SignupWebsiteController::MADE))->toBeNull();
+});
 
 it('lets an account made with Google sign in with Google again, and set a password through «Quên mật khẩu»', function (): void {
     fakePwnedVerifier();
@@ -1037,7 +1042,9 @@ it('opens step 4 again for an account without a website once Google proves its m
     sgSend('GET', sgCallback(sgBegin()))->assertRedirect('https://signup.test/dang-ky/tien-do');
 
     $after = $user->fresh();
-    expect(sgAt(SignupWebsiteController::MADE))->toBe(['customer' => $done->customer, 'user' => $user->id, 'at' => now()->getTimestamp(), 'returned' => true])
+    expect(sgAt(SignupWebsiteController::MADE))->toBe(['customer' => $done->customer, 'user' => $user->id, 'stamp' => SignupMade::stampOf(User::query()->sole()), 'at' => now()->getTimestamp(), 'returned' => true])
+        // Google proved the mailbox just now
+        ->and($after?->email_verified_at?->getTimestamp())->toBe(now()->getTimestamp())
         ->and($after?->password)->toBe('')
         ->and($after?->getRememberToken())->toBeString()->not->toBe('before')
         ->and([$after?->name, $after?->terms_accepted_at?->getTimestamp()])->toBe([$user->name, $user->terms_accepted_at?->getTimestamp()])

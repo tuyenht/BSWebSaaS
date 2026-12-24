@@ -27,8 +27,7 @@ final readonly class ThrottleSignupPosts
     public function handle(Request $request, Closure $next): Response
     {
         if (! $this->signups->mayPost((string) $request->ip())) {
-            // step 4 only for a pair its account still owns (else step 4 is not found, and step 1
-            // drops the pair)
+            // step 4 only for a pair that still holds (SignupMade::held(); step 1 drops any other)
             $made = SignupMade::read($request->session());
             $page = $made !== null && SignupMade::customerOf($made) !== null ? 'signup.progress' : 'signup.start';
 

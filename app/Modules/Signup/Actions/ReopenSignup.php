@@ -13,6 +13,7 @@ use App\Modules\Identity\Passkeys\PasskeyService;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Signup\Data\GoogleAccount;
+use App\Modules\Signup\Support\SignupMade;
 use App\Modules\Signup\Support\SignupProgress;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Query\Builder;
@@ -27,7 +28,11 @@ use SensitiveParameter;
 /**
  * A person who signed up, whose first website was never opened, signs up again with the same email: step 4
  * opens again for the account they have. Called only once the email is proved (its code, or Google for a
- * mailbox it runs), with that proved email.
+ * mailbox it runs), with that proved email and when it was proved.
+ *
+ * The newest proof of the email decides. The account keeps the time of its newest one
+ * (users.email_verified_at): a proof older than that opens nothing and changes nothing; one as new or newer is
+ * taken, and its time is the account's from then on.
  *
  * Whoever proves the mailbox chooses how the account signs in, as with «Quên mật khẩu»: the return leaves it
  * with the way in a new sign-up of the same kind makes (CompleteSignup) and no other. With a password, that
@@ -44,8 +49,12 @@ use SensitiveParameter;
  * with an account always got, and their account stays as it is.
  *
  * Read with the customer's row locked, the lock the run takes to judge and open the website, so the two never
- * cross; the account's row is locked after it. Two returns at once get the same account, the later one's way in
- * holds, and one website is made (RetrySignupWebsite).
+ * cross; the account's row is locked after it. Two returns at once get the same account, the way in of the later
+ * proof holds, only the browser that made it goes on (SignupMade), and one website is made (RetrySignupWebsite).
+ *
+ * Known bound: a sign-in through a provider already under way goes by the account's address and password
+ * (User::signInFingerprint()). A return that leaves an account without a password without one changes neither:
+ * such a sign-in keeps its own short time limit, and its second step or mailed code.
  *
  * Each return is audited for the platform (signup.account.returned), naming the account by its id only, with
  * how the email was proved, the way in it has now and how many linked accounts went.
@@ -71,11 +80,13 @@ final readonly class ReopenSignup
     /**
      * @param  string  $email  proved just now, normalised
      * @param  self::BY_*  $proof  how it was proved, for the audit
+     * @param  int  $provedAt  when it was proved (a timestamp); 0 when nobody knows any more
      * @param  string|null  $password  as typed this time; null for a sign-up made with Google
      * @param  GoogleAccount|null  $google  the Google account this sign-up was made with; null for one with a password
-     * @return array{customer: string, user: int}|null the customer's ulid and the account's id
+     * @return array{customer: string, user: int, stamp: string}|null the customer's ulid, the account's id and
+     *                                                                how it is entered now (SignupMade)
      */
-    public function handle(string $email, string $proof, #[SensitiveParameter] ?string $password, ?GoogleAccount $google): ?array
+    public function handle(string $email, string $proof, int $provedAt, #[SensitiveParameter] ?string $password, ?GoogleAccount $google): ?array
     {
         // hashed before any lock: it is slow on purpose
         $hash = $password === null || $password === '' ? '' : Hash::make($password);
@@ -84,7 +95,7 @@ final readonly class ReopenSignup
         }
 
         try {
-            $account = DB::transaction(fn (): ?array => $this->reopen($email, $hash, $google));
+            $account = DB::transaction(fn (): ?array => $this->reopen($email, $provedAt, $hash, $google));
         } catch (UniqueConstraintViolationException $e) {
             if (! str_contains($e->getMessage(), 'social_identities_provider_sub_unique')) {
                 throw $e;
@@ -102,16 +113,16 @@ final readonly class ReopenSignup
             'social_links_removed' => $account['unlinked'],
         ]]);
 
-        return ['customer' => $account['customer'], 'user' => $account['user']];
+        return ['customer' => $account['customer'], 'user' => $account['user'], 'stamp' => $account['stamp']];
     }
 
     /**
      * Finds the account under its customer's lock and, when it may return, gives it its new way in.
      *
      * @param  string  $hash  of the new password; '' for none
-     * @return array{customer: string, user: int, unlinked: int}|null
+     * @return array{customer: string, user: int, stamp: string, unlinked: int}|null
      */
-    private function reopen(string $email, #[SensitiveParameter] string $hash, ?GoogleAccount $google): ?array
+    private function reopen(string $email, int $provedAt, #[SensitiveParameter] string $hash, ?GoogleAccount $google): ?array
     {
         $found = User::query()->where('email', $email)->whereNotNull('terms_accepted_at')->value('id');
         if ($found === null) {
@@ -134,23 +145,28 @@ final readonly class ReopenSignup
 
         // read again under its own lock: the email may have moved on since the first look
         $user = User::query()->whereKey($userId)->where('email', $email)->lockForUpdate()->first();
+        // and only now is its newest proof known: another return may have ended while this one waited
+        if (! $user instanceof User || SignupMade::newestProof($user) > $provedAt) {
+            return null;
+        }
+        $unlinked = $this->giveWayIn($user, $provedAt, $hash, $google);
 
-        return $user instanceof User
-            ? ['customer' => $ulid, 'user' => $userId, 'unlinked' => $this->giveWayIn($user, $hash, $google)]
-            : null;
+        return ['customer' => $ulid, 'user' => $userId, 'stamp' => SignupMade::stampOf($user), 'unlinked' => $unlinked];
     }
 
     /**
-     * Leaves the account the one way in of this return and ends what the ones before it opened. Runs in the
-     * transaction that holds the account's row.
+     * Leaves the account the one way in of this return, dates its email's newest proof by it, and ends what the
+     * ones before it opened. Runs in the transaction that holds the account's row.
      *
      * @return int how many linked accounts (Google, Facebook…) went
      */
-    private function giveWayIn(User $user, #[SensitiveParameter] string $hash, ?GoogleAccount $google): int
+    private function giveWayIn(User $user, int $provedAt, #[SensitiveParameter] string $hash, ?GoogleAccount $google): int
     {
         // past the model's cast, which would hash the empty string into a password like any other
         $user->setRawAttributes(['password' => $hash] + $user->getAttributes());
         $user->setRememberToken(Str::random(60));
+        // whole seconds, as the column keeps them
+        $user->forceFill(['email_verified_at' => now()->setTimestamp($provedAt)]);
         $user->save();
         $this->passkeys->requirePasswordFirst($user);
         Password::deleteToken($user);

@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Modules\Admin\Livewire\ResetPassword;
+use App\Modules\Admin\Support\EmailChangeReversals;
 use App\Modules\Admin\Support\SignedInDevices;
 use App\Modules\Billing\Support\TrialClaimKind;
 use App\Modules\Billing\Support\TrialClaims;
@@ -17,19 +19,22 @@ use App\Modules\Signup\Jobs\ProvisionSignupWebsite;
 use App\Modules\Signup\Notifications\SignupCodeNotification;
 use App\Modules\Signup\Support\PendingSignups;
 use App\Modules\Signup\Support\SignupHandoff;
+use App\Modules\Signup\Support\SignupMade;
 use App\Modules\Signup\Support\SignupProgress;
 use App\Modules\Signup\Support\SignupStore;
+use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Domain;
 use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Support\SignupHost;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Livewire\Livewire;
 
 /*
  * A person who signed up, closed the browser before the first website was open, and signs up again with the
@@ -113,6 +118,58 @@ function sbDevice(User $user): string
 function sbSignedIn(User $user, string $sid): bool
 {
     return app('session.store')->getHandler()->read($sid) !== '' && ! app(SignedInDevices::class)->ended($user->id, SignedInDevices::keyOf($sid));
+}
+
+/** A new browser at step 3 with the proved sign-up $token. */
+function sbAtWebsite(string $token): void
+{
+    $GLOBALS['sbSession'] = null;
+    sbSend('GET', '/dang-ky');
+    $session = app('session')->driver();
+    $session->put(SignupController::VERIFIED, $token);
+    $session->save();
+}
+
+/** Step 3 sent from the browser there is. */
+function sbWebsite(string $slug = 'tanphat'): TestResponse
+{
+    return sbSend('POST', '/dang-ky/website', ['name' => 'Cơ khí Tân Phát', 'slug' => $slug, 'type' => 'corporate']);
+}
+
+/**
+ * That browser no longer stands for the account: it reads no progress, has no website made, gets no
+ * hand-off, and is at step 1 again with nothing kept.
+ */
+function sbStandsForNobody(string $browser): void
+{
+    $runs = Queue::pushed(ProvisionSignupWebsite::class)->count();
+    $GLOBALS['sbSession'] = $browser;
+
+    sbSend('GET', '/dang-ky/tien-do', json: true)->assertNotFound()->assertExactJson(['state' => 'unknown']);
+    sbSend('POST', '/dang-ky/vao-quan-tri')->assertStatus(303)->assertRedirect(route('signup.start'));
+    foreach ([[], ['name' => 'Tên khác', 'slug' => 'ten-khac', 'type' => 'corporate'], ['website' => '1', 'name' => 'Tên khác', 'slug' => 'ten-khac', 'type' => 'corporate']] as $fields) {
+        sbSend('POST', '/dang-ky/thu-lai', $fields)->assertStatus(303)->assertRedirect(route('signup.start'));
+    }
+    sbSend('GET', '/dang-ky/kiem-dia-chi?slug=tanphat', json: true)->assertNotFound();
+    expect(Queue::pushed(ProvisionSignupWebsite::class)->count())->toBe($runs)
+        // still there until step 1 drops it: each answer above came from the pair itself
+        ->and(sbMade())->toBeArray();
+    sbSend('GET', '/dang-ky/tien-do')->assertStatus(303)->assertRedirect(route('signup.start'));
+    expect(sbText(sbSend('GET', '/dang-ky')->assertOk()))->toContain(__('signup.page.account.title'))
+        ->and(sbMade())->toBeNull();
+}
+
+/** The browser there is opens the website's admin by its link, signed in as the account. */
+function sbOpensAdmin(User $user): void
+{
+    $enter = (string) sbSend('POST', '/dang-ky/vao-quan-tri')->assertStatus(303)->headers->get('Location');
+    expect($enter)->toStartWith('https://tanphat.platform.test/admin/signup/enter?token=');
+    app('session')->driver()->flush();
+    auth()->forgetGuards();
+    (fn () => $this->defaultCookies = [])->call(test()->target);
+    test()->get($enter)->assertRedirect('https://tanphat.platform.test/admin');
+    test()->assertAuthenticatedAs($user);
+    auth()->forgetGuards();
 }
 
 /** The code mailed to $email last. */
@@ -239,7 +296,7 @@ function sbRole(User $user, int $team): void
 it('opens step 4 again for the account, and keeps only the password typed the second time', function (): void {
     $email = spEmail();
     $customer = sbAccount($email);
-    $kept = ['id', 'name', 'email', 'phone', 'email_verified_at', 'terms_accepted_at', 'terms_version', 'marketing_opt_in_at'];
+    $kept = ['id', 'name', 'email', 'phone', 'terms_accepted_at', 'terms_version', 'marketing_opt_in_at'];
     $before = (array) DB::table('users')->first($kept);
     expect(Auth::validate(['email' => $email, 'password' => SP_PASSWORD]))->toBeTrue();
 
@@ -247,13 +304,15 @@ it('opens step 4 again for the account, and keeps only the password typed the se
 
     // the pair the sign-up itself writes, marked as a return, and no sign-up left beside it
     $session = app('session')->driver();
-    expect(sbMade())->toBe(['customer' => $customer, 'user' => $before['id'], 'at' => now()->getTimestamp(), 'returned' => true, 'proved' => now()->getTimestamp()])
+    expect(sbMade())->toBe(['customer' => $customer, 'user' => $before['id'], 'stamp' => SignupMade::stampOf(User::query()->sole()), 'at' => now()->getTimestamp(), 'returned' => true, 'proved' => now()->getTimestamp()])
         ->and($session->has(SignupController::TOKEN))->toBeFalse()
         ->and($session->has(SignupController::VERIFIED))->toBeFalse()
         ->and($session->has(SignupController::UNSENT))->toBeFalse()
         ->and(auth()->check())->toBeFalse();
 
     expect((array) DB::table('users')->first($kept))->toBe($before)
+        // the newest proof of the email
+        ->and(User::query()->sole()->email_verified_at?->getTimestamp())->toBe(now()->getTimestamp())
         ->and(Auth::validate(['email' => $email, 'password' => SB_NEW_PASSWORD]))->toBeTrue()
         ->and(Auth::validate(['email' => $email, 'password' => SP_PASSWORD]))->toBeFalse()
         ->and(User::query()->count())->toBe(1)
@@ -391,11 +450,15 @@ it('does not greet a first-time person whose second tab is sent minutes later, n
         sbSend('POST', '/dang-ky/website', ['name' => 'Cơ khí Tân Phát', 'slug' => 'tanphat', 'type' => 'corporate'])->assertRedirect(route('signup.progress'));
     };
     $send();
+    $first = sbMade();
     $this->travel(3)->minutes();
     $send();
 
+    // the answer to the second is the first one's, its time too
     $made = sbMade();
-    expect($made)->toBe(['customer' => $made['customer'], 'user' => User::query()->sole()->id, 'at' => now()->getTimestamp()])
+    expect($made)->toBe($first)
+        ->and($made)->toBe(['customer' => $made['customer'], 'user' => User::query()->sole()->id, 'stamp' => SignupMade::stampOf(User::query()->sole()), 'at' => $first['at']])
+        ->and($made['at'])->toBeLessThanOrEqual(now()->getTimestamp() - 180)
         ->and(sbText(sbPage()))->toContain(__('signup.page.progress.lead'))->not->toContain(__('signup.page.progress.back_lead'));
 
     sbSend('GET', '/dang-ky');
@@ -403,6 +466,37 @@ it('does not greet a first-time person whose second tab is sent minutes later, n
     $session->put(SignupWebsiteController::MADE, $made + ['proved' => now()->getTimestamp()]);
     $session->save();
     expect(sbText(sbPage()))->not->toContain(__('signup.page.progress.back_lead'));
+});
+
+it('counts the half hour of the link from the making of the account, however late the sign-up is answered again', function (): void {
+    $token = spProved();
+    sbAtWebsite($token);
+    sbWebsite()->assertRedirect(route('signup.progress'));
+    $first = sbMade();
+    spRun(spJob($first['customer']));
+    expect(sbPage()->getContent())->toContain('action="'.route('signup.handoff').'"');
+
+    $this->travel(SignupHandoff::ISSUE_MINUTES + 1)->minutes();
+    sbAtWebsite($token);
+    sbWebsite()->assertRedirect(route('signup.progress'));
+
+    expect(sbMade())->toBe($first)
+        ->and(sbPage()->getContent())->not->toContain('action="'.route('signup.handoff').'"');
+    sbSend('POST', '/dang-ky/vao-quan-tri')->assertRedirect(route('signup.progress'))
+        ->assertSessionHas(SignupWebsiteController::NOTICE, 'handoff_refused');
+});
+
+it('answers a finished sign-up with the way in of its making, which a return since has ended', function (): void {
+    $email = spEmail();
+    $token = spProved($email);
+    expect(spComplete($token)->ok())->toBeTrue();
+    $this->travel(5)->minutes();
+    sbReturn($email)->assertRedirect(route('signup.progress'));
+
+    sbAtWebsite($token);
+    sbWebsite()->assertRedirect(route('signup.progress'));
+
+    sbStandsForNobody((string) $GLOBALS['sbSession']);
 });
 
 it('offers «Tạo lại website» and the change of name or address after a failed run (4f)', function (): void {
@@ -716,6 +810,11 @@ it('keeps today’s answer for every other account, and leaves it as it was', fu
     'the customer is suspended' => [fn (string $customer) => DB::connection('pgsql_admin')->table('tenants')->where('ulid', $customer)->update(['status' => 'suspended'])],
     'the customer is removed' => [fn (string $customer) => DB::connection('pgsql_admin')->table('tenants')->where('ulid', $customer)->update(['deleted_at' => now()])],
     'it owns two customers' => [fn (string $customer, User $user) => DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['owner_user_id' => $user->id])],
+    'it has two websites' => [function (string $customer): void {
+        sbHalfMade($customer);
+        DB::connection('pgsql_admin')->table('sites')->where('id', 1)
+            ->update(['status' => 'provisioning', 'tenant_id' => Tenant::query()->where('ulid', $customer)->sole()->id]);
+    }],
     'it owns none' => [fn (string $customer) => DB::connection('pgsql_admin')->table('tenants')->where('ulid', $customer)->update(['owner_user_id' => null])],
     'it works for the platform' => [fn (string $customer, User $user) => sbRole($user, PermissionRegistry::PLATFORM_TEAM_ID)],
     'it is a member of another website' => [fn (string $customer, User $user) => sbRole($user, 1)],
@@ -735,43 +834,174 @@ it('opens step 4 for a website its own run closed, with the reason', function ()
         ->and($page->getContent())->not->toContain(route('signup.retry'));
 });
 
-it('makes one website for two browsers that came back at once', function (): void {
+it('lets only the later of two browsers that came back go on, with one website', function (): void {
     $email = spEmail();
     $customer = sbAccount($email);
     $this->travel(SignupProgress::HOURS + 1)->hours();
 
     sbReturn($email)->assertRedirect(route('signup.progress'));
-    $first = $GLOBALS['sbSession'];
+    $first = (string) $GLOBALS['sbSession'];
+    sbPage();
     $this->travel(PendingSignups::RESEND_SECONDS + 1)->seconds();
     sbReturn($email)->assertRedirect(route('signup.progress'));
-    $second = $GLOBALS['sbSession'];
+    $second = (string) $GLOBALS['sbSession'];
 
-    foreach ([[$first, 'mot'], [$second, 'hai']] as [$browser, $slug]) {
-        $GLOBALS['sbSession'] = $browser;
-        sbSend('POST', '/dang-ky/thu-lai', ['website' => '1', 'name' => 'Cơ khí Tân Phát', 'slug' => 'tanphat-'.$slug, 'type' => 'corporate']);
+    sbStandsForNobody($first);
+
+    $GLOBALS['sbSession'] = $second;
+    foreach (['mot', 'hai'] as $slug) {
+        sbSend('POST', '/dang-ky/thu-lai', ['website' => '1', 'name' => 'Cơ khí Tân Phát', 'slug' => 'tanphat-'.$slug, 'type' => 'corporate'])
+            ->assertRedirect(route('signup.progress'));
     }
-    // the first sign-up's own run, then the one of the first browser
+    // the first sign-up's own run, then the one of the later browser: its second press makes no other
     Queue::assertPushed(ProvisionSignupWebsite::class, 2);
-    expect(spJob($customer)->hostname)->toBe('tanphat-mot.platform.test');
-    // the second browser sees the run of the first
-    expect(sbText(sbPage()))->toContain('tanphat-mot.platform.test');
+    expect(spJob($customer)->hostname)->toBe('tanphat-mot.platform.test')
+        ->and(sbText(sbPage()))->toContain('tanphat-mot.platform.test');
 });
 
-it('takes a browser left at step 3 to step 4 when the account was made in another one', function (): void {
+it('gives the admin of the ready website to the browser of the newest proof alone', function (): void {
+    $email = spEmail();
+    sbAtWebsite(spProved($email));
+    sbWebsite()->assertRedirect(route('signup.progress'));
+    $customer = sbMade()['customer'];
+    $first = (string) $GLOBALS['sbSession'];
+    sbPage();
+    $this->travel(PendingSignups::RESEND_SECONDS + 1)->seconds();
+    sbReturn($email)->assertRedirect(route('signup.progress'));
+    $second = (string) $GLOBALS['sbSession'];
+    spRun(spJob($customer));
+
+    sbStandsForNobody($first);
+
+    // and the first one's try has spent nothing of the second one's
+    $GLOBALS['sbSession'] = $second;
+    sbOpensAdmin(User::query()->sole());
+});
+
+it('keeps two browsers of the same first sign-up, and the tab of step 4 after its owner signed in', function (): void {
+    $token = spProved();
+    $browsers = [];
+    foreach ([1, 2] as $n) {
+        sbAtWebsite($token);
+        sbWebsite()->assertRedirect(route('signup.progress'));
+        $browsers[] = (string) $GLOBALS['sbSession'];
+    }
+    $user = User::query()->sole();
+    spRun(spJob(sbMade()['customer']));
+
+    $GLOBALS['sbSession'] = $browsers[0];
+    sbOpensAdmin($user);
+    // as signing out does
+    $user->fresh()?->forceFill(['remember_token' => Str::random(60)])->save();
+
+    foreach ($browsers as $browser) {
+        $GLOBALS['sbSession'] = $browser;
+        expect(sbText(sbPage()))->toContain(__('signup.page.progress.ready'));
+    }
+});
+
+it('ends the browser of a sign-up once the password is reset by «Quên mật khẩu»', function (): void {
+    fakePwnedVerifier();
+    $email = spEmail();
+    sbAtWebsite(spProved($email));
+    sbWebsite()->assertRedirect(route('signup.progress'));
+    $browser = (string) $GLOBALS['sbSession'];
+    spRun(spJob(sbMade()['customer']));
+    expect(sbPage()->getContent())->toContain('action="'.route('signup.handoff').'"');
+
+    $user = User::query()->sole();
+    $link = ['token' => Password::createToken($user), 'email' => $email];
+    app(Tenancy::class)->enter(Domain::query()->where('hostname', 'tanphat.platform.test')->sole()->site_id, fn () => Livewire::withQueryParams($link)->test(ResetPassword::class)
+        ->set('password', SB_NEW_PASSWORD)->set('password_confirmation', SB_NEW_PASSWORD)
+        ->call('resetPassword')->assertHasNoErrors()->assertSet('done', true));
+
+    sbStandsForNobody($browser);
+    expect(Auth::validate(['email' => $email, 'password' => SB_NEW_PASSWORD]))->toBeTrue();
+});
+
+it('ends the browser of a return once the email is given back to the address before it', function (): void {
+    $old = spEmail();
+    $customer = sbAccount($old);
+    app(SignupProgress::class)->failed($customer, 'error');
+    $new = spEmail();
+    $user = User::query()->sole();
+    $token = DB::transaction(function () use ($user, $old, $new): ?string {
+        $user->forceFill(['email' => $new, 'email_verified_at' => now()])->save();
+
+        return app(EmailChangeReversals::class)->issue($user, $old, $new);
+    });
+    $this->travel(5)->minutes();
+    sbReturn($new)->assertRedirect(route('signup.progress'));
+    $browser = (string) $GLOBALS['sbSession'];
+    expect(sbPage()->getContent())->toContain('action="'.route('signup.retry').'"');
+
+    expect(app(EmailChangeReversals::class)->use((string) $token))->not->toBeNull()
+        ->and($user->fresh()?->email)->toBe($old);
+
+    sbStandsForNobody($browser);
+});
+
+it('changes nothing for a proof older than the account’s newest one', function (): void {
     $email = spEmail();
     $left = spProved($email);
     $this->travel(PendingSignups::RESEND_SECONDS + 1)->seconds();
-    $customer = sbAccount($email);
-    User::query()->sole()->forceFill(['password' => Hash::make(SB_NEW_PASSWORD)])->save();
-    sbSend('GET', '/dang-ky');
-    $session = app('session')->driver();
-    $session->put(SignupController::VERIFIED, $left);
-    $session->save();
+    sbAccount($email);
+    $user = User::query()->sole();
+    $user->forceFill(['password' => SB_NEW_PASSWORD, 'remember_token' => 'before'])->save();
+    SocialIdentity::query()->create(['user_id' => $user->id, 'provider' => 'google', 'sub' => 'g-1', 'email' => $email]);
+    $device = sbDevice($user->refresh());
+    $link = Password::createToken($user);
+    $before = (array) DB::table('users')->first();
 
-    sbSend('POST', '/dang-ky/website', ['name' => 'Tên khác', 'slug' => 'ten-khac', 'type' => 'corporate'])->assertStatus(303)->assertRedirect(route('signup.progress'));
+    sbAtWebsite($left);
+    sbWebsite('ten-khac')->assertStatus(303)->assertRedirect(route('signup.start'));
+
+    expect(sbMade())->toBeNull()
+        ->and(app('session')->driver()->has(SignupController::VERIFIED))->toBeFalse()
+        ->and(sbText(sbSend('GET', '/dang-ky')))->toContain(sbTakenText())
+        ->and((array) DB::table('users')->first())->toBe($before)
+        ->and(Auth::validate(['email' => $email, 'password' => SB_NEW_PASSWORD]))->toBeTrue()
+        ->and(sbSignedIn($user, $device))->toBeTrue()
+        ->and(Password::tokenExists($user, $link))->toBeTrue()
+        ->and(SocialIdentity::query()->where('user_id', $user->id)->pluck('sub')->all())->toBe(['g-1'])
+        ->and(DB::table('audit_logs')->where('action', ReopenSignup::AUDIT)->count())->toBe(0);
+    Queue::assertPushed(ProvisionSignupWebsite::class, 1);
+});
+
+it('takes a proof of the same second as the newest one or a later one, and dates the account by it', function (): void {
+    $email = spEmail();
+    sbAccount($email);
+    $newest = (int) User::query()->sole()->email_verified_at?->getTimestamp();
+    $return = fn (int $provedAt): ?array => app(ReopenSignup::class)->handle($email, ReopenSignup::BY_CODE, $provedAt, SB_NEW_PASSWORD, null);
+    $dated = fn (): ?int => User::query()->sole()->email_verified_at?->getTimestamp();
+
+    expect($return($newest - 1))->toBeNull()
+        ->and(Auth::validate(['email' => $email, 'password' => SP_PASSWORD]))->toBeTrue()
+        ->and($return($newest))->not->toBeNull()
+        ->and($dated())->toBe($newest)
+        ->and(Auth::validate(['email' => $email, 'password' => SB_NEW_PASSWORD]))->toBeTrue()
+        ->and($return($newest + 60))->not->toBeNull()
+        ->and($dated())->toBe($newest + 60)
+        ->and($return($newest + 59))->toBeNull();
+});
+
+it('takes a browser left at step 3 to step 4 when the account was made in another one by an earlier proof', function (): void {
+    $email = spEmail();
+    $earlier = spProved($email);
+    $this->travel(PendingSignups::RESEND_SECONDS + 1)->seconds();
+    $left = spProved($email);
+    $provedAt = app(PendingSignups::class)->provedAt($left);
+    $this->travel(2)->minutes();
+    // made after both proofs: what counts is when each email was proved, not when the account was made
+    $customer = (string) spComplete($earlier)->customer;
+    User::query()->sole()->forceFill(['password' => SB_NEW_PASSWORD])->save();
+
+    sbAtWebsite($left);
+    sbWebsite('ten-khac')->assertStatus(303)->assertRedirect(route('signup.progress'));
 
     expect(sbMade()['customer'] ?? null)->toBe($customer)
         ->and(sbMade()['returned'] ?? null)->toBeTrue()
+        ->and(User::query()->sole()->email_verified_at?->getTimestamp())->toBe($provedAt)
         // the password this browser's sign-up was made with
         ->and(Auth::validate(['email' => $email, 'password' => SP_PASSWORD]))->toBeTrue()
         ->and(app('session')->driver()->has(SignupController::VERIFIED))->toBeFalse();
@@ -785,23 +1015,20 @@ it('takes a browser left at step 3 to step 4 when the account was made in anothe
 
 it('counts the half hour of that link from the proof of the email, not from the return', function (): void {
     $email = spEmail();
-    $left = spProved($email);
-    $this->freezeSecond();
+    $earlier = spProved($email);
     $this->travel(PendingSignups::RESEND_SECONDS + 1)->seconds();
-    $customer = sbAccount($email);
-    $this->travel(34)->minutes();
-    sbSend('GET', '/dang-ky');
-    $session = app('session')->driver();
-    $session->put(SignupController::VERIFIED, $left);
-    $session->save();
+    $left = spProved($email);
+    $customer = (string) spComplete($earlier)->customer;
+    $this->travel(40)->minutes();
 
-    // the proof is about 40 minutes old, the sign-up itself still there
-    sbSend('POST', '/dang-ky/website', ['name' => 'Tên khác', 'slug' => 'ten-khac', 'type' => 'corporate'])->assertRedirect(route('signup.progress'));
+    // the proof is 40 minutes old, the sign-up itself still there
+    sbAtWebsite($left);
+    sbWebsite('ten-khac')->assertRedirect(route('signup.progress'));
     $made = sbMade();
     expect($made['at'])->toBe(now()->getTimestamp())
         ->and($made['at'] - $made['proved'])->toBeGreaterThanOrEqual(40 * 60)
         ->and(app(PendingSignups::class)->provedAt($left))->toBeNull();
-    // greeted as someone who came back all the same; the run queued 34 minutes ago was lost on the way
+    // greeted as someone who came back all the same; the run queued 40 minutes ago was lost on the way
     expect(sbText(sbPage()))->toContain(__('signup.page.progress.back_failed'));
 
     spRun(spJob($customer));
@@ -809,6 +1036,100 @@ it('counts the half hour of that link from the proof of the email, not from the 
         ->toContain('href="https://tanphat.platform.test/admin/login"');
     sbSend('POST', '/dang-ky/vao-quan-tri')->assertRedirect(route('signup.progress'))
         ->assertSessionHas(SignupWebsiteController::NOTICE, 'handoff_refused');
+});
+
+it('undoes a return the store of sessions does not answer, and finishes it on the next press by the same proof', function (): void {
+    $email = spEmail();
+    $customer = sbAccount($email);
+    $user = User::query()->sole();
+    $user->forceFill(['remember_token' => 'before'])->save();
+    SocialIdentity::query()->create(['user_id' => $user->id, 'provider' => 'google', 'sub' => 'g-1', 'email' => $email]);
+    $device = sbDevice($user->refresh());
+    $link = Password::createToken($user);
+    $before = (array) DB::table('users')->first();
+
+    $store = app('session.store');
+    $real = $store->getHandler();
+    // that one session cannot be ended; the browser's own go on
+    $store->setHandler(new class($real, $device) implements SessionHandlerInterface
+    {
+        public function __construct(private SessionHandlerInterface $inner, private string $stuck) {}
+
+        public function close(): bool
+        {
+            return $this->inner->close();
+        }
+
+        public function destroy(string $id): bool
+        {
+            return $id === $this->stuck ? throw new RuntimeException('the store went away') : $this->inner->destroy($id);
+        }
+
+        public function gc(int $max_lifetime): int|false
+        {
+            return $this->inner->gc($max_lifetime);
+        }
+
+        public function open(string $path, string $name): bool
+        {
+            return $this->inner->open($path, $name);
+        }
+
+        public function read(string $id): string|false
+        {
+            return $this->inner->read($id);
+        }
+
+        public function write(string $id, string $data): bool
+        {
+            return $this->inner->write($id, $data);
+        }
+    });
+    try {
+        sbReturn($email)->assertRedirect('https://signup.test/dang-ky')
+            ->assertSessionHasErrors(['code' => __('signup.page.error.check_failed')]);
+    } finally {
+        $store->setHandler($real);
+    }
+    expect((array) DB::table('users')->first())->toBe($before)
+        ->and(Auth::validate(['email' => $email, 'password' => SP_PASSWORD]))->toBeTrue()
+        ->and(Password::tokenExists($user, $link))->toBeTrue()
+        ->and(SocialIdentity::query()->pluck('sub')->all())->toBe(['g-1'])
+        ->and(sbMade())->toBeNull()
+        ->and(DB::table('audit_logs')->where('action', ReopenSignup::AUDIT)->count())->toBe(0);
+
+    $token = (string) app('session')->driver()->get(SignupController::TOKEN);
+    $provedAt = app(PendingSignups::class)->provedAt($token);
+    $this->travel(2)->minutes();
+    sbSend('POST', '/dang-ky/xac-minh', ['code' => str_split(sbCode($email)), SignupController::FORM_KEY => SignupController::formKey($token)])
+        ->assertRedirect(route('signup.progress'));
+    // by the proof of two minutes ago, not by this press
+    expect(User::query()->sole()->email_verified_at?->getTimestamp())->toBe($provedAt)
+        ->and(sbMade()['customer'] ?? null)->toBe($customer)
+        ->and(sbMade()['proved'] ?? null)->toBe($provedAt)
+        ->and($provedAt)->toBeLessThanOrEqual(now()->getTimestamp() - 120)
+        ->and(Auth::validate(['email' => $email, 'password' => SB_NEW_PASSWORD]))->toBeTrue();
+});
+
+it('opens nothing when the account’s email moved on between the look and the lock', function (): void {
+    $email = spEmail();
+    sbAccount($email);
+    $moved = spEmail();
+    $done = false;
+    DB::listen(function (QueryExecuted $query) use ($email, $moved, &$done): void {
+        if (! $done && str_contains($query->sql, 'for no key update') && str_contains($query->sql, '"owner_user_id"')) {
+            $done = true;
+            DB::connection('pgsql_admin')->table('users')->where('email', $email)->update(['email' => $moved]);
+        }
+    });
+
+    sbReturn($email)->assertRedirect('https://signup.test/dang-ky');
+
+    expect($done)->toBeTrue()
+        ->and(sbMade())->toBeNull()
+        ->and(User::query()->sole()->email)->toBe($moved)
+        ->and(Auth::validate(['email' => $moved, 'password' => SP_PASSWORD]))->toBeTrue()
+        ->and(DB::table('audit_logs')->where('action', ReopenSignup::AUDIT)->count())->toBe(0);
 });
 
 it('says to wait after many presses, and keeps what was typed', function (): void {
