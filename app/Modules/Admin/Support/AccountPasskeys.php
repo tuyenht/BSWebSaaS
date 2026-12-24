@@ -189,12 +189,13 @@ final readonly class AccountPasskeys
 
     private function tell(User $user, bool $added, string $host): void
     {
-        $user->notify((new TwoFactorDisabledNotification(
+        (new TwoFactorDisabledNotification(
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
             passkeyAdded: $added,
             host: $host,
             // on a website whose switch is on, the mail says the new passkey signs in alone
             passkeyAlone: $added && ! AdminPlane::isPlatform() && app(PasskeyFirstSwitch::class)->on(),
-        ))->forCurrentSite()->locale(app()->getLocale()));
+            // after the commit: nobody is told of a passkey change that was rolled back
+        ))->forCurrentSite()->locale(app()->getLocale())->tellAfterCommit($user);
     }
 }
