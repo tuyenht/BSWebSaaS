@@ -7,6 +7,7 @@ namespace App\Modules\Rbac\Actions;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Models\Invitation;
+use App\Modules\Rbac\Support\SentInvitationOutcome;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
@@ -34,29 +35,18 @@ final readonly class WithdrawSentInvitation
      */
     public function open(User $sender, CarbonInterface $since): Builder
     {
-        $siteId = $this->current->id();
-
-        return Invitation::query()
-            ->pending()
-            ->where('invited_by', $sender->id)
-            ->where('sent_at', '>=', $since)
-            ->whereExists(static fn (QueryBuilder $held): QueryBuilder => $held->selectRaw('1')
-                ->from('model_has_roles')
-                ->join('roles', 'roles.id', '=', 'model_has_roles.role_id')
-                ->whereNull('roles.deleted_at')
-                ->where('model_has_roles.site_id', $siteId)
-                ->where('model_has_roles.model_type', $sender->getMorphClass())
-                ->where('model_has_roles.model_id', $sender->id));
+        return $this->sent($sender, $since)->pending();
     }
 
     /**
-     * True when the link of the invitation $ulid lets nobody in any more: withdrawn now, or withdrawn or
-     * run out before (then nothing is written). False when it still waits and is not one open() allows, and
-     * when somebody accepted it: that person is a member, which no withdrawal undoes.
+     * Withdrawn when the link of the invitation $ulid lets nobody in any more: withdrawn now, or withdrawn
+     * or run out before (then nothing is written). Joined when it is one open() allowed until somebody
+     * accepted it, and that person is still a member of the website. Failed otherwise: it still waits and
+     * is not one open() allows, or it was accepted and one of the two no longer holds.
      *
      * $senderLabel names the sender on the audit row, where nobody is signed in to be named.
      */
-    public function handle(User $sender, string $senderLabel, string $ulid, CarbonInterface $since): bool
+    public function handle(User $sender, string $senderLabel, string $ulid, CarbonInterface $since): SentInvitationOutcome
     {
         // One statement asks and writes: an acceptance that commits first leaves nothing to withdraw.
         $withdrawn = $this->open($sender, $since)->where('ulid', $ulid)->update(['revoked_at' => now()]) === 1;
@@ -64,7 +54,11 @@ final readonly class WithdrawSentInvitation
         $invitation = Invitation::query()->where('ulid', $ulid)
             ->first(['id', 'site_id', 'email', 'expires_at', 'accepted_at', 'revoked_at']);
         if (! $withdrawn || $invitation === null) {
-            return $invitation === null || ($invitation->accepted_at === null && ! $invitation->isPending());
+            return match (true) {
+                $invitation === null => SentInvitationOutcome::Withdrawn,
+                $invitation->accepted_at !== null => $this->letIn($sender, $ulid, $since) ? SentInvitationOutcome::Joined : SentInvitationOutcome::Failed,
+                default => $invitation->isPending() ? SentInvitationOutcome::Failed : SentInvitationOutcome::Withdrawn,
+            };
         }
 
         Audit::recordInTransaction('rbac.invitation.revoked', [   // on record or not at all: nobody is signed in
@@ -75,6 +69,42 @@ final readonly class WithdrawSentInvitation
             'meta' => ['email' => $invitation->email, 'via' => 'account_taken_back'],
         ]);
 
-        return true;
+        return SentInvitationOutcome::Withdrawn;
+    }
+
+    /** Whether the invitation $ulid, sent by $sender as in open(), let somebody in who is still a member. */
+    private function letIn(User $sender, string $ulid, CarbonInterface $since): bool
+    {
+        return $this->sent($sender, $since)
+            ->where('ulid', $ulid)
+            ->whereNotNull('accepted_at')
+            ->whereExists(fn (QueryBuilder $held): QueryBuilder => $this->roleHeld($held, $sender->getMorphClass())
+                ->whereColumn('model_has_roles.model_id', 'invitations.accepted_user_id'))
+            ->exists();
+    }
+
+    /**
+     * What open() describes, answered or not.
+     *
+     * @return Builder<Invitation>
+     */
+    private function sent(User $sender, CarbonInterface $since): Builder
+    {
+        return Invitation::query()
+            ->where('invited_by', $sender->id)
+            ->where('sent_at', '>=', $since)
+            ->whereExists(fn (QueryBuilder $held): QueryBuilder => $this->roleHeld($held, $sender->getMorphClass())
+                ->where('model_has_roles.model_id', $sender->id));
+    }
+
+    /** The roles accounts hold on the current website, those in the trash left out. */
+    private function roleHeld(QueryBuilder $held, string $accounts): QueryBuilder
+    {
+        return $held->selectRaw('1')
+            ->from('model_has_roles')
+            ->join('roles', 'roles.id', '=', 'model_has_roles.role_id')
+            ->whereNull('roles.deleted_at')
+            ->where('model_has_roles.site_id', $this->current->id())
+            ->where('model_has_roles.model_type', $accounts);
     }
 }

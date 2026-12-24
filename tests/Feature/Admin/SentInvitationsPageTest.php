@@ -12,6 +12,7 @@ use App\Modules\Rbac\Models\Invitation;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Rbac\Support\SentInvitationOutcome;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -136,6 +137,31 @@ function siRemoveRole(User $user, int $site): void
     DB::connection('pgsql_admin')->table('model_has_roles')->where('site_id', $site)->where('model_id', $user->id)->delete();
 }
 
+/** Somebody accepts the invitation of website 1 that $row is: they are a member there now. */
+function siAccepted(object $row): User
+{
+    $member = siPerson('ngoc', 1);
+    $row->update(['accepted_at' => now(), 'accepted_user_id' => $member->id]);
+
+    return $member;
+}
+
+/** $count invitations $sender sent on $site, one a minute, the newest $newest minutes ago: «{$name}1» is the newest. */
+function siMany(int $site, User $sender, string $name, int $count, int $newest = 0): void
+{
+    DB::connection('pgsql_admin')->table('invitations')->insert(array_map(static fn (int $i): array => [
+        'ulid' => (string) Str::ulid(), 'site_id' => $site, 'email' => "{$name}{$i}@{$name}{$i}.example.com",
+        'token_hash' => hash('sha256', $name.$i.'-'.$site), 'invited_by' => $sender->id, 'sent_at' => now()->subMinutes($newest + $i - 1),
+        'expires_at' => now()->addDays(7), 'created_at' => now(), 'updated_at' => now(),
+    ], range(1, $count)));
+}
+
+/** The page of $token's link, opened (again) in this browser. */
+function siOpen(string $token): mixed
+{
+    return Livewire::withQueryParams(['token' => $token])->test(NotMe::class);
+}
+
 function siTrashRole(User $user, int $site): void
 {
     $admin = DB::connection('pgsql_admin');
@@ -201,6 +227,39 @@ it('shows three and opens the rest in place', function (): void {
         ->and(preg_match_all('/class="rp-inv-row"[^>]*x-show="all"/', $html))->toBe(2);
 });
 
+it('gives the exact number up to the most it lists', function (): void {
+    $user = siPerson('quan', 1);
+    siMany(1, $user, 'k', SentInvitations::ROWS);
+
+    siTakenBack($user)->assertCount('invitations', 100)->assertSet('moreInvitations', false)
+        ->assertSee('Tài khoản này có 100 lời mời thành viên đang chờ')
+        ->assertDontSee('hơn 100')->assertDontSee('Trang chỉ liệt kê');
+});
+
+it('says there are more than it lists, lists the newest of every website, and the rest once reloaded', function (): void {
+    $user = siPerson('quan', 1, 2);
+    // the website read first has the older ones: its 60th is the 101st of all
+    siMany(1, $user, 'a', 60, newest: 41);
+    siMany(2, $user, 'b', 41);
+    $link = siResetLink(siBlock(siMoved($user)));
+
+    $page = siResetPage($link)->assertCount('invitations', 100)->assertSet('moreInvitations', true)
+        ->assertSee('Tài khoản này có hơn 100 lời mời thành viên đang chờ')
+        ->assertDontSee('có 101')
+        ->assertSeeInOrder(['</ul>', 'Trang chỉ liệt kê 100 lời mời gửi gần nhất. Hủy xong, tải lại trang để xem các lời mời còn lại.', 'Xem thêm 97 lời mời'], false);
+    $sites = array_count_values(array_column($page->get('invitations'), 'site'));
+    expect($sites)->toBe(['B' => 41, 'A' => 59])
+        ->and(siListed($page)[0])->toEndWith('@b1.example.com')
+        ->and(siListed($page)[99])->toEndWith('@a59.example.com')
+        ->and((string) $page->html())->not->toContain('a60.example.com');
+
+    $page->call('withdrawInvitation', $page->get('invitations.0.ulid'))->assertSet('invitations.0.state', 'withdrawn')
+        ->assertSee('hơn 100');
+    $again = siResetPage($link)->assertCount('invitations', 100)->assertSet('moreInvitations', false)
+        ->assertSee('Tài khoản này có 100 lời mời')->assertDontSee('Trang chỉ liệt kê');
+    expect(siListed($again)[99])->toEndWith('@a60.example.com');
+});
+
 // ── withdrawing ─────────────────────────────────────────────────────────────────────────
 it('withdraws one, on record in its own website, and keeps its row in place', function (): void {
     $user = siPerson('quan', 1, 2);
@@ -236,9 +295,76 @@ it('asks again as it writes: one that may not be withdrawn any more stays, and t
     'another member sent it again' => [fn (User $user, $row) => $row->update(['invited_by' => siPerson('khac', 1)->id])],
     'the account left the website' => [fn (User $user) => siRemoveRole($user, 1)],
     'the account\'s role there went to the trash' => [fn (User $user) => siTrashRole($user, 1)],
-    'somebody accepted it' => [fn (User $user, $row) => $row->update(['accepted_at' => now()->subSeconds(5)])],
+    'somebody accepted it, and their account is gone' => [fn (User $user, $row) => $row->update(['accepted_at' => now()->subSeconds(5)])],
+    'somebody accepted it, and was removed from the website again' => [fn (User $user, $row) => siRemoveRole(siAccepted($row), 1)],
+    'somebody accepted it, and is on another website alone' => [fn (User $user, $row) => $row->update(['accepted_at' => now(), 'accepted_user_id' => siPerson('ngoc', 2)->id])],
+    'somebody accepted it, and their role is in the trash' => [function (User $user, $row): void {
+        $ngoc = siPerson('ngoc');
+        $row->update(['accepted_at' => now(), 'accepted_user_id' => $ngoc->id]);
+        app(Tenancy::class)->enter(1, fn () => grantRole($ngoc, 'viewer', ['entries.view']));
+        siTrashRole($ngoc, 1);
+    }],
+    'another member sent it again, and it was accepted' => [function (User $user, $row): void {
+        siAccepted($row);
+        $row->update(['invited_by' => siPerson('khac', 1)->id]);
+    }],
+    'it was accepted, and the account left the website' => [function (User $user, $row): void {
+        siAccepted($row);
+        siRemoveRole($user, 1);
+    }],
     'it was sent before the line' => [fn (User $user, $row) => $row->update(['sent_at' => now()->subHours(EmailChangeReversals::LOOKBACK_HOURS)->subSecond()])],
 ]);
+
+it('says who accepted before the press and is a member now, and offers no button for them', function (): void {
+    $user = siPerson('quan', 1);
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['name' => '<b>An</b> Vinh']);
+    $ulid = siInvite(1, $user, 'ngoc@khach.example.com');
+    $page = siTakenBack($user);
+    siAccepted(DB::connection('pgsql_admin')->table('invitations')->where('ulid', $ulid));
+    $before = (array) siRow($ulid);
+
+    $page->call('withdrawInvitation', $ulid)->assertSet('invitations.0.state', 'joined')
+        ->assertSee('ng***@khach.example.com đã nhận lời mời và đã là thành viên <b>An</b> Vinh, nên không còn lời mời để hủy. Không phải người bạn mời: đăng nhập vào website đó rồi gỡ họ ở «Thành viên».')
+        ->assertDontSeeHtml('<b>An</b>')
+        ->assertSeeHtml('<p class="rp-inv-note" role="status" id="inv-'.$ulid.'" tabindex="-1">')
+        ->assertDispatched('auth-focus', field: 'inv-'.$ulid)
+        ->assertDontSeeHtml('class="rp-inv-btn"')->assertDontSee('Chưa hủy được lời mời này')
+        ->assertDontSee('ngoc@');
+
+    // the row has no button any more, and a press made up for it changes nothing
+    $page->call('withdrawInvitation', $ulid)->assertSet('invitations.0.state', 'joined');
+    expect((array) siRow($ulid))->toBe($before)
+        ->and(AuditLog::query()->where('action', 'rbac.invitation.revoked')->count())->toBe(0);
+});
+
+it('says it on the website the invitation is on, whichever website the page is on', function (): void {
+    $user = siPerson('quan', 1, 2);
+    $ulid = siInvite(2, $user, 'kevin@khach.example.com');
+    $token = siMoved($user);
+
+    app(Tenancy::class)->enter(1, function () use ($token, $ulid): void {
+        $page = siResetPage(siResetLink(siBlock($token)))->assertCount('invitations', 1);
+        $kevin = User::factory()->create(['email' => 'kevin@sentinv.example.com']);
+        $admin = DB::connection('pgsql_admin');
+        $admin->table('invitations')->where('ulid', $ulid)->update(['accepted_at' => now(), 'accepted_user_id' => $kevin->id]);
+        $role = $admin->table('roles')->where('site_id', 2)->where('name', 'editor')->value('id');
+        $admin->table('model_has_roles')->insert(['site_id' => 2, 'role_id' => $role, 'model_type' => $kevin->getMorphClass(), 'model_id' => $kevin->id]);
+
+        $page->call('withdrawInvitation', $ulid)->assertSet('invitations.0.state', 'joined')->assertSee('đã là thành viên B, nên');
+        expect(app(CurrentSite::class)->id())->toBe(1);
+    });
+});
+
+it('tells nobody that an invitation another person sent was accepted', function (): void {
+    $user = siPerson('quan', 1);
+    siInvite(1, $user, 'a@khach.example.com');
+    $page = siTakenBack($user);
+    $theirs = siInvite(1, siPerson('khac', 1), 'ngoc@khach.example.com');
+    siAccepted(DB::connection('pgsql_admin')->table('invitations')->where('ulid', $theirs));
+
+    $page->call('withdrawInvitation', $theirs)->assertSet('invitations.0.state', 'waiting')->assertDontSee('đã nhận lời mời');
+    expect(app(SentInvitations::class)->withdraw($theirs))->toBe(SentInvitationOutcome::Failed);
+});
 
 it('writes nothing over one whose link had stopped working, and answers that it is gone', function (array $now): void {
     $user = siPerson('quan', 1);
@@ -265,7 +391,7 @@ it('touches no invitation it did not list, and does not say it withdrew one', fu
 
     foreach ([$others, $later, (string) Str::ulid(), "' or 1=1"] as $ulid) {
         $page->call('withdrawInvitation', $ulid)->assertSet('invitations.0.state', 'waiting');
-        expect(app(SentInvitations::class)->withdraw($ulid))->toBeFalse();
+        expect(app(SentInvitations::class)->withdraw($ulid))->toBe(SentInvitationOutcome::Failed);
     }
     expect(DB::connection('pgsql_admin')->table('invitations')->whereNotNull('revoked_at')->count())->toBe(0);
 });
@@ -294,8 +420,8 @@ it('gives the right to the browser that took the account back, for a while, and 
     // the page still open has every row and its state, and may do nothing with them
     $page->call('withdrawInvitation', $ulid);
     expect(siRow($ulid)->revoked_at)->toBeNull()
-        ->and(app(SentInvitations::class)->withdraw($ulid))->toBeFalse()
-        ->and(app(SentInvitations::class)->list())->toBe([]);
+        ->and(app(SentInvitations::class)->withdraw($ulid))->toBe(SentInvitationOutcome::Failed)
+        ->and(app(SentInvitations::class)->list())->toBe(['rows' => [], 'more' => false]);
 })->with([
     'another browser' => [fn () => session()->invalidate()],
     'the time is up' => [fn () => test()->travel(SentInvitations::MINUTES)->minutes()],
@@ -377,6 +503,64 @@ it('lists them under the support box when the address could not go back, the way
         ->and(AuditLog::query()->where('action', 'rbac.invitation.revoked')->sole()->actor_label)->toBe('nguoila@sentinv.example.com');
 })->with(['address_taken', 'staff_without_app']);
 
+it('lists them to someone who is no longer a member of this website, with no way to sign in there', function (): void {
+    $user = siPerson('quan', 2);
+    $ulid = siInvite(2, $user, 'kevin@khach.example.com');
+    $token = siMoved($user);
+
+    app(Tenancy::class)->enter(1, function () use ($token, $ulid): void {
+        siBlock($token)->assertSet('state', 'set_elsewhere')->assertNoRedirect()
+            ->assertSeeInOrder(['Đã chặn xong', 'Tài khoản này có 1 lời mời thành viên đang chờ', 'B · nhóm', 'Hủy lời mời'])
+            ->assertDontSee('Về trang đăng nhập')
+            ->call('withdrawInvitation', $ulid)->assertSet('invitations.0.state', 'withdrawn');
+    });
+    expect(siRow($ulid)->revoked_at)->not->toBeNull()
+        ->and(AuditLog::query()->where('action', 'rbac.invitation.revoked')->sole()->actor_label)->toBe('quan@sentinv.example.com');
+});
+
+it('shows the page again on a reload, with what still waits, though the link is used', function (?int $here, string $state): void {
+    $user = siPerson('quan', 2);
+    $gone = siInvite(2, $user, 'kevin@khach.example.com');
+    siInvite(2, $user, 'ngoc@khach.example.com', now()->subMinute());
+    $token = siMoved($user);
+    if ($state === 'address_taken') {
+        siPerson('quan');
+    }
+
+    $pages = function () use ($token, $gone, $state): void {
+        siBlock($token)->assertSet('state', $state)->assertCount('invitations', 2)->call('withdrawInvitation', $gone);
+        $page = siOpen($token)->assertSet('state', $state)->assertSet('token', '')
+            ->assertSee('Đã chặn tài khoản')->assertSee('qu***@sentinv.example.com')->assertDontSee('Liên kết này không còn dùng được');
+        expect(siListed($page))->toBe(['ng***@khach.example.com']);
+        // it can only show: the change is undone already
+        $page->call('block')->assertSet('state', $state)->assertNoRedirect();
+        siOpen(str_repeat('a', 64))->assertSet('state', 'dead')->assertSet('invitations', []);
+    };
+    $here === null ? $pages() : app(Tenancy::class)->enter($here, $pages);
+})->with([
+    'the address is somebody else\'s' => [null, 'address_taken'],
+    'no longer a member of this website' => [1, 'set_elsewhere'],
+]);
+
+it('calls the link dead again once the right is over', function (Closure $ends): void {
+    $user = siPerson('quan', 1);
+    siInvite(1, $user, 'ngoc@khach.example.com');
+    $token = siMoved($user);
+    siPerson('quan');
+    siBlock($token)->assertSet('state', 'address_taken');
+    $ends($user);
+
+    siOpen($token)->assertSet('state', 'dead')->assertSet('invitations', [])->assertDontSee('sentinv.example.com');
+})->with([
+    'another browser' => [fn () => session()->invalidate()],
+    'the time is up' => [fn () => test()->travel(SentInvitations::MINUTES)->minutes()],
+    'the account has another password' => [fn (User $user) => $user->fresh()->forceFill(['password' => Hash::make(SI_PASSWORD)])->save()],
+    'somebody signed in here' => [function (): void {
+        Auth::login(siPerson('khac', 1));
+        Auth::logoutCurrentDevice();
+    }],
+]);
+
 it('leaves the way to sign in out where this website\'s sign-in page does not open', function (bool $invited): void {
     $user = siPerson('quan', 1);
     if ($invited) {
@@ -402,7 +586,7 @@ it('keeps what one page lists when another page of the browser could not read it
         }
     });
 
-    expect(app(SentInvitations::class)->list())->toBe([])->and($fails)->toBeFalse();
+    expect(app(SentInvitations::class)->list())->toBe(['rows' => [], 'more' => false])->and($fails)->toBeFalse();
     $page->call('withdrawInvitation', $ulid)->assertSet('invitations.0.state', 'withdrawn');
     expect(siRow($ulid)->revoked_at)->not->toBeNull();
 });
@@ -412,8 +596,8 @@ it('says it is gone in a page opened before another page withdrew it', function 
     $ulid = siInvite(1, $user, 'ngoc@khach.example.com');
     $page = siTakenBack($user);
 
-    expect(app(SentInvitations::class)->withdraw($ulid))->toBeTrue()
-        ->and(app(SentInvitations::class)->list())->toBe([]);
+    expect(app(SentInvitations::class)->withdraw($ulid))->toBe(SentInvitationOutcome::Withdrawn)
+        ->and(app(SentInvitations::class)->list())->toBe(['rows' => [], 'more' => false]);
     $page->call('withdrawInvitation', $ulid)->assertSet('invitations.0.state', 'withdrawn');
     expect(AuditLog::query()->where('action', 'rbac.invitation.revoked')->count())->toBe(1);
 });

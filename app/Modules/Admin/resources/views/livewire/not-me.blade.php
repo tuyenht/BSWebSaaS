@@ -38,6 +38,9 @@
         <x-bs-admin::auth-alert tone="success" icon="ri-checkbox-circle" :head="__('auth.not_me_kept_head')">{{ __('auth.not_me_kept_text') }}</x-bs-admin::auth-alert>
     @elseif ($state === 'set_elsewhere')
         <x-bs-admin::auth-alert tone="success" icon="ri-shield-check" :head="__('auth.not_me_done_head')">{{ __('auth.not_me_elsewhere_text', ['email' => $oldAddress]) }}</x-bs-admin::auth-alert>
+        @if ($invitations !== [])
+            @include('admin::livewire.partials.sent-invitations', ['back' => null])
+        @endif
     @elseif ($state === 'dead')
         @php([$before, $after] = [...explode(':old', __('auth.not_me_dead_step_forgot'), 2), ''])
         <x-bs-admin::auth-alert tone="warn" icon="ri-link-unlink-m" :head="__('auth.not_me_dead_head')">{{ __('auth.not_me_dead_text', ['hours' => $hours]) }}</x-bs-admin::auth-alert>

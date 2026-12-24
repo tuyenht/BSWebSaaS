@@ -9,6 +9,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Actions\WithdrawSentInvitation;
 use App\Modules\Rbac\Models\Invitation;
 use App\Modules\Rbac\Models\Role;
+use App\Modules\Rbac\Support\SentInvitationOutcome;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ConcurrencyError;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -67,8 +68,13 @@ final readonly class SentInvitations
         private WithdrawSentInvitation $withdrawal,
     ) {}
 
-    /** Give this browser the right over the account $result took back. Called in its new session. */
-    public function open(EmailReversalResult $result): void
+    /**
+     * Give this browser the right over the account $result took back. Called in its new session. $page is
+     * what the page that asked needs to be drawn again when it is reloaded; it lasts as long as the right.
+     *
+     * @param  array<string, string>  $page
+     */
+    public function open(EmailReversalResult $result, array $page = []): void
     {
         session()->put(self::GRANT, [
             'user' => $result->user->id,
@@ -79,7 +85,18 @@ final readonly class SentInvitations
             'until' => now()->addMinutes(self::MINUTES)->getTimestamp(),
             // the website of each invitation listed, by its ulid; no other one can be withdrawn
             'listed' => [],
+            'page' => $page,
         ]);
+    }
+
+    /**
+     * The $page open() was given; [] without the right.
+     *
+     * @return array<array-key, mixed>
+     */
+    public function page(): array
+    {
+        return $this->account()['page'] ?? [];
     }
 
     /** End the right in this browser. */
@@ -89,25 +106,27 @@ final readonly class SentInvitations
     }
 
     /**
-     * What the account sent that still waits for an answer, last sent first; [] without the right, or
-     * when it is over another account than the one signing in with $email (null: whichever it is). A
-     * failed read is reported and lists nothing: it must not stop the person from setting a password.
+     * What the account sent that still waits for an answer, last sent first, and whether there is more than
+     * is listed (one row past ROWS is read to know). No rows without the right, or when it is over another
+     * account than the one signing in with $email (null: whichever it is). A failed read is reported and
+     * lists nothing: it must not stop the person from setting a password.
      *
-     * @return list<array{ulid: string, email: string, site: string, groups: list<array{name: string, system: bool}>, at: string, state: string}>
+     * @return array{rows: list<array{ulid: string, email: string, site: string, groups: list<array{name: string, system: bool}>, at: string, state: string}>, more: bool}
      */
     public function list(?string $email = null): array
     {
         $account = $this->account();
         if ($account === null || ($email !== null && Str::lower($account['user']->email) !== Str::lower($email))) {
-            return [];
+            return ['rows' => [], 'more' => false];
         }
 
         $found = $this->reported(null, fn (): array => $this->visiting(fn (): array => $this->sentBy($account['user'], $account['since'])));
         if ($found === null) {
-            return [];   // what an earlier page of this browser lists stays withdrawable
+            return ['rows' => [], 'more' => false];   // what an earlier page of this browser lists stays withdrawable
         }
         usort($found, static fn (array $a, array $b): int => [$b['sent'], $b['row']['ulid']] <=> [$a['sent'], $a['row']['ulid']]);
-        if (count($found) > self::ROWS) {
+        $more = count($found) > self::ROWS;
+        if ($more) {
             Log::notice('An account taken back sent more invitations than its page lists.', ['user_id' => $account['user']->id, 'listed' => self::ROWS]);
         }
         $found = array_slice($found, 0, self::ROWS);
@@ -119,34 +138,34 @@ final readonly class SentInvitations
         // with those an earlier page of this browser lists, so its rows still answer; each press asks anew
         session()->put(self::GRANT.'.listed', $listed + $account['listed']);
 
-        return array_column($found, 'row');
+        return ['rows' => array_column($found, 'row'), 'more' => $more];
     }
 
     /**
-     * Withdraw the invitation $ulid. True when its link lets nobody in any more; false when it could not
-     * be withdrawn or somebody accepted it, for one list() never gave this browser, and without the right.
+     * Withdraw the invitation $ulid (WithdrawSentInvitation::handle()). Failed as well when it could not be
+     * written, for one list() never gave this browser, and without the right.
      */
-    public function withdraw(string $ulid): bool
+    public function withdraw(string $ulid): SentInvitationOutcome
     {
         $account = $this->account();
         if ($account === null) {
-            return false;
+            return SentInvitationOutcome::Failed;
         }
         $siteId = $account['listed'][$ulid] ?? null;
         if (! is_int($siteId)) {
-            return false;
+            return SentInvitationOutcome::Failed;
         }
 
-        return $this->reported(false, fn (): bool => $this->visiting(fn (): bool => $this->tenancy->enter(
+        return $this->reported(SentInvitationOutcome::Failed, fn (): SentInvitationOutcome => $this->visiting(fn (): SentInvitationOutcome => $this->tenancy->enter(
             $siteId,
-            fn (): bool => $this->withdrawal->handle($account['user'], $account['label'], $ulid, $account['since']),
+            fn (): SentInvitationOutcome => $this->withdrawal->handle($account['user'], $account['label'], $ulid, $account['since']),
         )));
     }
 
     /**
      * The account this browser holds the right over, while it lasts.
      *
-     * @return array{user: User, label: string, since: CarbonImmutable, listed: array<array-key, mixed>}|null
+     * @return array{user: User, label: string, since: CarbonImmutable, listed: array<array-key, mixed>, page: array<array-key, mixed>}|null
      */
     private function account(): ?array
     {
@@ -166,6 +185,7 @@ final readonly class SentInvitations
                 CarbonImmutable::createFromTimestamp(Cast::int($grant['changed_at'] ?? null)),
             )),
             'listed' => is_array($grant['listed'] ?? null) ? $grant['listed'] : [],
+            'page' => is_array($grant['page'] ?? null) ? $grant['page'] : [],
         ];
     }
 

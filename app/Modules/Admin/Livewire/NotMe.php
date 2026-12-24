@@ -47,9 +47,10 @@ use Throwable;
  * password is set in a clean browser; opening the page, «Đúng là tôi đổi» and a dead link leave it alone.
  *
  * That press also lets this browser withdraw the invitations the account sent around the change, for a
- * short while (SentInvitations): below the new password on the reset page, or here when the address could
- * not go back. Someone who is no longer a member of this website gets no such list (none is drawn); what
- * the account sent on its other websites is for their administrators to withdraw.
+ * short while (SentInvitations): below the new password on the reset page, or here where the page stays
+ * (the address could not go back, or the person is no longer a member of this website; the account's other
+ * websites are listed either way). For that while, and in that browser alone, reloading the page shows the
+ * same again with what still waits, though the link is used: the list may be longer than one page holds.
  */
 #[Layout('admin::layouts.auth')]
 final class NotMe extends Component
@@ -92,9 +93,23 @@ final class NotMe extends Component
             $this->oldAddress = ResetPassword::masked($change->old_email);
             $this->newAddress = ResetPassword::masked($change->new_email);
             $this->changedAt = app(SiteTime::class)->forDisplay($change->changed_at)?->format('H:i d/m/Y') ?? '';
+        } else {
+            $this->showAgain($token);
         }
         // a screen reader hears what this page is before anything else
         $this->focusField('rp-h');
+    }
+
+    /** The page the press on this very link left in this browser, while it may still withdraw invitations. */
+    private function showAgain(string $token): void
+    {
+        $page = app(SentInvitations::class)->page();
+        if (! hash_equals(Cast::string($page['link'] ?? null), hash('sha256', $token))) {
+            return;
+        }
+        $this->state = Cast::string($page['state'] ?? null);
+        $this->oldAddress = Cast::string($page['old'] ?? null);
+        $this->listInvitations();
     }
 
     /** «Chặn và lấy lại tài khoản». */
@@ -113,6 +128,7 @@ final class NotMe extends Component
 
         // the reset page opens on the host account links are built on; without one the link stays unused
         $result = AdminPlane::hasAccountHost() ? app(EmailChangeReversals::class)->use($this->token) : null;
+        $link = hash('sha256', $this->token);
         $this->token = '';
         if ($result !== null) {
             $this->endSignInHere();
@@ -133,9 +149,9 @@ final class NotMe extends Component
             $restored => 'set_elsewhere',
             default => $result->outcome->value,
         };
-        if ($result !== null && ! $restored) {
-            app(SentInvitations::class)->open($result);
-            $this->invitations = app(SentInvitations::class)->list();
+        if ($result !== null) {
+            app(SentInvitations::class)->open($result, ['link' => $link, 'state' => $this->state, 'old' => $this->oldAddress]);
+            $this->listInvitations();
         }
         $this->focusField('rp-h');
 

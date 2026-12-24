@@ -1,12 +1,17 @@
 {{-- Board c-dat-lai-mat-khau, «lời mời thành viên đang chờ»: what the account sent, to withdraw. The first
-     three rows, then «Xem thêm» opens the rest in place. A row keeps its place once withdrawn. The button
-     is busy, never disabled, while it works: a disabled one would drop the focus.
-     $invitations: SentInvitations::list() · $back: the sign-in address, for the pages that end here. --}}
+     three rows, then «Xem thêm» opens the rest in place. A row keeps its place once withdrawn, or once it
+     turns out the person accepted first. The button is busy, never disabled, while it works: a disabled one
+     would drop the focus.
+     $invitations, $moreInvitations: SentInvitations::list() · $back: the sign-in address, for the pages that end here. --}}
 @php
     $total = count($invitations);
 @endphp
 <section class="rp-inv" aria-labelledby="rp-inv-h" x-data="{ all: false }" wire:key="rp-inv">
-    <b id="rp-inv-h"><x-bs-admin::icon name="ri-user-shared" /><span>{{ $total === 1 ? __('auth.not_me_inv_one') : __('auth.not_me_inv_n', ['n' => $total]) }}</span></b>
+    <b id="rp-inv-h"><x-bs-admin::icon name="ri-user-shared" /><span>{{ match (true) {
+        $moreInvitations => __('auth.not_me_inv_over', ['n' => $total]),
+        $total === 1 => __('auth.not_me_inv_one'),
+        default => __('auth.not_me_inv_n', ['n' => $total]),
+    } }}</span></b>
     <p class="rp-hint">{{ __('auth.not_me_inv_hint', ['hours' => \App\Modules\Admin\Support\EmailChangeReversals::LOOKBACK_HOURS]) }}</p>
     <ul class="rp-inv-list" x-ref="rows">
         @foreach ($invitations as $row)
@@ -21,6 +26,8 @@
                     : __('auth.not_me_inv_meta', ['site' => $row['site'], 'groups' => $groups, 'at' => $row['at']]) }}</small></div>
                 @if ($row['state'] === 'withdrawn')
                     <p class="rp-inv-ok" role="status" id="inv-{{ $row['ulid'] }}" tabindex="-1"><x-bs-admin::icon name="ri-checkbox-circle" /><span>{{ __('admin.members.inv_revoked', ['email' => $row['email']]) }}</span></p>
+                @elseif ($row['state'] === 'joined')
+                    <p class="rp-inv-note" role="status" id="inv-{{ $row['ulid'] }}" tabindex="-1"><x-bs-admin::icon name="ri-user-follow" /><span>{{ __('auth.not_me_inv_joined', ['email' => $row['email'], 'site' => $row['site']]) }}</span></p>
                 @else
                     <button type="button" class="rp-inv-btn" aria-busy="false" wire:click="{{ $press }}" wire:target="{{ $press }}" wire:loading.attr="aria-busy"
                             aria-label="{{ __($again ? 'auth.not_me_inv_retry_aria' : 'auth.not_me_inv_cancel_aria', ['email' => $row['email']]) }}">
@@ -38,6 +45,9 @@
             </li>
         @endforeach
     </ul>
+    @if ($moreInvitations)
+        <p class="rp-hint">{{ __('auth.not_me_inv_cut', ['n' => $total]) }}</p>
+    @endif
     @if ($total > 3)
         <button type="button" class="rp-alt" aria-expanded="false" x-show="!all"
                 x-on:click="all = true; $nextTick(() => $refs.rows.children[3]?.querySelector('button')?.focus())"><x-bs-admin::icon name="ri-arrow-down-s" />{{ __('auth.not_me_inv_more', ['n' => $total - 3]) }}</button>

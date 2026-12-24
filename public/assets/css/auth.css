@@ -1667,6 +1667,7 @@ label.text-base {
 }
 
 .rp-inv-ok,
+.rp-inv-note,
 .rp-inv-err {
   flex: 1 1 100%;
   display: flex;
@@ -1681,11 +1682,16 @@ label.text-base {
   color: #166534;
 }
 
+.rp-inv-note {
+  color: #92400e;
+}
+
 .rp-inv-err {
   color: #b91c1c;
 }
 
 .rp-inv-ok svg,
+.rp-inv-note svg,
 .rp-inv-err svg {
   width: 1.3em;
   height: 1.3em;
@@ -1693,7 +1699,8 @@ label.text-base {
 }
 
 /* The line takes the cursor when it replaces the pressed button (read by a screen reader). */
-.rp-inv-ok:focus {
+.rp-inv-ok:focus,
+.rp-inv-note:focus {
   outline: none;
 }
 

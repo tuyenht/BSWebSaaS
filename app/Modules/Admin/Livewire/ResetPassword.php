@@ -158,7 +158,7 @@ final class ResetPassword extends Component
         $this->takenBack = $this->linkValid && is_string($takenBack) && hash_equals($takenBack, hash('sha256', $this->token));
 
         if ($this->linkValid) {
-            $this->invitations = app(SentInvitations::class)->list($this->email);
+            $this->listInvitations($this->email);
         }
 
         if ($this->takenBack) {
