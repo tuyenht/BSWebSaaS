@@ -14,12 +14,18 @@ use App\Modules\Rbac\Models\Permission;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Shared\Contracts\EdgeCache;
+use App\Modules\Shared\Support\EdgePurgeAnswer;
 use App\Modules\Shared\Support\SiteSearchWords;
 use App\Modules\Storefront\EdgeCache\EdgeCachePurges;
+use App\Modules\Storefront\EdgeCache\EdgePurgeLine;
+use App\Modules\Storefront\EdgeCache\EdgePurgePace;
+use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Bus\UniqueLock;
 use Illuminate\Contracts\Validation\UncompromisedVerifier;
 use Illuminate\Http\Request;
 use Illuminate\Mail\Transport\ArrayTransport;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
@@ -741,6 +747,7 @@ function forgetContactClicks(): void
 | Edge cache recorder
 |--------------------------------------------------------------------------
 | Records every purge instead of calling an edge (Cloudflare); a.test / b.test sit in its zone.
+| With $hostsAccepted false it can take no purge by host now, as when its rate is used up.
 */
 function edgeCacheRecorder(bool $hostsAccepted = true): object
 {
@@ -751,11 +758,11 @@ function edgeCacheRecorder(bool $hostsAccepted = true): object
 
         public function __construct(private bool $hostsAccepted) {}
 
-        public function purgeHosts(array $hosts): bool
+        public function purgeHosts(array $hosts): EdgePurgeAnswer
         {
             $this->calls[] = ['hosts', $hosts];
 
-            return $this->hostsAccepted;
+            return $this->hostsAccepted ? EdgePurgeAnswer::Done : EdgePurgeAnswer::NotNow;
         }
 
         public function purgeUrls(array $urls): bool
@@ -765,6 +772,7 @@ function edgeCacheRecorder(bool $hostsAccepted = true): object
             return true;
         }
     };
+    forgetEdgePurgeLine();
     app()->instance(EdgeCache::class, $fake);
     app()->forgetInstance(EdgeCachePurges::class); // built with the null driver during the seeding
     config(['tenancy.base_domains' => ['test']]);   // a.test / b.test sit in the purged zone
@@ -791,6 +799,36 @@ function stageSecondStep(User $user, ?string $host = null): void
         app()->instance('request', Request::create("http://{$host}/"));
     }
     PassedFirstStep::begin($user);
+}
+
+/**
+ * Has $work happen, committed, at the worst moment: once, on a second connection (the default one
+ * meanwhile), right before the app connection next locks a member's row. The closure returned says
+ * whether that moment came.
+ */
+function justBeforeMemberLock(Closure $work): Closure
+{
+    $done = false;
+    DB::connection('pgsql')->beforeExecuting(function (string $sql) use ($work, &$done): void {
+        if ($done || preg_match('/ from "users" where .* for update$/', $sql) !== 1) {
+            return;
+        }
+        $done = true;
+        $default = DB::getDefaultConnection();
+        DB::setDefaultConnection('pgsql_admin');
+        // never waits forever on a row the app connection already holds
+        DB::statement("set lock_timeout = '3s'");
+        try {
+            $work();
+        } finally {
+            DB::statement('reset lock_timeout');
+            DB::setDefaultConnection($default);
+        }
+    });
+
+    return static function () use (&$done): bool {
+        return $done;
+    };
 }
 
 /**
@@ -858,4 +896,57 @@ function jpegOf40x20(?int $orientation = null): string
     $exif = "Exif\0\0II*\0".pack('V', 8).pack('v', 1).pack('vvVvv', 0x0112, 3, 1, $orientation, 0).pack('V', 0);
 
     return substr($jpeg, 0, 2)."\xFF\xE1".pack('n', strlen($exif) + 2).$exif.substr($jpeg, 2);
+}
+
+/** Empty the purge line and its pace: Valkey is shared by every test and outlives a test's tables. */
+function forgetEdgePurgeLine(): void
+{
+    Redis::del(EdgePurgePace::KEY, ...EdgePurgeLine::KEYS);
+}
+
+/**
+ * What waits in the purge line, sorted: `s:<website id>` and `h:<host name>`. Reads only.
+ *
+ * @return list<string>
+ */
+function edgeLineMembers(): array
+{
+    $members = Redis::zrange('edge_purge:line', 0, -1);
+    sort($members);
+
+    return $members;
+}
+
+/** @return list<int> the websites waiting in the purge line */
+function edgeLineSites(): array
+{
+    $sites = array_values(EdgePurgeLine::split(edgeLineMembers())['sites']);
+    sort($sites);
+
+    return $sites;
+}
+
+/** From here on edgeLineAnnounced() counts what is put in the purge line. For tests that only read the line. */
+function countEdgeLine(): void
+{
+    Redis::set('edge_purge:version', 9_000_000_000_000); // ahead of the clock, so each add is one more
+}
+
+/** How many websites and host names were put in the purge line since countEdgeLine(), a repeated one counted again. */
+function edgeLineAnnounced(): int
+{
+    return (int) Redis::get('edge_purge:version') - 9_000_000_000_000;
+}
+
+/** A queued run of the purge line starts: its one-job lock goes, as it does on a worker. */
+function releaseEdgeLineLock(): void
+{
+    (new UniqueLock(Cache::driver()))->release(new PurgeEdgeLine);
+}
+
+/** One run of the purge line's job. */
+function runEdgeLine(): void
+{
+    releaseEdgeLineLock();
+    app()->call([new PurgeEdgeLine, 'handle']);
 }
