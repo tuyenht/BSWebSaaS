@@ -622,6 +622,33 @@ rm "$PROD/storage/framework/views/page.php"; echo mixed > "$PROD/storage/framewo
 ok '[ "$RC" = 0 ] && head_is "$OLD" && [ ! -e "$PROD/storage/framework/views/mixed.php" ] && [ ! -e "$RUNS/${OLD:0:7}-${FULL:0:8}/views-cleared" ]' "the rollback drops them once the files are back, and its reload takes the mark away"
 fresh "$FULL"; rm -r "$PROD/storage/framework/views"; launch
 ok '[ "$RC" = 0 ] && says "không giữ được giao diện đã dịch sẵn"' "a missing folder of compiled views is said and stops nothing"
+echo "== the mark of mixed views goes with the views it names, and is set only while other code serves"
+V=storage/framework/views
+fresh "$FULL"; touch "$FAKE/fail-reload-once"; launch; M=$RUNS/${OLD:0:7}-${FULL:0:8}/views-cleared; H=$(calls "VIEWS held")
+touch "$FAKE/fail-build-once"; launch rollback
+ok '[ "$RC" = 1 ] && head_is "$OLD" && [ ! -e "$PROD/$V/page.php" ] && [ ! -e "$M" ]' "a rollback that stops in its build has dropped the mixed views and their mark"
+echo old > "$PROD/$V/page.php"; launch 5
+ok '[ "$RC" = 0 ] && head_is "$FULL" && [ "$(calls "VIEWS held")" = $((H + 1)) ]' "going forward again holds the views the old workers compiled since"
+fresh "$FULL"; M=$RUNS/${OLD:0:7}-${FULL:0:8}/views-cleared; touch "$FAKE/fail-build-once"; launch
+touch "$FAKE/fail-reload-once"; launch rollback
+ok '[ "$RC" = 1 ] && head_is "$OLD" && [ ! -e "$M" ]' "a rollback before any reload leaves no mark when its own reload fails: the old workers draw their own views"
+H=$(calls "VIEWS held"); launch 5
+ok '[ "$RC" = 0 ] && [ "$(calls "VIEWS held")" = $((H + 1)) ]' "going forward again after that holds them"
+touch "$FAKE/fail-reload-once"; launch rollback
+ok '[ "$RC" = 1 ] && head_is "$OLD" && [ -e "$M" ]' "with the new code in service a rollback whose reload fails leaves the mark"
+touch "$FAKE/fail-build-once"; launch 5
+ok '[ "$RC" = 1 ] && head_is "$FULL" && [ ! -e "$PROD/$V/page.php" ] && [ ! -e "$M" ]' "going forward from there drops the mixed views and the mark"
+echo new > "$PROD/$V/page.php"; H=$(calls "VIEWS held"); launch rollback
+ok '[ "$RC" = 0 ] && head_is "$OLD" && [ "$(calls "VIEWS held")" = $((H + 1)) ]' "a rollback after that holds the views of the code in service"
+echo "== a mark left behind (a reload by hand, a run killed right after its reload) costs one compile, no more"
+fresh "$FULL"; M=$RUNS/${OLD:0:7}-${FULL:0:8}/views-cleared; launch; : > "$M"; H=$(calls "VIEWS held"); launch rollback
+ok '[ "$RC" = 0 ] && head_is "$OLD" && [ ! -e "$PROD/$V/page.php" ] && [ ! -e "$M" ] && [ "$(calls "VIEWS held")" = "$H" ]' "the rollback finishes, with the views dropped instead of held and the mark gone"
+echo old > "$PROD/$V/page.php"; launch 5
+ok '[ "$RC" = 0 ] && head_is "$FULL" && [ "$(calls "VIEWS held")" = $((H + 1)) ]' "the next move of the files holds the views again"
+: > "$M"; launch 7
+ok '[ "$RC" = 0 ] && [ ! -e "$M" ]' "a resume at 7 takes it away too"
+git -C "$PROD" reset -q --hard "$OLD"; : > "$M"; rm -r "$PROD/$V"; launch 5
+ok '[ "$RC" = 0 ] && head_is "$FULL" && says "không giữ được giao diện đã dịch sẵn" && [ ! -e "$M" ]' "step 5 with the mark and no folder of compiled views says so and goes on"
 echo "== pre-reload one-off: a stop at the reload, then resume at 7"
 fresh "$FULL"; touch "$FAKE/fail-reload-once"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && [ "$(calls "artisan fake:pre")" = 1 ]' "octane:reload fails after the pre-reload one-off applied"

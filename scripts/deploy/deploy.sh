@@ -639,21 +639,32 @@ s4() {
 # page to visitors until the reload). So the compiled views are dated ahead of the files about to land and stay in
 # use until view:clear, right before the reload. Left out: an admin view that Blaze folded a changed component into
 # is compiled again whatever its date.
-# $STATE/views-cleared: an earlier run stopped between that view:clear and the reload, so the old workers have compiled
-# the views of the other code since. Those are not held but dropped once the files have moved (drop_mixed_views).
+# $STATE/views-cleared: an earlier run stopped between that view:clear and the reload, while the workers in service had
+# other code than the disk, so they have compiled that other code's views since. Those are not held but dropped once
+# the files have moved (drop_mixed_views), and the mark goes with them: what is compiled next is of the files there.
+# The mark can outlive its reason: a reload by hand after such a stop, or a run killed right after its reload. The next
+# move of the files then holds nothing and drops views that were good: they are compiled again from the files there, so
+# a page may answer an error until that move's own reload, and nothing wrong is kept after it.
 hold_views() {
     local d=$PROD/storage/framework/views
     if [ ! -d "$d" ]; then echo "LƯU Ý: không có $d: không giữ được giao diện đã dịch sẵn cho worker cũ"; return 0; fi
     if [ ! -e "$STATE/views-cleared" ]; then find "$d" -maxdepth 1 -type f -name '*.php' -exec touch -c -d '+1 day' {} +; fi   # -c: one dropped meanwhile never comes back empty
 }
-drop_mixed_views() { if [ -e "$STATE/views-cleared" ]; then find "$PROD/storage/framework/views" -maxdepth 1 -type f -name '*.php' -delete; fi; }
+drop_mixed_views() { # the mark stays when the views could not be dropped; no folder (hold_views said so) = nothing to drop
+    local d=$PROD/storage/framework/views
+    [ -e "$STATE/views-cleared" ] || return 0
+    [ ! -d "$d" ] || find "$d" -maxdepth 1 -type f -name '*.php' -delete || return 1
+    rm -f "$STATE/views-cleared"
+}
+drop_mixed_warn() { echo "CẢNH BÁO: chưa xoá được giao diện dịch lẫn; tới lúc nạp lại có trang có thể báo lỗi"; }
+serving() { if [ -s "$STATE/serving" ]; then cat "$STATE/serving"; else echo "$OLD"; fi; }   # the commit of the last reload of this release; none yet: OLD
 s5() { # from the merge to octane:reload in step 7 the old workers serve beside the new files: no slow call in between
     dump_fresh; need_state s4-ok 4
     if [ "$(git -C "$PROD" rev-parse HEAD)" != "$TARGET" ]; then
         hold_views
         MIXED=1
         git -C "$PROD" merge -q --ff-only "$TARGET"
-        drop_mixed_views
+        drop_mixed_views || drop_mixed_warn   # the files have moved: going on to the reload is the cure
     fi
     MIXED=1
     expect "commit prod" "$(git -C "$PROD" rev-parse HEAD)" "$TARGET"
@@ -766,9 +777,11 @@ reload() { # reload [pre]: "pre" (step 7 only, never the rollback) runs ONEOFFS_
     # draw no view: the compiled ones are still the old code's):
     # data the new code needs from its first request; what it writes must be harmless to the old code
     if [ "${1:-}" = pre ]; then for k in "${ONEOFFS_PRE[@]}"; do oneoff "$k" pre; done; fi
-    : > "$STATE/views-cleared"
-    art view:clear
+    # workers that already run the code on disk compile its own views again: no mark, and an old one has no reason left
+    if [ "$(serving)" != "$(git -C "$PROD" rev-parse HEAD)" ]; then : > "$STATE/views-cleared"; art view:clear
+    else art view:clear; rm -f "$STATE/views-cleared"; fi
     art octane:reload
+    git -C "$PROD" rev-parse HEAD > "$STATE/serving"
     rm -f "$STATE/views-cleared"
     art view:clear
     docker restart "${PREFIX}horizon" "${PREFIX}scheduler"
@@ -898,7 +911,7 @@ rollback() { # CODE only: the schema stays (expand-only migrations; step 4 prove
         "$TARGET") MIXED=1
             hold_views || echo "CẢNH BÁO: chưa giữ được giao diện đã dịch sẵn; trong lúc lùi có trang có thể báo lỗi"   # never stops a rollback
             git -C "$PROD" reset -q --hard "$OLD"
-            drop_mixed_views || echo "CẢNH BÁO: chưa xoá được giao diện dịch lẫn; trong lúc lùi có trang có thể báo lỗi" ;;
+            drop_mixed_views || drop_mixed_warn ;;
         "$OLD") echo "Code đã ở bản cũ: cài, build và nạp lại."; MIXED=1 ;;
         *) die "prod ở commit lạ $head" ;;
     esac
