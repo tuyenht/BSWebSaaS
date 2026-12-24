@@ -2722,7 +2722,7 @@ final class Editor extends Component
         return array_map(static fn (array $row): array => [
             'id' => $row['id'],
             'at' => $row['at']->toIso8601String(),
-            'actor' => $names[$row['actor_id'] ?? 0] ?? null,
+            'actor' => $row['actor_id'] === null ? null : ($names[$row['actor_id']] ?? SitePersonName::left()),
             'transition' => $row['transition'],
             'from' => $row['from'],
             'to' => $row['to'],

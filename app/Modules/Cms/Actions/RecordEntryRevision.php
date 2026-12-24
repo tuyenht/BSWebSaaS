@@ -11,6 +11,8 @@ use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -35,11 +37,14 @@ use Illuminate\Support\Facades\DB;
  * back leaves no revision behind; site_id is written explicitly, never inferred.
  *
  * by_platform keeps what the actor was at that moment, a member of the website or the platform's staff
- * (SitePersonName): their roles may change later, what the history says of the version does not.
+ * (SitePersonName): their roles may change later, what the history says of the version does not. In a
+ * support session the staff member is the one at the keyboard, as for who is editing (EditPresence): true.
  */
 final readonly class RecordEntryRevision
 {
     public const int FORMAT = 1;
+
+    public function __construct(private SupportSession $support) {}
 
     /** Record every locale the entry has (a publish makes the whole entry public); returns how many rows were written. */
     public function forAllLocales(Entry $entry, RevisionKind $kind, ?User $actor): int
@@ -86,7 +91,9 @@ final readonly class RecordEntryRevision
             $read->selectSub(SitePersonName::standingOf($actor->id, $entry->site_id), SitePersonName::STANDING);
         }
         $row = (array) $read->first();
-        $capacity ??= ['by_platform' => SitePersonName::byPlatform($row[SitePersonName::STANDING] ?? null)];
+        $capacity ??= ['by_platform' => $actor !== null && Auth::id() === $actor->id && $this->support->active()
+            ? true
+            : SitePersonName::byPlatform($row[SitePersonName::STANDING] ?? null)];
 
         if ((bool) ($row['same'] ?? false)) {
             return [false, $capacity];

@@ -45,6 +45,8 @@ const WPN_EMAIL = 'phuc.ky.thuat@nen-tang.test';
 beforeEach(function (): void {
     truncateRbac();
     seedTenancy();
+    // accounts outlive a test: the ones of the test before give their address back
+    DB::connection('pgsql_admin')->update("update users set email = 'cu-' || id || '@cu.test' where email like '%@khach.test' or email like '%@nen-tang.test'");
     resetAiLedger();
     enableTrackingIntegrations(1);
     DB::connection('pgsql_admin')->statement('truncate site_settings restart identity cascade');
@@ -203,11 +205,11 @@ function wpnScreens(): array
         'review inbox' => ['rights' => $approve,
             'row' => fn (User $person) => wpnWaiting($person),
             'page' => fn (User $reader): string => wpnIn(fn () => Livewire::actingAs($reader)->test(ReviewInbox::class)->set('tab', 'queue')->html()),
-            'says' => $as, 'gone' => 'Tài khoản đã xóa'],
+            'says' => $as, 'gone' => 'Người đã rời website'],
         'review inbox, one opened' => ['rights' => $approve,
             'row' => fn (User $person) => wpnWaiting($person),
             'page' => fn (User $reader, mixed $post): string => wpnIn(fn () => Livewire::actingAs($reader)->test(ReviewInbox::class)->set('tab', 'queue')->call('open', $post->ulid)->html()),
-            'says' => $as, 'gone' => 'Tài khoản đã xóa'],
+            'says' => $as, 'gone' => 'Người đã rời website'],
         'changes to review' => ['rights' => $approve,
             'row' => fn (User $person) => wpnChange($person),
             'page' => fn (User $reader): string => wpnIn(fn () => Livewire::actingAs($reader)->test(ReviewChanges::class)->html()),
@@ -364,14 +366,18 @@ it('costs a flat number of queries, however many people the rows are by', functi
         ->and($six)->toBe($two);
 })->with(['list of pages', 'list of posts', 'review inbox', 'changes to review', 'overview, waiting', 'search']);
 
-it('sorts and filters the list by author as the names it shows, keeping each person\'s own rows apart', function (): void {
+it('sorts and filters the list by author as the names it shows, keeping each person\'s own rows apart', function (string $type, string $section): void {
     $reader = wpnMember('Bình Đọc', ['entries.view']);
     $people = ['An Viết' => wpnPerson('member', 'An Viết', 'an@khach.test'), 'staff' => wpnPerson('staff', 'Âu Nền Tảng', 'au@nen-tang.test'),
         'gone' => wpnPerson('nobody', 'Ánh Cũ', 'anh@khach.test'), 'me' => $reader];
-    $rows = wpnIn(fn (): array => array_map(fn (User $person): string => wpnEntry('post', $person)->ulid, $people));
+    $rows = wpnIn(function () use ($people, $type): array {
+        ContentSection::query()->firstOrCreate(['key' => 'pages'], ['label' => 'Trang', 'entry_type' => 'page', 'permission_prefix' => 'entries', 'sort_order' => 0]);
 
-    wpnIn(function () use ($reader, $people, $rows): void {
-        $list = Livewire::actingAs($reader)->test(Index::class, ['section' => 'posts']);
+        return array_map(fn (User $person): string => wpnEntry($type, $person)->ulid, $people);
+    });
+
+    wpnIn(function () use ($reader, $people, $rows, $section): void {
+        $list = Livewire::actingAs($reader)->test(Index::class, ['section' => $section]);
         $facet = $list->viewData('facets')['creator'];
         expect($facet[0]['label'])->toBe(__('entries.f_mine', ['name' => 'Bình Đọc']))
             ->and(array_column($facet, 'label', 'value'))->toMatchArray([
@@ -386,5 +392,23 @@ it('sorts and filters the list by author as the names it shows, keeping each per
         $shown = collect($list->viewData('rows')->items())->map(fn (array $r): string => $r['entry']->ulid)->all();
         $order = [$rows['An Viết'], $rows['me'], $rows['gone'], $rows['staff']];   // An, Bình, Người đã rời, Nhân viên
         expect($shown)->toBeIn([$order, array_reverse($order)]);
+    });
+})->with(['posts' => ['post', 'posts'], 'pages' => ['page', 'pages']]);
+
+it('finds a waiting post by the name the inbox shows, never by a name it does not show', function (): void {
+    $reader = wpnMember('Người Đọc', ['entries.view', 'entries.review', 'entries.approve', 'entries.publish']);
+    $byMember = wpnWaiting(wpnPerson('member', 'An Viết', 'an@khach.test'));
+    $byStaff = wpnWaiting(wpnPerson('staff', 'Âu Nền Tảng', 'au@nen-tang.test'));
+    $byGone = wpnWaiting(wpnPerson('nobody', 'Ánh Cũ', 'anh@khach.test'));
+
+    wpnIn(function () use ($reader, $byMember, $byStaff, $byGone): void {
+        $inbox = Livewire::actingAs($reader)->test(ReviewInbox::class);
+        $found = fn (string $name): array => array_column($inbox->set('search', $name)->viewData('rows'), 'ulid');
+
+        expect($found('an viết'))->toBe([$byMember->ulid])
+            ->and($found('nhân viên hỗ trợ'))->toBe([$byStaff->ulid])
+            ->and($found('người đã rời'))->toBe([$byGone->ulid])
+            ->and($found('âu nền tảng'))->toBe([])
+            ->and($found('ánh cũ'))->toBe([]);
     });
 });

@@ -1361,7 +1361,7 @@ final class ReviewInbox extends Component
             'trail' => array_map(static fn (array $row): array => [
                 'id' => $row['id'],
                 'at' => $row['at']->locale(app()->getLocale())->diffForHumans(),
-                'actor' => $movers[$row['actor_id'] ?? 0] ?? null,
+                'actor' => $row['actor_id'] === null ? null : ($movers[$row['actor_id']] ?? SitePersonName::left()),
                 'transition' => $row['transition'],
                 'from' => $row['from'],
                 'to' => $row['to'],
@@ -1593,10 +1593,10 @@ final class ReviewInbox extends Component
         return $at instanceof DateTimeInterface ? $at : null;
     }
 
-    /** Who wrote it, as SitePersonName names them, or a plain line: the account is gone (author_id is SET NULL), or it is not named. */
+    /** Who wrote it, as SitePersonName names them, or a plain line: the account is gone (author_id is SET NULL). */
     private function authorName(Entry $entry): string
     {
-        return SitePersonName::of($entry->author) ?? Cast::string(__('admin.wfb.actor_gone'));
+        return SitePersonName::orLeft($entry->author) ?? Cast::string(__('admin.wfb.actor_gone'));
     }
 
     private function currentEntry(): ?Entry

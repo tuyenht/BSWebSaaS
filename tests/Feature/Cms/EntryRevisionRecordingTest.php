@@ -14,6 +14,7 @@ use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
@@ -370,6 +371,24 @@ it('keeps in what capacity each version was saved: a member, the platform\'s sta
         $page->translations()->where('locale', 'vi')->update(['title' => 'Trang đã sửa']);
         expect(app(RecordEntryRevision::class)->forAllLocales($page->fresh(), RevisionKind::Edit, $staff))->toBe(1)
             ->and(EntryRevision::query()->where('entry_id', $page->id)->where('locale', 'vi')->orderByDesc('id')->first()?->by_platform)->toBeTrue();
+    });
+});
+
+it('says the platform\'s staff saved a version in a support session, for the member signed in as alone', function (): void {
+    [$member, $other, $staff] = User::factory()->count(3)->create()->all();
+    app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('support'));
+
+    app(Tenancy::class)->enter(1, function () use ($member, $other, $staff): void {
+        grantRole($member, 'editor', ['entries.view']);
+        grantRole($other, 'editor', ['entries.view']);
+        $this->actingAs($member);
+        app(SupportSession::class)->start($staff, $member, 1, 'Sửa giúp bài', now()->addMinutes(30));
+
+        foreach ([[$member, true], [$other, false], [null, null]] as $i => [$actor, $expected]) {
+            $page = revisionPage("ho-tro-{$i}", ['vi']);
+            app(RecordEntryRevision::class)->forAllLocales($page, RevisionKind::Edit, $actor);
+            expect(EntryRevision::query()->where('entry_id', $page->id)->firstOrFail()->by_platform)->toBe($expected, "person {$i}");
+        }
     });
 });
 
