@@ -26,6 +26,9 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
+use Symfony\Component\Mailer\Exception\TransportException;
+use Symfony\Component\Mailer\SentMessage;
+use Symfony\Component\Mailer\Transport\AbstractTransport;
 use Symfony\Component\Mime\Email;
 
 /*
@@ -636,15 +639,42 @@ it('tests the invitation through the platform\'s outbox, as the real one leaves,
         ->and($mail->getReplyTo())->toBe([]);
 
     // Control: a mail the website sends itself still reports its own server.
-    mailTplSendTest('welcome', '10.0.0.5')->assertSet('toastTone', 'error');
+    mailTplSendTest('welcome', '10.0.0.5')->assertSet('toastTone', 'error')
+        ->assertSet('toast', __('admin.mt_test_failed'));
     expect($servers['platform']->messages())->toHaveCount(1);
+});
+
+it('names the platform\'s shared outbox when its server refuses the invitation\'s test', function (): void {
+    mailTplServers();
+    mailTplModules('users');
+    app(PlatformSettings::class)->put('email', 'config', [
+        'method' => 'smtp_password', 'from_address' => 'no-reply@nen-tang.test',
+        'smtp' => ['host' => 'smtp.nen-tang.test', 'port' => 587, 'encryption' => 'tls', 'username' => 'relay', 'password' => SecretCipher::encrypt('pw')],
+    ]);
+    Mail::extend('smtp', fn (): AbstractTransport => new class extends AbstractTransport
+    {
+        protected function doSend(SentMessage $message): void
+        {
+            throw new TransportException('down');
+        }
+
+        public function __toString(): string
+        {
+            return 'failing://';
+        }
+    });
+
+    mailTplSendTest('team_invite', '93.184.216.34')->assertSet('toastTone', 'error')
+        ->assertSet('toast', __('admin.mt_test_failed_platform'));
 });
 
 it('says the invitation\'s test failed when the platform has no outbox, though the website\'s own server works', function (): void {
     $servers = mailTplServers();
     mailTplModules('users');
 
-    mailTplSendTest('team_invite', '93.184.216.34')->assertSet('toastTone', 'error');
+    // The place to look is the platform's shared outbox, not the website's own on the Sending tab.
+    mailTplSendTest('team_invite', '93.184.216.34')->assertSet('toastTone', 'error')
+        ->assertSet('toast', __('admin.mt_test_failed_platform'));
     expect($servers['own']->messages())->toHaveCount(0)
         ->and($servers['platform']->messages())->toHaveCount(0);
 
