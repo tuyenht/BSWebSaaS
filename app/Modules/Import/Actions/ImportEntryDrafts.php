@@ -134,15 +134,9 @@ final readonly class ImportEntryDrafts
                 $results[$index] = $run === null
                     ? $this->tryOut($siteId, $position, $item, $actor, $made)
                     : $this->context->asMember($siteId, $actor, fn (): ImportItemResult => $this->bring($position, $item, $actor, $run->id));
-            } catch (SiteNotActive) {
-                $stopped = ImportProblem::WebsiteClosed;
-                $results[$index] = self::notReached($position, $item, $stopped);
             } catch (Throwable $e) {
-                $lost = $this->context->fault($e, self::about($siteId, $run, $position));
-                $stopped = $lost ? ImportProblem::NotReached : null;
-                $results[$index] = $lost
-                    ? self::failed($position, $item, new DraftRefusal(ImportProblem::ConnectionLost, (string) __('import.connection_lost')))
-                    : $this->afterFault($siteId, $position, $item, $actor, $run);
+                [$results[$index], $stopped] = $this->ended($e, $siteId, $position, $item, $run)
+                    ?? $this->afterFault($siteId, $position, $item, $actor, $run);
             }
         }
         ksort($results);
@@ -515,19 +509,40 @@ final readonly class ImportEntryDrafts
     }
 
     /**
+     * The item's answer when $e ends the whole call, with what the items after it are told: the website was
+     * closed, or the connection to the database dropped. Null for any other fault. Logged, but for a closed
+     * website.
+     *
+     * @return array{0: ImportItemResult, 1: ImportProblem}|null
+     */
+    private function ended(Throwable $e, int $siteId, int $position, ImportedEntry $item, ?ImportRun $run): ?array
+    {
+        if ($e instanceof SiteNotActive) {
+            return [self::notReached($position, $item, ImportProblem::WebsiteClosed), ImportProblem::WebsiteClosed];
+        }
+
+        return $this->context->fault($e, self::about($siteId, $run, $position))
+            ? [self::failed($position, $item, new DraftRefusal(ImportProblem::ConnectionLost, (string) __('import.connection_lost'))), ImportProblem::NotReached]
+            : null;
+    }
+
+    /**
      * What is left of an item a fault interrupted. Its transaction is gone, except when the fault came
      * after the commit (work that waits for it): then the draft is there and is reported. Otherwise its
-     * row is written again as failed, so the next import tries it.
+     * row is written again as failed, so the next import tries it. With it, what the items after it are
+     * told when the call ends here (ended()), else null.
+     *
+     * @return array{0: ImportItemResult, 1: ImportProblem|null}
      */
-    private function afterFault(int $siteId, int $position, ImportedEntry $item, User $actor, ?ImportRun $run): ImportItemResult
+    private function afterFault(int $siteId, int $position, ImportedEntry $item, User $actor, ?ImportRun $run): array
     {
         $fault = new DraftRefusal(ImportProblem::Fault, (string) __('import.fault'));
         $address = SourceAddress::of($item->sourceUrl);
         if ($run === null || $address === null || preg_match(self::LOCALE, $item->locale) !== 1) {
-            return self::failed($position, $item, $fault);
+            return [self::failed($position, $item, $fault), null];
         }
         try {
-            return $this->context->asMember($siteId, $actor, function () use ($position, $item, $address, $fault, $run): ImportItemResult {
+            return [$this->context->asMember($siteId, $actor, function () use ($position, $item, $address, $fault, $run): ImportItemResult {
                 $row = $this->ledger->claim($item->kind->value, $run->id, [['locale' => $item->locale, 'address' => $address]])[0];
                 if ($row->status !== 'created') {
                     $this->ledger->settle($run->id, [['id' => $row->id, 'status' => 'failed', 'problem' => $fault->sentence, 'address' => $address]]);
@@ -539,11 +554,9 @@ final readonly class ImportEntryDrafts
                 return is_string($entry)
                     ? new ImportItemResult($position, $item->sourceUrl, ImportOutcome::Created, null, $row->ulid, $entry)
                     : self::failed($position, $item, $fault, $row->ulid);
-            });
+            }), null];
         } catch (Throwable $e) {
-            $this->context->fault($e, self::about($siteId, $run, $position));
-
-            return self::failed($position, $item, $fault);
+            return $this->ended($e, $siteId, $position, $item, $run) ?? [self::failed($position, $item, $fault), null];
         }
     }
 

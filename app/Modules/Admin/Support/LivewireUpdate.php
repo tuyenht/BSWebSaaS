@@ -7,10 +7,21 @@ namespace App\Modules\Admin\Support;
 use Illuminate\Http\Request;
 
 /**
- * What a Livewire update is for, read by the middleware of /livewire/update before Livewire itself runs.
+ * What a Livewire update is for, read by the middleware of /livewire/update before Livewire itself runs, and
+ * whether one is being served, asked by a page's own middleware that Livewire runs again.
  */
 final class LivewireUpdate
 {
+    /**
+     * Whether the request being served is a Livewire update. A page's own middleware that Livewire runs
+     * again for an update is handed a copy of the request made to look like the opening of that page, so
+     * it asks here rather than its own $request.
+     */
+    public static function beingServed(): bool
+    {
+        return request()->routeIs('livewire.update');
+    }
+
     /**
      * Whether $request is a Livewire update in which every component is one of $classes. An update that
      * names none, another one beside them, or cannot be read, is not.
