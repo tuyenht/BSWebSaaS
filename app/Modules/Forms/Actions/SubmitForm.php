@@ -62,7 +62,7 @@ use Throwable;
  * be written (the disk is down) is reported and left out while the lead and the other files stay:
  * a file never costs the visitor their lead. A CV is kept for the smaller of the period its sender was shown
  * and the field's own (CvKeepingPeriod::agreed), the shortest when the form has several; sent from a page that showed none, it is recorded as
- * refused. A spam or held lead keeps no file at all. The lead comes back
+ * refused, and so is a file from a page that showed one for a field that takes no CV any more. A spam or held lead keeps no file at all. The lead comes back
  * with the rows written as its `files` relation, and the email says how many came.
  */
 final readonly class SubmitForm
@@ -92,6 +92,7 @@ final readonly class SubmitForm
         array $cvMonths = [],
     ): FormSubmission {
         $ip = $meta['ip'] ?? null;
+        $shownMonths = $cvMonths;
         $cvMonths = $this->agreedCvMonths($form, $cvMonths);
         $data = $this->recordConsent($form, $data, $cvMonths);
         $isSpam = $this->isSpam($honeypot, $turnstileToken, $ip, $host);
@@ -131,7 +132,7 @@ final readonly class SubmitForm
         // number, in this same transaction (written at its commit, like the day count above)
         app(LeadSpamReview::class)->received($submission);
 
-        $submission->setRelation('files', new Collection($isSpam || $overCeiling ? [] : $this->keepFiles($form, $submission, $files, $cvMonths)));
+        $submission->setRelation('files', new Collection($isSpam || $overCeiling ? [] : $this->keepFiles($form, $submission, $files, $cvMonths, $shownMonths)));
         if (! $isSpam) {
             $unkept = max(0, $fileWeight - $submission->files->where('status', FormSubmissionFile::STORED)->count());
             $this->giveBack($form, $unkept, $hourEndsBy);
@@ -217,11 +218,15 @@ final readonly class SubmitForm
     }
 
     /**
+     * A field that no longer takes CVs keeps no file from a page that said how long it keeps them: such a
+     * file would have no end.
+     *
      * @param  array<string, list<UploadedFile>>  $files
      * @param  array<string, int|null>  $cvMonths
+     * @param  array<array-key, mixed>  $shownMonths  as the page posted them
      * @return list<FormSubmissionFile>
      */
-    private function keepFiles(Form $form, FormSubmission $lead, array $files, array $cvMonths): array
+    private function keepFiles(Form $form, FormSubmission $lead, array $files, array $cvMonths, array $shownMonths): array
     {
         $rows = [];
         $level = DB::transactionLevel();
@@ -230,7 +235,9 @@ final readonly class SubmitForm
                 continue;
             }
             $kind = FormFieldTypes::fileKind($field);
-            $max = FormFieldTypes::maxFiles($field);
+            $max = $kind !== CvKeepingPeriod::KIND && CvKeepingPeriod::months($shownMonths[$field->key] ?? null) !== null
+                ? 0
+                : FormFieldTypes::maxFiles($field);
             $i = 0;
             foreach ($files[$field->key] ?? [] as $file) {
                 $i++;

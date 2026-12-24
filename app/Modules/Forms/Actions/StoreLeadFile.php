@@ -31,7 +31,7 @@ use Throwable;
  *    `leads/{site ulid}/{file ulid}` (never read whole into memory), then its `stored` row is
  *    written. When the object cannot be written nothing is recorded and a RuntimeException is
  *    thrown: the caller decides what the visitor is told.
- *  - A CV is kept for $keepMonths (CvKeepingPeriod::MONTHS, what its sender was told): the months and the
+ *  - A CV is kept for $keepMonths (CvKeepingPeriod::MONTHS, never longer than its sender was told): the months and the
  *    moment they end, counted from the lead's own time, are written with its row and never changed after.
  *    Without one of those periods it is recorded as refused. No other kind has a period.
  *
@@ -128,7 +128,8 @@ final class StoreLeadFile
     }
 
     /**
-     * Records $file as refused without looking at it: a file over the field's «Số tệp tối đa».
+     * Records $file as refused without looking at it: a file over the field's «Số tệp tối đa», or one
+     * whose sender was told an end the field no longer gives (SubmitForm).
      * Its bytes are never read or kept; a spam lead keeps nothing (null), as in handle().
      */
     public function refuse(FormSubmission $lead, string $fieldKey, UploadedFile $file): ?FormSubmissionFile

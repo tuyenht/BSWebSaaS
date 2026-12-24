@@ -31,7 +31,7 @@ use Illuminate\Support\Carbon;
  * @property int $size_bytes
  * @property string|null $storage_key
  * @property string $status
- * @property int|null $keep_months the keeping period its sender was told (a CV only), with delete_after; never changed
+ * @property int|null $keep_months the keeping period, never longer than its sender was told (a CV only), with delete_after; never changed
  * @property Carbon|null $delete_after when that period ends; null: kept as long as its lead
  */
 final class FormSubmissionFile extends Model

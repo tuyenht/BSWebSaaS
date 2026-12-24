@@ -127,9 +127,30 @@ it('keeps the lead and no CV when the page said none of the periods, and tells t
 it('never gives another kind of file a period', function (): void {
     ckpForm(['anh' => 6], 'cad');
 
-    ckpSend(['anh' => '6'], ['anh']);
+    ckpSend(null, ['anh']);
 
     expect(ckpFiles())->toBe([['stored', null, null]])->and(ckpConsent())->toBe(CKP_CONSENT);
+});
+
+it('keeps no file without an end from a page that told one, once the field takes drawings instead', function (): void {
+    ckpForm(['cv' => 6], 'cad'); // the page was drawn while the field took CVs
+
+    ckpSend(['cv' => '6']);
+
+    expect(ckpFiles())->toBe([['rejected', null, null]])
+        ->and(Storage::disk('leads')->allFiles())->toBe([])
+        ->and(session('form_files_missed'))->toBe(1);
+});
+
+it('keeps no CV of a field the page did not know yet, and the others for the number it said', function (): void {
+    $this->travelTo(Carbon::parse('2027-01-15 09:00', 'Asia/Ho_Chi_Minh'));
+    ckpForm(['cv' => 6, 'thu' => 3]);
+
+    ckpSend(['cv' => '6'], ['cv', 'thu']);
+
+    expect(ckpFiles())->toBe([['stored', 6, '2027-07-15 09:00'], ['rejected', null, null]])
+        ->and(ckpConsent())->toBe(ckpSays(6))
+        ->and(session('form_files_missed'))->toBe(1);
 });
 
 it('leaves a CV already received as it is when the setting changes', function (): void {
