@@ -43,7 +43,7 @@ beforeEach(function (): void {
     enableTrackingIntegrations(1);
     resetAiLedger();
     $admin = DB::connection('pgsql_admin');
-    $admin->statement('truncate billing_checkouts, billing_discount_groups, billing_items restart identity cascade');
+    $admin->statement('truncate billing_checkouts, billing_discount_groups, billing_items, platform_mail_templates restart identity cascade');
     $admin->table('tenants')->insert(['ulid' => 'TENANT0000000000000000002', 'name' => 'T2', 'settings' => '{}', 'created_at' => now(), 'updated_at' => now()]);
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
@@ -63,7 +63,7 @@ beforeEach(function (): void {
 
 afterEach(function (): void {
     resetAiLedger();
-    DB::connection('pgsql_admin')->statement('truncate billing_checkouts, billing_discount_groups, billing_items restart identity cascade');
+    DB::connection('pgsql_admin')->statement('truncate billing_checkouts, billing_discount_groups, billing_items, platform_mail_templates restart identity cascade');
 });
 
 /** The texts one translation of apwPage() sends. */
