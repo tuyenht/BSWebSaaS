@@ -11,7 +11,7 @@ use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Rbac\Context\TeamContext;
-use App\Modules\Rbac\Support\PermissionRegistry;
+use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Signup\Notifications\SignupCodeNotification;
