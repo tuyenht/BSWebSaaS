@@ -418,7 +418,7 @@ test('the frame leaves room for «Thêm khối vào cuối trang» right after t
 
 test('a block hidden from visitors is veiled with a pill saying so, its own button still choosing it and naming it hidden', async (t) => {
     const { sent, w, doc, tell } = await bridge(t, [], { html: '<section data-pb-i="0">a</section><section data-pb-i="1" data-pb-hidden>b</section><div data-pb-i="2" data-pb-empty="draft" data-pb-hidden></div>' });
-    tell({ type: 'init', names: ['A', 'Giá $& $1', 'C'], say: { ...SAY, off: 'Đã ẩn — khách không thấy khối này' } });
+    tell({ type: 'init', names: ['A', 'Giá $& $1', 'C'], say: { ...SAY, off: 'Đã ẩn — khách không thấy khối này', offShort: 'Đã ẩn · khách không thấy' } });
     await new Promise((r) => w.setTimeout(r, 60));
     const pick = (i) => doc.querySelector(`.pbx-pick[data-i="${i}"]`);
     assert.equal(pick(0).querySelector('.pbx-off'), null, 'a block visitors get has no pill');
@@ -427,6 +427,7 @@ test('a block hidden from visitors is veiled with a pill saying so, its own butt
     assert.equal(pick(1).classList.contains('pbx-pick--off'), true);
     assert.equal(pick(1).querySelectorAll('.pbx-off').length, 1);
     assert.equal(pick(1).querySelector('.pbx-off').textContent, 'Đã ẩn — khách không thấy khối này');
+    assert.equal(pick(1).querySelector('.pbx-off').dataset.short, 'Đã ẩn · khách không thấy', 'the shorter words of a phone-wide page');
     assert.equal(pick(1).querySelector('.pbx-off').getAttribute('aria-hidden'), 'true');
     assert.equal(pick(1).getAttribute('aria-label'), 'Chọn khối Giá $& $1 · Đã ẩn — khách không thấy khối này');
     assert.equal(pick(2).classList.contains('pbx-pick--off'), true, 'a hidden shared block that shows nothing too');

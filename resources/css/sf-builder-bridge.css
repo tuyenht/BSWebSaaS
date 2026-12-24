@@ -129,9 +129,24 @@ html :is(.site-header, .sf-header--sticky) {
         top: calc(24px * var(--pbx-i, 1));
     }
 
-    /* on a phone-wide page it goes under the block's name, not over it */
+    /* on a phone-wide page it goes to the bottom left, clear of the block's name and toolbar, in shorter
+       words that may wrap */
     @media (max-width: 640px) {
-        top: calc(42px * var(--pbx-i, 1));
+        top: auto;
+        bottom: calc(8px * var(--pbx-i, 1));
+        left: calc(8px * var(--pbx-i, 1));
+        max-width: calc((100% - 16px * var(--pbx-i, 1)) / var(--pbx-i, 1));
+        white-space: normal;
+        transform: scale(var(--pbx-i, 1));
+        transform-origin: 0 100%;
+
+        & > span {
+            display: none;
+        }
+
+        &::after {
+            content: attr(data-short);
+        }
     }
 
     /* the struck-through eye */

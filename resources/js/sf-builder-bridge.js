@@ -96,7 +96,7 @@ if (nonce && window.parent !== window && error) {
     gap.inert = true;
     let count = 0;
     let names = [];
-    let words = { pick: '', ins: '', insAt: '', pill: '', end: '', slPrev: '', slNext: '', slGo: '', slOf: '', slGroup: '', slTip: '', off: '' };
+    let words = { pick: '', ins: '', insAt: '', pill: '', end: '', slPrev: '', slNext: '', slGo: '', slOf: '', slGroup: '', slTip: '', off: '', offShort: '' };
     let chosen = null;
     let boxes = [];
     // how much larger than drawn the page is (1 / the frame's scale): real pixels to the page's own
@@ -356,7 +356,10 @@ if (nonce && window.parent !== window && error) {
         const pill = document.createElement('span');
         pill.className = 'pbx-off';
         pill.setAttribute('aria-hidden', 'true');
-        pill.textContent = words.off;
+        const long = document.createElement('span');
+        long.textContent = words.off;
+        pill.append(long);
+        pill.dataset.short = words.offShort || words.off; // what a phone-wide page shows instead
         pick.append(pill);
     };
 

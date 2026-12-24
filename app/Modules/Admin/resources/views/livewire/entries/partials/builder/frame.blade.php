@@ -18,7 +18,7 @@
     {{-- which blocks are hidden from visitors, by place (the toolbar's button; the page itself marks them),
          and which places hold a shared block; read with the blocks' names after each redraw --}}
     <span x-ref="hid" hidden data-pb-hidden-at="{{ $prose ? '[]' : json_encode(array_keys(array_filter($blocks, \App\Modules\Theme\Components\HiddenBlocks::is(...))), JSON_THROW_ON_ERROR) }}"
-          data-pb-shared-at="{{ $prose ? '[]' : json_encode(array_keys(array_filter($blocks, \App\Modules\Theme\Components\BlockReference::is(...))), JSON_THROW_ON_ERROR) }}" data-pb-say="{{ __('entries.pb.hidden_tag') }}"></span>
+          data-pb-shared-at="{{ $prose ? '[]' : json_encode(array_keys(array_filter($blocks, \App\Modules\Theme\Components\BlockReference::is(...))), JSON_THROW_ON_ERROR) }}" data-pb-say="{{ __('entries.pb.hidden_tag') }}" data-pb-say-short="{{ __('entries.pb.hidden_short') }}"></span>
     {{-- the band itself is always laid out (no height): showing the toolbar never shifts the frame,
          and where the frame sits can be measured before the toolbar shows --}}
     <div class="pb-btbw" x-ref="barw" x-show="! writing">

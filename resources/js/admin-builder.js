@@ -661,6 +661,7 @@ export function builder(cfg) {
         hiddenAt: [],
         sharedAt: [],
         offSay: '',
+        offShort: '',
         // where the focus goes on the next page drawn, set when a block went in or was removed from the
         // toolbar; dropped as soon as the member is elsewhere (typing, a panel, a failed load, closing)
         refocus: null,
@@ -821,6 +822,7 @@ export function builder(cfg) {
             this.hiddenAt = read('pbHiddenAt', this.$refs.hid);
             this.sharedAt = read('pbSharedAt', this.$refs.hid);
             this.offSay = this.$refs.hid?.dataset.pbSay ?? '';
+            this.offShort = this.$refs.hid?.dataset.pbSayShort ?? '';
         },
 
         // whether block i is hidden from visitors, and whether its toolbar offers «Ẩn / hiện với khách»
@@ -851,6 +853,7 @@ export function builder(cfg) {
                     pick: this.say('pick'), ins: this.say('ins'), insAt: this.say('ins_at'), pill: this.say('ins_pill'), end: this.say('end'),
                     slPrev: this.say('sl_prev'), slNext: this.say('sl_next'), slGo: this.say('sl_go'), slOf: this.say('sl_of'), slGroup: this.say('sl_group'), slTip: this.say('sl_tip'),
                     off: this.offSay,
+                    offShort: this.offShort,
                 },
                 boost: Number.isFinite(px) ? Math.max(0, Math.min(16, Math.round(px))) : 0,
             });
