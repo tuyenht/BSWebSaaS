@@ -262,7 +262,9 @@ final class EmailChange
         }
 
         if ($outcome !== self::CHANGED) {
-            $user->refresh();
+            // Only what was not stored is dropped, never read again: this is the signed-in account, and
+            // its session would take over the hash of a password it did not sign in with and stay open.
+            $user->discardChanges();
 
             return $outcome;
         }

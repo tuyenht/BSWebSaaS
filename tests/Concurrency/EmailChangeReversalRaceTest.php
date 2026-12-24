@@ -207,6 +207,7 @@ it('moves the account nowhere when it was taken back while a change to a third a
     $key = 'email-change:'.$user->id;
     Cache::put($key, [...Cache::get($key), 'passed' => true, 'hash' => hash('sha256', '123456'), 'sent_at' => now()->getTimestamp()], 600);
     RateLimiter::clear('email-change-verify:'.$user->id);
+    $signedInWith = $user->getAuthPassword();
     $outcome = null;
     $came = justBeforeMemberLock(function () use ($token, &$outcome): void {
         $outcome = app(EmailChangeReversals::class)->use($token)?->outcome;
@@ -217,6 +218,9 @@ it('moves the account nowhere when it was taken back while a change to a third a
     expect($came())->toBeTrue()
         ->and($outcome)->toBe(EmailReversalOutcome::Restored)
         ->and($answer)->toBe(EmailChange::GONE)
+        // the session keeps comparing with the password it signed in with, so it ends
+        ->and($user->getAuthPassword())->toBe($signedInWith)
+        ->and($user->fresh()->getAuthPassword())->not->toBe($signedInWith)
         ->and($user->fresh()->email)->toBe($home)
         ->and(User::query()->where('email', $third)->exists())->toBeFalse()
         ->and(erraAudits('identity.email.changed', $user))->toBe(0);
