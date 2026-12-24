@@ -170,3 +170,48 @@ it('answers a wrong password the same whether the account\'s cap is full, free, 
         expect(session()->has('2fa'))->toBeFalse();
     }
 });
+
+it('keeps the cap\'s line over a wrong code while a code already mailed still works', function (): void {
+    $user = ccMember();
+    ccPassPassword($user);
+    $page = Livewire::test(EmailOtpChallenge::class);
+    $this->travel(2)->minutes();
+    ccFill('account', $user);
+
+    $page->call('resend')->assertSee(ccText('stands', '11:02', 60));
+    $page->set('code', '000000')->call('verify')->assertSee(ccText('stands', '11:02', 60))->assertSee(__('auth.step2_err_email'));
+});
+
+it('tells someone who types nothing, with no code mailed, how to get one', function (bool $lifted): void {
+    $user = ccMember();
+    ccFill('account', $user);
+    ccPassPassword($user);
+    $page = Livewire::test(EmailOtpChallenge::class);
+    if ($lifted) {
+        $this->travel(61)->minutes();
+    }
+
+    $page->set('code', '')->call('verify')->assertHasErrors('code')->assertSeeHtml('aria-invalid="true"');
+    expect($page->errors()->first('code'))->toBe(__('auth.step2_hint_email_none'));
+    // something typed is judged as a code
+    $page->set('code', '12')->call('verify');
+    expect($page->errors()->first('code'))->toBe(__('auth.step2_err_format'));
+})->with(['the cap holds' => [false], 'the cap lifted' => [true]]);
+
+it('asks for six digits as before when a code was mailed', function (): void {
+    ccPassPassword(ccMember());
+    $page = Livewire::test(EmailOtpChallenge::class)->set('code', '')->call('verify');
+    expect($page->errors()->first('code'))->toBe(__('auth.step2_err_format'));
+});
+
+it('answers «Gửi lại mã» pressed under a full cap with the time as it is now', function (): void {
+    $user = ccMember();
+    ccFill('account', $user);
+    ccPassPassword($user);
+    $page = Livewire::test(EmailOtpChallenge::class)->assertSee(ccText('none', '11:00', 60));
+
+    $this->travel(5)->minutes();
+    $page->call('resend')->assertDispatched('bs-toast', text: ccText('none', '11:00', 55))->assertSee(ccText('none', '11:00', 55))
+        ->assertDispatched('auth-focus', field: 'code');
+    Notification::assertNothingSent();
+});

@@ -1,5 +1,6 @@
 {{-- Board c-dat-lai-mat-khau: a link that holds shows the form; one that does not says why, with no
-     form, and offers the next step; «Gửi liên kết mới» ends on «Kiểm tra hộp thư». --}}
+     form, and offers the next step; «Gửi liên kết mới» ends on «Kiểm tra hộp thư»; a password set ends
+     on «Đã đặt mật khẩu mới», with the sign-in accounts still linked and where to unlink them. --}}
 @php
     $plane = \App\Modules\Admin\Support\AdminPlane::class;
     $sub = match ($state) {
@@ -10,7 +11,9 @@
 @endphp
 <div class="auth-glass">
     <h1 class="auth-title" id="rp-h" tabindex="-1" wire:key="rp-h-{{ $state }}">{{ $title }}</h1>
-    <p class="rp-sub">{{ $sub }}</p>
+    @if ($sub !== '')
+        <p class="rp-sub">{{ $sub }}</p>
+    @endif
 
     @if ($state === 'form')
         @error('email')
@@ -56,12 +59,44 @@
                 </div>
             </div>
 
-            <button type="submit" class="auth-submit" wire:loading.attr="disabled" wire:target="resetPassword">
+            <button type="submit" class="auth-submit rp-save" aria-busy="false" wire:loading.attr="aria-busy" wire:target="resetPassword">
                 <span wire:loading.remove wire:target="resetPassword">{{ __('auth.reset_submit') }}</span>
-                <span wire:loading wire:target="resetPassword">{{ __('auth.processing') }}</span>
+                <span wire:loading wire:target="resetPassword">{{ __('auth.reset_saving') }}</span>
             </button>
             <a href="{{ $plane::route('login') }}" class="rp-back"><x-bs-admin::icon name="ri-arrow-left" />{{ __('auth.reset_back') }}</a>
         </form>
+    @elseif ($state === 'done')
+        @php
+            $icons = ['google' => ['ri-google-fill', '#ea4335'], 'facebook' => ['ri-facebook-fill', '#1877f2'], 'microsoft' => ['ri-microsoft', '']];
+            [$tipBefore, $tipAfter] = [...explode(':path', __($staff ? 'auth.reset_links_tip_staff' : 'auth.reset_links_tip'), 2), ''];
+        @endphp
+        {{-- the link is spent: opening this address again would only call it broken, so a reload goes to the sign-in page --}}
+        <div x-data x-init="history.replaceState(history.state, '', @js($plane::route('login')))">
+            <div class="auth-alert auth-alert--success rp-alert" role="status">
+                <x-bs-admin::icon name="ri-checkbox-circle" />
+                <div><b>{{ __('auth.reset_done') }}</b><span>{{ __('auth.reset_done_next') }}</span></div>
+            </div>
+            @if ($providers !== [])
+                <div class="rp-box">
+                    <b id="rp-links">{{ __($staff ? 'auth.reset_links_staff' : (count($providers) > 1 ? 'auth.reset_links_many' : 'auth.reset_links_one')) }}</b>
+                    <ul class="rp-list" aria-labelledby="rp-links">
+                        @foreach ($providers as $key => $name)
+                            <li class="rp-prov">
+                                <x-bs-admin::icon :name="$icons[$key][0] ?? 'ri-links'" style="color:{{ ($icons[$key][1] ?? '') ?: 'inherit' }}" />
+                                <span>{{ $name }}</span>
+                            </li>
+                        @endforeach
+                    </ul>
+                    <p class="rp-hint">{{ $tipBefore }}<span class="rp-path">{{ __('admin.account.title') }} › {{ __('admin.account.tab_linked') }}</span>{{ $tipAfter }}</p>
+                </div>
+            @endif
+            <div class="rp-acts">
+                <a href="{{ $plane::route('login') }}" class="auth-submit" style="text-decoration:none">
+                    <x-bs-admin::icon name="ri-login-box" />
+                    <span>{{ __('auth.sign_in') }}</span>
+                </a>
+            </div>
+        </div>
     @elseif ($state === 'dead')
         @php
             [$head, $text] = match (true) {

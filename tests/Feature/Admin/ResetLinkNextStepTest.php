@@ -4,10 +4,14 @@ use App\Modules\Admin\Livewire\ForgotPassword;
 use App\Modules\Admin\Livewire\ResetPassword;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
 use App\Modules\Admin\Support\AdminPlane;
+use App\Modules\Identity\Models\SocialIdentity;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passwords\OwnerInvites;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PermissionRegistry;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\RateLimiter;
@@ -17,6 +21,7 @@ use Illuminate\Validation\ValidationException;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
+use Spatie\Permission\Models\Role;
 
 /*
  * The reset page as the board «Đặt lại mật khẩu» draws it: a link that holds shows «Đặt mật khẩu
@@ -358,6 +363,9 @@ it('lets the browser change none of what the link fixed, and refuses it as a 419
     'the token' => ['token', 'forged'],
     'the invitation mark' => ['invite', true],
     'the sent mark' => ['sent', true],
+    'the finished mark' => ['done', true],
+    'the linked providers' => ['stillLinked', ['google']],
+    'the staff mark' => ['staff', true],
     'the wait' => ['resendWait', 0],
     'the reason' => ['deadReason', 'expired'],
 ]);
@@ -375,4 +383,112 @@ it('cleans the address again on submit, so a broken one never reaches the lookup
 
     expect(fn () => app(Tenancy::class)->enter(1, fn () => $component->resetPassword()))->toThrow(ValidationException::class)
         ->and($component->email)->toBe('');
+});
+
+/** $user's link to a provider, with an address and an id the reset page must never show. */
+function rnLinked(User $user, string $provider): void
+{
+    SocialIdentity::query()->create(['user_id' => $user->id, 'provider' => $provider, 'sub' => 'sub-'.$provider.'-'.$user->ulid, 'email' => $provider.'-rieng@hop-thu.test']);
+}
+
+/** The reset page of $user after a new password was set on it. */
+function rnReset(User $user): Testable
+{
+    $page = rnOpen(['token' => Password::createToken($user), 'email' => $user->email]);
+
+    return app(Tenancy::class)->enter(1, fn () => $page->set('password', 'mat-khau-moi-2026')->set('password_confirmation', 'mat-khau-moi-2026')->call('resetPassword'));
+}
+
+it('ends a reset on «Đã đặt mật khẩu mới», with the providers still linked and where to unlink them', function (array $linked, ?string $head): void {
+    $member = rnMember();
+    foreach ($linked as $provider) {
+        rnLinked($member, $provider);
+    }
+    // someone else's link never shows here
+    rnLinked(rnMember('nguoikhac'), 'microsoft');
+
+    $page = rnReset($member)->assertHasNoErrors()->assertNoRedirect()->assertSet('done', true)
+        ->assertSet('stillLinked', $linked)
+        ->assertSeeHtml('id="rp-h" tabindex="-1"')->assertSee('Đã đặt mật khẩu mới')->assertDispatched('auth-focus', field: 'rp-h')
+        ->assertSee('Mật khẩu đã được đặt lại.')->assertSee('Vui lòng đăng nhập.')
+        ->assertSeeHtml('href="'.route('admin.login').'" class="auth-submit"')
+        ->assertDontSeeHtml('id="password"')->assertDontSee('Microsoft')->assertDontSeeHtml('class="rp-sub"');
+
+    foreach (['google' => 'Google', 'facebook' => 'Facebook'] as $key => $name) {
+        expect(substr_count($page->html(), '<span>'.$name.'</span>'))->toBe(in_array($key, $linked, true) ? 1 : 0);
+    }
+    if ($head === null) {
+        $page->assertDontSeeHtml('class="rp-box"')->assertDontSee('Đặt lại mật khẩu không gỡ liên kết');
+    } else {
+        $page->assertSee($head)->assertSee('hãy đăng nhập rồi ngắt liên kết không phải của bạn ở')
+            ->assertSeeHtml('<span class="rp-path">Tài khoản của tôi › Tài khoản liên kết</span>.');
+    }
+
+    // no address or id of a link, and nothing of the spent link or the password, in the page or its state
+    $state = json_encode($page->snapshot, JSON_THROW_ON_ERROR);
+    foreach (['hop-thu.test', 'sub-', 'mat-khau-moi-2026', $member->email] as $secret) {
+        expect($page->html())->not->toContain($secret)->and($state)->not->toContain($secret);
+    }
+    $page->assertSet('token', '')->assertSet('email', '');
+    expect($member->socialIdentities()->count())->toBe(count($linked));
+})->with([
+    'none' => [[], null],
+    'one' => [['google'], 'Tài khoản này vẫn đăng nhập được vào tài khoản của bạn:'],
+    'two' => [['google', 'facebook'], 'Các tài khoản này vẫn đăng nhập được vào tài khoản của bạn:'],
+]);
+
+it('says nothing of signing in by a linked account to platform staff', function (): void {
+    $staff = rnMember();
+    app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole(Role::findOrCreate('super_admin', PermissionRegistry::GUARD)));
+    app(PlatformAccess::class)->forgetMemo();
+    rnLinked($staff, 'google');
+
+    rnReset($staff)->assertSet('done', true)
+        ->assertSee('Tài khoản vẫn liên kết với:')->assertSee('Muốn bỏ, đăng nhập rồi vào')
+        ->assertDontSee('vẫn đăng nhập được vào tài khoản của bạn');
+});
+
+it('tells a customer who resets on the platform\'s address that the linked account still signs in', function (): void {
+    $member = rnMember();
+    rnLinked($member, 'google');
+    app()->instance('request', Request::create('https://'.config('tenancy.platform_host').'/reset-password'));
+    expect(AdminPlane::isPlatform())->toBeTrue();
+
+    Livewire::withQueryParams(['token' => Password::createToken($member), 'email' => $member->email])->test(ResetPassword::class)
+        ->set('password', 'mat-khau-moi-2026')->set('password_confirmation', 'mat-khau-moi-2026')->call('resetPassword')
+        ->assertSet('done', true)->assertSet('staff', false)
+        ->assertSee('Tài khoản này vẫn đăng nhập được vào tài khoản của bạn:');
+});
+
+it('shows the linked providers once: not on opening the link again, nor before the reset or for a refused one', function (): void {
+    $member = rnMember();
+    rnLinked($member, 'google');
+    $token = Password::createToken($member);
+    $link = ['token' => $token, 'email' => $member->email];
+
+    $early = rnOpen($link)->assertSet('stillLinked', [])->assertDontSee('Google');
+    $late = rnOpen($link);
+    app(Tenancy::class)->enter(1, fn () => $early->set('password', 'mat-khau-moi-2026')->set('password_confirmation', 'mat-khau-moi-2026')->call('resetPassword'));
+    $early->assertSet('stillLinked', ['google'])->assertSee('Google');
+
+    // another tab with the same link, and the link opened again: spent, so no list
+    app(Tenancy::class)->enter(1, fn () => $late->set('password', 'mat-khau-khac-2026')->set('password_confirmation', 'mat-khau-khac-2026')->call('resetPassword'));
+    $late->assertSet('done', false)->assertSet('stillLinked', [])->assertDontSee('Google')->assertSee('Chưa đặt lại được mật khẩu');
+    rnOpen($link)->assertSet('done', false)->assertSet('stillLinked', [])->assertDontSee('Google')->assertSee('Chưa đặt lại được mật khẩu');
+
+    // a wrong token for the same account, and an address with no account: the same answer, no list
+    foreach ([$member->email, 'khong-co-'.Str::lower(Str::random(6)).'@anvinh.test'] as $email) {
+        rnOpen(['token' => Str::random(64), 'email' => $email])->assertSet('stillLinked', [])->assertDontSee('Google');
+    }
+});
+
+it('does nothing more once the password is set', function (): void {
+    $member = rnMember();
+    $page = rnReset($member);
+    $hash = $member->fresh()?->password;
+
+    app(Tenancy::class)->enter(1, fn () => $page->set('password', 'mat-khau-ba-2026')->set('password_confirmation', 'mat-khau-ba-2026')->call('resetPassword')->assertHasNoErrors());
+    app(Tenancy::class)->enter(1, fn () => $page->call('resend')->assertSet('sent', false)->assertSee('Đã đặt mật khẩu mới'));
+    Notification::assertNothingSent();
+    expect($member->fresh()?->password)->toBe($hash);
 });
