@@ -337,6 +337,9 @@ trait EditsJobCard
             $stored = $this->jobStored;
             if ($stored !== []) {
                 $this->jobStored = JobCardForm::othersNow($meta, $stored, $this->locale, app(SiteLocale::class)->default());
+                if ($this->formChecked !== null) {
+                    $this->formChecked['jobStored'] = $this->jobStored;   // still known when the save is refused and the form put back
+                }
             }
             // the default language writes the form's boxes in its order (JobCardForm::build)
             $boxes = is_array($written['facts'] ?? null) ? array_values($written['facts']) : [];
