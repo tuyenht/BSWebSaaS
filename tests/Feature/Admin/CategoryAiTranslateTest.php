@@ -370,7 +370,7 @@ it('tells bought words apart in the chip\'s sentence, which then no longer says 
     caiIn(['en'], fn () => expect($tip())->toContain('từ AI trong tháng')->toContain('tên chuyên mục')->not->toContain(':lots'));
     aiWordsBought(500);
     caiIn(['en'], fn () => expect($tip())->toContain(':left từ AI, trong đó từ mua thêm còn :lots')->toContain('tên chuyên mục')->not->toContain('trong tháng'));
-});
+})->after(fn () => DB::connection('pgsql_admin')->statement('truncate billing_checkouts, billing_discount_groups, billing_items restart identity cascade'));
 
 it('speaks of document types in the «Văn bản» section', function (): void {
     aiWordsPlan(1000);
