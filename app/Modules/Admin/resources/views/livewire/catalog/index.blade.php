@@ -344,8 +344,10 @@
                         $categoryPath = $primary === null ? null : ($tree?->pathOf($primary->id) ?? $categoryName);
                         $trashed = $product->trashed();
                         $langHas = $product->translations->pluck('locale')->all();
-                        // the editor opens the default language only: every other chip says so; a viewer or a trashed row, why not
-                        $langWhy = fn (string $lc): string => $trashed ? __('entries.lc_why_trashed') : (! $canManage ? __('entries.lc_why_view_only', ['noun' => $noun]) : __('catalog.lc_why_default_only'));
+                        // each language opens its own version in the editor: to write it, or to read a written one for a member
+                        // who may only view; a trashed row and a version not written yet (for that member) say why not
+                        $langWhy = $trashed ? __('entries.lc_why_trashed') : __('entries.lc_why_view_only', ['noun' => __('catalog.noun_one')]);
+                        $langHref = $trashed ? null : fn (string $lc): string => route('admin.catalog.edit', ['ulid' => $product->ulid] + ($lc === $locale ? [] : ['locale' => $lc]));
                         $imageCount = $num((int) $product->getAttribute('images_n'));
                         // the address PathBuilder composes for this product (the site's permalink preset), in the default language
                         $path = $t?->slug ? $paths->publicUrl($paths->forProduct($primary, $t->slug, $locale), $locale) : null;
@@ -488,8 +490,8 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                             <span class="list-m" data-for="price" x-show="vPrice">{{ $priceText }}@if ($oldText !== null) <span class="list-old">{{ __('catalog.price_old_card', ['price' => $oldText]) }}</span>@endif</span>
                                         @endif
                                         <x-bs-admin::list.langs :locales="$locales" :source="$locale" :name="$name" show="vLangs"
-                                            :has="$langHas" :only="[$locale]" :note="! $trashed"
-                                            :href="$canManage && ! $trashed ? fn (string $lc): string => route('admin.catalog.edit', ['ulid' => $product->ulid]) : null"
+                                            :has="$langHas" :only="$canManage ? null : $langHas" :view="! $canManage" :note="! $trashed"
+                                            :href="$langHref"
                                             :why="$langWhy" />
                                         @if ($selling)
                                             <span class="list-m" data-for="stock" x-show="vQty">{{ $stockText }}</span>
@@ -512,8 +514,8 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                             @if (count($locales) > 1)
                                 <div class="list-langs2">
                                     <x-bs-admin::list.langs :locales="$locales" :source="$locale" :name="$name" show="vLangs"
-                                        :has="$langHas" :only="[$locale]" :note="! $trashed"
-                                        :href="$canManage && ! $trashed ? fn (string $lc): string => route('admin.catalog.edit', ['ulid' => $product->ulid]) : null"
+                                        :has="$langHas" :only="$canManage ? null : $langHas" :view="! $canManage" :note="! $trashed"
+                                        :href="$langHref"
                                         :why="$langWhy" />
                                 </div>
                             @endif

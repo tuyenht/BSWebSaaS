@@ -51,14 +51,18 @@ trait SuggestsSeoPair
     #[Locked]
     public ?int $seoAiLeft = null;
 
+    /** The tooltip of those words, as the language bar says it (TranslatesWithAi::aiQuotaWords), read with them. */
+    #[Locked]
+    public ?string $seoAiQuotaTip = null;
+
     /**
      * What the button says of the month's words, read by the browser beside what is typed, and whether the
      * form holds no text the AI would read (`blank`, seoBlank()) as the server last drew it.
      *
-     * @var array{off: string|null, short: string|null, shortTip: string, fill: string, again: string, quota: string|null, blank: bool}
+     * @var array{off: string|null, short: string|null, shortTip: string, fill: string, again: string, quota: string|null, quotaTip: string|null, blank: bool}
      */
     #[Locked]
-    public array $seoAi = ['off' => null, 'short' => null, 'shortTip' => '', 'fill' => '', 'again' => '', 'quota' => null, 'blank' => false];
+    public array $seoAi = ['off' => null, 'short' => null, 'shortTip' => '', 'fill' => '', 'again' => '', 'quota' => null, 'quotaTip' => null, 'blank' => false];
 
     /** «Gợi ý tiêu đề & mô tả», «Gợi ý khác», «Thử lại». */
     public function suggestSeo(): void
@@ -72,7 +76,7 @@ trait SuggestsSeoPair
         }
         $result = app(AiSeoRun::class)->run($this->seoSource(), $this->locale, $this->seoJob(), $this->seoNoContent());
         if ($result['state'] !== null) {
-            $this->seoAiLeft = $result['state']['left'];
+            $this->seoWordsRead($result['state']);
             $this->aiQuotaShown($result['state']);
         }
         if ($result['pair'] === null && ! $result['failed']) {
@@ -143,7 +147,7 @@ trait SuggestsSeoPair
 
     private function seoSay(string $text, bool $error = false): void
     {
-        $error ? $this->dispatch('bs-toast', text: $text, icon: 'error', stay: true) : $this->dispatch('bs-toast', text: $text);
+        $error ? $this->dispatch('bs-toast', text: $text, icon: 'error', stay: true, close: __('admin.close')) : $this->dispatch('bs-toast', text: $text);
     }
 
     /**
@@ -157,11 +161,14 @@ trait SuggestsSeoPair
         $blank = $this->seoBlank();
         $on = AiGateway::enabled(AiTask::SeoPair);
         if (! $on) {
-            $this->seoAi = ['off' => Cast::string(__('entries.seo_ai.off')), 'short' => null, 'shortTip' => '', 'fill' => '', 'again' => '', 'quota' => null, 'blank' => $blank];
+            $this->seoAi = ['off' => Cast::string(__('entries.seo_ai.off')), 'short' => null, 'shortTip' => '', 'fill' => '', 'again' => '', 'quota' => null, 'quotaTip' => null, 'blank' => $blank];
 
             return;
         }
-        $left = $this->seoAiLeft ??= app(AiWordQuota::class)->state()['left'];
+        if ($this->seoAiLeft === null) {
+            $this->seoWordsRead(app(AiWordQuota::class)->state());
+        }
+        $left = (int) $this->seoAiLeft;
         $units = AiSeoRun::units();
         $short = $left < $units ? AiSeoRun::short($left) : null;
         $tip = Cast::string(__('entries.seo_ai.tip', ['need' => AiSeoRun::number($units), 'left' => AiSeoRun::number(max(0, $left - $units))]));
@@ -172,8 +179,16 @@ trait SuggestsSeoPair
             'fill' => $tip.' '.Cast::string(__('entries.seo_ai.tip_fill', $words)),
             'again' => $tip.' '.Cast::string(__('entries.seo_ai.tip_again')),
             'quota' => Cast::string(__('entries.ai.quota', ['left' => AiSeoRun::number($left)])),
+            'quotaTip' => $this->seoAiQuotaTip,
             'blank' => $blank,
         ];
+    }
+
+    /** @param  array{used: int, limit: int, left: int, from_lots: int, lots_left: int}  $state */
+    private function seoWordsRead(array $state): void
+    {
+        $this->seoAiLeft = $state['left'];
+        $this->seoAiQuotaTip = self::aiQuotaWords($state)['quotaTip'];
     }
 
     private function seoNoContent(): string

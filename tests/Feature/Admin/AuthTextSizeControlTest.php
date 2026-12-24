@@ -40,7 +40,7 @@ it('puts the text-size button and its radiogroup on every auth-layout screen', f
     expect($head)->toContain("localStorage.getItem('bs-ui')")
         ->toContain("html.style.setProperty('--auth-zoom'")
         ->toContain("var ZOOM = { md: '1', lg: '1.15', xl: '1.3', xxl: '1.45' };")
-        ->toContain('auth.css?v=19');
+        ->toContain('auth.css?v=21');
 })->with([
     'sign-in' => '/login',
     'forgot password' => '/forgot-password',
@@ -52,6 +52,28 @@ it('has the text-size labels in every admin language', function (): void {
             expect(__($key, [], $locale))->not->toBe($key);
         }
     }
+});
+
+it('keeps the language row off the logo on a tablet-wide window: a line of its own up to 1023px', function (): void {
+    $css = (string) file_get_contents(public_path('assets/css/auth.css'));
+
+    $corner = strpos($css, "@media (min-width: 768px) {\n  .auth-lang {\n    position: absolute;");
+    $own = strpos($css, <<<'CSS'
+        @media (min-width: 768px) and (max-width: 1023.98px) {
+          .auth-lang {
+            position: relative;
+            top: auto;
+            right: auto;
+            width: 100%;
+            justify-content: center;
+            margin-bottom: 16px;
+          }
+        }
+        CSS);
+
+    // Same specificity: the narrower rule wins only by standing after the corner's, and it takes back every
+    // value the corner sets (a left-over `top` would push the row down onto the logo).
+    expect($corner)->toBeInt()->and($own)->toBeInt()->toBeGreaterThan((int) $corner);
 });
 
 it('gives the language buttons a full touch target on a laptop with a touch screen', function (): void {

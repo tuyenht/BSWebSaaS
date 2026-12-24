@@ -83,6 +83,7 @@ it('makes the account an owner, audits it with the reason and mails every owner 
             $mail = $n->toMail($person);
 
             return $n->tenantSiteId === 1
+                && $n->locale === null // each reader's own language (User::preferredLocale())
                 && $n->facts()['email'] === 'chu-moi@example.test'
                 && $n->facts()['reason'] === 'Chủ cũ mất hộp thư, đã xác minh qua hợp đồng'
                 && $mail->subject === __('notifications.mail.owner_recovered_subject');
