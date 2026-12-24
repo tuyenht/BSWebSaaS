@@ -215,12 +215,12 @@ it('purges a website moved to a plan of its own and back to its customer\'s, and
     app(SetSitePlan::class)->handle(1, $plan->id, 'Khách mua gói');
     expect(sitePurgesQueued())->toBe([[1, []]]);
 
+    forgetEdgePurgeLine(); // the purge above has run
     app(SetSitePlan::class)->handle(1, $plan->id, 'Bấm lại lần nữa'); // already on it
-    expect(sitePurgesQueued())->toBe([[1, []]]);
+    expect(sitePurgesQueued())->toBe([]);
 
-    Cache::flushLocks(); // the purge queued above has run: another may queue
     app(SetSitePlan::class)->backToCustomer(1, 'Hết gói riêng');
-    expect(sitePurgesQueued())->toBe([[1, []], [1, []]]);
+    expect(sitePurgesQueued())->toBe([[1, []]]);
 });
 
 it('purges the websites of a plan a section is added to, and nothing when the plan had it', function (): void {
