@@ -61,6 +61,11 @@ final class PaidSitePlans implements SitePlanHolder
         ));
     }
 
+    public function hasAwaitingSite(int $customerId): bool
+    {
+        return DB::table('subscriptions')->where('tenant_id', $customerId)->where('kind', 'plan')->where('status', 'pending')->exists();
+    }
+
     /**
      * Whether the website of the `sites` row named $site holds a plan subscription in $statuses (one of
      * the lists above), as SQL; read through the subscriptions' website index.

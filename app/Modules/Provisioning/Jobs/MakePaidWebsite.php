@@ -1,0 +1,363 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Provisioning\Jobs;
+
+use App\Modules\Billing\Actions\OpenCheckout;
+use App\Modules\Billing\Actions\SaveBillingAccount;
+use App\Modules\Billing\Exceptions\BillingAccountRefused;
+use App\Modules\Billing\Exceptions\CheckoutRefused;
+use App\Modules\Billing\Exceptions\QuoteRefused;
+use App\Modules\Billing\Support\CustomerBilling;
+use App\Modules\Billing\Support\TrialSiteGuard;
+use App\Modules\Identity\Models\User;
+use App\Modules\Provisioning\Actions\ProvisionSite;
+use App\Modules\Provisioning\Data\ProvisionSiteData;
+use App\Modules\Provisioning\Exceptions\HostnameNotPlatformSubdomainException;
+use App\Modules\Provisioning\Exceptions\HostnameOwnedByAnotherTenantException;
+use App\Modules\Provisioning\Exceptions\HostnamePendingVerificationException;
+use App\Modules\Provisioning\Exceptions\OwnerChangeRefusedException;
+use App\Modules\Provisioning\Exceptions\SiteAwaitsPaymentException;
+use App\Modules\Provisioning\Exceptions\SiteLimitReachedException;
+use App\Modules\Provisioning\Support\FirstOwner;
+use App\Modules\Provisioning\Support\PaidWebsitePrice;
+use App\Modules\Provisioning\Support\PaidWebsiteRuns;
+use App\Modules\Shared\Sites\PaidWebsiteRefused;
+use App\Modules\Shared\Sites\PaidWebsiteRun;
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Events\PublicSiteChanged;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
+use Illuminate\Contracts\Queue\ShouldBeUnique;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Database\Query\JoinClause;
+use Illuminate\Foundation\Bus\Dispatchable;
+use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use PDOException;
+use RuntimeException;
+use SensitiveParameter;
+use stdClass;
+use Throwable;
+
+/**
+ * Makes a further website of a customer and opens the order that pays for it (PaidWebsites queues it), outside
+ * any request and its transaction:
+ *
+ *  1. asked again, before anything is made: the run is still the customer's current one, whoever pressed is
+ *     still the account owner and may still pay for the website it was pressed on, checkout is on, and the plan
+ *     is on sale for the amount shown;
+ *  2. the website, on the free plan whatever plan the customer has and with the code the press chose, left at
+ *     `provisioning` (ProvisionSite, which holds the customer's limit under its lock);
+ *  3. at once, whether it may be open before it is paid for, by the one rule every website not paid for
+ *     follows (TrialSiteGuard): open as the free trial, else paused, which paying opens (ReopenPaidSites);
+ *  4. the invoice details (SaveBillingAccount), then the order (OpenCheckout), at the amount shown or not at all.
+ *
+ * A new try, or a new run for the same address after a failure, goes on where the last one stopped: the
+ * website is found by its code (one with another code at that address is never touched), one past step 2 is
+ * not made or judged again, and an order already open is the answer. So there is never a second website,
+ * address or order, and a run that ends without its order leaves a website that is open or paused.
+ *
+ * What no new try can change ends the run as failed with its reason; anything else is thrown and tried again
+ * (3 tries), and failed() ends the run once the tries are spent. The invoice details are personal data: the
+ * job is encrypted on the queue, and a database error while they are saved is thrown on without its values.
+ */
+final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, ShouldQueue
+{
+    use Dispatchable, InteractsWithQueue, Queueable;
+
+    public int $tries = 3;
+
+    /** Seconds the one-run-per-customer lock lasts at most (a stuck run frees it). */
+    public int $uniqueFor = 1800;
+
+    /** @param  array<string, mixed>  $buyer  as SaveBillingAccount takes it */
+    public function __construct(
+        public readonly string $run,
+        /** The customer's ulid. */
+        public readonly string $customer,
+        /** The ulid of the website it was pressed on, where the right to pay is asked again. */
+        public readonly string $from,
+        public readonly int $userId,
+        /** The ulid the new website gets. */
+        public readonly string $site,
+        public readonly string $name,
+        public readonly string $hostname,
+        public readonly string $siteLocale,
+        public readonly string $planCode,
+        public readonly string $cycle,
+        public readonly int $shownVnd,
+        #[SensitiveParameter]
+        public readonly array $buyer,
+        /** The language the order is written in (the one it was pressed in). */
+        public readonly string $language = 'vi',
+    ) {}
+
+    public function uniqueId(): string
+    {
+        return $this->customer;
+    }
+
+    /** @return list<int> */
+    public function backoff(): array
+    {
+        return [15, 60];
+    }
+
+    public function handle(
+        PaidWebsiteRuns $runs,
+        PaidWebsitePrice $price,
+        ProvisionSite $provision,
+        TrialSiteGuard $guard,
+        SaveBillingAccount $accounts,
+        OpenCheckout $checkout,
+    ): void {
+        if (! $runs->goesOn($this->run)) {
+            // ended, no longer kept, or another run of the customer took its place
+            return;
+        }
+        $runs->move($this->run, PaidWebsiteRun::MAKING);
+
+        try {
+            [$owner, $customer] = $this->starter($checkout);
+            $made = $this->website();
+            $order = $made === null || ! $made['whole'] ? null : $this->order($made['id'], $owner);
+            if ($order !== null) {
+                $runs->done($this->run, $order);
+
+                return;
+            }
+            $price->assertShown($this->planCode, $this->cycle, $this->shownVnd);
+
+            if ($made === null || ! $made['whole']) {
+                if ($made !== null) {
+                    // paused by a run that ended before its setup was done: ProvisionSite finishes only a
+                    // website still being made
+                    DB::update("update sites set status = 'provisioning' where id = ? and status = 'paused'", [$made['id']]);
+                }
+                $this->make($provision, $owner, $customer);
+            }
+            $this->settle($guard);
+
+            $runs->move($this->run, PaidWebsiteRun::ORDERING);
+            $this->saveBuyer($accounts, $owner);
+            $opened = $checkout->plan($owner, $this->site, $this->planCode, $this->cycle, 'https://'.$this->hostname.'/admin', $this->language, $this->shownVnd);
+            $runs->done($this->run, $opened->ulid);
+        } catch (PaidWebsiteRefused $e) {
+            if ($e->reason === PaidWebsiteRefused::ERROR) {
+                throw $e;
+            }
+            $this->end($runs, $guard, $e->reason);
+        } catch (AuthorizationException) {
+            $this->end($runs, $guard, PaidWebsiteRefused::NOT_ALLOWED);
+        } catch (CheckoutRefused|QuoteRefused $e) {
+            $reason = PaidWebsitePrice::reason($e);
+            if ($reason === PaidWebsiteRefused::ERROR) {
+                throw $e;
+            }
+            $this->end($runs, $guard, $reason);
+        }
+    }
+
+    /** Spent every try: ended with its order when one was opened after all. */
+    public function failed(?Throwable $e): void
+    {
+        $this->end(app(PaidWebsiteRuns::class), app(TrialSiteGuard::class), PaidWebsiteRefused::ERROR);
+    }
+
+    /**
+     * Ends the run without a further try: the website, if it was made, is left open or paused, never half
+     * made; an order found open for it is what the run ends with, else $reason.
+     */
+    private function end(PaidWebsiteRuns $runs, TrialSiteGuard $guard, string $reason): void
+    {
+        $order = null;
+        try {
+            try {
+                $this->settle($guard);
+            } catch (PaidWebsiteRefused $e) {
+                throw $e;
+            } catch (Throwable $e) {
+                // it cannot be judged now (the claim keys are set wrong): paused, as one refused is
+                report($e);
+                $this->pauseUnjudged($guard);
+            }
+            $made = $this->website();
+            $owner = User::query()->find($this->userId);
+            if ($made !== null && $made['whole'] && $owner instanceof User) {
+                $order = $this->order($made['id'], $owner);
+            }
+        } catch (PaidWebsiteRefused|AuthorizationException) {
+            // the address is another website's, or its owner may read its orders no more: nothing of this run's to tell
+        } catch (Throwable $failure) {
+            report($failure);
+        }
+        if (! $runs->goesOn($this->run)) {
+            return;
+        }
+        $order === null ? $runs->fail($this->run, $reason) : $runs->done($this->run, $order);
+    }
+
+    /**
+     * Whoever pressed, while still the customer's account owner and allowed to pay for the website it was
+     * pressed on (which is still that customer's), with the customer's id and name.
+     *
+     * @return array{0: User, 1: array{id: int, name: string}}
+     *
+     * @throws AuthorizationException
+     * @throws CheckoutRefused checkout_off
+     */
+    private function starter(OpenCheckout $checkout): array
+    {
+        $customer = DB::table('tenants')->where('ulid', $this->customer)->whereNull('deleted_at')->first(['id', 'name', 'owner_user_id']);
+        $owner = User::query()->find($this->userId);
+        if (! $customer instanceof stdClass || ! $owner instanceof User || Cast::int($customer->owner_user_id) !== $owner->id
+            || $checkout->authorizedSite($owner, $this->from)['tenant'] !== Cast::int($customer->id)) {
+            throw new AuthorizationException;
+        }
+
+        return [$owner, ['id' => Cast::int($customer->id), 'name' => Cast::string($customer->name)]];
+    }
+
+    /**
+     * The website this run makes, when it is there: the one with its code, at its address; `whole` once its
+     * setup is done (ProvisionSite gives it its owner in the one transaction that sets it up).
+     *
+     * @return array{id: int, status: string, whole: bool}|null
+     *
+     * @throws PaidWebsiteRefused address_taken: the address is another website's, or its own website is gone
+     */
+    private function website(): ?array
+    {
+        [$site, $hostname] = [$this->site, $this->hostname];
+        $rows = DB::table('sites as s')->join('tenants as t', 't.id', '=', 's.tenant_id')
+            ->leftJoin('domains as d', static fn (JoinClause $join): JoinClause => $join->on('d.site_id', '=', 's.id')->where('d.hostname', $hostname))
+            // both by their unique index
+            ->whereIn('s.id', DB::table('sites')->where('ulid', $site)->select('id')
+                ->union(DB::table('domains')->where('hostname', $hostname)->select('site_id')))
+            ->limit(2)->get(['s.id', 's.ulid', 's.status', 's.deleted_at', 't.ulid as customer', 'd.id as domain'])->all();
+        if ($rows === []) {
+            return null;
+        }
+        $row = $rows[0];
+        if (count($rows) > 1 || $row->ulid !== $this->site || $row->customer !== $this->customer || $row->domain === null || $row->deleted_at !== null) {
+            throw new PaidWebsiteRefused(PaidWebsiteRefused::ADDRESS_TAKEN);
+        }
+
+        $id = Cast::int($row->id);
+
+        return ['id' => $id, 'status' => Cast::string($row->status),
+            'whole' => app(Tenancy::class)->enter($id, static fn (): ?int => app(FirstOwner::class)->id()) !== null];
+    }
+
+    /**
+     * The order opened for website $siteId's first plan, still to be paid or paid; its reference. The website
+     * is this run's alone, so any such order is the one it was made for.
+     */
+    private function order(int $siteId, User $owner): ?string
+    {
+        $orders = app(Tenancy::class)->enter($siteId, static fn (): array => app(CustomerBilling::class)->orders($owner)['rows']);
+        foreach ($orders as $order) {
+            if ($order['purpose'] === 'new' && in_array($order['status'], ['open', 'paid'], true)) {
+                return $order['ulid'];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array{id: int, name: string}  $customer
+     *
+     * @throws PaidWebsiteRefused waiting · over_limit · address_invalid · address_taken
+     */
+    private function make(ProvisionSite $provision, User $owner, array $customer): void
+    {
+        try {
+            $provision->handle(new ProvisionSiteData(
+                tenantName: $customer['name'],
+                siteName: $this->name,
+                hostname: $this->hostname,
+                ownerEmail: $owner->email,
+                ownerName: $owner->name,
+                defaultLocale: $this->siteLocale,
+                locales: [$this->siteLocale],
+                tenantId: $customer['id'],
+                actorUserId: $owner->id,
+                deferActivation: true,
+                awaitsPayment: true,
+                newSiteUlid: $this->site,
+            ));
+        } catch (SiteAwaitsPaymentException $e) {
+            throw new PaidWebsiteRefused(PaidWebsiteRefused::WAITING, $e);
+        } catch (SiteLimitReachedException $e) {
+            throw new PaidWebsiteRefused(PaidWebsiteRefused::OVER_LIMIT, $e);
+        } catch (HostnameNotPlatformSubdomainException $e) {
+            throw new PaidWebsiteRefused(PaidWebsiteRefused::ADDRESS_INVALID, $e);
+        } catch (HostnameOwnedByAnotherTenantException|HostnamePendingVerificationException|OwnerChangeRefusedException $e) {
+            throw new PaidWebsiteRefused(PaidWebsiteRefused::ADDRESS_TAKEN, $e);
+        }
+    }
+
+    /**
+     * This run's website, while still at `provisioning`, is opened as a free trial when its setup is done and
+     * TrialSiteGuard lets it be one, else paused; any other is left as it is. Judged and written in one
+     * transaction, under the customer's lock.
+     *
+     * @throws PaidWebsiteRefused address_taken
+     */
+    private function settle(TrialSiteGuard $guard): void
+    {
+        $made = $this->website();
+        if ($made === null || $made['status'] !== 'provisioning') {
+            return;
+        }
+        ['id' => $siteId, 'whole' => $whole] = $made;
+        DB::transaction(static function () use ($guard, $siteId, $whole): void {
+            $verdict = $whole ? $guard->judge($siteId, 'provisioning') : null;
+            if ($verdict === null || $verdict['trial'] !== TrialSiteGuard::OPEN) {
+                $guard->pause($siteId, $verdict['trial'] ?? 'not_judged', ['via' => 'paid_website'], 'provisioning');
+
+                return;
+            }
+            if (DB::update("update sites set status = 'active' where id = ? and status = 'provisioning'", [$siteId]) === 1) {
+                event(new PublicSiteChanged($siteId));
+            }
+        });
+    }
+
+    private function pauseUnjudged(TrialSiteGuard $guard): void
+    {
+        $made = $this->website();
+        if ($made !== null) {
+            DB::transaction(static fn (): bool => $guard->pause($made['id'], 'not_judged', ['via' => 'paid_website'], 'provisioning'));
+        }
+    }
+
+    /** @throws PaidWebsiteRefused buyer · unavailable */
+    private function saveBuyer(SaveBillingAccount $accounts, User $owner): void
+    {
+        try {
+            $accounts->forCustomer($owner, $this->site, $this->buyer);
+        } catch (ValidationException) {
+            throw new PaidWebsiteRefused(PaidWebsiteRefused::BUYER);
+        } catch (BillingAccountRefused $e) {
+            // without the error it carries: a database error names the values it refused
+            throw new PaidWebsiteRefused(match ($e->reason) {
+                BillingAccountRefused::GATEWAY_UNAVAILABLE => PaidWebsiteRefused::ERROR,
+                BillingAccountRefused::INVALID => PaidWebsiteRefused::BUYER,
+                default => PaidWebsiteRefused::UNAVAILABLE,
+            });
+        } catch (RuntimeException $e) {
+            if (! $e instanceof PDOException) {
+                throw $e;
+            }
+
+            throw new RuntimeException('The invoice details could not be saved (SQLSTATE '.Cast::string($e->errorInfo[0] ?? $e->getCode()).').');
+        }
+    }
+}

@@ -39,4 +39,10 @@ interface SitePlanHolder
      * only a website paid up is, of those holding a plan (one waiting for a payment counts there).
      */
     public function unsubscribedSiteCount(int $customerId, ?int $exceptSiteId = null, bool $openOnly = false): int;
+
+    /**
+     * Whether a website of the customer waits for its first payment, one in the trash included (restored, it
+     * would wait again); one query.
+     */
+    public function hasAwaitingSite(int $customerId): bool;
 }

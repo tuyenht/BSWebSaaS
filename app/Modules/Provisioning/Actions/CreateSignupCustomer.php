@@ -5,15 +5,13 @@ declare(strict_types=1);
 namespace App\Modules\Provisioning\Actions;
 
 use App\Modules\Identity\Models\User;
-use App\Modules\Shared\Support\Cast;
-use App\Modules\Tenancy\Models\Plan;
+use App\Modules\Provisioning\Support\FreePlan;
 use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Models\TenantHistory;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use LogicException;
-use RuntimeException;
 
 /**
  * A customer and the account that owns it, from a self sign-up whose email was proved (the Signup
@@ -56,11 +54,7 @@ final readonly class CreateSignupCustomer
             return null;
         }
 
-        $plan = Plan::query()->where('is_free', true)->where('is_active', true)
-            ->orderBy('sort_order')->orderBy('id')->sharedLock()->value('id');
-        if ($plan === null) {
-            throw new RuntimeException('No free trial plan is on sale: a signed-up customer has no plan to start on.');
-        }
+        $plan = FreePlan::lockedId();
 
         $user = new User(['name' => $name, 'email' => $email, 'password' => Hash::make($password)]);
         $user->forceFill([
@@ -76,7 +70,7 @@ final readonly class CreateSignupCustomer
             $customer->contact_phone = $phone;
         }
         // forceFill: plan_id is never mass assigned (Tenant refuses it); a new customer starts on the free plan
-        $customer->forceFill(['plan_id' => Cast::int($plan)]);
+        $customer->forceFill(['plan_id' => $plan]);
         $customer->save();
 
         // from the User side, as ProvisionSite attaches members (Tenancy must not depend on Identity)

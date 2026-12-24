@@ -1,0 +1,151 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Provisioning\Support;
+
+use App\Modules\Shared\Sites\PaidWebsiteRefused;
+use App\Modules\Shared\Sites\PaidWebsiteRun;
+use App\Modules\Shared\Support\Cast;
+use Illuminate\Contracts\Cache\Repository;
+use Illuminate\Support\Facades\Cache;
+
+/**
+ * The runs that make further, paid websites, kept in the cache for HOURS after their last change: a passing
+ * state needs no table. One record per run, and per customer the run it started last (`current`): a run that
+ * is no longer its customer's current one makes nothing more. A record says whose it is (the customer), the
+ * code of the website it makes (so a new press after a failure goes on with that website, and no other
+ * website is ever taken for it), its address, and a keyed digest of what was asked for (to know the same
+ * press again). The invoice details are never in it.
+ *
+ * @phpstan-type Run array{run: string, customer: string, site: string, hostname: string, asked: string, state: string, order: string|null, reason: string|null, at: int}
+ */
+final readonly class PaidWebsiteRuns
+{
+    public const int HOURS = 24;
+
+    /** Under way this long without a change: the run is lost (a job runs for a minute at most, three times). */
+    public const int STALE_MINUTES = 10;
+
+    public function start(string $run, string $customer, string $site, string $hostname, string $asked): void
+    {
+        $this->write(['run' => $run, 'customer' => $customer, 'site' => $site, 'hostname' => $hostname, 'asked' => $asked,
+            'state' => PaidWebsiteRun::WAITING, 'order' => null, 'reason' => null, 'at' => 0]);
+        $this->store()->put(self::customerKey($customer), $run, now()->addHours(self::HOURS));
+    }
+
+    /** What started run $run rolled back: the customer's current run is again $before (null: none). */
+    public function undo(string $customer, string $run, ?string $before): void
+    {
+        if ($this->store()->get(self::customerKey($customer)) === $run) {
+            $before === null
+                ? $this->store()->forget(self::customerKey($customer))
+                : $this->store()->put(self::customerKey($customer), $before, now()->addHours(self::HOURS));
+        }
+        $this->store()->forget(self::runKey($run));
+    }
+
+    /** @return Run|null */
+    public function current(string $customer): ?array
+    {
+        $run = $this->store()->get(self::customerKey($customer));
+
+        return is_string($run) ? $this->find($run) : null;
+    }
+
+    /** @return Run|null */
+    public function find(string $run): ?array
+    {
+        $r = $this->store()->get(self::runKey($run));
+        if (! is_array($r) || ! is_string($r['run'] ?? null) || ! is_string($r['customer'] ?? null) || ! is_string($r['site'] ?? null)
+            || ! is_string($r['hostname'] ?? null) || ! is_string($r['state'] ?? null)) {
+            return null;
+        }
+
+        return [
+            'run' => $r['run'], 'customer' => $r['customer'], 'site' => $r['site'], 'hostname' => $r['hostname'],
+            'asked' => Cast::string($r['asked'] ?? null), 'state' => $r['state'],
+            'order' => is_string($r['order'] ?? null) ? $r['order'] : null,
+            'reason' => is_string($r['reason'] ?? null) ? $r['reason'] : null,
+            'at' => Cast::int($r['at'] ?? null),
+        ];
+    }
+
+    /** Whether the job of run $run may go on: it is its customer's current run and has not ended. */
+    public function goesOn(string $run): bool
+    {
+        $record = $this->find($run);
+
+        return $record !== null && ! self::ended($record) && $this->store()->get(self::customerKey($record['customer'])) === $run;
+    }
+
+    public function move(string $run, string $state): void
+    {
+        $this->change($run, ['state' => $state]);
+    }
+
+    public function done(string $run, string $order): void
+    {
+        $this->change($run, ['state' => PaidWebsiteRun::DONE, 'order' => $order]);
+    }
+
+    public function fail(string $run, string $reason): void
+    {
+        $this->change($run, ['state' => PaidWebsiteRun::FAILED, 'reason' => $reason]);
+    }
+
+    /** @param  Run  $record */
+    public static function ended(array $record): bool
+    {
+        return in_array($record['state'], [PaidWebsiteRun::DONE, PaidWebsiteRun::FAILED], true);
+    }
+
+    /** @param  Run  $record */
+    public static function underWay(array $record): bool
+    {
+        return ! self::ended($record) && $record['at'] > now()->subMinutes(self::STALE_MINUTES)->getTimestamp();
+    }
+
+    /**
+     * The run as it is told: one lost on the way is a failure that pressing again gets past.
+     *
+     * @param  Run  $record
+     */
+    public static function told(array $record): PaidWebsiteRun
+    {
+        return self::ended($record) || self::underWay($record)
+            ? new PaidWebsiteRun($record['run'], $record['state'], $record['order'], $record['reason'])
+            : new PaidWebsiteRun($record['run'], PaidWebsiteRun::FAILED, null, PaidWebsiteRefused::ERROR);
+    }
+
+    /** @param  array{state: string, order?: string, reason?: string}  $changes */
+    private function change(string $run, array $changes): void
+    {
+        $record = $this->find($run);
+        if ($record !== null) {
+            $this->write([...$record, ...$changes]);
+        }
+    }
+
+    /** @param  Run  $record */
+    private function write(array $record): void
+    {
+        $this->store()->put(self::runKey($record['run']), [...$record, 'at' => now()->getTimestamp()], now()->addHours(self::HOURS));
+    }
+
+    /** Read per call, never kept (Octane). */
+    private function store(): Repository
+    {
+        return Cache::store();
+    }
+
+    private static function runKey(string $run): string
+    {
+        return 'paid-website:run:'.$run;
+    }
+
+    private static function customerKey(string $customer): string
+    {
+        return 'paid-website:customer:'.$customer;
+    }
+}
