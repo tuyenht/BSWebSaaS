@@ -28,7 +28,8 @@ final class PaidSitePlans implements SitePlanHolder
 
     /**
      * The websites `sites.max` leaves out: one paid up, or one waiting for its first payment (which ends
-     * unpaid within ExpireBilling's bound). One that stopped paying (past due, never ended today) counts.
+     * unpaid within ExpireBilling's bound). One that stopped paying (past due, until it is
+     * paid or RollPeriod ends it) counts.
      */
     public const array OUTSIDE_LIMIT = ['pending', 'active'];
 

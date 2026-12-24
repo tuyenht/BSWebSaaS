@@ -8,6 +8,7 @@ use App\Modules\Cms\Actions\UnpublishExpiredEntry;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ConcurrencyError;
+use App\Modules\Tenancy\Context\DueSites;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Console\Command;
 use Throwable;
@@ -15,7 +16,7 @@ use Throwable;
 /**
  * Takes off the website the live posts and pages whose end time («Gỡ khỏi website lúc», expires_at)
  * has come, through UnpublishExpiredEntry. The counterpart of entries:publish-due, in the same shape:
- * per site inside Tenancy::enter (RLS and the model scope pick each site's own rows), every minute, so
+ * only the websites that have one (DueSites), per site inside Tenancy::enter (RLS and the model scope pick each site's own rows), every minute, so
  * an item leaves within a minute of its time (its detail page already answers 404 from that moment,
  * RouteResolver). The due rows are found by a partial index on (site_id, expires_at).
  *
@@ -31,14 +32,14 @@ final class UnpublishDueEntries extends Command
     #[\Override]
     protected $description = 'Take off the website the posts and pages whose end time has come';
 
-    public function handle(Tenancy $tenancy, UnpublishExpiredEntry $unpublisher): int
+    public function handle(Tenancy $tenancy, DueSites $dueSites, UnpublishExpiredEntry $unpublisher): int
     {
         // due rows per batch: each batch is its own short tenant transaction, so its row locks are brief
         $size = max(1, Cast::int($this->option('batch'), 200));
         $counts = [UnpublishExpiredEntry::UNPUBLISHED => 0, UnpublishExpiredEntry::FORCED => 0, UnpublishExpiredEntry::HELD => 0, 'failed' => 0];
         $deferred = 0;
 
-        foreach ($tenancy->siteIds() as $siteId) {
+        foreach ($dueSites->ids(DueSites::ENTRIES_UNPUBLISH, now()) as $siteId) {
             $after = 0;
             do {
                 try {
