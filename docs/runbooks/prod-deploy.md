@@ -220,7 +220,7 @@ Rollback (any step): `sed -i '/^DB_ADMIN_PASSWORD=/d' /opt/bswebsaas/prod/.env &
     docker exec "$c" php -r '$c = @include "/app/bootstrap/cache/config.php"; echo "config-cache=", empty($c["database"]["connections"]["pgsql_admin"]["password"]) ? "unset" : "SET", PHP_EOL;'
   done
   ```
-- Rollback with the engine: the release's own line with `rollback` at the end. Finish a rollback before going forward again: one that stopped half-way is run once more until it prints `XONG`, and only then the line runs with `5` (or the step the log names). In between, the files are one version and the workers in service may be the other. After a stop in step 7 or in a rollback, do not reload by hand: run the line again, so that the engine knows which code is in service.
+- Rollback with the engine: the release's own line with `rollback` at the end. Finish a rollback before going forward again: one that stopped half-way is run once more until it prints `XONG`, and only then the line runs with `5` (or the step the log names). In between, the files are one version and the workers in service may be the other. After a stop in step 7 or in a rollback, do not reload by hand: run the line again, so that the engine knows which code is in service. A run that was killed inside step 7 (a closed terminal, a restart of the machine) goes on with `7`, not with a rollback: the database and the files are the new ones already.
 - Rollback by hand:
   1. `git -C /opt/bswebsaas/prod reset --hard <previous-sha>`.
   2. `pnpm run build` → `optimize --except=views` → `octane:reload` → `view:clear` → restart horizon.

@@ -170,6 +170,8 @@ it('keeps the console host\'s open (no sign-in) routes to an exact list', functi
         'platform.otp.challenge',
         'platform.password.request',
         'platform.password.reset',
+        'platform.price-page',
+        'platform.price-page.en',
         'platform.session.expired',
         'platform.session.state',
         'platform.staff.accept',   // the mailed invitation link, before the person has an account
