@@ -919,7 +919,7 @@ it('changes the email, and says so, when signing the other devices out meets a l
 
 it('leaves the email as it was when the connection is lost while the other devices are signed out', function (): void {
     $user = emMember();
-    $new = emNewAddress();
+    [$old, $new] = [$user->email, emNewAddress()];
     $code = (string) Str::ulid();
     AuditLog::query()->create([
         'action' => SupportSessions::ENTERED, 'actor_id' => $user->id, 'actor_label' => $user->email,
@@ -934,7 +934,7 @@ it('leaves the email as it was when the connection is lost while the other devic
         ->call('confirmEmailChange')))->toThrow(PDOException::class);
 
     expect($met())->toBeTrue()
-        ->and($user->fresh()->email)->toBe($user->email)
+        ->and($user->fresh()->email)->toBe($old)
         ->and(emAudit(SupportSessions::ENDED, $user))->toBe([]);
 });
 
