@@ -255,11 +255,11 @@
       "css": 0
     },
     "resources/js/media-picker-uploader.js": {
-      "js": 67010,
+      "js": 69054,
       "css": 920
     },
     "resources/js/media-uppy.js": {
-      "js": 116099,
+      "js": 119442,
       "css": 10606
     },
     "resources/js/admin-lang-bar.js": {
@@ -331,7 +331,7 @@
       "css": 0
     },
     "resources/js/admin-guide.js": {
-      "js": 8952,
+      "js": 9218,
       "css": 1945
     },
     "resources/js/admin-social.js": {
