@@ -38,7 +38,9 @@ it('keeps an honest translation between every two languages', function (string $
         // and refuses the same mail sent back as it was
         ->and(malUntranslated($from, $to, $mails[$from], $mails[$from]))->toBeTrue()
         // the subject alone was left as it was: the member reads and saves the copy
-        ->and(malUntranslated($from, $to, $mails[$from], [$mails[$from][0], $mails[$to][1]]))->toBeFalse();
+        ->and(malUntranslated($from, $to, $mails[$from], [$mails[$from][0], $mails[$to][1]]))->toBeFalse()
+        // the subject alone was translated: the message is still in the source language
+        ->and(malUntranslated($from, $to, $mails[$from], [$mails[$to][0], $mails[$from][1]]))->toBeTrue();
 })->with([
     ['vi', 'en'], ['vi', 'ja'], ['vi', 'zh'],
     ['en', 'vi'], ['en', 'ja'], ['en', 'zh'],

@@ -14,8 +14,8 @@ use Normalizer;
  *
  *  - is written in the wrong letters: no Han character or kana where the language is written with them,
  *    or mostly those where it is not; or
- *  - says the source's words again, nearly all of them in the same order; from Vietnamese, also one with
- *    many words only Vietnamese writes.
+ *  - says the source's words again, nearly all of them in the same order, also in its longest
+ *    text alone; from Vietnamese, also one with many words only Vietnamese writes.
  *
  * A message too short to tell is never refused, nor is one field left as it was in a translated message:
  * a short text may be a name or a word both languages use, and the member reads the copy. The only thing
@@ -56,6 +56,7 @@ final class MailAnswerLanguage
     {
         $was = '';
         $is = '';
+        $main = ['', ''];
         foreach ($source as $field => $text) {
             $text = self::visible($text);
             $given = self::visible($answer[$field] ?? '');
@@ -63,13 +64,19 @@ final class MailAnswerLanguage
             if (preg_match('/\p{L}/u', $text) === 1 && preg_match('/\p{L}/u', $given) !== 1) {
                 return true;
             }
+            $text = self::without($names, $text);
+            $given = self::without($names, $given);
             $was .= $text."\n";
             $is .= $given."\n";
+            if (mb_strlen($text) > mb_strlen($main[0])) {
+                $main = [$text, $given];
+            }
         }
-        $was = self::without($names, $was);
-        $is = self::without($names, $is);
 
-        return self::wrongLetters($is, self::han($to)) || self::sameWords($was, $is, $from, $to);
+        return self::wrongLetters($is, self::han($to))
+            || self::sameWords($was, $is, $from, $to)
+            // the main text on its own: a translated subject does not make up for a body left as it was
+            || self::sameWords($main[0], $main[1], $from, $to);
     }
 
     private static function wrongLetters(string $is, bool $han): bool
@@ -87,10 +94,7 @@ final class MailAnswerLanguage
 
     private static function sameWords(string $was, string $is, string $from, string $to): bool
     {
-        if (self::han($from) !== self::han($to)) {
-            return false;
-        }
-        if (self::han($to)) {
+        if (self::han($from)) {
             $pairs = self::pairs($was);
 
             return count($pairs) >= self::SAME_CHARACTERS - 1 && self::says($pairs, self::pairs($is));
@@ -100,7 +104,7 @@ final class MailAnswerLanguage
         if (count($source) >= self::SAME_WORDS && self::says($source, $answer)) {
             return true;
         }
-        if (! TranslationRules::isVietnamese($from) || TranslationRules::isVietnamese($to) || count($answer) < self::SAME_WORDS) {
+        if (! TranslationRules::isVietnamese($from) || TranslationRules::isVietnamese($to) || self::han($to) || count($answer) < self::SAME_WORDS) {
             return false;
         }
         $vietnamese = preg_grep('/'.TranslationRules::STRONG_LETTERS.'/u', $answer) ?: [];
