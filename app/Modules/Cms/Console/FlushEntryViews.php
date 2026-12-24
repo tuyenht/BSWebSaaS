@@ -16,8 +16,9 @@ use Throwable;
  * with a raw `view_count + n` so updated_at is NOT touched (a view must not look like an edit).
  * Scheduled every few minutes — the buffer smooths the write rate off the storefront hot path.
  * A site whose write fails, or never begins, gets its views back in the buffer for the next run and never
- * stops the others. Views whose transaction failed at its end, at the COMMIT or in a step just before it,
- * are not put back: the COMMIT may have gone through, and they would count twice.
+ * stops the others. Views whose transaction failed at its end are not put back: the COMMIT may have gone
+ * through, and they would count twice. A step just before the COMMIT that fails is not told apart from it:
+ * those views are lost.
  * The tally changes nothing a visitor sees, so it runs inside EdgeCachePause: no edge-cache purge.
  */
 class FlushEntryViews extends Command
