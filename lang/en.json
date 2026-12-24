@@ -636,7 +636,6 @@
     "entries.pb.down": "Down",
     "entries.pb.remove": "Delete",
     "entries.pb.panel": "Block properties",
-    "entries.pb.deselect": "Deselect",
     "entries.pb.deselect_tip": "Deselect (Esc) — back to the page settings",
     "entries.pb.deselect_label": "Deselect the block",
     "entries.pb.page": "This page",
