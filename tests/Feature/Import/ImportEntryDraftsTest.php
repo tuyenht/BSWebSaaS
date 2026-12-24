@@ -81,15 +81,41 @@ function iedPage(string $path, string $title = 'Giới thiệu', string $html = 
 }
 
 /** @param  list<ImportedEntry>  $items */
-function iedImport(array $items, User $actor, int $site = 1, bool $trial = false, string $host = 'www.old.example'): ImportReport
+function iedImport(array $items, User $actor, int $site = 1, bool $trial = false, string $host = 'www.old.example', mixed ...$more): ImportReport
 {
-    return app(ImportEntryDrafts::class)->handle($site, new ImportBatch(ImportSource::WpRest, ImportChannel::Mcp, $host, $items, $trial), $actor);
+    return app(ImportEntryDrafts::class)->handle($site, new ImportBatch(ImportSource::WpRest, ImportChannel::Mcp, $host, $items, $trial, ...$more), $actor);
 }
 
 /** @return list<array{0: string, 1: string|null}> each item's outcome and sentence */
 function iedSaid(ImportReport $report): array
 {
     return array_map(static fn (ImportItemResult $item): array => [$item->outcome->value, $item->problem], $report->items);
+}
+
+/** @return list<string|null> each item's code; null for one written */
+function iedCodes(ImportReport $report): array
+{
+    return array_map(static fn (ImportItemResult $item): ?string => $item->code?->value, $report->items);
+}
+
+/** Turn languages on for website $site. */
+function iedLanguages(array $locales = ['en', 'ja', 'zh'], int $site = 1): void
+{
+    foreach ($locales as $locale) {
+        DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => $site, 'locale' => $locale, 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
+    }
+}
+
+/** The page at /$path in $locale, another language of the one at /$of. */
+function iedLanguage(string $locale, string $path, string $of, ?string $title = null, mixed ...$more): ImportedEntry
+{
+    return iedPage($path, $title ?? $locale.' '.$path, ...['locale' => $locale, 'translationOf' => 'https://old.example/'.$of, ...$more]);
+}
+
+/** @return array<int, list<string>> the languages of each entry of website 1, by its id */
+function iedTexts(): array
+{
+    return collect(iedRows('entry_translations'))->groupBy('entry_id')->map(static fn ($texts): array => $texts->pluck('locale')->sort()->values()->all())->all();
 }
 
 /** The rows of $table on website $site, read past row security. */
@@ -354,7 +380,7 @@ describe('what is refused', function (): void {
         iedWhenWritten('A', fn () => DB::connection('pgsql')->table('sites')->where('id', 1)->update(['status' => 'suspended']));
 
         $report = iedImport([iedPage('a', 'A'), iedPage('b', 'B'), iedPage('c', 'C')], $writer);
-        expect(iedSaid($report))->toBe([['created', null], ['not_reached', __('import.not_reached')], ['not_reached', __('import.not_reached')]])
+        expect(iedSaid($report))->toBe([['created', null], ['not_reached', __('import.website_closed')], ['not_reached', __('import.website_closed')]])
             ->and(iedRows('import_runs')[0]->finished_at)->not->toBeNull();
     });
 
@@ -473,6 +499,7 @@ describe('a trial', function (): void {
             $closed = ['failed', __('entries.err_plan_section_read_only', ['section' => 'Tin tức'])];
 
             expect(iedSaid($trial))->toBe([$closed, ['created', null], ['created', null], ['failed', __('entries.err_cap_full', ['max' => 2])]])
+                ->and(iedCodes($trial))->toBe(['plan_full', null, null, 'plan_full'])
                 ->and(iedSaid(iedImport($batch, $writer)))->toBe(iedSaid($trial))
                 ->and(iedRows('entries'))->toHaveCount(2);
         }, pages: 5);
@@ -612,17 +639,17 @@ describe('two websites and two imports', function (): void {
     it('keeps the same old address apart on two websites, and finds nothing of the other one', function (): void {
         [$a, $b] = [iedMember(), iedMember(site: 2)];
         $foreign = iedCategory('tin-b', site: 2);
-        iedImport([iedPage('cha', 'Cha')], $b, site: 2);
+        iedImport([iedPage('cha', 'Cha'), iedPage('goc', 'Gốc')], $b, site: 2);
 
         $report = iedImport([
-            iedPage('con', 'Con', parent: 'cha'),
+            iedPage('con', 'Con', parent: 'goc'), // only the other website has it
             new ImportedEntry(ImportedKind::Post, 'vi', 'https://old.example/p', 'P', '<p>x</p>', categoryUlid: $foreign->ulid),
             iedPage('cha', 'Cha'),
         ], $a);
 
         expect(iedSaid($report))->toBe([['failed', __('import.parent_missing')], ['failed', __('entries.category_invalid')], ['created', null]])
-            ->and(iedRows('entries', 2))->toHaveCount(1)
-            ->and(iedRows('import_items', 2))->toHaveCount(1)
+            ->and(iedRows('entries', 2))->toHaveCount(2)
+            ->and(iedRows('import_items', 2))->toHaveCount(2)
             ->and(iedRows('import_items'))->toHaveCount(3)
             ->and(app(CurrentSite::class)->hasId())->toBeFalse();
     });
@@ -713,7 +740,421 @@ it('asks the database a fixed number of things per item', function (): void {
     $again = countQueries(fn () => iedImport($batch('a'), $writer));
 
     // measured: 757 for 25 new pages under one parent (30 each, three of them for the website's page and
-    // storage totals), 186 when all are already here (7 each)
+    // storage totals), 261 when all are already here (10 each, three of them for the member's rights, which
+    // say whether the draft may be named)
     expect($full)->toBeLessThanOrEqual(775)
-        ->and($again)->toBeLessThanOrEqual(200);
+        ->and($again)->toBeLessThanOrEqual(275);
+});
+
+describe('several languages of one item', function (): void {
+    beforeEach(fn () => iedLanguages());
+
+    it('are one draft, each with its own record of the import', function (): void {
+        $writer = iedMember();
+        $first = iedImport([iedPage('gioi-thieu')], $writer);
+        $report = iedImport([
+            iedLanguage('en', 'en/about', 'gioi-thieu/', 'About us', slug: 'about', excerpt: 'Short', seoDescription: 'For Google', sourcePublishedAt: new DateTimeImmutable('2020-01-02T00:00:00Z')),
+        ], $writer);
+
+        $entry = iedRows('entries');
+        [$vi, $en] = iedRows('import_items');
+        $text = collect(iedRows('entry_translations'))->firstWhere('locale', 'en');
+        expect(iedSaid($report))->toBe([['created', null]])
+            ->and($entry)->toHaveCount(1)
+            ->and([$report->items[0]->entryUlid, $report->items[0]->itemUlid])->toBe([$first->items[0]->entryUlid, $en->ulid])
+            ->and([$vi->locale, $en->locale, $vi->entry_id, $en->entry_id])->toBe(['vi', 'en', $entry[0]->id, $entry[0]->id])
+            ->and([$en->status, $en->source_url, $en->item_kind])->toBe(['created', 'https://old.example/en/about', 'page'])
+            ->and($en->source_text_hash)->not->toBeNull()
+            ->and($en->source_published_at)->not->toBeNull()
+            ->and([$text->title, $text->slug, $text->excerpt, $text->seo_description, $text->status])->toBe(['About us', 'about', 'Short', 'For Google', 'draft'])
+            ->and(iedRows('import_runs')[1]->created_count)->toBe(1);
+    });
+
+    it('come in whatever the order of the call, four of them, one naming the next', function (array $order): void {
+        $items = [
+            'vi' => iedPage('a', 'A'), 'en' => iedLanguage('en', 'en/a', 'a'), 'ja' => iedLanguage('ja', 'ja/a', 'en/a'), 'zh' => iedLanguage('zh', 'zh/a', 'ja/a'),
+        ];
+        $report = iedImport(array_map(static fn (string $locale): ImportedEntry => $items[$locale], $order), iedMember());
+
+        expect(iedSaid($report))->toBe(array_fill(0, 4, ['created', null]))
+            // the report keeps the caller's order
+            ->and(array_column($report->items, 'position'))->toBe([1, 2, 3, 4])
+            ->and(array_column($report->items, 'source'))->toBe(array_map(static fn (string $locale): string => $items[$locale]->sourceUrl, $order))
+            ->and(array_values(iedTexts()))->toBe([['en', 'ja', 'vi', 'zh']])
+            ->and(iedRows('import_items'))->toHaveCount(4)
+            ->and(array_unique(array_column(iedRows('import_items'), 'entry_id')))->toHaveCount(1);
+    })->with([
+        'the first language first' => [['vi', 'en', 'ja', 'zh']],
+        'the first language last' => [['zh', 'ja', 'en', 'vi']],
+        'mixed' => [['ja', 'vi', 'zh', 'en']],
+    ]);
+
+    it('come in with the pages they stand under, whatever the order', function (): void {
+        $report = iedImport([
+            iedLanguage('en', 'en/cha/con', 'cha/con'), iedPage('cha/con', 'Con', parent: 'cha'), iedLanguage('en', 'en/cha', 'cha'), iedPage('cha', 'Cha'),
+        ], iedMember());
+
+        [$parent, $child] = iedRows('entries');
+        expect(iedSaid($report))->toBe(array_fill(0, 4, ['created', null]))
+            ->and($child->parent_id)->toBe($parent->id)
+            ->and(iedTexts())->toBe([$parent->id => ['en', 'vi'], $child->id => ['en', 'vi']]);
+    });
+
+    it('are added to a post in the category of its first language', function (): void {
+        $news = iedCategory('tin-tuc');
+        $report = iedImport([
+            new ImportedEntry(ImportedKind::Post, 'en', 'https://old.example/en/p', 'Opening', '<p>Open</p>', translationOf: 'https://old.example/p'),
+            new ImportedEntry(ImportedKind::Post, 'vi', 'https://old.example/p', 'Khai trương', '<p>Mở cửa</p>', categoryUlid: $news->ulid),
+            // a page is not another language of a post
+            iedLanguage('ja', 'ja/p', 'p'),
+        ], iedMember());
+
+        expect(iedCodes($report))->toBe([null, null, 'translation_missing'])
+            ->and(array_values(iedTexts()))->toBe([['en', 'vi']])
+            ->and(iedRows('entry_taxonomies'))->toHaveCount(1);
+    });
+
+    it('may share one address, told apart by the language', function (): void {
+        $report = iedImport([iedLanguage('en', 'a', 'a'), iedPage('a', 'A')], iedMember());
+
+        expect(iedSaid($report))->toBe([['created', null], ['created', null]])
+            ->and(array_values(iedTexts()))->toBe([['en', 'vi']]);
+    });
+
+    it('wait for the first one: not named here, refused in this call, or named in a ring', function (): void {
+        $writer = iedMember();
+        $missing = ['failed', __('import.translation_missing')];
+        $report = iedImport([
+            iedLanguage('en', 'en/x', 'x'),
+            iedPage('b', ''), iedLanguage('en', 'en/b', 'b'),
+            iedLanguage('vi', 'c', 'en/c'), iedLanguage('en', 'en/c', 'ja/c'), iedLanguage('ja', 'ja/c', 'c'),
+            iedLanguage('en', 'en/d', 'en/d'),
+        ], $writer);
+
+        expect(array_values(array_diff_key(iedSaid($report), [1 => true])))->toBe(array_fill(0, 6, $missing))
+            ->and(iedCodes($report))->toBe(['translation_missing', 'fields_invalid', ...array_fill(0, 5, 'translation_missing')])
+            ->and(iedRows('entries'))->toBe([])
+            ->and(array_unique(array_column(iedRows('import_items'), 'problem')))->toContain(__('import.translation_missing'));
+
+        // two that name each other, as WordPress lists them, once one of them is here
+        iedImport([iedPage('c', 'C')], $writer);
+        expect(iedSaid(iedImport([iedLanguage('en', 'en/c', 'c'), iedLanguage('vi', 'c', 'en/c')], $writer)))->toBe([['created', null], ['skipped', __('import.source_changed')]])
+            ->and(array_values(iedTexts()))->toBe([['en', 'vi']]);
+    });
+
+    it('are refused with their own reason: a bad address, a language the website lacks, a text already there', function (): void {
+        $writer = iedMember();
+        $report = iedImport([
+            iedPage('a', 'A'), iedPage('en/a', 'A', locale: 'en', translationOf: '/a'), iedLanguage('fr', 'fr/a', 'a'),
+            iedLanguage('en', 'en/a-1', 'a'), iedLanguage('en', 'en/a-2', 'a'), iedLanguage('vi', 'a-khac', 'a'),
+            iedLanguage('ja', 'ja/a', 'a', html: '[vc_row]x[/vc_row]'), iedLanguage('ja', 'ja/a', 'a', title: ''),
+        ], $writer);
+
+        expect(iedCodes($report))->toBe([null, 'fields_invalid', 'language_off', null, 'language_mismatch', 'language_mismatch', 'leftover_codes', 'fields_invalid'])
+            ->and($report->items[1]->problem)->toBe(__('import.translation_address_invalid'))
+            ->and($report->items[4]->problem)->toBe(__('entries.lang_err_language_exists'))
+            ->and(array_values(iedTexts()))->toBe([['en', 'vi']])
+            ->and(collect(iedRows('entry_translations'))->firstWhere('locale', 'en')->title)->toBe('en en/a-1');
+    });
+
+    it('are not added to a page that is, or was, on the website, waits for review, is in the Trash or was deleted', function (array|string $state, string $code, string $reason): void {
+        $writer = iedMember();
+        $entry = iedImport([iedPage('a', 'A')], $writer)->items[0]->entryUlid;
+        if (is_array($state)) {
+            DB::connection('pgsql_admin')->table('entries')->where('ulid', $entry)->update($state);
+        } else {
+            app(Tenancy::class)->enter(1, fn () => Entry::query()->where('ulid', $entry)->sole()->{$state}());
+        }
+
+        $report = iedImport([iedLanguage('en', 'en/a', 'a')], $writer);
+        expect([$report->items[0]->outcome->value, iedCodes($report)])->toBe(['failed', [$code]])
+            ->and($report->items[0]->problem)->toBe(__('entries.lang_err_'.$reason))
+            ->and(collect(iedRows('entry_translations'))->where('locale', 'en'))->toHaveCount(0);
+    })->with([
+        'on the website' => [['status' => 'published', 'published_at' => '2026-01-01T00:00:00Z'], 'entry_live', 'live'],
+        'a draft again' => [['published_at' => '2026-01-01T00:00:00Z'], 'entry_live', 'has_address'],
+        'waiting for review' => [['status' => 'pending'], 'entry_live', 'not_draft'],
+        'in the Trash' => ['delete', 'draft_in_trash', 'trashed'],
+        'deleted for good' => ['forceDelete', 'draft_deleted', 'gone'],
+    ]);
+
+    it('need the right to edit the draft they go into, not only to write a new one', function (): void {
+        iedImport([iedPage('a', 'A'), iedPage('b', 'B')], iedMember());
+        app(Tenancy::class)->enter(1, fn () => Entry::query()->orderByDesc('id')->firstOrFail()->delete());
+        $author = iedMember(['entries.view', 'entries.create', 'entries.edit.own']);
+
+        $report = iedImport([iedLanguage('en', 'en/a', 'a'), iedLanguage('en', 'en/b', 'b'), iedPage('c', 'C'), iedLanguage('en', 'en/c', 'c')], $author);
+        // one in the Trash is not told apart to a member who may not edit it
+        expect(iedSaid($report))->toBe([['failed', __('entries.err_update_forbidden')], ['failed', __('entries.err_update_forbidden')], ['created', null], ['created', null]])
+            ->and(iedCodes($report))->toBe(['forbidden', 'forbidden', null, null]);
+    });
+
+    it('find a first language that is switched off now, and do not blame the item for a category its post lost', function (): void {
+        $writer = iedMember();
+        $news = iedCategory('tin-tuc');
+        $post = static fn (string $locale, mixed ...$more): ImportedEntry => iedPage($locale.'/p', 'Tin '.$locale, ...['kind' => ImportedKind::Post, 'locale' => $locale, ...$more]);
+        iedImport([iedPage('en/a', 'A', locale: 'en'), $post('vi', categoryUlid: $news->ulid)], $writer);
+        DB::connection('pgsql_admin')->table('site_locales')->where('site_id', 1)->where('locale', 'en')->update(['enabled' => false, 'is_public' => false]);
+        DB::connection('pgsql_admin')->table('entry_taxonomies')->where('site_id', 1)->delete();
+
+        $report = iedImport([iedLanguage('ja', 'ja/a', 'en/a'), $post('ja', translationOf: 'https://old.example/vi/p')], $writer);
+        expect(iedSaid($report))->toBe([['created', null], ['failed', __('entries.category_required')]])
+            ->and(iedCodes($report))->toBe([null, 'fields_invalid']);
+    });
+
+    it('are not counted as pages of the plan', function (): void {
+        $writer = iedMember();
+        iedCapped(2, function () use ($writer): void {
+            $batch = [iedPage('a', 'A'), iedLanguage('en', 'en/a', 'a'), iedLanguage('ja', 'ja/a', 'a'), iedPage('b', 'B'), iedLanguage('zh', 'zh/a', 'a'), iedPage('c', 'C'), iedLanguage('en', 'en/c', 'c')];
+            $trial = iedImport($batch, $writer, trial: true);
+
+            expect(iedCodes($trial))->toBe([null, null, null, null, null, 'plan_full', 'translation_missing'])
+                ->and(iedSaid(iedImport($batch, $writer)))->toBe(iedSaid($trial));
+        });
+    });
+
+    it('are the same on a second call, which changes nothing', function (): void {
+        $writer = iedMember();
+        $batch = [iedLanguage('en', 'en/a', 'a'), iedPage('a', 'A')];
+        $first = iedImport($batch, $writer);
+        $left = [iedRows('entries'), iedRows('entry_translations')];
+
+        $again = iedImport($batch, $writer);
+        expect(iedSaid($again))->toBe([['skipped', __('import.already_here')], ['skipped', __('import.already_here')]])
+            ->and(iedCodes($again))->toBe(['already_here', 'already_here'])
+            ->and(array_column($again->items, 'entryUlid'))->toBe(array_column($first->items, 'entryUlid'))
+            ->and([iedRows('entries'), iedRows('entry_translations')])->toEqual($left);
+    });
+
+    it('are tried out with the first one of the same trial, and nothing is left', function (): void {
+        $writer = iedMember();
+        iedImport([iedPage('co-san', 'Có sẵn')], $writer);
+        $batch = [
+            iedLanguage('zh', 'zh/a', 'ja/a'), iedLanguage('ja', 'ja/a', 'a'), iedPage('a', 'A', parent: 'cha'), iedPage('cha', 'Cha'), iedLanguage('en', 'en/cha', 'cha'),
+            // added to a page that was here before; the language is then taken, through whichever name of the page
+            iedLanguage('en', 'en/co-san', 'co-san'), iedLanguage('ja', 'ja/co-san', 'en/co-san'), iedLanguage('ja', 'ja/khac', 'co-san'), iedLanguage('ja', 'ja/khac-nua', 'en/co-san', title: ''),
+            // taken too on a page of this very call
+            iedLanguage('ja', 'ja/a-khac', 'zh/a'), iedLanguage('vi', 'a-khac', 'a'),
+            // text that is not text is refused before the page is looked at
+            iedLanguage('ja', 'ja/hong', 'a', title: "\xB1\x31"),
+            // free on another page
+            iedLanguage('zh', 'zh/cha', 'en/cha'),
+            iedLanguage('fr', 'fr/a', 'a'), iedLanguage('en', 'en/khong-co', 'khong-co'), iedLanguage('ja', 'ja/a', 'a'),
+        ];
+        $before = iedTraces();
+        $trial = iedImport($batch, $writer, trial: true);
+
+        expect(iedTraces())->toBe($before)
+            ->and(iedCodes($trial))->toBe([
+                null, null, null, null, null, null, null, 'language_mismatch', 'language_mismatch', 'language_mismatch', 'language_mismatch', 'fields_invalid', null,
+                'language_off', 'translation_missing', 'already_here',
+            ])
+            ->and(array_filter(array_column($trial->items, 'entryUlid')))->toBe([])
+            ->and(array_filter(array_column($trial->items, 'itemUlid')))->toBe([]);
+
+        $done = iedImport($batch, $writer);
+        expect(iedSaid($done))->toBe(iedSaid($trial))
+            ->and(iedCodes($done))->toBe(iedCodes($trial));
+    });
+
+    it('find nothing of another website', function (): void {
+        iedLanguages(site: 2);
+        iedImport([iedPage('a', 'A')], iedMember(site: 2), site: 2);
+
+        expect(iedCodes(iedImport([iedLanguage('en', 'en/a', 'a')], iedMember())))->toBe(['translation_missing'])
+            ->and(iedRows('entry_translations', 2))->toHaveCount(1)
+            ->and(iedRows('entry_translations'))->toBe([])
+            ->and(iedRows('entries'))->toBe([]);
+    });
+
+    it('wait for another import that writes to the same draft or the same language', function (string $holds): void {
+        Exceptions::fake();
+        $writer = iedMember();
+        iedImport([iedPage('a', 'A')], $writer);
+        $entry = iedRows('entries')[0]->id;
+        config(['database.connections.ied_rival' => config('database.connections.pgsql_admin')]);
+        $rival = DB::connection('ied_rival');
+        $rival->beginTransaction();
+        $rival->table('entries')->where('id', $entry)->lockForUpdate()->get();
+        $locale = $holds === 'the same language' ? 'en' : 'ja';
+        $rival->table('entry_translations')->insert(['site_id' => 1, 'entry_id' => $entry, 'locale' => $locale, 'title' => 'Rival', 'slug' => 'rival', 'status' => 'draft', 'body' => '{}', 'created_at' => now(), 'updated_at' => now()]);
+        $rival->table('import_items')->insert([
+            'ulid' => (string) Str::ulid(), 'site_id' => 1, 'item_kind' => 'page', 'locale' => $locale, 'source_url' => "https://old.example/{$locale}/a",
+            'source_key' => DB::raw("decode('".hash('sha256', "old.example/{$locale}/a")."', 'hex')"), 'status' => 'created', 'entry_id' => $entry,
+        ]);
+        $hurry = true;
+        Event::listen(TransactionBeginning::class, function (TransactionBeginning $e) use (&$hurry): void {
+            if ($hurry && $e->connectionName === 'pgsql') {
+                $e->connection->statement("set local lock_timeout = '300ms'");
+            }
+        });
+
+        try {
+            expect(iedCodes(iedImport([iedLanguage('en', 'en/a', 'a')], $writer)))->toBe(['fault']);
+            Exceptions::assertReported(fn (ImportFault $e): bool => str_contains($e->getMessage(), '[55P03]'));
+            $rival->commit();
+        } finally {
+            $hurry = false;
+            $rival->transactionLevel() > 0 && $rival->rollBack();
+            DB::purge('ied_rival');
+        }
+
+        $after = iedImport([iedLanguage('en', 'en/a', 'a')], $writer);
+        expect($after->items[0]->outcome->value)->toBe($holds === 'the same language' ? 'skipped' : 'created')
+            ->and(array_values(iedTexts()))->toBe([$holds === 'the same language' ? ['en', 'vi'] : ['en', 'ja', 'vi']])
+            ->and(iedRows('entries'))->toHaveCount(1);
+    })->with(['the same language', 'another language']);
+});
+
+describe('the code of an answer', function (): void {
+    it('says why each item was left alone or refused, in a trial as in an import', function (): void {
+        $writer = iedMember();
+        iedImport([iedPage('y', 'Y'), iedPage('s', 'S'), iedPage('t', 'T'), iedPage('d', 'D')], $writer);
+        app(Tenancy::class)->enter(1, function (): void {
+            $entries = Entry::query()->orderBy('id')->get();
+            $entries[2]->delete();
+            $entries[3]->forceDelete();
+        });
+        $batch = [
+            iedPage('y', 'Y'), iedPage('s', 'S', '<p>Khác</p>'), iedPage('t', 'T'), iedPage('d', 'D'),
+            iedPage('p', 'P', parent: 'khong-co'), iedPage('p2', 'P', parent: 't'),
+            iedPage('b', 'B', '[vc_row]x[/vc_row]'), iedPage('l', 'L', locale: 'en'), iedPage('l2', 'L', locale: 'not a language'),
+            iedPage('n', 'N', kind: ImportedKind::Post), iedPage('n2', 'N', kind: ImportedKind::Post, categoryUlid: (string) Str::ulid()),
+            iedPage('n3', '', kind: ImportedKind::Post), iedPage('e', ''), iedPage('', sourceUrl: '/e'), iedPage('ok', 'Được'),
+        ];
+        $codes = [
+            'already_here', 'source_changed', 'draft_in_trash', 'draft_deleted', 'parent_missing', 'parent_missing', 'leftover_codes', 'language_off', 'language_off',
+            'category_invalid', 'category_invalid', 'fields_invalid', 'fields_invalid', 'fields_invalid', null,
+        ];
+
+        foreach ([true, false] as $trial) {
+            $report = iedImport($batch, $writer, trial: $trial);
+            expect(iedCodes($report))->toBe($codes)
+                // a sentence and a code go together
+                ->and(array_filter($report->items, static fn (ImportItemResult $item): bool => ($item->problem === null) !== ($item->code === null)))->toBe([]);
+        }
+    });
+
+    it('does not tell what became of an item to a member who may not see it', function (): void {
+        $batch = [iedPage('a', 'A'), iedPage('t', 'T'), iedPage('d', 'D')];
+        $first = iedImport($batch, iedMember());
+        app(Tenancy::class)->enter(1, function (): void {
+            $entries = Entry::query()->orderBy('id')->get();
+            $entries[1]->delete();
+            $entries[2]->forceDelete();
+        });
+        // the role is the same one, with other rights each time
+        $answers = static function (array $permissions, bool $trial = false) use ($batch): array {
+            $report = iedImport($batch, iedMember($permissions), trial: $trial);
+
+            return [iedCodes($report), array_column($report->items, 'entryUlid')];
+        };
+        [$a, $t] = array_column($first->items, 'entryUlid');
+
+        // the Trash of a colleague is not theirs to see
+        expect($answers(['entries.view', 'entries.create', 'entries.edit.own', 'entries.delete.own']))->toBe([['already_here', 'already_here', 'draft_deleted'], [$a, null, null]])
+            ->and($answers(['entries.create'], trial: true))->toBe([['already_here', 'already_here', 'already_here'], [null, null, null]])
+            ->and($answers(['entries.view', 'entries.create', 'entries.delete.any']))->toBe([['already_here', 'draft_in_trash', 'draft_deleted'], [$a, $t, null]])
+            ->and($answers(['entries.view', 'entries.create', 'entries.edit.any']))->toBe([['already_here', 'draft_in_trash', 'draft_deleted'], [$a, $t, null]]);
+    });
+
+    it('tells the plan, the member\'s rights, a closed website, a fault and a lost connection apart', function (): void {
+        Exceptions::fake();
+        $writer = iedMember();
+        iedCapped(1, fn () => expect(iedCodes(iedImport([iedPage('1', '1'), iedPage('2', '2')], $writer)))->toBe([null, 'plan_full']));
+
+        iedWhenWritten('Hỏng', fn () => DB::select('select 1/0'));
+        iedWhenWritten('Mất', fn () => DB::select('select pg_terminate_backend(pg_backend_pid())'));
+        expect(iedCodes(iedImport([iedPage('h', 'Hỏng'), iedPage('m', 'Mất'), iedPage('s', 'Sau')], $writer)))->toBe(['fault', 'connection_lost', 'not_reached']);
+
+        iedWhenWritten('Quyền', fn () => DB::connection('pgsql')->table('model_has_roles')->where('model_id', $writer->id)->where('site_id', 1)->delete());
+        expect(iedCodes(iedImport([iedPage('q', 'Quyền'), iedPage('q2', 'Sau')], $writer)))->toBe([null, 'forbidden']);
+
+        iedWhenWritten('Đóng', fn () => DB::connection('pgsql')->table('sites')->where('id', 1)->update(['status' => 'suspended']));
+        expect(iedCodes(iedImport([iedPage('dong', 'Đóng'), iedPage('d2', 'Sau'), iedPage('d3', 'Sau')], iedMember())))->toBe([null, 'website_closed', 'website_closed']);
+    });
+});
+
+it('compares the old text the caller read, not the text it sent, when it gives its hash', function (): void {
+    iedLanguages(['en']);
+    $writer = iedMember();
+    [$old, $new] = [hash('sha256', 'bản cũ'), hash('sha256', 'bản cũ đã sửa')];
+    $items = static fn (string $text, string $hash): array => [
+        iedPage('a', 'A', '<p>'.$text.'</p>', sourceHash: $hash), iedLanguage('en', 'en/a', 'a', html: '<p>'.$text.'</p>', sourceHash: $hash),
+    ];
+
+    expect(iedCodes(iedImport($items('Viết lại', $old), $writer)))->toBe([null, null])
+        ->and(iedCodes(iedImport($items('Viết lại lần nữa', $old), $writer)))->toBe(['already_here', 'already_here'])
+        ->and(iedCodes(iedImport($items('Viết lại', $new), $writer)))->toBe(['source_changed', 'source_changed'])
+        // still compared with what was imported
+        ->and(iedCodes(iedImport($items('Viết lại', $old), $writer)))->toBe(['already_here', 'already_here'])
+        ->and(DB::connection('pgsql_admin')->table('import_items')->selectRaw("encode(source_text_hash, 'hex') as hash")->pluck('hash')->unique()->all())->toBe([$old]);
+});
+
+describe('a call with a time to stop', function (): void {
+    it('finishes the item it is at, begins no other, and goes on when it is sent again', function (bool $trial): void {
+        iedLanguages(['en']);
+        $writer = iedMember();
+        $batch = [iedLanguage('en', 'en/a', 'a'), iedPage('a', 'A'), iedPage('b', 'B')];
+        iedWhenWritten('A', fn () => $this->travel(1)->minutes());
+
+        $report = iedImport($batch, $writer, trial: $trial, stopAt: now()->addSeconds(20));
+        $left = ['not_reached', __('import.not_reached')];
+        expect(iedSaid($report))->toBe([$left, ['created', null], $left])
+            ->and(iedCodes($report))->toBe(['not_reached', null, 'not_reached'])
+            ->and(iedRows('entries'))->toHaveCount($trial ? 0 : 1);
+        if (! $trial) {
+            expect(iedRows('import_runs')[0]->finished_at)->not->toBeNull()
+                ->and(json_decode((string) DB::connection('pgsql_admin')->table('audit_logs')->value('meta'), true))->toMatchArray(['created' => 1, 'not_reached' => 2])
+                ->and(iedCodes(iedImport($batch, $writer, stopAt: now()->addSeconds(20))))->toBe([null, 'already_here', null])
+                ->and(iedRows('entries'))->toHaveCount(2);
+        }
+    })->with(['an import' => false, 'a trial' => true]);
+
+    it('begins none when the time is over already', function (): void {
+        expect(iedCodes(iedImport([iedPage('a', 'A')], iedMember(), stopAt: now()->subSecond())))->toBe(['not_reached'])
+            ->and(iedRows('import_items'))->toBe([]);
+    });
+});
+
+it('keeps the connection that sent the call in the audit, and takes only a ulid for one', function (): void {
+    $writer = iedMember();
+    $connection = (string) Str::ulid();
+    iedImport([iedPage('a', 'A')], $writer, connection: $connection);
+    iedImport([iedPage('b', 'B')], $writer);
+
+    $meta = DB::connection('pgsql_admin')->table('audit_logs')->orderBy('id')->pluck('meta')->map(static fn ($meta): array => json_decode((string) $meta, true))->all();
+    expect($meta[0]['connection'])->toBe($connection)
+        ->and($meta[1])->not->toHaveKey('connection')
+        ->and(fn () => iedImport([iedPage('c', 'C')], $writer, connection: '12'))->toThrow(InvalidArgumentException::class);
+});
+
+it('asks the database a fixed number of things per language', function (): void {
+    iedLanguages();
+    $writer = iedMember();
+    iedImport([iedPage('khoi-dong', 'Khởi động')], $writer);
+    // $n pages in four languages each, the languages first
+    $batch = static function (string $set, int $n): array {
+        $items = [];
+        foreach (['zh', 'ja', 'en'] as $locale) {
+            foreach (range(1, $n) as $i) {
+                $items[] = iedLanguage($locale, "{$locale}/{$set}{$i}", $set.$i);
+            }
+        }
+        foreach (range(1, $n) as $i) {
+            $items[] = iedPage($set.$i, "Trang {$set}{$i}");
+        }
+
+        return $items;
+    };
+
+    foreach (['an import' => false, 'a trial' => true] as $what => $trial) {
+        $asked = array_map(static fn (int $n): int => countQueries(fn () => iedImport($batch(($trial ? 't' : 'i').$n.'-', $n), $writer, trial: $trial)), [2, 4, 6]);
+        $perPage = ($asked[2] - $asked[1]) / 2;
+
+        // a page in four languages costs the same however many came before it (a little is allowed for
+        // what a website asks once); measured: 107 for an import, 164 for a trial
+        expect(abs($asked[2] - 2 * $asked[1] + $asked[0]))->toBeLessThanOrEqual(4, $what.': '.implode(', ', $asked))
+            ->and($perPage)->toBeLessThanOrEqual($trial ? 175 : 115, $what.': '.implode(', ', $asked));
+    }
 });

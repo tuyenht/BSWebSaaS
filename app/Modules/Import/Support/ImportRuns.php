@@ -22,7 +22,8 @@ use Throwable;
  * The start and the end of an import call. Starting checks the batch, that the website is open and that
  * the member may do this here, before anything is written; a real import then gets its import_runs row.
  * Ending writes that row's counts and finished_at, and one audit row with the counts and the old
- * website's host (never content). A trial has neither.
+ * website's host (never content), and the connection that sent the call when there is one. A trial has
+ * neither.
  */
 final readonly class ImportRuns
 {
@@ -62,7 +63,7 @@ final readonly class ImportRuns
     }
 
     /** @param  list<ImportItemResult>  $items */
-    public function finish(int $siteId, ?ImportRun $run, User $actor, array $items): ImportReport
+    public function finish(int $siteId, ?ImportRun $run, User $actor, array $items, ?string $connection = null): ImportReport
     {
         $report = new ImportReport($run === null, $run?->ulid, $items);
         if ($run === null) {
@@ -74,7 +75,7 @@ final readonly class ImportRuns
             'failed_count' => $report->count(ImportOutcome::Failed),
         ];
         try {
-            $this->context->write($siteId, static function () use ($run, $actor, $counts, $report): void {
+            $this->context->write($siteId, static function () use ($run, $actor, $counts, $report, $connection): void {
                 ImportRun::query()->whereKey($run->id)->update([...$counts, 'finished_at' => now()]);
                 Audit::record(self::AUDIT_FINISHED, [
                     'actor_id' => $actor->id,
@@ -90,6 +91,7 @@ final readonly class ImportRuns
                         'skipped' => $counts['skipped_count'],
                         'failed' => $counts['failed_count'],
                         'not_reached' => $report->count(ImportOutcome::NotReached),
+                        ...($connection === null ? [] : ['connection' => $connection]),
                     ],
                 ]);
             });

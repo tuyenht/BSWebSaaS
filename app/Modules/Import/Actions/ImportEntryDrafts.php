@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Import\Actions;
 
+use App\Modules\Cms\Actions\AddEntryLanguageDraft;
 use App\Modules\Cms\Actions\CreateEntryDraft;
 use App\Modules\Cms\Data\EntryDraftData;
+use App\Modules\Cms\Data\EntryLanguageDraftData;
 use App\Modules\Cms\Exceptions\EntryCapReachedException;
+use App\Modules\Cms\Exceptions\EntryLanguageRejectedException;
 use App\Modules\Cms\Exceptions\PageMoveRejectedException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
@@ -18,19 +21,22 @@ use App\Modules\Import\Data\ImportItemResult;
 use App\Modules\Import\Data\ImportReport;
 use App\Modules\Import\Enums\ImportedKind;
 use App\Modules\Import\Enums\ImportOutcome;
+use App\Modules\Import\Enums\ImportProblem;
 use App\Modules\Import\Exceptions\ImportRefused;
 use App\Modules\Import\Models\ImportItem;
 use App\Modules\Import\Models\ImportRun;
 use App\Modules\Import\Support\BuilderShortcodes;
+use App\Modules\Import\Support\DraftRefusal;
 use App\Modules\Import\Support\ImportContext;
 use App\Modules\Import\Support\ImportLedger;
 use App\Modules\Import\Support\ImportRuns;
 use App\Modules\Import\Support\SourceAddress;
-use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Exceptions\SiteNotActive;
+use ArrayObject;
+use Closure;
 use DateTimeInterface;
 use Illuminate\Auth\Access\AuthorizationException;
-use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 use Throwable;
@@ -41,14 +47,20 @@ use Throwable;
  * workflow's first stage. The old text decides nothing else: the website, the member and the category
  * come from the caller, the status from CreateEntryDraft.
  *
- * Call it outside any website context: every item has its own transaction (ImportContext), in the
- * caller's order, and one that is refused or fails leaves the others alone.
+ * Call it outside any website context: every item has its own transaction (ImportContext), and one that
+ * is refused or fails leaves the others alone. They go in the caller's order, except that the parent
+ * page of an item, and the item it is another language of, go before it; the report keeps the caller's.
  *
  *  - An item is known by its address on the old website (SourceAddress), kind and language, in
  *    import_items. Imported before: skipped, never written over, and the report says when the old text
  *    has changed since, or when its draft was moved to the Trash or deleted for good here (never made
  *    again silently). Failed before: tried again on the same row. Two imports at once: the second waits
- *    for the first's row and finds the item imported.
+ *    for the first's row (ImportLedger::claim) and finds the item imported.
+ *  - An item that is another language of one imported here (`translationOf`) becomes one more language of
+ *    that draft (AddEntryLanguageDraft), with its own row in import_items naming the same entry. Two
+ *    imports of two languages of one draft wait for each other on the entry's row; one that runs while
+ *    the first language is still being written answers that it is not here yet. Items that only name
+ *    each other in a ring, none imported before, are all refused.
  *  - A parent page is named by its old address and must have been imported here first, in the same
  *    language; an item whose parent is not here fails alone.
  *  - Text that still holds page-builder codes (`[vc_row]`…) is refused, naming the first ones.
@@ -58,14 +70,17 @@ use Throwable;
  *    connection itself drops, or the website is closed meanwhile, the import stops and the items after
  *    it are reported as not reached.
  *  - A trial does all of this item by item and rolls each one back: no run, row, draft, total or audit
- *    is left. An item whose parent is made in the same trial is tried with its parents made again first,
- *    and the plan's cap counts the items the trial already made, so the answer is what an import gives.
+ *    is left. What an item needs from the same trial (its parents, the item it is another language of) is
+ *    made again before it, and what the trial already made counts: a page or post for the plan's cap, a
+ *    language for its draft. So the answer is what an import gives.
+ *  - Once the batch's `stopAt` has passed no further item is begun; one begun is finished.
+ *  - Every item not written has one ImportProblem beside its sentence.
  *
  * Refused as a whole before anything is written: ValidationException (no item, more than MAX_ITEMS, a host
  * that is not one), SiteNotActive (paused, closed, archived, being set up), AuthorizationException (the
  * member may not write pages and posts here).
  *
- * Not here: a second language on an imported page, pictures, products, reading WordPress. Holds no state.
+ * Not here: pictures, products, reading WordPress. Holds no state.
  */
 final readonly class ImportEntryDrafts
 {
@@ -82,7 +97,9 @@ final readonly class ImportEntryDrafts
         private ImportRuns $runs,
         private ImportLedger $ledger,
         private CreateEntryDraft $drafts,
+        private AddEntryLanguageDraft $languages,
         private EntryCap $cap,
+        private SiteLocale $locales,
     ) {}
 
     /**
@@ -102,66 +119,131 @@ final readonly class ImportEntryDrafts
 
         $results = [];
         $made = [];
-        $stopped = false;
-        foreach ($batch->items as $index => $item) {
+        $stopped = null;
+        foreach (self::order($batch->items) as $index) {
+            $item = $batch->items[$index];
             $position = $index + 1;
-            if ($stopped) {
-                $results[] = self::notReached($position, $item);
+            $stopped ??= $batch->timeIsUp() ? ImportProblem::NotReached : null;
+            if ($stopped !== null) {
+                $results[$index] = self::notReached($position, $item, $stopped);
 
                 continue;
             }
             try {
-                $results[] = $run === null
+                $results[$index] = $run === null
                     ? $this->tryOut($siteId, $position, $item, $actor, $made)
                     : $this->context->asMember($siteId, $actor, fn (): ImportItemResult => $this->bring($position, $item, $actor, $run->id));
             } catch (SiteNotActive) {
-                $stopped = true;
-                $results[] = self::notReached($position, $item);
+                $stopped = ImportProblem::WebsiteClosed;
+                $results[$index] = self::notReached($position, $item, $stopped);
             } catch (Throwable $e) {
-                $stopped = $this->context->fault($e, self::about($siteId, $run, $position));
-                $results[] = $stopped
-                    ? self::failed($position, $item, (string) __('import.connection_lost'))
+                $lost = $this->context->fault($e, self::about($siteId, $run, $position));
+                $stopped = $lost ? ImportProblem::NotReached : null;
+                $results[$index] = $lost
+                    ? self::failed($position, $item, new DraftRefusal(ImportProblem::ConnectionLost, (string) __('import.connection_lost')))
                     : $this->afterFault($siteId, $position, $item, $actor, $run);
             }
         }
+        ksort($results);
 
-        return $this->runs->finish($siteId, $run, $actor, $results);
+        return $this->runs->finish($siteId, $run, $actor, array_values($results), $batch->connection);
     }
 
     /**
-     * One item, inside the website's context: its row taken, then the draft written, or why not. $full
-     * (a trial): why there is no room for it after the items tried before it, which an import meets where
-     * the writer asks for the cap: after the item's own faults, before its place in the page tree or in a
-     * section the plan does not give.
+     * The places of the items in the order they are written: the caller's, with what an item needs put
+     * before it. A ring is entered where the caller's order meets it first.
+     *
+     * @param  list<ImportedEntry>  $items
+     * @return list<int>
      */
-    private function bring(int $position, ImportedEntry $item, User $actor, ?int $runId, ?string $full = null): ImportItemResult
+    private static function order(array $items): array
+    {
+        $keys = array_map(static fn (ImportedEntry $item): string => self::key($item->kind, $item->locale, $item->sourceUrl), $items);
+        $order = $seen = [];
+        foreach (array_keys($items) as $index) {
+            self::place($index, $items, $keys, $seen, $order);
+        }
+
+        return $order;
+    }
+
+    /**
+     * @param  list<ImportedEntry>  $items
+     * @param  list<string>  $keys
+     * @param  array<int, true>  $seen
+     * @param  list<int>  $order
+     */
+    private static function place(int $index, array $items, array $keys, array &$seen, array &$order): void
+    {
+        if (isset($seen[$index])) {
+            return;
+        }
+        $seen[$index] = true;
+        foreach (array_keys(self::needed($items[$index], $keys)) as $first) {
+            self::place($first, $items, $keys, $seen, $order);
+        }
+        $order[] = $index;
+    }
+
+    /**
+     * Which of these items (by self::key()) must be here before $item: the one it is another language of,
+     * whatever that one's language, else its parent page in its own language.
+     *
+     * @param  array<int, string>  $keys
+     * @return array<int, string>
+     */
+    private static function needed(ImportedEntry $item, array $keys): array
+    {
+        $language = $item->addsLanguage();
+        $address = $language || $item->kind === ImportedKind::Page
+            ? SourceAddress::of((string) ($language ? $item->translationOf : $item->parentSourceUrl))
+            : null;
+        if ($address === null) {
+            return [];
+        }
+
+        return array_filter($keys, static fn (string $key): bool => $language
+            ? str_starts_with($key, $item->kind->value.' ') && str_ends_with($key, ' '.$address->key)
+            : $key === self::key($item->kind, $item->locale, $address->url));
+    }
+
+    /**
+     * One item, inside the website's context: its row taken, then the draft or the language written, or
+     * why not. $sooner (a trial) is asked what an import would have been refused for before that: given
+     * the refusal met here, or null when the item was written.
+     *
+     * @param  (Closure(Throwable|null): (DraftRefusal|null))|null  $sooner
+     */
+    private function bring(int $position, ImportedEntry $item, User $actor, ?int $runId, ?Closure $sooner = null): ImportItemResult
     {
         $address = SourceAddress::of($item->sourceUrl);
         if ($address === null) {
-            return self::failed($position, $item, (string) __('import.address_invalid'));
+            return self::failed($position, $item, new DraftRefusal(ImportProblem::FieldsInvalid, (string) __('import.address_invalid')));
         }
         if (preg_match(self::LOCALE, $item->locale) !== 1) {
-            return self::failed($position, $item, (string) __('entries.change_err_locale_disabled'));
+            return self::failed($position, $item, new DraftRefusal(ImportProblem::LanguageOff, (string) __('entries.change_err_locale_disabled')));
         }
         $row = $this->ledger->claim($item->kind->value, $runId, [
             ['locale' => $item->locale, 'address' => $address, 'publishedAt' => $item->sourcePublishedAt],
         ])[0];
         if ($row->status === 'created') {
-            return $this->leaveAlone($position, $item, $row, $runId);
+            return $this->leaveAlone($position, $item, $row, $runId, $actor);
         }
 
+        $entry = null;
         try {
             $entry = $this->write($item, $actor);
-        } catch (AuthorizationException|ValidationException|PageMoveRejectedException|ImportRefused $refused) {
-            $problem = $full !== null && ($refused instanceof EntryCapReachedException || $refused instanceof PageMoveRejectedException || $refused instanceof SectionReadOnlyException)
-                ? $full
-                : self::sentence($refused);
+            $refusal = $sooner !== null ? $sooner(null) : null;
+        } catch (AuthorizationException|ValidationException|PageMoveRejectedException|EntryLanguageRejectedException|ImportRefused $refused) {
+            $refusal = ($sooner !== null ? $sooner($refused) : null) ?? DraftRefusal::of($refused, $item->addsLanguage());
+        }
+        if ($entry === null || $refusal !== null) {
             $this->ledger->settle($runId, [[
-                'id' => $row->id, 'status' => 'failed', 'problem' => $problem,
+                'id' => $row->id, 'status' => 'failed', 'problem' => $refusal->sentence,
                 'address' => $address, 'publishedAt' => $item->sourcePublishedAt,
             ]]);
 
-            return self::failed($position, $item, $problem, $row->ulid);
+            return self::failed($position, $item, $refusal, $row->ulid);
         }
         $this->ledger->settle($runId, [[
             'id' => $row->id, 'status' => 'created', 'problem' => null, 'entryId' => $entry->id, 'hash' => self::textHash($item),
@@ -175,13 +257,30 @@ final readonly class ImportEntryDrafts
      * @throws AuthorizationException
      * @throws ValidationException
      * @throws PageMoveRejectedException
+     * @throws EntryLanguageRejectedException
      * @throws ImportRefused
      */
     private function write(ImportedEntry $item, User $actor): Entry
     {
         $codes = BuilderShortcodes::in($item->title, $item->html, $item->excerpt, $item->seoDescription);
         if ($codes !== []) {
-            throw new ImportRefused((string) __('import.builder_codes', ['codes' => implode(', ', array_slice($codes, 0, self::CODES_NAMED))]));
+            throw new ImportRefused(
+                (string) __('import.builder_codes', ['codes' => implode(', ', array_slice($codes, 0, self::CODES_NAMED))]),
+                ImportProblem::LeftoverCodes,
+            );
+        }
+        if ($item->addsLanguage()) {
+            $entry = $this->otherLanguage($item);
+            $this->languages->handle($entry, new EntryLanguageDraftData(
+                locale: $item->locale,
+                title: $item->title,
+                bodyHtml: $item->html,
+                slug: $item->slug,
+                excerpt: $item->excerpt,
+                seoDescription: $item->seoDescription,
+            ), $actor);
+
+            return $entry;
         }
 
         return $this->drafts->handle(new EntryDraftData(
@@ -195,6 +294,28 @@ final readonly class ImportEntryDrafts
             categoryUlid: $item->categoryUlid,
             parentUlid: $this->parentUlid($item),
         ), $actor);
+    }
+
+    /**
+     * What the item this one is another language of became here. One in the Trash is found too: whether
+     * the member may be told of it, and that no language is added there, is AddEntryLanguageDraft's to say.
+     *
+     * @throws ImportRefused
+     * @throws EntryLanguageRejectedException it was deleted here for good
+     */
+    private function otherLanguage(ImportedEntry $item): Entry
+    {
+        $address = SourceAddress::of((string) $item->translationOf);
+        if ($address === null) {
+            throw new ImportRefused((string) __('import.translation_address_invalid'));
+        }
+        $row = $this->ledger->importedItem($item->kind->value, $this->locales->codes(), $address);
+        if ($row === null) {
+            throw new ImportRefused((string) __('import.translation_missing'), ImportProblem::TranslationMissing);
+        }
+
+        return ($row->entry_id === null ? null : Entry::withTrashed()->whereKey($row->entry_id)->first())
+            ?? throw new EntryLanguageRejectedException('gone');
     }
 
     /**
@@ -216,72 +337,152 @@ final readonly class ImportEntryDrafts
         }
         $parent = $this->ledger->importedPage($item->locale, $address);
         if ($parent === null) {
-            throw new ImportRefused((string) __('import.parent_missing'));
+            throw new ImportRefused((string) __('import.parent_missing'), ImportProblem::ParentMissing);
         }
         $ulid = $parent->entry_id === null ? null : Entry::query()->whereKey($parent->entry_id)->where('type', 'page')->value('ulid');
 
-        return is_string($ulid) ? $ulid : throw new ImportRefused((string) __('entries.ed.par_gone'));
-    }
-
-    /** An item imported before: nothing is written over it; its row says why it was left alone. */
-    private function leaveAlone(int $position, ImportedEntry $item, ImportItem $row, ?int $runId): ImportItemResult
-    {
-        $entry = $row->entry_id === null ? null : Entry::withTrashed()->whereKey($row->entry_id)->first(['id', 'ulid', 'deleted_at']);
-        $problem = (string) __(match (true) {
-            $entry === null => 'import.draft_deleted',
-            $entry->trashed() => 'import.draft_in_trash',
-            ! ImportLedger::sameText($row, self::textHash($item)) => 'import.source_changed',
-            default => 'import.already_here',
-        });
-        $this->ledger->settle($runId, [['id' => $row->id, 'status' => 'created', 'problem' => $problem]]);
-
-        return new ImportItemResult($position, $item->sourceUrl, ImportOutcome::Skipped, $problem, $row->ulid, $entry?->ulid);
+        return is_string($ulid) ? $ulid : throw new ImportRefused((string) __('entries.ed.par_gone'), ImportProblem::ParentMissing);
     }
 
     /**
-     * One item of a trial: written as an import writes it and rolled back. The pages of this trial it
-     * stands under are made again first, in the same transaction. Locks are taken in an import's order:
-     * the rows of import_items (all in one claim), the cap's lock, the page tree's.
+     * An item imported before: nothing is written over it; its row says why it was left alone. What became
+     * of a page or post the member may not see (one in the Trash is seen by who may edit or restore it) is
+     * not told: the item was imported before, no more.
+     */
+    private function leaveAlone(int $position, ImportedEntry $item, ImportItem $row, ?int $runId, User $actor): ImportItemResult
+    {
+        $entry = $row->entry_id === null ? null : Entry::withTrashed()->whereKey($row->entry_id)->first(['id', 'ulid', 'type', 'author_id', 'deleted_at']);
+        $gate = Gate::forUser($actor);
+        $seen = $entry?->trashed() === true ? $gate->any(['update', 'restore'], $entry) : $gate->allows('viewAny', Entry::class);
+        $code = match (true) {
+            ! $seen && ($entry === null || $entry->trashed()) => ImportProblem::AlreadyHere,
+            $entry === null => ImportProblem::DraftDeleted,
+            $entry->trashed() => ImportProblem::DraftInTrash,
+            ! ImportLedger::sameText($row, self::textHash($item)) => ImportProblem::SourceChanged,
+            default => ImportProblem::AlreadyHere,
+        };
+        $problem = (string) __('import.'.$code->value);
+        $this->ledger->settle($runId, [['id' => $row->id, 'status' => 'created', 'problem' => $problem]]);
+
+        return new ImportItemResult($position, $item->sourceUrl, ImportOutcome::Skipped, $problem, $row->ulid, $seen ? $entry?->ulid : null, $code);
+    }
+
+    /**
+     * One item of a trial: written as an import writes it and rolled back. The items of this trial it
+     * needs are made again first, in the same transaction. Locks are taken in an import's order: the rows
+     * of import_items (all in one claim), the cap's lock, the page tree's.
      *
-     * @param  array<string, ImportedEntry>  $made  the items this trial could write so far
+     * $made holds the items this trial could write so far, each with the page or post it went into (by one
+     * ulid, although the entry is another one every time it is made again).
+     *
+     * @param  array<string, array{item: ImportedEntry, entry: string}>  $made
      */
     private function tryOut(int $siteId, int $position, ImportedEntry $item, User $actor, array &$made): ImportItemResult
     {
         $key = self::key($item->kind, $item->locale, $item->sourceUrl);
         if (isset($made[$key])) {
             // named twice in the batch: an import finds the first one already here
-            $problem = self::textHash($made[$key]) === self::textHash($item) ? 'import.already_here' : 'import.source_changed';
+            $code = self::textHash($made[$key]['item']) === self::textHash($item) ? ImportProblem::AlreadyHere : ImportProblem::SourceChanged;
 
-            return new ImportItemResult($position, $item->sourceUrl, ImportOutcome::Skipped, (string) __($problem));
+            return new ImportItemResult($position, $item->sourceUrl, ImportOutcome::Skipped, (string) __('import.'.$code->value), code: $code);
         }
 
-        $parents = [];
-        for ($parent = $this->madeParent($item, $made); $parent !== null; $parent = $this->madeParent($parent, $made)) {
-            array_unshift($parents, $parent);
-        }
-        $before = count($made);
-        $pages = count(array_filter($made, static fn (ImportedEntry $written): bool => $written->kind === ImportedKind::Page));
-        $result = $this->context->asMember($siteId, $actor, function () use ($position, $item, $actor, $parents, $before, $pages): ImportItemResult {
-            if ($before > 0) {
-                $rows = $this->ledger->claim($item->kind->value, null, self::wanted([...$parents, $item]));
-                if (($rows[count($parents)] ?? null)?->status === 'created') {
-                    // imported before: left alone, which needs neither its parents nor a place under the cap
+        $first = self::madeFor($item, $made);
+        /** @var ArrayObject<string, string> $entries the entry each one made again went into this time => the one it is known by */
+        $entries = new ArrayObject;
+        $result = $this->context->asMember($siteId, $actor, function () use ($position, $item, $actor, $first, $made, $entries): ImportItemResult {
+            if ($made !== []) {
+                $rows = $this->ledger->claim($item->kind->value, null, self::wanted([...array_column($first, 'item'), $item]));
+                if (($rows[count($first)] ?? null)?->status === 'created') {
+                    // imported before: left alone, which needs neither the others nor a place under the cap
                     return $this->bring($position, $item, $actor, null);
                 }
             }
-            $full = $before > 0 ? $this->cap->refusal($item->kind->value, planned: $before, plannedPages: $pages) : null;
-            foreach ($parents as $parent) {
-                $this->bring(0, $parent, $actor, null);
+            $sooner = $item->addsLanguage() ? $this->languageTaken($item, $made, $entries) : $this->noRoom($item, $made);
+            foreach ($first as $one) {
+                $again = $this->bring(0, $one['item'], $actor, null);
+                if ($again->entryUlid !== null) {
+                    $entries[$again->entryUlid] = $one['entry'];
+                }
             }
-            $result = $this->bring($position, $item, $actor, null, $full);
 
-            return $full !== null && $result->outcome === ImportOutcome::Created ? self::failed($position, $item, $full) : $result;
-        }, keep: false)->undone();
-        if ($result->outcome === ImportOutcome::Created) {
-            $made[$key] = $item;
+            return $this->bring($position, $item, $actor, null, $sooner);
+        }, keep: false);
+        if ($result->outcome === ImportOutcome::Created && $result->entryUlid !== null) {
+            $made[$key] = ['item' => $item, 'entry' => $entries[$result->entryUlid] ?? $result->entryUlid];
         }
 
-        return $result;
+        return $result->undone();
+    }
+
+    /**
+     * What bring() asks for a page or post of a trial: whether the plan had no room left for it after the
+     * ones tried before it (the cap's lock is taken now). An import meets that where the writer asks for
+     * the cap: after the item's own faults, before its place in the page tree or in a section the plan
+     * does not give.
+     *
+     * @param  array<string, array{item: ImportedEntry, entry: string}>  $made
+     * @return (Closure(Throwable|null): (DraftRefusal|null))|null
+     */
+    private function noRoom(ImportedEntry $item, array $made): ?Closure
+    {
+        // one more language is no page or post of its own
+        $own = array_filter(array_column($made, 'item'), static fn (ImportedEntry $written): bool => ! $written->addsLanguage());
+        $pages = array_filter($own, static fn (ImportedEntry $written): bool => $written->kind === ImportedKind::Page);
+        $full = $own === [] ? null : $this->cap->refusal($item->kind->value, planned: count($own), plannedPages: count($pages));
+
+        return $full === null ? null : static fn (?Throwable $refused): ?DraftRefusal => $refused === null
+            || $refused instanceof EntryCapReachedException || $refused instanceof PageMoveRejectedException || $refused instanceof SectionReadOnlyException
+                ? new DraftRefusal(ImportProblem::PlanFull, $full) : null;
+    }
+
+    /**
+     * What bring() asks for one more language in a trial: whether an item tried before gave the same draft
+     * this language. An import meets that before anything of the text itself, once the member may write
+     * there and the website has the language.
+     *
+     * @param  array<string, array{item: ImportedEntry, entry: string}>  $made
+     * @param  ArrayObject<string, string>  $entries  filled as the items it needs are made again
+     * @return (Closure(Throwable|null): (DraftRefusal|null))|null
+     */
+    private function languageTaken(ImportedEntry $item, array $made, ArrayObject $entries): ?Closure
+    {
+        $same = array_column(array_filter($made, static fn (array $one): bool => $one['item']->locale === $item->locale), 'entry');
+
+        return $same === [] ? null : function (?Throwable $refused) use ($item, $same, $entries): ?DraftRefusal {
+            // asked before the draft is looked at: text that is not UTF-8, the member's right, the language itself
+            $text = [$item->title, $item->html, $item->slug, $item->excerpt, $item->seoDescription];
+            if ($refused !== null && (! $refused instanceof ValidationException || isset($refused->errors()['locale']) || ! mb_check_encoding($text, 'UTF-8'))) {
+                return null;
+            }
+            $entry = $this->otherLanguage($item)->ulid;
+
+            return in_array($entries[$entry] ?? $entry, $same, true) ? DraftRefusal::of(new EntryLanguageRejectedException('language_exists')) : null;
+        };
+    }
+
+    /**
+     * The items of this trial that $item needs, with what those need, in the order they were made (which
+     * is one in which each finds what it needs).
+     *
+     * @param  array<string, array{item: ImportedEntry, entry: string}>  $made
+     * @return list<array{item: ImportedEntry, entry: string}>
+     */
+    private static function madeFor(ImportedEntry $item, array $made): array
+    {
+        $keys = array_keys($made);
+        $needed = [];
+        $asked = [$item];
+        while (($one = array_pop($asked)) !== null) {
+            foreach (self::needed($one, $keys) as $key) {
+                if (! isset($needed[$key])) {
+                    $needed[$key] = true;
+                    $asked[] = $made[$key]['item'];
+                }
+            }
+        }
+
+        return array_values(array_intersect_key($made, $needed));
     }
 
     /**
@@ -304,14 +505,6 @@ final readonly class ImportEntryDrafts
         return $wanted;
     }
 
-    /** @param  array<string, ImportedEntry>  $made */
-    private function madeParent(ImportedEntry $item, array $made): ?ImportedEntry
-    {
-        return $item->kind === ImportedKind::Page && $item->parentSourceUrl !== null
-            ? $made[self::key(ImportedKind::Page, $item->locale, $item->parentSourceUrl)] ?? null
-            : null;
-    }
-
     /**
      * What is left of an item a fault interrupted. Its transaction is gone, except when the fault came
      * after the commit (work that waits for it): then the draft is there and is reported. Otherwise its
@@ -319,29 +512,29 @@ final readonly class ImportEntryDrafts
      */
     private function afterFault(int $siteId, int $position, ImportedEntry $item, User $actor, ?ImportRun $run): ImportItemResult
     {
-        $problem = (string) __('import.fault');
+        $fault = new DraftRefusal(ImportProblem::Fault, (string) __('import.fault'));
         $address = SourceAddress::of($item->sourceUrl);
         if ($run === null || $address === null || preg_match(self::LOCALE, $item->locale) !== 1) {
-            return self::failed($position, $item, $problem);
+            return self::failed($position, $item, $fault);
         }
         try {
-            return $this->context->asMember($siteId, $actor, function () use ($position, $item, $address, $problem, $run): ImportItemResult {
+            return $this->context->asMember($siteId, $actor, function () use ($position, $item, $address, $fault, $run): ImportItemResult {
                 $row = $this->ledger->claim($item->kind->value, $run->id, [['locale' => $item->locale, 'address' => $address]])[0];
                 if ($row->status !== 'created') {
-                    $this->ledger->settle($run->id, [['id' => $row->id, 'status' => 'failed', 'problem' => $problem, 'address' => $address]]);
+                    $this->ledger->settle($run->id, [['id' => $row->id, 'status' => 'failed', 'problem' => $fault->sentence, 'address' => $address]]);
 
-                    return self::failed($position, $item, $problem, $row->ulid);
+                    return self::failed($position, $item, $fault, $row->ulid);
                 }
                 $entry = $row->last_run_id === $run->id && $row->entry_id !== null ? Entry::query()->whereKey($row->entry_id)->value('ulid') : null;
 
                 return is_string($entry)
                     ? new ImportItemResult($position, $item->sourceUrl, ImportOutcome::Created, null, $row->ulid, $entry)
-                    : self::failed($position, $item, $problem, $row->ulid);
+                    : self::failed($position, $item, $fault, $row->ulid);
             });
         } catch (Throwable $e) {
             $this->context->fault($e, self::about($siteId, $run, $position));
 
-            return self::failed($position, $item, $problem);
+            return self::failed($position, $item, $fault);
         }
     }
 
@@ -350,24 +543,10 @@ final readonly class ImportEntryDrafts
         return Gate::forUser($actor)->allows('create', Entry::class);
     }
 
-    /** Why an item was refused, in the member's words. */
-    private static function sentence(AuthorizationException|ValidationException|PageMoveRejectedException|ImportRefused $refused): string
-    {
-        return match (true) {
-            $refused instanceof ValidationException => implode(' ', array_unique(Cast::strings(Arr::flatten($refused->errors())))),
-            $refused instanceof PageMoveRejectedException => (string) __(match ($refused->reason) {
-                'too_deep' => 'entries.move_depth_page',
-                'parent_home' => 'entries.move_refused_parent_home',
-                default => 'entries.ed.par_gone',
-            }),
-            default => $refused->getMessage(),
-        };
-    }
-
-    /** The old text an import is compared by later: SHA-256 (hex) of the fields a person reads. */
+    /** The old text an import is compared by later: the caller's hash of it, else SHA-256 (hex) of the fields a person reads. */
     private static function textHash(ImportedEntry $item): string
     {
-        return hash('sha256', implode("\0", [$item->title, $item->html, $item->excerpt, $item->seoDescription]));
+        return $item->sourceHash ?? hash('sha256', implode("\0", [$item->title, $item->html, $item->excerpt, $item->seoDescription]));
     }
 
     private static function key(ImportedKind $kind, string $locale, string $sourceUrl): string
@@ -375,14 +554,15 @@ final readonly class ImportEntryDrafts
         return $kind->value.' '.$locale.' '.(SourceAddress::of($sourceUrl)->key ?? '');
     }
 
-    private static function failed(int $position, ImportedEntry $item, string $problem, ?string $itemUlid = null): ImportItemResult
+    private static function failed(int $position, ImportedEntry $item, DraftRefusal $refusal, ?string $itemUlid = null): ImportItemResult
     {
-        return new ImportItemResult($position, $item->sourceUrl, ImportOutcome::Failed, $problem, $itemUlid);
+        return new ImportItemResult($position, $item->sourceUrl, ImportOutcome::Failed, $refusal->sentence, $itemUlid, code: $refusal->code);
     }
 
-    private static function notReached(int $position, ImportedEntry $item): ImportItemResult
+    private static function notReached(int $position, ImportedEntry $item, ImportProblem $code): ImportItemResult
     {
-        return new ImportItemResult($position, $item->sourceUrl, ImportOutcome::NotReached, (string) __('import.not_reached'));
+        return new ImportItemResult($position, $item->sourceUrl, ImportOutcome::NotReached,
+            (string) __($code === ImportProblem::WebsiteClosed ? 'import.website_closed' : 'import.not_reached'), code: $code);
     }
 
     /** @return array<string, int|string|null> */
