@@ -592,7 +592,11 @@ it('offers a chat no way to load but the visitor’s press, and counts it in nei
         expect($html)->toContain('Widget chỉ tải khi khách bấm nút chat')->toContain('Tải khi bấm')
             ->not->toContain('int-load-tawk')->not->toContain('>Nặng<')
             ->and($page->viewData('board'))->toMatchArray(['kb' => 0, 'hint' => null, 'origins' => ['*.tawk.to']]);
+        // saving something else does not list the chat as changed
+        $page->set('consentMode', 'strict')->call('save')->assertHasNoErrors();
     });
+    $trail = DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'settings.integrations.changed')->latest('id')->value('meta');
+    expect(json_decode((string) $trail, true)['tools'])->toBe([]);
 });
 
 it('says in the chat’s own row that its button is on the website, until something about it changes', function (): void {
@@ -614,11 +618,22 @@ it('says that only one chat shows for as long as both are switched on, before an
 
     itePage(function (Testable $page) use ($both): void {
         expect($page->assertSee($both)->html())->toContain('data-int-chat="both"')
-            ->and($page->viewData('board')['tools']['tawk']['chat'])->toBe('');
+            ->and($page->viewData('board')['tools']['tawk']['chat'])->toBe('')
+            ->and($page->viewData('board')['origins'])->toBe(['*.tawk.to']);
         $page->call('sendTest', 'zalo_oa')->assertSet('toast', '')->assertSee($both)
             ->call('toggle', 'tawk')->assertDontSee($both)
             // switched off here but not saved yet: the website still shows Tawk.to
             ->call('sendTest', 'zalo_oa')->assertSet('toast', '')->assertSee($both);
+    });
+});
+
+it('says that a chat visitors see is there though the other one is switched on and not saved yet', function (): void {
+    iteTool('zalo_oa', '1234567890');
+
+    itePage(function (Testable $page): void {
+        $page->call('toggle', 'tawk')->set('ids.tawk', ITE_TAWK)->assertSeeHtml('data-int-chat="both"')
+            ->call('sendTest', 'zalo_oa')->assertSeeHtml('data-int-chat="ready"')
+            ->call('save')->assertHasNoErrors()->assertSeeHtml('data-int-chat="both"');
     });
 });
 

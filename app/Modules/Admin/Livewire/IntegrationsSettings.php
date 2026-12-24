@@ -339,9 +339,15 @@ final class IntegrationsSettings extends Component
 
             return;
         }
-        if (in_array($tool, ChatWidget::TOOLS, true) && in_array($outcome, [TestEventOutcome::TagPrinted, TestEventOutcome::TagMissing], true)) {
-            // a saved chat is missing from the website only because the one preferred to it is on
-            $this->chatFound[$tool] = $outcome === TestEventOutcome::TagPrinted ? 'ready' : 'both';
+        // a saved chat that is not the preferred one is missing from the website only because that one is on
+        $chat = match (true) {
+            ! in_array($tool, ChatWidget::TOOLS, true) => null,
+            $outcome === TestEventOutcome::TagPrinted => 'ready',
+            $outcome === TestEventOutcome::TagMissing && $tool !== ChatWidget::TOOLS[0] => 'both',
+            default => null,
+        };
+        if ($chat !== null) {
+            $this->chatFound[$tool] = $chat;
 
             return;
         }
@@ -702,10 +708,6 @@ final class IntegrationsSettings extends Component
                 $serverSavings += $tool['kb'];
             }
             if (in_array($key, ChatWidget::TOOLS, true)) {
-                foreach ($tool['csp'] as $host) {
-                    $origins[$host] = true;
-                }
-
                 continue;
             }
             $deferrable = ! $tool['heavy'] && TrackingProviders::strategies($key) !== [];
@@ -743,8 +745,13 @@ final class IntegrationsSettings extends Component
         }
         $chatOn = false;
         foreach (ChatWidget::TOOLS as $key) {
-            $tools[$key]['chat'] = $chatOn && $tools[$key]['connected'] ? 'both' : ($this->chatFound[$key] ?? '');
-            $chatOn = $chatOn || $tools[$key]['connected'];
+            $connected = $tools[$key]['connected'] ?? false;
+            // what the test found on the website itself comes before what this page would save
+            $tools[$key]['chat'] = $this->chatFound[$key] ?? ($chatOn && $connected ? 'both' : '');
+            if ($connected && ! $chatOn) {
+                $chatOn = true;
+                $origins += array_fill_keys(TrackingProviders::all()[$key]['csp'], true);   // the pages name the hosts of the one that shows
+            }
         }
         if ($serverSide) {
             $shared = true;
@@ -967,8 +974,10 @@ final class IntegrationsSettings extends Component
             $typed = trim((string) ($this->secrets[$tool] ?? ''));
             $secret = $typed !== '' && $this->secretShown($tool) ? $typed : null;
 
+            // a saved way to load that the tool no longer offers is nobody's change
+            $sameStrategy = $row?->load_strategy === $strategy || ($on && $row?->load_strategy !== null && ! in_array($row->load_strategy, TrackingProviders::strategies($tool), true));
             $same = $row instanceof SiteIntegration
-                ? $row->enabled === $on && $row->public_id === $id && $row->load_strategy === $strategy && $row->tag_scope === $scope && $row->sample_rate === $sample
+                ? $row->enabled === $on && $row->public_id === $id && $sameStrategy && $row->tag_scope === $scope && $row->sample_rate === $sample
                 : ! $on && $id === null;
             if ($same && $secret === null) {
                 continue;
