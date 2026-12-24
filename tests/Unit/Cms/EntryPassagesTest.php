@@ -189,6 +189,12 @@ it('takes one element for one: a second list or quote beside it is refused, one 
     'two quotes' => ['<blockquote><p>a</p></blockquote>', '<blockquote><p>y</p></blockquote><blockquote><p>z</p></blockquote>', null],
     'one quote' => ['<blockquote><p>a</p></blockquote>', '<blockquote><p>y</p></blockquote>', '<blockquote><p>y</p></blockquote>'],
     'a list and one of the other kind' => ['<ol><li>a</li></ol>', '<ol><li>y</li></ol><ul><li>z</li></ul>', null],
+    'words before a list' => ['<ul><li>a</li></ul>', 'Danh sách:<ul><li>y</li></ul>', null],
+    'a list in a code fence' => ['<ul><li>a</li></ul>', "```html\n<ul><li>y</li></ul>\n```", null],
+    'a list that holds only a list' => ['<ul><li>a</li></ul>', '<ul><ul><li>y</li></ul></ul>', null],
+    'two lists with much space around' => ['<ul><li>a</li></ul>', '<ul><li>y</li></ul><ul><li>z</li></ul>'.str_repeat(' ', ValidPageJson::MAX_BYTES), null],
+    'a quote that opens with a quote' => ['<blockquote><p>a</p></blockquote>', '<blockquote><p>y</p></blockquote><p>z</p>', '<blockquote><blockquote><p>y</p></blockquote><p>z</p></blockquote>'],
+    'a list behind an entry' => ['<ul><li>a</li></ul>', '<li>y</li><ul><li>z</li></ul>', '<ul><li>y<ul><li>z</li></ul></li></ul>'],
     'a list inside an entry' => ['<ul><li>a</li></ul>', '<li>y<ul><li>z</li></ul></li>', '<ul><li>y<ul><li>z</li></ul></li></ul>'],
 ]);
 

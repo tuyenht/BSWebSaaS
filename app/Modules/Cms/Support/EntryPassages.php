@@ -265,9 +265,7 @@ final readonly class EntryPassages
     private function replacement(string $html, HtmlPart $part, PassageChange $change): string|PassageRefusal
     {
         $inside = $change->isMarkup ? self::unwrapped($change->text, $part->tag) : self::inside($part, $change->text);
-        // two lists or quotes sent for one would stand inside its first entry
-        $sent = $change->isMarkup && in_array($part->tag, ['ul', 'ol', 'blockquote'], true) && strlen($change->text) <= ValidPageJson::MAX_BYTES ? HtmlParts::of(trim($change->text)) : [];
-        if ($inside === null || (count($sent) > 1 && ($sent[0]->tag === $part->tag || ($part->tag !== 'blockquote' && in_array($sent[0]->tag, ['ul', 'ol'], true))))) {
+        if ($inside === null || ($change->isMarkup && ! self::fits($part->tag, $inside))) {
             return PassageRefusal::NotText;
         }
         $new = $this->fragment("<{$part->tag}>{$inside}</{$part->tag}>", substr($html, $part->start, $part->end - $part->start));
@@ -440,6 +438,25 @@ final readonly class EntryPassages
             $part->tag === 'p' => implode('<br>', $lines),
             default => implode(' ', $lines),
         };
+    }
+
+    /**
+     * Whether markup can stand inside this element as it is: a list starts with an entry and holds entries, with
+     * the lists under them; a quote is not a row of quotes. Anything else would be stored inside one entry.
+     */
+    private static function fits(string $tag, string $inside): bool
+    {
+        if (! in_array($tag, ['ul', 'ol', 'blockquote'], true) || strlen($inside) > ValidPageJson::MAX_BYTES) {
+            return true; // too long is refused by its length
+        }
+        $tags = array_values(array_map(
+            static fn (HtmlPart $one): string => $one->tag,
+            array_filter(HtmlParts::of($inside), static fn (HtmlPart $one): bool => $one->tag !== '' || $one->text !== ''),
+        ));
+
+        return $tag === 'blockquote'
+            ? count($tags) < 2 || array_diff($tags, ['blockquote']) !== []
+            : ($tags[0] ?? 'li') === 'li' && array_diff($tags, ['li', 'ul', 'ol']) === [];
     }
 
     /** Markup given as the inside of an element, without one element of that same kind around the whole of it. */
