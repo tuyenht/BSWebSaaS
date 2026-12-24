@@ -95,10 +95,10 @@ class Passkey extends Model
     }
 
     /**
-     * Whether it may replace the password where the switch for that is on, offered by the browser or after the email
-     * was typed: it asked for a fingerprint, face or PIN, and $onConsole it is not one that may be copied to another
-     * device. The mail about a new passkey goes by this alone, never by what the browser said of it: a warning does
-     * not soften on a word nothing vouches for. For words only: no sign-in asks this.
+     * Whether it is of a kind that may replace the password where the switch for that is on: it asked for a
+     * fingerprint, face or PIN, and $onConsole it is not one that may be copied to another device. Not whether it
+     * may at this moment, which is is_first_factor. The mail about a new passkey goes by this alone and says too
+     * much rather than too little: is_discoverable === false does not soften it. For words only: no sign-in asks this.
      */
     public function mayReplacePassword(bool $onConsole): bool
     {

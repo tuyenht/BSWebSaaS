@@ -21,7 +21,8 @@ use Illuminate\Support\Facades\DB;
  * (docs/runbooks/prod-deploy.md).
  *
  * down() drops the column. Put the code of the release before back first: this one names the column when a
- * passkey is added and when one signs in, and both would fail without it. No passkey is lost, and after another up() every passkey reads null.
+ * passkey is added, when one signs in and on the account page's security tab, and each would fail without
+ * it. No passkey is lost, and after another up() every passkey reads null.
  */
 return new class extends Migration
 {
