@@ -176,8 +176,7 @@ Schedule::command('entries:flush-views')->everyFiveMinutes()->withoutOverlapping
 Schedule::command('contact:flush-clicks')->everyFiveMinutes()->withoutOverlapping(30);
 
 // Turn each visited site's Valkey-buffered page views into its daily totals (page_view_daily).
-// In the foreground like the taps' flush: a run that dies then counts as a failed task (a background run
-// reports none). It visits every site with traffic: measure it before that is thousands of sites.
+// In the foreground like the taps' flush. It visits every site with traffic: measure it before that is thousands of sites.
 Schedule::command('page-views:flush')->everyFiveMinutes()->withoutOverlapping(30);
 
 // Retention: contact button tallies are kept 90 days (contact_click_daily).
