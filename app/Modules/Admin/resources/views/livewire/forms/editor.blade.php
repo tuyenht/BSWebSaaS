@@ -194,8 +194,10 @@
                                                         <x-bs-admin::field-error id="bm-kh-{{ $key }}">{{ $keepErr }}</x-bs-admin::field-error>
                                                     @endif
                                                     <p id="bm-kh2-{{ $key }}" class="{{ $hint }}">{{ __('form_builder.cv_keep_hint') }}</p>
+                                                    {{-- said politely by the live line, which is there from the start; the drawn one is for the eye --}}
+                                                    <x-bs-admin::sr-live>{{ $cvPeriods[$key] ? __('form_builder.cv_keep_changed') : '' }}</x-bs-admin::sr-live>
                                                     @if ($cvPeriods[$key])
-                                                        <p role="status" class="m-0 flex items-start gap-1.5 text-small text-info-text"><x-bs-admin::icon name="ri-information" class="mt-0.5 size-4 shrink-0" /><span class="min-w-0 [overflow-wrap:anywhere]">{{ __('form_builder.cv_keep_changed') }}</span></p>
+                                                        <p aria-hidden="true" class="m-0 flex items-start gap-1.5 text-small text-info-text"><x-bs-admin::icon name="ri-information" class="mt-0.5 size-4 shrink-0" /><span class="min-w-0 [overflow-wrap:anywhere]">{{ __('form_builder.cv_keep_changed') }}</span></p>
                                                     @endif
                                                 </div>
                                             @endif
