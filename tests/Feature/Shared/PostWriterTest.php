@@ -4,6 +4,7 @@ use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\AiUsageMeter;
 use App\Modules\Shared\Ai\AnthropicPostWriter;
+use App\Modules\Shared\Ai\Content\FigureDoubt;
 use App\Modules\Shared\Ai\Content\FigureKind;
 use App\Modules\Shared\Ai\Content\PostFigure;
 use App\Modules\Shared\Ai\CurrentWritingGuide;
@@ -181,6 +182,22 @@ it('keeps an accepted answer when the repair is worse, refused or never comes', 
     'refused' => [['blocks' => []]],
     'the call throws' => [null],
 ]);
+
+it('hands on a certificate the customer names to be checked, with no repair for it', function (): void {
+    $sent = pwtFake(pwtBlocks(PWT_TEXT.' Xưởng đạt ISO 9001.'));
+    $written = app(PostWriter::class)->section(pwtBrief(['notes' => 'Thép không gỉ của xưởng đạt ISO 9001.']), pwtOutline(), 0);
+
+    expect($sent)->toHaveCount(1)->and($written->toRead)->toEqual([new PostFigure(FigureKind::Standard, 'ISO 9001', 0, FigureDoubt::ToCheck)]);
+});
+
+it('tells the AI nothing of such a certificate, and does not count it against an answer', function (): void {
+    $sent = pwtFake(pwtBlocks(PWT_TEXT.' Tiết kiệm 30% chi phí, xưởng đạt HACCP.'), pwtBlocks(PWT_TEXT.' Xưởng đạt ISO 9001 và có HACCP.'));
+    $written = app(PostWriter::class)->section(pwtBrief(['notes' => 'Xưởng có ISO 9001, HACCP.']), pwtOutline(), 0);
+
+    // the second answer has more marks in all, and none of them invented
+    expect($sent[1]['fix'])->toBe(['Not in the customer\'s material, say it without this figure or name: 30%'])
+        ->and(array_column($written->toRead, 'words'))->toBe(['ISO 9001', 'HACCP']);
+});
 
 it('takes the words of a row the customer edited as the customer\'s own', function (): void {
     pwtFake(pwtBlocks(PWT_TEXT.' Giao trong 48 giờ.'));

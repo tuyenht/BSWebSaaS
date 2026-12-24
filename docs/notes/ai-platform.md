@@ -143,8 +143,13 @@ Mỗi lần gọi đi đúng một đường:
   đưa, sai ngôn ngữ, nhắc tên dịch vụ AI (trừ khi khách viết về nó), nguồn không phải của khách → sửa một lần rồi báo lỗi, không đưa ra. Con số, giá, năm, tiêu chuẩn,
   chứng nhận, số điện thoại không có trong dữ liệu của khách (`PostFigures`) → sửa một lần; còn sót thì trả kèm đúng cụm
   từ ở `toRead` để người đọc lại. Phân vân thì đánh dấu; những gì chưa đọc được ghi ở đầu lớp `PostFigures`.
+- **Chứng nhận và tiêu chuẩn luôn có dấu** (`PostFigure::$doubt`): tên không có trong dữ liệu của khách là `Invented`
+  (sửa một lần như con số bịa); tên có trong dữ liệu là `ToCheck`: khách đang có, chưa có hay mới muốn có thì để người đọc
+  xác nhận, không gọi sửa, không bảo AI bỏ. Câu «đạt chứng nhận» không nêu tên là `ToCheck` khi dữ liệu có nhắc đến một
+  chứng nhận nào đó, không thì là `Invented`.
 - **Khách sửa dàn ý**: gọi `PostOutline::edited(dàn ý AI trả về, dàn ý khách để lại)`; chỉ chữ khách tự viết (`own` của
-  từng mục) làm chứng cho con số, chữ AI viết thì không.
+  từng mục) làm chứng cho con số, chữ AI viết thì không. Câu khách sửa được giữ nguyên, trừ con số, số đếm và tên chứng
+  nhận AI đã viết: chỗ đó thành «…».
 - **Lưu để chạy tiếp**: `toStorage()` / `fromStorage()` của đề bài, dàn ý, mục đã viết và phần kết; sai khuôn thì ném
   `PostStorageException`. `payload()` là phần gửi cho AI, không dùng để lưu.
 - **Mỗi bước một slot**: khoá của slot giữ tối đa 265 giây, từ giữ tối đa 385 giây (với `timeout` 90, `budget` 150), nên

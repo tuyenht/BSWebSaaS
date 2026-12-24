@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Modules\Shared\Ai\Writing;
 
-use App\Modules\Shared\Ai\Content\PostFigure;
 use App\Modules\Shared\Ai\Content\PostFigures;
 use App\Modules\Shared\Ai\Content\PostText;
 
@@ -75,9 +74,9 @@ final readonly class PostOutline
     /**
      * The outline $now, as the customer left it, with the customer's own words marked in each row: every
      * heading, question or point that stands nowhere in $written, the outline as the AI answered it (always
-     * that one, however often it was edited since). A text the customer changed but that still holds a figure
-     * of the AI's vouches for its new figures only, so an invented «30%» never becomes the customer's by a
-     * word added beside it. A row moved, or left as it was, has no own words.
+     * that one, however often it was edited since). Out of such a text the figures, counts and number words
+     * that $written holds are blanked, so an invented «30%» never becomes the customer's by a word added
+     * beside it. A row moved, or left as it was, has no own words.
      */
     public static function edited(self $written, self $now): self
     {
@@ -87,11 +86,9 @@ final readonly class PostOutline
         foreach ($now->rows as $row) {
             $own = [];
             foreach ($row->texts() as $text) {
-                if (in_array(PostText::clean($text), $answered, true)) {
-                    continue;
+                if (! in_array(PostText::clean($text), $answered, true)) {
+                    $own[] = PostFigures::blanked($text, $material);
                 }
-                $new = PostFigures::unsupported($material, [$text]);
-                array_push($own, ...(count($new) === count(PostFigures::unsupported('', [$text])) ? [$text] : array_map(static fn (PostFigure $figure): string => $figure->words, $new)));
             }
             $rows[] = $row->withOwn($own);
         }

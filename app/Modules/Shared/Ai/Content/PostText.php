@@ -41,11 +41,17 @@ final class PostText
     /** An address of any other scheme than the web's. */
     private const string SCHEME = '~(?<![\p{L}\d])(?:(?!https?://)[a-z][a-z0-9+.\-]{1,20}://|(?:mailto|javascript|vbscript|tel|data):(?=\S))~iu';
 
+    /** A website's name up to its ending: every label starts and ends with a letter or digit, and none is read from its middle. */
+    public const string LABELS = '(?<![\p{L}\d@]|[\p{L}\d@][.\-_])(?:[\p{L}\d][\p{L}\d\-_]{0,62}+(?<=[\p{L}\d])\.){1,30}';
+
+    /** Where an address begins in the customer's texts: not inside a longer name, mailbox or path. */
+    public const string ADDRESS_BEGINS = '(?:(?<![\p{L}\d._+%@/]|[\p{L}\d._\-]-)|(?<=://))(?i:www\.)?';
+
     /**
      * A web address: with its scheme or www, or a name with a path, port or query behind it, whatever its
      * ending. An ending of NO_ADDRESS is none («Node.js/React», «TP.HCM/Bình Dương»).
      */
-    private const string ADDRESS = '~(?<![\p{L}\d\-]|[\p{L}\d]\.)(?:https?://\S|www\.\S|(?!tp\.)(?:[\p{L}\d\-]++\.)+(?!(?:'.self::NO_ADDRESS.')(?![a-z\d\-]))(?:[a-z]{2,24}|xn--[a-z\d\-]+)(?:/\S|:\d{2,5}(?!\d)|[?#][\p{L}\d]))[^\s<>"«»“”()]*~iu';
+    private const string ADDRESS = '~(?:(?<![\p{L}\d]|[\p{L}\d][.\-])(?:https?://\S|www\.\S)|(?!tp\.)'.self::LABELS.'(?!(?:'.self::NO_ADDRESS.')(?![a-z\d\-]))(?:[a-z]{2,24}|xn--[a-z\d\-]+)(?:/\S|:\d{2,5}(?!\d)|[?#][\p{L}\d]))[^\s<>"«»“”()]*~iu';
 
     /** Endings of files, abbreviations and units that no website's name has. */
     private const string NO_ADDRESS = 'jsx?|tsx?|css|php|json|xml|html?|pdf|docx?|xlsx?|pptx?|csv|txt|jpe?g|png|gif|svg|webp|mp[34]|rar|dwg|dxf|stp|stl|psd|cpp|sql|hcm|tnhh|cki{1,2}|cp|kd|min';
@@ -61,17 +67,26 @@ final class PostText
     private const string SERVICE = '/(?<![\p{L}\d])(?:Anthropic|Claude|OpenAI|ChatGPT)(?![\p{L}\d])/iu';
 
     /** What an AI calls itself. A material that holds one of these is about such a product. */
-    private const string AI_NOUN = '(?:mô hình ngôn ngữ|mô hình AI|trợ lý (?:ảo )?AI|(?:large )?language model|AI (?:language )?model|AI (?:assistant|chatbot))';
+    private const string AI_NOUN = '(?:mô hình ngôn ngữ|mô hình AI|trợ lý (?:ảo )?AI|chatbot AI|(?:large )?language model|AI (?:language )?model|AI (?:assistant|chatbot))';
+
+    /** Words between what an AI calls itself and the comma before «we»; "As an AI chatbot company, we" is a company. */
+    private const string WITH_WORDS = '(?:\s+(?!(?:company|startup|business|firm|agency|provider|maker|developer|vendor|team|expert)(?![\p{L}]))[\p{L}\p{M}\-]+){1,8},';
+
+    /** The same after a bare «AI», which most often names a trade: only when it is said to be made. */
+    private const string AI_MADE = 'AI(?=\s+(?:trained|developed|created|built|made|designed|được|do)\s)'.self::WITH_WORDS;
 
     /**
-     * The AI speaking of itself, in the first person: «Tôi là một trợ lý AI», "As an AI, I cannot". What a
-     * text says of a product («Minh Trí là một trợ lý AI») and of people ("I am an AI engineer") is not.
+     * The AI speaking of itself, as «tôi» or as «chúng tôi»: «Tôi là một trợ lý AI», "As an AI, we cannot". What
+     * a text says of a product («Minh Trí là một trợ lý AI») and of people ("I am an AI engineer") is not.
      */
     private const string SELF = '/(?<![\p{L}])(?:'
         .'as an? (?:'.self::AI_NOUN.'|AI),?\s+(?:I|it|my)(?![\p{L}])'
-        .'|I(?:[\'’]m| am) (?:just |only )?an? (?:'.self::AI_NOUN.'|AI(?=\s*(?:[.,;!?\n]|\z)|\s(?:and|that|created|trained|developed|made)(?![\p{L}])))'
+        .'|as an? (?:(?:'.self::AI_NOUN.'|AI),|'.self::AI_NOUN.self::WITH_WORDS.'|'.self::AI_MADE.')\s+(?:I|we|my|our)(?![\p{L}])'
+        .'|(?<![\p{L}\d]\s)as an? (?:'.self::AI_NOUN.'|AI)\s+(?:we|our)(?![\p{L}])'
+        .'|(?:I(?:[\'’]m| am)|we(?:[\'’]re| are)) (?:just |only )?an? (?:'.self::AI_NOUN.'|AI(?=\s*(?:[.,;!?\n]|\z)|\s(?:and|that|created|trained|developed|made)(?![\p{L}])))'
         .'|(?:tôi|chúng tôi|mình|em)\s+(?:chỉ\s+)?là\s+(?:một\s+)?(?:'.self::AI_NOUN.'|AI(?=\s*(?:[.,;!?\n]|\z)|\s(?:được|do|nên|và)(?![\p{L}])))'
-        .'|(?:là|với tư cách là|với tư cách)\s+(?:một\s+)?(?:'.self::AI_NOUN.'(?:\slớn)?|AI),?\s+(?:tôi|mình|em)(?![\p{L}])'
+        .'|(?:là|với tư cách)\s+(?:một\s+)?(?:'.self::AI_NOUN.'(?:\slớn)?|AI),?\s+(?:tôi|mình|em)(?![\p{L}])'
+        .'|(?:với (?:tư cách|vai trò)(?:\slà)?|(?<![\p{L}\d]\s)là)\s+(?:một\s+)?(?:(?:'.self::AI_NOUN.'(?:\slớn)?|AI),?|'.self::AI_NOUN.self::WITH_WORDS.'|'.self::AI_MADE.')\s+(?:chúng\s+)?(?:tôi|mình|em)(?![\p{L}])'
         .')/iu';
 
     /**
@@ -111,7 +126,7 @@ final class PostText
             $address = (string) preg_replace('~\A(?:https?://)?(?:www\.)?|[.,;:!?…\'’]+\z~iu', '', $address);
             $host = substr($address, 0, strcspn($address, '/?#:'));
             // the host in any case, the rest letter for letter: «bit.ly/a» and «bit.ly/A» are two places
-            $same = '~(?:(?<![\p{L}\d.\-@/])|(?<=://)|(?<=www\.))(?i:'.preg_quote($host, '~').')'.preg_quote(substr($address, strlen($host)), '~').'(?![\p{L}\d\-_/%?=&#@:]|\.[\p{L}\d])~u';
+            $same = '~'.self::ADDRESS_BEGINS.'(?i:'.preg_quote($host, '~').')'.preg_quote(substr($address, strlen($host)), '~').'(?![\p{L}\d\-_/%?=&#@:]|\.[\p{L}\d])~u';
             if ($host === '' || preg_match($same, $given) !== 1) {
                 return true;
             }

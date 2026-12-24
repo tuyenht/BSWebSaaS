@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Shared\Ai\Content\FigureDoubt;
 use App\Modules\Shared\Ai\Content\FigureKind;
 use App\Modules\Shared\Ai\Content\PostFigure;
 use App\Modules\Shared\Ai\Writing\PostAudience;
@@ -171,7 +172,7 @@ it('gives back what it stored, after a trip through JSON', function (): void {
         new PostBlock(PostBlockKind::Heading, text: 'Mục nhỏ'), new PostBlock(PostBlockKind::List, items: ['a', 'b']),
         new PostBlock(PostBlockKind::Table, head: ['A', 'B'], rows: [['1', '']]), new PostBlock(PostBlockKind::Questions, pairs: [['question' => 'Vì sao?', 'answer' => 'Bền']]),
         new PostBlock(PostBlockKind::Sources, links: [new PostLink('https://example.com', 'Nguồn')]),
-    ], [new PostFigure(FigureKind::Percentage, '30%', 1)]);
+    ], [new PostFigure(FigureKind::Percentage, '30%', 1), new PostFigure(FigureKind::Standard, 'ISO 9001', 2, FigureDoubt::ToCheck)]);
     $finish = new WrittenFinish(['Một', 'Hai', 'Ba'], 'Mô tả', [new PostFigure(FigureKind::Year, '1998', 3)]);
 
     foreach ([$brief, pbBrief(), $outline, $section, $finish] as $value) {
@@ -200,6 +201,7 @@ it('refuses a stored value of another shape instead of filling it in', function 
         'a block with the field of another' => [PostBlock::class, ['kind' => 'paragraph', 'items' => ['a']]],
         'a block of null' => [PostBlock::class, ['kind' => 'paragraph', 'text' => null]],
         'a table with a cell missing' => [PostBlock::class, ['kind' => 'table', 'head' => ['A', 'B'], 'rows' => [['1']]]],
+        'a figure that does not say why it is marked' => [PostFigure::class, ['kind' => 'price', 'words' => '5 đồng', 'place' => 0]],
         'a section with no list of figures' => [WrittenSection::class, ['blocks' => []]],
     ];
 });

@@ -30,7 +30,8 @@ use Throwable;
  * is one call (PostWriterAgent), its answer read by PostAnswerReader. An answer that is refused, or holds
  * a figure the customer's texts do not, gets ONE repair call naming what to fix, inside the time left in
  * the budget. Then: an accepted answer is returned, of two the one with fewer such figures, those that
- * are left beside it; with none accepted the step fails (Unusable). A call that throws is not sent again:
+ * are left beside it; with none accepted the step fails (Unusable). A certificate the customer names is
+ * handed on to be checked and starts no repair (FigureDoubt). A call that throws is not sent again:
  * the step fails (Provider), unless an accepted answer is already there. Every call that answered goes to
  * the caller's AiUsageMeter. Logs hold counts and the provider's error, never the texts. Holds no state.
  */
@@ -143,14 +144,15 @@ final readonly class AnthropicPostWriter implements PostWriter
             }
             $reading = $read($answer);
             Log::info('AI post writing checked', ['task' => 'write_post', 'step' => $step->value, 'call' => $call, 'problems' => count($reading->problems), 'figures' => count($reading->figures)]);
-            if ($reading->value !== null && ($best === null || count($reading->figures) <= count($best->figures))) {
+            $invented = $reading->invented();
+            if ($reading->value !== null && ($best === null || count($invented) <= count($best->invented()))) {
                 $best = $reading;
             }
-            if ($reading->value !== null && $reading->figures === []) {
+            if ($reading->value !== null && $invented === []) {
                 break;
             }
             $payload['earlier_answer'] = $answer;
-            $payload['fix'] = $reading->value === null ? $reading->problems : self::figuresToFix($reading->figures);
+            $payload['fix'] = $reading->value === null ? $reading->problems : self::figuresToFix($invented);
         }
 
         return $best->value ?? throw new PostWriterException($failure);

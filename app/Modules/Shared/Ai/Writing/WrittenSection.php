@@ -16,7 +16,7 @@ final readonly class WrittenSection
      */
     public function __construct(public array $blocks, public array $toRead = []) {}
 
-    /** @return array{blocks: list<array<string, mixed>>, to_read: list<array{kind: string, words: string, place: int}>} */
+    /** @return array{blocks: list<array<string, mixed>>, to_read: list<array{kind: string, words: string, place: int, doubt: string}>} */
     public function toStorage(): array
     {
         return [
