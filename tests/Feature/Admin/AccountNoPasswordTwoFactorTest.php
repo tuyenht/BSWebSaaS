@@ -293,6 +293,32 @@ it('gives a support session its own reason, not the missing password', function 
     });
 });
 
+it('never shows nor finishes a setup that another account started in the same session', function (): void {
+    $user = nopwMember(false);
+    $other = nopwWithoutPassword(nopwMember(false));
+
+    nopwOnSite(function () use ($user, $other): void {
+        nopwPage($user)->call('openDialog', 'enable')->set('confirmPassword', NOPW_PASSWORD)
+            ->call('startTwoFactor')->assertSet('tfaStep', 1);
+        expect(session('account.tfa_secret_user'))->toBe($user->id);
+
+        // the session signed in as someone else since: the setup is gone when the page opens
+        nopwPage($other)->assertSet('tfaStep', 0);
+        expect(session('account.tfa_secret'))->toBeNull();
+
+        // and on the last step of a page that was already open
+        $page = nopwPage($user)->call('openDialog', 'enable')->set('confirmPassword', NOPW_PASSWORD)
+            ->call('startTwoFactor')->call('twoFactorNext')->assertSet('tfaStep', 2);
+        $secret = (string) session('account.tfa_secret');
+        session()->put('account.tfa_secret_user', $other->id);
+        $page->set('tfaCode', totpCode($secret))->call('confirmTwoFactor')->assertSet('recoveryCodes', []);
+        expect(session('account.tfa_secret'))->toBeNull();
+    });
+
+    expect($user->fresh()->two_factor_confirmed_at)->toBeNull()
+        ->and($other->fresh()->two_factor_confirmed_at)->toBeNull();
+});
+
 it('refuses platform staff without a password on the console with the same sentence', function (): void {
     $operator = User::factory()->create(['password' => Hash::make(NOPW_PASSWORD)]);
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));

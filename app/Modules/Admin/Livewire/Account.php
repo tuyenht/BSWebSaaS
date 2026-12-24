@@ -102,6 +102,9 @@ final class Account extends Component
     /** When the setup started; a setup left open longer than TFA_PENDING_SECONDS is dropped. */
     private const string TFA_SESSION_AT = 'account.tfa_secret_at';
 
+    /** Whose password opened the setup: the session may sign in as someone else before it is finished. */
+    private const string TFA_SESSION_USER = 'account.tfa_secret_user';
+
     private const int TFA_PENDING_SECONDS = 600;
 
     /**
@@ -548,6 +551,7 @@ final class Account extends Component
         $this->closeDialog();
         session()->put(self::TFA_SESSION, app(TwoFactorService::class)->generateSecret());
         session()->put(self::TFA_SESSION_AT, now()->getTimestamp());
+        session()->put(self::TFA_SESSION_USER, $user->getKey());
         $this->tfaStep = 1;
         $this->reset('tfaCode', 'recoveryCodes');
         $this->resetErrorBag('tfaCode');
@@ -571,7 +575,7 @@ final class Account extends Component
 
     public function cancelTwoFactor(): void
     {
-        session()->forget([self::TFA_SESSION, self::TFA_SESSION_AT]);
+        session()->forget([self::TFA_SESSION, self::TFA_SESSION_AT, self::TFA_SESSION_USER]);
         $this->tfaStep = 0;
         $this->reset('tfaCode');
         $this->resetErrorBag('tfaCode');
@@ -608,7 +612,7 @@ final class Account extends Component
         }
 
         RateLimiter::clear($key);
-        session()->forget([self::TFA_SESSION, self::TFA_SESSION_AT]);
+        session()->forget([self::TFA_SESSION, self::TFA_SESSION_AT, self::TFA_SESSION_USER]);
         // A new sign-in factor is a security event too: the member hears of it in the bell and by
         // mail (the same locked notice as turning it off), so it cannot be added quietly.
         Audit::record('auth.2fa.enabled', ['actor_id' => $user->getKey(), 'actor_label' => $user->email]);
@@ -1988,9 +1992,11 @@ final class Account extends Component
     {
         $secret = session(self::TFA_SESSION);
         // A setup left open (the member walked away) is dropped, so a session picked up later
-        // cannot finish it and read the recovery codes without the password.
-        if (now()->getTimestamp() - Cast::int(session(self::TFA_SESSION_AT)) > self::TFA_PENDING_SECONDS) {
-            session()->forget([self::TFA_SESSION, self::TFA_SESSION_AT]);
+        // cannot finish it and read the recovery codes without the password. So is one another account
+        // started in this session: it is never shown to, nor finished by, anyone else.
+        if (Cast::int(session(self::TFA_SESSION_USER)) !== Cast::int(auth()->id())
+            || now()->getTimestamp() - Cast::int(session(self::TFA_SESSION_AT)) > self::TFA_PENDING_SECONDS) {
+            session()->forget([self::TFA_SESSION, self::TFA_SESSION_AT, self::TFA_SESSION_USER]);
 
             return null;
         }
