@@ -167,6 +167,7 @@ it('points every guide step at a mark its screen draws, counting a shared part\'
         'workflow' => ['livewire/workflow-settings.blade.php'],
         'members' => ['livewire/users/index.blade.php'],
         'audit' => ['livewire/platform/audit/index.blade.php'],
+        'activity' => ['livewire/platform/audit/index.blade.php'],
         'plans' => ['livewire/platform/plans/index.blade.php'],
         'pricing' => ['livewire/platform/pricing/index.blade.php'],
         'settings.domains' => ['livewire/settings/domains.blade.php', 'livewire/settings/domains-body.blade.php'],

@@ -1,9 +1,14 @@
 <?php
 
 use App\Modules\Admin\Models\MailLog;
+use App\Modules\Admin\Notifications\DomainNoticeNotification;
 use App\Modules\Admin\Notifications\EmailChangeCodeNotification;
+use App\Modules\Admin\Notifications\EmailChangedNotification;
 use App\Modules\Admin\Notifications\EmailOtpNotification;
+use App\Modules\Admin\Notifications\MemberInvitationNotification;
+use App\Modules\Admin\Notifications\OwnerRecoveredNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
+use App\Modules\Admin\Notifications\SupportSignInNotification;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
 use App\Modules\Admin\Support\Mail\MailKinds;
 use App\Modules\Admin\Support\Mail\MailReason;
@@ -85,13 +90,13 @@ function mlogSendOtp(int $site = 1, string $to = 'khach@example.test'): void
     });
 }
 
-/** A security notice: ordinary account mail, sent through the website's own outbox when it has one. */
-function mlogSendNotice(int $site = 1, string $to = 'khach@example.test'): void
+/** A notice about the website itself, sent through the website's own outbox when it has one. */
+function mlogSendNotice(int $site = 1): void
 {
-    app(Tenancy::class)->enter($site, function () use ($site, $to): void {
-        $note = new TwoFactorDisabledNotification('28/11/2026 10:00');
+    app(Tenancy::class)->enter($site, function () use ($site): void {
+        $note = new DomainNoticeNotification('failing', ['a.test'], '01/01/2027');
         $note->tenantSiteId = $site;
-        Notifications::route('mail', $to)->notifyNow($note);
+        User::factory()->create()->notifyNow($note, ['mail']);
     });
 }
 
@@ -213,15 +218,20 @@ it('logs a queued account mail that failed for good under the platform outbox, a
         new EmailOtpNotification('123456', 10),
         new EmailChangeCodeNotification('123456', 10, true),
         new ResetPasswordLinkNotification('https://a.test/admin/reset-password?token=t'),
+        new MemberInvitationNotification('https://a.test/moi/abc', 'A', 'B', [], null, '30/12/2026'),
+        new EmailChangedNotification('28/11/2026 10:00', 'l***@moi.test'),
         new TwoFactorDisabledNotification('28/11/2026 10:00'),
+        new OwnerRecoveredNotification('A', 'lan@example.test', 'Mất mật khẩu', '28/11/2026 10:00'),
+        new SupportSignInNotification('Nhân viên', 'Lan', 'Sửa menu', '28/11/2026 10:00'),
+        new DomainNoticeNotification('failing', ['a.test'], '01/01/2027'),
     ] as $note) {
         $note->tenantSiteId = 1;
         $note->failed(new TransportException('down'));
     }
 
-    expect(mlogRows()->pluck('via')->all())->toBe(['platform', 'platform', 'platform', 'own'])
+    expect(mlogRows()->pluck('via')->all())->toBe([...array_fill(0, 8, 'platform'), 'own'])
         ->and(mlogRows()->pluck('status')->unique()->all())->toBe(['failed'])
-        ->and(mlogDay('platform')->failed)->toBe(3)
+        ->and(mlogDay('platform')->failed)->toBe(8)
         ->and(mlogDay('own')->failed)->toBe(1);
 });
 

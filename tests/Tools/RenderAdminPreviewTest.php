@@ -268,7 +268,8 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $service->register($member, ADMIN_PREVIEW_HOST, (new SoftPasskey(ADMIN_PREVIEW_HOST))->create($service->registrationOptions($member, ADMIN_PREVIEW_HOST)), 'Điện thoại');
         app('auth')->forgetGuards();
         app('livewire')->flushState();
-        $html = (string) $this->withSession(['2fa.user_id' => $member->id])->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
+        stageSecondStep($member, ADMIN_PREVIEW_HOST);
+        $html = (string) $this->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
         expect($html)->toContain(__('auth.step2_pk_use'));
         file_put_contents($dir.'/'.$name.'.html', $html);
     }
@@ -589,6 +590,18 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         // served by serve.mjs like the other screens, which rewrites only the preview host
         file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
     }
+
+    // The website's own log over the same rows: the list, a row's panel, and the card of a member without the right.
+    $reader = User::factory()->create(['name' => 'Đỗ Minh Khôi']);
+    app(Tenancy::class)->enter(1, fn () => $reader->assignRole(Role::findByName('viewer', PermissionRegistry::GUARD)));
+    foreach (['activity' => [$owner, ''], 'activity-detail' => [$owner, '?open='.$support->ulid], 'activity-noperm' => [$reader, '']] as $name => [$who, $query]) {
+        $this->flushSession();
+        $html = $this->actingAs($who)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/activity'.$query)->assertOk()->getContent();
+        expect($html)->toContain(__($name === 'activity-noperm' ? 'admin.activity.noperm_title' : 'admin.activity.title'));
+        file_put_contents($dir.'/'.$name.'.html', $html);
+    }
+    $this->flushSession();
+    app(Tenancy::class)->enter(1, fn () => $reader->removeRole('viewer')); // leaves the plan's places to the people below
 
     // The same log as the platform super-admin, who also gets "Dọn nhật ký" in the tool row.
     $top = User::factory()->withAuthenticatorApp()->create(['name' => 'Trần Thu Hà']);
@@ -2414,5 +2427,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 235);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 238);
 });
