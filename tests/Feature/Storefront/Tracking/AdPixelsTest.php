@@ -13,6 +13,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\StorefrontCsp;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
 
@@ -139,6 +140,58 @@ it('still shows the bar on a page that does not exist and on a platform subdomai
             ->and((string) $page->getContent())->toContain('data-sf-consent-bar')->not->toContain(AP_META);
     }
 });
+
+it('marks every page with the dialog as one that clears the pixels’ cookies, only where the website’s own domain has a pixel on', function (): void {
+    apOn(1, 'meta', AP_META);
+    apOn(2, 'meta', AP_META);
+    $marked = fn (string $url): array => array_intersect_key((array) apConfig(apGet($this, $url)), ['t' => 1, 'x' => 1, 'u' => 1]);
+
+    expect($marked('http://a.test/'))->toHaveKeys(['t', 'x', 'u'])->toHaveKey('t', 1)
+        ->and($marked('http://a.test/khong-co-trang-nay'))->toBe(['t' => 1])
+        ->and($marked('http://a.test/tim-kiem?q=may+bom'))->toBe(['t' => 1])
+        ->and($marked('http://b.test/'))->toBe([]);   // a platform subdomain
+
+    $this->withCookie((string) config('session.cookie'), 'member');
+    $page = apGet($this, 'http://a.test/');
+    expect(apConfig($page)['t'] ?? null)->toBe(1)
+        ->and((string) $page->getContent())->not->toContain('data-sf-consent-bar')->not->toContain(AP_META);
+});
+
+it('prints a website without a pixel as before: nothing of them in the dialog’s config', function (): void {
+    apOn(1, 'gads', 'AW-123456789');
+    apOn(1, 'meta', AP_META, enabled: false);
+
+    expect(array_keys((array) apConfig(apGet($this, 'http://a.test/'))))->toBe(['l', 'v', 'p', 'g']);
+});
+
+it('names no pixel on a page printed for a search, whose address holds what the visitor typed', function (string $path): void {
+    apOn(1, 'meta', AP_META);
+    apOn(1, 'tiktok', AP_TIKTOK);
+
+    $page = apGet($this, 'http://a.test'.$path)->assertOk();
+    expect(apConfig($page))->not->toHaveKey('x')->not->toHaveKey('u')->toHaveKey('t')
+        ->and((string) $page->getContent())->toContain('data-sf-consent-bar')->not->toContain(AP_META)->not->toContain(AP_TIKTOK)
+        ->and($page->headers->get(PageCsp::HEADER))->toBe(StorefrontCsp::header());
+})->with([
+    'the search page' => ['/tim-kiem?q=may+bom'],
+    'its next page of results' => ['/tim-kiem?q=may+bom&nhom=tin'],
+    'another page searched by its box' => ['/?q=may+bom'],
+]);
+
+it('names no pixel on an own domain that shares its registrable name with one of the platform’s hosts', function (string $platformHost, string $host, bool $runs): void {
+    config(['tenancy.platform_host' => $platformHost]);
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', 'a.test')->update(['hostname' => $host]);
+    Cache::flush();
+    apOn(1, 'meta', AP_META);
+
+    $config = apConfig(apGet($this, "http://{$host}/")->assertOk());
+    expect(isset($config['x']))->toBe($runs)->and(isset($config['t']))->toBe($runs)->and($config['g'] ?? null)->toBe(['ads']);
+    app(Tenancy::class)->enter(1, fn () => expect(AdPixels::runsOnMainAddress())->toBe($runs));
+})->with([
+    'the parent of the console' => ['quanly.khach-hang.vn', 'khach-hang.vn', false],
+    'beside the console' => ['quanly.khach-hang.vn', 'shop.khach-hang.vn', false],
+    'under the same public ending only' => ['quanly.khach-hang.com.vn', 'shop.cong-ty.com.vn', true],
+]);
 
 it('names only a well-formed id, even from a hand-edited row', function (): void {
     apOn(1, 'meta', '1234567890"><script>');

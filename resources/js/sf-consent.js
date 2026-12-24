@@ -56,13 +56,17 @@
 //    per page: at once when ads are granted here; for a choice saved before, with the page or once it has
 //    loaded and is idle, as the website set each. Their code is a file of its own (sf-ad-pixels.js, at
 //    the address `u` the page gives, so this file carries no loader), fetched only then; blocked or
-//    offline, the page and the choice go on without it. When ads go off after being on, a pixel this page
-//    runs is told so, their cookies (PIXELS) are deleted on this host and on every parent domain the
-//    browser lets it write to, as both platforms write on the highest one, and the page is reloaded when
-//    it runs one. Cookies alone never reload it: another website's under the same parent may come back at
-//    any time. The page after that reload deletes them once more, for what a
-//    pixel wrote on its way out. A page brought back by the browser's Back with its pixels still in it, after
-//    ads were turned off on another page, stops them and reloads too;
+//    offline, the page and the choice go on without it. Right before one runs the saved choice is read
+//    again: ads may have been turned off on another page or in another tab while it waited. When ads go off
+//    after being on, a pixel this page runs is told so, their cookies (PIXELS) are deleted on this host and
+//    on every parent domain the browser lets it write to, as both platforms write on the highest one, with
+//    what they keep in this host's storage (PIXEL_STORE), and the page is reloaded when it runs one. That
+//    clean-up is every page's with `t` in its config (the website, on its own domain, has a pixel switched
+//    on), also one that may not run them: a visitor with a session, a page that does not exist, a search.
+//    Cookies alone never reload a page: another website's under the same parent may come back at any time.
+//    The page after that reload deletes them once more, for what a pixel wrote on its way out. A page
+//    brought back by the browser's Back with its pixels still in it, after ads were turned off on another
+//    page or the browser began to ask not to be tracked, stops them and reloads too;
 //  - a browser that asks not to be tracked (GPC / Do Not Track) gets the Advertising switch locked off and
 //    a line saying why; only groups the page names can be granted;
 //  - after a choice took effect the page says what was saved for 4 seconds (role=status, never the
@@ -89,6 +93,8 @@ const GROUPS = ['analytics', 'ads', 'functional'];
 const KEY = /^[A-Za-z0-9_-]{22,64}$/;
 const GOOGLE = { analytics: /^(?:_ga|_ga_.+|_gid|_gat.*)$/, ads: /^(?:_gcl_.+|_gac_.+)$/ };
 const PIXELS = /^(?:_fbp|_fbc|_ttp|_tt_enable_cookie|ttclid|ttcsid.*)$/;
+// what their scripts keep about the visitor in localStorage (Meta) and in sessionStorage (TikTok)
+const PIXEL_STORE = ['multiFbc', 'fbcEbpOrigin', 'tt_sessionId', 'tt_appInfo', 'tt_adInfo', 'tt_pixel_session_index', 'tt_hold_events', 'tt_auto_zip_code', 'ttoclid'];
 // one notice a choice answers, `<locale>:<version>` (ConsentNotices::LOCALE, ::VERSION); at most ANSWERS kept
 const ANSWER = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?:[A-Za-z0-9._-]{1,64}$/;
 const ANSWERS = 8;
@@ -147,10 +153,11 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
     const own = plain ? PLAIN : COOKIE;
     // the ad pixels not run yet: name → [id, whether it loads with the page]
     const pixels = new Map(Object.entries((!inert && cfg.x) || {}));
-    const hasPixels = pixels.size > 0;
+    // whether the platforms' cookies here are this website's to delete, on a page that runs no pixel too
+    const clears = !inert && cfg.t === 1;
     // how to stop each pixel this page runs
     const running = [];
-    // whether the visitor allows ads now, for a pixel whose moment comes later
+    // whether this page was allowed ads, for a pixel whose moment comes later (mayRun() asks again then)
     let adsOn = false;
     // where Google's cookies may be: this host, and the website's own parent domain the page names
     const domains = [host, ...(Array.isArray(cfg.c) ? cfg.c : []).filter((c) => typeof c === 'string' && host.endsWith(`.${c}`))];
@@ -260,13 +267,16 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
         expire(had, domains);
         return google(groups).length < had.length;
     };
+    // Whether a pixel may run at this moment: the saved choice is read again, as another page or tab may
+    // have turned ads off since this one was allowed them.
+    const mayRun = () => adsOn && !gpc() && valid()?.ads === true;
     // Runs the pixels $due, unless ads went off or tracking was refused by the time their code is here.
     const launch = (due) => {
-        if (adsOn && !gpc() && due.length > 0) {
+        if (due.length > 0 && mayRun()) {
             code(cfg.u)
                 .then(() => {
                     for (const name of due) {
-                        if (adsOn && !gpc() && pixels.has(name)) {
+                        if (pixels.has(name) && mayRun()) {
                             const [id] = pixels.get(name);
                             pixels.delete(name);
                             const stop = w.sfAdPixels[name](w, id);
@@ -300,7 +310,18 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
             }
         }
     };
-    const forgetPixels = () => expire(names().filter((name) => PIXELS.test(name)), host.split('.').map((_, i, labels) => labels.slice(i).join('.')));
+    // Deletes what the platforms keep in this browser for this website: their cookies, on this host and on
+    // every parent domain, and their entries in this host's storage.
+    const forgetPixels = () => {
+        expire(names().filter((name) => PIXELS.test(name)), host.split('.').map((_, i, labels) => labels.slice(i).join('.')));
+        for (const area of ['localStorage', 'sessionStorage']) {
+            try {
+                PIXEL_STORE.forEach((name) => w[area].removeItem(name));
+            } catch {
+                // no storage: nothing was kept there
+            }
+        }
+    };
     // The visitor no longer allows ads: the running pixels are told, their cookies go, and a page that runs
     // one is to be reloaded.
     const stopAds = () => {
@@ -414,7 +435,7 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
         const grants = key !== '000';
         const off = GROUPS.filter((group) => !choice[group]);
         // ads go off after being on: allowed by the cookie, whatever notice it answers, or running here
-        const adsGo = hasPixels && !choice.ads && Boolean(before?.ads || stored()?.ads || running.length > 0);
+        const adsGo = clears && !choice.ads && Boolean(before?.ads || stored()?.ads || running.length > 0);
         const last = memo();
         const visitor = typeof last.k === 'string' && KEY.test(last.k) ? last.k : newKey();
         const source = !grants && before && GROUPS.some((group) => before[group]) ? 'withdraw' : from;
@@ -619,14 +640,14 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
             w.addEventListener('resize', dock);
         }
     }
-    if (hasPixels) {
+    if (clears) {
         // what a pixel of the page before wrote on its way out
         if (take(STOPPED)) {
             forgetPixels();
         }
         // before a pixel's own listener: this page comes back from the browser's memory, pixels and all
         w.addEventListener('pageshow', (event) => {
-            if (event.persisted && running.length > 0 && !valid()?.ads) {
+            if (event.persisted && running.length > 0 && (gpc() || !valid()?.ads)) {
                 stopAds();
                 reload();
             }

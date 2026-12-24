@@ -7,7 +7,9 @@
 //
 // sf-consent.js calls it through window.sfAdPixels: this file is a Vite entry, and the build drops an entry's
 // exports. Each function returns how to stop what it started, or null when the page already runs that platform's
-// code: the website pasted its own tag (its extra embed code), which counts the view by itself.
+// code: the website pasted its own tag (its extra embed code), which counts the view by itself, for the id it
+// names. Ours stands aside whatever that id is, so a pasted tag with another id than the one saved here
+// leaves the saved one without page views from the browser; leads sent from the server still use it.
 const add = (w, src) => {
     const script = w.document.createElement('script');
     script.async = true;

@@ -35,8 +35,9 @@ use Illuminate\Http\Request;
  * (ConsentCookie; over plain HTTP on a customer's own domain, `bs_consent`, never on a platform
  * subdomain: `platform`), tells the Google tag (GoogleTag) through a Consent Mode update and, once the
  * visitor allows ads, loads Meta Pixel and TikTok Pixel. Their ids (`pixels`, AdPixels) are named only on
- * a page with the bar and never on a platform subdomain, whose parent domain, where both write their
- * cookies, other websites share.
+ * a page with the bar and only on the website's own domain (AdPixels::runsOn()), as both write their
+ * cookies on the parent domain. `clears` marks every page of such a website there, the bar or not: turning
+ * ads off deletes those cookies on it too.
  *
  * A group shows only when one of the website's tools needs it, with the names of those tools («Đang
  * dùng»). The words and the tools make the notice (ConsentNotices::shown()), and a choice answers
@@ -62,7 +63,7 @@ final class ConsentBanner
 
     private const string PREVIEW = 'storefront.consent-preview';
 
-    /** @var array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool, inert: bool, pixels: array<string, array{string, bool}>}|false|null */
+    /** @var array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool, inert: bool, clears: bool, pixels: array<string, array{string, bool}>}|false|null */
     private array|false|null $page = null;
 
     public function __construct(
@@ -85,7 +86,7 @@ final class ConsentBanner
     /**
      * What the banner of a page in $locale shows, or null when the page has no banner.
      *
-     * @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool, inert: bool, pixels: array<string, array{string, bool}>}|null
+     * @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool, inert: bool, clears: bool, pixels: array<string, array{string, bool}>}|null
      */
     public function forPage(string $locale): ?array
     {
@@ -94,7 +95,7 @@ final class ConsentBanner
         return $this->page === false ? null : $this->page;
     }
 
-    /** @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool, inert: bool, pixels: array<string, array{string, bool}>}|false */
+    /** @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool, inert: bool, clears: bool, pixels: array<string, array{string, bool}>}|false */
     private function decide(string $locale): array|false
     {
         $request = request();
@@ -116,7 +117,8 @@ final class ConsentBanner
             return false;
         }
         $shown = $this->notices->shown($locale, $groups);
-        $platform = self::platformSubdomain($request);
+        $resolved = $request->attributes->get(ResolvedHost::class);
+        $pixels = AdPixels::runsOn($resolved instanceof ResolvedHost ? $resolved : null, $request->getHost()) ? AdPixels::config($on) : [];
 
         return [
             'locale' => $locale,
@@ -127,9 +129,10 @@ final class ConsentBanner
             'path' => RecordConsent::PATH,
             'bar' => $bar,
             'cleanup' => $this->cleanup($request),
-            'platform' => $platform,
+            'platform' => self::platformSubdomain($request),
             'inert' => false,
-            'pixels' => $bar && ! $platform ? AdPixels::config($on) : [],
+            'clears' => $pixels !== [],
+            'pixels' => $bar ? $pixels : [],
         ];
     }
 
@@ -137,7 +140,7 @@ final class ConsentBanner
      * The bar of the cookie notice's preview in $locale: the member's draft over the platform's default
      * words, or the words a page shows now when there is no draft; never a choice to keep.
      *
-     * @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool, inert: bool, pixels: array<string, array{string, bool}>}
+     * @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool, inert: bool, clears: bool, pixels: array<string, array{string, bool}>}
      */
     private function preview(string $locale): array
     {
@@ -166,6 +169,7 @@ final class ConsentBanner
             'cleanup' => [],
             'platform' => false,
             'inert' => true,
+            'clears' => false,
             'pixels' => [],
         ];
     }

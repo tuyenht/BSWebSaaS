@@ -10,6 +10,7 @@ use App\Modules\Storefront\Tracking\Leads\LeadDestinations;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Storefront\Tracking\TestEvent;
 use App\Modules\Storefront\Tracking\TestEventOutcome;
+use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteSetting;
@@ -295,54 +296,111 @@ it('asks to try later when Meta is throttling, never to check the id and key', f
     'HTTP 429, whatever the code' => [429, 190],
 ]);
 
-it('sends nothing to TikTok and says its tag is not on the website yet', function (): void {
+/** Saves website 1's consent mode and server switch, and puts it on its own domain or on its platform subdomain. */
+function iteAsks(string $mode, bool $ownDomain = true, bool $server = false): void
+{
+    DB::connection('pgsql_admin')->table('domains')->where('site_id', 1)->update(['kind' => $ownDomain ? 'custom' : 'subdomain']);
+    app(SiteResolver::class)->forgetSite(1);   // as a change of its domains does
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('group_name', 'tracking')->update(['value' => json_encode(['consent_mode' => $mode, 'server_side' => $server, 'consent_off_at' => null])]));
+}
+
+it('sends nothing to TikTok and says its tag runs only on the website’s own domain', function (): void {
     iteTool('tiktok', ITE_TIKTOK, ITE_TIKTOK_TOKEN);
     iteServer(true, true);
 
-    expect(iteTest('tiktok'))->toBe(['TikTok Pixel đã lưu đúng, nhưng website chưa gắn mã của công cụ này lên trang. Mã sẽ được gắn ở bản cập nhật sau; bạn không cần làm gì thêm.', 'info']);
+    expect(iteTest('tiktok'))->toBe(['Mã TikTok Pixel chỉ chạy trên tên miền riêng của website. Kết nối tên miền riêng để dùng công cụ này.', 'info']);
     Http::assertNothingSent();
 });
 
-it('says Meta and TikTok wait for the visitor’s consent on a website with its own domain, as Google Ads does', function (string $tool, string $id, string $name, string $mode): void {
-    DB::connection('pgsql_admin')->table('domains')->where('site_id', 1)->update(['kind' => 'custom']);
+it('says what a tag that needs the visitor’s consent is waiting for, as it is on that website', function (string $tool, string $id, string $mode, bool $ownDomain, TestEventOutcome $outcome, string $says): void {
     iteTool($tool, $id);
-    iteTool('gads', ITE_GADS);
-    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('group_name', 'tracking')->update(['value' => json_encode(['consent_mode' => $mode, 'server_side' => false, 'consent_off_at' => null])]));
+    iteAsks($mode, $ownDomain);
 
-    $google = iteTest('gads');
-    expect(iteTest($tool))->toBe([str_replace('Google Ads', $name, $google[0]), 'info'])
-        ->and(app(Tenancy::class)->enter(1, fn () => app(TestEvent::class)->run($tool)['outcome']))->toBe(TestEventOutcome::WaitingConsent);
+    expect(iteTest($tool))->toBe([$says, 'info'])
+        ->and(app(Tenancy::class)->enter(1, fn () => app(TestEvent::class)->run($tool)['outcome']))->toBe($outcome);
     Http::assertNothingSent();
 })->with([
-    'Meta' => ['meta', ITE_META, 'Meta Pixel (Facebook)', 'mode'],
-    'TikTok' => ['tiktok', ITE_TIKTOK, 'TikTok Pixel', 'mode'],
-    'TikTok, consent not asked' => ['tiktok', ITE_TIKTOK, 'TikTok Pixel', 'off'],
+    'Meta, asked' => ['meta', ITE_META, 'mode', true, TestEventOutcome::WaitingConsent, 'Mã Meta Pixel (Facebook) đã có trên website và chỉ chạy khi khách đồng ý cookie quảng cáo. Vì vậy bài thử này không gửi được sự kiện.'],
+    'TikTok, asked strictly' => ['tiktok', ITE_TIKTOK, 'strict', true, TestEventOutcome::WaitingConsent, 'Mã TikTok Pixel đã có trên website và chỉ chạy khi khách đồng ý cookie quảng cáo. Vì vậy bài thử này không gửi được sự kiện.'],
+    'Google Ads, asked, a platform subdomain too' => ['gads', ITE_GADS, 'mode', false, TestEventOutcome::WaitingConsent, 'Mã Google Ads đã có trên website và chỉ chạy khi khách đồng ý cookie quảng cáo. Vì vậy bài thử này không gửi được sự kiện.'],
+    'Meta, never asked' => ['meta', ITE_META, 'off', true, TestEventOutcome::ConsentOff, 'Website đang tắt hỏi đồng ý cookie nên mã Meta Pixel (Facebook) không chạy với khách nào. Bật hỏi đồng ý để dùng công cụ này.'],
+    'Google Ads, never asked' => ['gads', ITE_GADS, 'off', false, TestEventOutcome::ConsentOff, 'Website đang tắt hỏi đồng ý cookie nên mã Google Ads không chạy với khách nào. Bật hỏi đồng ý để dùng công cụ này.'],
+    'Meta, a platform subdomain' => ['meta', ITE_META, 'mode', false, TestEventOutcome::NeedsOwnDomain, 'Mã Meta Pixel (Facebook) chỉ chạy trên tên miền riêng của website. Kết nối tên miền riêng để dùng công cụ này.'],
 ]);
 
-it('tells a pixel’s platform subdomain apart from a tool the website does not print, with today’s words for both', function (): void {
+it('finds on the public page what each sentence says: the pixel’s id beside a notice that asks, or no id at all', function (string $mode, bool $ownDomain, bool $dialog, bool $pixel): void {
+    iteTool('meta', ITE_META);
+    iteAsks($mode, $ownDomain);
+    seedHomepage(1, 'Trang chủ');
+    app()->forgetScopedInstances();
+
+    $html = (string) $this->get('http://a.test/')->assertOk()->getContent();
+    expect([str_contains($html, 'data-sf-consent-bar'), str_contains($html, ITE_META)])->toBe([$dialog, $pixel]);
+})->with([
+    'asked on its own domain' => ['mode', true, true, true],
+    'never asked' => ['off', true, false, false],
+    'a platform subdomain' => ['mode', false, true, false],
+]);
+
+it('says the three sentences in each of the admin’s languages, none the same as another', function (): void {
+    foreach (['vi', 'en', 'ja', 'zh'] as $locale) {
+        $said = array_map(
+            fn (TestEventOutcome $outcome): string => (string) __('admin.int.test_'.$outcome->value, ['name' => 'Meta Pixel'], $locale),
+            [TestEventOutcome::WaitingConsent, TestEventOutcome::ConsentOff, TestEventOutcome::NeedsOwnDomain, TestEventOutcome::NotPrinted],
+        );
+        expect(array_unique($said))->toHaveCount(4);
+        foreach ($said as $sentence) {
+            expect($sentence)->toContain('Meta Pixel')->not->toContain('admin.int');
+        }
+    }
+});
+
+it('tells what a pixel gets from the website’s settings and address, and asks for the address only for a pixel', function (): void {
     iteTool('meta', ITE_META);
     iteTool('zalo', '1234567890');
-    $on = fn (string $kind): ?string => AdPixels::visitorStatus('meta', app(StorefrontSettings::class), fn (): bool => $kind === 'subdomain');
+    $on = fn (bool $runs): ?string => AdPixels::visitorStatus('meta', app(StorefrontSettings::class), fn (): bool => $runs);
 
     app(Tenancy::class)->enter(1, function () use ($on): void {
-        expect(app(TestEvent::class)->run('meta')['outcome'])->toBe(TestEventOutcome::NotPrinted)
-            ->and(app(TestEvent::class)->run('zalo')['outcome'])->toBe(TestEventOutcome::NotPrinted)
-            ->and($on('subdomain'))->toBe(AdPixels::ON_PLATFORM_SUBDOMAIN)
-            ->and($on('custom'))->toBe('held')
+        expect(app(TestEvent::class)->run('zalo')['outcome'])->toBe(TestEventOutcome::NotPrinted)
+            ->and($on(false))->toBe(AdPixels::NEEDS_OWN_DOMAIN)
+            ->and($on(true))->toBe('held')
             ->and(AdPixels::visitorStatus('zalo', app(StorefrontSettings::class), fn (): bool => throw new RuntimeException('the address is not asked for')))->toBeNull();
         SiteSetting::query()->where('group_name', 'tracking')->delete();
         app(StorefrontSettings::class)->forget();
-        expect($on('custom'))->toBe('absent');
+        expect($on(true))->toBe('absent');
     });
 });
 
-it('checks the tag a visitor who never consented gets: printed, waiting for a consent notice, or missing', function (): void {
+it('counts a pixel the pages carry in the browser’s total, the server switch on or off, and one they do not carry never', function (): void {
+    iteTool('meta', ITE_META);
+    iteTool('tiktok', ITE_TIKTOK);
+    iteTool('ga4', ITE_GA4);
+    $board = function (bool $server, string $mode = 'mode', bool $ownDomain = true): array {
+        iteAsks($mode, $ownDomain, $server);
+        app()->forgetScopedInstances();
+
+        return itePage(fn (Testable $page): array => $page->viewData('board'));
+    };
+    iteServer(true, true);   // the plan has the server switch
+    $pixels = 41 + 38;   // 116 and 109 KB, at the share counted for a tag that waits until the page is idle
+
+    expect($board(true)['kb'])->toBe($pixels + 8)   // + the server switch's own small script; Google Analytics is off the browser
+        ->and($board(true)['origins'])->toBe(['connect.facebook.net', 'analytics.tiktok.com'])
+        ->and($board(false)['kb'])->toBe($pixels + 10)   // + Google Analytics
+        // the server switch takes Google Analytics alone off the browser: no promise of the pixels' weight
+        ->and($board(false)['hint'])->toBe(__('admin.int.cwv_over_server', ['kb' => 20]))
+        ->and($board(true, 'off')['kb'])->toBe(8)
+        ->and($board(true, ownDomain: false)['kb'])->toBe(8)
+        ->and($board(false, ownDomain: false)['kb'])->toBe(10);
+});
+
+it('checks the tag a visitor who never consented gets: printed, waiting for their consent, or missing', function (): void {
     iteTool('ga4', ITE_GA4);
     iteTool('gads', ITE_GADS);
 
     expect(iteTest('ga4'))->toBe(['Mã Google Analytics 4 đã có trên website. Số liệu sẽ về khi có khách vào trang.', 'success'])
-        // no consent notice is shown yet, so nothing can grant ads: an info, not a success
-        ->and(iteTest('gads'))->toBe(['Mã Google Ads đã có trên website nhưng đang chờ khách đồng ý qua thông báo xin phép. Website chưa hiển thị thông báo này, nên hiện mã chưa chạy.', 'info']);
+        // nothing runs before the visitor allows ads: an info, not a success
+        ->and(iteTest('gads'))->toBe(['Mã Google Ads đã có trên website và chỉ chạy khi khách đồng ý cookie quảng cáo. Vì vậy bài thử này không gửi được sự kiện.', 'info']);
 
     // the tracking setting is what the page's printer reads first: without it no tag is printed
     app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('group_name', 'tracking')->delete());

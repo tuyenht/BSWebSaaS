@@ -74,11 +74,12 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
  * long a grant waits for its answer; $inert marks the admin's preview of the notice (`i`); $boot false leaves out the bar's early script (a browser that blocked
  * it), $observer is the page's ResizeObserver, $sizes gives elements a place and a height by class name, $strip is the height of the phone's bottom contact strip on the page (0: printed, not shown), and $run false never starts the island (what the early script alone did).
  * $google false leaves the Google tag out; $pixels is the page's ad pixels (`x`), whose own file is `fetched`
- * through $code (default: it arrives, as the built file hands itself over).
+ * through $code (default: it arrives, as the built file hands itself over); $clears marks a page of a website
+ * with pixels on its own domain (`t`), the pages that may not run them included.
  */
-function page({ groups = ['analytics', 'ads'], lang = 'vi', version = VERSION, cookie, memo, gpc, status = 204, bar = true, others = [], url = 'https://a.test/', said, wait, cleanup, view, platform, inert, strip, observer, sizes, boot = true, run = true, google = true, pixels, code } = {}) {
+function page({ groups = ['analytics', 'ads'], lang = 'vi', version = VERSION, cookie, memo, gpc, status = 204, bar = true, others = [], url = 'https://a.test/', said, wait, cleanup, view, platform, inert, strip, observer, sizes, boot = true, run = true, google = true, pixels, clears = pixels !== undefined, code } = {}) {
     const say = WORDS[lang] ?? WORDS.vi;
-    const cfg = JSON.stringify({ l: lang, v: version, p: '/_consent', g: groups, ...(cleanup ? { c: cleanup } : {}), ...(platform ? { s: 1 } : {}), ...(inert ? { i: 1 } : {}), ...(pixels ? { x: pixels, u: '/build/pixels.js' } : {}) }).replace(/"/g, '&quot;');
+    const cfg = JSON.stringify({ l: lang, v: version, p: '/_consent', g: groups, ...(cleanup ? { c: cleanup } : {}), ...(platform ? { s: 1 } : {}), ...(inert ? { i: 1 } : {}), ...(clears ? { t: 1 } : {}), ...(pixels ? { x: pixels, u: '/build/pixels.js' } : {}) }).replace(/"/g, '&quot;');
     const tag = JSON.stringify({ ads: ADS, a: false, now: false }).replace(/"/g, '&quot;');
     const dom = new JSDOM(
         `<!doctype html><head>${google ? `<script data-sf-gtag="${tag}">${INIT}</script>` : '<script></script>'}</head><body>
@@ -1472,11 +1473,79 @@ test('ad pixels: ads allowed for another notice or language and turned off here:
     await never.click('.sf-cookie [data-sf-consent-do="reject"]');
     assert.deepEqual([cookieNames(never), never.reloads.length], [['__Host-bs_consent', '_fbp'], 0]);
 
-    // a page without the pixels in its config keeps today's rule
+    // a website without a pixel, or on a platform subdomain, leaves them: they are another's
     const without = page({ url: 'https://www.a.test/', cookie: V('010'), google: false, others });
     await without.click('[data-sf-consent-open]');
     await without.click('#sf-cookie-dlg [data-sf-consent-do="reject"]');
     assert.deepEqual([cookieNames(without), without.reloads.length], [['__Host-bs_consent', '_fbp'], 0]);
+});
+
+test('ad pixels: a page of the website that may not run them (a session, a page that does not exist) deletes their cookies all the same when ads are turned off there', async () => {
+    const others = ['_fbp=1; Path=/; Domain=a.test', '_fbc=1; Path=/; Domain=a.test', '_ttp=1; Path=/; Domain=a.test'];
+    for (const bar of [false, true]) {
+        const p = page({ url: 'https://www.a.test/', bar, clears: true, cookie: V('110'), google: false, others });
+        await p.click('[data-sf-consent-open]');
+        await p.click('#sf-cookie-dlg [data-sf-consent-do="reject"]');
+        assert.deepEqual([cookieNames(p), p.consentCookie()], [['__Host-bs_consent'], V('000')]);
+        assert.deepEqual([p.fetched, p.reloads.length, p.line()], [[], 0, WORDS.vi('saved_none')], 'no pixel ran here: nothing to reload');
+    }
+
+    // the page after a reload that stopped a pixel may be one of these too
+    const after = page({ bar: false, clears: true, cookie: V('000'), google: false, others: ['_fbp=1; Path=/'], run: false });
+    after.win.sessionStorage.setItem('bs_consent_stopped', '1');
+    after.go();
+    assert.deepEqual(cookieNames(after), ['__Host-bs_consent']);
+});
+
+test('ad pixels: what the platforms keep in this browser’s storage goes with their cookies; the rest stays', async () => {
+    const mine = { localStorage: ['multiFbc', 'fbcEbpOrigin'], sessionStorage: ['tt_sessionId', 'tt_appInfo', 'tt_adInfo', 'tt_pixel_session_index', 'tt_hold_events', 'tt_auto_zip_code', 'ttoclid'] };
+    const fill = (p) => {
+        for (const [area, keys] of Object.entries(mine)) [...keys, 'theirs'].forEach((key) => p.win[area].setItem(key, '1'));
+    };
+    const left = (p) => Object.keys(mine).map((area) => Object.keys(p.win[area]).filter((key) => !key.startsWith('bs_')));
+    const p = page({ pixels: both(true), cookie: V('010'), google: false });
+    fill(p);
+    await p.click('[data-sf-consent-open]');
+    await p.click('#sf-cookie-dlg [data-sf-consent-do="reject"]');
+    assert.deepEqual(left(p), [['theirs'], ['theirs']]);
+
+    // a website with no pixel touches nothing of theirs
+    const without = page({ cookie: V('010'), google: false });
+    fill(without);
+    await without.click('[data-sf-consent-open]');
+    await without.click('#sf-cookie-dlg [data-sf-consent-do="reject"]');
+    assert.equal(left(without).flat().length, 11);
+
+    // storage the browser refuses stops nothing: the cookies still go
+    const closed = page({ pixels: both(true), cookie: V('010'), google: false, others: ['_fbp=1; Path=/'] });
+    await settle();
+    for (const area of Object.keys(mine)) Object.defineProperty(closed.win, area, { configurable: true, get() { throw new closed.win.DOMException('denied', 'SecurityError'); } });
+    await closed.click('[data-sf-consent-open]');
+    await closed.click('#sf-cookie-dlg [data-sf-consent-do="reject"]');
+    assert.deepEqual([cookieNames(closed), closed.reloads.length], [['__Host-bs_consent'], 1]);
+});
+
+test('ad pixels: ads turned off on another page or in another tab while they wait: they never run here', async () => {
+    const off = (p) => { p.d.cookie = `__Host-bs_consent=${V('000')}; Path=/; Secure`; };
+    // the page comes back by Back, still waiting for its idle moment
+    const p = page({ pixels: both(), cookie: V('010'), google: false });
+    const idle = [];
+    p.win.requestIdleCallback = (run) => idle.push(run);
+    await later(20);
+    off(p);
+    p.win.dispatchEvent(Object.assign(new p.win.Event('pageshow'), { persisted: true }));
+    idle[0]();
+    await settle();
+    assert.deepEqual([p.fetched, vendors(p), p.reloads.length], [[], [], 0]);
+
+    // the other tab's choice comes while their file is on its way
+    let come;
+    const slow = page({ pixels: both(true), cookie: V('010'), google: false, code: () => new Promise((resolve) => { come = resolve; }) });
+    await settle();
+    off(slow);
+    come();
+    await later(20);
+    assert.deepEqual([slow.fetched.length, vendors(slow), slow.win.fbq, slow.win.ttq], [1, [], undefined, undefined]);
 });
 
 test('ad pixels: ads turned off before their moment: they never run, and there is nothing to reload', async () => {
@@ -1570,6 +1639,14 @@ test('ad pixels: a page brought back by Back after ads were turned off elsewhere
     back(true);
     assert.deepEqual([p.reloads.length, cookieNames(p)], [1, ['__Host-bs_consent']]);
     assert.deepEqual(told(p.win.fbq.queue).at(-1), ['consent', 'revoke']);
+});
+
+test('ad pixels: a page brought back by Back once the browser asks not to be tracked stops them and reloads, though ads are still allowed', async () => {
+    const p = page({ pixels: both(true), cookie: V('010'), google: false, others: ['_fbp=1; Path=/'] });
+    await settle();
+    p.win.doNotTrack = '1';
+    p.win.dispatchEvent(Object.assign(new p.win.Event('pageshow'), { persisted: true }));
+    assert.deepEqual([p.reloads.length, cookieNames(p), told(p.win.ttq).at(-1)], [1, ['__Host-bs_consent'], ['revokeConsent']]);
 });
 
 test('the pixels’ file hands itself over through the window: the build drops the exports of an entry', () => {

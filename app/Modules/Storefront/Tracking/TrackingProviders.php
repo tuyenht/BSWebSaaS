@@ -24,7 +24,7 @@ namespace App\Modules\Storefront\Tracking;
  *  - `heavy` marks a widget that is best loaded on a click;
  *  - `intl` marks a foreign-market tool;
  *  - `replay` marks session recording with a sampled share;
- *  - `kb` is the board's size estimate.
+ *  - `kb` is the board's size estimate; for `meta` and `tiktok`, what the platform's scripts weigh gzipped.
  *
  * The board's «Gửi khách liên hệ sang phần mềm khác» row (`webhook`) has no id: its address works
  * like a password, so it is stored encrypted with its signing key (SiteIntegrations::saveWebhook())
@@ -63,10 +63,10 @@ final class TrackingProviders
         return [
             'ga4' => $tool('Google Analytics 4', 'analytics', '/^G-[A-Z0-9]{6,}$/i', 'analytics', ['*.google-analytics.com', 'googletagmanager.com'], 28, ['server', 'secret']),
             'clarity' => $tool('Microsoft Clarity', 'analytics', '/^[a-z0-9]{6,}$/i', 'analytics', ['*.clarity.ms'], 16, ['replay']),
-            'meta' => $tool('Meta Pixel (Facebook)', 'ads', '/^\d{10,20}$/', 'marketing', ['connect.facebook.net'], 25, ['server', 'secret']),
+            'meta' => $tool('Meta Pixel (Facebook)', 'ads', '/^\d{10,20}$/', 'marketing', ['connect.facebook.net'], 116, ['server', 'secret']),
             'gads' => $tool('Google Ads', 'ads', '/^AW-\d{6,}$/i', 'marketing', ['googleadservices.com', 'googletagmanager.com'], 22, ['server', 'secret']),
             // upper case only, as TikTok issues them: case-blind, «createElement» in a pasted snippet would pass
-            'tiktok' => $tool('TikTok Pixel', 'ads', '/^C[A-Z0-9]{10,}$/', 'marketing', ['analytics.tiktok.com'], 20, ['server', 'secret']),
+            'tiktok' => $tool('TikTok Pixel', 'ads', '/^C[A-Z0-9]{10,}$/', 'marketing', ['analytics.tiktok.com'], 109, ['server', 'secret']),
             'zalo' => $tool('Zalo Pixel', 'ads', '/^\d{8,}$/', 'marketing', ['sp.zalo.me'], 14),
             'zalo_oa' => $tool('Zalo OA Chat', 'support', '/^\d{6,}$/', null, ['sp.zalo.me'], 40, ['heavy']),
             // property id (24 hex) / widget id: nothing that could break out of a script or attribute when printed
