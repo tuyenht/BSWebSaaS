@@ -86,12 +86,18 @@ final readonly class DiscountSteps
 
     /**
      * The steps of one basis of $group that give a discount, lowest first: what a price list tells a buyer.
+     * None is told above the group's cap, which bounds what a quote gives.
      *
      * @return list<array{0: int, 1: int}> [min_value, discount_bp]
      */
     public function steps(string $group, string $basis): array
     {
-        $steps = array_values(array_filter($this->steps[mb_strtolower($group)][$basis] ?? [], static fn (array $step): bool => $step[1] > 0));
+        $own = $this->steps[mb_strtolower($group)] ?? [];
+        $cap = min([10_000, ...array_column($own['cap'] ?? [], 1)]);
+        $steps = array_values(array_filter(
+            array_map(static fn (array $step): array => [$step[0], min($step[1], $cap)], $own[$basis] ?? []),
+            static fn (array $step): bool => $step[1] > 0,
+        ));
         usort($steps, static fn (array $a, array $b): int => $a[0] <=> $b[0]);
 
         return $steps;

@@ -13,7 +13,9 @@ use App\Modules\Theme\Chrome\FloatingContact;
 /**
  * The public price page's words and figures, ready to print: PublicPriceList in the language running
  * (app()->getLocale()). Every price, quota, name and state is the list's; a sentence whose figure the
- * catalog does not give is printed without it or not at all. Nothing here is escaped: the view does that.
+ * catalog does not give is printed without it or not at all. What a customer does by themselves (buy, add,
+ * upgrade) is said only while they can pay by themselves ($list->checkoutOpen); until then the page leads to
+ * the support desk. Nothing here is escaped: the view does that.
  *
  * @phpstan-import-type PlanRow from PublicPriceList
  * @phpstan-import-type FeatureRow from PublicPriceList
@@ -46,20 +48,21 @@ final readonly class PricePageContent
 
         return [
             'lead' => $this->lead(),
-            'yearly' => array_filter($this->list->plans, static fn (array $p): bool => $p['yearly'] !== null) !== [],
+            'yearly' => $this->yearly(),
             'yearOff' => $yearOff === null ? null : '−'.$yearOff.'%',
-            'vat' => self::t('price_page.vat', ['vat' => $this->vat()]),
+            'vat' => $this->vatNote().' '.self::t('price_page.invoice_mail'),
             'perks' => $this->perks(),
             'trial' => $this->trial(),
             'cards' => array_map($this->card(...), $this->list->plans),
             'free' => $this->free(),
             'freeLead' => ($this->list->trial === null ? '' : self::t('price_page.free_trial').' ').self::t('price_page.free_apps'),
+            'compareLead' => self::t('price_page.compare_lead').$this->monthlyOnly(),
             'rows' => $this->rows(),
             'addOnLead' => $this->addOnLead(),
             'addOns' => $this->addOns(),
             'packs' => $this->packs(),
             'services' => $this->services(),
-            'servicesLead' => self::t('price_page.services_lead', ['vat' => $this->vat()]),
+            'servicesLead' => self::t('price_page.services_lead').' '.$this->vatNote(),
             'faq' => $this->faq(),
             'description' => $this->description(),
             'jsonLd' => $this->jsonLd(),
@@ -100,6 +103,23 @@ final readonly class PricePageContent
         return $this->list->vatBp === null ? 'VAT' : $this->percent($this->list->vatBp).' VAT';
     }
 
+    /** Whether VAT is added to the prices of the page when they are paid. */
+    private function vatNote(): string
+    {
+        return $this->list->vatBp === 0 ? self::t('price_page.vat_zero') : self::t('price_page.vat', ['vat' => $this->vat()]);
+    }
+
+    /** A plan put together from features is paid by the month: said wherever a yearly price stands beside one. */
+    private function monthlyOnly(): string
+    {
+        return $this->yearly() ? ' '.self::t('price_page.monthly_only') : '';
+    }
+
+    private function yearly(): bool
+    {
+        return array_filter($this->list->plans, static fn (array $p): bool => $p['yearly'] !== null) !== [];
+    }
+
     private function size(?int $mb): string
     {
         return match (true) {
@@ -132,13 +152,13 @@ final readonly class PricePageContent
         return intdiv($yearly + 11_999, 12_000) * 1000;
     }
 
-    /** What a year saves over twelve months, when every plan on sale saves the same. */
+    /** What a year saves over twelve months, in whole percent rounded down, when every plan on sale saves the same. */
     private function yearOff(): ?int
     {
         $months = array_unique(array_filter(array_column($this->list->plans, 'yearly_months'), is_int(...)));
         $sameForAll = count($months) === 1 && array_filter($this->list->plans, static fn (array $p): bool => $p['state'] === 'sale' && $p['yearly'] === null) === [];
 
-        return $sameForAll && reset($months) < 12 ? (int) round((12 - reset($months)) / 12 * 100) : null;
+        return $sameForAll && reset($months) < 12 ? intdiv((12 - reset($months)) * 100, 12) : null;
     }
 
     /** «Cheaper than one by one» is said only while it is true of every plan with a price. */
@@ -165,7 +185,7 @@ final readonly class PricePageContent
         return $perks;
     }
 
-    /** @return array{name: string, fit: string|null, limits: string|null, button: Button|null}|null */
+    /** @return array{name: string, where: string, limits: string|null, button: Button|null}|null */
     private function trial(): ?array
     {
         $trial = $this->list->trial;
@@ -173,11 +193,13 @@ final readonly class PricePageContent
             return null;
         }
 
+        $signup = PricePage::signupUrl();
+
         return [
             'name' => $trial['name'],
-            'fit' => $trial['fit'],
+            'where' => self::t('price_page.trial.where'),
             'limits' => $trial['limits'] === null ? null : implode(' · ', $this->trialLimits($trial['limits'])),
-            'button' => $this->button(PricePage::signupUrl() ?? PricePage::supportUrl($trial['name']), 'try', $trial['name']),
+            'button' => $this->button($signup ?? PricePage::supportUrl($trial['name']), $signup === null ? 'talk' : 'try', $trial['name']),
         ];
     }
 
@@ -188,7 +210,7 @@ final readonly class PricePageContent
     private function trialLimits(array $limits): array
     {
         $parts = [];
-        foreach (['posts' => $limits['posts'], 'products' => $limits['products']] as $key => $n) {
+        foreach (['entries' => $limits['entries'], 'products' => $limits['products']] as $key => $n) {
             if ($n !== null && $n > 0) {
                 $parts[] = self::t("price_page.trial.{$key}", ['n' => $this->number($n)]);
             }
@@ -225,12 +247,6 @@ final readonly class PricePageContent
         $sale = $plan['state'] === 'sale';
         $monthly = $plan['monthly'];
         $yearly = $plan['yearly'];
-        $support = PricePage::supportUrl($plan['name']);
-        $label = match ($plan['state']) {
-            'soon' => 'notify',
-            'quote' => 'talk',
-            default => 'choose',
-        };
 
         $month = $plan['state'] === 'quote' ? self::t('price_page.by_quote') : ($monthly === null ? '' : $this->money($monthly));
         $sub = $plan['waits_for'] === [] ? '' : self::t('price_page.opens_with', ['features' => implode(', ', $plan['waits_for'])]);
@@ -254,10 +270,7 @@ final readonly class PricePageContent
             'per_month' => $monthly !== null,
             'separately' => $this->separately($plan),
             'sub' => $subs,
-            'button' => [
-                'month' => $this->button($sale ? (PricePage::signupUrl($plan['code'], 'month') ?? $support) : $support, $label, $plan['name']),
-                'year' => $this->button($sale ? (PricePage::signupUrl($plan['code'], $yearly === null ? 'month' : 'year') ?? $support) : $support, $label, $plan['name']),
-            ],
+            'button' => ['month' => $this->planButton($plan, 'month'), 'year' => $this->planButton($plan, $yearly === null ? 'month' : 'year')],
             'spec' => $this->spec($plan),
             'lead' => $plan['builds_on'] === null ? null : self::t('price_page.all_of', ['plan' => $plan['builds_on']]),
             'can' => array_map(fn (string $name): string => $name.(in_array($name, $plan['waits_for'], true) ? ' ('.self::t('price_page.soon').')' : ''), $plan['adds']),
@@ -265,8 +278,24 @@ final readonly class PricePageContent
     }
 
     /**
+     * To sign-up while a customer can buy the plan there by themselves, else to the support desk.
+     *
+     * @param  PlanRow  $plan
+     * @param  'month'|'year'  $period
+     * @return Button|null
+     */
+    private function planButton(array $plan, string $period): ?array
+    {
+        $signup = $plan['state'] === 'sale' && $this->list->checkoutOpen ? PricePage::signupUrl($plan['code'], $period) : null;
+
+        return $signup !== null
+            ? $this->button($signup, 'choose', $plan['name'])
+            : $this->button(PricePage::supportUrl($plan['name']), $plan['state'] === 'soon' ? 'notify' : 'talk', $plan['name']);
+    }
+
+    /**
      * «Mua lẻ … · tiết kiệm …»: the plan's features at the monthly prices they are sold at one by one,
-     * and what the plan saves on them, over a year when it is paid by the year.
+     * and what the plan saves on them (whole percent, rounded down), over a year when it is paid by the year.
      *
      * @param  PlanRow  $plan
      * @return array{month: string, year: string}
@@ -278,11 +307,13 @@ final readonly class PricePageContent
         if ($retail === null || $monthly === null || $retail <= $monthly) {
             return ['month' => '', 'year' => ''];
         }
-        $line = fn (float $share): string => self::t('price_page.separately', [
-            'price' => $this->perMonth($retail), 'save' => (int) round((1 - $share) * 100).'%',
-        ]);
+        $line = function (int $year) use ($retail): string {
+            $save = intdiv(($retail * 12 - $year) * 100, $retail * 12);
 
-        return ['month' => $line($monthly / $retail), 'year' => $line(($plan['yearly'] ?? $monthly * 12) / ($retail * 12))];
+            return $save < 1 ? '' : self::t('price_page.separately', ['price' => $this->perMonth($retail), 'save' => $save.'%']);
+        };
+
+        return ['month' => $line($monthly * 12), 'year' => $line($plan['yearly'] ?? $monthly * 12)];
     }
 
     /**
@@ -379,7 +410,7 @@ final readonly class PricePageContent
             $steps[] = self::t($last ? 'price_page.add_step_last' : 'price_page.add_step', ['n' => $this->number($n), 'save' => $this->percent($bp)]);
         }
 
-        return $steps === [] ? self::t('price_page.add_lead') : self::t('price_page.add_lead_steps', ['steps' => implode(', ', $steps)]);
+        return ($steps === [] ? self::t('price_page.add_lead') : self::t('price_page.add_lead_steps', ['steps' => implode(', ', $steps)])).$this->monthlyOnly();
     }
 
     /** @return list<array{title: string, rows: list<array{name: string, text: string|null, price: string}>}> */
@@ -473,7 +504,11 @@ final readonly class PricePageContent
      */
     private function tiers(array $service): array
     {
-        $rows = array_map(fn (array $tier): array => [$tier['name'], $tier['price'] === null ? self::t('price_page.by_quote') : $this->money($tier['price'])], $service['tiers']);
+        $rows = array_map(fn (array $tier): array => [$tier['name'], match (true) {
+            $tier['soon'] => self::t('price_page.soon_badge'),
+            $tier['price'] === null => self::t('price_page.by_quote'),
+            default => $this->money($tier['price']),
+        }], $service['tiers']);
         if ($service['minimum'] !== null) {
             $rows[] = [self::t('price_page.minimum'), $this->number($service['minimum'])];
         }
@@ -490,27 +525,19 @@ final readonly class PricePageContent
     /** @return list<array{q: string, a: string}> */
     private function faq(): array
     {
-        $vat = ['vat' => $this->vat()];
+        $open = $this->list->checkoutOpen;
+        $words = self::t('price_page.faq.words_a').($open && $this->list->packs !== [] ? ' '.self::t('price_page.faq.words_more') : '');
         $faq = [
             ['q' => self::t('price_page.faq.pay_q'), 'a' => self::t('price_page.faq.pay_a')],
-            ['q' => self::t('price_page.faq.invoice_q'), 'a' => self::t('price_page.faq.invoice_a', $vat)],
-            ['q' => self::t('price_page.faq.missing_q'), 'a' => self::t('price_page.faq.missing_a')],
-            ['q' => self::t('price_page.faq.words_q'), 'a' => self::t('price_page.faq.words_a')],
+            ['q' => self::t('price_page.faq.invoice_q'), 'a' => self::t('price_page.faq.invoice_a', ['vat' => $this->vatNote()])],
+            ['q' => self::t('price_page.faq.missing_q'), 'a' => self::t($open ? 'price_page.faq.missing_a' : 'price_page.faq.missing_contact')],
+            ['q' => self::t('price_page.faq.words_q'), 'a' => $words],
         ];
 
         $limits = $this->list->trial['limits'] ?? null;
         if ($limits !== null) {
-            $answer = [self::t('price_page.faq.trial_a', ['limits' => implode(', ', $this->trialLimits($limits))])];
-            if ($limits['readonly']) {
-                $answer[] = self::t('price_page.faq.trial_preview');
-            }
-            if ($limits['ads_after'] !== null) {
-                $answer[] = self::t('price_page.faq.trial_ads', ['n' => $this->number($limits['ads_after']), 'next' => $this->number($limits['ads_after'] + 1)]);
-            }
-            if ($limits['footer_notice']) {
-                $answer[] = self::t('price_page.faq.trial_footer');
-            }
-            $answer[] = self::t('price_page.faq.trial_leave');
+            $answer = [self::t('price_page.faq.trial_a', ['limits' => implode(', ', $this->trialLimits($limits))]),
+                self::t('price_page.trial.where'), self::t('price_page.faq.trial_leave')];
             if (config('trial.idle_pause_enabled') === true) {
                 $answer[] = self::t('price_page.faq.trial_idle', ['n' => $this->number(Cast::int(config('trial.idle_pause_days')))]);
             }
@@ -545,21 +572,23 @@ final readonly class PricePageContent
     {
         $prices = array_filter(array_column($this->list->plans, 'monthly'), is_int(...));
 
-        return $prices === []
+        return ($prices === []
             ? self::t('price_page.description', ['brand' => PricePage::brand()['name']])
-            : self::t('price_page.description_from', ['brand' => PricePage::brand()['name'], 'price' => $this->perMonth(min($prices))]);
+            : self::t('price_page.description_from', ['brand' => PricePage::brand()['name'], 'price' => $this->perMonth(min($prices))])).' '.$this->vatNote();
     }
 
     /**
-     * The plans on sale for search engines: a Product each, an Offer per period, before VAT.
+     * The plans on sale for search engines: a Product each, an Offer per period, before VAT; «in stock» only
+     * while a customer can buy one by themselves.
      */
     private function jsonLd(): string
     {
         $url = PricePage::url(app()->getLocale());
-        $offer = static function (int $vnd, string $unit, ?string $until) use ($url): array {
+        $stock = $this->list->checkoutOpen ? 'https://schema.org/InStock' : null;
+        $offer = static function (int $vnd, string $unit, ?string $until) use ($url, $stock): array {
             return array_filter([
                 '@type' => 'Offer', 'url' => $url, 'price' => $vnd, 'priceCurrency' => 'VND',
-                'availability' => 'https://schema.org/InStock', 'priceValidUntil' => $until,
+                'availability' => $stock, 'priceValidUntil' => $until,
                 'priceSpecification' => [
                     '@type' => 'UnitPriceSpecification', 'price' => $vnd, 'priceCurrency' => 'VND',
                     'valueAddedTaxIncluded' => false, 'billingDuration' => 1, 'unitCode' => $unit,

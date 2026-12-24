@@ -62,6 +62,16 @@ return [
     | Off by default: both addresses then answer "not found", kept out of search engines, with the words
     | «Bảng giá đang được cập nhật». What the page shows is the sales catalog alone.
     |
+    | Before it is switched on: the catalog's plans, prices and approved texts are the ones to sell; a
+    | support channel is set (config/support.php), since every button leads there while customers cannot pay
+    | by themselves; staff can take an order, confirm its payment and issue its invoice.
+    |
+    | «Chọn gói», «upgrades apply at once» and the "in stock" told to search engines wait for the platform
+    | switch billing.checkout_enabled (Billing\Support\CheckoutSwitch) and, for the button, for sign-up
+    | (config/signup.php) to be open. Before that switch is turned on: sign-up keeps the plan and the period
+    | the button carries (?goi=&ky=), and the customer's own screens can pay for a plan, upgrade it and add a
+    | feature.
+    |
     */
 
     'price_page' => [

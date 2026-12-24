@@ -13,21 +13,22 @@ use Illuminate\Support\Facades\DB;
 /**
  * What anyone may read of the sales catalog, at one instant and in one language: the price list the public
  * price page draws. Prices come from the readers a quote uses (SiteCatalog, QuoteCatalog::prices), so a
- * plan costs here what QuoteSiteComposition charges for it and a service what QuoteOrder does. What the
- * list never holds: an item neither on sale nor marked «sắp có», a plan whose price has not started, the
- * price of an item nobody can buy yet or that is quoted by hand, any cost figure, an unapproved text
- * (the source language's text stands in for it) and any database id.
+ * plan costs here what QuoteSiteComposition charges for it and a service what QuoteOrder does; what an order
+ * does not take (OrderableItem) has no price here, and an AI pack is not listed at all until an order takes
+ * it. What the list never holds: an item neither on sale nor marked «sắp có», a plan whose price has not
+ * started, the price of an item nobody can buy yet or that is quoted by hand, any cost figure, an unapproved
+ * text (the source language's text stands in for it) and any database id.
  *
  * A fixed number of queries, whatever the catalog holds.
  *
  * @phpstan-import-type PriceRow from SiteCatalog
  *
  * @phpstan-type Text array{name: string, fit: string|null, benefits: list<string>}
- * @phpstan-type Limits array{pages: int|null, posts: int|null, products: int|null, storage_mb: int|null, users: int|null, domains: int|null, locales: int|null, words: int, ads_after: int|null, readonly: bool, footer_notice: bool}
+ * @phpstan-type Limits array{pages: int|null, posts: int|null, entries: int|null, products: int|null, storage_mb: int|null, users: int|null, domains: int|null, locales: int|null, words: int}
  * @phpstan-type PlanRow array{code: string, name: string, fit: string|null, state: 'sale'|'soon'|'quote', recommended: bool, monthly: int|null, yearly: int|null, yearly_months: int|null, separately: int|null, until: CarbonImmutable|null, limits: Limits|null, words: int, images: int, holds: array<string, int>, builds_on: string|null, adds: list<string>, waits_for: list<string>}
  * @phpstan-type FeatureRow array{code: string, name: string, fit: string|null, state: 'sale'|'soon'|'held', everywhere: bool, base: bool, counted: bool, price: int|null, tiers: list<array{from: int, vnd: int}>, adds_mb: int|null}
  * @phpstan-type PackRow array{book: string, units: int, months: int|null, price: int}
- * @phpstan-type ServiceRow array{code: string, name: string, fit: string|null, benefits: list<string>, state: 'sale'|'soon'|'quote', recurrence: string, price: int|null, from: bool, tiers: list<array{name: string, price: int|null}>, minimum: int|null, quantity_steps: list<array{0: int, 1: int}>, commitment_steps: list<array{0: int, 1: int}>}
+ * @phpstan-type ServiceRow array{code: string, name: string, fit: string|null, benefits: list<string>, state: 'sale'|'soon'|'quote', recurrence: string, price: int|null, from: bool, tiers: list<array{name: string, price: int|null, soon: bool}>, minimum: int|null, quantity_steps: list<array{0: int, 1: int}>, commitment_steps: list<array{0: int, 1: int}>}
  */
 final readonly class PublicPriceList
 {
@@ -35,18 +36,20 @@ final readonly class PublicPriceList
     private const string SECTION_PREFIX = 'sections.';
 
     /**
-     * @param  array{name: string, fit: string|null, limits: Limits|null}|null  $trial  the free plan, when it is open
+     * @param  bool  $checkoutOpen  whether customers can pay by themselves now (CheckoutSwitch)
+     * @param  array{name: string, limits: Limits|null}|null  $trial  the free plan, when it is open
      * @param  list<PlanRow>  $plans
      * @param  list<FeatureRow>  $features
      * @param  list<PackRow>  $packs
      * @param  list<ServiceRow>  $services
      * @param  list<array{0: int, 1: int}>  $compositionSteps  features chosen → discount in basis points
-     * @param  int|null  $vatBp  the VAT rate every price here is under, null when they differ or there is none
+     * @param  int|null  $vatBp  the VAT rate every price here is under (0 = none is added), null when they differ or nothing is priced
      * @param  CarbonImmutable|null  $changesAt  when the next price or discount already scheduled starts
      */
     public function __construct(
         public CarbonImmutable $at,
         public ?CarbonImmutable $changesAt,
+        public bool $checkoutOpen,
         public ?array $trial,
         public array $plans,
         public array $features,
@@ -59,9 +62,9 @@ final readonly class PublicPriceList
     /**
      * What the catalog says now, as one short value that every committed write changes: the row versions
      * (xmin) of the billing settings, the catalog version among them (raised by every writer of a price, a
-     * discount step or an item's state), and of the tables some of whose writers do not raise it (an item's
-     * texts, a new item, a plan and what it grants). Read BEFORE the list it names, so a list kept under it
-     * is never older than it says. One query.
+     * discount step or an item's state) and the checkout switch, and of the tables some of whose writers do
+     * not raise it (an item's texts, a new item, a plan and what it grants). Read BEFORE the list it names,
+     * so a list kept under it is never older than it says. One query.
      */
     public static function fingerprint(): string
     {
@@ -111,7 +114,7 @@ final readonly class PublicPriceList
             $text = $texts[$id];
             if ($plan['free']) {
                 if ($plan['on_sale']) {
-                    $trial ??= ['name' => $text['name'], 'fit' => $text['fit'], 'limits' => $limits];
+                    $trial ??= ['name' => $text['name'], 'limits' => $limits];
                 }
 
                 continue;
@@ -173,8 +176,8 @@ final readonly class PublicPriceList
         [$packs, $services] = self::packsAndServices($items, $texts, $at, $rates);
         $rate = count($rates) === 1 ? array_key_first($rates) : null;
 
-        return new self($at, $changesAt, $trial, $plans, $features, $packs, $services,
-            $catalog->steps->steps(SiteCatalog::GROUP, 'task_count'), $rate === 0 ? null : $rate);
+        return new self($at, $changesAt, CheckoutSwitch::enabled(), $trial, $plans, $features, $packs, $services,
+            $catalog->steps->steps(SiteCatalog::GROUP, 'task_count'), $rate);
     }
 
     /**
@@ -229,7 +232,8 @@ final readonly class PublicPriceList
     }
 
     /**
-     * The AI packs on sale and the services on sale, coming or quoted by hand, each with its price levels.
+     * The AI packs an order takes, and the services on sale, coming or quoted by hand, each with its price
+     * levels. A price is given only while an order takes the item (OrderableItem).
      *
      * @param  array<int, array<array-key, mixed>>  $items
      * @param  array<int, Text>  $texts
@@ -238,9 +242,8 @@ final readonly class PublicPriceList
      */
     private static function packsAndServices(array $items, array $texts, CarbonImmutable $at, array &$rates): array
     {
-        $sellable = array_filter($items, static fn (array $r): bool => in_array($r['kind'], ['ai_pack', 'service'], true)
-            && Cast::bool($r['is_sold']) && ! Cast::bool($r['is_coming_soon']) && ! Cast::bool($r['is_quote_only']));
-        $prices = QuoteCatalog::prices(array_keys($sellable), $at);
+        $prices = QuoteCatalog::prices(array_keys(array_filter($items, static fn (array $r): bool => in_array($r['kind'], ['ai_pack', 'service'], true))), $at);
+        $prices = array_filter($prices, static fn (array $price, int $id): bool => OrderableItem::refusal($items[$id], $price) === null, ARRAY_FILTER_USE_BOTH);
 
         $groups = [];
         foreach ($items as $r) {
@@ -280,7 +283,7 @@ final readonly class PublicPriceList
                 $rates[$prices[$id]['vat_rate_bp']] = true;
             }
             if ($r['parent_item_id'] !== null) {
-                $levels[Cast::int($r['parent_item_id'])][] = ['name' => $texts[$id]['name'], 'price' => $vnd];
+                $levels[Cast::int($r['parent_item_id'])][] = ['name' => $texts[$id]['name'], 'price' => $vnd, 'soon' => $soon];
 
                 continue;
             }
@@ -408,15 +411,13 @@ final readonly class PublicPriceList
         return [
             'pages' => $limit('site.pages_max'),
             'posts' => $sections === [] ? 0 : $limit('trial.entries_max'),
+            'entries' => $limit('trial.entries_max'), // pages and posts together
             'products' => $value('module.catalog') === true ? $limit('trial.products_max') : 0,
             'storage_mb' => $limit('media.storage_mb'),
             'users' => $limit('users.max'),
             'domains' => $limit('custom_domains.max'),
             'locales' => $limit('locales.max'),
             'words' => $words,
-            'ads_after' => $limit('trial.ads_after_days'),
-            'readonly' => $value('trial.readonly') === true,
-            'footer_notice' => $value('trial.footer_notice') === true,
         ];
     }
 

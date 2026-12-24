@@ -54,7 +54,7 @@
             <aside class="bp-trial" aria-labelledby="bp-trial-h">
                 <div>
                     <h2 id="bp-trial-h">{{ $trial['name'] }} · {{ __('price_page.free_price') }}</h2>
-                    @if ($trial['fit'] !== null)<p>{{ $trial['fit'] }}</p>@endif
+                    <p>{{ $trial['where'] }}</p>
                     @if ($trial['limits'] !== null)<p>{{ $trial['limits'] }}</p>@endif
                 </div>
                 @if ($trial['button'] !== null)
@@ -123,7 +123,7 @@
     <section class="bp-sec">
         <div class="bp-wrap">
             <h2 id="bp-cmp-h">{{ __('price_page.compare') }}</h2>
-            <p class="bp-lead">{{ __('price_page.compare_lead') }}</p>
+            <p class="bp-lead">{{ $compareLead }}</p>
             <div class="bp-tw" role="region" tabindex="0" aria-labelledby="bp-cmp-h" data-bp-drag>
                 <table class="bp-tbl">
                     <caption class="bp-vh">{{ __('price_page.compare') }}</caption>

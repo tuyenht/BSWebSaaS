@@ -4,18 +4,27 @@ use App\Modules\Admin\Http\Controllers\PricePageController;
 use App\Modules\Admin\Support\PricePage;
 use App\Modules\Billing\Actions\QuoteOrder;
 use App\Modules\Billing\Actions\QuoteSiteComposition;
+use App\Modules\Billing\Exceptions\QuoteRefused;
 use App\Modules\Billing\Support\Catalog;
+use App\Modules\Billing\Support\CatalogSettings;
+use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\PlanComposition;
 use App\Modules\Billing\Support\PublicPriceList;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\ReleaseStamp;
 use Carbon\CarbonImmutable;
 use Database\Seeders\BillingCatalogSeeder;
+use Illuminate\Cache\Events\KeyWritten;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Sleep;
 use Illuminate\Testing\TestResponse;
 
 /*
  * The platform's public price page. Every price on it is the one a quote charges, nothing that cannot be
- * bought carries a price, and one visitor's request leaves no trace on the page the next one is given.
+ * bought carries a price, nothing is said that the product does not do today, and one visitor's request leaves
+ * no trace on the page the next one is given.
  * Run on the starting catalog, with the free plan and the plans lpk, biz and ind open.
  */
 
@@ -42,7 +51,7 @@ function pricePageReset(): void
     deleteAllPlans();
     $admin = DB::connection('pgsql_admin');
     $admin->statement('truncate billing_discount_groups restart identity cascade');
-    $admin->table('platform_settings')->where('group_name', 'billing')->whereIn('key', ['ai_costing', 'catalog_version'])->delete();
+    $admin->table('platform_settings')->where('group_name', 'billing')->whereIn('key', ['ai_costing', 'catalog_version', CheckoutSwitch::KEY])->delete();
 }
 
 function pricePageGet(string $path = '/bang-gia', array $headers = []): TestResponse
@@ -76,6 +85,26 @@ function pricePageItem(string $code, array $values): void
     DB::connection('pgsql_admin')->table('billing_items')->where('code', $code)->update($values);
 }
 
+/** The platform switch that lets customers pay by themselves. */
+function pricePageCheckout(bool $on): void
+{
+    DB::connection('pgsql_admin')->table('platform_settings')->updateOrInsert(
+        ['group_name' => CatalogSettings::GROUP, 'key' => CheckoutSwitch::KEY], ['value' => json_encode($on)]);
+}
+
+/** @return ArrayObject<int, KeyWritten> each page kept from here on */
+function pricePageKept(): ArrayObject
+{
+    $kept = new ArrayObject;
+    Event::listen(KeyWritten::class, function (KeyWritten $event) use ($kept): void {
+        if (str_starts_with($event->key, 'price-page:')) {
+            $kept->append($event);
+        }
+    });
+
+    return $kept;
+}
+
 /** @return list<array<string, mixed>> the products of the page's structured data */
 function pricePageProducts(TestResponse $response): array
 {
@@ -100,24 +129,114 @@ it('shows each plan at the price a quote charges, for a month and for a year', f
     expect($offers)->toBe(array_values(array_map(static fn (array $plan): array => [$plan['monthly'], $plan['yearly']], $sale)));
 });
 
-it('shows a service at the price an order charges, and no price for one quoted by hand', function (): void {
-    $checked = 0;
-    foreach (pricePageList()->services as $service) {
-        if ($service['state'] !== 'sale') {
-            expect($service['price'])->toBeNull();
+it('gives a service or a level of it a price exactly while an order of it is quoted', function (): void {
+    pricePageItem('service.build.2', ['is_coming_soon' => true]);
+    $services = array_column(pricePageList()->services, null, 'code');
+    $rows = DB::connection('pgsql_admin')->table('billing_items as i')->leftJoin('billing_items as p', 'p.id', '=', 'i.parent_item_id')
+        ->join('billing_item_translations as t', fn ($join) => $join->on('t.item_id', '=', 'i.id')->where('t.locale', 'vi'))
+        ->where('i.kind', 'service')->get(['i.code', 'p.code as parent', 't.name']);
 
-            continue;
+    $priced = ['alone' => 0, 'level' => 0];
+    foreach ($rows as $row) {
+        $service = $services[$row->parent ?? $row->code] ?? null;
+        if ($service === null || ($row->parent === null && $service['tiers'] !== [])) {
+            continue; // not shown, or priced by its levels
         }
-        if ($service['tiers'] === []) {
-            $quote = app(QuoteOrder::class)->handle([$service['code'] => $service['minimum'] ?? 1]);
-            expect($quote->lines[0]->line->unitPriceVnd)->toBe($service['price']);
+        try {
+            $charged = app(QuoteOrder::class)->handle([$row->code => $service['minimum'] ?? 1])->lines[0]->line->unitPriceVnd;
+        } catch (QuoteRefused) {
+            $charged = null;
+        }
+        $shown = $row->parent === null ? $service['price'] : (array_column($service['tiers'], 'price', 'name')[$row->name] ?? null);
+        expect($shown)->toBe($charged, $row->code);
+        $priced[$row->parent === null ? 'alone' : 'level'] += $charged === null ? 0 : 1;
+    }
+
+    expect($priced['alone'])->toBeGreaterThan(0)->and($priced['level'])->toBeGreaterThan(0);
+    expect(array_column($services['service.build']['tiers'], 'soon'))->toBe([false, true, false])
+        ->and($services['service.build']['tiers'][1]['price'])->toBeNull();
+    // the starting catalog holds a price of the email service, which is quoted by hand
+    expect(pricePageText(pricePageGet()))->not->toContain('79.000');
+});
+
+it('lists no AI pack, and says nothing of topping up, while an order takes none', function (): void {
+    pricePageCheckout(true);
+    $packs = DB::connection('pgsql_admin')->table('billing_items')->where('kind', 'ai_pack')->where('is_sold', true)->pluck('code');
+
+    expect($packs)->not->toBeEmpty()->and(pricePageList()->packs)->toBe([]);
+    foreach ($packs as $code) {
+        expect(fn () => app(QuoteOrder::class)->handle([$code => 1]))->toThrow(QuoteRefused::class);
+    }
+    pricePageGet()->assertOk()->assertDontSee(__('price_page.ai', [], 'vi'))->assertDontSee(__('price_page.faq.words_more', [], 'vi'));
+});
+
+it('sells nothing by itself until customers can pay by themselves', function (): void {
+    config(['signup.enabled' => true]);
+    $page = pricePageGet()->assertOk();
+    $page->assertDontSee('goi=')->assertDontSee(__('price_page.button.choose', [], 'vi'))
+        ->assertSee(__('price_page.faq.missing_contact', [], 'vi'))->assertDontSee(__('price_page.faq.missing_a', [], 'vi'));
+    foreach (pricePageProducts($page) as $product) {
+        expect(array_column($product['offers'], 'availability'))->toBe([])->and($product['offers'][0]['price'])->toBeInt();
+    }
+
+    pricePageCheckout(true); // read on the next visit, though the page was kept
+    $page = pricePageGet()->assertOk();
+    $page->assertSee('goi=plan.biz')->assertSee(__('price_page.button.choose', [], 'vi'))
+        ->assertSee(__('price_page.faq.missing_a', [], 'vi'))->assertDontSee(__('price_page.faq.missing_contact', [], 'vi'));
+    foreach (pricePageProducts($page) as $product) {
+        expect(array_unique(array_column($product['offers'], 'availability')))->toBe(['https://schema.org/InStock']);
+    }
+
+    pricePageCheckout(false);
+    pricePageGet()->assertDontSee('goi=');
+});
+
+it('says of the free trial only the limits a trial website has', function (): void {
+    $fit = (string) DB::connection('pgsql_admin')->table('billing_item_translations')->where('locale', 'vi')
+        ->where('item_id', DB::connection('pgsql_admin')->table('billing_items')->where('code', 'plan.free')->value('id'))->value('fit');
+    $text = pricePageText(pricePageGet()->assertOk());
+
+    expect($text)->toContain('30 trang và bài viết')->toContain('30 sản phẩm')->toContain((string) __('price_page.trial.where', [], 'vi'))
+        ->and($fit)->not->toBe('')
+        ->and($text)->not->toContain($fit)->not->toContain('quảng cáo nền tảng')->not->toContain('xem trước');
+});
+
+it('rounds what is saved down, and says a plan with added features is paid by the month', function (): void {
+    $page = pricePageGet()->assertOk();
+    $text = pricePageText($page);
+
+    expect($text)->toContain('−16%')->not->toContain('−17%') // two months of twelve
+        ->and(substr_count($text, (string) __('price_page.monthly_only', [], 'vi')))->toBe(2);
+    $checked = 0;
+    foreach (pricePageList()->plans as $plan) {
+        if ($plan['separately'] !== null && $plan['monthly'] !== null && $plan['separately'] > $plan['monthly']) {
+            $save = intdiv(($plan['separately'] - $plan['monthly']) * 100, $plan['separately']);
+            $page->assertSee(__('price_page.separately', ['price' => number_format($plan['separately'], 0, ',', '.')."\u{A0}₫/tháng", 'save' => $save.'%'], 'vi'));
             $checked++;
         }
     }
-
     expect($checked)->toBeGreaterThan(0);
-    // the starting catalog holds a price of the email service, which is quoted by hand
-    expect(pricePageText(pricePageGet()))->not->toContain('79.000');
+});
+
+it('says no VAT is added while every price is under a 0 % rate', function (): void {
+    pricePageGet()->assertSee(__('price_page.vat', ['vat' => '10% VAT'], 'vi'));
+
+    $admin = DB::connection('pgsql_admin');
+    $admin->statement('truncate billing_item_prices cascade');
+    $admin->table('billing_item_prices')->insert(['item_id' => $admin->table('billing_items')->where('code', 'plan.ind')->value('id'),
+        'effective_from' => DB::raw("clock_timestamp() - interval '1 minute'"), 'price_vnd' => 499_000, 'tax_code' => 'none', 'vat_rate_bp' => 0]);
+    CatalogSettings::bumpVersion();
+
+    expect(pricePageList()->vatBp)->toBe(0);
+    pricePageGet()->assertOk()->assertSee(__('price_page.vat_zero', [], 'vi'))->assertDontSee('chưa gồm');
+});
+
+it('shows no discount step above what its group gives at most', function (): void {
+    DB::connection('pgsql_admin')->table('billing_discount_rules')->insert(['group_key' => 'content_updates', 'basis' => 'cap', 'min_value' => 0,
+        'discount_bp' => 700, 'effective_from' => DB::raw("clock_timestamp() - interval '1 second'")]);
+
+    $content = array_column(pricePageList()->services, null, 'code')['service.content'];
+    expect($content['quantity_steps'])->toBe([[10, 500], [30, 700]])->and($content['commitment_steps'])->toBe([[12, 500]]);
 });
 
 it('never shows a plan that is closed, or one whose first price has not started', function (): void {
@@ -133,6 +252,7 @@ it('never shows a plan that is closed, or one whose first price has not started'
 
 it('gives a plan not open yet no price, no offer and no way to buy it', function (): void {
     config(['signup.enabled' => true]);
+    pricePageCheckout(true);
     $page = pricePageGet()->assertOk();
     $shop = array_values(array_filter(pricePageList()->plans, static fn (array $plan): bool => $plan['code'] === 'plan.shop'))[0];
 
@@ -150,6 +270,15 @@ it('shows a scheduled price once it starts and keeps no page past that moment', 
         ->and(PricePageController::secondsToKeep($at, $at->addSeconds(90), 0.4))->toBe(89)
         ->and(PricePageController::secondsToKeep($at, $at->addMilliseconds(500)))->toBe(0)
         ->and(PricePageController::secondsToKeep($at, $at->addSeconds(2), 5.0))->toBe(0);
+
+    $kept = pricePageKept();
+    pricePageGet()->assertOk();
+    pricePagePrice('plan.ind', 519_000, '90 seconds');
+    CatalogSettings::bumpVersion(); // as its writer does
+    pricePageGet()->assertOk();
+    expect($kept)->toHaveCount(2)->and($kept[0]->seconds)->toBe(3600)
+        ->and($kept[1]->seconds)->toBeGreaterThan(30)->toBeLessThanOrEqual(90);
+    DB::connection('pgsql_admin')->statement('delete from billing_item_prices where effective_from > clock_timestamp()');
 
     pricePagePrice('plan.biz', 319_000, '2 days');
     $list = pricePageList();
@@ -189,6 +318,42 @@ it('is kept as a whole page per language and drawn again after any catalog write
     pricePageGet()->assertDontSee('Gói đổi tên');
 });
 
+it('is drawn again by a release that changes its words or its code', function (): void {
+    pricePageGet()->assertOk();
+    expect(countQueries(fn () => pricePageGet()))->toBe(1);
+
+    $stamp = new ReflectionProperty(ReleaseStamp::class, 'current');
+    $running = ReleaseStamp::current();
+    try {
+        $stamp->setValue(null, 'the next release');
+        expect(countQueries(fn () => pricePageGet()->assertOk()))->toBeGreaterThan(1);
+        $stamp->setValue(null, $running); // rolled back: its own page, still kept
+        expect(countQueries(fn () => pricePageGet()->assertOk()))->toBe(1);
+    } finally {
+        $stamp->setValue(null, $running);
+    }
+});
+
+it('is drawn by one visitor while the others wait for it', function (): void {
+    $kept = pricePageKept();
+    pricePageGet()->assertOk();
+    $key = $kept[0]->key;
+    Cache::forget($key);
+
+    Sleep::fake();
+    $other = Cache::lock(PricePageController::drawingKey('vi'), 15);
+    expect($other->get())->toBeTrue();
+    Sleep::whenFakingSleep(function () use ($key, $other): void {
+        Cache::put($key, 'drawn by the other visitor', 60);
+        $other->release();
+    });
+
+    expect(pricePageGet()->assertOk()->getContent())->toBe('drawn by the other visitor');
+    Cache::forget($key);
+    pricePageGet()->assertSee('<h1', false);
+    expect(Cache::lock(PricePageController::drawingKey('vi'), 1)->get())->toBeTrue(); // given back
+});
+
 it('costs one query when kept and a fixed number when not', function (): void {
     expect(countQueries(fn () => pricePageGet()->assertOk()))->toBeLessThanOrEqual(22)
         ->and(countQueries(fn () => pricePageGet()->assertOk()))->toBe(1);
@@ -206,6 +371,9 @@ it('takes nothing of the request into the page', function (): void {
 
     pricePageGet('/bang-gia', ['If-None-Match' => (string) $page->headers->get('ETag')])->assertStatus(304);
     test()->get('http://signup.test/bang-gia')->assertNotFound();
+    foreach (['/bang-gia', '/en/pricing'] as $path) { // a customer's website has no such page
+        test()->get('http://a.test'.$path)->assertNotFound()->assertDontSee('bp-cards')->assertDontSee(__('price_page.off_heading', [], 'vi'));
+    }
 });
 
 it('answers not found, out of search, while switched off or with no plan to show', function (): void {
@@ -213,7 +381,8 @@ it('answers not found, out of search, while switched off or with no plan to show
     foreach (['/bang-gia' => 'vi', '/en/pricing' => 'en'] as $path => $locale) {
         pricePageGet($path)->assertNotFound()->assertHeader('X-Robots-Tag', 'noindex')
             ->assertSee('<meta name="robots" content="noindex">', false)
-            ->assertSee(__('price_page.off_heading', [], $locale))->assertDontSee('299.000');
+            ->assertSee(__('price_page.off_heading', [], $locale))->assertDontSee('299.000')
+            ->assertSee('href="mailto:support@platform.test?subject=', false)->assertSee(__('price_page.button.talk', [], $locale));
     }
 
     config(['billing.price_page.enabled' => true]);
@@ -227,7 +396,9 @@ it('stays closed unless the setting says otherwise', function (): void {
 });
 
 it('leads to sign-up only while sign-up is open, to the support desk otherwise', function (): void {
-    pricePageGet()->assertDontSee('signup.test')->assertSee('mailto:support@platform.test?subject=', false);
+    pricePageCheckout(true);
+    pricePageGet()->assertDontSee('signup.test')->assertSee('mailto:support@platform.test?subject=', false)
+        ->assertDontSee(__('price_page.button.choose', [], 'vi'))->assertDontSee(__('price_page.button.try', [], 'vi').'</a>', false);
 
     config(['signup.enabled' => true]);
     pricePageGet()

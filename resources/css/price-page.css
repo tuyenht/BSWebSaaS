@@ -213,3 +213,4 @@
 .bp-off { padding-block: var(--s8); text-align: center; }
 .bp-off h1 { margin: 0 0 var(--s2); font-size: 1.5rem; color: var(--color-text-strong); }
 .bp-off p { margin: 0; }
+.bp-off .bp-cta { display: inline-flex; margin-top: var(--s5); }
