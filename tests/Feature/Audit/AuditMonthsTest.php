@@ -34,7 +34,7 @@ use Livewire\Livewire;
  */
 
 beforeEach(function (): void {
-    amAsAdmin(fn () => amMigration()->up());
+    amAsAdmin(fn () => amPutBack());
     $admin = DB::connection('pgsql_admin');
     $admin->statement('truncate audit_logs restart identity cascade');
     $admin->statement('select public.audit_log_months_ensure()');
@@ -49,6 +49,27 @@ function amMigration(): Migration
     $migration = require database_path('migrations/2046_01_01_000000_partition_audit_logs_by_month.php');
 
     return $migration;
+}
+
+/** Roll back as the migrator would: the websites' view over the log comes off before the log is rebuilt. */
+function amTakeApart(): void
+{
+    amSiteView()->down();
+    amMigration()->down();
+}
+
+function amPutBack(): void
+{
+    amMigration()->up();
+    amSiteView()->up();
+}
+
+function amSiteView(): Migration
+{
+    /** @var Migration $view */
+    $view = require database_path('migrations/2170_01_01_000000_create_site_activity_view.php');
+
+    return $view;
 }
 
 /**
@@ -174,7 +195,7 @@ it('converts the plain table keeping every row, id, ulid and the column order, a
     );
 
     try {
-        amAsAdmin(fn () => amMigration()->down());
+        amAsAdmin(fn () => amTakeApart());
         $admin = DB::connection('pgsql_admin');
         foreach ([[7, $old.'-15 10:00:00+00'], [40, amMonth(-1).'-02 08:00:00+00'], [41, amMonth(0).'-01 00:00:00+00']] as [$id, $at]) {
             $admin->table('audit_logs')->insert(['id' => $id, 'ulid' => (string) Str::ulid(), 'action' => 'cms.menu.saved', 'meta' => '{"n": '.$id.'}', 'created_at' => $at]);
@@ -182,7 +203,7 @@ it('converts the plain table keeping every row, id, ulid and the column order, a
         $plainColumns = $columns();
         $before = $admin->table('audit_logs')->orderBy('id')->get(['id', 'ulid', 'created_at', 'meta'])->all();
     } finally {
-        amAsAdmin(fn () => amMigration()->up());
+        amAsAdmin(fn () => amPutBack());
     }
 
     $after = DB::connection('pgsql_admin')->table('audit_logs')->orderBy('id')->get(['id', 'ulid', 'created_at', 'meta'])->all();
@@ -199,15 +220,15 @@ it('converts the plain table keeping every row, id, ulid and the column order, a
 
 it('refuses to split a log holding a row dated far off, which would make a month for every month in between', function (string $at): void {
     try {
-        amAsAdmin(fn () => amMigration()->down());
+        amAsAdmin(fn () => amTakeApart());
         $admin = DB::connection('pgsql_admin');
         $admin->table('audit_logs')->insert(['ulid' => (string) Str::ulid(), 'action' => 'cms.menu.saved', 'meta' => '{}', 'created_at' => $at]);
 
-        expect(fn () => amAsAdmin(fn () => amMigration()->up()))->toThrow(RuntimeException::class, 'correct or remove them')
+        expect(fn () => amAsAdmin(fn () => amPutBack()))->toThrow(RuntimeException::class, 'correct or remove them')
             ->and($admin->scalar("select relkind::text from pg_class where oid = 'public.audit_logs'::regclass"))->toBe('r');
     } finally {
         DB::connection('pgsql_admin')->table('audit_logs')->where('created_at', $at)->delete();
-        amAsAdmin(fn () => amMigration()->up());
+        amAsAdmin(fn () => amPutBack());
     }
 
     expect(DB::connection('pgsql_admin')->scalar("select relkind::text from pg_class where oid = 'public.audit_logs'::regclass"))->toBe('p');
@@ -215,9 +236,9 @@ it('refuses to split a log holding a row dated far off, which would make a month
 
 it('creates the 24 months before the running one and the 3 after it on an empty table, so older rows still fit', function (): void {
     try {
-        amAsAdmin(fn () => amMigration()->down());
+        amAsAdmin(fn () => amTakeApart());
     } finally {
-        amAsAdmin(fn () => amMigration()->up());
+        amAsAdmin(fn () => amPutBack());
     }
 
     $expected = array_map(amMonth(...), range(-24, 3));
@@ -235,7 +256,7 @@ it('restores the plain table with the same rows, ids and grants on down()', func
     );
 
     try {
-        amAsAdmin(fn () => amMigration()->down());
+        amAsAdmin(fn () => amTakeApart());
         $admin = DB::connection('pgsql_admin');
         $kind = $admin->scalar("select relkind::text from pg_class where oid = 'public.audit_logs'::regclass");
         $back = $admin->table('audit_logs')->orderBy('id')->pluck('ulid', 'id')->all();
@@ -245,7 +266,7 @@ it('restores the plain table with the same rows, ids and grants on down()', func
         $role = $admin->scalar("select count(*) from pg_roles where rolname = 'audit_owner'");
         $next = AuditLog::query()->create(['action' => 'cms.menu.saved', 'meta' => []]);
     } finally {
-        amAsAdmin(fn () => amMigration()->up());
+        amAsAdmin(fn () => amPutBack());
     }
 
     expect($kind)->toBe('r')
@@ -261,7 +282,7 @@ it('leaves an already split table alone when the migration runs again', function
     amRow(amMonth(0).'-02 00:00:00+00');
     $oid = DB::connection('pgsql_admin')->scalar("select 'public.audit_logs'::regclass::oid");
 
-    amAsAdmin(fn () => amMigration()->up());
+    amAsAdmin(fn () => amPutBack());
 
     expect(DB::connection('pgsql_admin')->scalar("select 'public.audit_logs'::regclass::oid"))->toBe($oid)
         ->and(AuditLog::query()->count())->toBe(1);
