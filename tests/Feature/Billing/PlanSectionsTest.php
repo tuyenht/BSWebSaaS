@@ -4,6 +4,7 @@ use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Livewire\Entries\Index;
 use App\Modules\Admin\Livewire\Entries\ReviewChanges;
 use App\Modules\Admin\Livewire\Entries\ReviewInbox;
+use App\Modules\Cms\Actions\AddEntryLanguageDraft;
 use App\Modules\Cms\Actions\ApplyEntryDraft;
 use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
@@ -25,6 +26,7 @@ use App\Modules\Cms\Actions\Taxonomies\SetCategoryLayoutBlocks;
 use App\Modules\Cms\Actions\Taxonomies\UpdateTaxonomy;
 use App\Modules\Cms\Actions\TransitionEntryStatus;
 use App\Modules\Cms\Data\EntryDraftData;
+use App\Modules\Cms\Data\EntryLanguageDraftData;
 use App\Modules\Cms\Data\TaxonomyData;
 use App\Modules\Cms\Enums\CategoryItemsOnDelete;
 use App\Modules\Cms\Enums\EntryStatus;
@@ -218,6 +220,10 @@ function pscWrites(): array
         'Google fields' => fn (Entry $post, User $who) => app(SaveEntrySeo::class)->handle($post, $who, 'vi', 'Tiêu đề', 'Mô tả', SaveEntrySeo::print($post->translationFor('vi'))),
         'copy' => fn (Entry $post, User $who) => app(DuplicateEntry::class)->handle($post, $who),
         'new draft' => fn (Entry $post, User $who, Taxonomy $news) => app(CreateEntryDraft::class)->handle(new EntryDraftData(type: 'post', locale: 'vi', title: 'Bài từ nơi khác', categoryUlid: $news->ulid), $who),
+        'one more language' => function (Entry $post, User $who): void {
+            SiteLocale::query()->firstOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+            app(AddEntryLanguageDraft::class)->handle($post, new EntryLanguageDraftData(locale: 'en', title: 'News from elsewhere'), $who);
+        },
         'back from the Trash' => function (Entry $post): void {
             $post->delete();
             $post->restore();

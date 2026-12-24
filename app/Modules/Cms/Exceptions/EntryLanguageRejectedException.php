@@ -14,13 +14,13 @@ use DomainException;
  *  - gone: no such entry on this website (never there, another website's, or deleted for good).
  *  - trashed: the entry is in the Trash.
  *  - live: the entry is on the website.
- *  - was_live: a draft again, but it has been on the website.
+ *  - has_address: a draft with a publish date or an address already (it was on the website, or was made ready for it).
  *  - not_draft: waiting for review, scheduled or taken off the website.
  *  - language_exists: the entry already has a text in this language; it is never written over.
  */
 final class EntryLanguageRejectedException extends DomainException
 {
-    public const array REASONS = ['gone', 'trashed', 'live', 'was_live', 'not_draft', 'language_exists'];
+    public const array REASONS = ['gone', 'trashed', 'live', 'has_address', 'not_draft', 'language_exists'];
 
     public function __construct(public readonly string $reason)
     {

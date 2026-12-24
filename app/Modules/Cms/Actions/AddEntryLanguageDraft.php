@@ -7,6 +7,7 @@ namespace App\Modules\Cms\Actions;
 use App\Modules\Cms\Data\EntryLanguageDraftData;
 use App\Modules\Cms\Exceptions\EntryDraftTeamMismatchException;
 use App\Modules\Cms\Exceptions\EntryLanguageRejectedException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\SiteRoute;
@@ -16,6 +17,7 @@ use App\Modules\Cms\Support\EntryBlockMediaReconciler;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryDraftFields;
 use App\Modules\Cms\Support\HomePages;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -29,9 +31,10 @@ use Illuminate\Validation\ValidationException;
  * (CreateEntryDraft writes the first language). Called once per language, any number of them.
  *
  *  - The entry's row is locked first, as every writer of an entry locks it, and judged as it is then:
- *    the member's right to edit it (EntryPolicy::update, the category limits with it), then that it is
- *    a draft that was never live and has no text in this language. Two calls for one language write
- *    one row; the second is refused. An entry published, moved along its approval workflow or sent to
+ *    the member's right to edit it (EntryPolicy::update, the category limits with it), then that the
+ *    website's plan gives the post's section (SectionWrites), then that it is a draft with no publish
+ *    date and no address yet, and has no text in this language. Two calls for one language write one
+ *    row; the second is refused. An entry published, moved along its approval workflow or sent to
  *    the Trash meanwhile is refused.
  *  - The language is one the website has turned on; the text is cleaned, checked and stored as a new
  *    draft's is (EntryDraftFields). A post must have a main category, as the editor asks.
@@ -43,9 +46,9 @@ use Illuminate\Validation\ValidationException;
  * in the plan's pages and posts, so the cap is not asked. As for any draft: no address, no revision, no
  * audit row, no move in the approval workflow.
  *
- * Refusals: EntryDraftTeamMismatchException, AuthorizationException, EntryLanguageRejectedException
- * (where the entry stands), ValidationException (locale, title, slug, body, excerpt, seo_title,
- * seo_description, cover_alt, category_id). Holds no state. What the caller does first is what
+ * Refusals: EntryDraftTeamMismatchException, AuthorizationException (SectionReadOnlyException is one),
+ * EntryLanguageRejectedException (where the entry stands), ValidationException (locale, title, slug, body,
+ * excerpt, seo_title, seo_description, cover_alt, category_id). Holds no state. What the caller does first is what
  * CreateEntryDraft asks: the website's context, one Tenancy::enter per call, PlatformAccess's
  * forgetMemo() at the start of a job.
  */
@@ -62,6 +65,7 @@ final readonly class AddEntryLanguageDraft
     /**
      * @throws EntryDraftTeamMismatchException
      * @throws AuthorizationException
+     * @throws SectionReadOnlyException the plan does not give the section the post is in
      * @throws EntryLanguageRejectedException
      * @throws ValidationException
      */
@@ -81,6 +85,7 @@ final readonly class AddEntryLanguageDraft
             if (! $gate->allows('update', $stored)) {
                 throw new AuthorizationException(__('entries.err_update_forbidden'));
             }
+            app(SectionWrites::class)->guard($stored);
             self::refuseUnlessNewDraft($stored);
 
             $locale = $data->locale;
@@ -113,8 +118,8 @@ final readonly class AddEntryLanguageDraft
     }
 
     /**
-     * A draft that was never on the website: a publish date, or an address (one is written when an entry
-     * goes live and stays when it is taken off), says it has been.
+     * A draft with no publish date and no address: an entry that was on the website keeps both, a post once
+     * scheduled keeps the date, and a page from a content pack has its address while it is a draft.
      *
      * @throws EntryLanguageRejectedException
      */
@@ -124,7 +129,7 @@ final readonly class AddEntryLanguageDraft
             $entry->trashed() => 'trashed',
             $entry->status === 'published' => 'live',
             $entry->status !== 'draft' => 'not_draft',
-            $entry->published_at !== null, SiteRoute::query()->where('entry_id', $entry->id)->exists() => 'was_live',
+            $entry->published_at !== null, SiteRoute::query()->where('entry_id', $entry->id)->exists() => 'has_address',
             default => null,
         };
         if ($reason !== null) {

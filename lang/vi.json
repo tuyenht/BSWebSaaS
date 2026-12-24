@@ -774,7 +774,7 @@
     "entries.lang_err_gone": "Không tìm thấy trang hoặc bài viết này trên website.",
     "entries.lang_err_trashed": "Nội dung này đang ở Thùng rác. Hãy khôi phục trước khi thêm ngôn ngữ.",
     "entries.lang_err_live": "Nội dung này đang hiện trên website. Hãy thêm ngôn ngữ trong trình sửa.",
-    "entries.lang_err_was_live": "Nội dung này đã từng hiện trên website. Hãy thêm ngôn ngữ trong trình sửa.",
+    "entries.lang_err_has_address": "Nội dung này đã có ngày đăng hoặc địa chỉ trên website. Hãy thêm ngôn ngữ trong trình sửa.",
     "entries.lang_err_not_draft": "Nội dung này không còn là bản nháp (đang chờ duyệt, đã hẹn giờ đăng hoặc đã gỡ khỏi website). Hãy thêm ngôn ngữ trong trình sửa.",
     "entries.lang_err_language_exists": "Nội dung này đã có bản ở ngôn ngữ đó. Bản đang có được giữ nguyên.",
     "import.batch_empty": "Chưa có mục nào để nhập.",

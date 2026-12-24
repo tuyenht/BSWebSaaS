@@ -774,7 +774,7 @@
     "entries.lang_err_gone": "This page or post was not found on the website.",
     "entries.lang_err_trashed": "This content is in the Trash. Restore it before adding a language.",
     "entries.lang_err_live": "This content is on the website. Add the language in the editor.",
-    "entries.lang_err_was_live": "This content has been on the website before. Add the language in the editor.",
+    "entries.lang_err_has_address": "This content already has a publish date or an address on the website. Add the language in the editor.",
     "entries.lang_err_not_draft": "This content is no longer a draft (it is waiting for review, scheduled or taken off the website). Add the language in the editor.",
     "entries.lang_err_language_exists": "This content already has a version in that language. The existing version was kept as it is.",
     "import.batch_empty": "There is nothing to import yet.",

@@ -241,6 +241,14 @@ describe('parity with the editor\'s language tab', function (): void {
         expect(aldAdd($second, $writer, new EntryLanguageDraftData(locale: 'en', title: 'Welcome'))->slug)->toBe('welcome');
     });
 
+    it('does not take a post with that link for a page that holds the root', function (): void {
+        $writer = aldMember();
+        $post = aldDraft($writer, 'Nhà', aldCategory('tin-tuc'));
+        aldAdd($post, $writer, new EntryLanguageDraftData(locale: 'en', title: 'Home', slug: 'home'));
+        $home = aldDraft($writer, 'Trang chủ', slug: 'home');
+        expect(aldAdd($home, $writer, new EntryLanguageDraftData(locale: 'en', title: 'Welcome'))->slug)->toBe('home');
+    });
+
     it('keeps no cover words on an entry without a cover', function (): void {
         $writer = aldMember();
 
@@ -273,6 +281,7 @@ describe('refusals', function (): void {
                 'live' => $publish(),
                 'taken back to a draft' => [$publish(), $move(EntryStatus::Draft)],
                 'live once, scheduled and taken back' => [$publish(), $move(EntryStatus::Scheduled, now()->addDay()), app(TransitionEntryStatus::class)->unschedule($row, $writer)],
+                'an address, with no date' => SiteRoute::query()->create(['locale' => 'vi', 'path' => '/tin-tuc/gioi-thieu', 'entry_id' => $row->id]),
                 'dated, with no address' => $row->forceFill(['published_at' => now()->subDay()])->save(),
                 'scheduled' => $move(EntryStatus::Scheduled, now()->addDay()),
                 'taken off' => $move(EntryStatus::Archived),
@@ -290,9 +299,10 @@ describe('refusals', function (): void {
             ->and(aldLanguages($entry))->toBe($before);
     })->with([
         ['live', 'live'],
-        ['taken back to a draft', 'was_live'],
-        ['live once, scheduled and taken back', 'was_live'],
-        ['dated, with no address', 'was_live'],
+        ['taken back to a draft', 'has_address'],
+        ['live once, scheduled and taken back', 'has_address'],
+        ['dated, with no address', 'has_address'],
+        ['an address, with no date', 'has_address'],
         ['scheduled', 'not_draft'],
         ['taken off', 'not_draft'],
         ['sent for review', 'not_draft'],
