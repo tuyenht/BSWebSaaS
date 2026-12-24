@@ -102,6 +102,9 @@ const ADMIN_HAND_BUILT_PARTS = [
     'roles/index.blade.php' => [0, 3, 0],
     // + the screen's error state
     'settings/domains-body.blade.php' => [0, 3, 0],
+    // the line saying which role the clean-up list is kept to, with «Xem tất cả» in it that wraps under the
+    // words on a phone (its board's .tv-clfl: plain text on a pale band, which the shared alert does not draw)
+    'users/clean-up.blade.php' => [0, 1, 0],
     // the list's error state (its error lines are the shared field-error)
     'users/index.blade.php' => [0, 1, 0],
     // the invitations list's error state (heading, words, "Thử lại", as its board draws it)

@@ -145,8 +145,9 @@ final readonly class EmailChangeReversals
      *    so trouble in the device index never holds the rest back;
      *  - every support session the account started as another member ends, on record, and a support
      *    link it issued before no longer opens one (SupportSignIn::staffOf());
-     *  - passkeys added from LOOKBACK_HOURS before the change on go, older ones stay. One added in the
-     *    very second of that line goes too (times are kept to the second);
+     *  - passkeys added from LOOKBACK_HOURS before the change on go, older ones stay for step two and
+     *    replace the password only after passing it again. One added in the very second of that line goes
+     *    too (times are kept to the second);
      *  - Google/Facebook links made or pointed at another profile from that line on go, older ones
      *    stay (counted to the second, as passkeys are);
      *  - the authenticator app stays when its secret is the one the account had at the change and was
@@ -218,6 +219,7 @@ final readonly class EmailChangeReversals
             $user->save();
             $since = self::doubtfulSince($request->changed_at);
             $passkeys = $this->passkeys->removeAddedSince($user, $since);
+            $this->passkeys->requirePasswordFirst($user);
             $links = $this->removeLinkedSince($user, $since);
 
             if ($staffWithoutApp) {

@@ -58,6 +58,10 @@ use Webauthn\PublicKeyCredentialUserEntity;
  * replaces the password too (primaryOptions(), verifyPrimary()) it is REQUIRED in the options, and an
  * answer whose UV flag is not set is refused. The two sign-in ceremonies keep their challenges apart:
  * neither accepts an answer to the other's.
+ *
+ * A passkey may replace the password only while it is known under the password the account has now
+ * (`is_first_factor`): it was made by a member who had just proved who they are, or passed step two since.
+ * Everything that gives an account another password calls requirePasswordFirst().
  */
 final readonly class PasskeyService
 {
@@ -129,6 +133,10 @@ final readonly class PasskeyService
      * same authenticator credential is already on record (for anyone). With no name given, it is
      * called after its provider, else after the device $userAgent names (PasskeyProviders).
      *
+     * The new passkey may replace the password at once, so the caller hands out registrationOptions()
+     * only to a member who just proved who they are (Admin\Support\AccountPasskeys: the password typed
+     * again, or a code of step two passed minutes ago).
+     *
      * @throws PasswordReplaced the account no longer has the password $user was loaded with
      */
     public function register(User $user, string $host, string $response, ?string $name = null, string $userAgent = ''): ?Passkey
@@ -168,13 +176,16 @@ final readonly class PasskeyService
                 return null;
             }
 
-            return Passkey::query()->create([
+            $passkey = new Passkey([
                 'user_id' => $user->id,
                 'rp_id' => $host,
                 'credential_id' => $credentialId,
                 'credential' => $this->store($record),
                 'name' => $label,
             ]);
+            $passkey->forceFill(['is_first_factor' => true])->save();
+
+            return $passkey;
         });
     }
 
@@ -217,6 +228,10 @@ final readonly class PasskeyService
      * Unknown only when a live challenge was answered with a credential no member holds on this
      * host (a passkey removed here but still in the member's provider), so the browser may be told
      * to forget it; another member's passkey on this host reads as Refused, never as Unknown.
+     *
+     * A passkey that passes may replace the password from now on. The member's row is locked first, as
+     * every change of a password does, and must still have the password $user was loaded with: step two
+     * under a password replaced meanwhile is refused and leaves the passkey as that change set it.
      */
     public function verify(User $user, string $host, string $response): PasskeyCheck
     {
@@ -228,21 +243,28 @@ final readonly class PasskeyService
         $assertion = $credential->response;
         $credentialId = Base64UrlSafe::encodeUnpadded($credential->rawId);
 
-        return DB::transaction(function () use ($user, $host, $credentialId, $assertion, $options): PasskeyCheck {
-            $passkey = Passkey::query()
-                ->where('user_id', $user->id)
-                ->where('rp_id', $host)
-                ->where('credential_id', $credentialId)
-                ->lockForUpdate()
-                ->first();
-            if ($passkey === null) {
-                $held = Passkey::query()->where('credential_id', $credentialId)->where('rp_id', $host)->exists();
+        try {
+            return DB::transaction(function () use ($user, $host, $credentialId, $assertion, $options): PasskeyCheck {
+                $user->lockUnderSamePassword();
+                $passkey = Passkey::query()
+                    ->where('user_id', $user->id)
+                    ->where('rp_id', $host)
+                    ->where('credential_id', $credentialId)
+                    ->lockForUpdate()
+                    ->first();
+                if ($passkey === null) {
+                    $held = Passkey::query()->where('credential_id', $credentialId)->where('rp_id', $host)->exists();
 
-                return $held ? PasskeyCheck::Refused : PasskeyCheck::Unknown;
-            }
+                    return $held ? PasskeyCheck::Refused : PasskeyCheck::Unknown;
+                }
 
-            return $this->proved($passkey, $user, $host, $assertion, $options) ? PasskeyCheck::Passed : PasskeyCheck::Refused;
-        });
+                return $this->proved($passkey, $user, $host, $assertion, $options, ['is_first_factor' => true])
+                    ? PasskeyCheck::Passed
+                    : PasskeyCheck::Refused;
+            });
+        } catch (PasswordReplaced) {
+            return PasskeyCheck::Refused;
+        }
     }
 
     /**
@@ -262,27 +284,42 @@ final readonly class PasskeyService
         return $this->remember(self::PRIMARY, null, $host, $options, $email);
     }
 
-    /** The email the pending primaryOptions() challenge was made with; read it before verifyPrimary() takes it. */
+    /** The email the pending primaryOptions() challenge was made with; read it before takePrimaryChallenge(). */
     public function primaryEmail(): ?string
     {
         return $this->contextOf(self::PRIMARY);
     }
 
     /**
-     * Checks the browser's answer to primaryOptions() and says whose passkey on THIS host signed THIS
-     * challenge. The member comes from the passkey on record; the answer must also carry their user
-     * handle. The caller decides whether that member may sign in here.
+     * Takes the pending primaryOptions() challenge for verifyPrimary(), which needs one. Null when this
+     * session holds none for $host, it ran out, or another request has it: there is nothing to check an
+     * answer against then.
      *
-     * The challenge is used once even by requests sent side by side in one session, which could both
-     * read it before one saves the session: the first to mark it in the cache has it.
+     * A challenge is taken once even by requests sent side by side in one session, which could both read
+     * it before one saves the session: the first to mark it in the cache has it.
      */
-    public function verifyPrimary(string $host, string $response): PasskeyProof
+    public function takePrimaryChallenge(string $host): ?PublicKeyCredentialRequestOptions
     {
         $options = $this->recall(self::PRIMARY, null, $host, PublicKeyCredentialRequestOptions::class);
+
+        return $options !== null && Cache::add('passkey-primary-used:'.hash('sha256', $options->challenge), 1, self::TTL) ? $options : null;
+    }
+
+    /**
+     * Checks the browser's answer to $options (takePrimaryChallenge()) and says whose passkey on THIS
+     * host signed THIS challenge. The member comes from the passkey on record; the answer must also carry
+     * their user handle. The caller decides whether that member may sign in here, and with this passkey
+     * alone (PasskeyProof::$firstFactor).
+     *
+     * That mark is read under the passkey's row lock, and the member after it: a change of the password
+     * sets the mark back before it commits, so it either is seen here or waits, and the member returned
+     * then still has the old password. A session signed in as that member ends at its next request,
+     * because it keeps a hash of the password it began with (TrackSignedInDevice).
+     */
+    public function verifyPrimary(string $host, PublicKeyCredentialRequestOptions $options, string $response): PasskeyProof
+    {
         $credential = $this->credential($response);
-        if ($options === null
-            || ! Cache::add('passkey-primary-used:'.hash('sha256', $options->challenge), 1, self::TTL)
-            || $credential === null || ! $credential->response instanceof AuthenticatorAssertionResponse) {
+        if ($credential === null || ! $credential->response instanceof AuthenticatorAssertionResponse) {
             return new PasskeyProof(PasskeyCheck::Refused);
         }
         $assertion = $credential->response;
@@ -302,13 +339,23 @@ final readonly class PasskeyService
                 return new PasskeyProof(PasskeyCheck::Refused);
             }
 
-            // the flag is signed, and proved() refuses one that differs from the flag on record
-            return new PasskeyProof(PasskeyCheck::Passed, $user, ! $assertion->authenticatorData->isBackupEligible());
+            return new PasskeyProof(
+                PasskeyCheck::Passed,
+                $user,
+                // the flag is signed, and proved() refuses one that differs from the flag on record
+                deviceBound: ! $assertion->authenticatorData->isBackupEligible(),
+                firstFactor: $passkey->is_first_factor,
+            );
         });
     }
 
-    /** Whether $user's $passkey (its row locked by the caller) signed $options; the new sign counter is kept then. */
-    private function proved(Passkey $passkey, User $user, string $host, AuthenticatorAssertionResponse $assertion, PublicKeyCredentialRequestOptions $options): bool
+    /**
+     * Whether $user's $passkey (its row locked by the caller) signed $options; the new sign counter, and
+     * $marks with it, are kept then.
+     *
+     * @param  array{is_first_factor?: true}  $marks
+     */
+    private function proved(Passkey $passkey, User $user, string $host, AuthenticatorAssertionResponse $assertion, PublicKeyCredentialRequestOptions $options, array $marks = []): bool
     {
         $record = $this->load($passkey->credential);
         if ($record === null) {
@@ -322,7 +369,7 @@ final readonly class PasskeyService
             return false;
         }
 
-        $passkey->forceFill(['credential' => $this->store($record), 'last_used_at' => now()])->save();
+        $passkey->forceFill(['credential' => $this->store($record), 'last_used_at' => now(), ...$marks])->save();
 
         return true;
     }
@@ -385,6 +432,16 @@ final readonly class PasskeyService
         return Cast::int(Passkey::query()->where('user_id', $user->id)->where('created_at', '>=', $since)->delete());
     }
 
+    /**
+     * The account gets another password: from here on none of the member's passkeys, on any host, replaces
+     * the password until it has passed step two again. They keep working at step two. Called in the
+     * transaction that stores the new password, after the member's row is locked.
+     */
+    public function requirePasswordFirst(User $user): void
+    {
+        Passkey::query()->where('user_id', $user->id)->where('is_first_factor', true)->update(['is_first_factor' => false]);
+    }
+
     /** @return list<PublicKeyCredentialDescriptor> */
     private function descriptors(User $user, string $host): array
     {
@@ -416,6 +473,7 @@ final readonly class PasskeyService
         ]);
         session()->put($kind, [
             'user' => $user?->id,
+            'account' => $user?->signInFingerprint(),
             'host' => $host,
             'until' => now()->getTimestamp() + self::TTL,
             'options' => $json,
@@ -427,7 +485,8 @@ final readonly class PasskeyService
 
     /**
      * The options kept by remember(), taken out of the session first: null when there are none,
-     * they ran out, or they were made for another member or host ($user null: for no member yet).
+     * they ran out, or they were made for another member or host ($user null: for no member yet), or
+     * before the member got another password or address (User::signInFingerprint()).
      *
      * @template T of PublicKeyCredentialCreationOptions|PublicKeyCredentialRequestOptions
      *
@@ -439,6 +498,7 @@ final readonly class PasskeyService
         $kept = session()->pull($kind);
         if (! is_array($kept)
             || ($kept['user'] ?? null) !== $user?->id
+            || ($user !== null && ! $user->signsInAs(Cast::string($kept['account'] ?? null)))
             || ($kept['host'] ?? null) !== $host
             || ! is_int($kept['until'] ?? null) || $kept['until'] < now()->getTimestamp()
             || ! is_string($kept['options'] ?? null)) {
