@@ -12,8 +12,9 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Mcp\Actions\StopConnection;
 use App\Modules\Mcp\Enums\StopReason;
 use App\Modules\Mcp\Models\McpGrant;
+use App\Modules\Rbac\Actions\AcceptPlatformInvitation;
+use App\Modules\Rbac\Actions\InvitePlatformStaff;
 use App\Modules\Rbac\Actions\ManagePlatformStaff;
-use App\Modules\Rbac\Events\PlatformStaffJoined;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
@@ -219,7 +220,7 @@ it('keeps someone off the staff when their connections could not be ended, and s
     mcpEnded($this->a, 'invalid_grant', 400);
 });
 
-it('ends what a failed ending left behind when the person joins the staff again', function (): void {
+it('ends what a failed ending left behind when the person joins the staff again', function (Closure $joins): void {
     Exceptions::fake();
     $fails = true;
     DB::listen(function (QueryExecuted $query) use (&$fails): void {
@@ -231,13 +232,17 @@ it('ends what a failed ending left behind when the person joins the staff again'
     mcpOffStaff($this->user);
     expect($fails)->toBeFalse();
 
-    mcpStaffRole($this->user->fresh(), 'super_admin');
-    event(new PlatformStaffJoined($this->user->fresh()));
+    $joins($this->user->fresh());
+    expect(app(PlatformStaffRoster::class)->roleOf($this->user->fresh()))->toBe('super_admin');
     mcpEnded($this->a);
     mcpEnded($this->b);
 
     mcpWorks(mcpHeld($this->user->fresh(), MCP_SITE_A));
-});
+})->with([
+    'by an invitation' => [fn (User $user) => app(AcceptPlatformInvitation::class)
+        ->asSignedInUser(app(InvitePlatformStaff::class)->handle(mcpStaff(), $user->email, 'super_admin')->token, $user)],
+    'on the server itself' => [fn (User $user) => test()->artisan('rbac:bootstrap-super-admin', ['--email' => $user->email, '--name' => 'Ops'])->assertSuccessful()->run()],
+]);
 
 it('shows the platform in the website\'s log, never the name of its staff', function (): void {
     config(['admin.brand.name' => 'Nền Tảng Thử']);

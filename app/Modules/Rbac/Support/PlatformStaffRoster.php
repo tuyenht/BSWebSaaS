@@ -7,6 +7,7 @@ namespace App\Modules\Rbac\Support;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Rbac\Events\PlatformStaffJoined;
 use App\Modules\Rbac\Exceptions\PlatformStaffRejectedException;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Shared\Support\Cast;
@@ -202,6 +203,9 @@ final readonly class PlatformStaffRoster
             'auditable_id' => $person->getKey(),
             'meta' => ['email' => $person->email, 'from' => $from, 'role' => 'super_admin', 'via' => 'console'],
         ]);
+        if ($from === null) {
+            event(new PlatformStaffJoined($person));   // delivered after the commit
+        }
 
         return true;
     }

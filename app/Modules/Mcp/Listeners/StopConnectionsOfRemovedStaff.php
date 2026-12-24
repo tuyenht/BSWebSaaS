@@ -16,7 +16,8 @@ use Throwable;
  * later, they allow an application again. Their row is held first, as everywhere in this module, so a consent on
  * its way is found once it is done, or waits and is refused. The removal is committed by then, so a failure is
  * reported, never thrown: every call and renewal of theirs is refused all the same while they are not staff.
- * Whoever joins the staff goes through the same, so nothing a failed ending left behind works again.
+ * Whoever joins the staff goes through the same, so what a failed ending left behind is ended then;
+ * should that fail as well, the log says so, and «mcp:revoke --user» withdraws it on each website.
  */
 final readonly class StopConnectionsOfRemovedStaff
 {
