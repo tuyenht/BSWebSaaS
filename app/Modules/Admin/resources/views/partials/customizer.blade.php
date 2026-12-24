@@ -37,7 +37,7 @@
                 <div class="seg" role="radiogroup" aria-labelledby="ct-fs-h" aria-describedby="ct-fs-d"
                      x-on:keydown="const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[$event.key]; if (! step) return; const all = [...$el.querySelectorAll('[role=radio]')], next = all[(all.indexOf($event.target) + step + all.length) % all.length]; $event.preventDefault(); next.focus(); next.click()">
                     @foreach (['md' => '0.875rem', 'lg' => '1rem', 'xl' => '1.125rem', 'xxl' => '1.25rem'] as $size => $font)
-                        <button type="button" role="radio" style="font-size: {{ $font }}" data-size="{{ $size }}"
+                        <button type="button" role="radio" style="font-size: {{ $font }}" data-size="{{ $size }}" aria-checked="false"
                                 :aria-checked="$store.adminTheme.state.text_size === '{{ $size }}' ? 'true' : 'false'"
                                 :tabindex="$store.adminTheme.state.text_size === '{{ $size }}' ? 0 : -1"
                                 @click="$store.adminTheme.set('text_size', '{{ $size }}')">
@@ -46,7 +46,9 @@
                         </button>
                     @endforeach
                 </div>
-                <div x-show="$store.adminTheme.ownTextSize" x-cloak class="mt-2">
+                {{-- The button leaves with the member's own size: focus goes to the size now chosen, not out of the panel. --}}
+                <div x-show="$store.adminTheme.ownTextSize" x-cloak class="mt-2"
+                     x-init="$watch('$store.adminTheme.ownTextSize', (own) => { if (! own && $el.contains(document.activeElement)) $nextTick(() => $el.parentElement.querySelector('[aria-checked=true]')?.focus()) })">
                     <x-bs-admin::button variant="ghost" x-on:click="$store.adminTheme.resetTextSize()">
                         <x-bs-admin::icon name="ri-arrow-go-back" class="size-4" />{{ __('admin.account.fs_reset') }}
                     </x-bs-admin::button>
