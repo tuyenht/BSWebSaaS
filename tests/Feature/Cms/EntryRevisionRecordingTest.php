@@ -382,7 +382,9 @@ it('says the platform\'s staff saved a version in a support session, for the mem
         grantRole($member, 'editor', ['entries.view']);
         grantRole($other, 'editor', ['entries.view']);
         $this->actingAs($member);
+        request()->setLaravelSession(app('session')->driver());
         app(SupportSession::class)->start($staff, $member, 1, 'Sửa giúp bài', now()->addMinutes(30));
+        expect(app(SupportSession::class)->active())->toBeTrue();
 
         foreach ([[$member, true], [$other, false], [null, null]] as $i => [$actor, $expected]) {
             $page = revisionPage("ho-tro-{$i}", ['vi']);

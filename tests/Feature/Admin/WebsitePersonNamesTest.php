@@ -169,7 +169,7 @@ function wpnChange(User $person, ?string $returnNote = null): Entry
 /** Every workflow move of the entry becomes $person's. */
 function wpnMoved(Entry $entry, User $person): void
 {
-    DB::connection('pgsql_admin')->table('workflow_logs')->where('entry_id', $entry->id)->update(['actor_id' => $person->id]);
+    DB::connection('pgsql_admin')->table('workflow_log')->where('entry_id', $entry->id)->update(['actor_id' => $person->id]);
 }
 
 function wpnFile(User $uploader): Media
