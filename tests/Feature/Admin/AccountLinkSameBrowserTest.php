@@ -243,7 +243,10 @@ it('holds the browser\'s cookie to its one host wherever cookies go out over HTT
     $cookie = $start->getCookie('__Host-oauth_login_nonce');
     expect($cookie)->not->toBeNull()
         ->and($cookie->isSecure())->toBeTrue()->and($cookie->isHttpOnly())->toBeTrue()
-        ->and($cookie->getPath())->toBe('/')->and($cookie->getDomain())->toBeNull();
+        ->and($cookie->getPath())->toBe('/')->and($cookie->getDomain())->toBeNull()
+        ->and($cookie->getSameSite())->toBe('lax')
+        // it lasts longer than what the server keeps of the flow, and minutes, not days
+        ->and($cookie->getExpiresTime() - now()->getTimestamp())->toBeGreaterThan(60)->toBeLessThan(3600);
     $start->assertCookieMissing('oauth_login_nonce');
     parse_str((string) parse_url((string) $start->headers->get('Location'), PHP_URL_QUERY), $query);
     $return = (string) $this->get('http://a.test/oauth/callback?code=the-code&state='.$query['state'])->headers->get('Location');

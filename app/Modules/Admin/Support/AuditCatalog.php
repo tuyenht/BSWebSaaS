@@ -232,6 +232,7 @@ final class AuditCatalog
         'auth.password.forgot_throttled',
         'auth.password.reset_send_failed',
         'auth.social.facebook_deletion',
+        'auth.social.notice_failed',
         'identity.email.change_locked',
         'identity.email.code_throttled',
         'identity.email.code_send_failed',
