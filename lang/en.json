@@ -349,6 +349,8 @@
     "admin.rte.spec_done": "Spec table added at the end of the description — fill in each cell.",
     "admin.rte.pasted": "Pasted, with extra formatting cleaned up",
     "admin.rte.cleared": "Formatting of the selected text removed",
+    "admin.rte.cleared_all": "Formatting of the whole text removed. To get it back, press “Undo” (Ctrl+Z).",
+    "admin.rte.clear_none": "There is no formatting to remove.",
     "admin.rte.indent_none": "Put the cursor in the paragraph to indent first.",
     "admin.rte.quote_none": "Put the cursor in the paragraph to turn into a quote.",
     "admin.rte.quote_on": "Turned into a quote.",

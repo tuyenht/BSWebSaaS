@@ -349,6 +349,8 @@
     "admin.rte.spec_done": "説明の最後に仕様表を挿入しました — 各セルに値を入力してください。",
     "admin.rte.pasted": "貼り付けて、余分な書式を取り除きました",
     "admin.rte.cleared": "選択した部分の書式を消去しました",
+    "admin.rte.cleared_all": "文章全体の書式を消去しました。元に戻すには「元に戻す」(Ctrl+Z)を押してください。",
+    "admin.rte.clear_none": "消去する書式はありません。",
     "admin.rte.indent_none": "先に、字下げする段落にカーソルを置いてください。",
     "admin.rte.quote_none": "引用にする段落にカーソルを置いてください。",
     "admin.rte.quote_on": "引用に変更しました。",

@@ -349,6 +349,8 @@
     "admin.rte.spec_done": "已在描述末尾插入规格表 — 请填写每个单元格。",
     "admin.rte.pasted": "已粘贴并清除多余格式",
     "admin.rte.cleared": "已清除所选内容的格式",
+    "admin.rte.cleared_all": "已清除全文的格式。如需恢复，请点“撤销”(Ctrl+Z)。",
+    "admin.rte.clear_none": "没有可清除的格式。",
     "admin.rte.indent_none": "请先将光标放在要缩进的段落中。",
     "admin.rte.quote_none": "请将光标放在要转为引用的段落中。",
     "admin.rte.quote_on": "已转为引用。",
