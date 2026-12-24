@@ -105,13 +105,15 @@
                             </div>
                         </div>
                         <div class="flex flex-col gap-2.5 p-4">
-                            @foreach ($split as $bar)
+                            @forelse ($split as $bar)
                                 <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5 @min-[30rem]/ai:grid-cols-[minmax(7.5rem,11.25rem)_minmax(0,1fr)_minmax(5.5rem,auto)]">
                                     <span class="min-w-0 text-body [overflow-wrap:anywhere]">{{ $bar['kind'] !== Data::NAMED ? __('admin.aic.split_'.$bar['kind']) : ($by === Data::BY_JOB ? __('admin.aic.bar_'.$bar['key']) : $bar['key']) }}</span>
                                     <div class="order-3 col-span-full h-3 overflow-hidden rounded-sm bg-surface-hover @min-[30rem]/ai:order-none @min-[30rem]/ai:col-span-1" aria-hidden="true"><i class="block h-full rounded-sm bg-primary-text" style="width:{{ max(2, intdiv($bar['micro'] * 100, $most)) }}%"></i></div>
                                     <b class="text-end font-semibold tabular-nums text-text-strong">{{ AiMoney::usd($bar['micro']) }}</b>
                                 </div>
-                            @endforeach
+                            @empty
+                                <p class="{{ $sub }}">{{ __('admin.aic.split_none') }}</p>
+                            @endforelse
                         </div>
                     </section>
                     <section class="{{ $card }}" aria-labelledby="ai-attn-t">
@@ -220,27 +222,32 @@
                                 </div>
                                 <x-bs-admin::badge :color="$job === 'image' ? 'primary' : 'info'" soft pill>{{ __($job === 'image' ? 'admin.aic.book_images' : 'admin.aic.book_words') }}</x-bs-admin::badge>
                             </div>
-                            <ol class="m-0 flex list-none flex-col gap-2 p-4">
-                                @foreach ($catalog->route($job) as $i => $step)
-                                    <li @class(['flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-md border px-2.5 py-2', 'border-primary-text' => $i === 0, 'border-border' => $i > 0])>
-                                        <span @class(['min-w-18 text-caption font-semibold', 'text-primary-text' => $i === 0, 'text-text-muted' => $i > 0])>{{ $i === 0 ? __('admin.aic.main') : __('admin.aic.fallback', ['n' => $i]) }}</span>
-                                        <div class="min-w-0 flex-[1_1_11.25rem]">
-                                            <b class="block text-text-strong [overflow-wrap:anywhere]">{{ $step['runs'] ? $step['model'] : __('admin.aic.cannot_run', ['model' => $step['model']]) }}</b>
-                                            <span class="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1 text-caption text-text-muted">{{ $step['provider'] }}
-                                                @if ($step['eval'] === null)
-                                                    <x-bs-admin::badge color="warning" soft pill><x-bs-admin::icon name="ri-error-warning" />{{ __('admin.aic.no_eval') }}</x-bs-admin::badge>
-                                                @else
-                                                    <span>{{ __('admin.aic.quality') }} <b class="text-text-strong">{{ intdiv($step['eval']->score_bp, 100) }}/100</b></span>
-                                                    <span>{{ __('admin.aic.each_call') }} <b class="text-text-strong">{{ AiMoney::usd($step['eval']->cost_micro_usd) }}</b></span>
-                                                    @if ($step['eval']->latency_p50_ms !== null)
-                                                        <span>{{ __('admin.aic.wait') }} <b class="text-text-strong">{{ __('admin.aic.seconds', ['n' => AiMoney::exact(intdiv($step['eval']->latency_p50_ms + 50, 100) * 100_000)]) }}</b></span>
+                            @php $route = $catalog->route($job); @endphp
+                            @if ($route === [])
+                                <p class="{{ $sub }} p-4">{{ __('admin.aic.route_none') }}</p>
+                            @else
+                                <ol class="m-0 flex list-none flex-col gap-2 p-4">
+                                    @foreach ($route as $i => $step)
+                                        <li @class(['flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-md border px-2.5 py-2', 'border-primary-text' => $i === 0, 'border-border' => $i > 0])>
+                                            <span @class(['min-w-18 text-caption font-semibold', 'text-primary-text' => $i === 0, 'text-text-muted' => $i > 0])>{{ $i === 0 ? __('admin.aic.main') : __('admin.aic.fallback', ['n' => $i]) }}</span>
+                                            <div class="min-w-0 flex-[1_1_11.25rem]">
+                                                <b class="block text-text-strong [overflow-wrap:anywhere]">{{ $step['runs'] ? $step['model'] : __('admin.aic.cannot_run', ['model' => $step['model']]) }}</b>
+                                                <span class="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1 text-caption text-text-muted">{{ $step['provider'] }}
+                                                    @if ($step['eval'] === null)
+                                                        <x-bs-admin::badge color="warning" soft pill><x-bs-admin::icon name="ri-error-warning" />{{ __('admin.aic.no_eval') }}</x-bs-admin::badge>
+                                                    @else
+                                                        <span>{{ __('admin.aic.quality') }} <b class="text-text-strong">{{ intdiv($step['eval']->score_bp, 100) }}/100</b></span>
+                                                        <span>{{ __('admin.aic.each_call') }} <b class="text-text-strong">{{ AiMoney::usd($step['eval']->cost_micro_usd) }}</b></span>
+                                                        @if ($step['eval']->latency_p50_ms !== null)
+                                                            <span>{{ __('admin.aic.wait') }} <b class="text-text-strong">{{ __('admin.aic.seconds', ['n' => AiMoney::exact(intdiv($step['eval']->latency_p50_ms + 50, 100) * 100_000)]) }}</b></span>
+                                                        @endif
                                                     @endif
-                                                @endif
-                                            </span>
-                                        </div>
-                                    </li>
-                                @endforeach
-                            </ol>
+                                                </span>
+                                            </div>
+                                        </li>
+                                    @endforeach
+                                </ol>
+                            @endif
                         </section>
                     @endforeach
                 </div>

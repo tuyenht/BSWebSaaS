@@ -252,6 +252,10 @@ it('says nothing about routes while none is entered, and that every job has one 
 
     expect($attention())->toBe([]);
     aicScreen($this->admin)->assertSee(__('admin.aic.attention_none'))->assertDontSee(__('admin.aic.attention_none_routes'));
+    // the overview says a month without cost is one, and the routes tab names the state of each of the six jobs
+    aicScreen($this->admin)->assertSee(__('admin.aic.split_none'));
+    $routes = aicScreen($this->admin, 'routes')->html();
+    expect(substr_count($routes, __('admin.aic.route_none')))->toBe(count(AiConsoleData::JOBS));
 
     // every task on two running providers
     AiProvider::query()->update(['status' => 'active']);
