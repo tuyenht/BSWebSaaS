@@ -247,7 +247,7 @@ it('keeps a paused website paused for any other member, and shows them the pause
 
     $html = $this->actingAs($editor)->get('http://a.test/admin')->assertForbidden()->getContent();
 
-    expect($html)->toContain('data-te-page="suspended"');
+    expect($html)->toContain('data-te-page="paused-member"');
 
     expect(idleRow(1))->toBe(['status' => 'paused', 'seen' => null])
         ->and(idleAudit())->toBe([]);
