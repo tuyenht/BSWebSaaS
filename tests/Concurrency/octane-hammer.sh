@@ -9,7 +9,7 @@
 # A third leg takes a permission away from another process once every worker has loaded the
 # permissions: no worker may still let it through (STALE).
 # A fourth leg suspends one of two websites whose sign-in page is open in a browser: from then on that tab's
-# Livewire updates are refused on every worker, between updates of the same page on the website still open.
+# Livewire updates are refused on every worker, and those of the website still open go on.
 #
 # Run on-demand inside the app container (NOT part of the default CI suite, which
 # runs against Postgres directly in one process):
@@ -171,9 +171,9 @@ if [[ -s "${STALE}" ]]; then
 fi
 
 echo "▶ open tabs: one of two websites is suspended while its sign-in page is open in a browser…"
-# Livewire judges the page an update came from, and skips that for a component of the same page as the one
-# before it. The two tabs are the same page of two websites, so a worker that kept that memory from one request
-# to the next would let the closed website's tab through after an update of the open one.
+# Livewire judges the page an update came from, and skips that for a component of the same page of the same
+# website as the one before it. A worker that kept that memory from one request to the next would let the tab
+# through after the suspension, so the last update every worker serves before it is one of that very tab.
 OPENTAB="$(mktemp)"
 export OPENTAB
 for host in anvinh.platform.test other.platform.test; do
@@ -205,13 +205,12 @@ seq 1 "${REQUESTS}" | xargs -P "${CONCURRENCY}" -I{} bash -c '
     if (( {} % 2 == 0 )); then tab_probe {} anvinh 200 "${FAILS}"
     else                       tab_probe {} other  200 "${FAILS}"; fi
 '
+seq 1 "${REQUESTS}" | xargs -P "${CONCURRENCY}" -I{} bash -c 'tab_probe {} other 200 "${FAILS}"'
 quietly php artisan tinker --execute '
 DB::connection("pgsql_admin")->update("update sites set status = ? where id = (select site_id from domains where hostname = ?)", ["suspended", "other.platform.test"]);
 '
-seq 1 "${REQUESTS}" | xargs -P "${CONCURRENCY}" -I{} bash -c '
-    if (( {} % 2 == 0 )); then tab_probe {} anvinh 200 "${FAILS}"
-    else                       tab_probe {} other  403 "${OPENTAB}"; fi
-'
+seq 1 "${REQUESTS}" | xargs -P "${CONCURRENCY}" -I{} bash -c 'tab_probe {} other 403 "${OPENTAB}"'
+seq 1 "${REQUESTS}" | xargs -P "${CONCURRENCY}" -I{} bash -c 'tab_probe {} anvinh 200 "${FAILS}"'
 if [[ -s "${OPENTAB}" ]]; then
     echo "❌ OPEN TAB: $(wc -l <"${OPENTAB}") update(s) of a suspended website were not refused:"
     head -5 "${OPENTAB}"
@@ -231,4 +230,4 @@ fi
 
 echo "✅ No tenant leak across ${REQUESTS} storefront + ${REQUESTS} support-session admin requests, interleaved on a real Octane worker pool."
 echo "✅ A permission taken away by another process was refused on all ${REQUESTS} following requests, on every worker."
-echo "✅ The open tab of a suspended website was refused on every worker, between $((REQUESTS / 2)) updates of the same page on an open one."
+echo "✅ The open tab of a suspended website was refused in all ${REQUESTS} updates, on every worker; the same page of a website still open went on working."
