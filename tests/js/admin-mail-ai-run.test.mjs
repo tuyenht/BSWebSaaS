@@ -12,7 +12,7 @@ assert.ok(start > 0 && end > start, 'the run\'s x-data literal is in the view');
 const texts = {
     failed: 'FAILED', lost: 'LOST', done: 'DONE :count :words :left', unsaved: 'UNSAVED', busy: 'BUSY', run: 'RUN :done/:total',
     stopped: 'STOPPED :done :words', stoppedNone: 'STOPPED NONE', stoppedHalf: 'HALF :name (:langs) :words', stoppedMore: 'MORE :done :name (:langs) :words',
-    resDone: 'SAVED :count :words', resMissing: 'MISSING :count', resLost: 'CUT :count',
+    resDone: 'SAVED :count :words', resHalf: 'ONLY :name (:langs) :words', resPart: 'HAS :name (:langs)', resMissing: 'MISSING :count', resLost: 'CUT :count',
 };
 const raw = view.slice(start + 'x-data="'.length, end + 2);
 const literal = raw.replace(/\{\{\s*\\Illuminate\\Support\\Js::from\([\s\S]*?\)\s*\}\}/, JSON.stringify(texts))
@@ -32,7 +32,7 @@ const planOf = (list) => async () => ({ ok: true, message: '', jobs: list, words
 const saved = (words = 5, left = 90) => ({ ok: true, stop: false, message: '', words, left });
 const refused = (message, stop = false) => ({ ok: false, stop, message, words: 0, left: null });
 
-function build({ plan = planOf(jobs), part, document = { activeElement: null, body: {} }, root = { querySelector: () => null } }) {
+function build({ plan = planOf(jobs), part, document = { activeElement: null, body: {} }, root = { querySelector: () => null }, window = {} }) {
     const calls = [];
     const toasts = [];
     const shown = [];
@@ -45,7 +45,7 @@ function build({ plan = planOf(jobs), part, document = { activeElement: null, bo
         $refresh: async () => {},
     };
     const c = new Function('$wire', '$root', '$dispatch', '$nextTick', 'document', 'window', `return ${literal}`)(
-        wire, root, (name, detail) => toasts.push(detail), (then) => then(), document, {},
+        wire, root, (name, detail) => toasts.push(detail), (then) => then(), document, window,
     );
 
     return { c, calls, shown, toasts };
@@ -91,7 +91,15 @@ test('a part whose answer never came ends the run without saying that nothing wa
     });
     assert.deepEqual(calls, ['contact/en', 'contact/ja'], 'nothing more is sent');
     assert.equal(shown.length, 1, 'what was written is drawn again');
-    assert.deepEqual(panel, { kind: 'err', title: 'CUT 1', lines: ['LOST'] });
+    assert.deepEqual(panel, { kind: 'err', title: 'HAS Contact (English)', lines: ['LOST'] }, 'a template that misses a part is named, not counted as done');
+});
+
+test('a connection lost counts the templates that are done, and names the one it left in part', async () => {
+    const { panel } = await run({
+        plan: planOf([jobs[2], jobs[0], jobs[1]]),
+        part: async (key, lang) => { if (lang === 'ja') throw new Error('the connection dropped'); return saved(); },
+    });
+    assert.deepEqual(panel, { kind: 'err', title: 'CUT 1 HAS Contact (English)', lines: ['LOST'] });
 });
 
 test('a connection lost on the first part names no count, and keeps the earlier refusals', async () => {
@@ -113,7 +121,28 @@ test('a part that was refused is named and the next one still runs, until one sa
         part: async (key, lang) => (lang === 'ja' ? refused('REFUSED') : key === 'team_invite' ? refused('STOP', true) : saved()),
     });
     assert.deepEqual(calls, ['contact/en', 'contact/ja', 'team_invite/en']);
-    assert.deepEqual(panel, { kind: 'warn', title: 'SAVED 1 5 MISSING 2', lines: ['REFUSED', 'Invitation: STOP'] });
+    assert.deepEqual(panel, { kind: 'warn', title: 'ONLY Contact (English) 5 MISSING 1', lines: ['REFUSED', 'Invitation: STOP'] });
+});
+
+test('a template with one language kept and another refused is never counted as done nor as without a translation', async () => {
+    const refuseJa = async (key, lang) => (lang === 'ja' ? refused('REFUSED') : saved());
+    const whole = await run({ part: refuseJa });
+    assert.deepEqual(whole.panel, { kind: 'warn', title: 'SAVED 1 10 HAS Contact (English)', lines: ['REFUSED'] });
+
+    const two = await run({ plan: planOf([...jobs, { key: 'team_invite', lang: 'ja' }]), part: refuseJa });
+    assert.deepEqual(two.panel, { kind: 'warn', title: 'ONLY Contact (English) 10 HAS Invitation (English)', lines: ['REFUSED', 'REFUSED'] });
+
+    const stopped = await stopAt(2, refuseJa);
+    assert.deepEqual(stopped.calls, ['contact/en', 'contact/ja']);
+    assert.deepEqual(stopped.panel, { kind: 'warn', title: 'HALF Contact (English) 5', lines: ['REFUSED'] });
+});
+
+test('a template somebody else wrote meanwhile is told by its line, not counted as without a translation', async () => {
+    const changed = { ...refused('CHANGED'), changed: true };
+    const only = await run({ plan: planOf([jobs[2]]), part: async () => changed });
+    assert.deepEqual(only.panel, { kind: 'warn', title: '', lines: ['CHANGED'] });
+    const other = await run({ part: async (key) => (key === 'contact' ? changed : refused('REFUSED')) });
+    assert.deepEqual(other.panel, { kind: 'warn', title: 'MISSING 1', lines: ['CHANGED', 'CHANGED', 'REFUSED'] });
 });
 
 test('an answer that ends the run names every template left without a translation, the ones never sent too', async () => {
@@ -181,6 +210,21 @@ test('a stop pressed during the last part is a finished run', async () => {
     assert.equal(toast.text, 'DONE 2 1.800 2.000');
 });
 
+test('an unsaved edit in the open template starts nothing and says so as an error', async () => {
+    const editor = {};
+    const root = { querySelector: (selector) => (selector === '[data-mt-editor]' ? editor : null) };
+    let asked = 0;
+    const { c, calls, toasts } = build({
+        plan: async () => { asked++; return { ok: false, message: 'ASKED', jobs: [] }; },
+        part: async () => saved(), root, window: { Alpine: { $data: (el) => ({ dirty: el === editor }) } },
+    });
+    await c.aiRun('contact', 'en');
+    assert.equal(asked, 0);
+    assert.deepEqual(calls, []);
+    assert.equal(c.aiBusy, false);
+    assert.deepEqual(toasts, [{ text: 'UNSAVED', icon: 'error', stay: true, close: 'Close' }]);
+});
+
 test('a second press while a run goes on starts nothing', async () => {
     const { c, calls, toasts } = build({ part: async () => saved() });
     await Promise.all([c.aiRun(null, null), c.aiRun(null, null)]);
@@ -196,6 +240,12 @@ test('the keyboard follows the button to «Dừng» and back, and is left alone 
     await own.c.aiRun(null, null);
     await drawn();
     assert.deepEqual(focused.splice(0), ['[data-mt-ai-stop]', '[data-mt-ai]']);
+    // the run began on the list and ends while a template without the button is open
+    const bare = { querySelector: (selector) => (['[data-mt-editor]', '[data-mt-ai]'].includes(selector) ? null : { focus: () => focused.push(selector) }) };
+    const left = build({ part: async () => saved(), root: bare, document: { activeElement: { closest: (selector) => (selector.includes('[data-mt-ai-run]') ? {} : null) }, body: {} } });
+    await left.c.aiRun(null, null);
+    await drawn();
+    assert.deepEqual(focused.splice(0), ['[data-mt-ai-stop]', '[data-mt-back]']);
     const other = build({ part: async () => saved(), root, document: { activeElement: { closest: () => null }, body: {} } });
     await other.c.aiRun(null, null);
     await drawn();

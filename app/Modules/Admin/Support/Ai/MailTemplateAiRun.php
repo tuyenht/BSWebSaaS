@@ -50,7 +50,7 @@ use Throwable;
  * Runs in the current site's tenant context. Holds no state.
  *
  * @phpstan-type Texts array{subject: string, body: string}
- * @phpstan-type Result array{ok: bool, stop: bool, message: string, words: int, left: int|null}
+ * @phpstan-type Result array{ok: bool, stop: bool, message: string, words: int, left: int|null, changed?: bool}
  */
 final readonly class MailTemplateAiRun
 {
@@ -89,18 +89,20 @@ final readonly class MailTemplateAiRun
 
     /**
      * One part. `stop`: the next part would be refused or fail the same way, so the run ends here.
+     * `changed`: someone wrote the source or this very copy meanwhile, so the language may have its copy.
      *
      * @return Result
      */
     public function run(string $key, string $to): array
     {
         $names = ['name' => Cast::string(__('admin.mt_n_'.$key)), 'lang' => Cast::string(Locales::label($to))];
+        $changed = Cast::string(__('admin.mt_ai_changed', $names));
         if (! AiGateway::enabled(AiTask::Translate)) {
             return self::stop(__('entries.ai.off'));
         }
         $source = $this->sources([$key])[$key] ?? null;
         if ($source === null || MailTemplateCopies::read($key)->has($key, $to)) {
-            return self::skip(__('admin.mt_ai_changed', $names));
+            return self::skip($changed, true);
         }
         ['ships' => $ships, 'send' => $send] = $this->parts($key, $source, $to);
         if ($send === []) {
@@ -108,7 +110,7 @@ final readonly class MailTemplateAiRun
 
             return $kept
                 ? ['ok' => true, 'stop' => false, 'message' => '', 'words' => 0, 'left' => $this->quota->state()['left']]
-                : self::skip(__('admin.mt_ai_changed', $names));
+                : self::skip($changed, true);
         }
 
         $units = self::count($send);
@@ -138,7 +140,7 @@ final readonly class MailTemplateAiRun
         try {
             // read again under the lock: a part that wrote this copy lets the lock go only after its commit
             if (! $this->still($key, $to, $source)) {
-                return self::skip(__('admin.mt_ai_changed', $names));
+                return self::skip($changed, true);
             }
             $held = $this->ai->reserve($slot, $units, $state['limit']);
             if ($held !== true) {
@@ -174,9 +176,9 @@ final readonly class MailTemplateAiRun
                 return self::skip(__('admin.mt_ai_same', $names));
             }
             // the copy and its charge in one savepoint: neither is ever kept without the other
-            $used = DB::transaction(function () use ($key, $to, $source, $texts, $slot, $units, $names): int {
+            $used = DB::transaction(function () use ($key, $to, $source, $texts, $slot, $units, $changed): int {
                 if (! $this->write($key, $to, $source, $texts, true)) {
-                    throw new AiWriteRefused(Cast::string(__('admin.mt_ai_changed', $names)));
+                    throw new AiWriteRefused($changed);
                 }
 
                 return $this->ai->settle($slot, 'ok', $units)
@@ -188,7 +190,7 @@ final readonly class MailTemplateAiRun
             $slot->unsettled();
             $this->spent($slot, 'skipped', 'refused');
 
-            return self::skip($e->getMessage());
+            return self::skip($e->getMessage(), $e->getMessage() === $changed);
         } catch (Throwable $e) {
             $slot->unsettled();
             if ($reached) {
@@ -415,8 +417,8 @@ final readonly class MailTemplateAiRun
     }
 
     /** @return Result */
-    private static function skip(mixed $message): array
+    private static function skip(mixed $message, bool $changed = false): array
     {
-        return ['ok' => false, 'stop' => false, 'message' => Cast::string($message), 'words' => 0, 'left' => null];
+        return ['ok' => false, 'stop' => false, 'message' => Cast::string($message), 'words' => 0, 'left' => null, 'changed' => $changed];
     }
 }

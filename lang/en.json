@@ -1216,6 +1216,8 @@
     "admin.mt_ai_stopped_half": "Stopped — “:name” only has its :langs version so far; only its :words AI words were used. Outgoing emails use the translation right away, so please read it.",
     "admin.mt_ai_stopped_more": "Stopped — finished templates kept: :done, and the :langs version of “:name”; only their :words AI words were used. Outgoing emails use the translation right away, so please read it.",
     "admin.mt_ai_res_done": "Templates translated: :count — :words AI words used. Outgoing emails use the translation right away, so please read it.",
+    "admin.mt_ai_res_half": "“:name” only has its :langs version so far — :words AI words used. Outgoing emails use the translation right away, so please read it.",
+    "admin.mt_ai_res_part": "“:name” has its :langs version.",
     "admin.mt_ai_res_missing": "Templates still without a translation: :count",
     "admin.mt_ai_res_lost": "Templates translated: :count, then the connection was lost.",
     "admin.mt_ai_mark_tip": "The :lang version was translated by AI and nobody has saved it since. This mark goes away when you save this template.",

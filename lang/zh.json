@@ -1216,6 +1216,8 @@
     "admin.mt_ai_stopped_half": "已停止 — “:name”目前只有:langs版本，只扣除这部分的 :words 个 AI 字数。发出的邮件会立即使用译文，请您检查一遍。",
     "admin.mt_ai_stopped_more": "已停止 — 保留 :done 个已翻译完成的模板以及“:name”的:langs版本，只扣除这部分的 :words 个 AI 字数。发出的邮件会立即使用译文，请您检查一遍。",
     "admin.mt_ai_res_done": "已翻译 :count 个模板 — 消耗 :words 个 AI 字数。发出的邮件会立即使用译文，请您检查一遍。",
+    "admin.mt_ai_res_half": "“:name”目前只有:langs版本 — 消耗 :words 个 AI 字数。发出的邮件会立即使用译文，请您检查一遍。",
+    "admin.mt_ai_res_part": "“:name”已有:langs版本。",
     "admin.mt_ai_res_missing": "还没有译文的模板：:count 个",
     "admin.mt_ai_res_lost": "已翻译 :count 个模板，随后连接中断。",
     "admin.mt_ai_mark_tip": ":lang版本由 AI 翻译，之后还没有人保存过。您保存此模板后，此标记会消失。",

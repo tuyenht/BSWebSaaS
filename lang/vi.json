@@ -1216,6 +1216,8 @@
     "admin.mt_ai_stopped_half": "Đã dừng — mẫu «:name» mới có bản :langs, chỉ trừ :words từ AI cho phần đó. Thư gửi đi dùng bản dịch ngay, nên hãy đọc lại.",
     "admin.mt_ai_stopped_more": "Đã dừng — giữ :done mẫu đã dịch xong và bản :langs của mẫu «:name», chỉ trừ :words từ AI cho phần đó. Thư gửi đi dùng bản dịch ngay, nên hãy đọc lại.",
     "admin.mt_ai_res_done": "Đã dịch :count mẫu — dùng :words từ AI. Thư gửi đi dùng bản dịch ngay, nên hãy đọc lại.",
+    "admin.mt_ai_res_half": "Mẫu «:name» mới có bản :langs — dùng :words từ AI. Thư gửi đi dùng bản dịch ngay, nên hãy đọc lại.",
+    "admin.mt_ai_res_part": "Mẫu «:name» đã có bản :langs.",
     "admin.mt_ai_res_missing": ":count mẫu chưa có bản dịch:",
     "admin.mt_ai_res_lost": "Đã dịch :count mẫu, rồi mất kết nối.",
     "admin.mt_ai_mark_tip": "Bản :lang do AI dịch, chưa ai lưu lại. Mất dấu khi bạn lưu mẫu này.",

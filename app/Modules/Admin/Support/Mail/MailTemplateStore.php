@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Support\Mail;
 use App\Modules\Admin\Models\MailTemplate;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\EdgeCachePause;
 use App\Modules\Tenancy\Context\CurrentSite;
 
 /**
@@ -81,7 +82,7 @@ final class MailTemplateStore
     /** A switch: the template goes on the website's off list, or comes off it. */
     public function setOff(string $key, bool $off): void
     {
-        $this->settings->change('email', 'templates', static function (?array $value) use ($key, $off): array {
+        $this->change(static function (?array $value) use ($key, $off): array {
             $list = array_values(array_filter(Cast::arr($value['off'] ?? null), static fn (mixed $k): bool => is_string($k) && $k !== $key && MailTemplateCatalog::switchable($k)));
             if ($off) {
                 $list[] = $key;
@@ -89,7 +90,6 @@ final class MailTemplateStore
 
             return [...($value ?? []), 'off' => $list];
         });
-        app(MailTemplates::class)->forgetFlags();
     }
 
     /** The copy in this language was written by an AI ($ai), or by someone. */
@@ -113,12 +113,23 @@ final class MailTemplateStore
      */
     private function keepMarks(callable $change): void
     {
-        $written = $this->settings->change('email', 'templates', static function (?array $value) use ($change): ?array {
+        $this->change(static function (?array $value) use ($change): ?array {
             $before = MailTemplates::marks($value);
             $after = $change($before);
 
             return $after === $before ? null : [...($value ?? []), 'ai' => $after];
         });
+    }
+
+    /**
+     * Every write of the setting. Only the admin and the mailer read it: no page a visitor sees changes, so
+     * nothing is purged at the edge (site_settings is a public table to the purge hook).
+     *
+     * @param  callable(array<string, mixed>|null): (array<string, mixed>|null)  $change
+     */
+    private function change(callable $change): void
+    {
+        $written = app(EdgeCachePause::class)->during(fn (): ?array => $this->settings->change('email', 'templates', $change));
         if ($written !== null) {
             app(MailTemplates::class)->forgetFlags();
         }

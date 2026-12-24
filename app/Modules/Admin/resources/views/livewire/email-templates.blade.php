@@ -24,10 +24,12 @@
         .($done ? 'border border-success-text/35 bg-success-soft text-success-text' : 'border border-dashed border-text-faint bg-surface text-text-muted');
 @endphp
 {{-- The AI run (Concerns\TranslatesMailTemplates) lives on the root, so it goes on when the editor opens or
-     closes: the plan, then one part after another (a template in one language each), then the stored text drawn.
+     closes: the plan, then one part after another (a template in one language each), then the stored text drawn. How
+     far it is, «Dừng» and what came of it are drawn here once (partials/mail-ai-run), whatever template is open.
      «Dừng» sends no further part; the one in flight is answered, counted and charged first. A run that saved all it
      sent, or was stopped, says so in a message that stays until closed; parts that were not saved are named in the
-     panel instead (partials/mail-ai-result). A part whose answer never came may have been written and charged: the
+     panel instead. A template is done when all the run was to write of it is kept: one that misses a part is
+     named with the languages it has. A part whose answer never came may have been written and charged: the
      panel says so, and the run ends. The words are the ones the server answered. --}}
 <div class="flex flex-col gap-3.5" x-data="{
     aiBusy: false, aiStop: false, aiDone: 0, aiTotal: 0, aiRes: null,
@@ -35,7 +37,7 @@
         'failed' => __('entries.ai.err_failed'), 'lost' => __('admin.mt_ai_no_reply'), 'done' => __('admin.mt_ai_done'), 'unsaved' => __('entries.ai.err_unsaved'),
         'busy' => __('entries.ai.busy'), 'run' => __('admin.mt_ai_run'),
         'stopped' => __('admin.mt_ai_stopped'), 'stoppedNone' => __('admin.mt_ai_stopped_none'), 'stoppedHalf' => __('admin.mt_ai_stopped_half'), 'stoppedMore' => __('admin.mt_ai_stopped_more'),
-        'resDone' => __('admin.mt_ai_res_done'), 'resMissing' => __('admin.mt_ai_res_missing'), 'resLost' => __('admin.mt_ai_res_lost'),
+        'resDone' => __('admin.mt_ai_res_done'), 'resHalf' => __('admin.mt_ai_res_half'), 'resPart' => __('admin.mt_ai_res_part'), 'resMissing' => __('admin.mt_ai_res_missing'), 'resLost' => __('admin.mt_ai_res_lost'),
     ]) }},
     {{-- the result stays until closed too: it says the mails use the translation at once, and a phone shows that nowhere else --}}
     aiToast(text, error) { $dispatch('bs-toast', { text, icon: error ? 'error' : undefined, stay: true, close: {{ \Illuminate\Support\Js::from(__('admin.close')) }} }) },
@@ -45,25 +47,33 @@
     aiDirty() { const el = $root.querySelector('[data-mt-editor]'); return el ? !! window.Alpine.$data(el).dirty : false },
     {{-- the button and the run row take each other's place: the keyboard goes along, unless it is elsewhere on the page.
          x-show draws an element on the next frame (a timer in a tab out of sight), so the focus waits for the same --}}
-    aiFocus(selector) {
+    aiFocus(...selectors) {
         const at = document.activeElement;
-        if (at && at !== document.body && ! at.closest('[data-mt-ai-box], [data-mt-ai-result]')) return;
-        $nextTick(() => (document.visibilityState === 'visible' ? requestAnimationFrame : setTimeout)(() => $root.querySelector(selector)?.focus({ preventScroll: true })));
+        if (at && at !== document.body && ! at.closest('[data-mt-ai-box], [data-mt-ai-run], [data-mt-ai-result]')) return;
+        $nextTick(() => (document.visibilityState === 'visible' ? requestAnimationFrame : setTimeout)(() => selectors.map((s) => $root.querySelector(s)).find(Boolean)?.focus({ preventScroll: true })));
     },
-    aiClose() { this.aiFocus('[data-mt-ai]'); this.aiRes = null },
-    aiStopped(kept, words, cut, plan) {
-        const half = cut && kept[cut], done = Object.keys(kept).length - (half ? 1 : 0);
-        if (! done && ! half) return this.aiTexts.stoppedNone;
-        return this.aiFill(half ? (done ? this.aiTexts.stoppedMore : this.aiTexts.stoppedHalf) : this.aiTexts.stopped, {
-            done, words: this.aiNum(words), name: half && (plan.names?.[cut] ?? cut), langs: half && half.map((code) => plan.langs?.[code] ?? code).join(', '),
-        });
+    {{-- a template with no translate button takes the keyboard to its way back --}}
+    aiBack() { this.aiFocus('[data-mt-ai]', '[data-mt-back]') },
+    aiClose() { this.aiBack(); this.aiRes = null },
+    {{-- what was kept: how many templates are done and the words, then each one kept in part (`open`: the templates
+         that miss a part), the first of them in the same sentence where that sentence can name it --}}
+    aiTold(how, kept, open, words, plan) {
+        const t = this.aiTexts, keys = Object.keys(kept), done = keys.filter((k) => ! open.has(k)).length;
+        const parts = keys.filter((k) => open.has(k)).map((k) => ({ name: plan.names?.[k] ?? k, langs: kept[k].map((code) => plan.langs?.[code] ?? code).join(', ') }));
+        const lead = {
+            stopped: parts.length ? (done ? t.stoppedMore : t.stoppedHalf) : (done ? t.stopped : t.stoppedNone),
+            ended: done ? t.resDone : (parts.length ? t.resHalf : ''),
+            lost: done ? t.resLost : '',
+        }[how];
+        const first = lead.includes(':name') ? parts.shift() : {};
+        return [this.aiFill(lead, { done, count: done, words: this.aiNum(words), ...first }), ...parts.map((part) => this.aiFill(t.resPart, part))].filter(Boolean).join(' ');
     },
     async aiRun(key, lang) {
         if (this.aiBusy) return;
         if (this.aiDirty()) { this.aiToast(this.aiTexts.unsaved, true); return }
         Object.assign(this, { aiBusy: true, aiStop: false, aiDone: 0, aiTotal: 0, aiRes: null });
         this.aiFocus('[data-mt-ai-stop]');
-        const at = $wire.lang, filled = [], kept = {}, missed = new Set(), lines = [];
+        const at = $wire.lang, filled = [], kept = {}, missed = new Set(), changed = new Set(), lines = [];
         let words = 0, left = 0, plan = null, lost = false, ended = false, i = 0;
         try { plan = await $wire.aiPlan(key, lang) } catch (e) {}
         const jobs = plan && plan.ok ? plan.jobs : [];
@@ -79,30 +89,32 @@
                 {{-- the answer that ends the run holds for the parts never sent too, and names no template itself --}}
                 const out = [...new Set((part.stop ? jobs.slice(i) : [job]).map((j) => j.key))];
                 out.forEach((k) => missed.add(k));
+                if (part.changed) changed.add(job.key);
                 lines.push(part.stop ? out.map((k) => plan.names?.[k] ?? k).join(', ') + ': ' + part.message : part.message);
                 ended = part.stop;
             }
             if (jobs[i + 1]?.key !== job.key) this.aiDone++;
         }
-        const stopped = this.aiStop && ! ended && i < jobs.length, count = Object.keys(kept).length;
+        const stopped = this.aiStop && ! ended && i < jobs.length;
+        const open = new Set([...missed, ...jobs.slice(i).map((job) => job.key)]);
         const show = key !== null && $wire.editing === key && $wire.lang === at && filled.length && ! filled.includes(at) ? filled[0] : null;
         try { await (this.aiDirty() ? $wire.$refresh() : $wire.aiShow(show)) } catch (e) {}
-        const numbers = { count, words: this.aiNum(words), left: this.aiNum(left) };
-        const told = stopped ? this.aiStopped(kept, words, i > 0 && jobs[i - 1].key === jobs[i].key ? jobs[i].key : null, plan) : null;
         this.aiBusy = false;
-        this.aiFocus('[data-mt-ai]');
+        this.aiBack();
         if (! plan || ! plan.ok) {
             this.aiToast(plan ? plan.message : this.aiTexts.failed, true);
         } else if (lost) {
-            this.aiRes = { kind: 'err', title: count ? this.aiFill(this.aiTexts.resLost, numbers) : '', lines: [...lines, this.aiTexts.lost] };
+            this.aiRes = { kind: 'err', title: this.aiTold('lost', kept, open, words, plan), lines: [...lines, this.aiTexts.lost] };
         } else if (missed.size) {
-            const lead = told ?? (count ? this.aiFill(this.aiTexts.resDone, numbers) : '');
-            this.aiRes = { kind: 'warn', title: [lead, this.aiFill(this.aiTexts.resMissing, { count: missed.size })].filter(Boolean).join(' '), lines };
+            {{-- counted as without a translation: nothing of it kept, and nobody else wrote it meanwhile --}}
+            const none = [...missed].filter((k) => ! kept[k] && ! changed.has(k)).length;
+            this.aiRes = { kind: 'warn', title: [this.aiTold(stopped ? 'stopped' : 'ended', kept, open, words, plan), none ? this.aiFill(this.aiTexts.resMissing, { count: none }) : ''].filter(Boolean).join(' '), lines };
         } else {
-            this.aiToast(told ?? this.aiFill(this.aiTexts.done, numbers), false);
+            this.aiToast(stopped ? this.aiTold('stopped', kept, open, words, plan) : this.aiFill(this.aiTexts.done, { count: Object.keys(kept).length, words: this.aiNum(words), left: this.aiNum(left) }), false);
         }
     },
 }">
+    @include('admin::livewire.partials.mail-ai-run')
     @if ($editor === null)
         {{-- The list --}}
         <section class="{{ $card }} overflow-hidden" aria-label="{{ __('admin.em_tab_tpl') }}" x-data="{
@@ -144,9 +156,6 @@
                     </div>
                 @endif
             </div>
-            @if ($ai !== null)
-                @include('admin::livewire.partials.mail-ai-result', ['gap' => 'mx-4 mt-3'])
-            @endif
 
             @if ($groups !== [])
                 <div x-show="! none()" class="grid grid-cols-[20px_minmax(0,1fr)_108px_152px] gap-3 border-t border-border bg-surface-muted px-[18px] pt-2 pb-[7px] @max-[35rem]:hidden" aria-hidden="true">
@@ -306,7 +315,7 @@
             {{-- Head: back, the template's name, its switch, «Về mẫu gốc», «Lưu mẫu» --}}
             <div class="flex flex-wrap items-center justify-between gap-3">
                 <div class="flex min-w-0 flex-wrap items-center gap-3">
-                    <button type="button" x-on:click="leave(() => $wire.close())" aria-label="{{ __('admin.mt_back') }}" title="{{ __('admin.mt_back') }}"
+                    <button type="button" data-mt-back x-on:click="leave(() => $wire.close())" aria-label="{{ __('admin.mt_back') }}" title="{{ __('admin.mt_back') }}"
                             class="hit-area inline-flex size-[34px] shrink-0 cursor-pointer items-center justify-center rounded-md border border-border-strong bg-surface text-text hover:bg-surface-hover {{ $focus }}">
                         <x-bs-admin::icon name="ri-arrow-left" class="{{ $sm }}" />
                     </button>
@@ -384,9 +393,6 @@
                     }]) data-mt-lang-note>
                         <x-bs-admin::icon :name="$editor['langNote']['icon']" class="{{ $xs }} mt-0.5" /><span class="min-w-0">{{ $editor['langNote']['text'] }}</span>
                     </p>
-                @endif
-                @if ($editor['ai'] !== null)
-                    @include('admin::livewire.partials.mail-ai-result', ['gap' => ''])
                 @endif
             @endif
             @if ($editor['fromDefault'])

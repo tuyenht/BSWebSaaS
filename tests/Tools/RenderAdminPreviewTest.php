@@ -924,6 +924,10 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         file_put_contents($dir.'/email-tpl-ai-result.html', $tplState($ready, 'aiBusy: false, aiStop: false, aiDone: 0, aiTotal: 0, aiRes: '.e((string) json_encode([
             'kind' => 'warn', 'title' => __('admin.mt_ai_res_done', ['count' => 6, 'words' => '720']).' '.__('admin.mt_ai_res_missing', ['count' => 2]), 'lines' => $lines,
         ], JSON_UNESCAPED_UNICODE)).','));
+        // the same row stands above a mail that has no translate button of its own
+        expect($tplEditor('email-tpl-ai-running-system', 'reset'))->toContain('data-mt-ai-stop')->not->toMatch('/\sdata-mt-ai(?=[\s=])/');
+        $opened = $dir.'/email-tpl-ai-running-system.html';
+        file_put_contents($opened, $tplState((string) file_get_contents($opened), 'aiBusy: true, aiStop: false, aiDone: 3, aiTotal: 8, aiRes: null,'));
         app(Tenancy::class)->enter(1, fn () => app(MailTemplateStore::class)->add('contact', 'en', 'Thank you {customer_name}', '<p>Hello {customer_name}, we received your message.</p>', true));
         $marked = $tplList();
         expect($marked)->toContain('data-mt-ai-mark');
@@ -2530,5 +2534,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 249);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 250);
 });

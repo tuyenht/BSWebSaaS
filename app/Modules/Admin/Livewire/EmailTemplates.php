@@ -466,7 +466,7 @@ final class EmailTemplates extends Component
             'languages' => $languages,
             'aiMark' => in_array($this->lang, $row['ai'], true),
             'ai' => $ai,
-            'langNote' => $this->langNote($progress, $this->lang, $ai),
+            'langNote' => $this->langNote($copies, $progress, $key, $this->lang, $ai),
             'langName' => Locales::label($this->lang),
             'defaultName' => Locales::label($default),
             'vars' => $vars,

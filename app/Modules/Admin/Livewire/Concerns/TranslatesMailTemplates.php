@@ -278,21 +278,23 @@ trait TranslatesMailTemplates
 
     /**
      * The note under a template's languages: the month's words when they are used up or few, else how far
-     * the open language is. Null where there is nothing to translate; while AI is off, the lines that
-     * say to press the button are left out (the button says why it is off).
+     * the open language is over the mails turned on. It agrees with the open template too: complete only
+     * when this one has the language, one more missing when this one is not among those counted, and no
+     * line that says to press the button while the button may not run (that one says why). Null where
+     * there is nothing to translate, or nothing true to say.
      *
      * @param  array<string, array{kind: 'src'|'ok'|'partial'|'empty', missing: int, title: string}>  $progress  the default first
-     * @param  array{quota: string|null, low: bool, out: bool, left: int}|null  $ai  the editor's button (aiEditorButton)
+     * @param  array{blocked: bool, quota: string|null, low: bool, out: bool, left: int}|null  $ai  the editor's button (aiEditorButton)
      * @return array{tone: 'danger'|'warning'|'success'|'plain', icon: string, text: string}|null
      */
-    private function langNote(array $progress, string $lang, ?array $ai): ?array
+    private function langNote(MailTemplateCopies $copies, array $progress, string $key, string $lang, ?array $ai): ?array
     {
         $open = $progress[$lang] ?? null;
         if ($ai === null || $open === null) {
             return null;
         }
         $name = Cast::string(Locales::label($lang));
-        if ($open['kind'] === 'ok' && ! $ai['low'] && ! $ai['out']) {
+        if ($open['kind'] === 'ok' && $copies->has($key, $lang) && ! $ai['low'] && ! $ai['out']) {
             return ['tone' => 'success', 'icon' => 'ri-checkbox-circle', 'text' => Cast::string(__('admin.mt_ln_ok', ['lang' => $name]))];
         }
         if ($ai['quota'] === null) {
@@ -304,11 +306,17 @@ trait TranslatesMailTemplates
         if ($ai['low']) {
             return ['tone' => 'warning', 'icon' => 'ri-flashlight', 'text' => Cast::string(__('admin.mt_ln_low', ['left' => number_format($ai['left'], 0, ',', '.')]))];
         }
+        if ($ai['blocked']) {
+            return null;
+        }
+        // the button may run, so another language than the source is missing from the open template
         if ($open['kind'] === 'empty') {
             return ['tone' => 'warning', 'icon' => 'ri-translate-2', 'text' => Cast::string(__('admin.mt_ln_empty', ['lang' => $name, 'source' => Locales::label((string) array_key_first($progress))]))];
         }
-        if ($open['kind'] === 'partial') {
-            return ['tone' => 'warning', 'icon' => 'ri-error-warning', 'text' => Cast::string(__('admin.mt_ln_partial', ['count' => $open['missing'], 'lang' => $name]))];
+        if ($open['kind'] !== 'src') {
+            $missing = $open['missing'] + (in_array($key, $this->aiCounted(), true) ? 0 : 1);
+
+            return ['tone' => 'warning', 'icon' => 'ri-error-warning', 'text' => Cast::string(__('admin.mt_ln_partial', ['count' => $missing, 'lang' => $name]))];
         }
         $short = count(array_filter($progress, static fn (array $p): bool => in_array($p['kind'], ['partial', 'empty'], true)));
 

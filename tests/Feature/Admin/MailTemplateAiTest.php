@@ -15,12 +15,14 @@ use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\TextTranslationAgent;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteProfile;
+use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Js;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
@@ -214,7 +216,7 @@ it('never replaces a copy someone wrote, before the run or while the AI works', 
         mtAiPut();
         mtAiPut('contact', 'ja', '手書き', '<p>手書き</p>');
         expect(mtAiReturned($c->call('aiPlan'))['jobs'])->toBe([['key' => 'contact', 'lang' => 'en']])
-            ->and(mtAiReturned($c->call('aiPart', 'contact', 'en')))->toMatchArray(['ok' => false, 'stop' => false, 'message' => mtAiSays('mt_ai_changed'), 'words' => 0])
+            ->and(mtAiReturned($c->call('aiPart', 'contact', 'en')))->toMatchArray(['ok' => false, 'stop' => false, 'message' => mtAiSays('mt_ai_changed'), 'words' => 0, 'changed' => true])
             ->and(mtAiCopy('contact', 'en')->subject)->toBe('Written by hand')
             ->and(mtAiCopy('contact', 'ja')->subject)->toBe('手書き')
             ->and(mtAiUsed())->toBe(0)
@@ -243,7 +245,7 @@ it('keeps and charges nothing when the translation lost a variable, a link or it
     mtAiOn(answer: $answer);
     mtAiOpen(function (Testable $c): void {
         mtAiPut();
-        expect(mtAiReturned($c->call('aiPart', 'contact', 'en')))->toMatchArray(['ok' => false, 'stop' => false, 'message' => mtAiSays('mt_ai_lost'), 'words' => 0])
+        expect(mtAiReturned($c->call('aiPart', 'contact', 'en')))->toMatchArray(['ok' => false, 'stop' => false, 'message' => mtAiSays('mt_ai_lost'), 'words' => 0, 'changed' => false])
             ->and(mtAiCopy('contact', 'en'))->toBeNull()
             ->and(mtAiUsed())->toBe(0)
             ->and(mtAiEvents())->toBe([['status' => 'skipped', 'error_code' => 'markup', 'units_charged' => 0]])
@@ -758,8 +760,11 @@ it('puts the reason under a button that is off, which stays pressable and sends 
             return $found[0];
         };
         $shown = '/<span id="mt-ai-tip" x-show="[^"]*" class="(?![^"]*sr-only)[^"]*">'.preg_quote(e($line), '/').'/';
-        expect($button($c->html()))->toContain('aria-disabled="true"')->toContain('aria-describedby="mt-ai-tip mt-ai-pv"')->toContain('x-on:click="aiToast(')
-            ->not->toContain('aiRun(')->not->toMatch('/\sdisabled(?=[\s=>])/')
+        expect($button($c->html()))->toContain('aria-disabled="true"')->toContain('aria-describedby="mt-ai-tip mt-ai-pv"')
+            ->and(preg_match('/ title="([^"]*)"/', $button($c->html()), $tip))->toBe(1)
+            // the whole call: the reason, told as an error
+            ->and(html_entity_decode($button($c->html()), ENT_QUOTES))->toContain('x-on:click="aiToast('.Js::from(html_entity_decode($tip[1], ENT_QUOTES)).', true)"')
+            ->and($button($c->html()))->not->toContain('aiRun(')->not->toMatch('/\sdisabled(?=[\s=>])/')
             ->and($c->html())->toMatch($shown);
 
         // in the editor the note under the languages says that the words are used up: not told twice
@@ -796,10 +801,12 @@ it('draws the note under the editor\'s languages: how far the open one is, else 
         mtAiPut('team_invite', 'vi', 'Mời bạn', '<p><a href="{accept_url}">Nhận</a></p>');
         mtAiPut('contact', 'en', 'Thanks', '<p>Thanks</p>');
         $c->call('open', 'contact')->assertSee(__('admin.mt_ln_src', ['code' => 'VI', 'count' => 2]).__('admin.mt_ln_src_miss', ['count' => 2]))
-            ->call('pickLang', 'en')->assertSee(__('admin.mt_ln_partial', ['count' => 1, 'lang' => $en]))
+            // the open mail has its English version: its button has nothing to do, so no line says to press it
+            ->call('pickLang', 'en')->assertSee('Mẫu này đã có đủ bản dịch')->assertDontSeeHtml('data-mt-lang-note')
             ->call('pickLang', 'ja')->assertSee(__('admin.mt_ln_empty', ['lang' => $ja, 'source' => Locales::label('vi')]));
+        $c->call('open', 'team_invite')->call('pickLang', 'en')->assertSee(__('admin.mt_ln_partial', ['count' => 1, 'lang' => $en]));
         mtAiPut('team_invite', 'en', 'Join', '<p><a href="{accept_url}">Accept</a></p>');
-        $c->call('pickLang', 'en')->assertSee(__('admin.mt_ln_ok', ['lang' => $en]));
+        $c->call('open', 'contact')->call('pickLang', 'en')->assertSee(__('admin.mt_ln_ok', ['lang' => $en]));
 
         // a mail only the website's own people get has one language: no note
         $c->call('open', 'ntf_contact')->assertDontSeeHtml('data-mt-lang-note');
@@ -811,6 +818,122 @@ it('draws the note under the editor\'s languages: how far the open one is, else 
             ->call('pickLang', 'ja')->assertDontSeeHtml('data-mt-lang-note')
             ->call('pickLang', 'en')->assertSee(__('admin.mt_ln_ok', ['lang' => Locales::label('en')]));
     }, $member);
+});
+
+it('never calls a language complete in a mail that lacks it, though every mail counted has it', function (): void {
+    mtAiOn(100000);
+    $member = mtAiMember();
+    mtAiOpen(function (Testable $c): void {
+        $en = Locales::label('en');
+        mtAiPut();
+        mtAiPut('contact', 'en', 'Thanks', '<p>Thanks</p>');
+        mtAiPut('welcome', 'vi', 'Chào', '<p>Chào</p>');   // a mail nothing sends yet is not among those counted
+        $c->call('open', 'welcome')->call('pickLang', 'en')->assertDontSee(__('admin.mt_ln_ok', ['lang' => $en]))
+            ->assertSee(__('admin.mt_ln_partial', ['count' => 1, 'lang' => $en]))->assertSeeHtml('x-on:click="aiRun(');
+        mtAiPut('team_invite', 'vi', 'Mời bạn', '<p><a href="{accept_url}">Nhận</a></p>');
+        $c->call('$refresh')->assertSee(__('admin.mt_ln_partial', ['count' => 2, 'lang' => $en]));
+        $c->call('open', 'contact')->call('pickLang', 'en')->assertDontSeeHtml('data-mt-lang-note');
+    }, $member);
+    config(['ai.providers.anthropic.key' => null]);
+    mtAiOpen(fn (Testable $c) => $c->call('open', 'welcome')->call('pickLang', 'en')->assertDontSeeHtml('data-mt-lang-note'), $member);
+});
+
+it('draws the run, its stop button and its outcome once, above the list and above whatever mail is open', function (?string $key, bool $button): void {
+    mtAiOn();
+    mtAiOpen(function (Testable $c) use ($key, $button): void {
+        mtAiPut();
+        $html = $key === null ? $c->call('$refresh')->html() : $c->call('open', $key)->html();
+        foreach (['data-mt-ai-run', 'data-mt-ai-stop', 'data-mt-ai-result="warn"', 'data-mt-ai-result="err"'] as $part) {
+            expect(preg_match_all('/<(?:div|button)\b(?:[^>"]|"[^"]*")*\s'.preg_quote($part, '/').'(?=[\s=>])/', $html, $found, PREG_OFFSET_CAPTURE))->toBe(1, $part);
+            $body = strpos($html, $key === null ? '<section' : 'data-bs-lazy="bsEmailTpl"');
+            expect($body)->toBeInt()->and($found[0][0][1])->toBeLessThan($body);
+        }
+        expect(preg_match('/\sdata-mt-ai(?=[\s=])/', $html))->toBe($button ? 1 : 0)
+            ->and(preg_match('/<button\b(?:[^>"]|"[^"]*")*\sdata-mt-back(?=[\s=])/', $html))->toBe($key === null ? 0 : 1);
+    });
+})->with([
+    'the list' => [null, true],
+    'a mail in several languages' => ['contact', true],
+    'a mail the platform words' => ['reset', false],
+    'a mail in one language' => ['ntf_contact', false],
+]);
+
+it('purges no page at the edge when a mail is switched, translated, saved or put back', function (): void {
+    mtAiOn();
+    $member = mtAiMember();
+    $edge = edgeCacheRecorder();
+    mtAiOpen(fn (Testable $c) => $c->call('toggle', 'contact'), $member);
+    mtAiOpen(fn () => mtAiPut(), $member);
+    mtAiOpen(fn (Testable $c) => expect(mtAiReturned($c->call('aiPart', 'contact', 'en'))['ok'])->toBeTrue()->and(mtAiMarks())->toBe(['contact' => ['en']]), $member);
+    mtAiOpen(fn () => mtAiPut('contact', 'en', 'Thanks', '<p>Thanks</p>'), $member);
+    mtAiOpen(function (): void {
+        expect(mtAiMarks())->toBe([])->and(app(MailTemplates::class)->isOff('contact'))->toBeTrue();
+        app(MailTemplateStore::class)->add('contact', 'ja', 'ありがとう', '<p>こんにちは</p>', true);
+    }, $member);
+    mtAiOpen(fn () => app(MailTemplateStore::class)->forget('contact'), $member);
+    expect($edge->calls)->toBe([]);
+
+    // the recorder does see a setting a visitor's page reads
+    app(Tenancy::class)->enter(1, fn () => app(SettingsRepository::class)->put('seo', 'config', ['template' => '%tieu-de%']));
+    expect($edge->calls)->toHaveCount(1);
+});
+
+/** Another request stores the website's first email.$key setting right after this one looked for it and found none. @param array<string, mixed> $value */
+function mtAiFirstRow(string $key, array $value): void
+{
+    $stored = false;
+    DB::listen(function (QueryExecuted $query) use (&$stored, $key, $value): void {
+        if ($stored || ! str_contains($query->sql, 'site_settings') || ! str_contains($query->sql, 'for update') || ! in_array($key, $query->bindings, true)) {
+            return;
+        }
+        $stored = true;
+        DB::connection('pgsql_admin')->table('site_settings')->insert([
+            'site_id' => 1, 'group_name' => 'email', 'key' => $key, 'value' => json_encode($value), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+    });
+}
+
+it('keeps a paid translation when a colleague\'s first switch is stored at the same moment, and the switch too', function (): void {
+    mtAiOn();
+    $member = mtAiMember();
+    mtAiOpen(fn () => mtAiPut(), $member);
+    mtAiFirstRow('templates', ['off' => ['contact']]);
+    mtAiOpen(function (Testable $c): void {
+        $part = mtAiReturned($c->call('aiPart', 'contact', 'en'));
+        expect($part)->toMatchArray(['ok' => true, 'message' => ''])->and($part['words'])->toBeGreaterThan(0)->and(mtAiUsed())->toBe($part['words']);
+    }, $member);
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        expect(mtAiCopy('contact', 'en')?->subject)->toBe('Thank you {customer_name}')
+            ->and(app(SettingsRepository::class)->get('email', 'templates'))->toEqual(['off' => ['contact'], 'ai' => ['contact' => ['en']]])
+            ->and(SiteSetting::query()->where('key', 'templates')->sole()->updated_by)->toBe($member->id);
+    });
+});
+
+it('asks a change again with the row another request stored first, and leaves that row when there is nothing to write', function (): void {
+    mtAiFirstRow('templates', ['ai' => ['contact' => ['en']]]);
+    app(Tenancy::class)->enter(1, function (): void {
+        app(MailTemplateStore::class)->setOff('contact', true);
+        expect(app(SettingsRepository::class)->get('email', 'templates'))->toEqual(['off' => ['contact'], 'ai' => ['contact' => ['en']]]);
+    });
+
+    mtAiFirstRow('dns', ['token' => 'theirs']);
+    app(Tenancy::class)->enter(1, function (): void {
+        $settings = app(SettingsRepository::class);
+        expect($settings->change('email', 'dns', fn (?array $value): ?array => $value === null ? ['token' => 'mine'] : null))->toBeNull()
+            ->and($settings->get('email', 'dns'))->toBe(['token' => 'theirs']);
+        // nobody else: the first row is this one, asked for once, and none is left when nothing is written
+        $asked = 0;
+        $change = function (?array $value) use (&$asked): array {
+            $asked++;
+
+            return [];
+        };
+        expect($settings->change('email', 'other', $change))->toBe([])->and($asked)->toBe(1)
+            ->and($settings->get('email', 'other'))->toBe([])
+            ->and($settings->change('email', 'none', fn (): ?array => null))->toBeNull()
+            ->and(SiteSetting::query()->where('group_name', 'email')->pluck('key')->sort()->values()->all())->toBe(['dns', 'other', 'templates']);
+    });
 });
 
 it('says that few words are left before how far the open language is', function (): void {
