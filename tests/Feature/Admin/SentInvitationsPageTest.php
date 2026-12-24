@@ -257,7 +257,7 @@ it('says there are more than it lists, lists the newest of every website, and th
     $page = siResetPage($link)->assertCount('invitations', 100)->assertSet('moreInvitations', true)
         ->assertSee('Tài khoản này có hơn 100 lời mời thành viên đang chờ')
         ->assertDontSee('có 101')
-        ->assertSeeInOrder(['</ul>', 'Trang chỉ liệt kê 100 lời mời gửi gần nhất. Hủy bớt rồi tải lại trang trong vòng 30 phút để thấy các lời mời cũ hơn.', 'Xem thêm 97 lời mời'], false);
+        ->assertSeeInOrder(['</ul>', 'Trang chỉ liệt kê 100 lời mời gửi gần nhất. Hủy bớt rồi tải lại trang trong vòng 30 phút kể từ lúc chặn để thấy các lời mời cũ hơn.', 'Xem thêm 97 lời mời'], false);
     $sites = array_count_values(array_column($page->get('invitations'), 'site'));
     expect($sites)->toBe(['B' => 41, 'A' => 59])
         ->and(siListed($page)[0])->toEndWith('@b1.example.com')
@@ -291,7 +291,8 @@ it('says when the account is on more websites than it reads, on each page and wi
     $draw = fn (Closure $page): mixed => $where === 'set_elsewhere' ? app(Tenancy::class)->enter(1, $page) : $page();
 
     // the most it reads: nothing is left out, and nothing is said
-    $draw(fn () => $open()->assertCount('invitations', $invited ? 1 : 0)->assertSet('moreSites', false)->assertDontSee('thuộc nhiều website'));
+    $draw(fn () => $open()->assertCount('invitations', $invited ? 1 : 0)->assertSet('moreSites', false)
+        ->assertDontSee('thuộc nhiều website')->assertDontSee('website đã xem'));
 
     // one website more, and the page of the same browser opened again
     siJoinMore($user, 2, 1);
@@ -306,12 +307,62 @@ it('says when the account is on more websites than it reads, on each page and wi
 
     expect(substr_count($again, $line))->toBe(1);
     if ($invited) {
+        expect($again)->toContain('<span>Có 1 lời mời thành viên đang chờ ở 20 website đã xem</span>');
         expect(strpos($again, $line))->toBeGreaterThan((int) strpos($again, '</ul>', (int) strpos($again, 'class="rp-inv-list"')))
             ->toBeLessThan((int) strpos($again, '</section>'));
     } else {
         expect($again)->not->toContain('lời mời thành viên đang chờ')->not->toContain('Gửi từ 72 giờ')->not->toContain('class="rp-inv"');
     }
 })->with(['reset', 'address_taken', 'set_elsewhere'])->with(['with an invitation' => [true], 'with none' => [false]]);
+
+it('counts in its heading the account, or only the websites it read when there are more', function (int $websites, int $sent, string $heading): void {
+    $user = siPerson('quan', 1);
+    siJoinMore($user, 1, $websites - 1);
+    siMany(1, $user, 'k', $sent);
+
+    expect((string) siTakenBack($user)->html())->toContain("<span>{$heading}</span>");
+})->with([
+    '20 websites, one' => [20, 1, 'Tài khoản này có 1 lời mời thành viên đang chờ'],
+    '20 websites, some' => [20, 3, 'Tài khoản này có 3 lời mời thành viên đang chờ'],
+    '20 websites, more than it lists' => [20, 101, 'Tài khoản này có hơn 100 lời mời thành viên đang chờ'],
+    '21 websites, one' => [21, 1, 'Có 1 lời mời thành viên đang chờ ở 20 website đã xem'],
+    '21 websites, some' => [21, 3, 'Có 3 lời mời thành viên đang chờ ở 20 website đã xem'],
+    '21 websites, as many as it lists' => [21, 100, 'Có 100 lời mời thành viên đang chờ ở 20 website đã xem'],
+    '21 websites, more than it lists' => [21, 101, 'Có hơn 100 lời mời thành viên đang chờ ở 20 website đã xem'],
+]);
+
+it('says how many websites it read, and from when the minutes run, in every language', function (string $locale, string $heading, string $block): void {
+    $user = siPerson('quan', 1);
+    siJoinMore($user, 1, SentInvitations::SITES);
+    siMany(1, $user, 'k', SentInvitations::ROWS + 1);
+    $link = siResetLink(siBlock(siMoved($user)));
+
+    app()->setLocale($locale);
+    siResetPage($link)->assertSee($heading)->assertSee($block);
+})->with([
+    'en' => ['en', 'More than 100 member invitations are waiting for an answer on the 20 websites checked', 'within 30 minutes of the block'],
+    'ja' => ['ja', '確認した20サイトの返答待ちのメンバー招待は100件を超えています', 'ブロックした時点から30分以内'],
+    'zh' => ['zh', '已查看的 20 个网站中有超过 100 个成员邀请正在等待回复', '阻止账号后的 30 分钟内'],
+]);
+
+it('counts the minutes from the block: opening the page again does not start them anew', function (string $where): void {
+    $user = siPerson('quan', 1);
+    siMany(1, $user, 'k', SentInvitations::ROWS + 1);
+    $token = siMoved($user);
+    if ($where === 'address_taken') {
+        siPerson('quan');
+    }
+    $line = 'trong vòng 30 phút kể từ lúc chặn';
+    $pressed = siBlock($token);
+    $link = $where === 'reset' ? siResetLink($pressed) : [];
+    $again = fn (): mixed => $where === 'reset' ? siResetPage($link)->assertSet('linkValid', true) : siOpen($token);
+
+    $this->travel(SentInvitations::MINUTES * 60 - 1)->seconds();
+    $again()->assertCount('invitations', 100)->assertSee($line);
+
+    $this->travel(1)->seconds();
+    $again()->assertCount('invitations', 0)->assertDontSee($line);
+})->with(['reset', 'address_taken']);
 
 // ── withdrawing ─────────────────────────────────────────────────────────────────────────
 it('withdraws one, on record in its own website, and keeps its row in place', function (): void {

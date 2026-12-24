@@ -3,19 +3,24 @@
      turns out the person accepted first. The button is busy, never disabled, while it works: a disabled one
      would drop the focus.
      With nothing to list there is no box; an account on more websites than were read still gets the line
-     that says so, as the page cannot tell what was sent on the others.
+     that says so, as the page cannot tell what was sent on the others. For such an account the heading
+     counts the websites read, not the account.
+     «reload within … of the block»: every page with this box follows the press, and the right to the list
+     runs from that press; opening the page again does not extend it.
      $invitations, $moreInvitations, $moreSites: SentInvitations::list() · $back: the sign-in address, for the pages that end here. --}}
 @php
     $total = count($invitations);
-    $sitesLine = $moreSites ? __('auth.not_me_inv_sites', ['n' => \App\Modules\Admin\Support\SentInvitations::SITES]) : null;
+    $sites = \App\Modules\Admin\Support\SentInvitations::SITES;
+    $sitesLine = $moreSites ? __('auth.not_me_inv_sites', ['n' => $sites]) : null;
+    $heading = ($moreSites ? 'auth.not_me_inv_read_' : 'auth.not_me_inv_').match (true) {
+        $moreInvitations => 'over',
+        $total === 1 => 'one',
+        default => 'n',
+    };
 @endphp
 @if ($total > 0)
 <section class="rp-inv" aria-labelledby="rp-inv-h" x-data="{ all: false }" wire:key="rp-inv">
-    <b id="rp-inv-h"><x-bs-admin::icon name="ri-user-shared" /><span>{{ match (true) {
-        $moreInvitations => __('auth.not_me_inv_over', ['n' => $total]),
-        $total === 1 => __('auth.not_me_inv_one'),
-        default => __('auth.not_me_inv_n', ['n' => $total]),
-    } }}</span></b>
+    <b id="rp-inv-h"><x-bs-admin::icon name="ri-user-shared" /><span>{{ __($heading, ['n' => $total, 'sites' => $sites]) }}</span></b>
     <p class="rp-hint">{{ __('auth.not_me_inv_hint', ['hours' => \App\Modules\Admin\Support\EmailChangeReversals::LOOKBACK_HOURS]) }}</p>
     <ul class="rp-inv-list" x-ref="rows">
         @foreach ($invitations as $row)
