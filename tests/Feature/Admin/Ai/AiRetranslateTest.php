@@ -306,23 +306,27 @@ it('keeps the text it replaced and the new one in the history of a live page, as
     });
 });
 
-it('writes nothing over a live version while the page still holds an error of the check before publishing, and charges nothing', function (): void {
+it('judges a live version translated again on the new text alone: nothing written or charged when that holds an error', function (string $heading, bool $written): void {
     config(['cms.publish_check.enforce' => true]);
     $member = artMember();
 
-    app(Tenancy::class)->enter(1, function () use ($member): void {
+    app(Tenancy::class)->enter(1, function () use ($member, $heading, $written): void {
         artEnglish();
         $page = artPage($member, $member);
         EntryTranslation::query()->where('entry_id', $page->id)->update(['status' => 'published']);
         EntryTranslation::query()->where('entry_id', $page->id)->where('locale', 'vi')
-            ->update(['body' => json_encode(['blocks' => [['type' => 'cta', 'props' => ['heading' => 'MST [Mã số doanh nghiệp]']]]])]);
+            ->update(['body' => json_encode(['blocks' => [['type' => 'cta', 'props' => ['heading' => $heading]]]])]);
 
         artConfirm(artOpen($member, $page->refresh()));
 
-        expect(artEn($page)->title)->toBe('About us')
-            ->and(artUsed())->toBe(0);
+        expect(artEn($page)->title)->toBe($written ? 'EN: Giới thiệu công ty' : 'About us')
+            ->and(artUsed() > 0)->toBe($written);
     });
-});
+})->with([
+    // a template's sample text left in Vietnamese: its translation is not that text, and is written
+    'the error stays in the other language' => ['08:30 — Đón khách', true],
+    'the new text holds the placeholder too' => ['MST [Mã số doanh nghiệp]', false],
+]);
 
 it('says visitors see the new text at once when the version translated again is on the website', function (): void {
     $member = artMember();

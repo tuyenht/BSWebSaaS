@@ -11,11 +11,13 @@ use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Routing\PathBuilder;
+use App\Modules\Cms\Support\GridCategoryKey;
 use App\Modules\Cms\Support\TemplateSamples;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Theme\Components\ComponentRegistry;
+use Illuminate\Support\Facades\DB;
 
 /**
  * «Kiểm tra trước khi đăng» (board 27 `preflight`, owner 01/12): what a page's blocks still hold that
@@ -35,8 +37,7 @@ use App\Modules\Theme\Components\ComponentRegistry;
  * with no content.
  *
  * What the save already refuses (a type the website does not know, an unsafe link, a malformed button,
- * a block only a slot may hold) cannot be in a stored body, so it is not checked again. A block hidden from
- * visitors (`disabled`, not built yet) is passed over as the board does.
+ * a block only a slot may hold) cannot be in a stored body, so it is not checked again.
  *
  * At most five queries, each only when a block needs it, all inside the site's RLS: picture descriptions,
  * forms, categories, addresses, shared blocks (the errors alone: at most three).
@@ -72,25 +73,35 @@ final readonly class PublishChecklist
     }
 
     /**
-     * The blocks of each language that would be live once the action is done, with a pending change's
-     * bodies in their place when $change is given (applying it is what puts them live). $going: the
-     * languages the action puts live besides those already live (a language still a draft is never
-     * shown to visitors and never refuses another's publishing); null for every language (the scheduler
-     * puts them all live, the builder shows them all).
+     * The blocks an action is judged on, with a pending change's bodies (the languages it writes) in their
+     * place when $change is given. $going: the languages the action puts live; null for every language (the
+     * scheduler puts them all live, the builder shows them all).
+     *
+     * A language already live that the action leaves as it is is never judged, so another language can
+     * always be corrected. $keepsLive (by default: the entry is live now) says what is live stays live:
+     * then only those of $going not live yet are read. Otherwise the entry is going up, and the languages
+     * whose version is already published go live with it. A language still a draft and not in $going is
+     * never shown to visitors and is not read.
      *
      * @param  list<string>|null  $going
      * @return array<string, list<array<array-key, mixed>>>
      */
-    public static function bodiesOf(Entry $entry, ?EntryDraft $change = null, ?array $going = null): array
+    public static function bodiesOf(Entry $entry, ?EntryDraft $change = null, ?array $going = null, ?bool $keepsLive = null): array
     {
         $bodies = [];
-        // read here, body and all: a list may have loaded the translations without their bodies
-        $query = $entry->translations()->orderBy('id');
-        if ($going !== null) {
-            $query->where(fn ($q) => $q->where('status', EntryStatus::Published->value)->orWhereIn('locale', $going === [] ? [''] : $going));
-        }
-        foreach ($query->get(['id', 'entry_id', 'locale', 'body']) as $translation) {
-            $bodies[$translation->locale] = self::blocksIn($translation->body);
+        $keepsLive ??= $entry->status === EntryStatus::Published->value;
+        // nothing put live: no query
+        if ($going === null || $going !== [] || ! $keepsLive) {
+            // read here, body and all: a list may have loaded the translations without their bodies
+            $query = $entry->translations()->orderBy('id');
+            if ($going !== null && $keepsLive) {
+                $query->whereIn('locale', $going)->where('status', '!=', EntryStatus::Published->value);
+            } elseif ($going !== null) {
+                $query->where(fn ($q) => $q->where('status', EntryStatus::Published->value)->orWhereIn('locale', $going === [] ? [''] : $going));
+            }
+            foreach ($query->get(['id', 'entry_id', 'locale', 'body']) as $translation) {
+                $bodies[$translation->locale] = self::blocksIn($translation->body);
+            }
         }
         $locales = $change !== null && is_array($change->content['locales'] ?? null) ? $change->content['locales'] : [];
         foreach ($locales as $locale => $parts) {
@@ -154,7 +165,7 @@ final readonly class PublishChecklist
             foreach ($blocks as $index => $block) {
                 $type = is_string($block['type'] ?? null) ? $block['type'] : '';
                 $props = is_array($block['props'] ?? null) ? $block['props'] : [];
-                if (! $this->components->has($type) || ($props['disabled'] ?? false) === true) {
+                if (! $this->components->has($type)) {
                     continue;
                 }
                 $name = self::blockName($type);
@@ -227,8 +238,8 @@ final readonly class PublishChecklist
             $out[] = self::item('err', $locale, $index, __('entries.pf.form_gone', ['block' => $name]));
         }
         if ($type === 'entry_grid') {
-            $slug = mb_strtolower(Cast::string($props['taxonomy_slug'] ?? ''));
-            if ($slug === '' || ! isset($refs['categories'][$locale."\0".$slug])) {
+            $category = self::categoryRef($locale, $props);
+            if ($category === null || ! isset($refs['categories'][$category])) {
                 $out[] = self::item('err', $locale, $index, __('entries.pf.category_gone', ['block' => $name]));
             }
         }
@@ -426,18 +437,29 @@ final readonly class PublishChecklist
     private function references(array $bodies, bool $warn): array
     {
         $forms = [];
+        $languages = [];
+        $keys = [];
         $slugs = [];
         $ulids = [];
         $media = [];
         $paths = [];
-        foreach ($bodies as $blocks) {
+        foreach ($bodies as $locale => $blocks) {
             foreach ($blocks as $block) {
                 $type = Cast::string($block['type'] ?? '');
                 $props = is_array($block['props'] ?? null) ? $block['props'] : [];
                 if ($type === 'form') {
                     $forms[self::formKey($props)] = true;
-                } elseif ($type === 'entry_grid' && is_string($props['taxonomy_slug'] ?? null) && $props['taxonomy_slug'] !== '') {
-                    $slugs[mb_strtolower($props['taxonomy_slug'])] = true;
+                } elseif ($type === 'entry_grid') {
+                    $key = GridCategoryKey::of($props['taxonomy_key'] ?? null);
+                    $slug = GridCategoryKey::legacySlug(['type' => $type, 'props' => $props]);
+                    if ($key !== null) {
+                        $keys[$key] = true;
+                    } elseif ($slug !== null) {
+                        $slugs[$slug] = true;
+                    }
+                    if ($key !== null || $slug !== null) {
+                        $languages[$locale] = true;
+                    }
                 } elseif ($type === 'reusable_ref' && is_string($props['block'] ?? null)) {
                     $ulids[strtoupper($props['block'])] = true;
                 }
@@ -456,15 +478,54 @@ final readonly class PublishChecklist
 
         return [
             'forms' => $forms === [] ? [] : array_fill_keys(Form::query()->whereIn('key', array_keys($forms))->where('status', 'active')->pluck('key')->map(Cast::string(...))->all(), true),
-            'categories' => $slugs === [] ? [] : array_fill_keys(TaxonomyTranslation::query()
-                ->whereRaw('lower(slug::text) in ('.implode(',', array_fill(0, count($slugs), '?')).')', array_keys($slugs))
-                ->get(['locale', 'slug'])
-                ->map(static fn (TaxonomyTranslation $t): string => $t->locale."\0".mb_strtolower(Cast::string($t->slug)))->all(), true),
+            'categories' => $languages === [] ? [] : $this->categories(array_map(strval(...), array_keys($languages)), array_map(strval(...), array_keys($keys)), array_map(strval(...), array_keys($slugs))),
             'blocks' => $ulids === [] ? [] : $this->sharedBlocks(array_keys($ulids)),
             'alts' => $media === [] ? [] : Media::query()->whereIn('id', array_keys($media))->get(['id', 'alt'])
                 ->mapWithKeys(static fn (Media $m): array => [$m->id => array_map(Cast::string(...), $m->alt)])->all(),
             'paths' => $paths === [] ? [] : array_fill_keys(SiteRoute::query()->whereIn('path', array_keys($paths))->distinct()->pluck('path')->map(Cast::string(...))->all(), true),
         ];
+    }
+
+    /**
+     * How «Danh sách bài» finds its category (EntryGridComponent): by its key when it names one, else by the
+     * slug, either way among the categories named in the block's language. Null when it names none.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    private static function categoryRef(string $locale, array $props): ?string
+    {
+        $key = GridCategoryKey::of($props['taxonomy_key'] ?? null);
+        if ($key !== null) {
+            return $locale."\0key\0".$key;
+        }
+        $slug = GridCategoryKey::legacySlug(['type' => 'entry_grid', 'props' => $props]);
+
+        return $slug === null ? null : $locale."\0slug\0".$slug;
+    }
+
+    /**
+     * The categories named by these keys or slugs, in these languages, one query. Slugs are read as text:
+     * a leakproof `=` that RLS lets the (site_id, locale, (slug::text)) index serve.
+     *
+     * @param  list<string>  $locales
+     * @param  list<string>  $keys
+     * @param  list<string>  $slugs
+     * @return array<string, true>
+     */
+    private function categories(array $locales, array $keys, array $slugs): array
+    {
+        $found = [];
+        $rows = TaxonomyTranslation::query()
+            ->join('taxonomies', 'taxonomies.id', '=', 'taxonomy_translations.taxonomy_id')
+            ->whereIn('taxonomy_translations.locale', $locales)
+            ->where(fn ($query) => $query->whereIn('taxonomies.ulid', $keys)->orWhereIn(DB::raw('taxonomy_translations.slug::text'), $slugs))
+            ->get(['taxonomy_translations.locale', 'taxonomy_translations.slug', 'taxonomies.ulid']);
+        foreach ($rows as $row) {
+            $found[$row->locale."\0key\0".strtoupper(Cast::string($row->getAttribute('ulid')))] = true;
+            $found[$row->locale."\0slug\0".mb_strtolower(Cast::string($row->slug))] = true;
+        }
+
+        return $found;
     }
 
     /**

@@ -87,9 +87,7 @@
             <section class="pb-pf" data-pf="{{ $preflight['state'] }}" aria-label="{{ __('entries.pf.section') }}">
                 <div class="pb-pf__h">
                     <x-bs-admin::icon :name="['ok' => 'ri-checkbox-circle-fill', 'err' => 'ri-error-warning-fill', 'warn' => 'ri-alert'][$preflight['state']]" class="pb-pf__ic size-[calc(1rem+var(--user-text-boost)*0.5)] shrink-0" />
-                    <span aria-hidden="true">{{ $preflight['title'] }}</span>
-                    {{-- the same words, read out when they change (the shared live region) --}}
-                    <x-bs-admin::sr-live>{{ $preflight['title'] }}</x-bs-admin::sr-live>
+                    <span>{{ $preflight['title'] }}</span>
                 </div>
                 @if ($preflight['items'] !== [])
                     {{-- the browser keeps the list it has (wire:ignore) while its key stays the same: an answer that

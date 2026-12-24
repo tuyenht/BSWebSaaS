@@ -4,6 +4,7 @@ use App\Modules\Admin\Livewire\Blocks\Library;
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Livewire\Entries\Index;
 use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Cms\Actions\ApplyEntryDraft;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
 use App\Modules\Cms\Actions\ApproveEntryForLater;
 use App\Modules\Cms\Actions\ContentBlocks\CreateContentBlock;
@@ -11,6 +12,7 @@ use App\Modules\Cms\Actions\ContentBlocks\PublishContentBlock;
 use App\Modules\Cms\Actions\ContentBlocks\SaveContentBlockBody;
 use App\Modules\Cms\Actions\PublishEntry;
 use App\Modules\Cms\Actions\RestoreEntryRevision;
+use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Actions\TransitionEntryStatus;
 use App\Modules\Cms\ContentBlocks\ContentBlockVersion;
 use App\Modules\Cms\Enums\EntryStatus;
@@ -20,6 +22,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Queries\PublishChecklist;
+use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Support\EntryStatusAudit;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Identity\Models\User;
@@ -48,10 +51,10 @@ use Tests\Fixtures\StorefrontCards;
  * language's version, a picture with no description, a button with nowhere to go… are reminders only.
  */
 
-const PF_SAMPLE = '08:30 — Đón khách';           // a whole text a template invents (sample-registry `err`)
-const PF_SLOT = '[Mã số doanh nghiệp]';          // a placeholder (sample-registry `placeholders`)
-const PF_PUBLISHER = ['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish'];
-const PF_AUTHOR = ['entries.view', 'entries.create', 'entries.edit.own', 'entries.submit'];
+const PUBCHECK_SAMPLE = '08:30 — Đón khách';           // a whole text a template invents (sample-registry `err`)
+const PUBCHECK_SLOT = '[Mã số doanh nghiệp]';          // a placeholder (sample-registry `placeholders`)
+const PUBCHECK_PUBLISHER = ['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish'];
+const PUBCHECK_AUTHOR = ['entries.view', 'entries.create', 'entries.edit.own', 'entries.submit'];
 
 beforeEach(function (): void {
     DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity');
@@ -66,7 +69,7 @@ beforeEach(function (): void {
     config(['cms.publish_check.enforce' => true]);
 });
 
-function pfMember(int $siteId, array $permissions = PF_PUBLISHER): User
+function pubCheckMember(int $siteId, array $permissions = PUBCHECK_PUBLISHER): User
 {
     $user = User::factory()->create();
     app(Tenancy::class)->enter($siteId, fn () => grantRole($user, 'pf-'.md5(implode(',', $permissions)), $permissions));
@@ -76,7 +79,7 @@ function pfMember(int $siteId, array $permissions = PF_PUBLISHER): User
 }
 
 /** A news post of $siteId whose vi body is $blocks (and other languages' bodies in $more: locale → blocks). */
-function pfPost(int $siteId, array $blocks, string $status = 'draft', ?User $author = null, array $more = []): Entry
+function pubCheckPost(int $siteId, array $blocks, string $status = 'draft', ?User $author = null, array $more = []): Entry
 {
     return app(Tenancy::class)->enter($siteId, function () use ($blocks, $status, $author, $more): Entry {
         $post = StorefrontCards::post(StorefrontCards::news(), 'Giới thiệu xưởng', 'gioi-thieu-xuong-'.str()->lower(str()->random(6)));
@@ -90,17 +93,17 @@ function pfPost(int $siteId, array $blocks, string $status = 'draft', ?User $aut
     });
 }
 
-function pfCta(string $heading, array $more = []): array
+function pubCheckCta(string $heading, array $more = []): array
 {
     return ['type' => 'cta', 'props' => ['heading' => $heading] + $more];
 }
 
-function pfBody(Entry $entry, string $locale = 'vi'): array
+function pubCheckBody(Entry $entry, string $locale = 'vi'): array
 {
     return EntryTranslation::query()->where('entry_id', $entry->id)->where('locale', $locale)->firstOrFail()->body['blocks'] ?? [];
 }
 
-function pfNewsSection(): string
+function pubCheckNewsSection(): string
 {
     $news = StorefrontCards::news()->id;
     $key = ContentSection::query()
@@ -116,8 +119,8 @@ function pfNewsSection(): string
 
 it('refuses to publish a template\'s sample text still word for word, and publishes it once a word changed', function (): void {
     $siteId = StorefrontCards::site();
-    $member = pfMember($siteId);
-    $post = pfPost($siteId, [pfCta(PF_SAMPLE)]);
+    $member = pubCheckMember($siteId);
+    $post = pubCheckPost($siteId, [pubCheckCta(PUBCHECK_SAMPLE)]);
 
     app(Tenancy::class)->enter($siteId, function () use ($post, $member): void {
         try {
@@ -126,12 +129,12 @@ it('refuses to publish a template\'s sample text still word for word, and publis
         } catch (PublishBlockedException $blocked) {
             expect($blocked->errors)->toHaveCount(1)
                 ->and($blocked->errors[0])->toMatchArray(['level' => 'err', 'locale' => 'vi', 'index' => 0])
-                ->and($blocked->errors[0]['text'])->toContain('«'.PF_SAMPLE.'»')->toContain(__('entries.block.cta'))
+                ->and($blocked->errors[0]['text'])->toContain('«'.PUBCHECK_SAMPLE.'»')->toContain(__('entries.block.cta'))
                 ->and($blocked->getMessage())->toContain('1 lỗi phải sửa');
         }
         expect($post->fresh()->status)->toBe('draft');
 
-        EntryTranslation::query()->where('entry_id', $post->id)->update(['body' => json_encode(['blocks' => [pfCta('08:30 — Đón khách hàng')]])]);
+        EntryTranslation::query()->where('entry_id', $post->id)->update(['body' => json_encode(['blocks' => [pubCheckCta('08:30 — Đón khách hàng')]])]);
         app(PublishEntry::class)->handle($post->fresh(), 'vi', $member);
         expect($post->fresh()->status)->toBe('published');
     });
@@ -139,21 +142,21 @@ it('refuses to publish a template\'s sample text still word for word, and publis
 
 it('refuses a placeholder still to fill in, anywhere in a text', function (): void {
     $siteId = StorefrontCards::site();
-    $member = pfMember($siteId);
-    $post = pfPost($siteId, [pfCta('Công ty TNHH Cơ khí An Phú · MST '.PF_SLOT)]);
+    $member = pubCheckMember($siteId);
+    $post = pubCheckPost($siteId, [pubCheckCta('Công ty TNHH Cơ khí An Phú · MST '.PUBCHECK_SLOT)]);
 
     app(Tenancy::class)->enter($siteId, function () use ($post, $member): void {
         expect(fn () => app(PublishEntry::class)->handle($post->fresh(), 'vi', $member))
-            ->toThrow(PublishBlockedException::class, PF_SLOT);
+            ->toThrow(PublishBlockedException::class, PUBCHECK_SLOT);
         expect($post->fresh()->status)->toBe('draft');
     });
 });
 
 it('only reminds about Vietnamese left in another language\'s version, and a place name is not one', function (): void {
     $siteId = StorefrontCards::site();
-    $member = pfMember($siteId);
-    $post = pfPost($siteId, [pfCta('Xưởng cơ khí chính xác')], more: [
-        'en' => [pfCta('Chúng tôi là công ty sản xuất cơ khí hàng đầu tại Việt Nam'), pfCta('Our office in Hà Nội')],
+    $member = pubCheckMember($siteId);
+    $post = pubCheckPost($siteId, [pubCheckCta('Xưởng cơ khí chính xác')], more: [
+        'en' => [pubCheckCta('Chúng tôi là công ty sản xuất cơ khí hàng đầu tại Việt Nam'), pubCheckCta('Our office in Hà Nội')],
     ]);
 
     app(Tenancy::class)->enter($siteId, function () use ($post, $member): void {
@@ -172,11 +175,11 @@ it('only reminds about Vietnamese left in another language\'s version, and a pla
 
 it('never refuses for the items to look at: a picture with no description, a button with nowhere to go, a dead link, two heroes', function (): void {
     $siteId = StorefrontCards::site();
-    $member = pfMember($siteId);
-    $post = pfPost($siteId, [
+    $member = pubCheckMember($siteId);
+    $post = pubCheckPost($siteId, [
         ['type' => 'hero', 'props' => ['heading' => 'Xưởng cơ khí An Phú', 'cta_label' => 'Xem thêm', 'cta_url' => '']],
         ['type' => 'hero', 'props' => ['heading' => 'Gia công CNC', 'cta_label' => 'Liên hệ', 'cta_url' => '/khong-co-trang-nay']],
-        pfCta('10:30 – 14:00'),
+        pubCheckCta('10:30 – 14:00'),
     ]);
 
     app(Tenancy::class)->enter($siteId, function () use ($post, $member): void {
@@ -196,18 +199,17 @@ it('never refuses for the items to look at: a picture with no description, a but
 
 it('refuses a form, a category, a shared block or a map that leads nowhere, and lets the same blocks through once they lead somewhere', function (): void {
     $siteId = StorefrontCards::site();
-    $member = pfMember($siteId);
-    $post = pfPost($siteId, [
+    $member = pubCheckMember($siteId);
+    $post = pubCheckPost($siteId, [
         ['type' => 'form', 'props' => ['form_key' => 'bao-gia-cu']],
         ['type' => 'entry_grid', 'props' => ['taxonomy_slug' => 'khong-con']],
         ['type' => 'reusable_ref', 'props' => ['block' => '01JZZZZZZZZZZZZZZZZZZZZZZZ']],
         ['type' => 'contact', 'props' => ['map_embed' => 'https://example.com/ban-do']],
-        ['type' => 'cta', 'props' => ['heading' => 'Tạm ẩn '.PF_SLOT, 'disabled' => true]],
     ]);
 
     app(Tenancy::class)->enter($siteId, function () use ($post, $member): void {
         $errors = app(PublishChecklist::class)->errors(PublishChecklist::bodiesOf($post->fresh()));
-        expect(collect($errors)->pluck('index')->all())->toBe([0, 1, 2, 3])   // the hidden block is passed over
+        expect(collect($errors)->pluck('index')->all())->toBe([0, 1, 2, 3])
             ->and(collect($errors)->pluck('text')->all())->toBe([
                 __('entries.pf.form_gone', ['block' => __('entries.block.form')]),
                 __('entries.pf.category_gone', ['block' => __('entries.block.entry_grid')]),
@@ -231,8 +233,8 @@ it('refuses a form, a category, a shared block or a map that leads nowhere, and 
 
 it('does not send content that could not go live for review either', function (): void {
     $siteId = StorefrontCards::site();
-    $author = pfMember($siteId, PF_AUTHOR);
-    $post = pfPost($siteId, [pfCta(PF_SAMPLE)], author: $author);
+    $author = pubCheckMember($siteId, PUBCHECK_AUTHOR);
+    $post = pubCheckPost($siteId, [pubCheckCta(PUBCHECK_SAMPLE)], author: $author);
 
     app(Tenancy::class)->enter($siteId, function () use ($post, $author): void {
         expect(fn () => app(PublishEntry::class)->handle($post->fresh(), 'vi', $author))->toThrow(PublishBlockedException::class);
@@ -242,8 +244,8 @@ it('does not send content that could not go live for review either', function ()
 
 it('refuses a schedule, and takes a due post whose content went wrong since off the schedule, telling its author once', function (): void {
     $siteId = StorefrontCards::site();
-    $member = pfMember($siteId);
-    $post = pfPost($siteId, [pfCta(PF_SAMPLE)], author: $member);
+    $member = pubCheckMember($siteId);
+    $post = pubCheckPost($siteId, [pubCheckCta(PUBCHECK_SAMPLE)], author: $member);
 
     app(Tenancy::class)->enter($siteId, function () use ($post, $member): void {
         expect(fn () => app(TransitionEntryStatus::class)->handle($post->fresh(), EntryStatus::Scheduled, $member, now()->addHour()))
@@ -273,10 +275,10 @@ it('refuses a schedule, and takes a due post whose content went wrong since off 
 
 it('refuses an approver\'s publish move and an approval for later under a workflow', function (): void {
     $siteId = StorefrontCards::site();
-    $approver = pfMember($siteId, ['entries.view', 'entries.edit.any', 'entries.review', 'entries.approve']);
-    $post = pfPost($siteId, [pfCta(PF_SAMPLE)]);
+    $approver = pubCheckMember($siteId, ['entries.view', 'entries.edit.any', 'entries.review', 'entries.approve']);
+    $post = pubCheckPost($siteId, [pubCheckCta(PUBCHECK_SAMPLE)]);
     app(Tenancy::class)->enter($siteId, function () use ($post): void {
-        app(InstantiateWorkflow::class)->handle('admin_approval', pfNewsSection(), active: true);
+        app(InstantiateWorkflow::class)->handle('admin_approval', pubCheckNewsSection(), active: true);
         $post->forceFill(['status' => 'pending', 'workflow_state' => 'pending'])->save();
     });
 
@@ -296,15 +298,15 @@ it('refuses an approver\'s publish move and an approval for later under a workfl
 
 it('saves a draft with sample text in the editor, and answers «Đăng» with «Chưa đăng được»', function (): void {
     $siteId = StorefrontCards::site();
-    $member = pfMember($siteId);
-    $post = pfPost($siteId, [pfCta('Xưởng cơ khí')], author: $member);
+    $member = pubCheckMember($siteId);
+    $post = pubCheckPost($siteId, [pubCheckCta('Xưởng cơ khí')], author: $member);
 
     app(Tenancy::class)->enter($siteId, function () use ($post, $member): void {
         $editor = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
-            ->set('blocks', [pfCta(PF_SAMPLE)])
+            ->set('blocks', [pubCheckCta(PUBCHECK_SAMPLE)])
             ->call('save')
             ->assertHasNoErrors();
-        expect(pfBody($post)[0]['props']['heading'])->toBe(PF_SAMPLE);
+        expect(pubCheckBody($post)[0]['props']['heading'])->toBe(PUBCHECK_SAMPLE);
 
         $editor->call('publish')
             ->assertSet('refusal.title', __('entries.pf.dlg_title'))
@@ -316,29 +318,29 @@ it('saves a draft with sample text in the editor, and answers «Đăng» with «
 
 it('refuses «Cập nhật» of live content before anything is written, the form kept as typed', function (): void {
     $siteId = StorefrontCards::site();
-    $member = pfMember($siteId);
-    $post = pfPost($siteId, [pfCta('Xưởng cơ khí')], 'published', $member);
+    $member = pubCheckMember($siteId);
+    $post = pubCheckPost($siteId, [pubCheckCta('Xưởng cơ khí')], 'published', $member);
 
     app(Tenancy::class)->enter($siteId, function () use ($post, $member): void {
         Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
-            ->set('blocks', [pfCta('MST '.PF_SLOT)])
+            ->set('blocks', [pubCheckCta('MST '.PUBCHECK_SLOT)])
             ->call('publish')
             ->assertSet('refusal.title', __('entries.pf.dlg_title'))
-            ->assertSet('blocks.0.props.heading', 'MST '.PF_SLOT);
-        expect(pfBody($post)[0]['props']['heading'])->toBe('Xưởng cơ khí')
+            ->assertSet('blocks.0.props.heading', 'MST '.PUBCHECK_SLOT);
+        expect(pubCheckBody($post)[0]['props']['heading'])->toBe('Xưởng cơ khí')
             ->and($post->fresh()->status)->toBe('published');
     });
 });
 
 it('refuses putting it live from the list, saying why', function (): void {
     $siteId = StorefrontCards::site();
-    $member = pfMember($siteId);
-    $post = pfPost($siteId, [pfCta(PF_SAMPLE)], author: $member);
+    $member = pubCheckMember($siteId);
+    $post = pubCheckPost($siteId, [pubCheckCta(PUBCHECK_SAMPLE)], author: $member);
 
     app(Tenancy::class)->enter($siteId, function () use ($post, $member): void {
         Livewire::actingAs($member)->test(Index::class)
             ->call('changeStatus', $post->ulid, 'published')
-            ->assertDispatched('bs-toast', fn (string $name, array $params): bool => str_contains(Cast::string($params['text'] ?? ''), PF_SAMPLE));
+            ->assertDispatched('bs-toast', fn (string $name, array $params): bool => str_contains(Cast::string($params['text'] ?? ''), PUBCHECK_SAMPLE));
         expect($post->fresh()->status)->toBe('draft');
     });
 });
@@ -349,10 +351,11 @@ it('reads what it needs in at most five queries whatever the page holds, three f
     foreach (range(1, 12) as $n) {
         $blocks[] = ['type' => 'form', 'props' => ['form_key' => 'f'.$n]];
         $blocks[] = ['type' => 'entry_grid', 'props' => ['taxonomy_slug' => 'c'.$n]];
+        $blocks[] = ['type' => 'entry_grid', 'props' => ['taxonomy_key' => sprintf('01JZZZZZZZZZZZZZZZZZZZZZ%02d', $n)]];
         $blocks[] = ['type' => 'reusable_ref', 'props' => ['block' => sprintf('01JZZZZZZZZZZZZZZZZZZZZZ%02d', $n)]];
         $blocks[] = ['type' => 'hero', 'props' => ['heading' => 'H'.$n, 'image_url' => 1000 + $n, 'cta_label' => 'Xem', 'cta_url' => '/trang-'.$n]];
     }
-    $post = pfPost($siteId, $blocks, more: ['en' => $blocks]);
+    $post = pubCheckPost($siteId, $blocks, more: ['en' => $blocks]);
 
     app(Tenancy::class)->enter($siteId, function () use ($post): void {
         $bodies = PublishChecklist::bodiesOf($post->fresh());
@@ -374,8 +377,8 @@ it('reads what it needs in at most five queries whatever the page holds, three f
 
 it('shows «Trước khi đăng» atop «Bố cục» with its count on the tab while the builder is open, and «Sẵn sàng đăng» once fixed', function (): void {
     $siteId = StorefrontCards::site();
-    $member = pfMember($siteId);
-    $post = pfPost($siteId, [pfCta(PF_SAMPLE), pfCta('10:30 – 14:00')], author: $member);
+    $member = pubCheckMember($siteId);
+    $post = pubCheckPost($siteId, [pubCheckCta(PUBCHECK_SAMPLE), pubCheckCta('10:30 – 14:00')], author: $member);
 
     app(Tenancy::class)->enter($siteId, function () use ($post, $member): void {
         $editor = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
@@ -386,6 +389,10 @@ it('shows «Trước khi đăng» atop «Bố cục» with its count on the tab 
             ->assertSeeHtml('aria-label="1 lỗi trước khi đăng"')
             ->assertSeeHtml('x-on:click="pfGo(0)"')
             ->assertSeeHtml('x-on:click="pfGo(1)"');
+        // read out by one region, outside the «Bố cục» pane
+        expect(substr_count($editor->html(), 'data-pf-said'))->toBe(1)
+            ->and($editor->html())->toMatch('/data-pf-said[^>]*>(?:<!--.*?-->|\s)*Trước khi đăng: 1 lỗi phải sửa/u')
+            ->and(strpos($editor->html(), 'data-pf-said'))->toBeGreaterThan(strpos($editor->html(), 'data-pb-said'));
 
         // an answer that changes no item sends the list again as an empty shell the browser passes over
         $editor->call('$refresh')
@@ -396,7 +403,7 @@ it('shows «Trước khi đăng» atop «Bố cục» with its count on the tab 
         $editor->call('closeBuilder')->call('openBuilder')->assertSeeHtml('x-on:click="pfGo(0)"');
 
         // the layout as edited, before it is saved
-        $editor->set('blocks', [pfCta('Xưởng cơ khí An Phú')])
+        $editor->set('blocks', [pubCheckCta('Xưởng cơ khí An Phú')])
             ->assertSeeHtml('data-pf="ok"')
             ->assertSee(__('entries.pf.ready'))
             ->assertDontSeeHtml('data-pf-badge=');
@@ -405,10 +412,10 @@ it('shows «Trước khi đăng» atop «Bố cục» with its count on the tab 
 
 it('counts, read-only, the live posts whose next update the check would refuse', function (): void {
     $siteId = StorefrontCards::site();
-    $member = pfMember($siteId);
-    $wrong = pfPost($siteId, [pfCta(PF_SAMPLE)], 'published', $member);
-    pfPost($siteId, [pfCta('Xưởng cơ khí An Phú')], 'published', $member);
-    pfPost($siteId, [pfCta(PF_SAMPLE)], author: $member);
+    $member = pubCheckMember($siteId);
+    $wrong = pubCheckPost($siteId, [pubCheckCta(PUBCHECK_SAMPLE)], 'published', $member);
+    pubCheckPost($siteId, [pubCheckCta('Xưởng cơ khí An Phú')], 'published', $member);
+    pubCheckPost($siteId, [pubCheckCta(PUBCHECK_SAMPLE)], author: $member);
     $before = app(Tenancy::class)->enter($siteId, fn (): array => [$wrong->fresh()?->status, $wrong->fresh()?->updated_at?->toIso8601String()]);
 
     $slug = app(Tenancy::class)->enter($siteId, fn (): ?string => $wrong->fresh()?->translationFor('vi')?->slug);
@@ -417,7 +424,7 @@ it('counts, read-only, the live posts whose next update the check would refuse',
     $this->artisan('cms:count-publish-blocked', ['--list' => true])
         ->expectsOutputToContain("post vi:{$slug} · 1 error(s)")
         ->expectsOutputToContain('Refused at their next update: 1 post(s), 0 page(s)')
-        ->doesntExpectOutputToContain(PF_SAMPLE)
+        ->doesntExpectOutputToContain(PUBCHECK_SAMPLE)
         ->doesntExpectOutputToContain($wrong->ulid)
         ->assertSuccessful();
 
@@ -432,8 +439,8 @@ it('counts, read-only, the live posts whose next update the check would refuse',
 
 it('judges only the languages that would be live: a draft language never refuses another\'s publishing', function (): void {
     $siteId = StorefrontCards::site();
-    $member = pfMember($siteId);
-    $post = pfPost($siteId, [pfCta('Xưởng cơ khí chính xác')], author: $member, more: ['en' => [pfCta('Tax code '.PF_SLOT)]]);
+    $member = pubCheckMember($siteId);
+    $post = pubCheckPost($siteId, [pubCheckCta('Xưởng cơ khí chính xác')], author: $member, more: ['en' => [pubCheckCta('Tax code '.PUBCHECK_SLOT)]]);
 
     app(Tenancy::class)->enter($siteId, function () use ($post, $member): void {
         SiteLocale::query()->create(['locale' => 'en', 'enabled' => true, 'is_public' => false, 'is_default' => false]);
@@ -443,44 +450,44 @@ it('judges only the languages that would be live: a draft language never refuses
 
         // «Cập nhật» of the live vi page is not refused for the en draft nobody sees
         Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
-            ->set('blocks', [pfCta('Xưởng cơ khí chính xác An Phú')])
+            ->set('blocks', [pubCheckCta('Xưởng cơ khí chính xác An Phú')])
             ->call('save')
             ->assertHasNoErrors()
             ->assertSet('refusal', null);
-        expect(pfBody($post)[0]['props']['heading'])->toBe('Xưởng cơ khí chính xác An Phú');
+        expect(pubCheckBody($post)[0]['props']['heading'])->toBe('Xưởng cơ khí chính xác An Phú');
 
         // putting the en version live is refused, from the action and from its editor (a save of a live
         // page's language puts it live)
         expect(fn () => app(PublishEntry::class)->handle($post->fresh(), 'en', $member))->toThrow(PublishBlockedException::class);
         Livewire::withQueryParams(['locale' => 'en'])->actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
-            ->set('blocks', [pfCta('Tax code '.PF_SLOT.' · VAT')])
+            ->set('blocks', [pubCheckCta('Tax code '.PUBCHECK_SLOT.' · VAT')])
             ->call('save')
             ->assertSet('refusal.title', __('entries.pf.dlg_title'));
         expect(EntryTranslation::query()->where('entry_id', $post->id)->where('locale', 'en')->value('status'))->toBe('draft')
-            ->and(pfBody($post, 'en')[0]['props']['heading'])->toBe('Tax code '.PF_SLOT);
+            ->and(pubCheckBody($post, 'en')[0]['props']['heading'])->toBe('Tax code '.PUBCHECK_SLOT);
     });
 });
 
 it('refuses restoring a version that still holds an error onto live content, saying why, nothing written', function (): void {
     $siteId = StorefrontCards::site();
-    $member = pfMember($siteId);
-    $post = pfPost($siteId, [pfCta('Xưởng cơ khí chính xác')], author: $member);
+    $member = pubCheckMember($siteId);
+    $post = pubCheckPost($siteId, [pubCheckCta('Xưởng cơ khí chính xác')], author: $member);
 
     app(Tenancy::class)->enter($siteId, function () use ($post, $member): void {
         app(PublishEntry::class)->handle($post->fresh(), 'vi', $member);
         // a version kept from before the check: it still holds a template's placeholder
         $version = EntryRevision::query()->where('entry_id', $post->id)->sole();
         $snapshot = $version->snapshot;
-        $snapshot['body'] = ['blocks' => [pfCta('MST '.PF_SLOT)]];
+        $snapshot['body'] = ['blocks' => [pubCheckCta('MST '.PUBCHECK_SLOT)]];
         $version->forceFill(['snapshot' => $snapshot])->save();
 
         expect(fn () => app(RestoreEntryRevision::class)->handle($version->fresh(), $member))->toThrow(PublishBlockedException::class);
-        expect(pfBody($post)[0]['props']['heading'])->toBe('Xưởng cơ khí chính xác');
+        expect(pubCheckBody($post)[0]['props']['heading'])->toBe('Xưởng cơ khí chính xác');
 
         // switched off, as shipped: the same version is restored (restore reads the switch on its own)
         config(['cms.publish_check.enforce' => false]);
         app(RestoreEntryRevision::class)->handle($version->fresh(), $member);
-        expect(pfBody($post)[0]['props']['heading'])->toBe('MST '.PF_SLOT);
+        expect(pubCheckBody($post)[0]['props']['heading'])->toBe('MST '.PUBCHECK_SLOT);
     });
 });
 
@@ -492,7 +499,7 @@ it('never takes another site\'s form, category or shared block for one of this s
 
         return ContentBlock::query()->create(['key' => 'chan-trang', 'name' => 'Chân trang', 'region' => 'inline', 'status' => 'published']);
     });
-    $post = pfPost($siteId, [
+    $post = pubCheckPost($siteId, [
         ['type' => 'form', 'props' => ['form_key' => 'bao-gia']],
         ['type' => 'reusable_ref', 'props' => ['block' => strtoupper($shared->ulid)]],
     ]);
@@ -509,10 +516,10 @@ it('refuses nothing while the check is switched off, as shipped, and still shows
     config(['cms.publish_check.enforce' => $shipped]);
 
     $siteId = StorefrontCards::site();
-    $member = pfMember($siteId);
-    $post = pfPost($siteId, [pfCta(PF_SAMPLE)], author: $member);
-    $live = pfPost($siteId, [pfCta('Xưởng cơ khí')], 'published', $member);
-    $due = pfPost($siteId, [pfCta('MST '.PF_SLOT)], author: $member);
+    $member = pubCheckMember($siteId);
+    $post = pubCheckPost($siteId, [pubCheckCta(PUBCHECK_SAMPLE)], author: $member);
+    $live = pubCheckPost($siteId, [pubCheckCta('Xưởng cơ khí')], 'published', $member);
+    $due = pubCheckPost($siteId, [pubCheckCta('MST '.PUBCHECK_SLOT)], author: $member);
 
     app(Tenancy::class)->enter($siteId, function () use ($post, $live, $due, $member): void {
         // «Đăng» with a sample text goes through
@@ -521,10 +528,10 @@ it('refuses nothing while the check is switched off, as shipped, and still shows
 
         // «Cập nhật» of live content with a placeholder is written
         Livewire::actingAs($member)->test(Editor::class, ['ulid' => $live->ulid])
-            ->set('blocks', [pfCta('MST '.PF_SLOT)])
+            ->set('blocks', [pubCheckCta('MST '.PUBCHECK_SLOT)])
             ->call('publish')
             ->assertSet('refusal', null);
-        expect(pfBody($live)[0]['props']['heading'])->toBe('MST '.PF_SLOT);
+        expect(pubCheckBody($live)[0]['props']['heading'])->toBe('MST '.PUBCHECK_SLOT);
 
         // the builder still lists what should be fixed, its count on the tab
         Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
@@ -544,7 +551,7 @@ it('refuses nothing while the check is switched off, as shipped, and still shows
 
 it('counts on when a site or the list of websites cannot be read, says the count is incomplete, prints no exception text and exits 0', function (): void {
     $siteId = StorefrontCards::site();
-    pfPost($siteId, [pfCta(PF_SAMPLE)], 'published', pfMember($siteId));
+    pubCheckPost($siteId, [pubCheckCta(PUBCHECK_SAMPLE)], 'published', pubCheckMember($siteId));
     $secret = 'select body from entry_translations where title = \'Bí mật của khách\'';
     Exceptions::fake();
 
@@ -590,23 +597,23 @@ it('counts on when a site or the list of websites cannot be read, says the count
 
 it('refuses publishing a shared block that holds an error, and writing one onto a published block', function (): void {
     $siteId = StorefrontCards::site();
-    $member = pfMember($siteId, [...PF_PUBLISHER, 'settings.manage', 'menus.manage', 'blocks.manage']);
+    $member = pubCheckMember($siteId, [...PUBCHECK_PUBLISHER, 'settings.manage', 'menus.manage', 'blocks.manage']);
     Gate::before(static fn (User $user): ?bool => $user->is($member) ? true : null);
 
     app(Tenancy::class)->enter($siteId, function () use ($member): void {
         $block = app(CreateContentBlock::class)->handle($member, 'Dải kêu gọi', ContentBlock::DEFAULT_REGION);
         $save = static fn (array $blocks) => app(SaveContentBlockBody::class)->handle($member, $block->refresh(), 'vi', $blocks, ContentBlockVersion::current($block->refresh()));
 
-        $save([pfCta(PF_SAMPLE)]);   // a draft: never refused
+        $save([pubCheckCta(PUBCHECK_SAMPLE)]);   // a draft: never refused
         expect(fn () => app(PublishContentBlock::class)->handle($member, $block->refresh()))->toThrow(PublishBlockedException::class)
             ->and($block->refresh()->status)->toBe(ContentBlock::DRAFT);
         Livewire::actingAs($member)->test(Library::class)->call('publish', $block->ulid)
-            ->assertSet('toastMsg', fn (string $said): bool => str_starts_with($said, 'Chưa đăng được. Nội dung dựng còn 1 lỗi phải sửa: ') && str_contains($said, PF_SAMPLE));
+            ->assertSet('toastMsg', fn (string $said): bool => str_starts_with($said, 'Chưa đăng được. Nội dung dựng còn 1 lỗi phải sửa: ') && str_contains($said, PUBCHECK_SAMPLE));
 
-        $save([pfCta('Xưởng cơ khí An Phú')]);
+        $save([pubCheckCta('Xưởng cơ khí An Phú')]);
         app(PublishContentBlock::class)->handle($member, $block->refresh());
         expect($block->refresh()->status)->toBe(ContentBlock::PUBLISHED)
-            ->and(fn () => $save([pfCta('Gọi [Mã số doanh nghiệp]')]))->toThrow(PublishBlockedException::class);
+            ->and(fn () => $save([pubCheckCta('Gọi [Mã số doanh nghiệp]')]))->toThrow(PublishBlockedException::class);
         app(PublishContentBlock::class)->handle($member, $block->refresh(), false);   // off the website: always allowed
         expect($block->refresh()->status)->toBe(ContentBlock::DRAFT);
     });
@@ -614,9 +621,9 @@ it('refuses publishing a shared block that holds an error, and writing one onto 
 
 it('passes over in a bulk publish the posts that still hold an error, saying how many, and publishes the others', function (): void {
     $siteId = StorefrontCards::site();
-    $member = pfMember($siteId);
-    $bad = pfPost($siteId, [pfCta(PF_SAMPLE)], author: $member);
-    $good = pfPost($siteId, [pfCta('Xưởng cơ khí An Phú')], author: $member);
+    $member = pubCheckMember($siteId);
+    $bad = pubCheckPost($siteId, [pubCheckCta(PUBCHECK_SAMPLE)], author: $member);
+    $good = pubCheckPost($siteId, [pubCheckCta('Xưởng cơ khí An Phú')], author: $member);
 
     app(Tenancy::class)->enter($siteId, function () use ($bad, $good, $member): void {
         Livewire::actingAs($member)->test(Index::class)
@@ -628,13 +635,147 @@ it('passes over in a bulk publish the posts that still hold an error, saying how
 
 it('brings a live post back from the Trash as it was, its next update refused instead', function (): void {
     $siteId = StorefrontCards::site();
-    $member = pfMember($siteId, [...PF_PUBLISHER, 'entries.delete.any']);
-    $post = pfPost($siteId, [pfCta(PF_SAMPLE)], 'published', $member);
+    $member = pubCheckMember($siteId, [...PUBCHECK_PUBLISHER, 'entries.delete.any']);
+    $post = pubCheckPost($siteId, [pubCheckCta(PUBCHECK_SAMPLE)], 'published', $member);
 
     app(Tenancy::class)->enter($siteId, function () use ($post, $member): void {
         $post->delete();
         Livewire::actingAs($member)->test(Index::class)->call('restore', $post->ulid);
         expect($post->fresh()?->trashed())->toBeFalse()
-            ->and(fn () => PublishBlockedException::guardLive($post->fresh(), 'vi', [pfCta(PF_SAMPLE)]))->toThrow(PublishBlockedException::class);
+            ->and(fn () => PublishBlockedException::guardLive($post->fresh(), 'vi', [pubCheckCta(PUBCHECK_SAMPLE)]))->toThrow(PublishBlockedException::class);
+    });
+});
+
+/** «Danh sách bài» naming its category by key, as the builder stores it. */
+function pubCheckGrid(string $key): array
+{
+    return ['type' => 'entry_grid', 'props' => ['taxonomy_key' => $key]];
+}
+
+it('finds the category of «Danh sách bài» by its key as the block does: in the block\'s language, on this website only, else by the old slug', function (): void {
+    $siteId = StorefrontCards::site();
+    $other = StorefrontCards::site('Xưởng Khác', 'khac.platform.test');
+    $theirs = app(Tenancy::class)->enter($other, fn (): string => Cast::string(StorefrontCards::news()->fresh()?->ulid));
+    $ours = app(Tenancy::class)->enter($siteId, fn (): string => Cast::string(StorefrontCards::news()->fresh()?->ulid));
+    expect($ours)->toHaveLength(26)->and($theirs)->toHaveLength(26)->not->toBe($ours);
+    $blocks = [
+        pubCheckGrid($ours),
+        pubCheckGrid('01JZZZZZZZZZZZZZZZZZZZZZZZ'),   // deleted
+        pubCheckGrid($theirs),
+        ['type' => 'entry_grid', 'props' => ['taxonomy_slug' => 'tin-tuc']],
+    ];
+    $post = pubCheckPost($siteId, $blocks, more: ['en' => [pubCheckGrid($ours)]]);
+
+    app(Tenancy::class)->enter($siteId, function () use ($post): void {
+        pubCheckNewsSection();
+        $errors = app(PublishChecklist::class)->errors(PublishChecklist::bodiesOf($post->fresh()));
+        // the category has no English name, so the English block shows nothing
+        expect(array_map(static fn (array $e): string => $e['locale'].':'.$e['index'], $errors))->toBe(['vi:1', 'vi:2', 'en:0']);
+    });
+});
+
+/** A live page or post of $siteId in vi and en, both holding an error. */
+function pubCheckTwoBadLanguages(int $siteId, string $kind, User $member): Entry
+{
+    $bad = [pubCheckCta('Gọi '.PUBCHECK_SLOT)];
+
+    return app(Tenancy::class)->enter($siteId, function () use ($kind, $member, $bad, $siteId): Entry {
+        SiteLocale::query()->create(['locale' => 'en', 'enabled' => true, 'is_public' => true, 'is_default' => false]);
+        if ($kind === 'post') {
+            $entry = pubCheckPost($siteId, $bad, 'published', $member, ['en' => $bad]);
+            $entry->translations()->update(['status' => 'published']);
+
+            return $entry->refresh();
+        }
+        config(['cms.publish_check.enforce' => false]);
+        $entry = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $member->id, 'meta' => []]);
+        foreach (['vi' => 'Trang', 'en' => 'Page'] as $locale => $title) {
+            $entry->translations()->create(['locale' => $locale, 'title' => $title, 'status' => 'draft', 'body' => ['blocks' => $bad],
+                'slug' => $kind === 'home' ? PathBuilder::HOME_SLUG : 'trang-'.$locale]);
+        }
+        app(PublishEntry::class)->handle($entry->fresh(), 'vi', $member);
+        app(PublishEntry::class)->handle($entry->fresh(), 'en', $member);
+        config(['cms.publish_check.enforce' => true]);
+
+        return $entry->refresh();
+    });
+}
+
+it('lets two live languages that both hold an error be corrected one after the other', function (string $kind): void {
+    $siteId = StorefrontCards::site();
+    $member = pubCheckMember($siteId);
+    $entry = pubCheckTwoBadLanguages($siteId, $kind, $member);
+
+    app(Tenancy::class)->enter($siteId, function () use ($entry, $member): void {
+        expect($entry->translations()->where('status', 'published')->count())->toBe(2);
+        $open = static fn (string $locale) => Livewire::withQueryParams(['locale' => $locale])->actingAs($member)->test(Editor::class, ['ulid' => $entry->ulid]);
+
+        // the language written is still judged
+        $open('vi')->set('blocks', [pubCheckCta('Gọi ngay '.PUBCHECK_SLOT)])->call('save')->assertSet('refusal.title', __('entries.pf.dlg_title'));
+        // «Cập nhật», then the other language
+        $open('vi')->set('blocks', [pubCheckCta('Xưởng cơ khí An Phú')])->call('publish')->assertHasNoErrors()->assertSet('refusal', null);
+        $open('en')->set('blocks', [pubCheckCta('An Phu workshop')])->call('save')->assertHasNoErrors()->assertSet('refusal', null);
+
+        expect(pubCheckBody($entry)[0]['props']['heading'])->toBe('Xưởng cơ khí An Phú')
+            ->and(pubCheckBody($entry, 'en')[0]['props']['heading'])->toBe('An Phu workshop');
+    });
+})->with(['post', 'page', 'home']);
+
+it('saves a new title of a clean language, and applies a change to it, while another live language holds an error', function (): void {
+    $siteId = StorefrontCards::site();
+    $member = pubCheckMember($siteId);
+    $post = pubCheckPost($siteId, [pubCheckCta('Xưởng cơ khí An Phú')], 'published', $member, ['en' => [pubCheckCta('Call '.PUBCHECK_SLOT)]]);
+
+    app(Tenancy::class)->enter($siteId, function () use ($post, $member): void {
+        SiteLocale::query()->create(['locale' => 'en', 'enabled' => true, 'is_public' => true, 'is_default' => false]);
+        $post->translations()->update(['status' => 'published']);
+
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
+            ->set('title', 'Giới thiệu xưởng An Phú')->call('publish')->assertHasNoErrors()->assertSet('refusal', null);
+        expect($post->translations()->where('locale', 'vi')->value('title'))->toBe('Giới thiệu xưởng An Phú');
+
+        $change = app(SaveEntryDraft::class)->handle($post->fresh(), $member, 'vi', ['title' => 'Xưởng An Phú', 'body' => ['blocks' => [pubCheckCta('Gia công chính xác')]]]);
+        app(ApplyEntryDraft::class)->handle($post->fresh(), $member, $change->fresh()->version());
+        expect($post->translations()->where('locale', 'vi')->value('title'))->toBe('Xưởng An Phú');
+    });
+});
+
+it('lets a published shared block be corrected one language after the other', function (): void {
+    $siteId = StorefrontCards::site();
+    $member = pubCheckMember($siteId, [...PUBCHECK_PUBLISHER, 'settings.manage', 'menus.manage', 'blocks.manage']);
+    Gate::before(static fn (User $user): ?bool => $user->is($member) ? true : null);
+
+    app(Tenancy::class)->enter($siteId, function () use ($member): void {
+        SiteLocale::query()->create(['locale' => 'en', 'enabled' => true, 'is_public' => true, 'is_default' => false]);
+        $block = app(CreateContentBlock::class)->handle($member, 'Dải kêu gọi', ContentBlock::DEFAULT_REGION);
+        $save = static fn (string $locale, string $heading) => app(SaveContentBlockBody::class)
+            ->handle($member, $block->refresh(), $locale, [pubCheckCta($heading)], ContentBlockVersion::current($block->refresh()));
+        config(['cms.publish_check.enforce' => false]);
+        $save('vi', 'Gọi '.PUBCHECK_SLOT);
+        $save('en', 'Call '.PUBCHECK_SLOT);
+        app(PublishContentBlock::class)->handle($member, $block->refresh());
+        config(['cms.publish_check.enforce' => true]);
+
+        expect(fn () => $save('vi', 'Gọi ngay '.PUBCHECK_SLOT))->toThrow(PublishBlockedException::class);
+        $save('vi', 'Xưởng cơ khí An Phú');
+        $save('en', 'An Phu workshop');
+        expect($block->translations()->get()->map(fn ($t): string => $t->body['blocks'][0]['props']['heading'])->sort()->values()->all())
+            ->toBe(['An Phu workshop', 'Xưởng cơ khí An Phú']);
+    });
+});
+
+it('lists a text page from the text being typed, before it is saved', function (): void {
+    $siteId = StorefrontCards::site();
+    $member = pubCheckMember($siteId);
+    $post = pubCheckPost($siteId, [], author: $member);
+
+    app(Tenancy::class)->enter($siteId, function () use ($post, $member): void {
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
+            ->call('openBuilder')
+            ->assertSet('prose', true)
+            ->set('bodyHtml', '<p>Mã số thuế '.PUBCHECK_SLOT.'</p>')
+            ->assertSeeHtml('data-pf="err"')
+            ->set('bodyHtml', '<p>Mã số thuế 0100109106</p>')
+            ->assertSeeHtml('data-pf="ok"');
     });
 });

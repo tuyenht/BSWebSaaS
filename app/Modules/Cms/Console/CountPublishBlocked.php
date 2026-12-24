@@ -13,8 +13,9 @@ use Throwable;
 
 /**
  * Read-only: counts, site by site, the live posts and pages whose content would not pass the check before
- * publishing (a template's sample text still word for word, a placeholder, a reference that leads nowhere).
- * Nothing is taken down: their next «Cập nhật» is refused until the content is fixed. Run it before a
+ * publishing (a template's sample text still word for word, a placeholder, a reference that leads nowhere)
+ * in one of their live languages. Nothing is taken down: the next «Cập nhật» of that language is refused until
+ * it is fixed. Run it before a
  * deploy that turns the check on, to know how many pages that is. Nothing is written.
  */
 final class CountPublishBlocked extends Command
@@ -92,7 +93,7 @@ final class CountPublishBlocked extends Command
             ->chunkById(200, function ($entries) use ($checklist, $siteId, &$found): void {
                 foreach ($entries as $entry) {
                     $found['live']++;
-                    $errors = $checklist->errors(PublishChecklist::bodiesOf($entry, going: []));
+                    $errors = $checklist->errors(PublishChecklist::bodiesOf($entry, going: [], keepsLive: false));
                     if ($errors === []) {
                         continue;
                     }

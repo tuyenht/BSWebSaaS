@@ -1674,9 +1674,8 @@ final class Editor extends Component
             return null;
         }
         $bodies = PublishChecklist::bodiesOf($entry, $this->pendingChange($entry));
-        if (! $this->prose) {
-            $bodies[$this->locale] = PublishChecklist::blocksIn(['blocks' => $this->blocks]);
-        }
+        // a text page as typed, built as the save builds it
+        $bodies[$this->locale] = PublishChecklist::blocksIn(['blocks' => $this->prose ? $this->writtenBody()['blocks'] : $this->blocks]);
         $builders = [];
         foreach ($this->langBar as $lang) {
             $builders[$lang['code']] = $lang['href'].(str_contains($lang['href'], '?') ? '&' : '?').'builder=1';
@@ -2042,13 +2041,28 @@ final class Editor extends Component
      */
     private function proseBlocks(): array
     {
-        $written = app(EntryProseBody::class)->write(PlainText::lines($this->bodyHtml, trim: false), $this->proseLook);
+        $written = $this->writtenBody();
         if ($written['foreign'] > 0) {
             throw ValidationException::withMessages(['bodyHtml' => __('entries.ed.body_foreign_images', ['n' => $written['foreign']])]);
         }
 
-        // a text-only page's band, as it is, in front of its text
-        return $this->proseHead !== null ? [$this->proseHead, ...$written['blocks']] : $written['blocks'];
+        return $written['blocks'];
+    }
+
+    /**
+     * The written body as blocks, a text-only page's band, as it is, in front of its text, and how many
+     * pictures are not this site's.
+     *
+     * @return array{blocks: list<array<string, mixed>>, foreign: int}
+     */
+    private function writtenBody(): array
+    {
+        $written = app(EntryProseBody::class)->write(PlainText::lines($this->bodyHtml, trim: false), $this->proseLook);
+        if ($this->proseHead !== null) {
+            $written['blocks'] = [$this->proseHead, ...$written['blocks']];
+        }
+
+        return $written;
     }
 
     /**

@@ -64,7 +64,7 @@ final readonly class SaveContentBlockBody
             $fresh = ContentBlockRules::reload($block);
             ContentBlockRules::ensureVersion($fresh, $version);
             if ($fresh->status === ContentBlock::PUBLISHED) {
-                PublishBlockedException::guardShared($fresh, [$locale => $blocks]);   // on the website with this save
+                PublishBlockedException::guardWritten($locale, $blocks);   // on the website with this save
             }
 
             $translation = ContentBlockTranslation::query()

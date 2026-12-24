@@ -30,25 +30,24 @@ final class PublishBlockedException extends AuthorizationException
     }
 
     /**
-     * Refuse when the languages that would be live (PublishChecklist::bodiesOf: those live already and
-     * $going, every one when null), with $change's bodies in their place when it is the change being
-     * put live, hold an error.
+     * Refuse when a language the action puts live, or one $change (the change being put live) writes,
+     * holds an error. PublishChecklist::bodiesOf says which languages are read for $going and $keepsLive.
      *
      * @param  list<string>|null  $going
      *
      * @throws self
      */
-    public static function guard(Entry $entry, ?EntryDraft $change = null, ?array $going = null): void
+    public static function guard(Entry $entry, ?EntryDraft $change = null, ?array $going = null, ?bool $keepsLive = null): void
     {
         if (! PublishChecklist::enforced()) {
             return;
         }
-        self::refuseErrorsOf(PublishChecklist::bodiesOf($entry, $change, $going));
+        self::refuseErrorsOf(PublishChecklist::bodiesOf($entry, $change, $going, $keepsLive));
     }
 
     /**
      * Refuse when $blocks, about to be written straight onto the website as $entry's version in $locale,
-     * or another language already live hold an error. A page that is not live is never refused.
+     * hold an error. A page that is not live is never refused.
      *
      * @param  array<array-key, mixed>  $blocks
      *
@@ -56,21 +55,34 @@ final class PublishBlockedException extends AuthorizationException
      */
     public static function guardLive(Entry $entry, string $locale, array $blocks): void
     {
-        if (! PublishChecklist::enforced() || $entry->status !== EntryStatus::Published->value) {
-            return;
+        if ($entry->status === EntryStatus::Published->value) {
+            self::guardWritten($locale, $blocks);
         }
-        self::refuseErrorsOf([$locale => PublishChecklist::blocksIn(['blocks' => $blocks])] + PublishChecklist::bodiesOf($entry, going: []));
     }
 
     /**
-     * Refuse when a shared block that is published, or about to be, holds an error in one of its languages:
-     * visitors read it on every page it is placed on. $written: a language's new blocks, not stored yet.
+     * Refuse when $blocks, about to be written onto the website in $locale, hold an error. The other
+     * languages are not written, so they are not judged.
      *
-     * @param  array<string, array<array-key, mixed>>  $written  locale → blocks
+     * @param  array<array-key, mixed>  $blocks
      *
      * @throws self
      */
-    public static function guardShared(ContentBlock $block, array $written = []): void
+    public static function guardWritten(string $locale, array $blocks): void
+    {
+        if (! PublishChecklist::enforced()) {
+            return;
+        }
+        self::refuseErrorsOf([$locale => PublishChecklist::blocksIn(['blocks' => $blocks])]);
+    }
+
+    /**
+     * Refuse when a shared block about to be published holds an error in one of its languages: all of
+     * them go live, and visitors read it on every page it is placed on.
+     *
+     * @throws self
+     */
+    public static function guardShared(ContentBlock $block): void
     {
         if (! PublishChecklist::enforced()) {
             return;
@@ -78,9 +90,6 @@ final class PublishBlockedException extends AuthorizationException
         $bodies = [];
         foreach ($block->translations()->orderBy('id')->get(['id', 'content_block_id', 'locale', 'body']) as $translation) {
             $bodies[$translation->locale] = PublishChecklist::blocksIn($translation->body);
-        }
-        foreach ($written as $locale => $blocks) {
-            $bodies[$locale] = PublishChecklist::blocksIn(['blocks' => $blocks]);
         }
         self::refuseErrorsOf($bodies);
     }

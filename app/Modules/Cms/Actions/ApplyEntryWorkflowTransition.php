@@ -118,7 +118,9 @@ final readonly class ApplyEntryWorkflowTransition
             // or a reference that leads nowhere; sent back, moved between review stages, or off the
             // website («Lưu trữ») is always allowed (the stage that puts it live judges it again)
             if ($destination->is_published || (! $destination->is_initial && ! $destination->is_terminal && $fromState === $workflow->initialState()?->key)) {
-                PublishBlockedException::guard($entry, going: [$locale]);
+                // a live entry that stays live puts up nothing it already shows; one leaving the website for
+                // review is judged on all it would put back
+                PublishBlockedException::guard($entry, going: [$locale], keepsLive: $wasLive && $destination->is_published);
             }
 
             // Map the workflow stage onto the public lifecycle: live only when the stage says so;
