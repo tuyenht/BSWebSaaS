@@ -488,6 +488,7 @@ it('refuses a field key, a field kind or the recipients set straight from the pa
     'too many files' => ['fields.0.max_files', 9],
     'all fields' => ['fields', []],
     'a row the draft has not' => ['fields.9.label', 'Thêm'],
+    'a row named with a leading zero' => ['fields.00.label', 'Thêm'],
     'a list as a label' => ['fields.0.label', ['x']],
     'a word as required' => ['fields.0.required', 'yes'],
 ]);
