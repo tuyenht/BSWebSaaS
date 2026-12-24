@@ -124,6 +124,7 @@ it('tells each manager about a domain in their own language', function (): void 
 
 it('sends each manager of a website’s domain a mail in their own language, from a worker that is on no website', function (string $site): void {
     mrlSiteLanguage($site);
+    DB::connection('pgsql_admin')->table('model_has_roles')->where('site_id', 1)->delete(); // nobody else manages it
     [$plain, $japanese] = User::factory()->count(2)->create()->all();
     UserPreferences::set($japanese, ['locale'], 'ja');
     app(Tenancy::class)->enter(1, function () use ($plain, $japanese): void {
