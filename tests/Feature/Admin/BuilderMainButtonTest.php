@@ -5,9 +5,11 @@ use App\Modules\Admin\Support\Builder\OutlineParts;
 use App\Modules\Admin\Support\Builder\PreflightPanel;
 use App\Modules\Cms\Actions\PublishEntry;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use Livewire\Features\SupportTesting\Testable;
@@ -27,11 +29,15 @@ beforeEach(function (): void {
     app()->setLocale('vi');
 });
 
-/** @param  list<string>  $can */
+/**
+ * A member of the site with this role; called outside any site context, which it enters itself.
+ *
+ * @param  list<string>  $can
+ */
 function bmbMember(string $role, array $can): User
 {
     $user = User::factory()->create();
-    grantRole($user, $role, ['entries.view', 'entries.create', 'entries.edit.any', ...$can]);
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, $role, ['entries.view', 'entries.create', 'entries.edit.any', ...$can]));
 
     return $user->fresh() ?? $user;
 }
@@ -95,12 +101,17 @@ it('is the editor’s main button in each state of the content, and its save whe
     });
 });
 
-it('only saves where an approval workflow moves the page', function (): void {
+it('only saves where an approval workflow moves the content', function (): void {
     $publisher = bmbMember('bmb-publisher', ['entries.publish', 'entries.submit', 'entries.review', 'entries.approve']);
 
     app(Tenancy::class)->enter(1, function () use ($publisher): void {
-        $draft = bmbPage($publisher, [['type' => 'cta', 'props' => ['heading' => 'Một']]]);
-        app(InstantiateWorkflow::class)->handle('admin_approval', 'pages', active: true);
+        $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
+        $category->translations()->create(['locale' => 'vi', 'name' => 'Tin tức', 'slug' => 'tin-tuc']);
+        ContentSection::query()->create(['key' => 'posts', 'label' => 'Tin tức', 'entry_type' => 'post', 'taxonomy_id' => $category->id, 'permission_prefix' => 'entries', 'sort_order' => 1]);
+        $draft = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'author_id' => $publisher->id]);
+        $draft->translations()->create(['locale' => 'vi', 'title' => 'Bài', 'slug' => 'bai', 'status' => 'draft', 'body' => ['blocks' => [['type' => 'cta', 'props' => ['heading' => 'Một']]]]]);
+        $draft->assignCategories([$category->id]);
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
 
         $c = bmbOpen($publisher, $draft);
         expect($c->viewData('workflow'))->not->toBeNull()
@@ -132,11 +143,7 @@ it('refuses the publication of a member who may not, whatever the button says', 
 
     app(Tenancy::class)->enter(1, function () use ($publisher, $writer): void {
         $draft = bmbPage($publisher, [['type' => 'cta', 'props' => ['heading' => 'Một']]]);
-        try {
-            bmbOpen($writer, $draft)->call('publish');
-        } catch (Throwable) {
-            // refused outright is as good
-        }
+        bmbOpen($writer, $draft)->call('publish');
         expect($draft->fresh()?->status)->not->toBe('published');
     });
 });
@@ -147,16 +154,11 @@ it('names the items to look at before it publishes, and none where the press pub
     $sender = bmbMember('bmb-sender', ['entries.submit']);
 
     app(Tenancy::class)->enter(1, function () use ($publisher, $sender): void {
-        // a gallery's pictures with no description are items to look at
-        $draft = bmbPage($publisher, [['type' => 'gallery', 'props' => ['heading' => 'Ảnh', 'images' => [['image' => null, 'caption' => '']]]]]);
-        $c = bmbOpen($publisher, $draft);
-        $panel = $c->viewData('preflight');
-        $looks = count(array_filter($panel['items'], fn (array $item): bool => ! $item['err']));
-        $c->assertSeeHtml('data-pb-ask="'.$panel['ask'].'"');
-        if ($panel['ask'] > 0) {
-            expect($panel['ask'])->toBe($looks);
-            $c->assertSeeHtml('id="pb-pf-arm"')->assertSee(__('entries.pb.arm_note', ['button' => __('entries.publish')]));
-        }
+        // the wording a ready-made page comes with is an item to look at
+        $draft = bmbPage($publisher, [['type' => 'cta', 'props' => ['heading' => '10:30 – 14:00']]]);
+        bmbOpen($publisher, $draft)->assertSeeHtml('data-pf="warn"')->assertSeeHtml('data-pb-ask="1"')
+            ->assertSeeHtml('id="pb-pf-arm"')
+            ->assertSee(__('entries.pb.arm_note', ['button' => __('entries.publish')]));
         bmbOpen($sender, $draft)->assertSeeHtml('data-pb-ask="0"')->assertDontSeeHtml('id="pb-pf-arm"');
     });
 

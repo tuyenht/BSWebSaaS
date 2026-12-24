@@ -173,9 +173,13 @@ test('a part under a block chooses the block, marks its field and shows a list w
     assert.equal(doc.querySelectorAll('.pb-hit').length <= 1, true);
 });
 
-test('on a narrow screen a part opens the panel’s drawer', (t) => {
-    const { b } = open(t, { narrow: true });
+test('on a narrow screen a part opens the panel’s drawer, its field marked once the close button has the focus', async (t) => {
+    const { b, $ } = open(t, { narrow: true });
+    b.$refs.rightClose = $('row');
     b.drawer = 'left';
-    b.part(1, 'items');
+    b.part(1, 'heading');
     assert.equal(b.drawer, 'right');
+    await wait(80);
+    assert.equal(globalThis.document.activeElement, $('row'));
+    assert.ok($('h').classList.contains('pb-hit'));
 });

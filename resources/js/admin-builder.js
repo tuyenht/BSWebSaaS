@@ -1442,11 +1442,13 @@ export function builder(cfg) {
             this.inspTab = 'content';
             this.item = null;
             const panel = globalThis.document?.getElementById('pb-right');
-            if (panel) {
-                markPart(panel, i, prop, () => this.sel === i);
-            }
+            const mark = () => panel && markPart(panel, i, prop, () => this.sel === i);
             if (window.matchMedia('(max-width: 1023px)').matches) {
                 this.openDrawer('right', this.$refs.h1fo);
+                // once the drawer has given the focus to its close button: a focus elsewhere takes the mark away
+                this.$nextTick(() => frame().then(mark));
+            } else {
+                mark();
             }
         },
 
