@@ -67,6 +67,8 @@ import './admin-top-search.js';
 import './admin-nav.js';
 // The settings frame's section menu: its search box and the phone list page (Alpine.data 'bsSetNav').
 import './admin-settings-nav.js';
+// A button that brings a switch further down the page into view and focuses it (window.bsShowSwitch).
+import './admin-show-switch.js';
 
 // A screen's «Hướng dẫn» (x-bs-admin::guide): its drawer and cards download on the first press.
 document.addEventListener('click', (e) => {

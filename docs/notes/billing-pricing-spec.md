@@ -237,6 +237,8 @@ Cột: `item_id` PK FK, `active_count` int CHECK ≥ 0, `updated_at`.
 | `current_period_start`, `current_period_end` | timestamptz |
 | `cancel_at_period_end` bool | |
 | `next_item_id` NULL, `next_cycle` NULL | hạ gói hoặc đổi chu kỳ ở kỳ sau |
+| `ends_unpaid_at` NULL | timestamptz; ngày đã báo với khách là gói sẽ kết thúc nếu chưa trả tiền gia hạn; chỉ có khi `past_due`. Chỉ dời muộn hơn, khi thư nhắc đi trễ. Gói thật sự kết thúc 7 ngày sau ngày này (thời gian nhân viên xác nhận tiền). Từ ngày đó trở đi mà khách không trả được thì rút lại (NULL) và hứa ngày mới khi trả được |
+| `ending_reminded_at` NULL | timestamptz; lúc thư báo trước ngày đó (thư nhắc, hoặc thư đầu khi ngày đã gần) được đưa vào hàng đợi. NULL: thư chưa đi, gói chưa được kết thúc |
 | `created_at`, `updated_at` | |
 
 - Index:
@@ -410,8 +412,9 @@ Hiện trạng đã kiểm:
   - **Khách mua giữa lúc lưu và lúc áp:** trang thanh toán và email xác nhận ghi rõ giá mới cùng ngày áp, coi như đã báo trước. `OpenCheckout` đọc lịch chờ của mặt hàng để làm việc này.
   - Dòng `new_only` không bao giờ đổi giá khách cũ: giá của họ được giữ mãi cho tới khi họ đổi gói.
   - Kỳ đã trả giữ nguyên giá cũ (Hỏi đáp số 5, P:161).
-- **Không cần lệnh «áp giá».** Giá đang áp được suy ra từ `effective_from`. Lệnh theo lịch chỉ làm hai việc:
-  - `billing:renew`, hằng giờ: mở lần thu gia hạn trước hạn N₂ ngày (mặc định 7, là cài đặt), đánh `past_due` khi quá hạn, `expired` sau thời gian ân hạn;
+- **Không cần lệnh «áp giá».** Giá đang áp được suy ra từ `effective_from`. Lệnh theo lịch chỉ làm ba việc:
+  - `billing:renew`, hằng giờ: mở lần thu gia hạn trước hạn N₂ ngày (mặc định 7, là cài đặt), hủy và mở lại khi giá đổi;
+  - `billing:roll`, 15 phút một lần: sang kỳ mới khi đã trả, kết thúc khi khách đã chọn dừng, còn lại là `past_due`. Khi khách trả được đơn gia hạn thì hứa ngày kết thúc: 14 ngày sau khi hết kỳ (`billing.past_due_days`), ít nhất 3 ngày sau khi báo. Gửi thư lúc quá hạn và nhắc trước 3 ngày; thư nhắc đi trễ thì ngày dời theo, luôn còn ít nhất 3 ngày. Thư chưa vào được hàng đợi thì lượt sau gửi lại, và gói không kết thúc khi chưa có thư nêu ngày đó. Gói `expired` 7 ngày sau ngày đã báo nếu vẫn chưa trả (`RollPeriod::STAFF_DAYS`, thời gian nhân viên xác nhận tiền chuyển trước ngày đó; thư không nhắc tới; tiền được xác nhận trong 7 ngày này vẫn gia hạn), website về gói chung của khách, dữ liệu còn nguyên. Đơn gia hạn bị thay bằng đơn khác thì ngày đã báo được rút lại và khách nhận thư mới nêu mã đơn mới. Không kết thúc khi khách không trả được (đơn chờ nhân viên định giá, kỳ sau 0 đ, chưa mở được đơn, đang tắt thanh toán, chưa đặt tài khoản nhận tiền), không có địa chỉ email dùng được, hoặc tiền đã về đang chờ nhân viên: từ ngày đã báo, lời hứa được rút lại (ghi audit, lệnh nêu tên gói kèm lý do một lần), và khi khách trả được thì hứa ngày mới, ít nhất 3 ngày sau, kèm thư mới. Tiền về sau khi gói kết thúc chờ nhân viên xử lý;
   - `billing:notify-prices`: gửi lại email báo giá nếu lần trước lỗi.
   Lệnh chạy được cả bằng tay mà không đụng nhau (khóa theo dòng).
 - **Giá năm** = `price_vnd × yearly_months`, là số nguyên. «Giảm x%» = `1 − yearly_months/12`, chỉ để hiển thị. Thuế tính trên tổng năm, không tính trên từng tháng rồi cộng, để tránh lệch làm tròn.
