@@ -12,6 +12,7 @@
     'okIcon' => 'ri-delete-bin',
     'changeIcon' => null,
     'busy' => null,
+    'wide' => false,
 ])
 @php
     // A question before a change (design 21 .tm-dlg.sm, role=alertdialog): an icon box, the
@@ -24,7 +25,8 @@
     // from the bottom with its buttons stacked, the change on top. The `alt` slot holds a second
     // way through (buttons between Hủy and the change). `cancel-label` renames Hủy where the
     // question itself is about cancelling something ("Giữ lời mời"). `ok-icon` names the danger
-    // button's icon when the change is not a delete ("Kết thúc phiên": ri-logout-box-r).
+    // button's icon when the change is not a delete ("Kết thúc phiên": ri-logout-box-r). `wide`: 520px,
+    // for three buttons with long words on one line.
     //
     // A screen that keeps its state in the browser passes `state` instead of `model`: an Alpine
     // expression for its question object { title, ok, danger } — the dialog is open while it is set
@@ -60,7 +62,7 @@
 
         <div x-show="up" x-transition x-trap="up"
              role="alertdialog" aria-modal="true" aria-labelledby="{{ $tid }}" aria-describedby="{{ $did }}"
-             class="relative flex max-h-[92dvh] w-full flex-col rounded-t-xl bg-surface shadow-lg min-[600px]:max-h-[calc(100dvh-2rem)] min-[600px]:max-w-120 min-[600px]:rounded-md">
+             @class(['relative flex max-h-[92dvh] w-full flex-col rounded-t-xl bg-surface shadow-lg min-[600px]:max-h-[calc(100dvh-2rem)] min-[600px]:rounded-md', $wide ? 'min-[600px]:max-w-130' : 'min-[600px]:max-w-120'])>
             <div class="flex min-h-0 flex-1 flex-col gap-2.5 overflow-auto px-5.5 pt-5 pb-4">
                 <div class="flex items-center gap-3">
                     @if ($alpine)

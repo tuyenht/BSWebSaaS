@@ -86,7 +86,7 @@
         </x-slot:footer>
     </x-bs-admin::modal>
     <div data-tpl-ask>
-        <x-bs-admin::confirm-dialog state="ask" cancel="cancelAsk()" confirm="choose('replace')" busy="busy !== null" icon="ri-layout-grid">
+        <x-bs-admin::confirm-dialog state="ask" cancel="cancelAsk()" confirm="choose('replace')" busy="busy !== null" icon="ri-layout-grid" wide>
             <p class="m-0 [overflow-wrap:anywhere]" x-text="ask ? ask.text : ''"></p>
             <template x-if="ask && error !== ''">
                 <x-bs-admin::alert color="danger" icon="ri-error-warning" data-tpl-ask-error>

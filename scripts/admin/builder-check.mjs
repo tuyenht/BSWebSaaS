@@ -1010,6 +1010,7 @@ try {
     for (const [w, h] of [[1366, 900], [390, 844]]) {
         await toTemplates(w, h);
         const before = await evaluate(`${HOST}.snapNow()`);
+        const blocks = JSON.parse(before).length;
         const key = await evaluate(`document.querySelector('[data-tpl-picker] .tpl-pick__card').dataset.tpl`);
         await click('[data-tpl-open]');
         await until(`(${shown})(${tplBox})`, 'the template dialog');
@@ -1022,8 +1023,10 @@ try {
         await sleep(500);
         const q = await evaluate(`(()=>{const d=${askBox};const a=document.activeElement;const said=document.getElementById(d.getAttribute('aria-describedby'));return {title:d.querySelector('h2').textContent.trim(),labelled:document.getElementById(d.getAttribute('aria-labelledby'))?.textContent.trim(),text:said?said.textContent.replace(/\\s+/g,' ').trim():'',focus:a?a.textContent.trim():null,inside:d.contains(a),buttons:[...d.querySelectorAll('button')].filter(b=>(${shown})(b)).map(b=>b.textContent.replace(/\\s+/g,' ').trim()),picker:(${shown})(${tplBox}),modal:d.getAttribute('aria-modal')}})()`);
         check(`a card on a page that has blocks asks first, in place of the template dialog, the focus on «Hủy» at ${w}`,
-            /^Áp mẫu “.+” cho trang Dịch vụ\?$/.test(q.title) && q.labelled === q.title && q.modal === 'true' && q.text.startsWith('Trang đang có 5 khối. “Thay toàn bộ” sẽ bỏ 5 khối này và đặt 3 khối của mẫu vào chỗ đó;')
-            && q.inside && q.focus === 'Hủy' && !q.picker && JSON.stringify(q.buttons) === JSON.stringify(['Hủy', 'Thêm vào cuối trang', 'Thay toàn bộ 5 khối']), q);
+            /^Áp mẫu “.+” cho trang Dịch vụ\?$/.test(q.title) && q.labelled === q.title && q.modal === 'true' && q.text.startsWith(`Trang đang có ${blocks} khối. “Thay toàn bộ” sẽ bỏ ${blocks} khối này và đặt 3 khối của mẫu vào chỗ đó;`)
+            && q.inside && q.focus === 'Hủy' && !q.picker && JSON.stringify(q.buttons) === JSON.stringify(['Hủy', 'Thêm vào cuối trang', `Thay toàn bộ ${blocks} khối`]), q);
+        const rows = await evaluate(`new Set([...${askBox}.querySelectorAll('button')].filter(${shown}).map(b=>Math.round(b.getBoundingClientRect().y))).size`);
+        check(`the three buttons ${w > 600 ? 'stand on one line' : 'are stacked'} at ${w} (board 27)`, rows === (w > 600 ? 1 : 3), { rows });
         await noScroll(`at ${w} template question`);
         await axe(`template question ${w}`, '[data-tpl-ask] [role=alertdialog]');
         await shot(`template-ask-${w}`);
@@ -1032,7 +1035,7 @@ try {
         const esc = await evaluate(`(()=>{const a=document.activeElement;return {open:(${shown})(${askBox}),back:a===document.querySelector('[data-tpl-open]'),on:a?.className??a?.tagName}})()`);
         let sent = (await calls()).filter(([m]) => m === 'applyPageTemplate');
         check(`Escape closes the question, sends nothing more and gives the focus back to «Mẫu trang» at ${w}`, !esc.open && esc.back && JSON.stringify(sent) === JSON.stringify([['applyPageTemplate', [key, null, null]]]), { esc, sent });
-        // «Thay toàn bộ 5 khối» (1366) / «Thêm vào cuối trang» (390): the template goes once with its mode and
+        // «Thay toàn bộ … khối» (1366) / «Thêm vào cuối trang» (390): the template goes once with its mode and
         // the version asked on, the question closes, the focus back on «Mẫu trang»; Ctrl+Z puts back the step before
         const answers = w < 1024 ? [['Thêm vào cuối trang', 'append']] : [['Thay toàn bộ', 'replace'], ['Thêm vào cuối trang', 'append']];
         for (const [words, mode] of answers) {
