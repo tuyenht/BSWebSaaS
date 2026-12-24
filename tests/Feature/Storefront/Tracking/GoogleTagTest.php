@@ -238,7 +238,7 @@ it('adds the tags’ hosts and the init hash only where a tag was printed, with 
 
     // the hash is the printed script's, and pinned: a change to the script must be a deliberate one here
     expect(GoogleTag::initHash())->toBe("'sha256-".base64_encode(hash('sha256', GoogleTag::INIT, true))."'")
-        ->toBe("'sha256-j00CIB5qeBVhZPQ8+cbqh6HQRQZ/izRR5tsaqvKihB4='");
+        ->toBe("'sha256-ZML0QmB08s3Mwb4GELnhp32RulMvoQKko5gWrdv1Dz0='");
 
     // the other website keeps the strict policy, byte for byte
     $other = gtGet($this, 'http://b.test/')->assertOk();

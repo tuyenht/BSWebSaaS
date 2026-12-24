@@ -115,7 +115,10 @@ case "$1" in
                    elif [ "$2" = -r ]; then case "$3" in *"echo 1"*) echo 1 ;; *logging*) if [ -e "$FAKE/log-channel" ]; then cat "$FAKE/log-channel"; else echo "single=/app/storage/logs/laravel.log debug"; fi ;; *config.php*) echo unset ;; *) exit 3 ;; esac
                    else exit 3; fi ;;
             *:curl) shift; curl_sim "$@" ;;
-            *:composer) echo "Nothing to install, update or remove" ;;
+            *:composer) # which compiled view the old workers would still draw: a file older than its source is compiled again
+                if [ "$FAKE_PROD/storage/framework/views/page.php" -nt "$FAKE_PROD/routes/console.php" ] \
+                    && [ -n "$(find "$FAKE_PROD/storage/framework/views/page.php" -newermt '+1 hour')" ]; then echo "VIEWS held" >> "$FAKE/calls.log"; fi
+                echo "Nothing to install, update or remove" ;;
             *:sh) echo "env= dotenv-lines=0" ;;
             *) echo "stub docker: exec no answer: $name $*" >&2; exit 3 ;;
         esac ;;

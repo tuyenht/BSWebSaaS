@@ -50,6 +50,18 @@ class SiteNotification extends Model
     }
 
     /**
+     * A storage notice stored without its figures still reads as a sentence: the first mark, no amount.
+     *
+     * @return array<string, string>
+     */
+    protected function sentenceFacts(): array
+    {
+        return $this->kind === 'system.storage_near_limit'
+            ? array_diff_key(['mark' => '80', 'left' => '—', 'limit' => '—'], array_filter($this->data, is_scalar(...)))
+            : [];
+    }
+
+    /**
      * @return array<string, string>
      */
     #[\Override]

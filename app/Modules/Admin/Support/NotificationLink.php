@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Support;
 
 use App\Modules\Notifications\Models\PlatformNotification;
 use App\Modules\Notifications\Models\SiteNotification;
+use App\Modules\Tenancy\Entitlement\Entitlement;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 
@@ -13,8 +14,8 @@ use Illuminate\Support\Str;
  * Where a notification in the bell leads, and the words on its link ("Mở bài", "Xem liên hệ"…).
  * Built from the facts the notification stores — the subject's ulid, never a bigint id — and only
  * to screens that exist; a kind with nowhere to go (the support sign-in notice: no activity log
- * on the website's admin yet; a member's own roles changed: the notice is the message) has no link
- * and is only marked read.
+ * on the website's admin yet; a member's own roles changed: the notice is the message; an access
+ * request while the website's plan has no members screen) has no link and is only marked read.
  */
 final class NotificationLink
 {
@@ -50,6 +51,7 @@ final class NotificationLink
             'system.storage_near_limit' => self::to(route('admin.media.index', absolute: false), 'media'),
             // the member who asked, their roles panel open (Thành viên checks the reader may change them)
             'member.access_requested' => ($member = self::ulid($data['requester'] ?? null)) !== null
+                && in_array('users', app(Entitlement::class)->entitledModuleKeys(), true)
                 ? self::to(route('admin.users.index', ['mo' => $member], false), 'member') : null,
             // the console's notices about a promotion: its own page, once the console has one
             'promotion.submitted', 'promotion.approved', 'promotion.rejected' => ($promotion = self::ulid($data['promotion'] ?? null)) !== null && Route::has('platform.promotions.show')
