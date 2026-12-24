@@ -12,8 +12,9 @@ use Illuminate\Database\Eloquent\Collection;
  * What visitors stop seeing in the menus when categories go and nothing takes their links: the
  * website drops an item that leads nowhere together with everything under it (MenuResolver). Only
  * menus bound to a region count, of every language; an item the editor hid is not shown, nor is
- * anything under it. An item whose own target is already offline is still counted: the number may
- * then be one more than the website shows now, never one less.
+ * anything under it. An item that shows nothing for another reason (its own target is offline or
+ * gone, it has no label) is still counted with what is under it: the number may then be higher than
+ * what the website shows now, never lower.
  */
 final class MenuLoss
 {
@@ -54,8 +55,7 @@ final class MenuLoss
         }
 
         foreach ($tree[$parentId] ?? [] as $item) {
-            // hidden, or its target was removed for good: shows nothing already
-            if (($item->meta['hidden'] ?? false) === true || ($item->routable_type !== null && $item->routable_id === null)) {
+            if (($item->meta['hidden'] ?? false) === true) {
                 continue;
             }
 

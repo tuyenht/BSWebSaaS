@@ -552,7 +552,7 @@ window.Alpine.data('bsCategories', (cfg) => {
                 if (D.items === 'detach' && (r.governed || r.kindRequired || r.limitedMembers || !(r.items || r.held))) {
                     D.items = 'reassign';
                 }
-                if (had && this.delLostLine !== lost) {
+                if (had && this.delLostLine && this.delLostLine !== lost) {
                     D.changed = true;   // what was read is no longer so: the button says it first
                 }
                 D.pick = D.items + '|' + delChoice(D);   // moved by the answer, not picked
@@ -729,14 +729,15 @@ window.Alpine.data('bsCategories', (cfg) => {
         },
         async delGo(confirm = false) {
             const D = this.del;
-            if (!D || D.busy) {
+            if (!D || D.busy || Date.now() < (D.reading || 0)) {
                 return;
             }
             const choice = delChoice(D);
-            if (choice !== D.at) {
+            if (choice !== D.at || D.checking) {
                 // The answer for this choice is on its way, or was lost: ask again, and go on only when
                 // the button still says what the person pressed.
                 const pressed = D.p ? this.delBtn : null;
+                D.at = null;   // answered again only by what comes now
                 D.busy = true;
                 await this.delLoad();
                 D.busy = false;
@@ -748,6 +749,7 @@ window.Alpine.data('bsCategories', (cfg) => {
             if (D.changed) {
                 // the figures changed under the person's eyes: this press only takes them back to the lines
                 D.changed = false;
+                D.reading = Date.now() + 600;   // the second press of a double click is no answer to them
                 this.$nextTick(() => document.getElementById('cm-del-fx')?.focus());
                 return;
             }

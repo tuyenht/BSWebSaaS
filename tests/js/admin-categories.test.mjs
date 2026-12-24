@@ -307,7 +307,84 @@ test('a line that changes under the person\'s eyes stops the first press, the ne
     await wait(1);
     assert.deepEqual([removals(calls).length, c.del.changed, c.del.busy, document.activeElement], [0, false, false, list]);
     await c.delGo();
+    assert.equal(removals(calls).length, 0, 'the second press of a double click');
+    await reading();
+    await c.delGo();
     assert.equal(removals(calls).length, 1);
+});
+
+// the moment after the stop in which a press does nothing
+const reading = () => wait(620);
+
+test('a press while the figures are being checked waits for them, even with the pick back where it was', async () => {
+    let gate = null;
+    let lost = 2;
+    let fails = false;
+    const { c, calls } = dialogs(async () => {
+        await gate?.wait;
+        if (fails) {
+            throw new Error('lost');
+        }
+        return preview({ children: 1, ...MENUS, menuLost: lost });
+    });
+    await c.openDel('01A');
+    gate = later();
+    lost = 7;
+    c.delPick('children', 'delete');
+    c.delPick('children', 'lift');
+    assert.equal(c.delMenuChecking, true);
+    const go = c.delGo();
+    await wait(5);
+    assert.equal(removals(calls).length, 0);
+    gate.done();
+    await go;
+    assert.deepEqual([removals(calls).length, c.del.changed, c.del.busy, menuLines(c)], [0, true, false, ['7 liên kết sẽ mất. Hãy gộp.']]);
+
+    // and when that answer is lost nothing is deleted either, however often it is pressed
+    gate = later();
+    fails = true;
+    c.delPick('children', 'delete');
+    c.delPick('children', 'lift');
+    const again = c.delGo();
+    gate.done();
+    await again;
+    await c.delGo();
+    assert.deepEqual([removals(calls).length, c.del.err, c.del.busy], [0, 'Mất mạng', false]);
+});
+
+test('an answer that moves the pick keeps the sentence while items are still lost, and says nothing when a place takes them', async () => {
+    let more = {};
+    const { c } = dialogs((children) => preview({ items: 3, children: 1, ...MENUS, menuLost: children === 'delete' ? 4 : 2, ...more }));
+    await c.openDel('01K');
+    c.delPick('items', 'detach');
+    await wait(5);
+    more = { governed: true }; // taking out is locked meanwhile: the posts and the links move again
+    c.delPick('children', 'delete');
+    await wait(5);
+    assert.deepEqual([c.del.items, menuLines(c), c.del.changed], ['reassign', [FOLLOW('Tin công ty')], false]);
+
+    const gone = [{ section: 'posts', label: 'Tin tức', options: [{ key: '01B', name: 'B', level: 2, ok: false }] }];
+    let kept = {};
+    const empty = dialogs((children) => preview({ children: 1, ...MENUS, menuLost: children === 'delete' ? 4 : 2, ...kept }));
+    await empty.c.openDel('01K');
+    kept = { targets: gone }; // the picked place cannot be used any more
+    empty.c.delPick('children', 'delete');
+    await wait(5);
+    assert.deepEqual([empty.c.del.target, menuLines(empty.c), empty.c.del.changed], ['', ['4 liên kết sẽ mất.'], true]);
+});
+
+test('nothing is said to be checked when no menu item is concerned', async () => {
+    let gate = null;
+    const { c } = dialogs(async () => {
+        await gate?.wait;
+        return preview({ children: 1, menuLinks: 0, menuLost: 0, menuLostBelow: 0 });
+    });
+    await c.openDel('01A');
+    gate = later();
+    c.delPick('children', 'delete');
+    assert.deepEqual([c.del.checking, c.delMenuChecking], [true, false]);
+    gate.done();
+    await wait(5);
 });
 
 test('another pick takes the sentence away', async () => {
@@ -344,6 +421,7 @@ test('a press that has to ask again stops when the line comes back different', a
     assert.deepEqual([removals(same.calls).length, same.c.del.changed, same.c.del.busy], [0, true, false]);
     await same.c.delGo();
     assert.equal(removals(same.calls).length, 0);
+    await reading();
     await same.c.delGo();
     assert.equal(removals(same.calls).length, 1);
 });
@@ -358,6 +436,7 @@ test('after a refusal that changes the menu line the next press only reads it', 
     assert.equal(c.del.changed, true);
     await c.delGo();
     assert.equal(removals(calls).length, 1);
+    await reading();
     await c.delGo();
     assert.equal(removals(calls).length, 2);
 });
