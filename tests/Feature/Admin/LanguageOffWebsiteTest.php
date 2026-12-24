@@ -40,6 +40,9 @@ function lowStatuses(Entry $page): array
 }
 
 beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy();
+    $this->artisan('rbac:sync')->assertSuccessful();
     $this->editor = User::factory()->create();
     app(Tenancy::class)->enter(1, fn () => grantRole($this->editor, 'editor', ['entries.view', 'entries.edit.any', 'entries.publish']));
     $this->editor = $this->editor->fresh();

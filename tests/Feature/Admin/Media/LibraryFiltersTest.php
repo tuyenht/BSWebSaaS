@@ -89,7 +89,9 @@ it('offers «Người tạo» from two uploaders on, the member first, and filte
         $open = Livewire::actingAs($me)->test(Library::class)->set('tally', true);
         $html = $open->html();
         expect($html)->toContain('value="'.$other->ulid.'"', e(__('entries.f_mine', ['name' => 'Bảo Ngọc'])))
-            ->and($html)->not->toContain('value="'.$other->id.'"');
+            // the choices of this group only: elsewhere on the page a number of files a page can equal an id
+            ->and(preg_match_all('/<input[^>]*wire:model\.live="by"[^>]*>/', $html, $choices))->toBe(2)
+            ->and(implode('', $choices[0]))->toContain('value="'.$other->ulid.'"')->not->toContain('value="'.$other->id.'"');
         // the member comes first, then the others by name, each counted
         expect(strpos($html, e(__('entries.f_mine', ['name' => 'Bảo Ngọc']))))->toBeLessThan(strpos($html, '>An Khang<'));
         expect(array_column($open->viewData('uploaders'), 'count', 'value'))->toBe([$me->ulid => 1, $other->ulid => 2]);
