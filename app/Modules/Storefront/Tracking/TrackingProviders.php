@@ -9,8 +9,9 @@ namespace App\Modules\Storefront\Tracking;
  * «Tích hợp & Theo dõi» page, board c-integrations-panel). A tool is a row here, never a migration:
  * site_integrations stores only its key. Ownership checks (Search Console, Bing, Facebook domain)
  * stay in the storefront `verification` setting, and the server-side switch is a website setting,
- * so neither is a tool here. The storefront runs four of them in the visitor's browser: `ga4` and `gads`
- * (GoogleTag), `meta` and `tiktok` (AdPixels: on the website's own domain, once the visitor allows ads).
+ * so neither is a tool here. The storefront runs six of them in the visitor's browser: `ga4` and `gads`
+ * (GoogleTag), `meta` and `tiktok` (AdPixels: on the website's own domain, once the visitor allows ads),
+ * `tawk` and `zalo_oa` (ChatWidget: one of them, once the visitor presses «Chat»).
  *
  * Per tool:
  *  - `group` places it on the page;
@@ -94,6 +95,13 @@ final class TrackingProviders
      * Meta and TikTok (AdPixels) publish no full list. Meta documents its script host; the other hosts are
      * the ones their public scripts name (read 24/12/2026), so the Report-Only round proves them too. Meta's
      * script may post a view through a form in a hidden frame, hence its frame-src and form-action.
+     *
+     * The live chats (ChatWidget) name the provider's own hosts and nothing wider, enforced as they are:
+     * Tawk.to's embed script (embed.tawk.to) draws its window in frames of this page, so its styles, fonts
+     * and sounds are asked for under this page's policy; its messages go through *.tawk.to over https and a
+     * socket (`https:` never covers `wss:`). It also names shared code hosts (cdn.jsdelivr.net for emoji,
+     * fonts.googleapis.com): not allowed, as anyone can publish there. Zalo's plugin (sp.zalo.me) is a
+     * script that opens a frame.
      */
     private const array CSP_SOURCES = [
         'ga4' => [
@@ -120,13 +128,28 @@ final class TrackingProviders
             'img-src' => ['https://analytics.tiktok.com'],
             'connect-src' => ['https://analytics.tiktok.com', 'https://analytics-ipv6.tiktokw.us'],
         ],
+        'tawk' => [
+            'script-src' => ['https://embed.tawk.to'],
+            'style-src' => ['https://embed.tawk.to'],
+            'font-src' => ['https://embed.tawk.to'],
+            'media-src' => ['https://embed.tawk.to'],
+            'img-src' => ['https://*.tawk.to'],
+            'connect-src' => ['https://*.tawk.to', 'wss://*.tawk.to'],
+            'frame-src' => ['https://*.tawk.to'],
+        ],
+        'zalo_oa' => [
+            'script-src' => ['https://sp.zalo.me'],
+            'img-src' => ['https://sp.zalo.me'],
+            'connect-src' => ['https://sp.zalo.me'],
+            'frame-src' => ['https://sp.zalo.me'],
+        ],
     ];
 
     /**
      * The sources a storefront page that prints the tool adds to its policy, per directive; empty for
      * a tool the storefront does not print yet.
      *
-     * @return array<'script-src'|'img-src'|'connect-src'|'frame-src'|'form-action', list<string>>
+     * @return array<'script-src'|'style-src'|'font-src'|'media-src'|'img-src'|'connect-src'|'frame-src'|'form-action', list<string>>
      */
     public static function cspSources(string $key): array
     {

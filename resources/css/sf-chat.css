@@ -1,0 +1,267 @@
+/*
+ * sf-chat.css — the «Chat» button of a website with a live chat (theme::partials.chat) and its two small
+ * panels. Linked only on a page that prints it (Theme\Rendering\BlockStyles), after sf-floating.css, whose
+ * box (.sf-fc__float) places it: the same corner, safe area and rise above the cookie bar as the group.
+ */
+.sf-fc--chat .sf-fc__float {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: var(--fc-gap);
+}
+
+.sf-fc--chat .sf-fc__float--left {
+    align-items: flex-start;
+}
+
+/* the button takes the room of one more round button, so a tall stack wraps that much earlier */
+.sf-fc--chat .sf-fc__list {
+    max-height: calc(100vh - var(--fc-oy, 24px) - 5rem - 48px - var(--fc-gap));
+    max-height: calc(100dvh - var(--fc-oy, 24px) - 5rem - 48px - var(--fc-gap));
+}
+
+.sf-chat {
+    --sf-chat-line: color-mix(in srgb, var(--color-text-strong) 14%, var(--color-surface));
+    display: flex;
+    flex-direction: column;
+    align-items: inherit;
+    gap: 0.5rem;
+}
+
+.sf-chat[hidden],
+.sf-chat__panel[hidden],
+.sf-chat__btn[hidden] {
+    display: none;
+}
+
+.sf-chat__btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-width: 48px;
+    min-height: 48px;
+    padding: 0 1rem;
+    border: 1px solid var(--sf-chat-line);
+    border-radius: var(--radius-round, 9999px);
+    background: var(--color-surface);
+    color: var(--color-text-strong);
+    box-shadow: var(--shadow-medium, 0 0.375rem 1rem rgb(0 0 0 / 0.16));
+    font: inherit;
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.sf-chat__btn:focus-visible,
+.sf-chat__b:focus-visible,
+.sf-chat__panel p a:focus-visible {
+    outline: 3px solid var(--color-text-strong);
+    outline-offset: 2px;
+}
+
+.sf-chat__i {
+    flex: none;
+    width: 1.25em;
+    height: 1.25em;
+    fill: currentcolor;
+}
+
+.sf-chat__btn .sf-chat__i {
+    color: var(--color-primary-text);
+}
+
+.sf-chat__spin {
+    display: none;
+    width: 1em;
+    height: 1em;
+    border: 2px solid var(--color-primary-text);
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: sf-chat-spin 0.8s linear infinite;
+}
+
+.sf-chat__btn[aria-busy="true"] {
+    cursor: progress;
+}
+
+.sf-chat__btn[aria-busy="true"] .sf-chat__i {
+    display: none;
+}
+
+.sf-chat__btn[aria-busy="true"] .sf-chat__spin {
+    display: block;
+}
+
+@keyframes sf-chat-spin {
+    to {
+        transform: rotate(1turn);
+    }
+}
+
+/* the two larger text sizes keep the mark alone; the button's own label still says what it does */
+html:is([data-fs="l"], [data-fs="xl"]) .sf-chat__btn {
+    width: 48px;
+    padding: 0;
+}
+
+html:is([data-fs="l"], [data-fs="xl"]) .sf-chat__t {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
+
+.sf-chat__panel {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    box-sizing: border-box;
+    width: min(320px, calc(100vw - 2 * var(--fc-ox, 20px)));
+    padding: 1rem;
+    border: 1px solid var(--sf-chat-line);
+    border-radius: var(--radius-soft, 0.5rem);
+    background: var(--color-surface);
+    color: var(--color-text);
+    box-shadow: var(--shadow-medium, 0 0.375rem 1rem rgb(0 0 0 / 0.16));
+    font-size: 0.9375rem;
+    line-height: 1.5;
+}
+
+.sf-chat__panel p {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.sf-chat__panel p a {
+    color: inherit;
+    text-decoration: underline;
+}
+
+.sf-chat__panel b {
+    color: var(--color-text-strong);
+}
+
+.sf-chat__acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.sf-chat__b {
+    display: inline-flex;
+    flex: 1 1 auto;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5em;
+    min-height: 44px;
+    padding: 0.4em 1em;
+    border: 1.5px solid transparent;
+    border-radius: var(--radius-soft, 0.5rem);
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.4;
+    text-align: center;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.sf-chat__b .sf-chat__i {
+    width: 1.15em;
+    height: 1.15em;
+}
+
+.sf-chat__b--out {
+    border-color: color-mix(in srgb, var(--color-text-strong) 55%, var(--color-surface));
+    background: var(--color-surface);
+    color: var(--color-text-strong);
+}
+
+@media (hover: hover) {
+    .sf-chat__b:hover {
+        background: var(--color-surface-tint, color-mix(in srgb, var(--color-surface) 94%, var(--color-dark)));
+    }
+}
+
+/* a panel that would leave a short screen takes the room of the round buttons while it is open */
+.sf-fc--tight .sf-fc__list {
+    display: none;
+}
+
+@media (max-width: 767.98px) {
+    .sf-fc--chat .sf-fc__float--bottom {
+        align-items: center;
+    }
+
+    /* the phone's bottom bar: the button stands above it, and above the call it raises */
+    .sf-fc--chat:is(.sf-fc--combo, .sf-fc--horizontal) .sf-fc__float {
+        --fc-dock: 4.375rem;
+        display: flex;
+        bottom: calc(var(--fc-dock) + env(safe-area-inset-bottom, 0px) + var(--sf-consent-h, 0px));
+    }
+
+    .sf-fc--chat:has(.sf-fc-bar[data-up]) .sf-fc__float {
+        --fc-dock: 5.375rem;
+    }
+
+    .sf-fc--chat.sf-fc--combo .sf-fc__nav {
+        display: none;
+    }
+
+    /* the opened dial lists its buttons where this one stands */
+    .sf-fc__float:has(:popover-open) .sf-chat {
+        visibility: hidden;
+    }
+
+    /* the provider's window covers the whole group on a phone until the visitor closes it */
+    .sf-fc[data-sf-chat-open] {
+        visibility: hidden;
+    }
+}
+
+@media (min-width: 768px) {
+    /* the group stands clear of the provider's window, which opens in the right corner */
+    .sf-fc[data-sf-chat-open] :is(.sf-fc__float--right, .sf-fc__float--bottom) {
+        right: calc(var(--fc-ox, 20px) + env(safe-area-inset-right, 0px) + 376px);
+    }
+}
+
+/* Room in the page flow after the footer, in its colour, so the end of the page scrolls clear of the button. */
+.sf-chat-room {
+    height: calc(48px + 0.75rem);
+    background: var(--color-dark);
+}
+
+.sf-chat-room--alone {
+    height: calc(48px + 24px + 0.75rem + env(safe-area-inset-bottom, 0px));
+}
+
+/* from 768px only where the button reaches over the 80rem page (as .sf-fc-ghost--side does) */
+@media (min-width: 768px) {
+    .sf-chat-room {
+        max-height: clamp(0px, (var(--fc-ox, 20px) + 7.5rem + 38rem - 50vw + 1px) * 9999, 10rem);
+    }
+}
+
+@media (scripting: none) {
+    .sf-chat-room {
+        display: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .sf-chat__spin {
+        animation: none;
+    }
+}
+
+@media print {
+    .sf-chat-room {
+        display: none;
+    }
+}

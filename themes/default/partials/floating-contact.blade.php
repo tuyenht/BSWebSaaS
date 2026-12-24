@@ -22,6 +22,8 @@
     covering the disc, in the round buttons, the bar, the sheet and the dial alike.
     The admin preview prints this same partial; only there a channel not filled in yet carries
     data-fc-pending (FloatingContact::widget(…, pending: true)), styled by the admin page alone.
+    With a «Chat» button (theme::partials.chat, printed by the footer alone, never in that preview) the button
+    is the top one of this group: above the round buttons, or above the bottom bar on a phone.
 --}}
 @if (! empty($floatingContact))
 @php
@@ -73,9 +75,18 @@
 @if ($fcBar)
 <div class="sf-fc-bar sf-fc-bar--ghost" aria-hidden="true"{!! $fcUp !!}><ul class="sf-fc-bar__list">@foreach ($fc['cells'] as $cell)@if ($cell['kind'] === 'channel')<li class="sf-fc-bar__item{{ $fcRank($cell['place']) > 3 ? ' sf-fc-bar__item--r'.$fcRank($cell['place']) : '' }}{{ $cell['up'] ? ' sf-fc-bar__item--up' : '' }}"{!! $fcOrd($cell) !!}><span class="sf-fc-bar__link"><span class="sf-fc-bar__dot"></span><span class="sf-fc-bar__label">{{ $fcWord($fc['bar'][$cell['at']]) }}</span></span></li>@elseif ($cell['kind'] === 'buy')<li class="sf-fc-bar__item"{!! $fcOrd($cell) !!}><span class="sf-fc-bar__link"><span class="sf-fc-bar__dot"></span><span class="sf-fc-bar__label">{{ __('storefront.fc_buy') }}</span></span></li>@else<li class="sf-fc-bar__item sf-fc-bar__item--more{{ $cell['kind'] === 'spare' ? $fcSpare : '' }}"{!! $fcOrd($cell) !!}><span class="sf-fc-bar__link"><span class="sf-fc-bar__dot"></span><span class="sf-fc-bar__label">{{ __('storefront.fc_more') }}</span></span></li>@endif @endforeach</ul></div>
 @endif
-<div class="sf-fc sf-fc--{{ $fc['layout'] }}" data-fc-root{!! $fcCopy ? ' data-fc-js="'.e(\Illuminate\Support\Facades\Vite::asset('resources/js/sf-fc-copy.js')).'"' : '' !!}>
+@if (! empty($sfChat))
+<div class="sf-chat-room" aria-hidden="true" style="{{ $fcOffsets }}"></div>
+@endif
+<div class="sf-fc sf-fc--{{ $fc['layout'] }}{{ empty($sfChat) ? '' : ' sf-fc--chat' }}" data-fc-root{!! $fcCopy ? ' data-fc-js="'.e(\Illuminate\Support\Facades\Vite::asset('resources/js/sf-fc-copy.js')).'"' : '' !!}>
 @if ($fcFloat)
+@if (! empty($sfChat))
+    <div class="sf-fc__float sf-fc__float--{{ $fc['position'] }}{{ $fc['dial'] ? ' sf-fc__float--dial' : '' }}" style="{{ $fcOffsets }}">
+@include('theme::partials.chat')
+    <nav class="sf-fc__nav" aria-label="{{ __('storefront.fc_nav') }}">
+@else
     <nav class="sf-fc__float sf-fc__float--{{ $fc['position'] }}{{ $fc['dial'] ? ' sf-fc__float--dial' : '' }}" aria-label="{{ __('storefront.fc_nav') }}" style="{{ $fcOffsets }}">
+@endif
         <ul class="sf-fc__list sf-fc__list--{{ $fc['position'] }}" role="list"@if ($fc['dial']) id="sf-fc-dial" popover @endif>
             @foreach ($fc['buttons'] as $b)
                 <li class="sf-fc__item{{ $b['key'] === 'sms' ? ' sf-fc__item--sms' : '' }}{{ $b['tel'] !== null && $b['key'] === 'phone' ? ' sf-fc__item--call' : '' }}{{ $b['pulse'] ? ' sf-fc__item--pulse' : '' }}" style="{{ $fcVars($b) }}"{!! empty($b['pending']) ? '' : ' data-fc-pending' !!}>
@@ -90,6 +101,13 @@
             <button type="button" class="sf-fc__dial" popovertarget="sf-fc-dial"{!! $fcEv('dial', 'dial', 'none') !!}>{!! $fcIcon('ri-customer-service-2-fill', 'sf-fc__icon sf-fc__dial-open') !!}{!! $fcIcon('ri-close-line', 'sf-fc__icon sf-fc__dial-shut') !!}<span class="sf-fc__sr sf-fc__dial-open">{{ __('storefront.fc_dial', ['n' => count($fc['buttons'])]) }}</span><span class="sf-fc__sr sf-fc__dial-shut">{{ __('storefront.fc_close') }}</span></button>
         @endif
     </nav>
+@if (! empty($sfChat))
+    </div>
+@endif
+@elseif (! empty($sfChat))
+    <div class="sf-fc__float sf-fc__float--{{ $fc['position'] }}" style="{{ $fcOffsets }}">
+@include('theme::partials.chat')
+    </div>
 @endif
 @if ($fcBar)
     <nav class="sf-fc-bar sf-fc-bar--{{ $fc['tone'] }}" aria-label="{{ __('storefront.fc_nav') }}"{!! $fcUp !!}>
@@ -122,5 +140,12 @@
         </ul>
     </nav>
 @endif
+</div>
+@elseif (! empty($sfChat))
+<div class="sf-chat-room sf-chat-room--alone" aria-hidden="true"></div>
+<div class="sf-fc sf-fc--chat">
+    <div class="sf-fc__float sf-fc__float--right">
+@include('theme::partials.chat')
+    </div>
 </div>
 @endif

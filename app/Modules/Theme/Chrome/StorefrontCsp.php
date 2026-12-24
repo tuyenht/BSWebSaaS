@@ -39,6 +39,7 @@ namespace App\Modules\Theme\Chrome;
  * and AdPixels): the hosts each tag loads from and reports to, and Google's fixed init script's sha256 hash — never a nonce,
  * since the edge keeps one page for every visitor and answers 304 by ETag. While a new tag's list is
  * proved, it is sent as Content-Security-Policy-Report-Only (reporting()) beside a looser enforced one.
+ * A website with a live chat (ChatWidget) gets that provider's own hosts the same way, never looser.
  *
  * withEmbedCode() is the one loosening, for a response that printed the website's extra embed code
  * (Storefront\Support\SiteEmbedCode: its owner switched it on, the visitor has no session). Pasted

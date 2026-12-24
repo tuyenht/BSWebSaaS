@@ -12,6 +12,7 @@ use App\Modules\Storefront\Markdown\PageFormat;
 use App\Modules\Storefront\Support\RawQuery;
 use App\Modules\Storefront\Support\SiteEmbedCode;
 use App\Modules\Storefront\Tracking\AdPixels;
+use App\Modules\Storefront\Tracking\ChatWidget;
 use App\Modules\Storefront\Tracking\GoogleTag;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Theme\Theming\StorefrontSettings;
@@ -84,10 +85,10 @@ final readonly class EdgeCacheHeaders
         $lifetime = fn (): int => $rules === null ? $this->pageLifetime($request) : max(0, Cast::int(config($config.'.s_maxage'), 300));
         $response->headers->set('Cache-Control', match (true) {
             ! $shared => StorefrontSession::PRIVATE,
-            // a page carrying the website's extra embed code or its tracking tags: a browser may never
+            // a page carrying the website's extra embed code, its tracking tags or its «Chat» button: a browser may never
             // show its kept copy without asking first (no stale window), so a visitor who has signed in
             // since gets the page drawn for a session, without them
-            app(SiteEmbedCode::class)->printed() || app(GoogleTag::class)->printed() || app(AdPixels::class)->printed() => sprintf('public, max-age=0, must-revalidate, s-maxage=%d', $lifetime()),
+            app(SiteEmbedCode::class)->printed() || app(GoogleTag::class)->printed() || app(AdPixels::class)->printed() || app(ChatWidget::class)->printed() => sprintf('public, max-age=0, must-revalidate, s-maxage=%d', $lifetime()),
             default => sprintf('public, max-age=0, s-maxage=%d, stale-while-revalidate=%d', $lifetime(), $rules === null && app(PageEndTime::class)->secondsLeft() !== null ? 0 : max(0, Cast::int(config($config.'.stale_while_revalidate'), 60))),
         });
 
