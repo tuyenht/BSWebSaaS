@@ -359,6 +359,10 @@ it('refuses platform staff without a password on the console with the same sente
         ->assertSet('dialogOpen', false)->assertSet('toast', __('admin.account.pk_why_no_password'));
     $button = nopwButton(nopwCard(nopwDom($page), 'ac-h-tfa'), __('admin.account.tfa_start'));
     expect($button->getAttribute('aria-disabled'))->toBe('true');
+    $page->assertSee(__('admin.account.tfa_plat_need_body_no_password'))->assertDontSee(__('admin.account.tfa_plat_need_body'));
+
+    $operator->forceFill(['password' => Hash::make(NOPW_PASSWORD)])->save();
+    nopwPage($operator->fresh())->assertSee(__('admin.account.tfa_plat_need_body'))->assertDontSee(__('admin.account.tfa_plat_need_body_no_password'));
 });
 
 it('names the way to set a password in every language: the link of the sign-in page', function (string $locale): void {
@@ -366,12 +370,14 @@ it('names the way to set a password in every language: the link of the sign-in p
     $why = __('admin.account.pk_why_no_password');
     $link = str_replace(['?', '？'], '', __('auth.forgot_password'));
 
-    expect($why)->toContain($link)->toContain('Google/Facebook')->not->toContain('«')->not->toContain('「修改密码」');
+    expect($why)->toContain($link)->toContain('Google/Facebook')->not->toContain('«')->not->toContain('「修改密码」')
+        ->and(__('admin.account.pk_no_step_no_password'))->toContain($link)
+        ->and(__('admin.account.tfa_plat_need_body_no_password'))->toContain($link);
 
     $user = nopwWithoutPassword(nopwMember(false));
     nopwOnSite(function () use ($user, $locale, $why): void {
         app()->setLocale($locale);
-        $page = nopwPage($user);
+        $page = nopwPage($user)->assertSee(__('admin.account.pk_no_step_no_password'))->assertDontSee(__('admin.account.pk_no_step'));
         $dom = nopwDom($page);
         expect(trim((string) nopwCard($dom, 'ac-h-tfa')->querySelector('#ac-tfa-nopw')?->textContent))->toBe($why)
             ->and(trim((string) nopwCard($dom, 'ac-h-chk')->querySelector('[data-chk="app"] .ac-why')?->textContent))->toBe($why);

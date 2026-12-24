@@ -979,6 +979,17 @@ function jpegOf40x20(?int $orientation = null): string
     return substr($jpeg, 0, 2)."\xFF\xE1".pack('n', strlen($exif) + 2).$exif.substr($jpeg, 2);
 }
 
+/**
+ * Sets the platform's own outbox up (platform_settings, group email), for a mail that is queued only when one
+ * is there. The caller takes it away again: delete the group, or truncate the table.
+ */
+function seedPlatformOutbox(): void
+{
+    DB::connection('pgsql_admin')->table('platform_settings')->updateOrInsert(['group_name' => 'email', 'key' => 'config'], [
+        'value' => json_encode(['method' => 'smtp_password', 'smtp' => ['host' => 'smtp.platform.test', 'port' => 587, 'username' => 'relay', 'password' => 'sealed']]),
+    ]);
+}
+
 /** Empty the purge line and its pace: Valkey is shared by every test and outlives a test's tables. */
 function forgetEdgePurgeLine(): void
 {

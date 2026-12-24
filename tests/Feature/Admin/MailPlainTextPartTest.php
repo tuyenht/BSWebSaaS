@@ -8,6 +8,7 @@ use App\Modules\Admin\Notifications\EmailOtpNotification;
 use App\Modules\Admin\Notifications\LeadAcknowledgementNotification;
 use App\Modules\Admin\Notifications\MemberInvitationNotification;
 use App\Modules\Admin\Notifications\OwnerRecoveredNotification;
+use App\Modules\Admin\Notifications\PausedSiteNotification;
 use App\Modules\Admin\Notifications\PlatformStaffInvitationNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
 use App\Modules\Admin\Notifications\SiteOwnerInvitationNotification;
@@ -28,10 +29,14 @@ use App\Modules\Forms\Notifications\LeadsHeldNotification;
 use App\Modules\Forms\Notifications\NewLeadNotification;
 use App\Modules\Shared\Support\MailPlainText;
 use App\Modules\Shared\Support\PlainTextMarkdown;
+use App\Modules\Signup\Notifications\AbuseReportDigestNotification;
+use App\Modules\Signup\Notifications\AbuseReportNotification;
 use App\Modules\Signup\Notifications\SignupCodeNotification;
 use App\Modules\Signup\Notifications\SignupWelcomeNotification;
 use App\Modules\Signup\Notifications\WebsiteReadyNotification;
+use App\Modules\Signup\Support\AbuseReportKind;
 use App\Modules\Tenancy\Context\Tenancy;
+use Carbon\CarbonImmutable;
 use Illuminate\Mail\Markdown;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Notifications\Messages\MailMessage;
@@ -76,6 +81,7 @@ function mptCases(): array
         'lead acknowledgement' => [fn () => new LeadAcknowledgementNotification('Lan'), []],
         'member invitation' => [fn () => new MemberInvitationNotification('https://a.test/admin/invitations/abc', 'An Vinh', 'Lan', [['name' => 'editor', 'system' => true]], 'Mời bạn vào', '24/12/2026'), ['https://a.test/admin/invitations/abc']],
         'owner recovered' => [fn () => new OwnerRecoveredNotification('An Vinh', 'lan@anvinh.test', 'Mất mật khẩu', '10:30 17/12/2026'), []],
+        'paused website' => [fn () => new PausedSiteNotification(1, 'Lan', 'An *Vinh*', 60, 'p1'), ['https://a.test/admin/login']],
         'platform staff invitation' => [fn () => new PlatformStaffInvitationNotification(1, 'lan@anvinh.test', 'Hà', 'support', 'https://console.test/staff/invitations/abc', '24/12/2026'), ['https://console.test/staff/invitations/abc']],
         'reset password' => [fn () => new ResetPasswordLinkNotification('https://a.test/admin/reset/abc'), ['https://a.test/admin/reset/abc']],
         'site owner invitation' => [fn () => new SiteOwnerInvitationNotification('https://a.test/admin/set-password/abc', 'An Vinh', '24/12/2026'), ['https://a.test/admin/set-password/abc']],
@@ -106,6 +112,11 @@ function mptCases(): array
 
             return new NewLeadNotification($submission, $form, 0, 'https://a.test/admin/leads/01ABC');
         }, ['https://a.test/admin/leads/01ABC']],
+        'abuse report' => [fn () => new AbuseReportNotification('01JABUSE', 'a.test', AbuseReportKind::Fraud, 'Trang giả mạo', 'lan@anvinh.test', CarbonImmutable::parse('2026-12-24 03:00:00+00:00'), true), ['a.test', 'lan@anvinh.test', '01JABUSE']],
+        'abuse reports without a mail' => [fn () => new AbuseReportDigestNotification(
+            [['website' => 'a.test', 'kinds' => ['fraud' => 2], 'texts' => [['code' => '01JABUSE', 'kind' => 'fraud', 'sent_at' => '2026-12-24T03:00:00+00:00', 'text' => 'Trang giả mạo https://a.test/x']]]],
+            3, 7, CarbonImmutable::parse('2026-12-24 17:00:00+00:00'),
+        ), ['a.test', '01JABUSE', 'https://a.test/x']],
         'signup code' => [fn () => new SignupCodeNotification('Lan', '482913', 10), []],
         'signup welcome' => [fn () => new SignupWelcomeNotification('Lan'), []],
         'website ready' => [fn () => new WebsiteReadyNotification('Lan', 'An Vinh', 'anvinh.test'), ['https://anvinh.test/']],

@@ -7,6 +7,7 @@ namespace App\Modules\Billing\Actions;
 use App\Modules\Billing\Exceptions\QuoteRefused;
 use App\Modules\Billing\Support\Catalog;
 use App\Modules\Billing\Support\DiscountSteps;
+use App\Modules\Billing\Support\OrderableItem;
 use App\Modules\Billing\Support\Quote;
 use App\Modules\Billing\Support\QuoteCatalog;
 use App\Modules\Billing\Support\QuoteLine;
@@ -20,11 +21,11 @@ use Illuminate\Support\Facades\DB;
  * (billing-pricing-spec §13.4 item 4): never a figure from the browser. Reads only; writes nothing and
  * checks no permission (the Action that opens the checkout does both).
  *
- * Each item is a service on sale with a price in force (a quote-only level is asked for by contact, not
- * bought), and a price with no tiers (a service priced by tier is not ordered here yet). The items of one discount group are counted together: their summed quantity is the `quantity`
- * reached, the commitment in months the `commitment_months` reached; the group's steps give its discount
- * (DiscountSteps: highest step per basis, bases added, the cap bounding the sum), and fewer items than the
- * group's minimum order are refused. A commitment (0 or null: none) is one a group of the order offers a
+ * Each item is one an order takes (OrderableItem: a service on sale with a price in force; a quote-only level
+ * is asked for by contact, not bought). The items of one discount group are counted together: their summed
+ * quantity is the `quantity` reached, the commitment in months the `commitment_months` reached; the group's
+ * steps give its discount (DiscountSteps: highest step per basis, bases added, the cap bounding the sum),
+ * and fewer items than the group's minimum order are refused. A commitment (0 or null: none) is one a group of the order offers a
  * step for, else refused. Each line's discount is its amount × that discount, rounded half up. An item in
  * no group has no discount. Services carry no price floor.
  *
@@ -38,9 +39,6 @@ final class QuoteOrder
 
     /** The longest commitment, in months. */
     public const int MAX_COMMITMENT_MONTHS = 36;
-
-    /** The most a unit price may be for its line to be worked out within 64 bits. */
-    private const int MAX_UNIT_VND = 10_000_000_000;
 
     /**
      * @param  array<array-key, mixed>  $items  service item code → quantity
@@ -94,25 +92,14 @@ final class QuoteOrder
 
         $groupQty = [];
         foreach ($want as $code => $qty) {
-            $row = $byCode[$code] ?? null;
-            if ($row === null || $row['kind'] !== 'service') {
-                throw new QuoteRefused(QuoteRefused::UNKNOWN_ITEM, ['items' => [$code]]);
-            }
-            $label = Cast::string($row['code']);
-            if (! Cast::bool($row['is_sold']) || Cast::bool($row['is_coming_soon']) || Cast::bool($row['is_quote_only'])) {
-                throw new QuoteRefused(QuoteRefused::NOT_ON_SALE, ['items' => [$label]]);
-            }
-            $price = $prices[Cast::int($row['id'])] ?? null;
-            if ($price === null) {
-                throw new QuoteRefused(QuoteRefused::NOT_PRICED, ['items' => [$label]]);
-            }
-            if ($price['vnd'] > self::MAX_UNIT_VND) {
-                throw new QuoteRefused(QuoteRefused::TOO_LARGE);
-            }
-            // a service priced by tier is not ordered here yet: how its bands are billed (one line per band)
-            // comes with the first service that has them
-            if ($price['tiers'] !== []) {
-                throw new QuoteRefused(QuoteRefused::NOT_ON_SALE, ['items' => [$label]]);
+            $row = $byCode[$code] ?? throw new QuoteRefused(QuoteRefused::UNKNOWN_ITEM, ['items' => [$code]]);
+            $refusal = OrderableItem::refusal($row, $prices[Cast::int($row['id'])] ?? null);
+            if ($refusal !== null) {
+                throw new QuoteRefused($refusal, match ($refusal) {
+                    QuoteRefused::TOO_LARGE => [],
+                    QuoteRefused::UNKNOWN_ITEM => ['items' => [$code]],
+                    default => ['items' => [Cast::string($row['code'])]],
+                });
             }
             if ($row['discount_group'] !== null) {
                 $group = mb_strtolower(Cast::string($row['discount_group']));
