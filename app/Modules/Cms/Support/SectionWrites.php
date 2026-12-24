@@ -18,8 +18,9 @@ use App\Modules\Workflow\Models\WorkflowState;
  * (PlanWrites::closedSections()) keeps every post, on the website or not, and takes no new one and no
  * change. Asked by every action that writes a post, under the lock it takes on the post's row.
  *
- * Allowed there, so never asked: the Trash, deleting for good, a draft again, off the website, taking back
- * a schedule, the end time, throwing a pending change away, and moving the post out to another section. A
+ * Allowed there, so never asked: the Trash (and back within PlanWrites::UNDO_MINUTES), deleting for good,
+ * a draft again, off the website, taking back a schedule, the end time, throwing a pending change away, and
+ * moving the post out to another section. A
  * move along an approval workflow is asked for what it does (guardMove()): one off the website or off the
  * schedule, or back to the workflow's starting stage, goes through; any other is refused.
  *

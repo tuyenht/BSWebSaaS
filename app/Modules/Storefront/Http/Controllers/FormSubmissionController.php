@@ -9,6 +9,7 @@ use App\Modules\Forms\Actions\SubmitForm;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Models\FormSubmissionFile;
+use App\Modules\Forms\Support\CvKeepingPeriod;
 use App\Modules\Shared\Contracts\PageLinks;
 use App\Modules\Shared\Support\BotCheck\BotCheckGauge;
 use App\Modules\Shared\Support\BotCheck\BotCheckScope;
@@ -153,6 +154,8 @@ final readonly class FormSubmissionController
                 // The lead and each file kept with it count toward the website's hour, once SubmitForm has
                 // found the lead clean: a post that fails the checks never uses the hour up.
                 ceilingWeight: 1,
+                // how long the page this was sent from said a CV is kept
+                cvMonths: Cast::arr($request->input(CvKeepingPeriod::POSTED)),
             ));
             if (DB::transactionLevel() < $level) {
                 throw new RuntimeException('The connection dropped during the save of a lead.');
