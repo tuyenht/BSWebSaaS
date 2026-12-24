@@ -85,6 +85,13 @@ async function open(path = '/home', { livewireFirst = false } = {}) {
             $(id).click();
             await sleep(5);
         },
+        // wait until this many page requests were made in all: Livewire asks again a moment after a failed one
+        async requests(count) {
+            for (let i = 0; i < 1000 && calls.length < count; i++) {
+                await sleep(5);
+            }
+            assert.equal(calls.length, count, 'page requests made');
+        },
         async settle(i, how = 'answer', status) {
             calls.at(i)[how](status);
             await sleep(20);
@@ -160,6 +167,7 @@ test('the browser goes offline at every other point of a page request', options,
     page.connect(false);
     await page.press('#a');
     await page.settle(0, 'fail');
+    await page.requests(2);
     await page.settle(1, 'fail');
     await page.shows(FAILED_ON_HOME);
     page.connect(true);
@@ -167,6 +175,7 @@ test('the browser goes offline at every other point of a page request', options,
 
     await page.press('#a');
     await page.settle(-1, 'fail');
+    await page.requests(4);
     await page.shows('busy /home /home usable', 'asked again');
     page.connect(false);
     await sleep(10);
@@ -184,6 +193,7 @@ test('a slow page a newer link replaced cannot open under the card of the newer 
     await page.press('#a');
     await page.press('#b');
     await page.settle(1, 'fail');
+    await page.requests(3);
     await page.settle(2, 'fail');
     await page.shows(FAILED_ON_HOME);
     await page.settle(0);
@@ -304,6 +314,7 @@ test('a step back that fails on an entry without a number: that entry becomes on
 
 test('«Thử lại» after a step back that failed is an ordinary visit: every page keeps its own address', options, async () => {
     const page = await failedStepBack();
+    await page.shows('failed /a /a covered');
     await page.press('[data-nvb-retry]');
     await page.shows('busy /a /a usable');
     await page.settle(-1);
@@ -330,6 +341,9 @@ test('a link pressed before the address is back waits for it', options, async ()
         }
     }).observe(documentElement, { attributes: true });
     await page.settle(-1, 'fail');
+    for (let i = 0; i < 1000 && at === null; i++) {
+        await sleep(5);
+    }
     assert.equal(at, '/old', 'pressed while the browser is on its way back');
     await page.shows('busy /a /a usable');
     await page.settle(-1);
