@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Support;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Shared\Support\RichTextSanitizer;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteIdentity;
@@ -101,13 +102,13 @@ final readonly class MailBrand
     }
 
     /**
-     * The name a mail sent with no website signs with: the platform's brand (admin.brand.name, a
+     * The name a mail sent with no website signs with: the platform's brand (PlatformBrand, a
      * white-label setting), or the app's name when that is blank. Never the internal product name
      * when a brand is set.
      */
     public static function platformName(): string
     {
-        $brand = trim(Cast::string(config('admin.brand.name')));
+        $brand = trim(app(PlatformBrand::class)->name());
 
         return $brand !== '' ? $brand : Cast::string(config('app.name'));
     }

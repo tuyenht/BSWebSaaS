@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Support\Builder;
 
 use App\Modules\Cms\Support\TemplateSamples;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use Illuminate\Support\Str;
 use RuntimeException;
 
@@ -14,7 +15,7 @@ use RuntimeException;
  * presets in database/page-templates, shared by every website (it is not a content pack: no pack.json,
  * never read by PackReader). A template is a list of blocks in the repository's Page-JSON, written in
  * Vietnamese only, with every picture as `{"media": "<slot>"}` (media.json names the file of each slot)
- * and the brand as `:brand`, which becomes the platform's brand (config admin.brand.name, white-label)
+ * and the brand as `:brand`, which becomes the platform's brand (PlatformBrand, white-label)
  * when a template is read. The files never change while the application runs, so they are read once
  * per process and kept (no request state). The search ignores Vietnamese marks and ranks a template by
  * how well its name matches, as the board does.

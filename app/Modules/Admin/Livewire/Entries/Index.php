@@ -66,6 +66,7 @@ use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\PageRules;
 use App\Modules\Cms\Support\ScheduledSubPages;
 use App\Modules\Cms\Support\SectionWrites;
+use App\Modules\Cms\Support\TranslationStatus;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\UserPreferences;
@@ -1061,7 +1062,9 @@ final class Index extends Component
             return;
         }
 
-        $translation->update(['title' => $value]);
+        $translation->fill(['title' => $value]);
+        TranslationStatus::beforeSave($entry, $translation);
+        $translation->save();
         $this->recordLiveEdit($entry, $translation);
         $this->toast(__('entries.title_saved', ['noun' => $this->words('entries.noun_'.$entry->type)]));
     }
@@ -1149,7 +1152,9 @@ final class Index extends Component
 
         try {
             DB::transaction(function () use ($entry, $translation, $slug, $locale): void {
-                $translation->update(['slug' => $slug]);
+                $translation->fill(['slug' => $slug]);
+                TranslationStatus::beforeSave($entry, $translation);
+                $translation->save();
                 if ($entry->status === 'published') {
                     $routes = app(RouteSync::class);
                     $routes->sync($entry, $locale, $slug);
@@ -1807,7 +1812,7 @@ final class Index extends Component
                 if ($entry->type === 'page') {
                     PageRules::lock(app(CurrentSite::class)->id());
                 }
-                $trashed = Entry::onlyTrashed()->whereKey($entry->id)->first();
+                $trashed = Entry::onlyTrashed()->whereKey($entry->id)->lockForUpdate()->first();
                 if ($trashed === null) {
                     return 'gone';
                 }

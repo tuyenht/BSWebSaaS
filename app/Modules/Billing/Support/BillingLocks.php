@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Support;
 
 use App\Modules\Billing\Exceptions\BillingRolledBack;
+use App\Modules\Billing\Exceptions\CheckoutRefused;
 use App\Modules\Shared\Support\Cast;
 use Closure;
 use Illuminate\Support\Facades\DB;
@@ -19,8 +20,9 @@ use Throwable;
  *   items (ascending id, FOR KEY SHARE or FOR UPDATE) → subscription FOR UPDATE → checkout FOR UPDATE →
  *   the bank reference (pg_advisory_xact_lock on 'billing_reference:' || gateway || ':' || reference, one
  *   per transaction) → the custom plan's sets and their lines (written) → the item counters (ascending
- *   item id, FOR UPDATE) → the website's plan and feature values (the customer row, then each feature's
- *   lock: SetSitePlan, OverrideSiteFeature) → invoice.
+ *   item id, FOR UPDATE) → the promotions used or given back (ascending id, one UPDATE each) → the
+ *   website's plan and feature values (the customer row, then each feature's lock: SetSitePlan,
+ *   OverrideSiteFeature) → invoice.
  *
  * The catalog's writers lock an item and then its prices (CancelScheduledPrice), and the database guards
  * of a subscription or checkout line lock the item and then the price too: items first keeps all of them
@@ -58,13 +60,17 @@ use Throwable;
  * the row FOR SHARE and then judges the trial takes it FOR NO KEY UPDATE first (TrialSiteGuard::fallBack()),
  * so two such writers never both hold it shared and wait to raise it.
  *
- * The platform's promotions (billing_promotions) are not a stage yet: no order uses one. Their staff Actions
- * take the promotion FOR UPDATE first, and only while it is a draft then the items it names FOR SHARE. An
- * order that uses one is to count it late, between the counters and the website's stage, several in ascending
- * id, by the conditional UPDATE of its uses and money; the use itself, written with the order, holds the
- * promotion FOR KEY SHARE, on which that UPDATE does not wait. The two directions make no circle while both of these hold:
- * nothing locks an item, a subscription or a checkout after an approved promotion, and an order asks only for
- * an approved one (its UPDATE and the guard of a use name the state), so it never waits on a draft.
+ * The platform's promotions (billing_promotions) are counted late, so an order holds one, which every order
+ * with its code waits on, only from there to its commit: a writer names each use it recorded or gave back
+ * (promotionUsed(), promotionReleased()), and promotions() writes the net change of each promotion, several in
+ * ascending id, in one UPDATE that asks again for its state, dates and limits (PromotionUses::count()). As the
+ * counters, run(), site() and invoice() call it. The use itself, written with the order, holds the promotion
+ * FOR KEY SHARE from then on, on which that UPDATE does not wait. The promotions' staff Actions take the
+ * promotion FOR UPDATE first, and only while it is not yet approved (draft, waiting or rejected) then the items
+ * it names FOR SHARE. The two directions make no circle while both of these hold: nothing locks an item, a
+ * subscription or a checkout after an approved promotion, and an order asks only for an approved one (its
+ * UPDATE and the guard of a use name the state; what an order gives back was approved once and never goes back
+ * to a draft), so it never waits on one of those.
  */
 final class BillingLocks
 {
@@ -72,12 +78,15 @@ final class BillingLocks
     public const int ATTEMPTS = 3;
 
     private const array STAGES = ['items' => 1, 'subscription' => 2, 'checkout' => 3, 'reference' => 4, 'sets' => 5,
-        'counters' => 6, 'site' => 7, 'invoice' => 8];
+        'counters' => 6, 'promotions' => 7, 'site' => 8, 'invoice' => 9];
 
     private int $stage = 0;
 
     /** @var array<int, array<int, int>> subscription id => what it held when named (item id => 1) */
     private array $before = [];
+
+    /** @var array<int, array{count: int, vnd: int, uses: list<array{tenant: int, checkout: int}>}> promotion id => its net change */
+    private array $promotions = [];
 
     private int $lastItem = 0;
 
@@ -122,7 +131,7 @@ final class BillingLocks
                     $transaction = self::begin();
                     $locks = new self;
                     $result = $work($locks);
-                    $locks->counters();
+                    $locks->promotions();
                     $finished = true;
 
                     return $result;
@@ -371,27 +380,77 @@ final class BillingLocks
     }
 
     /**
+     * Names a use of promotion $promotionId this transaction recorded: customer $tenantId's checkout
+     * $checkoutId, $discountVnd off it. Before promotions().
+     */
+    public function promotionUsed(int $promotionId, int $tenantId, int $checkoutId, int $discountVnd): void
+    {
+        $this->promotion($promotionId, 1, $discountVnd, ['tenant' => $tenantId, 'checkout' => $checkoutId]);
+    }
+
+    /** Names a use of promotion $promotionId this transaction gave back, $discountVnd with it. Before promotions(). */
+    public function promotionReleased(int $promotionId, int $discountVnd): void
+    {
+        $this->promotion($promotionId, -1, -$discountVnd, null);
+    }
+
+    /** @param array{tenant: int, checkout: int}|null $use */
+    private function promotion(int $promotionId, int $count, int $vnd, ?array $use): void
+    {
+        if ($this->stage >= self::STAGES['promotions']) {
+            throw new LogicException('A promotion is named before the promotions are counted.');
+        }
+        $change = $this->promotions[$promotionId] ?? ['count' => 0, 'vnd' => 0, 'uses' => []];
+        $this->promotions[$promotionId] = [
+            'count' => $change['count'] + $count, 'vnd' => $change['vnd'] + $vnd,
+            'uses' => $use === null ? $change['uses'] : [...$change['uses'], $use],
+        ];
+    }
+
+    /**
+     * Moves the counters of the promotions named since the start by their net change, in ascending id: one given
+     * back and used again by the order that replaces another counts once, whatever its limits. The items'
+     * counters are moved first. Nothing named takes no lock and runs no query.
+     *
+     * @throws CheckoutRefused the promotion does not take the use (PromotionUses::count())
+     */
+    public function promotions(): void
+    {
+        $this->counters();
+        if ($this->promotions === []) {
+            return;
+        }
+        $this->enter('promotions');
+        $changes = $this->promotions;
+        $this->promotions = [];
+        ksort($changes);
+        foreach ($changes as $id => $change) {
+            PromotionUses::count($id, $change['count'], $change['vnd'], $change['uses']);
+        }
+    }
+
+    /**
      * Marks that website $siteId's plan or feature values are written from here (SetSitePlan, OverrideSiteFeature
-     * through SiteComposition): the counters are moved first, and no billing row is locked after them. Several
-     * websites are taken in ascending id (the same website again is fine).
+     * through SiteComposition): the counters and the promotions are moved first, and no billing row is locked
+     * after them. Several websites are taken in ascending id (the same website again is fine).
      */
     public function site(int $siteId): void
     {
         if ($siteId < $this->lastSite) {
             throw new LogicException('Websites are taken in ascending id order.');
         }
-        $this->counters();
+        $this->promotions();
         $this->enter('site');
         $this->lastSite = $siteId;
     }
 
     /**
      * Marks that a checkout's invoice (or what stands in for it while the buyer's details cannot be read) is
-     * written from here, the last stage: the counters are moved first.
+     * written from here, the last stage: the counters and the promotions are moved first.
      */
     public function invoice(): void
     {
-        $this->counters();
+        $this->promotions();
         $this->enter('invoice');
     }
 
@@ -399,7 +458,7 @@ final class BillingLocks
     {
         $order = self::STAGES[$stage];
         if ($order < $this->stage) {
-            throw new LogicException("Billing locks are taken items → subscription → checkout → reference → sets → counters → site → invoice: {$stage} came too late.");
+            throw new LogicException("Billing locks are taken items → subscription → checkout → reference → sets → counters → promotions → site → invoice: {$stage} came too late.");
         }
         $this->stage = $order;
     }

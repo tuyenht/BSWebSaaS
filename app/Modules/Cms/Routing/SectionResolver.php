@@ -222,11 +222,24 @@ final class SectionResolver
      */
     public function categoriesOf(string $key): array
     {
+        return array_keys($this->categoriesIn([$key]));
+    }
+
+    /**
+     * categoriesOf() for several sections together, in the queries one takes: category id => the key of its
+     * section, for every category whose posts belong to one of them.
+     *
+     * @param  non-empty-list<string>  $keys
+     * @return array<int, string>
+     */
+    public function categoriesIn(array $keys): array
+    {
         $covered = DB::table('content_section_categories as csc')
             ->join('content_sections as cs', static fn (JoinClause $join) => $join->on('cs.id', '=', 'csc.content_section_id')->on('cs.site_id', '=', 'csc.site_id'))
             ->where('csc.site_id', $this->current->id())
-            ->where('cs.key', $key)
+            ->whereIn('cs.key', $keys)
             ->orderBy('csc.taxonomy_id')
+            ->distinct()
             ->pluck('csc.taxonomy_id')
             ->all();
         if ($covered === []) {
@@ -234,10 +247,14 @@ final class SectionResolver
         }
         $candidates = array_keys(TaxonomyTree::branchesOf(array_map(Cast::int(...), array_values($covered))));
 
-        return array_keys(array_filter(
-            $this->resolveMany($candidates),
-            static fn (?array $section): bool => ($section['key'] ?? null) === $key,
-        ));
+        $found = [];
+        foreach ($this->resolveMany($candidates) as $id => $section) {
+            if ($section !== null && in_array($section['key'], $keys, true)) {
+                $found[$id] = $section['key'];
+            }
+        }
+
+        return $found;
     }
 
     /**
