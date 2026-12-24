@@ -9,6 +9,7 @@ use App\Modules\Storefront\Tracking\GoogleTag;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Storefront\Tracking\TrackingProviders;
 use App\Modules\Tenancy\Context\ResolvedHost;
+use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\StorefrontCsp;
@@ -192,6 +193,14 @@ it('names no pixel on an own domain that shares its registrable name with one of
     'beside the console' => ['quanly.khach-hang.vn', 'shop.khach-hang.vn', false],
     'under the same public ending only' => ['quanly.khach-hang.com.vn', 'shop.cong-ty.com.vn', true],
 ]);
+
+it('judges a website by its own main address when the request came to another website’s', function (): void {
+    $here = fn (string $host) => app(SiteResolver::class)->resolve($host);
+
+    expect($here('b.test')?->siteId)->toBe(2);
+    app(Tenancy::class)->enter(1, fn () => expect(AdPixels::runsOnMainAddress($here('b.test')))->toBeTrue()); // its own domain
+    app(Tenancy::class)->enter(2, fn () => expect(AdPixels::runsOnMainAddress($here('a.test')))->toBeFalse()); // a platform subdomain
+});
 
 it('names only a well-formed id, even from a hand-edited row', function (): void {
     apOn(1, 'meta', '1234567890"><script>');
