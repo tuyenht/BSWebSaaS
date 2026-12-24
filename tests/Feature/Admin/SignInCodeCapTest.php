@@ -68,7 +68,7 @@ function ccKeyHolder(): User
     app()->instance('request', Request::create('https://a.test/admin/otp/challenge'));
     $user = ccMember();
     $passkeys = app(AccountPasskeys::class);
-    $made = (new SoftPasskey('a.test'))->create((string) $passkeys->options($user, 'password'));
+    $made = (new SoftPasskey('a.test'))->create((string) $passkeys->options($user, 'mat-khau-dung-2026'));
     expect($passkeys->add($user, $made, 'Điện thoại'))->not->toBeNull();
     stageSecondStep($user);
     foreach (range(1, 6) as $ignored) {
