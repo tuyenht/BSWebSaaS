@@ -7,6 +7,7 @@ namespace App\Modules\Tenancy\Entitlement;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
+use DateTimeInterface;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -47,6 +48,9 @@ final class PlanWrites
         'documents' => 'sections.documents',
     ];
 
+    /** How long after its move to the Trash an item the plan would no longer take may still come back. */
+    public const int UNDO_MINUTES = 10;
+
     /** @var array<int, array{products: bool, pages: int, closed: list<string>}> per website id, for this request only */
     private array $values = [];
 
@@ -58,7 +62,16 @@ final class PlanWrites
         return config('tenancy.writes_by_plan') === true;
     }
 
-    /** Whether products may be added, changed or brought back from the Trash. */
+    /**
+     * Whether an item went to the Trash a moment ago (UNDO_MINUTES): taking a slip back adds nothing the
+     * website did not have, so it is allowed whatever the plan gives. Later the plan decides.
+     */
+    public static function justTrashed(?DateTimeInterface $trashedAt): bool
+    {
+        return $trashedAt !== null && $trashedAt >= now()->subMinutes(self::UNDO_MINUTES);
+    }
+
+    /** Whether products may be added, changed or, past UNDO_MINUTES, brought back from the Trash. */
     public function productsWritable(): bool
     {
         return ! self::enforced() || $this->values()['products'];

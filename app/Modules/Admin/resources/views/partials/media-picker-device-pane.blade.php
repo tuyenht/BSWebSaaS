@@ -4,12 +4,22 @@
      NOT Uppy's Dashboard. On a finished batch it dispatches `media-uploaded`; the trait's
      onPickerMediaUploaded listener lands on the library tab so the new masters are pickable. --}}
 @php
-    $ext = array_keys(\App\Modules\Media\Actions\UploadMedia::MIME_EXT);
+    // Every picker dialog fills a picture field and takes pictures only; the library page takes each type the server does.
+    $mimes = \App\Modules\Media\Actions\UploadMedia::MIME_EXT;
+    if (! $pickerManageMode) {
+        $mimes = array_filter($mimes, fn (string $mime): bool => str_starts_with($mime, 'image/'), ARRAY_FILTER_USE_KEY);
+    }
+    $ext = array_keys($mimes);
+    $names = array_values(array_map(fn (string $e): string => $e === 'webp' ? 'WebP' : strtoupper($e), $mimes));
+    $lastName = (string) array_pop($names);
+    $types = __('media.picker_type_list', ['list' => implode(__('media.picker_type_sep'), $names), 'last' => $lastName]);
     $max = \App\Modules\Shared\Support\Bytes::megabytes(\App\Modules\Media\Actions\UploadMedia::MAX_KB * 1024, 0);
     // the sentence for each reason a file is refused (board 13); one with no sentence here keeps the server's
     $upMsgs = [];
     foreach (['unsupported_type', 'unsupported_svg', 'too_large', 'image_too_large', 'file_invalid', 'upload_session_invalid', 'upload_missing', 'storage_failed', 'unexpected'] as $code) {
-        $upMsgs[$code] = __('media.up_err_'.$code, ['max' => $max]);
+        // the two sentences that name what is taken have a picture-only wording
+        $key = ! $pickerManageMode && in_array($code, ['unsupported_type', 'unsupported_svg'], true) ? $code.'_image' : $code;
+        $upMsgs[$code] = __('media.up_err_'.$key, ['max' => $max]);
     }
     $upLabels = ['done' => __('media.picker_device_done'), 'failed' => __('media.up_failed'), 'retry' => __('media.up_retry'),
         'stop' => __('media.up_stop', ['name' => ':name']), 'drop' => __('media.up_drop', ['name' => ':name']),
@@ -18,13 +28,13 @@
 @endphp
 <div class="flex shrink-0 items-center gap-3 border-b border-border px-[18px] py-[11px]">
     <button type="button" wire:click="backToPickerSources"
-            class="inline-flex items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-[11px] py-1.5 text-[12.5px] text-body-text">
+            class="inline-flex items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-[11px] py-1.5 text-small text-text">
         <x-bs-admin::icon name="ri-arrow-left" class="size-3.5" />{{ __('media.picker_back_sources') }}
     </button>
     <span class="flex size-[30px] items-center justify-center rounded-lg" style="background: color-mix(in srgb, var(--color-primary-text) 10%, transparent); color: var(--color-primary-text);">
         <x-bs-admin::icon name="ri-image" class="size-4" />
     </span>
-    <span class="text-sm font-semibold text-heading">{{ __('media.picker_source_device') }}</span>
+    <span class="text-body font-semibold text-text-strong">{{ __('media.picker_source_device') }}</span>
 </div>
 
 {{-- wire:ignore: the island builds progress rows inside [data-progress]; Livewire must not morph them. --}}
@@ -46,13 +56,13 @@
             <x-bs-admin::icon name="ri-upload-cloud-2" class="size-[30px] text-accent" />
         </div>
         <div>
-            <div class="text-base font-semibold text-heading">{{ __('media.picker_drop_title') }}</div>
-            <div class="mt-0.5 text-[13px] text-body-muted">{{ __('media.picker_device_or') }}</div>
+            <div class="text-body font-semibold text-text-strong">{{ __('media.picker_drop_title') }}</div>
+            <div class="mt-0.5 text-small text-text-muted">{{ __('media.picker_device_or') }}</div>
         </div>
-        <span class="inline-flex items-center gap-1.5 rounded-lg bg-admin-primary px-[18px] py-[9px] text-[13.5px] font-semibold text-white">
+        <span class="inline-flex items-center gap-1.5 rounded-lg bg-primary px-[18px] py-[9px] text-body font-semibold text-white">
             <x-bs-admin::icon name="ri-folder-open" class="size-[15px]" />{{ __('media.picker_device_browse') }}
         </span>
-        <div class="text-[11.5px] text-body-muted">{{ __('media.picker_device_hint', ['size' => \App\Modules\Media\Actions\UploadMedia::MAX_KB / 1024]) }}</div>
+        <div class="text-small text-text-muted">{{ __('media.picker_device_hint', ['types' => $types, 'max' => $max]) }}</div>
     </div>
 
     <input type="file" data-input multiple accept="{{ implode(',', $ext) }}" class="hidden">

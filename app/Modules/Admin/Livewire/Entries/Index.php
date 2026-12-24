@@ -59,6 +59,7 @@ use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\HomePages;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\PageRules;
+use App\Modules\Cms\Support\ScheduledSubPages;
 use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
@@ -967,8 +968,9 @@ final class Index extends Component
             return;
         }
         $entry->setRawAttributes($locked->getAttributes(), true);
-        if ($entry->approvedForLater()) {
-            $this->refuse(Cast::string(__('entries.err_approved_later')));
+        $lock = app(SaveEntryDraft::class)->scheduleLock($entry, $this->actingUser());
+        if ($lock !== null) {
+            $this->refuse(Cast::string(__('entries.err_'.$lock)));
 
             return;
         }
@@ -1035,8 +1037,9 @@ final class Index extends Component
             return;
         }
         $entry->setRawAttributes($locked->getAttributes(), true);
-        if ($entry->approvedForLater()) {
-            $this->refuse(Cast::string(__('entries.err_approved_later')));
+        $lock = app(SaveEntryDraft::class)->scheduleLock($entry, $this->actingUser());
+        if ($lock !== null) {
+            $this->refuse(Cast::string(__('entries.err_'.$lock)));
 
             return;
         }
@@ -1076,6 +1079,13 @@ final class Index extends Component
             return;
         }
         if ($slug === $translation->slug || ! $this->passesContentRule('slug', $slug)) {
+            return;
+        }
+        // the page's link is part of the address the scheduled pages under it go live at
+        $below = app(ScheduledSubPages::class)->heldBy($entry, $this->actingUser(), [$locale => $slug]);
+        if ($below !== null) {
+            $this->fieldError(ScheduledSubPages::sentence($below));
+
             return;
         }
 
