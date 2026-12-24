@@ -6350,6 +6350,7 @@
     "monitoring.mail.summary.failed_job_line": ":job: :count jobs",
     "monitoring.mail.summary.commands": "Scheduled commands that failed:",
     "monitoring.mail.summary.command_line": ":command: :count times",
+    "monitoring.mail.summary.bot_check": "Background bot check, yesterday (it only counts, nobody is refused): :forms form posts (those Turnstile refused left out), :forms_refused without a valid answer; :signins sign-ins, :signins_refused without a valid answer.",
     "monitoring.mail.summary.disk": "The server disk is :percent% full, :free GB free. Free some space before it fills up (a deploy stops under 5 GB).",
     "monitoring.mail.summary.all_spam": "Websites whose last :count leads are all spam (a real visitor may be filed as spam; no mail is sent for spam):",
     "monitoring.mail.summary.all_spam_line": ":site: newest spam lead on :date",
