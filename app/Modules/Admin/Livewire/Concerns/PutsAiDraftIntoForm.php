@@ -39,6 +39,7 @@ use Throwable;
  *    marks the panel sends back), or nothing. One typed in since stays, and the panel says so.
  *  - The answer tells what went in from what the page holds already: nothing is called put in when nothing changed.
  *  - The undo of a part puts back what the field held, only while the text put there still stands as it was put.
+ *    A second AI text over one that still stands keeps the first one's way back: the undo leads to the person's own.
  *  - A post not saved yet: its first save takes the draft its own panel shows along ($writerDraft), once.
  *
  * @phpstan-type Writer array{offer: string, at: string, lure: bool, filed: array{of: string|null, ulid: string|null, why: string}, on: bool, undo: array<string, array{was: mixed, put: string, of: string}>}
@@ -338,7 +339,8 @@ trait PutsAiDraftIntoForm
         if (! in_array($this->aiPartMarks()[$field], ['', $saw], true)) {
             return 'kept';
         }
-        $this->writer['undo'][$field] = ['was' => $now, 'put' => md5($text), 'of' => ''];
+        $was = $this->aiPartStands($field) ? ($this->writer['undo'][$field]['was'] ?? $now) : $now;
+        $this->writer['undo'][$field] = ['was' => $was, 'put' => md5($text), 'of' => ''];
         if ($field === 'title') {
             $this->title = $text;
             $this->updatedTitle();
@@ -354,7 +356,7 @@ trait PutsAiDraftIntoForm
      * The cleaned body into the kind of body the form holds now: a written one, or a layout, where it is one
      * formatted-text block. The answers of putAiLine(), or a sentence: it does not fit. The same text, put there
      * last and still standing, is not put under itself; put in the place of all, it takes the place of what stood
-     * before it too, and the undo still leads back to that.
+     * before it too. The undo leads back to what stood before the first AI text of those still standing.
      */
     private function putAiBody(string $html, bool $under, mixed $saw): ?string
     {
@@ -383,8 +385,8 @@ trait PutsAiDraftIntoForm
             return Cast::string(__('entries.pb.err_big', ['max' => intdiv(ValidPageJson::MAX_BYTES, 1024)]));
         }
         $was = match (true) {
+            $last !== null => $under ? $last['was'] : $this->aiBodyBefore($last['was']),
             $under => $this->prose ? strlen($this->bodyHtml) : count($this->blocks),
-            $last !== null && $appended => $this->aiBodyBefore($last['was']),
             default => $this->prose ? $this->bodyHtml : $this->blocks,
         };
         if ($this->prose) {

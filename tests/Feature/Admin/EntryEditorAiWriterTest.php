@@ -473,6 +473,28 @@ it('puts the body in the place of all after it went under, and the undo leads ba
     expect($c->get('bodyHtml'))->toBe($body)->and($c->get('blocks'))->toEqual($blocks);
 })->with(['a written body' => [false], 'a layout' => [true]]);
 
+it('leads the undo back to the person\'s own texts, however many AI texts went over them', function (bool $layout, string $first, string $second): void {
+    $mine = ['type' => 'richtext_html', 'props' => ['html' => '<p>Chữ của tôi</p>']];
+    $post = eawPost($layout ? [['type' => 'hero', 'props' => ['heading' => 'Băng']], $mine] : [$mine], ['excerpt' => 'Mô tả của tôi']);
+    $draft = eawDraft($this->user, $post);
+    $c = eawEditor($this->user, ['ulid' => $post])->assertSet('prose', ! $layout);
+    [$body, $blocks] = [$c->get('bodyHtml'), $c->get('blocks')];
+    $parts = static fn (int $at, string $mode): array => ['title' => ['mode' => 'replace', 'at' => $at], 'excerpt' => ['mode' => 'replace'], 'body' => ['mode' => $mode]];
+    eawAnswered(eawInsert($c, $draft, $parts(0, $first)), ['title', 'excerpt', 'body']);
+    // the draft holds other words now
+    eawOn(fn () => AiPostDraft::query()->where('ulid', $draft['ulid'])->firstOrFail()->put([
+        'sections' => [(new WrittenSection([new PostBlock(PostBlockKind::Paragraph, 'Dòng viết lại')], []))->toStorage()],
+        'finish' => (new WrittenFinish(['Tựa một', 'Tựa <i>hai</i>', 'Tựa ba'], 'Mô tả viết lại'))->toStorage(),
+    ]));
+    eawAnswered(eawInsert($c, $draft, $parts(1, $second)), ['title', 'excerpt', 'body'])
+        ->assertSet('title', 'Tựa <i>hai</i>')->assertSet('excerpt', 'Mô tả viết lại');
+    expect($c->get('bodyHtml').json_encode($c->get('blocks'), JSON_UNESCAPED_UNICODE))->toContain('Dòng viết lại');
+    eawOn(fn () => $c->call('undoAiInsert', 'title')->call('undoAiInsert', 'excerpt')->call('undoAiInsert', 'body')
+        ->assertSet('title', 'Tiêu đề cũ')->assertSet('excerpt', 'Mô tả của tôi'));
+    expect($c->get('bodyHtml'))->toBe($body)->and($c->get('blocks'))->toEqual($blocks);
+})->with(['a written body' => [false], 'a layout' => [true]])
+    ->with(['replaced twice' => ['replace', 'replace'], 'replaced, then under' => ['replace', 'append'], 'under twice' => ['append', 'append'], 'under, then replaced' => ['append', 'replace']]);
+
 it('puts the body under a written one, never twice, and takes back only that', function (): void {
     $post = eawPost([['type' => 'richtext_html', 'props' => ['html' => '<p>Chữ của tôi</p>']]]);
     $draft = eawDraft($this->user, $post);

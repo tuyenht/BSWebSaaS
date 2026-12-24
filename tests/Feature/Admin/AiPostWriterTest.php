@@ -32,6 +32,8 @@ use Livewire\Features\SupportReactiveProps\CannotMutateReactivePropException;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
+use function Livewire\store;
+
 /*
  * The writing panel: what it shows and asks for. The door itself (AiPostDrafts) has its own tests; here is
  * that the panel goes through it with the draft the person was shown, says its sentences, keeps what was
@@ -722,6 +724,17 @@ it('sends what the fields held when the question was put, not when it was answer
     awpOn(fn () => $panel->set('pick', ['title'])->call('insert')->assertSet('ask', 'conflict')->assertSet('askedAt', ['title' => 'm1', 'excerpt' => '', 'body' => ''])
         ->call('resolve', 'replace')->assertDispatched('ai-writer-insert', fn (string $name, array $sent): bool => $sent['saw'] === ['title' => 'm1'])
         ->assertSet('askedAt', []));
+
+    // the editor drew the panel anew in between, with what was typed meanwhile
+    awpOn(fn () => $panel->set('pick', ['title'])->call('insert')->assertSet('ask', 'conflict'));
+    $late = $panel->instance();
+    (function (): void {
+        $this->marks = ['title' => 'm2', 'excerpt' => '', 'body' => ''];
+    })->call($late);
+    awpOn(fn () => $late->resolve('replace'));
+    $sent = collect(store($late)->get('dispatched', []))->map(fn ($event): array => $event->serialize())->firstWhere('name', 'ai-writer-insert');
+    expect($sent['params']['saw'])->toBe(['title' => 'm1']);
+
     expect(fn () => awpOn(fn () => $panel->set('askedAt', ['title' => 'x'])))->toThrow(CannotUpdateLockedPropertyException::class)
         ->and(fn () => awpOn(fn () => $panel->set('marks', ['title' => 'x'])))->toThrow(CannotMutateReactivePropException::class);
 });
