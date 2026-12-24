@@ -765,8 +765,9 @@ it('answers the quick results on a flat query budget when the members are read t
         ->assertJsonPath('groups.*.key', ['type:pages', 'type:tin-tuc', 'products', 'members']));
 
     // measured 10 for 3 and for 30 matching members: the 9 of a full drop-down (above) and one for the
-    // members' rows (their roles are not read: a row shows the name and email only); every source runs
-    expect($count)->toBeLessThanOrEqual(10);
+    // members' rows (their roles are not read: a row shows the name and email only); every source runs.
+    // +1: the settings menu asks whether this member may see the website's payments
+    expect($count)->toBeLessThanOrEqual(11);
 })->with([3, 30]);
 
 it('searches the tenant tables through their word tables only, never a pattern scan', function (): void {

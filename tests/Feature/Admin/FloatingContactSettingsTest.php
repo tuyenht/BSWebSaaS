@@ -1002,7 +1002,9 @@ it('opens on a flat query budget, the taps read in one query', function (): void
         // +2: the settings menu's «Chưa cấu hình» dot reads the site's sender and codes in one query, and the
         // platform's sender when the site has none of its own (this site has none).
         // +1: the «Cập nhật lần cuối» line reads the setting's own save time and who saved it.
-        ->and($count)->toBeLessThanOrEqual(15); // +1: the account menu's security reminder (one passkey lookup on this address)
+        // +1 each: the account menu's security reminder (one passkey lookup on this address), and the settings
+        // menu's question whether this member may see the website's payments
+        ->and($count)->toBeLessThanOrEqual(16);
 });
 
 it('says the bottom position is a phone position only while that position is chosen', function (): void {
