@@ -274,7 +274,7 @@ final readonly class SignupController
 
         if ($result instanceof SignupRefusal) {
             return match ($result) {
-                SignupRefusal::Unknown => $this->gone($session),
+                SignupRefusal::Unknown => $this->over($session, $token),
                 SignupRefusal::Locked => $back,
                 SignupRefusal::WrongCode => $back->withInput(['code' => $digits])->withErrors([
                     'code' => __('signup.page.error.code_wrong', ['count' => $this->signups->triesLeft($token)]),
@@ -330,8 +330,11 @@ final readonly class SignupController
     {
         $session = $request->session();
         $token = $this->held($session);
-        if ($token === null || $this->signups->find($token) === null) {
+        if ($token === null) {
             return $this->gone($session);
+        }
+        if ($this->signups->find($token) === null) {
+            return $this->over($session, $token);
         }
         if (! self::drawnFor($request, $token)) {
             return $this->stale();
@@ -350,13 +353,16 @@ final readonly class SignupController
             return redirect()->route('signup.start')->withErrors(['form' => __('signup.page.error.bot_resend')]);
         }
 
-        return $this->afterSend($this->signups->sendCode($token, $ip), $session, resend: true);
+        $refusal = $this->signups->sendCode($token, $ip);
+
+        return $refusal === SignupRefusal::Unknown ? $this->over($session, $token) : $this->afterSend($refusal, $session, resend: true);
     }
 
     /**
      * «Gửi mã tới email mới»: the sign-up goes on with the new email and a code mailed there; everything
      * else the person entered stays, the password included. Refused, the card is drawn again saying why,
-     * and the sign-up and its code stay as they were.
+     * and the sign-up and its code stay as they were. The email the sign-up already has is refused before
+     * any limit or the bot check is spent on it: a new code there is what «Gửi lại mã» is for.
      *
      * A sign-up already proved is not changed: the session its proof was handed to (the reads after the
      * proof failed) drops it and goes back to step 1, filled in again.
@@ -387,8 +393,9 @@ final readonly class SignupController
 
             return $step2->withInput(($typed === '' ? [] : self::kept($request, ['email'])) + self::formValues($proved));
         }
-        if ($this->signups->find($token) === null) {
-            return $this->gone($session);
+        $pending = $this->signups->find($token);
+        if ($pending === null) {
+            return $this->changedMeanwhile($session, $token, $typed) ?? $this->gone($session);
         }
 
         $validator = Validator::make(['email' => $request->input('email')], [
@@ -402,13 +409,20 @@ final readonly class SignupController
         if ($validator->fails()) {
             return $card->withErrors($validator);
         }
+        if (EmailAddress::normalize($typed) === $pending->email) {
+            return $card->withErrors(['email' => __('signup.page.error.change_same')]);
+        }
 
         $ip = (string) $request->ip();
         if (! $this->signups->ipMayStart($ip) || ! $this->signups->ipMayMail($ip)) {
             return $card->withErrors(['form' => __('signup.page.error.ip_limit')]);
         }
         if (! $this->turnstile->passes(self::text($request, 'cf-turnstile-response'), $ip)) {
-            return $card->withErrors(['bot' => __('signup.page.error.bot')]);
+            // another press may have made this very change while this one's check was running; nothing is
+            // sent or changed for this one
+            $latest = $this->held($session);
+
+            return $latest !== null && $this->changedTo($latest, $typed) ? $step2 : $card->withErrors(['bot' => __('signup.page.error.bot')]);
         }
 
         $next = $this->signups->changeEmail($token, $typed, $ip, $session->getId());
@@ -420,12 +434,7 @@ final readonly class SignupController
         }
 
         // another press at the same moment changed it first: that one is this one's answer too
-        $latest = $this->held($session);
-        if ($latest !== null && $latest !== $token) {
-            return $this->changedTo($latest, $typed) ? $step2 : $this->stale();
-        }
-
-        return match ($next) {
+        return $this->changedMeanwhile($session, $token, $typed) ?? match ($next) {
             SignupRefusal::InvalidEmail => $card->withErrors(['email' => __('signup.page.error.email')]),
             SignupRefusal::ResendTooSoon => $card->withErrors(['email' => __('signup.page.error.change_wait')]),
             SignupRefusal::Locked => $card->withErrors(['email' => __('signup.page.error.change_locked', ['minutes' => PendingSignups::LOCK_MINUTES])]),
@@ -434,6 +443,20 @@ final readonly class SignupController
             SignupRefusal::ChangeLimit => $card->withErrors(['form' => __('signup.page.error.change_limit', ['count' => PendingSignups::EMAIL_CHANGES])]),
             default => $this->gone($session),
         };
+    }
+
+    /**
+     * The answer to a change of email that found the sign-up $token already changed by another request of
+     * this browser: step 2 when it was changed to $typed, else the page drawn again. Null when it was not.
+     */
+    private function changedMeanwhile(Session $session, string $token, string $typed): ?RedirectResponse
+    {
+        $latest = $this->held($session);
+        if ($latest === null || $latest === $token) {
+            return null;
+        }
+
+        return $this->changedTo($latest, $typed) ? redirect()->route('signup.start', status: 303) : $this->stale();
     }
 
     /** Whether the session's sign-up is already the one $typed asks for, with its code out. */
@@ -461,6 +484,18 @@ final readonly class SignupController
             SignupRefusal::IpLimit => $back->withErrors(['form' => __('signup.page.error.ip_limit')]),
             default => $this->gone($session),
         };
+    }
+
+    /**
+     * The sign-up $token ended while a request for it was running. When another request of this browser
+     * changed its email, it goes on as the sign-up that change made: the page is drawn again for that one,
+     * and nothing is dropped. Otherwise it is gone.
+     */
+    private function over(Session $session, string $token): RedirectResponse
+    {
+        $latest = $this->held($session);
+
+        return $latest !== null && $latest !== $token ? $this->stale() : $this->gone($session);
     }
 
     /**

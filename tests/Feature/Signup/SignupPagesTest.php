@@ -10,10 +10,12 @@ use App\Modules\Signup\Support\PendingSignups;
 use App\Modules\Signup\Support\SignupRefusal;
 use App\Modules\Tenancy\Support\SignupHost;
 use App\Modules\Theme\Chrome\StorefrontCsp;
+use Illuminate\Cache\Events\CacheMissed;
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
@@ -655,6 +657,102 @@ it('checks the new code, and mails another, for a session that still names the s
     expect(app('session')->driver()->get(SignupController::VERIFIED))->toBe($new);
 });
 
+it('keeps the sign-up when its email is changed while «Xác minh» or «Gửi lại mã» is running', function (string $path, bool $duringBotCheck): void {
+    suStart(suEmail());
+    $old = (string) suToken();
+    $data = ['code' => str_split(suCode())] + suKey();
+    $email = suEmail('binh');
+    $this->travel(61)->seconds();
+
+    // another tab of this browser changes the email once this request has read which sign-up it is for
+    $new = null;
+    $change = function () use ($old, $email, &$new): void {
+        $new ??= app(PendingSignups::class)->changeEmail($old, $email, $GLOBALS['suIp'], (string) $GLOBALS['suSession']);
+    };
+    if ($duringBotCheck) {
+        config(['services.turnstile.site_key' => 'site-key', 'services.turnstile.secret_key' => 'secret']);
+        Http::fake(function () use ($change) {
+            $change();
+
+            return Http::response(['success' => true, 'hostname' => 'signup.test']);
+        });
+    } else {
+        $read = false;
+        Event::listen(CacheMissed::class, function (CacheMissed $event) use ($old, $change, &$read): void {
+            if (! $read && $event->key === 'signup:used:'.hash('sha256', $old)) {
+                $read = true;
+                $change();
+            }
+        });
+    }
+
+    suSend('POST', $path, $data + ['cf-turnstile-response' => 'token'])
+        ->assertRedirect('https://signup.test/dang-ky')
+        ->assertSessionHasErrors(['form' => __('signup.page.error.stale')]);
+    expect($new)->toBeString()->not->toBe($old)
+        ->and(suToken())->toBe($new)
+        ->and(suText(suPage()))->toContain(__('signup.page.verify.lead', ['email' => SignupController::mask($email)]));
+    Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 2);
+
+    suVerify(suCode())->assertSessionHasNoErrors();
+    expect(app('session')->driver()->get(SignupController::VERIFIED))->toBe($new);
+})->with([
+    'a code checked' => ['/dang-ky/xac-minh', false],
+    'a new code asked for' => ['/dang-ky/gui-lai-ma', false],
+    'a new code asked for, during its bot check' => ['/dang-ky/gui-lai-ma', true],
+]);
+
+it('answers step 2 when the change it asks for was made while its bot check failed, and only then', function (bool $same): void {
+    suStart(suEmail());
+    $old = (string) suToken();
+    $email = suEmail('binh');
+    config(['services.turnstile.site_key' => 'site-key', 'services.turnstile.secret_key' => 'secret']);
+    Http::fake(function () use ($old, $email) {
+        app(PendingSignups::class)->changeEmail($old, $email, $GLOBALS['suIp'], (string) $GLOBALS['suSession']);
+
+        return Http::response(['success' => false]);
+    });
+
+    $response = suChange($same ? $email : suEmail('chi'), ['cf-turnstile-response' => 'token'])->assertStatus(303);
+    if ($same) {
+        $response->assertRedirect('https://signup.test/dang-ky')->assertSessionHasNoErrors();
+    } else {
+        $response->assertRedirect(SU_CARD)->assertSessionHasErrors(['bot' => __('signup.page.error.bot')]);
+    }
+    // the check failed: this request itself changed and mailed nothing
+    Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 2);
+    expect(app(PendingSignups::class)->find((string) suToken())?->email)->toBe($email);
+})->with(['the same email' => [true], 'another email' => [false]]);
+
+it('refuses the email the sign-up already has as a new one, before any limit or the bot check is spent on it', function (): void {
+    $email = suEmail();
+    suStart($email);
+    $code = suCode();
+    $token = suToken();
+    $this->travel(61)->seconds();
+    config(['services.turnstile.site_key' => 'site-key', 'services.turnstile.secret_key' => 'secret']);
+    Http::fake();
+    // more often than any limit allows, typed as people do
+    foreach (range(1, PendingSignups::EMAIL_CHANGES + 1) as $ignored) {
+        suChange(' '.mb_strtoupper($email).' ', ['cf-turnstile-response' => 'token'])->assertStatus(303)->assertRedirect(SU_CARD)
+            ->assertSessionHasErrors(['email' => __('signup.page.error.change_same')]);
+    }
+    Http::assertNothingSent();
+    Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 1);
+    expect(suToken())->toBe($token)
+        ->and(suText(suCard()))->toContain(__('signup.page.error.change_same'));
+
+    // the five changes, the minute's wait and the network's counts are all still there
+    config(['services.turnstile.site_key' => '', 'services.turnstile.secret_key' => '', 'signup.per_ip_per_hour' => 2, 'signup.mails_per_ip_per_hour' => 2]);
+    expect(app(PendingSignups::class)->resendIn((string) $token))->toBe(0);
+    suVerify($code)->assertSessionHasNoErrors();
+    expect(app('session')->driver()->get(SignupController::VERIFIED))->toBe($token);
+
+    $GLOBALS['suSession'] = null;
+    suStart(suEmail('chi'))->assertSessionHasNoErrors();
+    Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 2);
+});
+
 it('goes on with the sign-up as it was when the code for the new email cannot be mailed, even for a request that came meanwhile', function (): void {
     $email = suEmail();
     suStart($email);
@@ -693,15 +791,25 @@ it('never says a code was sent to an email whose limits let none go out', functi
     'locked by five wrong codes' => [fn (string $to) => suLocked($to), fn () => __('signup.page.verify.locked', ['minutes' => 15, 'change' => __('signup.page.verify.change_email_inline')])],
 ]);
 
-it('says no code was sent yet once the lock of an email it was started under is over', function (): void {
+it('says no code was sent yet, naming no wait, once nothing keeps one from being sent', function (Closure $given, int $seconds): void {
     $email = suEmail();
-    suLocked($email);
+    $given($email);
     suStart($email);
-    $this->travel(16)->minutes();
+    $this->travel($seconds)->seconds();
 
-    expect(suText(suPage()))->toContain(__('signup.page.verify.lead_unsent', ['email' => SignupController::mask($email)]))
-        ->toContain(__('signup.page.verify.resend'));
-});
+    $masked = ['email' => SignupController::mask($email)];
+    $page = suPage();
+    expect(suText($page))->toContain(__('signup.page.verify.lead_unsent_ready', $masked))
+        ->toContain(__('signup.page.verify.resend'))
+        ->not->toContain(__('signup.page.verify.lead_unsent', $masked))
+        ->and($page->getContent())->not->toContain('data-su-resend-in');
+
+    suSend('POST', '/dang-ky/gui-lai-ma', suKey())->assertSessionHasNoErrors();
+    expect(suText(suPage()))->toContain(__('signup.page.verify.lead', $masked));
+})->with([
+    'the lock it was started under is over' => [fn (string $to) => suLocked($to), 16 * 60],
+    'the minute after another browser\'s code is over' => [fn (string $to) => suMailed($to, 1), 61],
+]);
 
 it('never shows the card, with the email in full, for a sign-up already proved', function (): void {
     $email = suEmail();

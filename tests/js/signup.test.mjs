@@ -188,11 +188,13 @@ function botForm() {
         ...p,
         sent,
         press: () => p.doc.getElementById('go').click(),
-        async answer() {
+        /** then() runs the moment the token is there, before the script goes on with a held press. */
+        async answer(then = () => {}) {
             w.turnstile = {
                 render: (box, { callback }) => {
                     box.innerHTML = '<input type="hidden" name="cf-turnstile-response" value="token">';
                     callback('token');
+                    then();
                 },
             };
             p.doc.querySelector('script[src^="https://challenges.cloudflare.com/"]').onload();
@@ -228,4 +230,31 @@ test('the 8 seconds a form stays sent are counted from the send that left, not f
     assert.equal(await p.next(), 8000);
     p.press();
     assert.equal(p.sent.length, 2);
+});
+
+test('a press that goes out just after the token arrived is not followed by the one held for the check', async () => {
+    const p = botForm();
+    p.press();
+    assert.equal(await p.next(), 8000); // the wait for the check outlived the «sent» mark
+    await p.answer(p.press);
+    assert.deepEqual(p.sent, ['token']);
+    assert.equal(p.doc.getElementById('go').hasAttribute('aria-busy'), false);
+});
+
+test('a press stopped as already sent, just after the token arrived, leaves the held one to go out', async () => {
+    const p = botForm();
+    p.press();
+    await p.answer(p.press);
+    assert.deepEqual(p.sent, ['token']);
+});
+
+test('a browser without requestSubmit sends the held press once too', async () => {
+    const p = botForm();
+    const form = p.doc.querySelector('form');
+    form.requestSubmit = undefined;
+    form.submit = () => p.sent.push('submit()');
+    p.press();
+    await p.answer();
+    p.press();
+    assert.deepEqual(p.sent, ['submit()']);
 });

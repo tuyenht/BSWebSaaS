@@ -164,6 +164,9 @@ final class PendingSignups
      * again at step 1 with it, so changing back and forth passes no limit. Whether the email has an
      * account is not looked at here, as at step 1.
      *
+     * Each change keeps the sign-up for a fresh PENDING_MINUTES, on purpose: EMAIL_CHANGES bounds how long.
+     * A change refused for its email still counts for the network, on purpose: counting first is the strict side.
+     *
      * $session: the browser session that asked, the only one latest() leads on from the old sign-up.
      */
     public function changeEmail(string $token, string $email, string $ip, string $session): string|SignupRefusal
