@@ -162,6 +162,20 @@ test('closed before x-trap has started, it stays true until it has, then turns f
     assert.equal(p.timers(), 0);
 });
 
+test('closed before x-trap has started at the second opening too', (t) => {
+    const p = page(t);
+    const box = p.element();
+    open(box, p);
+    p.pass(25);
+    assert.equal(box.ask(false), false);
+    p.pass(500);
+    open(box, p);
+    p.pass(10);
+    assert.equal(box.ask(false), true, 'counted from this opening, not from the first');
+    p.pass(15);
+    assert.equal(box.ask(false), false);
+});
+
 test('opened again inside that wait, it stays true', (t) => {
     const p = page(t);
     const box = p.element();

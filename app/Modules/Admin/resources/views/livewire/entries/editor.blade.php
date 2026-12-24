@@ -446,7 +446,7 @@
                                        phone() { return window.matchMedia('(max-width: 599.98px), (max-height: 500px)').matches; },
                                        open() { this.adding = true; this.ask = false; requestAnimationFrame(() => requestAnimationFrame(() => (this.phone() ? this.$refs.casX : this.$refs.casIn)?.focus())); },
                                        close() { if (this.name.trim() !== '') { this.ask = true; this.$nextTick(() => this.$refs.casStay?.focus()); return; } this.end(); },
-                                       end() { this.adding = false; this.name = ''; this.ask = false; this.$nextTick(() => this.$refs.casOpen?.focus()); },
+                                       end() { this.adding = false; this.name = ''; this.ask = false; requestAnimationFrame(() => requestAnimationFrame(() => this.$refs.casOpen?.focus())); },
                                        async add() { if (this.name.trim() === '') { this.$refs.casIn?.focus(); return; } if (await $wire.addCategory(this.name)) { this.end(); } else { this.$nextTick(() => this.$refs.casIn?.focus()); } } }"
                              x-init="$nextTick(() => measure()); new MutationObserver(() => measure()).observe($refs.list, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] })"
                              x-effect="q; $nextTick(() => measure())" x-on:resize.window.debounce.150ms="measure()">
