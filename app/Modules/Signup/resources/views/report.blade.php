@@ -1,7 +1,7 @@
 {{--
-    «Báo lạm dụng» (sign-up board, section 6): the form (6b, errors 6c), the thanks (6d), and why a report
-    was not sent (6e). Under 6e what was typed is kept in the form's hidden fields and «Gửi lại» sends it
-    again. The website shown is the one that was looked up, never the address as typed.
+    «Báo lạm dụng» on the sign-up board: the form, with its errors beside the fields; the thanks; and why a
+    report was not sent. In that last state what was typed is kept in the form's hidden fields and «Gửi lại»
+    sends it again. The website shown is the one that was looked up, never the address as typed.
 --}}
 @extends('signup::layout', ['title' => $state === 'sent' ? __('signup.report.sent_title') : __('signup.report.title')])
 
@@ -21,6 +21,7 @@
         @include('signup::partials.icon', ['name' => $state === 'failed' ? 'alert' : 'clock'])
         <span>{{ match ($state) {
             'limit' => __('signup.report.limit'),
+            'website_limit' => __('signup.report.website_limit'),
             'too_fast' => __('signup.page.error.too_fast'),
             default => __('signup.report.failed'),
         } }}</span>
@@ -63,7 +64,7 @@
     @error('kind')<p class="su-err" id="su-kind-err">@include('signup::partials.icon', ['name' => 'alert'])<span>{{ $message }}</span></p>@enderror
 
     <label class="su-fl" for="su-description">{{ __('signup.report.field.description') }} <em>· {{ __('signup.report.field.optional') }}</em></label>
-    <textarea @class(['su-ta', 'bad' => $errors->has('description')]) id="su-description" name="description" rows="4" maxlength="{{ $maxDescription }}"
+    <textarea @class(['su-ta', 'bad' => $errors->has('description')]) id="su-description" name="description" rows="4"
         placeholder="{{ __('signup.report.field.description_example') }}"
         @error('description') aria-invalid="true" aria-describedby="su-description-err" @enderror @if ($first === 'description') autofocus @endif>{{ "\n".old('description') }}</textarea>
     @error('description')<p class="su-err" id="su-description-err">@include('signup::partials.icon', ['name' => 'alert'])<span>{{ $message }}</span></p>@enderror

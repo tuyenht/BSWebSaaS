@@ -65,6 +65,7 @@ it('has its columns and indexes, and no row-level security', function (): void {
         ['description', 'text', 'YES'],
         ['reporter_email', 'citext', 'YES'],
         ['locale', 'varchar', 'NO'],
+        ['is_mailed', 'bool', 'NO'],
         ['created_at', 'timestamptz', 'NO'],
     ]);
 
@@ -111,4 +112,19 @@ it('refuses to roll back while a report is stored', function (): void {
     expect(fn () => asAbuseReportsMigrator(fn () => abuseReportsMigration()->down()))
         ->toThrow(RuntimeException::class, 'Refused: abuse_reports holds 1 report(s)')
         ->and(DB::table('abuse_reports')->count())->toBe(1);
+});
+
+it('takes an empty table away and makes it again, with the same rights for the app', function (): void {
+    asAbuseReportsMigrator(function (): void {
+        try {
+            abuseReportsMigration()->down();
+            expect(DB::scalar("select to_regclass('public.abuse_reports')"))->toBeNull();
+        } finally {
+            abuseReportsMigration()->up();
+        }
+    });
+
+    DB::table('abuse_reports')->insert(abuseReportRow());
+    expect(DB::table('abuse_reports')->value('is_mailed'))->toBeFalse()
+        ->and(DB::connection('pgsql_admin')->scalar("select has_table_privilege('app_user', 'abuse_reports', 'UPDATE')"))->toBeFalse();
 });

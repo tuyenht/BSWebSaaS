@@ -113,7 +113,7 @@
     line-height: 1.35;
 }
 
-/* a title with no lead under it (6d, 6e) */
+/* a title with no lead under it (a sent or refused report) */
 .su-h--gap {
     margin-bottom: 12px;
 }

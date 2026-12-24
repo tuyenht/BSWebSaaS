@@ -13,6 +13,6 @@ enum AbuseReportResult
     /** The sender's network sent its share for the hour. */
     case NetworkLimit;
 
-    /** The website's share for the hour is used up. */
+    /** Not stored: the website has as many reports today as are kept in a day. */
     case WebsiteLimit;
 }

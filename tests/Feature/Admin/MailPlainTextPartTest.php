@@ -22,6 +22,7 @@ use App\Modules\Forms\Notifications\LeadsHeldNotification;
 use App\Modules\Forms\Notifications\NewLeadNotification;
 use App\Modules\Shared\Support\MailPlainText;
 use App\Modules\Shared\Support\PlainTextMarkdown;
+use App\Modules\Signup\Notifications\AbuseReportDigestNotification;
 use App\Modules\Signup\Notifications\AbuseReportNotification;
 use App\Modules\Signup\Notifications\SignupCodeNotification;
 use App\Modules\Signup\Notifications\WebsiteReadyNotification;
@@ -97,6 +98,10 @@ function mptCases(): array
             return new NewLeadNotification($submission, $form, 0, 'https://a.test/admin/leads/01ABC');
         }, ['https://a.test/admin/leads/01ABC']],
         'abuse report' => [fn () => new AbuseReportNotification('01JABUSE', 'a.test', AbuseReportKind::Fraud, 'Trang giả mạo', 'lan@anvinh.test', CarbonImmutable::parse('2026-12-24 03:00:00+00:00'), true), ['a.test', 'lan@anvinh.test', '01JABUSE']],
+        'abuse reports without a mail' => [fn () => new AbuseReportDigestNotification(
+            [['website' => 'a.test', 'kinds' => ['fraud' => 2], 'texts' => [['code' => '01JABUSE', 'kind' => 'fraud', 'sent_at' => '2026-12-24T03:00:00+00:00', 'text' => 'Trang **giả** mạo https://a.test/x']]]],
+            3, 7, CarbonImmutable::parse('2026-12-24 17:00:00+00:00'),
+        ), ['a.test', '01JABUSE', 'https://a.test/x']],
         'signup code' => [fn () => new SignupCodeNotification('Lan', '482913', 10), []],
         'website ready' => [fn () => new WebsiteReadyNotification('Lan', 'An Vinh', 'anvinh.test'), ['https://anvinh.test/']],
     ];

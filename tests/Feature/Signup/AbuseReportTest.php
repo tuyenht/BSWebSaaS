@@ -6,7 +6,9 @@ use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Signup\Console\PurgeAbuseReports;
 use App\Modules\Signup\Notifications\AbuseReportNotification;
 use App\Modules\Signup\Support\AbuseReportKind;
+use App\Modules\Signup\Support\AbuseReportResult;
 use App\Modules\Signup\Support\AbuseReports;
+use App\Modules\Signup\Support\ReportedWebsite;
 use App\Modules\Tenancy\Support\SignupHost;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Scheduling\Event;
@@ -25,8 +27,9 @@ use Illuminate\Testing\TestResponse;
 
 /*
  * «Báo lạm dụng» on the sign-up host: anyone reports a free-trial website; the report is stored first and
- * mailed to the platform's support mailbox. Every limit and the bot check come before both. The website's
- * owner is told nothing.
+ * mailed to the platform's support mailbox, as long as the website had fewer mails that day than its share
+ * (AbuseReportDigestTest: the mail about the others). The network's limits and the bot check come before
+ * both. The website's owner is told nothing.
  */
 
 beforeEach(function (): void {
@@ -38,7 +41,7 @@ beforeEach(function (): void {
         'signup.enabled' => true,
         'signup.store' => null,
         'signup.posts_per_ip_per_minute' => 100,
-        'signup.report' => ['per_ip_per_hour' => 50, 'per_website_per_hour' => 50, 'mails_per_website_per_day' => 50],
+        'signup.report' => ['per_ip_per_hour' => 50, 'per_website_per_day' => 50, 'mails_per_website_per_day' => 50],
         'services.turnstile.site_key' => '',
         'services.turnstile.secret_key' => '',
         'support.mailbox' => 'hotro@platform.test',
@@ -119,10 +122,39 @@ describe('the page', function (): void {
         'a list' => '?website[]=a.test',
     ]);
 
-    it('is not served while sign-up is closed', function (): void {
+    it('is served, and takes a report, while sign-up is closed', function (): void {
         config(['signup.enabled' => false]);
 
+        arPage()->assertSee('<b>a.test</b>', false);
+        arReport()->assertStatus(303)->assertSessionHasNoErrors();
+        arPage()->assertSee('Đã nhận báo cáo');
+        expect(arCount())->toBe(1);
+        Notification::assertSentOnDemandTimes(AbuseReportNotification::class, 1);
+    });
+
+    it('takes only a website whose pages are served, as its link is on those pages alone', function (string $status): void {
+        DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => $status]);
+
         arSend('GET', '?website=a.test')->assertNotFound();
+        arReport()->assertNotFound();
+        expect(arCount())->toBe(0);
+    })->with(['paused', 'suspended', 'archived']);
+
+    it('is opened only so often a minute by one network, and says so in plain words', function (): void {
+        $reports = app(AbuseReports::class);
+        foreach (range(1, AbuseReports::LOOKUPS_PER_MINUTE) as $ignored) {
+            expect($reports->mayLookUp($GLOBALS['arIp']))->toBeTrue();
+        }
+
+        $page = arSend('GET', '?website=a.test&lang=en')->assertStatus(429)->assertHeader('Retry-After', '60');
+        expect($page->getContent())->toBe(__('signup.page.error.too_fast', [], 'en'));
+
+        $GLOBALS['arIp'] = '198.51.100.9';
+        arPage();
+    });
+
+    it('lets a long text be typed whole, so nothing is cut without a word', function (): void {
+        expect(arPage()->getContent())->toMatch('/<textarea[^>]*id="su-description"/')->not->toMatch('/<textarea[^>]*maxlength/');
     });
 
     it('speaks the language of the page the visitor came from, through the send', function (): void {
@@ -143,7 +175,7 @@ describe('a report', function (): void {
         $row = DB::table('abuse_reports')->first();
         expect($row)->toMatchArray([
             'site_id' => 1, 'website_host' => 'a.test', 'kind' => 'fraud',
-            'description' => 'Trang này giả mạo cửa hàng của tôi.', 'reporter_email' => 'lan@example.com',
+            'description' => 'Trang này giả mạo cửa hàng của tôi.', 'reporter_email' => 'lan@example.com', 'is_mailed' => true,
         ])->and(Str::isUlid($row->ulid))->toBeTrue();
         Notification::assertSentOnDemand(
             AbuseReportNotification::class,
@@ -232,29 +264,52 @@ describe('limits', function (): void {
         expect(arCount())->toBe(2);
     });
 
-    it('stops the reports about one website over its hour, whatever network they come from', function (): void {
-        config(['signup.report.per_website_per_hour' => 2]);
+    it('counts the network’s share again when the report is stored, for posts sent at once', function (): void {
+        config(['signup.report.per_ip_per_hour' => 2]);
+        $send = fn (string $text): AbuseReportResult => app(AbuseReports::class)
+            ->send(new ReportedWebsite(1, 'a.test', 'https://a.test/'), AbuseReportKind::Other, $text, null, 'vi', '203.0.113.7');
+
+        // each of the three had been told it may send
+        expect([$send('một'), $send('hai'), $send('ba')])->toBe([AbuseReportResult::Kept, AbuseReportResult::Kept, AbuseReportResult::NetworkLimit])
+            ->and(arCount())->toBe(2);
+    });
+
+    it('keeps the reports about one website up to a high ceiling a day, then says to come back tomorrow', function (): void {
+        $this->travelTo(CarbonImmutable::parse('2026-12-24 03:00:00+00:00'));
+        config(['signup.report.per_website_per_day' => 2]);
         Log::spy();
         foreach ([1, 2, 3, 4] as $n) {
             $GLOBALS['arIp'] = '198.51.100.'.$n;
             arReport(['description' => 'Lần '.$n]);
         }
 
-        arPage()->assertSee('Chưa gửi được báo cáo. Nội dung bạn viết vẫn còn. Hãy thử lại.');
+        arPage()->assertSee(__('signup.report.website_limit'))->assertDontSee('Hãy thử lại')
+            ->assertSee('name="description" value="Lần 4"', false);
         expect(arCount())->toBe(2);
-        Notification::assertSentOnDemandTimes(AbuseReportNotification::class, 2);
-        Log::shouldHaveReceived('warning')->withArgs(fn (string $message): bool => str_contains($message, 'abuse report'))->once();
+        Log::shouldHaveReceived('warning')->withArgs(fn (string $message): bool => str_contains($message, 'no more are taken today'))->once();
+
+        $this->travelTo(CarbonImmutable::parse('2026-12-24 17:00:00+00:00')); // midnight in Vietnam
+        arReport(['description' => 'Lần 5']);
+        expect(arCount())->toBe(3);
     });
 
-    it('mails only so many reports about one website a day, says so in the last, and stores the rest', function (): void {
+    it('mails only so many reports about one website a day, says so in the last, and keeps the rest as not mailed', function (): void {
+        $this->travelTo(CarbonImmutable::parse('2026-12-24 16:50:00+00:00')); // 23:50 in Vietnam
         config(['signup.report.mails_per_website_per_day' => 2]);
+        Log::spy();
         foreach ([1, 2, 3, 4] as $n) {
             arReport(['description' => 'Lần '.$n]);
         }
 
-        expect(arCount())->toBe(4);
+        expect(DB::table('abuse_reports')->orderBy('id')->pluck('is_mailed', 'description')->all())
+            ->toBe(['Lần 1' => true, 'Lần 2' => true, 'Lần 3' => false, 'Lần 4' => false]);
         Notification::assertSentOnDemandTimes(AbuseReportNotification::class, 2);
         Notification::assertSentOnDemand(AbuseReportNotification::class, fn (AbuseReportNotification $mail): bool => $mail->last && $mail->description === 'Lần 2');
+        Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context): bool => str_contains($message, 'without a mail of their own') && $context['website'] === 'a.test')->once();
+
+        $this->travel(15)->minutes(); // the next day there
+        arReport(['description' => 'Lần 5']);
+        Notification::assertSentOnDemand(AbuseReportNotification::class, fn (AbuseReportNotification $mail): bool => ! $mail->last && $mail->description === 'Lần 5');
     });
 
     it('counts the form posts of a network a minute with the sign-up ones, and keeps what was typed', function (): void {
@@ -267,7 +322,7 @@ describe('limits', function (): void {
     });
 
     it('has a default for every limit', function (): void {
-        expect((require config_path('signup.php'))['report'])->toBe(['per_ip_per_hour' => 5, 'per_website_per_hour' => 30, 'mails_per_website_per_day' => 10]);
+        expect((require config_path('signup.php'))['report'])->toBe(['per_ip_per_hour' => 5, 'per_website_per_day' => 1000, 'mails_per_website_per_day' => 10]);
     });
 });
 
@@ -311,8 +366,9 @@ describe('the mail', function (): void {
         Log::spy();
         config(['support.mailbox' => '', 'mail.from.address' => '']);
         arReport()->assertSessionHasNoErrors();
+        arReport(['kind' => 'other']);
 
-        expect(arCount())->toBe(1);
+        expect(DB::table('abuse_reports')->pluck('is_mailed')->all())->toBe([false, false]);
         Notification::assertNothingSent();
         Log::shouldHaveReceived('warning')->withArgs(fn (string $message): bool => str_contains($message, 'abuse report'))->once();
         arPage()->assertSee('Đã nhận báo cáo');
@@ -323,7 +379,12 @@ describe('the mail', function (): void {
         Notification::shouldReceive('send')->andThrow(new RuntimeException('queue down'));
         arReport();
 
-        expect(arCount())->toBe(1);
+        // still the whole report, now as one no mail told of
+        expect(DB::table('abuse_reports')->get()->all())->toHaveCount(1)
+            ->and(DB::table('abuse_reports')->first())->toMatchArray([
+                'site_id' => 1, 'website_host' => 'a.test', 'kind' => 'fraud', 'locale' => 'vi', 'is_mailed' => false,
+                'description' => 'Trang này giả mạo cửa hàng của tôi.', 'reporter_email' => 'lan@example.com',
+            ]);
         Exceptions::assertReported(RuntimeException::class);
         arPage()->assertSee('Đã nhận báo cáo');
     });
@@ -356,9 +417,18 @@ describe('the mail', function (): void {
             ->and($message->from)->toBe([])
             ->and($message->replyTo)->toBe([['lan@example.com', null]])
             ->and($html)->toContain('[bấm đây](https://evil.example)')->toContain('&lt;img src=x&gt; **đậm**')->toContain('# To')
-            ->toContain('lan@example.com')->toContain('01ABUSECODE')->toContain('10:00 24/12/2026')->toContain('Đây là thư cuối về website này trong 24 giờ.')
+            ->toContain('lan@example.com')->toContain('01ABUSECODE')->toContain('10:00 24/12/2026')->toContain('Đây là thư cuối trong hôm nay về website này.')
             ->not->toContain('href="https://evil.example"')->not->toContain('<img src=x')->not->toContain('<strong>đậm')
             ->and((new AbuseReportNotification('01X', 'a.test', AbuseReportKind::Other, null, null, CarbonImmutable::now(), false))->toMail(new AnonymousNotifiable)->replyTo)->toBe([]);
+    });
+
+    it('given up on is logged by the report’s code and the kind of fault, never its message', function (): void {
+        Log::spy();
+        (new AbuseReportNotification('01X', 'a.test', AbuseReportKind::Other, 'chữ của người báo', 'lan@example.com', CarbonImmutable::now(), false))
+            ->failed(new RuntimeException('smtp://user:secret@outbox'));
+
+        Log::shouldHaveReceived('error')->once()->withArgs(fn (string $message, array $context): bool => ! str_contains($message, 'secret')
+            && $context === ['report' => '01X', 'error' => RuntimeException::class]);
     });
 
     it('fails, to be tried again, while the platform has no outbox', function (): void {

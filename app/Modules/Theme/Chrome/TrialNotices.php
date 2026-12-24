@@ -7,6 +7,7 @@ namespace App\Modules\Theme\Chrome;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\ResolvedHost;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Entitlement\TrialRules;
@@ -32,7 +33,7 @@ final readonly class TrialNotices
 
     /**
      * `line`: the footer line (the platform's name, its address when one is set, and the platform's page to
-     * report this website while its sign-up host is open), or null. `ad`: the ad
+     * report this website when it has a sign-up host), or null. `ad`: the ad
      * block's words and link, or null. `adFrom`: the moment the ad block starts showing on a page that does
      * not have it yet, which no kept copy of the page may outlive; null when none is coming.
      *
@@ -63,18 +64,19 @@ final readonly class TrialNotices
 
     /**
      * «Báo lạm dụng»: the page on the sign-up host that reports this website, in the page's language; null
-     * while that host serves nothing. The website is named by its primary address, the one its pages are
-     * served and kept under, so a kept page never names another website. Its lookup was made for this very
-     * request already (SiteResolver remembers it); only a page drawn off the website's own address asks again.
+     * when no such host is set. It is served while sign-up is closed too (GuardSignupHost). The website is
+     * named by its primary address, the one its pages are served and kept under, so a kept page never names
+     * another website. That address came with this very request (ServeOnPrimaryDomain); only a page drawn off
+     * the website's own address asks for it.
      */
     private function reportAddress(): ?string
     {
         $signup = SignupHost::host();
-        if (! config('signup.enabled') || $signup === null) {
+        if ($signup === null) {
             return null;
         }
-        $found = $this->sites->resolve(request()->getHost());
-        $host = $found !== null && $found->siteId === $this->current->id()
+        $found = request()->attributes->get(ResolvedHost::class);
+        $host = $found instanceof ResolvedHost && $found->siteId === $this->current->id()
             ? $found->primaryHost
             : $this->sites->primaryHostFor($this->current->id());
 

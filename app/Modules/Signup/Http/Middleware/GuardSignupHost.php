@@ -20,10 +20,12 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  * request on that host before a session starts; every other host is left as it was.
  *
  * - While sign-up is switched off (config signup.enabled), every address on the host answers "not
- *   found", with no session and no cookie.
+ *   found", with no session and no cookie, except the page that reports a free-trial website
+ *   (WHILE_CLOSED): those websites go on running, so it stays open, sessions and cookies as ever.
  * - The host serves only the sign-up routes (named `signup.…`). Everything else answers "not
- *   found", so nothing on it resolves a website or reads a tenant table (no tenant context here,
- *   as on the console host).
+ *   found". No request here has a tenant context, as on the console host; the one place that
+ *   resolves a website and reads its plan and state is the same report page, inside
+ *   Tenancy::enter() (Signup\Support\AbuseReports::website()).
  * - That "not found" is answered here, before the rest of the group, so it is passed through
  *   AddSecurityHeaders itself (HSTS, the storefront CSP and the rest) like every other response.
  * - Its session and XSRF cookies carry the __Host- prefix: Secure, path "/", no Domain attribute,
@@ -45,6 +47,9 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  */
 final readonly class GuardSignupHost
 {
+    /** @var list<string> the routes served while sign-up is closed too: named one by one, never by a prefix */
+    private const array WHILE_CLOSED = ['signup.report', 'signup.report.send'];
+
     public function __construct(private SessionManager $sessions, private AddSecurityHeaders $headers) {}
 
     /** @param  Closure(Request): Response  $next */
@@ -54,7 +59,9 @@ final readonly class GuardSignupHost
             return $next($request);
         }
 
-        if (config('signup.enabled') !== true || ! str_starts_with((string) $request->route()?->getName(), 'signup.')) {
+        $route = (string) $request->route()?->getName();
+        $served = config('signup.enabled') === true ? str_starts_with($route, 'signup.') : in_array($route, self::WHILE_CLOSED, true);
+        if (! $served) {
             return $this->headers->handle($request, $this->notFound(...));
         }
 

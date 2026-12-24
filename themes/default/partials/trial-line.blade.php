@@ -1,4 +1,4 @@
-{{-- A free-trial website's last footer line: the platform's name, linked when it has an address, and the platform's page to report this website (board «Website dùng thử», 6a). --}}
+{{-- A free-trial website's last footer line: the platform's name, linked when it has an address, and the platform's page to report this website (board «Website dùng thử», the footer line). --}}
 <div class="sf-trl">
     <span>{{ __('storefront.trial.notice') }}</span>
     @if ($trial['line']['url'] !== null)

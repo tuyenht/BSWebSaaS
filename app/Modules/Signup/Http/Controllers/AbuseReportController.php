@@ -23,7 +23,7 @@ use Throwable;
 
 /**
  * «Báo lạm dụng» on the sign-up host (sign-up board, section 6): the page a free-trial website's footer
- * line leads to, where anyone can report that website. A plain form, post → redirect → get, that works
+ * line leads to, where anyone can report that website, while sign-up is open or closed. A plain form, post → redirect → get, that works
  * with no script apart from the bot check. The website and the page's language are in the address
  * (?website=host&lang=code) and nowhere else; the host is looked up on every request, and any that has no
  * such link of its own is answered "not found".
@@ -34,7 +34,7 @@ use Throwable;
  */
 final readonly class AbuseReportController
 {
-    /** Flashed: what the next page shows (one of the four below); without it, the form. */
+    /** Flashed: what the next page shows (one of the five below); without it, the form. */
     private const string STATE = 'signup.report.state';
 
     private const string SENT = 'sent';
@@ -42,6 +42,8 @@ final readonly class AbuseReportController
     private const string FAILED = 'failed';
 
     private const string LIMIT = 'limit';
+
+    private const string WEBSITE_LIMIT = 'website_limit';
 
     public const string TOO_FAST = 'too_fast';
 
@@ -52,15 +54,19 @@ final readonly class AbuseReportController
 
     public function show(Request $request): Response
     {
+        if (! $this->reports->mayLookUp((string) $request->ip())) {
+            self::speak($request);
+
+            return response(__('signup.page.error.too_fast'), 429, ['Content-Type' => 'text/plain; charset=UTF-8', 'Retry-After' => '60', 'Cache-Control' => 'no-store, private']);
+        }
         $website = $this->website($request);
         $state = $request->session()->get(self::STATE);
 
         $page = response()->view('signup::report', [
             'website' => $website,
-            'state' => in_array($state, [self::SENT, self::FAILED, self::LIMIT, self::TOO_FAST], true) ? $state : null,
+            'state' => in_array($state, [self::SENT, self::FAILED, self::LIMIT, self::WEBSITE_LIMIT, self::TOO_FAST], true) ? $state : null,
             'action' => route('signup.report.send', self::address($request)),
             'kinds' => AbuseReportKind::cases(),
-            'maxDescription' => AbuseReports::MAX_DESCRIPTION,
             'brand' => Cast::string(config('admin.brand.name')),
             'brandTokens' => AdminBrandColor::cssVariables(config('admin.brand.color')),
             'turnstileKey' => $state !== self::SENT && $this->turnstile->active() ? Cast::string(config('services.turnstile.site_key')) : null,
@@ -126,7 +132,7 @@ final readonly class AbuseReportController
         return match ($result) {
             AbuseReportResult::Kept => redirect()->route('signup.report', self::address($request), 303)->with(self::STATE, self::SENT),
             AbuseReportResult::NetworkLimit => self::again($request, self::LIMIT),
-            AbuseReportResult::WebsiteLimit => self::again($request, self::FAILED),
+            AbuseReportResult::WebsiteLimit => self::again($request, self::WEBSITE_LIMIT),
         };
     }
 
@@ -145,12 +151,18 @@ final readonly class AbuseReportController
     /** The website in the address, and the page set to the language there; "not found" for any other website. */
     private function website(Request $request): ReportedWebsite
     {
-        $address = self::address($request);
-        if (isset($address['lang'])) {
-            app()->setLocale($address['lang']);
-        }
+        self::speak($request);
 
-        return $this->reports->website($address['website']) ?? abort(404);
+        return $this->reports->website(self::address($request)['website']) ?? abort(404);
+    }
+
+    /** The page in the language its address names, when it names one of ours. */
+    private static function speak(Request $request): void
+    {
+        $lang = self::address($request)['lang'] ?? null;
+        if ($lang !== null) {
+            app()->setLocale($lang);
+        }
     }
 
     /** @return array{website: string, lang?: string} */

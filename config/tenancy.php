@@ -95,7 +95,8 @@ return [
     |
     | The public host where new customers sign up (config/signup.php holds the on/off switch).
     | Like the console host it has no tenant context: no site is resolved there and no tenant
-    | table is read. Its session and XSRF cookies carry the __Host- prefix, so no other host of
+    | table is read, but for the page that reports a free-trial website, which looks that website
+    | up and stays open while sign-up is closed. Its session and XSRF cookies carry the __Host- prefix, so no other host of
     | the brand domain can set or read them. Blank = no sign-up host: its routes are not even
     | registered. It must never be a customer website's address. Behind Cloudflare on another domain
     | than the ones the web server's @platform_zone names (docker/caddy/Caddyfile), add that domain

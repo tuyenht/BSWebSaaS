@@ -17,6 +17,8 @@ use Illuminate\Support\Facades\DB;
  *  - description, reporter_email: what the reporter chose to add, both optional. The email is personal
  *    data, kept to ask back when needed. No network address is kept;
  *  - locale: the language the form was read in;
+ *  - is_mailed: whether a mail of its own told the platform's staff of it, decided when the row is written.
+ *    The others are told in one mail the next morning (abuse-reports:digest);
  *  - created_at: when it was sent. Reports are kept 12 months (abuse-reports:purge).
  *
  * Platform-wide (list D6 in docs/design.md §17), with NO row-level security although it has a site_id:
@@ -25,9 +27,11 @@ use Illuminate\Support\Facades\DB;
  * reported. Made up for by: only the Signup module names the table (tests/Arch/AbuseReportsTableTest.php),
  * nothing in the admin of a website reads it, and no endpoint takes its id.
  *
- * Indexes: (site_id, created_at) finds the same report sent again a moment ago and serves deleting a website
- * (the SET NULL lookup by site_id alone). (created_at) serves the daily deletion by age. The table is
- * new and empty, so there is nothing to measure yet; both queries run on every report or every day.
+ * Indexes: (site_id, created_at) finds the same report sent again a moment ago, counts a website's reports
+ * of the day and serves deleting a website (the SET NULL lookup by site_id alone). (created_at) serves the
+ * daily deletion by age and the morning mail, which reads the days not told yet and drops the mailed rows as it
+ * goes. The table is new and empty, so there is nothing to measure yet; these queries run on every report
+ * or every day.
  *
  * app_user: SELECT, INSERT and DELETE (the deletion by age); no UPDATE: a report is never rewritten.
  *
@@ -55,6 +59,7 @@ return new class extends Migration
                     description    text NULL,
                     reporter_email citext NULL,
                     locale         varchar(12) NOT NULL,
+                    is_mailed      boolean NOT NULL DEFAULT false,
                     created_at     timestamptz NOT NULL DEFAULT now(),
                     CONSTRAINT abuse_reports_ulid_unique UNIQUE (ulid),
                     CONSTRAINT abuse_reports_kind_check CHECK (kind IN ('fraud', 'illegal', 'infringement', 'malware', 'other')),

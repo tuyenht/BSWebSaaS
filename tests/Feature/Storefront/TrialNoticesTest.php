@@ -6,6 +6,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Storefront\EdgeCache\PageEndTime;
 use App\Modules\Storefront\EdgeCache\PurgeSiteEdgeCache;
 use App\Modules\Tenancy\Actions\SetSitePlan;
+use App\Modules\Tenancy\Context\ResolvedHost;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\TrialNotices;
@@ -138,9 +139,29 @@ describe('the footer line', function (): void {
         });
     });
 
-    it('has no report link while the page it leads to is not served', function (): void {
+    it('takes that address from the request when the page is drawn on it', function (): void {
+        tnOn(tnPlan(true));
+        app(Tenancy::class)->enter(1, function (): void {
+            $request = Request::create('https://www.a.test/');
+            $request->attributes->set(ResolvedHost::class, new ResolvedHost(1, false, true, 'www.a.test'));
+            app()->instance('request', $request);
+
+            expect(app(TrialNotices::class)->forPage()['line']['report'] ?? null)->toContain('website=www.a.test&');
+        });
+    });
+
+    it('keeps the report link while sign-up is closed, as the page it leads to stays open', function (): void {
         tnOn(tnPlan(true));
         config(['signup.enabled' => false]);
+
+        expect(preg_match('/<a class="sf-trl__report" href="([^"]+)"/', (string) tnGet($this)->getContent(), $match))->toBe(1);
+        tnNewRequest();
+        $this->get(html_entity_decode($match[1]))->assertOk();
+    });
+
+    it('has no report link when there is no sign-up host', function (): void {
+        tnOn(tnPlan(true));
+        config(['tenancy.signup_host' => null]);
 
         expect(tnGet($this)->getContent())->toContain('class="sf-trl"')->not->toContain('sf-trl__report');
     });

@@ -176,6 +176,14 @@ Schedule::command('contact:prune-clicks')->daily()->withoutOverlapping(720);
 // record points at any more (consent_records, consent_notices).
 Schedule::command('consent:prune')->dailyAt('03:45')->timezone('UTC')->withoutOverlapping(720);
 
+// One mail to the platform's staff about the abuse reports of the days before that had no mail of their
+// own (abuse_reports.is_mailed); none when there is nothing to tell. After the morning summary.
+Schedule::command('abuse-reports:digest')
+    ->dailyAt('08:35')
+    ->timezone(Cast::string(config('monitoring.timezone'), 'Asia/Ho_Chi_Minh'))
+    ->withoutOverlapping(720)
+    ->onOneServer();
+
 // Retention: the abuse reports about free-trial websites are kept 12 months (abuse_reports). On one
 // machine a night, should the scheduler ever run on several.
 Schedule::command('abuse-reports:purge')->dailyAt('03:25')->timezone('UTC')->withoutOverlapping(720)->onOneServer();

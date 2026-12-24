@@ -22,6 +22,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property string|null $description
  * @property string|null $reporter_email
  * @property string $locale
+ * @property bool $is_mailed
  * @property CarbonImmutable $created_at
  */
 final class AbuseReport extends Model
@@ -46,6 +47,7 @@ final class AbuseReport extends Model
         return [
             'site_id' => 'integer',
             'kind' => AbuseReportKind::class,
+            'is_mailed' => 'boolean',
             'created_at' => 'immutable_datetime',
         ];
     }
