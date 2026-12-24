@@ -14,10 +14,12 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryShareImage;
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use Carbon\CarbonInterface;
 use Closure;
 use Illuminate\Contracts\Cache\LockTimeoutException;
@@ -220,9 +222,18 @@ final readonly class SitemapRoutes
     /** @return list<array{path: string, title: string, ends: string|null}> read along the index of the news lists */
     private function newestPosts(string $locale, int $limit): array
     {
-        $candidates = $this->openEntries()->whereRaw("entries.type = 'post'")
+        // without the posts the website's plan hides and the documents of a section that is off, before each
+        // limit: they never take the place of an open one
+        $documents = app(LegalDocumentSection::class);
+        $open = fn (): Builder => $this->openEntries()->whereRaw("entries.type = 'post'")->whereRaw(...$documents->openEntry('entries.id'))
+            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query));
+        $written = $this->writtenIn(EntryTranslation::query(), 'entry_id', $locale)
+            ->whereRaw(...$documents->openEntry('entry_translations.entry_id'))
+            ->when(app(HiddenSections::class)->postsSql()[0] !== '', fn (Builder $words) => $words
+                ->whereExists(Entry::query()->whereColumn('entries.id', 'entry_translations.entry_id')->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))->toBase()));
+        $candidates = $open()
             ->orderByRaw('entries.published_at DESC NULLS LAST, entries.id DESC')->limit(self::EXAMINE)->select(['entries.id', 'entries.published_at', 'entries.expires_at'])->toBase()
-            ->union($this->openEntries()->whereRaw("entries.type = 'post'")->whereIn('entries.id', $this->writtenIn(EntryTranslation::query(), 'entry_id', $locale))
+            ->union($open()->whereIn('entries.id', $written)
                 ->select(['entries.id', 'entries.published_at', 'entries.expires_at'])->toBase());
 
         return $this->titled($candidates, $this->entryIn($locale), 'candidates.published_at DESC NULLS LAST, candidates.id DESC', $limit);
@@ -231,6 +242,9 @@ final readonly class SitemapRoutes
     /** @return list<array{path: string, title: string, ends: string|null}> read along the index of the product lists */
     private function newestProducts(string $locale, int $limit): array
     {
+        if (! app(PlanWrites::class)->productsShown()) {
+            return [];
+        }
         $open = Product::query()
             ->where('products.status', 'published')
             ->where(fn (Builder $query) => $query->whereNull('products.expires_at')->orWhere('products.expires_at', '>', now()))
@@ -250,6 +264,8 @@ final readonly class SitemapRoutes
     {
         // the two kinds of category by name, so the index leaves the tags (there may be very many) unread
         $candidates = Taxonomy::query()->whereIn('taxonomies.vocabulary', CategoryScopes::AXES)
+            ->whereRaw(...app(LegalDocumentSection::class)->openCategory('taxonomies.id'))
+            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptCategories($query))
             ->orderByRaw('nlevel(taxonomies.path), taxonomies.position, taxonomies.id')->limit(self::EXAMINE)
             ->select(['taxonomies.id', 'taxonomies.position'])->selectRaw('nlevel(taxonomies.path) as level, null::timestamptz as expires_at')->toBase();
 
@@ -319,8 +335,8 @@ final readonly class SitemapRoutes
      * address of a listed page that moved (RouteSync's redirect) and the address of a live page or
      * product put in the trash. At most $limit of each, the latest first.
      *
-     * Only addresses the sitemap could have listed: no thank-you page, no product without a text in the
-     * route's language, no page taken back to a draft (not told apart from one never shown), and no
+     * Only addresses the sitemap could have listed: no thank-you page, nothing the website's plan hides, no product
+     * without a text in the route's language, no page taken back to a draft (not told apart from one never shown), and no
      * address left before its page was first published. Some cases no column tells, each the address of a
      * public redirect to the live page: one held only by one language's draft while the page was live in
      * another, one held only while a page published before was off the website, the draft address of a
@@ -355,11 +371,13 @@ final readonly class SitemapRoutes
                 // EXISTS by id, one probe a route: an IN list tied to the route's language is read again for each
                 ->whereExists(Entry::onlyTrashed()->whereColumn('entries.id', 'routes.entry_id')->where('status', 'published')->where('deleted_at', '>', $after)
                     ->whereNotIn('entries.ulid', $this->thankYou->all())
+                    ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'))
+                    ->tap(static fn (Builder $visible) => app(HiddenSections::class)->exceptPosts($visible))
                     ->whereHas('translations', fn (Builder $translation) => $translation
                         ->whereColumn('entry_translations.locale', 'routes.locale')->where('entry_translations.status', 'published'))->toBase())
-                ->orWhereExists(Product::onlyTrashed()->whereColumn('products.id', 'routes.product_id')->where('status', 'published')->where('deleted_at', '>', $after)
+                ->when(app(PlanWrites::class)->productsShown(), fn (Builder $query) => $query->orWhereExists(Product::onlyTrashed()->whereColumn('products.id', 'routes.product_id')->where('status', 'published')->where('deleted_at', '>', $after)
                     ->whereHas('translations', fn (Builder $translation) => $translation
-                        ->whereColumn('product_translations.locale', 'routes.locale'))->toBase()))
+                        ->whereColumn('product_translations.locale', 'routes.locale'))->toBase())))
             ->orderByDesc('id')
             ->limit($limit)
             ->toBase()
@@ -507,7 +525,8 @@ final readonly class SitemapRoutes
 
     private function planKey(int $max): string
     {
-        return 'sitemap-plan:v1:'.$this->site->id().':'.$max;
+        // what the website's plan hides is part of the key: a plan change shows at once
+        return 'sitemap-plan:v1:'.$this->site->id().':'.$max.app(HiddenSections::class)->cacheKey();
     }
 
     private function staleKey(int $max): string
@@ -550,21 +569,27 @@ final readonly class SitemapRoutes
     {
         // A form's thank-you page is sent with noindex: one lookup of the cached set, never a query per row.
         $thankYou = $this->thankYou->all();
+        // Nor is anything the website's plan hides.
+        $hidden = app(HiddenSections::class);
+        [$shown, $shownBindings] = $hidden->postsSql();
+        $products = app(PlanWrites::class)->productsShown();
         // A website whose plan leaves the «Văn bản» section out answers 404 on its pages: none is listed.
         $section = app(LegalDocumentSection::class);
         [$openPost, $openBindings] = $section->openEntry('e.id');
 
         return SiteRoute::query()
             ->whereIn('locale', $this->locales->public())
-            ->where(function (Builder $query) use ($thankYou, $section, $openPost, $openBindings): void {
+            ->where(function (Builder $query) use ($thankYou, $hidden, $shown, $shownBindings, $products, $section, $openPost, $openBindings): void {
                 $query->whereHas('entry', fn (Builder $entry) => $entry
                     ->where('status', 'published')
                     ->whereNotIn('entries.ulid', $thankYou)
+                    ->tap(static fn (Builder $visible) => $hidden->exceptPosts($visible))
                     ->whereRaw(...$section->openEntry('entries.id'))
                     ->whereHas('translations', fn (Builder $translation) => $translation
                         ->whereColumn('entry_translations.locale', 'routes.locale')
                         ->where('entry_translations.status', 'published')))
                     ->orWhereHas('taxonomy', fn (Builder $taxonomy) => $taxonomy
+                        ->tap(static fn (Builder $visible) => $hidden->exceptCategories($visible))
                         ->whereRaw(...$section->openCategory('taxonomies.id'))
                         ->whereHas('translations', fn (Builder $translation) => $translation
                             ->whereColumn('taxonomy_translations.locale', 'routes.locale'))
@@ -576,13 +601,13 @@ final readonly class SitemapRoutes
                                     and e.type = \'post\' and e.status = \'published\' and e.deleted_at is null
                                 where et.site_id = taxonomies.site_id and et.taxonomy_id = taxonomies.id and et.position >= ? and '.$openPost.'
                                     and exists (select 1 from entry_translations t where t.site_id = e.site_id and t.entry_id = e.id
-                                        and t.locale = routes.locale and t.status = \'published\')
-                                limit 2)) = 2', [Entry::FACET_POSITION_BASE, ...$openBindings])))
-                    ->orWhereIn('product_id', Product::query()
+                                        and t.locale = routes.locale and t.status = \'published\')'.$shown.'
+                                limit 2)) = 2', [Entry::FACET_POSITION_BASE, ...$openBindings, ...$shownBindings])))
+                    ->when($products, fn (Builder $query) => $query->orWhereIn('product_id', Product::query()
                         ->select('products.id')
                         ->where('status', 'published')
                         ->whereHas('translations', fn (Builder $translation) => $translation
-                            ->whereColumn('product_translations.locale', 'routes.locale')));
+                            ->whereColumn('product_translations.locale', 'routes.locale'))));
             });
     }
 }
