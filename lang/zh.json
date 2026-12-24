@@ -11702,7 +11702,7 @@
     "billing.refusal.nothing_added": "新的自定义套餐与当前套餐相比没有增加任何功能。请添加功能或增加数量。",
     "billing.refusal.period_ending": "当前周期即将结束，无法计算剩余天数的差额。请在下一个周期开始后再更换套餐。",
     "billing.refusal.not_a_downgrade": "为下一个周期选择的套餐并不比当前套餐便宜。如需使用更大的套餐，请立即升级并支付差额。",
-    "billing.refusal.committed": "此网站仍在当前套餐的承诺使用期内。承诺期结束后即可降级套餐或移除功能。",
+    "billing.refusal.committed": "此网站仍在当前套餐的承诺使用期内。进入承诺期的最后一个周期后，即可降级套餐、移除功能或停止续费。",
     "billing.refusal.renewal_paid": "该网站的下一个周期已经付款，因此无法再更改。如需更改，请联系客服。",
     "billing.refusal.plan_past_due": "该套餐的已付费周期已结束且续费未付款，因此无法设置为继续。所欠周期的续费订单付款后，套餐即可继续；否则可以停止该套餐。",
     "billing.refusal.no_change": "该网站已在使用此套餐（或正是这些功能），因此没有需要更改的内容。",
