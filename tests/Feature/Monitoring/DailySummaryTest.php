@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use App\Modules\Monitoring\Console\SendDailySummary;
 use App\Modules\Monitoring\Support\DayWindow;
+use App\Modules\Monitoring\Support\NoticeMailer;
+use App\Modules\Shared\Support\BotCheck\BotCheckCounts;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Console\Events\ScheduledTaskFailed;
 use Illuminate\Console\Scheduling\CacheEventMutex;
@@ -14,6 +16,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Str;
 
 /*
@@ -370,4 +373,23 @@ it('keeps listing the other websites when reading one website fails', function (
     $text = (string) summaryTextAtMorning();
 
     expect($text)->toContain('b.test')->not->toContain('a.test');
+});
+
+it('adds one line on the background bot check of the day before, and sends no mail for it alone', function (): void {
+    $this->travelTo(Carbon::parse('2026-10-10 01:00:30', 'UTC'));
+    $counts = app(BotCheckCounts::class);
+    $keys = ['botcheck:20261009', 'botcheck:20261009:all'];
+    Redis::del(...$keys);
+    $this->travelTo(Carbon::parse('2026-10-09 05:00:00', 'UTC'));
+    $counts->add(1, 'contact', ['verified']);
+    $counts->add(1, 'contact', ['missing']);
+    $counts->add(null, 'login', ['verified', 'passed']);
+
+    expect(summaryTextAtMorning())->toBeNull();
+
+    $this->travelTo(Carbon::parse('2026-10-09 05:00:00', 'UTC'));
+    report(monitoringSummaryFault());
+    $line = app(NoticeMailer::class)->t('monitoring.mail.summary.bot_check', ['forms' => '2', 'forms_refused' => '1', 'signins' => '1', 'signins_refused' => '0']);
+    expect(summaryTextAtMorning())->toContain($line);
+    Redis::del(...$keys);
 });

@@ -99,7 +99,7 @@ runbook stays the reference for what each step does and why.
    - Blade changed → `docker exec bsweb_prod_app php artisan view:clear`.
    - Routes/middleware/config/events changed → `docker exec bsweb_prod_app php artisan optimize --except=views`.
    - `octane:reload` alone does NOT pick up a cached route or middleware change.
-   - Compiled views never cross a reload: Blaze compiles the admin components into calls that only the code that compiled them has. Cache everything except views (`optimize --except=views`), run `view:clear` right after `octane:reload`, then `view:clear` + `view:cache` once the new workers serve (`deploy.sh` `reload()` does this, the rollback too). To turn Blaze off: set `BLAZE_ENABLED=false` in `.env`, recreate the containers, `optimize --except=views` (the flag lives in the config cache), `octane:reload`, `view:clear`, `docker restart bsweb_prod_horizon bsweb_prod_scheduler` (they read the config at start), then `view:cache`.
+   - Compiled views never cross a reload: Blaze compiles the admin components into calls that only the code that compiled them has. Cache everything except views (`optimize --except=views`), run `view:clear` right after `octane:reload`, then `view:clear` + `view:cache` once the new workers serve (`deploy.sh` `reload()` does this, the rollback too). Before the code changes on disk `deploy.sh` also dates the compiled views ahead (`hold_views`), so the workers still in service keep drawing their own views until the `view:clear` right before the reload; without it a changed view that calls new code answers 500 until then. To turn Blaze off: set `BLAZE_ENABLED=false` in `.env`, recreate the containers, `optimize --except=views` (the flag lives in the config cache), `octane:reload`, `view:clear`, `docker restart bsweb_prod_horizon bsweb_prod_scheduler` (they read the config at start), then `view:cache`.
 5. `docker exec bsweb_prod_app php artisan octane:reload`, then `docker restart bsweb_prod_horizon` (mail and jobs run on the queue).
    - From the merge until this reload, the old workers serve old PHP against the new files on disk (Blade compiles on demand; a class moved in the delta is gone). Run steps 2–5 back to back.
    - Then `docker exec bsweb_prod_app php artisan storefront:purge-edge --all`: the pages kept at the Cloudflare edge were drawn by the old code, and they may be kept for up to a day. The engine runs it after every reload. The engine's build (step 6, and the rollback) puts the CSS and JS of every build that served in the last 2 days back beside the new ones, from a shared archive (`plans/reports/deploy-runs/build-archive/`), so a page still kept or open in a tab links files that exist; a failed build puts the serving files and manifest back before it stops (`scripts/deploy/README.md`, "Kept build files").
@@ -225,6 +225,22 @@ Rollback (any step): `sed -i '/^DB_ADMIN_PASSWORD=/d' /opt/bswebsaas/prod/.env &
   2. `pnpm run build` → `optimize --except=views` → `octane:reload` → `view:clear` → restart horizon.
   3. Remove data the old code cannot render (whatever the deploy's post-reload commands added).
   4. If a migration broke data, restore the pre-deploy dump.
+
+### Reading the background bot check
+
+The lead forms, the sign-in and the reset request ask the visitor's browser for a small calculation and only count
+the answers (`config/botcheck.php`, `Shared\Support\BotCheck`); nobody is refused because of them. The daily summary,
+when it is sent, carries one line about it if there were checks. The detail comes from:
+
+```bash
+docker exec bsweb_prod_app php artisan bot-check:rates --days=7 --sites=50
+```
+
+It reads counters only. The sums are kept 35 days, the numbers per website 14. Days before every kept page was drawn
+again by the new code (`storefront:purge-edge --all`, step 5) count forms that could not ask yet: leave them out. To
+stop the check, set `driver` to `off` in `config/botcheck.php` and deploy: the server gives out and judges nothing
+more (the pages still ask and are told there is none), and the lead forms, the sign-in and the reset request
+work as they did before.
 
 ## Loading a site's content pack
 

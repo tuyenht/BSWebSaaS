@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Support\Ai;
 
 use App\Modules\Admin\Support\LangBar;
 use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiReserve;
 use App\Modules\Shared\Ai\AiSlot;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\TranslationContext;
@@ -139,11 +140,13 @@ final readonly class AiTranslationRun
         if ($source['refused'] !== null) {
             return self::refusePlan($source['refused']['message']);
         }
-        if ($replace) {
-            $why = count($codes) === 1 ? $item->replaceRefusal($codes[0]) : 'entries.ai.err_language';
-            if ($why !== null) {
-                return self::refusePlan(__($why));
-            }
+        $why = match (true) {
+            ! $replace => $item->writeRefusal($codes),
+            count($codes) === 1 => self::said($item->replaceRefusal($codes[0])),
+            default => self::said('entries.ai.err_language'),
+        };
+        if ($why !== null) {
+            return self::refusePlan($why);
         }
         $states = $item->filled();
         $empty = $replace ? $codes : array_values(array_filter($codes, static fn (string $code): bool => ($states[$code] ?? 0) === 0));
@@ -153,9 +156,9 @@ final readonly class AiTranslationRun
                 : __('entries.ai.none_empty'));
         }
         $total = $source['words'] * count($empty);
-        $left = $this->quota->state()['left'];
-        if ($total > $left) {
-            return self::refusePlan(__('entries.ai.err_quota', ['words' => self::number($total), 'left' => self::number($left)]));
+        $state = $this->quota->state();
+        if ($total > $state['left']) {
+            return self::refusePlan(AiWordsShort::tooFew($total, $state));
         }
 
         return ['ok' => true, 'tone' => 'ok', 'message' => '', 'codes' => $empty, 'words' => $source['words'], 'parts' => AiGateway::parts(AiTask::Translate),
@@ -227,9 +230,9 @@ final readonly class AiTranslationRun
         if ($version === null && $this->filled($item, $to)) {
             return self::refuse(__('entries.ai.err_filled', ['lang' => LangBar::name($to)]));
         }
-        $why = $version !== null ? self::replaceRefusal($item, $to, $version) : null;
+        $why = $version !== null ? self::said(self::replaceRefusal($item, $to, $version)) : $item->writeRefusal([$to]);
         if ($why !== null) {
-            return self::refuse(__($why));
+            return self::refuse($why);
         }
 
         return $this->guarded($item->partKey($to), function () use ($item, $to, $version): ?array {
@@ -240,9 +243,9 @@ final readonly class AiTranslationRun
             if ($version === null && $this->filled($item, $to)) {
                 return self::refuse(__('entries.ai.err_filled', ['lang' => LangBar::name($to)]));
             }
-            $why = $version !== null ? self::replaceRefusal($item, $to, $version) : null;
+            $why = $version !== null ? self::said(self::replaceRefusal($item, $to, $version)) : $item->writeRefusal([$to]);
 
-            return $why !== null ? self::refuse(__($why)) : null;
+            return $why !== null ? self::refuse($why) : null;
         }, function (AiSlot $slot, bool &$reached, bool &$partial) use ($item, $from, $to, $source, $version): array {
             return $this->translate($item, $from, $to, $source, $slot, $version, $reached, $partial);
         });
@@ -284,9 +287,9 @@ final readonly class AiTranslationRun
             $total += AiWordQuota::words(array_values(array_unique(self::openTexts($form, $source, $code))));
         }
         if ($after !== []) {
-            $left = $this->quota->state()['left'];
-            if ($total > $left) {
-                return self::unfilled(__('entries.ai.err_quota', ['words' => self::number($total), 'left' => self::number($left)]));
+            $state = $this->quota->state();
+            if ($total > $state['left']) {
+                return self::unfilled(AiWordsShort::tooFew($total, $state));
             }
         }
 
@@ -527,17 +530,22 @@ final readonly class AiTranslationRun
             return self::refuse(__('entries.ai.err_partial'));
         }
 
-        // the item's row first, as every writer of it takes it; then the target must still be empty, or
-        // (a confirmed «Dịch lại») still be the version confirmed, one the member may write over now
+        // the item's row first, as every writer of it takes it; then the target must still be empty and the
+        // item one the member may write to, or (a confirmed «Dịch lại») the target still be the version
+        // confirmed, one the member may write over now
         $item->lock();
         $filled = $this->filled($item, $to);
-        $why = $version !== null ? self::replaceRefusal($item, $to, $version) : ($filled ? 'entries.ai.err_filled' : null);
+        $why = match (true) {
+            $version !== null => self::said(self::replaceRefusal($item, $to, $version)),
+            $filled => Cast::string(__('entries.ai.err_filled', ['lang' => $toName])),
+            default => $item->writeRefusal([$to]),
+        };
         if ($why !== null) {
             // the AI was paid for and nothing is written: counted toward the pause, and recorded
             $this->ai->failed(AiTask::Translate, $slot->siteId);
-            $this->record($slot, 'skipped', $version !== null ? 'refused' : 'filled');
+            $this->record($slot, 'skipped', $version === null && $filled ? 'filled' : 'refused');
 
-            return self::refuse(__($why, ['lang' => $toName]));
+            return self::refuse($why);
         }
         // only what came back translated is paid for (the count is not additive: its length floor is
         // over the whole list, so the translated texts are counted, never the missed ones subtracted)
@@ -621,14 +629,16 @@ final readonly class AiTranslationRun
         $state = $this->quota->state($this->ai->period());
         $refuse = static fn (mixed $message): array => ['refused' => self::refuse($message), 'state' => $state, 'byText' => []];
         if ($words > $state['left']) {
-            return $refuse(__('entries.ai.err_quota', ['words' => self::number($words), 'left' => self::number($state['left'])]));
+            return $refuse(AiWordsShort::tooFew($words, $state));
         }
-        $held = $this->ai->reserve($slot, $words, $state['limit']);
-        if ($held === null) {
-            return $refuse(__('entries.ai.err_busy'));
-        }
-        if (! $held) {
-            return $refuse(__('entries.ai.err_held'));
+        $why = match ($this->ai->reserve($slot, $words, $state['limit'])) {
+            AiReserve::Held => null,
+            AiReserve::Full => 'entries.ai.err_held',
+            AiReserve::Expiring => 'entries.ai.err_expiring',
+            AiReserve::Busy => 'entries.ai.err_busy',
+        };
+        if ($why !== null) {
+            return $refuse(__($why));
         }
 
         $about = $context();
@@ -666,13 +676,13 @@ final readonly class AiTranslationRun
         if ($charged === null) {
             // the part's hold ran out while the AI worked (its words may have gone elsewhere): nothing
             // written, nothing charged
-            $left = $this->quota->state($slot->hold()?->period)['left'];
+            $now = $this->quota->state($slot->hold()?->period);
             // the paid call counts toward the pause (after the read, so an error there counts it once)
             // and is recorded with nothing charged
             $this->ai->failed(AiTask::Translate, $slot->siteId);
             $this->record($slot, 'skipped', 'expired');
 
-            return ['refused' => self::refuse(__('entries.ai.err_quota', ['words' => self::number($words), 'left' => self::number($left)])), 'words' => 0, 'used' => 0];
+            return ['refused' => self::refuse(AiWordsShort::tooFew($words, $now)), 'words' => 0, 'used' => 0];
         }
 
         // under half the words held came back: written and charged for what came back, and counted
@@ -793,6 +803,12 @@ final readonly class AiTranslationRun
     private static function replaceRefusal(AiTranslatable $item, string $to, string $version): ?string
     {
         return $item->replaceRefusal($to) ?? (hash_equals($item->version($to), $version) ? null : 'entries.ai.err_changed');
+    }
+
+    /** The sentence of a refusal's lang key, in the current locale; null stays null. */
+    private static function said(?string $key): ?string
+    {
+        return $key === null ? null : Cast::string(__($key));
     }
 
     /**

@@ -10,7 +10,7 @@
     },
     "resources/css/admin-builder.css": {
       "js": 0,
-      "css": 5299
+      "css": 5686
     },
     "resources/css/storefront.css": {
       "js": 0,
@@ -18,7 +18,7 @@
     },
     "resources/css/sf-hero.css": {
       "js": 0,
-      "css": 1122
+      "css": 1167
     },
     "resources/css/sf-slider.css": {
       "js": 0,
@@ -76,6 +76,10 @@
       "js": 0,
       "css": 1187
     },
+    "resources/css/sf-trial.css": {
+      "js": 0,
+      "css": 606
+    },
     "resources/css/sf-floating.css": {
       "js": 0,
       "css": 3348
@@ -97,7 +101,7 @@
       "css": 1397
     },
     "resources/js/app.js": {
-      "js": 34357,
+      "js": 34410,
       "css": 0
     },
     "resources/js/sections.js": {
@@ -145,19 +149,19 @@
       "css": 0
     },
     "resources/js/sf-turnstile.js": {
-      "js": 655,
+      "js": 677,
       "css": 0
     },
     "resources/css/signup.css": {
       "js": 0,
-      "css": 2337
+      "css": 2445
     },
     "resources/js/signup.js": {
       "js": 1658,
       "css": 0
     },
     "resources/js/sf-lead-form.js": {
-      "js": 766,
+      "js": 1841,
       "css": 0
     },
     "resources/js/sf-map.js": {
@@ -180,12 +184,20 @@
       "js": 167,
       "css": 0
     },
+    "resources/js/sf-legal.js": {
+      "js": 522,
+      "css": 0
+    },
     "resources/js/sf-search-suggest.js": {
       "js": 3960,
       "css": 0
     },
     "resources/js/sf-consent.js": {
-      "js": 3411,
+      "js": 4303,
+      "css": 0
+    },
+    "resources/js/sf-ad-pixels.js": {
+      "js": 746,
       "css": 0
     },
     "resources/js/storefront.js": {
@@ -263,7 +275,7 @@
       "css": 0
     },
     "resources/js/admin-menus.js": {
-      "js": 44383,
+      "js": 45068,
       "css": 0
     },
     "resources/js/admin-bell.js": {
@@ -272,6 +284,14 @@
     },
     "resources/js/admin-floating-contact-icon.js": {
       "js": 735,
+      "css": 0
+    },
+    "_worker_assets/pbkdf2.js": {
+      "js": 1521,
+      "css": 0
+    },
+    "resources/js/page-check.js": {
+      "js": 1005,
       "css": 0
     },
     "resources/js/admin-passkey.js": {

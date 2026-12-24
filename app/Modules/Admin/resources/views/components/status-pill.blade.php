@@ -53,6 +53,11 @@
         'invite-revoked' => ['[--c:var(--color-text-muted)]', 'ri-close-circle'],
         'invite-accepted' => ['[--c:var(--color-success-text)]', 'ri-checkbox-circle'],
         // a support session: still open, or over (left, timed out, ended from the console…)
+        // the platform's staff: an invitation waiting, and how a person passes the second step
+        'staff-invited' => ['[--c:var(--color-info-text)]', 'ri-mail-send'],
+        'step2-app' => ['[--c:var(--color-success-text)]', 'ri-smartphone'],
+        'step2-email' => ['[--c:var(--color-success-text)]', 'ri-mail-lock'],
+        'step2-first' => ['[--c:var(--color-warning-text)]', 'ri-error-warning'],
         'support-open' => ['[--c:var(--color-info-text)]', 'ri-user-shared'],
         'support-ended' => ['[--c:var(--color-text)]', 'ri-logout-box-r'],
     ];

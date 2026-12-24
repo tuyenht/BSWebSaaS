@@ -51,6 +51,31 @@
 //    names (`c`: where the tag wrote them before it kept to the host; never a platform's shared domain),
 //    and reloads the page, so the loaded Google tag is gone. Any other parent domain's cookies belong to
 //    other websites and stay;
+//  - the website's Meta Pixel and TikTok Pixel (`x` in the page's config: their ids, only where they may
+//    run) load only while the visitor allows ads and the browser does not ask not to be tracked, each once
+//    per page: at once when ads are granted here; for a choice saved before, with the page or once it has
+//    loaded and is idle, as the website set each. Their code is a file of its own (sf-ad-pixels.js, at
+//    the address `u` the page gives, so this file carries no loader), fetched only then; blocked or
+//    offline, the page and the choice go on without it. Right before one runs the saved choice is read
+//    again: ads may have been turned off on another page or in another tab while it waited. When ads go off
+//    after being on, a pixel this page runs is told so, their cookies (PIXELS) are deleted on this host and
+//    on every parent domain the browser lets it write to, as both platforms write on the highest one, with
+//    what they keep in this host's storage (PIXEL_STORE), and the page is reloaded when it runs one. That
+//    clean-up is every page's with `t` in its config (the website, on its own domain, has a pixel switched
+//    on), also one that may not run them: a visitor with a session, a page that does not exist, a search.
+//    Cookies alone never reload a page: another website's under the same parent may come back at any time.
+//    The next page in that tab deletes them once more, for what a pixel wrote on its way out, and so does
+//    any page of a browser that has begun to ask not to be tracked, where the saved choice still allows ads.
+//    Without that request, a clean-up no click asked for leaves the cookies alone while the newest choice,
+//    whatever notice it answers, allows ads. A page
+//    brought back by the browser's Back with its pixels still in it, after ads were turned off on another
+//    page or the browser began to ask not to be tracked, stops them and reloads too. A tab or window the visitor
+//    comes back to stops them as well, without a reload: a form half filled in there keeps what was typed;
+//  - a tap on a floating contact button (`bs:contact-click`, storefront.js; sent only where the website
+//    sends taps to its tools) is passed on to the tools this page runs itself, each only while the newest
+//    choice allows its group at that moment and the browser does not ask not to be tracked: `contact_click`
+//    to the website's Analytics id alone (statistics), `Contact` to the pixels running here (ads). The tap
+//    never waits for it, and a platform's code that fails changes nothing;
 //  - a browser that asks not to be tracked (GPC / Do Not Track) gets the Advertising switch locked off and
 //    a line saying why; only groups the page names can be granted;
 //  - after a choice took effect the page says what was saved for 4 seconds (role=status, never the
@@ -76,6 +101,9 @@ const MAX_AGE = 31536000;
 const GROUPS = ['analytics', 'ads', 'functional'];
 const KEY = /^[A-Za-z0-9_-]{22,64}$/;
 const GOOGLE = { analytics: /^(?:_ga|_ga_.+|_gid|_gat.*)$/, ads: /^(?:_gcl_.+|_gac_.+)$/ };
+const PIXELS = /^(?:_fbp|_fbc|_ttp|_tt_enable_cookie|ttclid|ttcsid.*)$/;
+// what their scripts keep about the visitor in localStorage (Meta) and in sessionStorage (TikTok)
+const PIXEL_STORE = ['multiFbc', 'fbcEbpOrigin', 'tt_sessionId', 'tt_appInfo', 'tt_adInfo', 'tt_pixel_session_index', 'tt_hold_events', 'tt_auto_zip_code', 'ttoclid', 'tt_pixel_is_enrich_ipv6_triggered_by_enrich_am'];
 // one notice a choice answers, `<locale>:<version>` (ConsentNotices::LOCALE, ::VERSION); at most ANSWERS kept
 const ANSWER = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?:[A-Za-z0-9._-]{1,64}$/;
 const ANSWERS = 8;
@@ -84,8 +112,10 @@ const WAIT = 10000;
 // what the page before a reload saved, for this one to say: 'all', or the choice's cookie digits
 const SAID = 'bs_consent_said';
 const RELOADED = 'bs_consent_reloaded';
+// the page before a reload ran a pixel and stopped it
+const STOPPED = 'bs_consent_stopped';
 
-export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {}) {
+export function start(w, { reload = () => w.location.reload(), wait = WAIT, code = (address) => import(/* @vite-ignore */ address) } = {}) {
     const d = w.document;
     const dialog = d.querySelector('dialog[data-sf-consent]');
     if (!dialog) {
@@ -118,7 +148,7 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
     let seq = 0;
     // the grant waiting for the website's answer: {key: its cookie digits, stop()}
     let pending = null;
-    // whether this page runs a Google tag for a group the visitor has since turned off (gone on a reload)
+    // whether this page runs a Google tag or a pixel for a group the visitor has since turned off (gone on a reload)
     let stale = false;
     // the choice that took effect on this page, for a browser that keeps no cookie
     let held = null;
@@ -130,10 +160,29 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
     const inert = cfg.i === 1;
     // the cookie this page keeps the choice in
     const own = plain ? PLAIN : COOKIE;
+    // the ad pixels not run yet: name → [id, whether it loads with the page]
+    const pixels = new Map(Object.entries((!inert && cfg.x) || {}));
+    // whether the platforms' cookies here are this website's to delete, on a page that runs no pixel too
+    const clears = !inert && cfg.t === 1;
+    // each pixel this page runs: how to stop it and how to tell it of a tap (sf-ad-pixels.js)
+    const running = [];
+    // whether this page was allowed ads, for a pixel whose moment comes later (mayRun() asks again then)
+    let adsOn = false;
     // where Google's cookies may be: this host, and the website's own parent domain the page names
     const domains = [host, ...(Array.isArray(cfg.c) ? cfg.c : []).filter((c) => typeof c === 'string' && host.endsWith(`.${c}`))];
 
     const gpc = () => nav.globalPrivacyControl === true || nav.doNotTrack === '1' || w.doNotTrack === '1';
+    // runs what may fail for reasons not this page's (a platform's own code, no storage): null then
+    const quietly = (run) => {
+        try {
+            return run();
+        } catch {
+            return null;
+        }
+    };
+    // the Analytics id the page's own Google tag runs (GoogleTag prints it for no visitor with a session and in
+    // no preview, and never starts it in a browser that asked not to be tracked by then); null when it runs none
+    const ga4 = gpc() ? null : quietly(() => JSON.parse(d.querySelector('script[data-sf-gtag]').getAttribute('data-sf-gtag')).ga4);
     // the values of the cookies named $n this page can read
     const copies = (n) =>
         d.cookie
@@ -168,13 +217,7 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
         }
     };
     // sessionStorage, quietly: put() a value, peek() at it, take() it away
-    const tab = (run) => {
-        try {
-            return run(w.sessionStorage);
-        } catch {
-            return null;
-        }
-    };
+    const tab = (run) => quietly(() => run(w.sessionStorage));
     const put = (name, value) => tab((s) => s.setItem(name, value));
     const peek = (name) => tab((s) => s.getItem(name));
     const take = (name) => tab((s) => {
@@ -218,25 +261,113 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
             w.gtag('consent', 'update', { ad_storage: ads, ad_user_data: ads, ad_personalization: ads, analytics_storage: choice.analytics ? 'granted' : 'denied' });
         }
     };
-    // The names of the cookies of $groups this page can read (one per cookie: a name on this host and on
-    // a parent domain counts twice).
-    const google = (groups) =>
-        d.cookie
-            .split(';')
-            .map((pair) => pair.split('=')[0].trim())
-            .filter((name) => groups.some((group) => GOOGLE[group]?.test(name) === true));
+    // The names of the cookies this page can read (one per cookie: a name on this host and on a parent
+    // domain counts twice).
+    const names = () => d.cookie.split(';').map((pair) => pair.split('=')[0].trim());
+    // Deletes the cookies $which on this host and on each of $where.
+    const expire = (which, where) => {
+        for (const name of new Set(which)) {
+            for (const domain of ['', ...where]) {
+                d.cookie = `${name}=; Max-Age=0; Path=/${domain && `; Domain=${domain}`}`;
+            }
+        }
+    };
+    const google = (groups) => names().filter((name) => groups.some((group) => GOOGLE[group]?.test(name) === true));
     // Deletes Google's cookies of $groups on this host, where the Google tag writes them, and on the
     // website's own parent domain; true when one went. Any other parent domain's cookie is another
     // website's: left alone, and not counted.
     const forget = (groups) => {
         const had = google(groups);
-        for (const name of new Set(had)) {
-            for (const domain of ['', ...domains]) {
-                d.cookie = `${name}=; Max-Age=0; Path=/${domain && `; Domain=${domain}`}`;
-            }
-        }
+        expire(had, domains);
         return google(groups).length < had.length;
     };
+    // Whether the visitor allows $group at this moment: the saved choice is read again, as another page or
+    // tab may have turned it off since this one was allowed it.
+    const allows = (group) => !gpc() && valid()?.[group] === true;
+    // Whether a pixel may run at this moment.
+    const mayRun = () => adsOn && allows('ads');
+    // Runs the pixels $due, unless ads went off or tracking was refused by the time their code is here.
+    const launch = (due) => {
+        if (due.length > 0 && mayRun()) {
+            code(cfg.u)
+                .then(() => {
+                    for (const name of due) {
+                        if (pixels.has(name) && mayRun()) {
+                            const [id] = pixels.get(name);
+                            pixels.delete(name);
+                            const pixel = w.sfAdPixels[name](w, id);
+                            if (pixel) {
+                                running.push(pixel);
+                            }
+                        }
+                    }
+                })
+                .catch(() => {});
+        }
+    };
+    // The visitor allows ads: $now (granted on this page) runs every pixel, else each at its own moment.
+    const allowAds = (now) => {
+        adsOn = true;
+        const all = [...pixels.keys()];
+        launch(all.filter((name) => now || pixels.get(name)[1]));
+        if (!now && all.some((name) => !pixels.get(name)[1])) {
+            const later = () => {
+                const rest = () => launch([...pixels.keys()]);
+                if (typeof w.requestIdleCallback === 'function') {
+                    w.requestIdleCallback(rest, { timeout: 5000 });
+                } else {
+                    w.setTimeout(rest, 1);
+                }
+            };
+            if (d.readyState === 'complete') {
+                later();
+            } else {
+                w.addEventListener('load', later);
+            }
+        }
+    };
+    // Deletes what the platforms keep in this browser for this website: their cookies, on this host and on
+    // every parent domain, and their entries in this host's storage.
+    const forgetPixels = () => {
+        expire(names().filter((name) => PIXELS.test(name)), host.split('.').map((_, i, labels) => labels.slice(i).join('.')));
+        for (const area of ['localStorage', 'sessionStorage']) {
+            try {
+                PIXEL_STORE.forEach((name) => w[area].removeItem(name));
+            } catch {
+                // no storage: nothing was kept there
+            }
+        }
+    };
+    // whether this page runs a pixel the visitor no longer allows, by what another page or tab has saved since
+    const outdated = () => running.length > 0 && (gpc() || !valid()?.ads);
+    // whether ads are refused: the browser asks not to be tracked, or no choice saved here, whatever notice it
+    // answers, allows them
+    const refused = () => gpc() || !stored()?.ads;
+    // The visitor no longer allows ads: the running pixels are told and, with $clean, their cookies go. A page
+    // that runs one unloads it with its next reload: at once for a choice made here or a page brought by Back.
+    const stopAds = (clean = true) => {
+        adsOn = false;
+        // where the platform's own code fails, its cookies go and the page is reloaded all the same
+        running.forEach(({ stop }) => quietly(stop));
+        if (clean) {
+            forgetPixels();
+        }
+        if (running.length > 0) {
+            put(STOPPED, '1');
+            stale = true;
+        }
+    };
+
+    // A tap on a contact button, told to the tools at once: gtag.js is asked to send it so that it outlives
+    // the page (`beacon`), as an app link can leave it.
+    d.addEventListener('bs:contact-click', ({ detail }) => {
+        if (ga4 && allows('analytics')) {
+            quietly(() => w.gtag('event', 'contact_click', { ...detail, send_to: ga4, transport_type: 'beacon' }));
+        }
+        if (mayRun()) {
+            running.forEach(({ contact }) => quietly(() => contact(detail.channel)));
+        }
+    });
 
     const measure = () => {
         const lines = 2 * parseFloat(w.getComputedStyle(body).lineHeight);
@@ -332,6 +463,8 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
         const before = valid();
         const grants = key !== '000';
         const off = GROUPS.filter((group) => !choice[group]);
+        // ads go off after being on: allowed by the cookie, whatever notice it answers, or running here
+        const adsGo = clears && !choice.ads && Boolean(before?.ads || stored()?.ads || running.length > 0);
         const last = memo();
         const visitor = typeof last.k === 'string' && KEY.test(last.k) ? last.k : newKey();
         const source = !grants && before && GROUPS.some((group) => before[group]) ? 'withdraw' : from;
@@ -346,11 +479,14 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
                       signal: abort,
                   })
                 : Promise.reject(new Error('no fetch'));
-        // the groups now off: the Google tag is told $value, and their cookies go
+        // the groups now off: the Google tag is told $value, the pixels stop, and their cookies go
         const withdraw = (value) => {
             signal(value);
             const gone = forget(off);
             stale = stale || ((gone || off.some((group) => before?.[group])) && typeof w.gtag === 'function');
+            if (adsGo) {
+                stopAds();
+            }
         };
         // the whole choice, kept for this page's notice, and said (after the reload that unloads a tag)
         const keep = () => {
@@ -367,7 +503,12 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
                     put(SAID, saved);
                 }
                 reload();
-            } else if (kept) {
+                return;
+            }
+            if (choice.ads) {
+                allowAds(true);
+            }
+            if (kept) {
                 say(saved);
             }
         };
@@ -382,7 +523,7 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
         // a group turned off goes now, while the new one waits for the website: from every language's
         // answer the cookie holds (one made on another language's page included), and from this page
         const was = stored();
-        if (off.some((group) => was?.[group] || granted[group] === true || google([group]).length > 0)) {
+        if (adsGo || off.some((group) => was?.[group] || granted[group] === true || google([group]).length > 0)) {
             const kept = Object.fromEntries(GROUPS.map((group) => [group, choice[group] && granted[group] === true]));
             if (was && off.some((group) => was[group])) {
                 const left = Object.fromEntries(GROUPS.map((group) => [group, choice[group] && was[group]]));
@@ -528,6 +669,30 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
             w.addEventListener('resize', dock);
         }
     }
+    if (clears) {
+        // what a pixel of the page before wrote on its way out; what an earlier page's kept, once the browser
+        // asks not to be tracked
+        const stopped = take(STOPPED);
+        if (refused() && (stopped || stored()?.ads)) {
+            forgetPixels();
+        }
+        // before a pixel's own listener: this page comes back from the browser's memory, pixels and all
+        w.addEventListener('pageshow', (event) => {
+            if (event.persisted && outdated()) {
+                stopAds(refused());
+                reload();
+            }
+        });
+        const back = () => {
+            // adsOn: once is enough
+            if (d.visibilityState === 'visible' && adsOn && outdated()) {
+                stopAds(refused());
+            }
+        };
+        d.addEventListener('visibilitychange', back);
+        // two windows side by side are both visible all the time
+        w.addEventListener('focus', back);
+    }
     // this module has the bar now: the early script leaves it be when the page has loaded (a bar it showed
     // for a module that never ran is hidden again, so no button that does nothing stays)
     root.setAttribute('data-sf-consent-ready', '');
@@ -547,6 +712,9 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
             act({ target: button });
         } else {
             signal(choice);
+            if (choice.ads) {
+                allowAds(false);
+            }
         }
         hideBar();
     } else if (bar) {

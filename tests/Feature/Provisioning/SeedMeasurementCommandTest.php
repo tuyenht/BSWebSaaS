@@ -49,6 +49,9 @@ it('seeds the measurement page and the news card grid', function (): void {
     $page = $this->get('http://cwv.platform.test/do-kiem')->assertOk()->getContent();
     expect($page)->toContain('data-sf-slider')
         ->and(substr_count($page, 'role="group" aria-roledescription="slide"'))->toBe(3)
+        // every slide holds its own two buttons
+        ->and(preg_match_all('#<a class="sf-slide__cta[^"]*" href="/lien-he"[^>]*>Nhận báo giá</a>#', $page))->toBe(3)
+        ->and(preg_match_all('#<a class="sf-slide__cta[^"]*" href="'.SeedMeasurementSite::NEWS_PATH.'"[^>]*>Xem tin tức</a>#', $page))->toBe(3)
         ->and($page)->toContain('src="http://cwv.platform.test/cwv-media/'.siteCode($siteId).'/slide-1.webp"')
         ->and($page)->toContain('sf-cards--icon')
         ->and($page)->toContain('sf-cards--product-overlay')
@@ -71,6 +74,12 @@ it('seeds the measurement page and the news card grid', function (): void {
     $post = $this->get('http://cwv.platform.test'.SeedMeasurementSite::CHILD_POST_PATH)->assertOk()->getContent();
     expect($post)->toMatch('#<section class="slot-categories[^"]*".*?aria-current="page"><span class="slot-categories__name">Tin công ty</span>#s');
     $this->get('http://cwv.platform.test'.SeedMeasurementSite::PRODUCT_PATH)->assertOk()->assertSee('Đồ gá kiểm bảng táp-lô');
+
+    // The list of official documents and one document's page, on the section switched on for this site.
+    $documents = $this->get('http://cwv.platform.test'.SeedMeasurementSite::DOCUMENTS_PATH)->assertOk()->getContent();
+    expect($documents)->toContain('href="'.SeedMeasurementSite::DOCUMENT_PATH.'"')
+        ->and(substr_count($documents, '<li class="sf-legal__card">'))->toBe(4);
+    $this->get('http://cwv.platform.test'.SeedMeasurementSite::DOCUMENT_PATH)->assertOk()->assertSee('15/2026/QĐ-TP');
 
     // The main menu has a parent with two sub-links: the phone-menu contrast pass needs them (tap-check.mjs).
     $home = $this->get('http://cwv.platform.test/')->assertOk()->getContent();

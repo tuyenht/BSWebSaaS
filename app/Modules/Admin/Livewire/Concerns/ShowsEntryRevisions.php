@@ -8,9 +8,11 @@ use App\Modules\Admin\Support\Entries\EntryBodyLines;
 use App\Modules\Admin\Support\Entries\PageKindNames;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Cms\Actions\RestoreEntryRevision;
+use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\EntryCapReachedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RevisionRestoreRejectedException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
@@ -19,6 +21,7 @@ use App\Modules\Cms\Queries\EntryRevisions;
 use App\Modules\Cms\Support\DisplayDate;
 use App\Modules\Cms\Support\EntryContentWriter;
 use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\EntryShareImage;
 use App\Modules\Cms\Support\JobFacts;
 use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Shared\Support\Cast;
@@ -209,6 +212,10 @@ trait ShowsEntryRevisions
             $this->revRefusal = $full->getMessage();
 
             return false;
+        } catch (PublishBlockedException $blocked) {
+            $this->revRefusal = $blocked->getMessage();
+
+            return false;
         } catch (AuthorizationException) {
             $this->revRefusal = Cast::string(__('entries.err_update_forbidden'));
 
@@ -216,7 +223,7 @@ trait ShowsEntryRevisions
         }
 
         $at = $this->revisionTime($revision->created_at);
-        $shared = (bool) ($this->revAsk['shared'] ?? false);
+        $shared = (bool) ($this->revAsk['sharedFields'] ?? false);
         $live = $entry->status === 'published';
         // on live content whose edits are held back, the version went into the pending change (visitors keep theirs)
         $held = $live && EntryDraft::query()->where('entry_id', $entry->id)->exists();
@@ -462,14 +469,33 @@ trait ShowsEntryRevisions
         $content = $writer->read($version['snapshot'], $entry->type, null, true);
         $missing = 0;
         $shared = false;
+        $share = false;
         if ($content !== null) {
+            // only the default language's version brings a share picture back
+            $setsShare = $this->locale === app(SiteLocale::class)->default();
+            if (! $setsShare) {
+                $content['og_image_id'] = null;
+            }
+            $heldBack = app(SaveEntryDraft::class)->holdsBack($entry, $this->user());
+            $picked = $content['og_image_id'];
             [$content, $missing] = $writer->withoutMissingMedia($content, lock: false);
+            // held back, a share picture that left the library leaves the change's own: nothing goes empty
+            $keepsShare = $heldBack && $picked !== null && $content['og_image_id'] === null;
+            if ($keepsShare) {
+                $missing--;
+            }
             // the job card as the restore writes it: this language's words onto the card as it is (in the
             // pending change, when there is one: a restore held back goes there)
-            $held = EntryDraft::query()->where('entry_id', $entry->id)->first()?->content['shared'] ?? null;
+            $change = EntryDraft::query()->where('entry_id', $entry->id)->first();
+            $held = $change?->content['shared'] ?? null;
             $current = is_array($held) && is_array($held['meta'] ?? null) ? $held['meta'] : $entry->meta;
             $content['meta'] = JobFacts::restored($current, $content['meta'], $this->locale, app(SiteLocale::class)->default());
             $shared = $writer->changesShared($entry, $content);
+            // a restore held back also replaces the picture, or the removal, the change holds
+            $share = ! $keepsShare && ($writer->changesShare($entry, $this->locale, $content)
+                || ($setsShare && $heldBack && $change !== null
+                    && (is_string($change->content['shared']['share_from'] ?? null)
+                        || EntryShareImage::heldBy($change, $entry, $this->locale) !== $content['og_image_id'])));
         }
         $status = $entry->status;
 
@@ -479,8 +505,10 @@ trait ShowsEntryRevisions
             'live' => $status === 'published',
             'liveLine' => Cast::string(__('entries.rev.ask_pub', ['unit' => $this->unit()])),
             'statusLine' => Cast::string(__('entries.rev.ask_status', ['status' => Cast::string(__('entries.ed.pill_'.$status))])),
-            'oneLocale' => $this->multiLocale && ! $shared ? Cast::string(__('entries.rev.ask_one_loc', ['lang' => Locales::label($this->locale)])) : null,
-            'shared' => $shared,
+            'oneLocale' => $this->multiLocale && ! $shared && ! $share ? Cast::string(__('entries.rev.ask_one_loc', ['lang' => Locales::label($this->locale)])) : null,
+            'shared' => $shared || $share,
+            // the cover or the layout themselves: what the line after the restore names
+            'sharedFields' => $shared,
             'dirty' => $this->changeCount() > 0,
             'missing' => $missing > 0 ? Cast::string(__('entries.rev.ask_missing', ['count' => $missing])) : null,
         ];

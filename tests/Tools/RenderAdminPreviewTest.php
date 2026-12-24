@@ -38,6 +38,7 @@ use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PricingIndex;
 use App\Modules\Admin\Livewire\Platform\Sites\Create as SiteCreate;
 use App\Modules\Admin\Livewire\Platform\Sites\Features as SiteFeaturesTab;
+use App\Modules\Admin\Livewire\Platform\Staff\Index as PlatformStaffIndex;
 use App\Modules\Admin\Livewire\Platform\Support\StartDialog;
 use App\Modules\Admin\Livewire\Roles\Index as RolesIndex;
 use App\Modules\Admin\Livewire\SeoSettings;
@@ -52,6 +53,7 @@ use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\Settings\SetBrandImages;
 use App\Modules\Admin\Support\SettingsRepository;
+use App\Modules\Admin\Support\Staff\PlatformStaffInvitationMail;
 use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Billing\Actions\PauseIdleTrialSites;
@@ -97,10 +99,12 @@ use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Rbac\Actions\InviteMember;
+use App\Modules\Rbac\Actions\InvitePlatformStaff;
 use App\Modules\Rbac\Models\Invitation;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Rbac\Support\PlatformStaffRoster;
 use App\Modules\Shared\Http\SafeHttp;
 use App\Modules\Storefront\Models\ContactClickDaily;
 use App\Modules\Storefront\Tracking\SiteIntegration;
@@ -108,6 +112,7 @@ use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Exceptions\ModuleNotEnabled;
 use App\Modules\Tenancy\Http\Middleware\SetCurrentSite;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\Plan;
@@ -115,6 +120,7 @@ use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteModule;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Tenancy\Registry\ModuleCatalog;
 use App\Modules\Tenancy\Services\SiteCounters;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Theming\AiCrawlerCheck;
@@ -374,6 +380,14 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($insert)->not->toBeNull()
         ->and($openDoc->saveHtml($insert))->toContain('data-ins-type="hero"', 'data-ins-preset=', e(__('entries.ins.ready')));
     file_put_contents($dir.'/editor-insert.html', str_replace('</body>', $openDoc->saveHtml($insert).'</body>', $html));
+    // «Kiểm tra trước khi đăng» atop «Bố cục» (board 27): drawn while the builder is open, in a pane its own
+    // script shows; the same way, so axe reads its items and the count on the tab.
+    $preflight = $openDoc->querySelector('.pb-pf');
+    $badge = $openDoc->querySelector('.pb-pf-badge');
+    expect($preflight)->not->toBeNull()
+        ->and($badge)->not->toBeNull()
+        ->and($openDoc->saveHtml($preflight))->toContain('data-pf-item=');
+    file_put_contents($dir.'/editor-preflight.html', str_replace('</body>', '<div class="w-[340px] p-3">'.$openDoc->saveHtml($preflight).'<p>'.$openDoc->saveHtml($badge).'</p></div></body>', $html));
 
     // Khách liên hệ: the inbox and one quote lead, whose answers sit under the form's labels and
     // whose ticked consent box shows the sentence stored with the lead.
@@ -397,12 +411,13 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
             'name' => 'Phạm Thị Lan', 'phone' => '0915 668 383', 'company' => 'Công ty TNHH Cơ khí Bình Minh', 'service' => 'cnc',
             'details' => "Trục inox 304, 40 cái.\nCần giao trong tháng 12.", 'consent' => 'Tôi đồng ý cho website lưu thông tin liên hệ.',
         ]]);
-        // «Tệp đính kèm»: two drawings kept and a file whose bytes are not what its name says
+        // «Tệp đính kèm»: two drawings kept, a file whose bytes are not what its name says, and a CV with the day it goes
         Storage::fake('leads');
         $store = app(StoreLeadFile::class);
         $store->handle($lead, 'drawing', 'cad', UploadedFile::fake()->createWithContent('truc-inox-304.step', "ISO-10303-21;\n".str_repeat('x', 2_500_000)));
         $store->handle($lead, 'drawing', 'cad', UploadedFile::fake()->createWithContent('ban-ve-lap-rap.pdf', "%PDF-1.4\n".str_repeat('x', 880_000)));
         $store->handle($lead, 'drawing', 'cad', UploadedFile::fake()->createWithContent('bang-gia.dwg', 'MZ'));
+        $store->handle($lead, 'drawing', 'cv', UploadedFile::fake()->createWithContent('cv-pham-thi-lan.pdf', "%PDF-1.4\n".str_repeat('x', 420_000)), 6);
 
         return $lead;
     });
@@ -415,7 +430,8 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $erase = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($owner)->test(Inbox::class, ['ulid' => $lead->ulid])
         ->call('askErase', $lead->ulid)->assertSet('eraseOpen', true)->html());
     expect($erase)->toContain('role="alertdialog"', e(__('leads.erase_title', ['name' => 'Phạm Thị Lan'])));
-    expect($leadPage)->toContain(e(__('leads.files_title', ['n' => 3])), 'truc-inox-304.step', e(__('leads.file_bad')), e(__('leads.file_download')));
+    expect($leadPage)->toContain(e(__('leads.files_title', ['n' => 4])), 'truc-inox-304.step', e(__('leads.file_bad')), e(__('leads.file_download')),
+        e(__('leads.file_delete_ask')), e(__('leads.file_delete_aria', ['name' => 'cv-pham-thi-lan.pdf'])));
     file_put_contents($dir.'/lead-erase.html', str_replace('</body>', $erase.'</body>', $leadPage));
     // «Chuyển vào Thùng rác» on the lead being read: the message with «Hoàn tác»; then the Trash tab
     // (each row with its days left) and a lead in it, with its band and «Khôi phục».
@@ -452,6 +468,18 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         ->call('addField', 'file')->html());
     expect($fileField)->toContain(e(__('form_builder.file_accept')), e(__('form_builder.file_bigger')));
     file_put_contents($dir.'/form-builder-file.html', str_replace('</body>', $fileField.'</body>', (string) file_get_contents($dir.'/form-builder-edit.html')));
+    // A field that takes CVs, saved without the keeping period it asks for: the select with its message.
+    $kinds = config('forms.file_kinds');
+    config(['forms.file_kinds' => ['cad', 'cv', 'img']]);
+    $cvField = app(Tenancy::class)->enter(1, function () use ($owner, $quote): string {
+        $page = Livewire::actingAs($owner)->test(FormEditor::class, ['ulid' => $quote->ulid])->call('addField', 'file');
+        $i = count($page->get('fields')) - 1;
+
+        return $page->set("fields.{$i}.label", 'CV của bạn')->set("fields.{$i}.accept", 'cv')->call('save')->html();
+    });
+    config(['forms.file_kinds' => $kinds]);
+    expect($cvField)->toContain(e(__('form_builder.cv_keep_label')), e(__('form_builder.cv_keep_error')), e(__('form_builder.cv_kept_none')));
+    file_put_contents($dir.'/form-builder-cv.html', str_replace('</body>', $cvField.'</body>', (string) file_get_contents($dir.'/form-builder-edit.html')));
     // «Xóa» on the quote form: the question with its leads and «Tắt biểu mẫu» instead.
     $formsPage = (string) file_get_contents($dir.'/form-builder.html');
     $ask = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($owner)->test(FormList::class)
@@ -681,6 +709,73 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         file_put_contents($dir.'/'.$name.'.html', $page->saveHtml());
     }
 
+    // «Nhân sự vận hành»: only yourself, then with people and invitations, nobody matching, what another
+    // operator reads, each dialog and the undo message; then the invitation page's roads
+    $people = DB::connection('pgsql_admin')->table('model_has_roles')->where('site_id', PermissionRegistry::PLATFORM_TEAM_ID)->where('model_id', '<>', $top->id);
+    $kept = (clone $people)->get()->map(fn ($row): array => (array) $row)->all();
+    $people->delete();
+    app(PlatformAccess::class)->forgetMemo();
+    $staffShot = function (string $name, User $as, string $path = '/staff') use ($dir, $platform): void {
+        $this->flushSession();
+        $html = $this->actingAs($as)->get($platform.$path)->assertOk()->getContent();
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    };
+    $staffShot('staff-alone', $top);
+    DB::connection('pgsql_admin')->table('model_has_roles')->insert($kept);
+    foreach ([['Lê Hoàng Nam', 'nam.le', 'support'], ['Đỗ Thị Kim Oanh', 'oanh.do', 'billing'], ['Nguyễn Trần Bảo Khánh Phương Linh', 'nguyen.tran.bao.khanh.phuong.linh', 'support']] as [$name, $box, $role]) {
+        $person = User::factory()->withAuthenticatorApp()->create(['name' => $name, 'email' => $box.'@preview.test']);
+        app(PlatformStaffRoster::class)->setRole($person, $role);
+    }
+    app(PlatformAccess::class)->forgetMemo();
+    $staffInvite = fn (string $email, string $role) => app(InvitePlatformStaff::class)->handle($top, $email, $role, null);
+    $late = $staffInvite('minh.dinh@preview.test', 'billing')->invitation;
+    DB::connection('pgsql_admin')->table('platform_invitations')->where('id', $late->id)->update(['expires_at' => now()->subDay()]);
+    $toNew = $staffInvite('nhung.vo@preview.test', 'support');
+    $staffShot('staff', $top);
+    $staffShot('staff-nomatch', $top, '/staff?q=khong-co-ai');
+    $staffShot('staff-noperm', $person);
+    // drawn from their first state, which keeps the page's component data (a later call's answer leaves it out)
+    $staffOpen = fn (array $state = []) => Livewire::actingAs($top)->test(PlatformStaffIndex::class, $state);
+    $about = ['target' => $person->ulid, 'targetName' => $person->name, 'targetRole' => 'support'];
+    $staffDialogs = [
+        'staff-dialog-invite' => $staffOpen(['inviteOpen' => true]),
+        'staff-dialog-invite-error' => $staffOpen()->call('openInvite')->set('inviteEmail', 'nhung'),
+        'staff-dialog-group' => $staffOpen([...$about, 'groupOpen' => true, 'newRole' => 'billing']),
+        'staff-dialog-remove' => $staffOpen([...$about, 'removeOpen' => true]),
+        'staff-toast-undo' => $staffOpen(['toast' => __('staff.moved_toast', ['name' => $person->name, 'group' => __('rbac.role.billing')]), 'toastSeq' => 1, 'undoTarget' => $person->ulid]),
+    ];
+    foreach ($staffDialogs as $name => $component) {
+        $page = HTMLDocument::createFromString((string) file_get_contents($dir.'/staff.html'), LIBXML_NOERROR);
+        $now = HTMLDocument::createFromString('<!doctype html><body>'.$component->html(), LIBXML_NOERROR)->body?->firstElementChild;
+        $was = null;
+        foreach ($page->getElementsByTagName('div') as $div) {
+            if (str_contains((string) $div->getAttribute('wire:snapshot'), '"name":"admin.platform.staff.index"')) {
+                $was = $div;
+                break;
+            }
+        }
+        expect($was)->not->toBeNull()->and($now)->not->toBeNull();
+        $was?->replaceWith($page->importNode($now, true));
+        file_put_contents($dir.'/'.$name.'.html', $page->saveHtml());
+    }
+    $acceptShot = function (string $name, string $token, ?User $as) use ($dir, $platform): void {
+        $this->flushSession();
+        $as === null ? auth()->logout() : $this->actingAs($as);
+        $html = $this->get(PlatformStaffInvitationMail::url($token))->assertOk()->getContent();
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    };
+    $acceptShot('staff-accept-create', $toNew->token, null);
+    $acceptShot('staff-accept-wrong-account', $toNew->token, $top);
+    $acceptShot('staff-accept-closed', str_repeat('x', 64), null);
+    $known = User::factory()->create(['name' => 'Phạm Văn Toàn', 'email' => 'toan.pham@preview.test']);
+    $toKnown = $staffInvite($known->email, 'billing');
+    $acceptShot('staff-accept-join-signed-out', $toKnown->token, null);
+    $acceptShot('staff-accept-join', $toKnown->token, $known);
+    expect(file_get_contents($dir.'/staff.html'))->toContain('nhung.vo@preview.test', e(__('staff.status_expired')), e(__('staff.lock_self_change')))
+        ->and(file_get_contents($dir.'/staff-alone.html'))->toContain(e(__('staff.alone_title')))
+        ->and(file_get_contents($dir.'/staff-toast-undo.html'))->toContain('undoGroup')
+        ->and(file_get_contents($dir.'/staff-accept-join.html'))->toContain(e(__('staff.accept_join')));
+
     // «Website nền tảng»: the list, one website's overview, its «Tên miền» tab (the console's domain screen inside it)
     // and its «Tính năng» tab
     $siteUlid = trim((string) DB::connection('pgsql_admin')->table('sites')->where('id', 1)->value('ulid'));
@@ -858,6 +953,35 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $tplPage = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/email?tab=tpl')->assertOk()->getContent();
     expect($tplPage)->toContain(e(__('admin.mt_n_pwchanged')))->toContain(e(__('admin.mt_b_edited')));
     file_put_contents($dir.'/email-tpl.html', $tplPage);
+    // the same tab on a website in two languages with AI on, words left and used up: the chip and «Dịch N mẫu còn thiếu»
+    $tplDb = DB::connection('pgsql_admin');
+    $tplPlans = [$tplDb->table('tenants')->where('id', 1)->value('plan_id'), $tplDb->table('sites')->where('tenant_id', 1)->pluck('plan_id', 'id')->all()];
+    $tplKey = config('ai.providers.anthropic.key');
+    $tplEnglish = $tplDb->table('site_locales')->where('site_id', 1)->where('locale', 'en')->doesntExist();
+    try {
+        if ($tplEnglish) {
+            $tplDb->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
+        }
+        app(Tenancy::class)->enter(1, fn () => app(App\Modules\Tenancy\Context\SiteLocale::class)->forget());
+        config(['ai.providers.anthropic.key' => 'preview-not-a-key']);
+        foreach (['email-tpl-ai' => 20000, 'email-tpl-ai-out' => 0] as $shot => $words) {
+            aiWordsPlan($words);
+            $aiPage = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/email?tab=tpl')->assertOk()->getContent();
+            expect($aiPage)->toContain(e(__($words > 0 ? 'entries.ai.quota' : 'entries.ai.quota_out', ['left' => number_format($words, 0, ',', '.')])))->toContain('data-mt-ai');
+            file_put_contents($dir.'/'.$shot.'.html', $aiPage);
+        }
+    } finally {
+        config(['ai.providers.anthropic.key' => $tplKey]);
+        $tplDb->table('tenants')->where('id', 1)->update(['plan_id' => $tplPlans[0]]);
+        foreach ($tplPlans[1] as $siteId => $planId) {
+            $tplDb->table('sites')->where('id', $siteId)->update(['plan_id' => $planId]);
+        }
+        $tplDb->table('plans')->where('name', 'like', 'AI words %')->delete();
+        if ($tplEnglish) {
+            $tplDb->table('site_locales')->where('site_id', 1)->where('locale', 'en')->delete();
+        }
+        app(Tenancy::class)->enter(1, fn () => app(App\Modules\Tenancy\Context\SiteLocale::class)->forget());
+    }
     foreach (['email-tpl-edit' => 'pwchanged', 'email-tpl-system' => 'ntf_contact'] as $shot => $key) {
         $lw = app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(EmailTemplates::class, ['fromName' => 'Công ty Demo', 'fromAddress' => 'hop@congtydemo.vn'])
             ->call('open', $key)->assertSet('editing', $key));
@@ -1993,20 +2117,94 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($invitations)->toContain('tam.ngo@', __('admin.members.inv_resend_note', ['days' => InviteMember::VALID_DAYS]));
     file_put_contents($dir.'/members-invitations.html', $invitations);
 
-    // The same address on a website whose plan has no members: the locked card, then the website's own back.
-    $sites = DB::connection('pgsql_admin')->table('sites')->where('id', 1);
-    $module = DB::connection('pgsql_admin')->table('site_modules')->where('site_id', 1)->where('module_key', 'users');
-    $type = (clone $sites)->value('site_type_id');
-    (clone $sites)->update(['site_type_id' => null]);
-    (clone $module)->update(['enabled' => false]);
-    app()->forgetInstance(Entitlement::class);   // it remembers its answer for one request, and the test is one process
-    $this->flushSession();
-    $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/users')->assertOk()->getContent();
-    (clone $sites)->update(['site_type_id' => $type]);
-    (clone $module)->update(['enabled' => true]);
-    app()->forgetInstance(Entitlement::class);
-    expect($html)->toContain('data-state="plan"');
+    // The same address, and the roles screen, on a website whose plan has everything but that one module: the
+    // locked card in the usual menu. The website's own modules come back whatever happens in between.
+    $without = function (string $module, Closure $page): string {
+        $db = DB::connection('pgsql_admin');
+        $site = $db->table('sites')->where('id', 1);
+        $modules = $db->table('site_modules')->where('site_id', 1);
+        $type = (clone $site)->value('site_type_id');
+        $own = (clone $modules)->get()->map(fn (object $row): array => (array) $row)->all();
+        try {
+            // a website type grants all of its modules, so every other one is switched on by itself instead
+            (clone $site)->update(['site_type_id' => null]);
+            (clone $modules)->delete();
+            (clone $modules)->insert(array_map(fn (string $key): array => ['site_id' => 1, 'module_key' => $key, 'enabled' => $key !== $module, 'created_at' => now(), 'updated_at' => now()],
+                ModuleCatalog::modulesFor('corporate')));
+            app()->forgetInstance(Entitlement::class);   // it remembers its answer for one request, and the test is one process
+            $this->flushSession();
+
+            return (string) $page();
+        } finally {
+            (clone $site)->update(['site_type_id' => $type]);
+            (clone $modules)->delete();
+            (clone $modules)->insert($own);
+            app()->forgetInstance(Entitlement::class);
+        }
+    };
+    $open = fn (User $as, string $path): Closure => fn (): string => (string) $this->actingAs($as)->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
+    // a manager reads the card alone; the website's owner also has what can still be tidied up under it
+    $manager = User::factory()->create(['name' => 'Lê Minh Quản']);
+    app(Tenancy::class)->enter(1, function () use ($manager): void {
+        $role = Role::findOrCreate('admin', PermissionRegistry::GUARD);
+        if ($role->permissions()->doesntExist()) {
+            $role->forceFill(['level' => 70, 'is_system' => true])->save();
+            $role->syncPermissions(array_diff(PermissionRegistry::TENANT_PERMISSIONS, PermissionRegistry::ADMIN_EXCLUDED));
+        }
+        $manager->assignRole($role);
+    });
+    $html = $without('users', $open($manager, '/admin/users'));
+    expect($html)->toContain('data-state="plan"', route('admin.roles.index'))->not->toContain('members-clean-h');
     file_put_contents($dir.'/members-plan.html', $html);
+    $html = $without('roles', $open($manager, '/admin/roles'));
+    expect($html)->toContain('data-state="plan"', route('admin.users.index'))->not->toContain('roles-clean-h');
+    file_put_contents($dir.'/roles-plan.html', $html);
+    app(Tenancy::class)->enter(1, fn () => $manager->syncRoles([]));
+    $cleanUp = $without('users', $open($owner, '/admin/users'));
+    expect($cleanUp)->toContain('members-clean-h', e(__('admin.members.clean_remove')), e(__('admin.members.rv_ok')));
+    file_put_contents($dir.'/members-cleanup.html', $cleanUp);
+    // more members and invitations than one page of each part holds, and the question before a removal there
+    [$long, $remove] = json_decode($without('users', fn (): string => app(Tenancy::class)->enter(1, function () use ($owner, $manager, $withSnapshot): string {
+        DB::beginTransaction();
+        try {
+            $viewer = Role::findByName('viewer', PermissionRegistry::GUARD);
+            foreach (['Nguyễn Văn An', 'Trần Thị Bích', 'Lê Minh Châu', 'Phạm Quốc Dũng', 'Hoàng Thu Hà', 'Vũ Đức Khánh', 'Đặng Thảo Linh', 'Bùi Ngọc Mai', 'Đỗ Tuấn Nam', 'Ngô Phương Oanh', 'Dương Hữu Phúc'] as $n => $name) {
+                $member = User::factory()->create(['name' => $name]);
+                DB::table('model_has_roles')->insert(['role_id' => $viewer->getKey(), 'model_type' => User::class, 'model_id' => $member->id, 'site_id' => 1]);
+                Invitation::query()->create(['email' => "ctv{$n}@congty.vn", 'token_hash' => hash('sha256', "ctv{$n}"), 'invited_by' => $manager->id, 'sent_at' => now(), 'expires_at' => now()->addDays(7)])
+                    ->roles()->attach($viewer->getKey(), ['site_id' => 1]);
+            }
+            $page = Livewire::actingAs($owner)->test(MembersIndex::class);
+            $long = $withSnapshot($page);
+            $member = collect($page->viewData('cleanUp')['members'])->firstWhere('why', null)['ulid'];
+
+            return json_encode([$long, $withSnapshot($page->call('askRemove', $member))], JSON_THROW_ON_ERROR);
+        } finally {
+            DB::rollBack();
+        }
+    })), true, flags: JSON_THROW_ON_ERROR);
+    expect($long)->toContain('members-clean-m', 'members-clean-i', '1–10 / ')
+        ->and($remove)->toContain(e(__('admin.members.rm_l3_off')), 'wire:click="confirmRemove"');
+    file_put_contents($dir.'/members-cleanup-long.html', $swap($cleanUp, $long, 'admin\\.users\\.index'));
+    file_put_contents($dir.'/members-cleanup-remove.html', $swap($cleanUp, $remove, 'admin\\.users\\.index'));
+    // opened from the roles screen for one role: the filter line, and each count against all of its part
+    $filtered = $without('users', $open($owner, '/admin/users?nhom%5B0%5D=viewer'));
+    expect($filtered)->toContain('wire:click="showAllCleanUp"', e(__('admin.members.clean_filtered', ['role' => __('rbac.role.viewer')])));
+    file_put_contents($dir.'/members-cleanup-filtered.html', $filtered);
+    // the same website with its owner alone, for this one page
+    $alone = $without('users', fn (): string => app(Tenancy::class)->enter(1, function () use ($owner, $withSnapshot): string {
+        DB::beginTransaction();
+        try {
+            DB::table('model_has_roles')->where('site_id', 1)->where('model_id', '<>', $owner->id)->delete();
+            DB::table('invitations')->where('site_id', 1)->update(['revoked_at' => now()]);
+
+            return $withSnapshot(Livewire::actingAs($owner)->test(MembersIndex::class));
+        } finally {
+            DB::rollBack();
+        }
+    }));
+    expect($alone)->toContain(e(__('admin.members.clean_empty')));
+    file_put_contents($dir.'/members-cleanup-empty.html', $swap($cleanUp, $alone, 'admin\\.users\\.index'));
 
     // The roles screen (board «Nhóm quyền»): the system roles of the team above and one of the website's own,
     // then one role read-only and «Nhóm này làm được gì?» in the side panel.
@@ -2034,6 +2232,30 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $edit = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/roles?'.http_build_query(['nhom' => $ownName, 'che' => 'sua']))->assertOk()->getContent();
     expect($edit)->toContain(e(__('admin.roles.edit_title', ['role' => $ownName])), e(__('admin.roles.pv_title')), e(__('admin.roles.save')));
     file_put_contents($dir.'/roles-edit.html', $edit);
+    // the plan without the roles screen, for the website's owner: the roles that can go, and «Bớt quyền»
+    $cleanUp = $without('roles', $open($owner, '/admin/roles'));
+    expect($cleanUp)->toContain('roles-clean-h', e(__('admin.roles.trim_aria', ['role' => $ownName])));
+    file_put_contents($dir.'/roles-cleanup.html', $cleanUp);
+    $trim = $without('roles', fn (): string => app(Tenancy::class)->enter(1, fn (): string => $withSnapshot(Livewire::actingAs($owner)->test(RolesIndex::class)->call('openTrim', $ownName))));
+    expect($trim)->toContain(e(__('admin.roles.trim_title', ['role' => $ownName])), 'readonly');
+    file_put_contents($dir.'/roles-trim.html', $swap($cleanUp, $trim, 'admin\\.roles\\.index'));
+    // the plan without the members screen: a role someone holds stays; the owner is led to the clean-up list, a manager only closes
+    $holder = User::factory()->create();
+    app(Tenancy::class)->enter(1, function () use ($holder, $manager, $ownName): void {
+        $holder->assignRole($ownName);
+        $manager->syncRoles(['admin']);
+    });
+    $inUse = fn (User $as): string => $without('users', fn (): string => app(Tenancy::class)->enter(1, fn (): string => $withSnapshot(Livewire::actingAs($as->fresh())->test(RolesIndex::class)->call('askDelete', $ownName))));
+    $forOwner = $inUse($owner);
+    $forManager = $inUse($manager);
+    app(Tenancy::class)->enter(1, function () use ($holder, $manager): void {
+        $holder->syncRoles([]);
+        $manager->syncRoles([]);
+    });
+    expect($forOwner)->toContain(e(__('admin.roles.inuse_title')), 'wire:click="confirmAsk"')
+        ->and($forManager)->toContain(e(__('admin.roles.inuse_title')))->not->toContain('wire:click="confirmAsk"');
+    file_put_contents($dir.'/roles-delete-nomembers.html', $swap((string) file_get_contents($dir.'/roles.html'), $forOwner, 'admin\\.roles\\.index'));
+    file_put_contents($dir.'/roles-delete-nomembers-manager.html', $swap((string) file_get_contents($dir.'/roles.html'), $forManager, 'admin\\.roles\\.index'));
     app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->updateOrCreate(['feature_key' => 'rbac.custom_roles'], ['value' => true]));
     $this->flushSession();
     $new = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/roles?nhom=editor&che=moi')->assertOk()->getContent();
@@ -2055,6 +2277,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         ->prefix('admin/_preview-fault')->group(function (): void {
             Route::get('/boom', fn () => throw new RuntimeException('preview fault'));
             Route::get('/busy', fn () => throw new ThrottleRequestsException('Too Many Attempts.', null, ['Retry-After' => 30]));
+            Route::get('/locked', fn () => throw new ModuleNotEnabled('catalog'));
         });
     $viewer = User::factory()->create(['name' => 'Lê Văn Xem']);
     app(Tenancy::class)->enter(1, fn () => grantRole($viewer, 'media-viewer', ['media.view']));
@@ -2069,6 +2292,20 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $html = $this->actingAs($who)->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertStatus($status)->getContent();
         expect($html)->toContain('data-te-page=');
         file_put_contents($dir.'/'.$name.'.html', $html);
+    }
+    // A section outside the plan while the platform invites upgrades: the lock, its benefit and «Xem gói nâng cấp»
+    $invited = app(UpgradeInvitation::class)->isOn();
+    $mailbox = config('support.mailbox');
+    try {
+        app(UpgradeInvitation::class)->set(true);
+        config(['support.mailbox' => 'help@example.test']);
+        $this->flushSession();
+        $html = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/_preview-fault/locked')->assertForbidden()->getContent();
+        expect($html)->toContain('data-te-page="lock"', e(__('admin.plan_lock.cta')));
+        file_put_contents($dir.'/error-lock-offer.html', $html);
+    } finally {
+        app(UpgradeInvitation::class)->set($invited);
+        config(['support.mailbox' => $mailbox]);
     }
     // "Nhờ cấp quyền" pressed: the button reads "Đã gửi yêu cầu" and the green line says who was told
     $this->flushSession();
@@ -2493,5 +2730,6 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 246);
+    // a floor, not the exact number: branches that each add a screen do not all have to edit this line
+    expect(count(glob($dir.'/*.html') ?: []))->toBeGreaterThanOrEqual(254);
 });

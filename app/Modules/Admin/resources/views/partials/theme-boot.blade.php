@@ -6,9 +6,8 @@
     finished" race. The DB stays the source of truth; a stale mirror can never
     override it because only unsaved writes live in the buffer.
 
-    Axes come from AdminChromeResolver per plane (the platform console has
-    only the scheme and the sidebar size) and values are allow-listed here too — localStorage is
-    user-editable, nothing outside the enum may reach <html>.
+    Axes come from AdminChromeResolver per plane (the platform console has fewer) and values are
+    allow-listed here too — localStorage is user-editable, nothing outside the enum may reach <html>.
 
     The admin planes carry no CSP (unlike the storefront), so inline is fine.
 --}}
@@ -56,11 +55,17 @@
             localStorage.setItem('bs-admin-theme-pending', JSON.stringify(pending));
         } catch (e) { /* storage blocked or corrupt → nothing is handed over */ }
     })();
-    (function () {
+    {{-- A choice not saved yet shows over what the server rendered, before paint. app.js calls it again
+         after wire:navigate, which brings the server's attributes back. --}}
+    window.__adminPendingLook = function () {
         try {
             var pending = JSON.parse(localStorage.getItem('bs-admin-theme-pending') || 'null');
             if (!pending || typeof pending !== 'object') return;
             var axes = window.__adminTheme.axes;
+            {{-- an unsaved scheme pick decides alone: "follow the device" turns the flag on, light or dark off --}}
+            if (['auto', 'light', 'dark'].indexOf(pending.scheme) !== -1) {
+                document.documentElement.toggleAttribute('data-scheme-auto', pending.scheme === 'auto');
+            }
             Object.keys(axes).forEach(function (field) {
                 var value = pending[field];
                 if (typeof value === 'string' && axes[field].values.indexOf(value) !== -1) {
@@ -70,7 +75,8 @@
                 }
             });
         } catch (e) { /* corrupt buffer → SSR attributes stand */ }
-    })();
+    };
+    window.__adminPendingLook();
     // "Theo máy" (My account): with data-scheme-auto on <html>, the device's light/dark
     // replaces the site scheme the server rendered, before paint and on every OS switch.
     // app.js calls it again after a live change.

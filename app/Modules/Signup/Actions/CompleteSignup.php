@@ -9,6 +9,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Signup\Data\SignupCompletion;
 use App\Modules\Signup\Data\SignupWebsite;
 use App\Modules\Signup\Jobs\ProvisionSignupWebsite;
+use App\Modules\Signup\Notifications\SignupWelcomeNotification;
 use App\Modules\Signup\Support\PendingSignups;
 use App\Modules\Signup\Support\SignupProgress;
 use App\Modules\Signup\Support\SignupStore;
@@ -29,16 +30,18 @@ use Throwable;
  * press's transaction fails (the database, not a taken email), the claim is released, so pressing again
  * finishes it; nothing was written.
  *
- * One transaction makes the account (the password hashed there, the one place it is hashed), the
+ * One transaction makes the account (the password hashed there, the one place it is hashed, or the link to
+ * the Google account the sign-up was made with), the
  * customer it owns on the free trial plan, and that customer's history row (Provisioning's
- * CreateSignupCustomer). An email that got an account after its code was proved is refused before the
- * insert, and again by the unique key under it (another sign-up committing at the same moment). Either
+ * CreateSignupCustomer). An email, or a Google account, that got an account after it was proved is refused before the
+ * insert, and again by the unique key under each (another sign-up committing at the same moment). Either
  * way the proved sign-up is forgotten: it can make nothing.
  *
  * The result (for any later press) and the queued progress are written inside that transaction, last, and
  * forgotten when it rolls back: once it commits both are there whatever happens next, and a press after a
- * rollback finds neither. After the commit the proved sign-up is forgotten and the website job queued
- * (ProvisionSignupWebsite); a run lost on the way is tried again from step 4 (RetrySignupWebsite).
+ * rollback finds neither. After the commit the proved sign-up is forgotten, the welcome mail
+ * (SignupWelcomeNotification) and then the website job (ProvisionSignupWebsite) are queued; a run lost on
+ * the way is tried again from step 4 (RetrySignupWebsite), which mails no second welcome.
  * Finishes per network address are capped like starts (signup.per_ip_per_hour).
  */
 final readonly class CompleteSignup
@@ -131,6 +134,8 @@ final readonly class CompleteSignup
                     termsVersion: $signup->termsVersion,
                     marketingOptIn: $signup->marketingOptIn,
                     at: CarbonImmutable::now(),
+                    social: $signup->google === null ? null
+                        : ['provider' => 'google', 'sub' => $signup->google->sub, 'email' => $signup->google->email],
                 );
                 if ($made === null) {
                     return null;
@@ -145,7 +150,7 @@ final readonly class CompleteSignup
             });
         } catch (UniqueConstraintViolationException $e) {
             $this->rolledBack($key, $written);
-            if (! str_contains($e->getMessage(), 'users_email_unique')) {
+            if (preg_match('/users_email_unique|social_identities_provider_sub_unique/', $e->getMessage()) !== 1) {
                 $store->forget($this->claimKey($key));
 
                 throw $e;
@@ -166,6 +171,14 @@ final readonly class CompleteSignup
         ['user' => $user, 'customer' => $customer] = $made;
         // it can make nothing more
         $this->signups->forget($token);
+        // only this press made the account, and it is committed: the one welcome mail, queued ahead of
+        // the website (whose own mail follows)
+        try {
+            $user->notify((new SignupWelcomeNotification($user->name))->locale($locale));
+        } catch (Throwable $e) {
+            // a mail never fails the sign-up
+            report($e);
+        }
         try {
             ProvisionSignupWebsite::dispatch($customer, $user->id, trim($website->name), $website->hostname(), $locale);
         } catch (Throwable $e) {
