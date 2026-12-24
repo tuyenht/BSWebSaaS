@@ -174,15 +174,29 @@ export function clearFormats(root, self = false) {
     return gone;
 }
 
-// The letter a place stands at, so the place is still there when the element around it is gone.
-function letterAt(node, offset) {
+// The letter, picture or line break a place stands at, so the place is still there when the element around
+// it is gone. Returns how to put a range's start back there, or false when that is gone too.
+function letterAt(start, from) {
+    let [node, offset, after] = [start, from, false];
     while (node.firstChild) {
         const child = node.childNodes[offset];
+        after = !child;
         node = child || node.lastChild;
         offset = child ? 0 : node.nodeType === 3 ? node.length : node.childNodes.length;
     }
 
-    return [node, offset];
+    return (body, range) => {
+        if (!body.contains(node)) {
+            return false;
+        }
+        if (node.nodeType === 3 || node === start) {
+            range.setStart(node, offset);
+        } else {
+            range[after ? 'setStartAfter' : 'setStartBefore'](node); // beside a picture, never in it
+        }
+
+        return true;
+    };
 }
 
 /**
@@ -200,9 +214,8 @@ export function clearText(editor, body, live) {
     if (!gone) {
         return 'clearNone';
     }
-    if (at && body.contains(at[0])) {
-        const caret = body.ownerDocument.createRange();
-        caret.setStart(...at);
+    const caret = body.ownerDocument.createRange();
+    if (at && at(body, caret)) {
         editor.s.selectRange(caret);
     }
     step();

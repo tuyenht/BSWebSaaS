@@ -178,6 +178,12 @@ test('nothing marked: the whole text is cleared as one undo step, after the step
     const last = end.body.querySelector('b').firstChild;
     clearText(end.editor, end.body, end.at(end.body.querySelector('span'), 2));
     assert.deepEqual(end.caret, [[last, 1]]);
+    // beside a picture or a line break the caret stays on its side, never in it
+    for (const [offset, place] of [[1, 2], [2, 3]]) {
+        const pic = await writing('<p>a<span style="color: red;">b<br></span></p>');
+        clearText(pic.editor, pic.body, pic.at(pic.body.querySelector('span'), offset));
+        assert.deepEqual(pic.caret, [[pic.body.querySelector('p'), place]]);
+    }
     // no caret at all: cleared the same
     const none = await writing(RED);
     assert.equal(clearText(none.editor, none.body, null), 'clearedAll');
