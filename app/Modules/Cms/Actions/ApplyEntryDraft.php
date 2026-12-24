@@ -6,6 +6,7 @@ namespace App\Modules\Cms\Actions;
 
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
@@ -91,6 +92,8 @@ final readonly class ApplyEntryDraft
                         throw new EntryDraftRejectedException('subpage_scheduled', locale: (string) $locale, title: $below);
                     }
                 }
+                // what the change would put live: its bodies in place of the website's
+                PublishBlockedException::guard($entry, $change, []);
 
                 $applied = $this->applier->apply($entry, $change, actor: $actor);
 

@@ -33,9 +33,6 @@ final class PlatformAccess
     /** @var array<int, bool> */
     private array $operatorMemo = [];
 
-    /** @var list<int>|null */
-    private ?array $operatorIdsMemo = null;
-
     public function __construct(private readonly TeamContext $context) {}
 
     public function isSuperAdmin(User $user): bool
@@ -63,7 +60,6 @@ final class PlatformAccess
     {
         $this->superAdminMemo = [];
         $this->operatorMemo = [];
-        $this->operatorIdsMemo = null;
     }
 
     /**
@@ -97,17 +93,6 @@ final class PlatformAccess
         }
 
         return $this->operatorMemo[$id];
-    }
-
-    /**
-     * The ids of every operator, by isOperator()'s own rule: the platform's staff are few. Read once
-     * per request (the memo above).
-     *
-     * @return list<int>
-     */
-    public function operatorIds(): array
-    {
-        return $this->operatorIdsMemo ??= $this->idsOf($this->staffRoles());
     }
 
     /**
