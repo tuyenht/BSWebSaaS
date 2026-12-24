@@ -5,7 +5,9 @@ namespace App\Modules\Rbac\Support;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Registry\PermissionRegistry;
+use App\Modules\Shared\Support\Cast;
 use Closure;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Platform-scope authorization. Platform roles live at the sentinel team (site_id 0),
@@ -25,6 +27,9 @@ final class PlatformAccess
 
     /** @var array<int, bool> */
     private array $operatorMemo = [];
+
+    /** @var list<int>|null */
+    private ?array $operatorIdsMemo = null;
 
     public function __construct(private readonly TeamContext $context) {}
 
@@ -53,6 +58,7 @@ final class PlatformAccess
     {
         $this->superAdminMemo = [];
         $this->operatorMemo = [];
+        $this->operatorIdsMemo = null;
     }
 
     /**
@@ -86,6 +92,22 @@ final class PlatformAccess
         }
 
         return $this->operatorMemo[$id];
+    }
+
+    /**
+     * The ids of every operator, by isOperator()'s own rule: the platform's staff are few. Read once
+     * per request (the memo above).
+     *
+     * @return list<int>
+     */
+    public function operatorIds(): array
+    {
+        return $this->operatorIdsMemo ??= array_values(array_map(Cast::int(...), DB::table('model_has_roles')
+            ->join('roles', 'roles.id', '=', 'model_has_roles.role_id')->whereNull('roles.deleted_at')
+            ->where('model_has_roles.site_id', PermissionRegistry::PLATFORM_TEAM_ID)
+            ->where('model_has_roles.model_type', (new User)->getMorphClass())
+            ->whereIn('roles.name', PermissionRegistry::platformRoleNames())
+            ->distinct()->pluck('model_has_roles.model_id')->all()));
     }
 
     /**
