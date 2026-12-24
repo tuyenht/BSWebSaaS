@@ -22,6 +22,7 @@ use App\Modules\Cms\Support\BlankEntrySlug;
 use App\Modules\Cms\Support\BlockLayoutTranslation;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\ScheduledSubPages;
 use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
@@ -125,14 +126,38 @@ final readonly class EntryAiItem implements AiTranslatable
         Entry::query()->whereKey($this->entry->id)->lockForUpdate()->value('id');
     }
 
+    public function writeRefusal(array $codes): ?string
+    {
+        $entry = Entry::withTrashed()->find($this->entry->id);
+        if ($this->actor === null || ! $entry instanceof Entry) {
+            return null;
+        }
+        // a scheduled post goes live in every language it holds: a new one is a write to it like any other
+        $lock = app(SaveEntryDraft::class)->scheduleLock($entry, $this->actor);
+        if ($lock !== null) {
+            return Cast::string(__('entries.err_'.$lock));
+        }
+        // a first version makes the page's link in that language, part of the address of the pages under it
+        foreach ($codes as $code) {
+            $below = app(ScheduledSubPages::class)->heldBy($entry, $this->actor, [$code => null]);
+            if ($below !== null) {
+                // of several languages asked for at once, the one that is held is named: the others can be made alone
+                return (count($codes) > 1 ? LangBar::name($code).': ' : '').ScheduledSubPages::sentence($below);
+            }
+        }
+
+        return null;
+    }
+
     public function replaceRefusal(string $to): ?string
     {
         $entry = Entry::withTrashed()->find($this->entry->id);
         if ($this->actor === null || ! $entry instanceof Entry || $entry->trashed()) {
             return 'entries.ai.err_language';
         }
-        if ($entry->approvedForLater()) {
-            return 'entries.err_approved_later';
+        $lock = app(SaveEntryDraft::class)->scheduleLock($entry, $this->actor);
+        if ($lock !== null) {
+            return 'entries.err_'.$lock;
         }
         $closed = app(SectionWrites::class)->refusal($entry);
         if ($closed !== null) {

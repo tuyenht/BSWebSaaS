@@ -20,6 +20,7 @@ use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Support\EntryContentWriter;
 use App\Modules\Cms\Support\JobFacts;
 use App\Modules\Cms\Support\PageCap;
+use App\Modules\Cms\Support\ScheduledSubPages;
 use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
@@ -63,6 +64,7 @@ final readonly class RestoreEntryRevision
         private RecordEntryRevision $revisions,
         private SiteLocale $locales,
         private SaveEntryDraft $changes,
+        private ScheduledSubPages $scheduledSubPages,
     ) {}
 
     /**
@@ -106,9 +108,11 @@ final readonly class RestoreEntryRevision
                 if ($locked->trashed()) {
                     throw new RevisionRestoreRejectedException('entry_trashed');
                 }
-                // approved for later: it goes live as it was approved, so nothing is written until «Hủy hẹn giờ»
-                if ($locked->approvedForLater()) {
-                    throw new RevisionRestoreRejectedException('approved_later');
+                // scheduled: it goes live as it was approved, or as those who may publish it left it, so this
+                // member writes nothing until «Hủy hẹn giờ»
+                $lock = $this->changes->scheduleLock($locked, $actor);
+                if ($lock !== null) {
+                    throw new RevisionRestoreRejectedException($lock);
                 }
                 $entry->setRawAttributes($locked->getAttributes(), true);
                 app(SectionWrites::class)->guard($entry);
@@ -131,6 +135,11 @@ final readonly class RestoreEntryRevision
                     }
 
                     return true;
+                }
+                // the version's link, when it is another one, is part of the address of the pages under it
+                $below = $this->scheduledSubPages->heldBy($entry, $actor, [$revision->locale => $content['slug']]);
+                if ($below !== null) {
+                    throw new RevisionRestoreRejectedException('subpage_scheduled', title: $below);
                 }
 
                 // written straight onto the website: a version still holding an error of «Kiểm tra trước khi

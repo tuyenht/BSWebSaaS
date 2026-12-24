@@ -14,8 +14,10 @@ use App\Modules\Cms\Support\EntryDraftApplier;
 use App\Modules\Cms\Support\EntryDraftAudit;
 use App\Modules\Cms\Support\EntryNotifier;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\ScheduledSubPages;
 use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
+use App\Modules\Shared\Support\Cast;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -40,6 +42,7 @@ final readonly class ApplyEntryDraft
         private EntryDraftApplier $applier,
         private RecordEntryRevision $revisions,
         private EntryNotifier $notifier,
+        private ScheduledSubPages $scheduledSubPages,
     ) {}
 
     /**
@@ -47,7 +50,7 @@ final readonly class ApplyEntryDraft
      * @return list<string> the languages written, in order
      *
      * @throws AuthorizationException the actor may not publish, or the change files the post outside their category limits
-     * @throws EntryDraftRejectedException workflow_governed · not_live · change_stale · content_invalid · category_governed · slug_taken · subpage_path_taken
+     * @throws EntryDraftRejectedException workflow_governed · not_live · change_stale · content_invalid · category_governed · slug_taken · subpage_path_taken · subpage_scheduled
      */
     public function handle(Entry $entry, User $actor, string $seenVersion): array
     {
@@ -82,6 +85,13 @@ final readonly class ApplyEntryDraft
                     throw new EntryDraftRejectedException('change_stale');
                 }
 
+                // the change's links are part of the address of the pages under it
+                foreach ($change->content['locales'] as $locale => $text) {
+                    $below = $this->scheduledSubPages->heldBy($entry, $actor, [$locale => Cast::string($text['slug'] ?? null)]);
+                    if ($below !== null) {
+                        throw new EntryDraftRejectedException('subpage_scheduled', locale: (string) $locale, title: $below);
+                    }
+                }
                 // what the change would put live: its bodies in place of the website's
                 PublishBlockedException::guard($entry, $change, []);
 
