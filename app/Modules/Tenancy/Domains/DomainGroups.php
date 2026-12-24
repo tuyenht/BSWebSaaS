@@ -68,6 +68,16 @@ final readonly class DomainGroups
     }
 
     /**
+     * How many of the plan's `custom_domains.max` the site uses: a name and its `www.` spelling once, every
+     * name whatever its state and however many there are, as AttachDomain counts before it refuses one more.
+     */
+    public function used(int $siteId): int
+    {
+        return Cast::int(Domain::query()->where('site_id', $siteId)->where('kind', 'custom')
+            ->selectRaw('count(distinct '.DomainName::PAIR_KEY_SQL.') as used')->value('used'));
+    }
+
+    /**
      * @param  Collection<int, Domain>  $pair
      * @param  array<string, true>  $heldElsewhere
      */

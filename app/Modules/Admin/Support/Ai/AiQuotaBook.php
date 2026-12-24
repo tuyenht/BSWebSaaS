@@ -43,7 +43,7 @@ final readonly class AiQuotaBook implements AiUsageBook
     public const int ENV_CHANNEL = 0;
 
     /** The Entitlement feature that is each book's monthly allowance. */
-    private const array LIMIT_FEATURES = ['words' => AiWordQuota::FEATURE, 'images' => 'ai.images_monthly'];
+    public const array LIMIT_FEATURES = ['words' => AiWordQuota::FEATURE, 'images' => 'ai.images_monthly'];
 
     public function __construct(private AiUsageLedger $ledger) {}
 

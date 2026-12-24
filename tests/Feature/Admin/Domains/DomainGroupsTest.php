@@ -114,6 +114,26 @@ it('counts a stopped name against the plan and says how many stopped', function 
     expect($overview->used)->toBe(2)->and($overview->lost)->toBe(1);
 });
 
+it('counts every name of the site in one statement, however many, by the rule that refuses one more', function (): void {
+    $names = ['www.www.hai-lan.vn', 'wwwx.vn', 'shop.www.nha.vn', 'mot-minh.vn', 'www.chi-www.vn'];
+    foreach (range(1, 130) as $i) {
+        array_push($names, "ten{$i}.vn", "www.ten{$i}.vn");
+    }
+    $row = ['site_id' => 1, 'kind' => 'custom', 'is_primary' => false, 'created_at' => now(), 'updated_at' => now()];
+    DB::connection('pgsql_admin')->table('domains')->insert(array_map(static fn (string $name): array => [...$row, 'hostname' => $name], $names));
+    dgPair(2, 'cua-site-b.vn');
+
+    $used = null;
+    $queries = countQueries(function () use (&$used): void {
+        $used = app(DomainGroups::class)->used(1);
+    });
+
+    expect($used)->toBe(135)
+        ->and($used)->toBe(count(array_unique(array_map(DomainName::pairKey(...), $names))))
+        ->and($queries)->toBe(1)
+        ->and(app(DomainGroups::class)->used(2))->toBe(1);
+});
+
 it('marks the other spelling optional while the name is live without it', function (): void {
     dgPair(1, 'tencongty.vn', ['verified_at' => '2026-10-01', 'ssl_status' => 'active']);
 

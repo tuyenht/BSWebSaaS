@@ -95,6 +95,10 @@ const ADMIN_HAND_BUILT_PARTS = [
     'roles/index.blade.php' => [0, 3, 0],
     // + the screen's error state
     'settings/domains-body.blade.php' => [0, 3, 0],
+    // «Gói & mức dùng»: the skeleton card while the 30 days are read, and the board's one-line card with a
+    // coloured edge (why a block is missing, or what holds for this website), which the shared alert does not draw
+    'settings/plan-usage.blade.php' => [0, 1, 0],
+    'settings/partials/plan-usage-notice.blade.php' => [0, 1, 0],
     // the list's error state (its error lines are the shared field-error)
     'users/index.blade.php' => [0, 1, 0],
     // the invitations list's error state (heading, words, "Thử lại", as its board draws it)
