@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Notifications\Support;
 
+use App\Modules\Notifications\Contracts\NoticeWording;
 use App\Modules\Shared\Support\VietnameseFold;
 
 /**
@@ -12,11 +13,13 @@ use App\Modules\Shared\Support\VietnameseFold;
  * its sentence (built when shown, in the reader's language, so "đang chờ bạn duyệt" finds nothing; the
  * tabs cover the kinds).
  *
- * The facts, in this order: who acted (actor), the post's title, the lead's name (or the phone or
+ * The facts, in this order: who acted (actor), the roles given, the screen asked for, the post's title, the lead's name (or the phone or
  * email it falls back to), the domains, the support person, the member they signed in as and why,
  * then the return note, so that the 512-character cut eats the end of a long note first. A search
  * matches when every typed word is found somewhere in the line, in any order, accents and case
- * ignored ("ay" finds "phay"; "nam nguyen" finds "Nguyễn Văn Nam").
+ * ignored ("ay" finds "phay"; "nam nguyen" finds "Nguyễn Văn Nam"). A fact stored as a code (a role, a
+ * screen) is written in every language the admin is offered in (NoticeWording), so that each reader
+ * finds it by the word they see.
  *
  * Derived only: for() rebuilds it from `data` at any time, so whatever rewrites or clears a notice's
  * data (a customer's personal data deleted or exported) has the same keys to work with here.
@@ -24,7 +27,7 @@ use App\Modules\Shared\Support\VietnameseFold;
 final class NotificationSearchText
 {
     /** The facts that are searched (data keys), in the order they are written. */
-    public const array FACTS = ['actor', 'title', 'name', 'domains', 'staff', 'member', 'reason', 'note'];
+    public const array FACTS = ['actor', 'roles', 'screen', 'title', 'name', 'domains', 'staff', 'member', 'reason', 'note'];
 
     /**
      * The stored line is cut here. It is also an INCLUDE column of both feed indexes (2071), and a
@@ -45,6 +48,7 @@ final class NotificationSearchText
      */
     public static function for(array $data): string
     {
+        $data = [...$data, ...app(NoticeWording::class)->wordsInEveryLanguage($data)];
         $parts = [];
         foreach (self::FACTS as $key) {
             $value = $data[$key] ?? null;
