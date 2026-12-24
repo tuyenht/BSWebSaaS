@@ -17,6 +17,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Js;
 use Illuminate\Support\Str;
 use Laravel\Ai\Prompts\AgentPrompt;
 use Livewire\Features\SupportTesting\Testable;
@@ -117,6 +118,12 @@ function maiCalls(): array
 {
     return DB::connection('pgsql_admin')->table('ai_usage_events')->orderBy('id')->get(['status', 'error_code'])
         ->map(fn (object $row): string => $row->status.':'.$row->error_code)->all();
+}
+
+/** The start $start of the chip's sentence, as the page hands it to the drawer's script. */
+function maiTip(string $start): string
+{
+    return substr((string) Js::from(['quotaTip' => $start]), strlen("JSON.parse('{"), -strlen('\\u0022}\')'));
 }
 
 /** A lot of $units AI words customer 1 bought, alive for $days more days. */
@@ -441,6 +448,7 @@ it('draws the month\'s words and the button on a website in several languages', 
         maiLanguages('en', 'ja');
         maiOpen($user, $file)->assertSeeHtml('data-ai-translate')->assertSeeHtml('data-ai-quota')->assertSee('Dịch sang 2 ngôn ngữ')->assertSee('Còn 12.345 từ AI')
             ->assertSee('Đây là bản nguồn — viết mô tả chuẩn rồi bấm Dịch để điền sẵn 2 ngôn ngữ còn lại.')
+            ->assertSee(maiTip('Gói AI words 12345 · còn :left từ AI trong tháng'), false)
             ->assertDontSeeHtml('data-ai-locked');
     });
 });
@@ -474,7 +482,9 @@ it('opens to words bought once on a plan without AI words', function (): void {
     app(Tenancy::class)->enter(1, function () use ($user, $file): void {
         maiLanguages('en');
         app(UpgradeInvitation::class)->set(true);
-        $page = maiOpen($user, $file)->assertSeeHtml('data-ai-translate')->assertSee('Còn 100 từ AI');
+        // words bought on top carry over: the chip's sentence tells them apart and no longer says «trong tháng»
+        $page = maiOpen($user, $file)->assertSeeHtml('data-ai-translate')->assertSee('Còn 100 từ AI')
+            ->assertSee(maiTip('Gói AI words 0 · còn :left từ AI, trong đó từ mua thêm còn :lots'), false);
         expect(maiFill($page, $file->ulid, 'en')['left'])->toBe(100 - AiWordQuota::words([MAI_ALT, MAI_TITLE]));
     });
 });

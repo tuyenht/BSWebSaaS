@@ -80,26 +80,26 @@ trait FillsFormWithAi
     /**
      * What the form draws, or null for nothing: `on` the provider's key is there; `locked` the plan gives
      * no AI words and no paid lot is live (nothing at all while the invitation to upgrade is off); the
-     * month's words `left` and the plan's name for the chip. Read by the editor only for a member who may
+     * month's words `left`, those of them bought on top (`lots`) and the plan's name for the chip. Read by the editor only for a member who may
      * change the item, on a website in several languages; no query while AI is off.
      *
-     * @return array{on: bool, locked: bool, left: int, plan: string}|null
+     * @return array{on: bool, locked: bool, left: int, lots: int, plan: string}|null
      */
     private function aiFormBar(): ?array
     {
         if (! AiGateway::enabled(AiTask::Translate)) {
-            return ['on' => false, 'locked' => false, 'left' => 0, 'plan' => ''];
+            return ['on' => false, 'locked' => false, 'left' => 0, 'lots' => 0, 'plan' => ''];
         }
         $state = app(AiWordQuota::class)->state();
         if (AiWordQuota::none($state)) {
-            return app(UpgradeInvitation::class)->isOn() ? ['on' => true, 'locked' => true, 'left' => 0, 'plan' => ''] : null;
+            return app(UpgradeInvitation::class)->isOn() ? ['on' => true, 'locked' => true, 'left' => 0, 'lots' => 0, 'plan' => ''] : null;
         }
         $plan = Site::query()->whereKey(app(CurrentSite::class)->id())
             ->join('tenants', 'tenants.id', '=', 'sites.tenant_id')
             ->join('plans', fn (JoinClause $join): JoinClause => $join->on('plans.id', '=', DB::raw('coalesce(sites.plan_id, tenants.plan_id)')))
             ->value('plans.name');
 
-        return ['on' => true, 'locked' => false, 'left' => $state['left'], 'plan' => Cast::string($plan ?? '')];
+        return ['on' => true, 'locked' => false, 'left' => $state['left'], 'lots' => $state['lots_left'], 'plan' => Cast::string($plan ?? '')];
     }
 
     /** The editor's gate of a change to the open item (403 / 404 otherwise). */

@@ -42,9 +42,9 @@ const num = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 const put = (text, values) => Object.entries(values).reduce((s, [k, v]) => s.split(':' + k).join(String(v)), text);
 
 /**
- * @param {{ item?: string, main: string, on: boolean, locked: boolean, left: number, per?: number, w: Record<string, string> } | null} ai
+ * @param {{ item?: string, main: string, on: boolean, locked: boolean, left: number, lots?: number, per?: number, w: Record<string, string> } | null} ai
  *   the open item (or the host's own aiItem()), the main box's key, what the server drew
- *   (FillsFormWithAi::aiFormBar), the words one item takes (14 unless given) and the words; null when the
+ *   (FillsFormWithAi::aiFormBar), the bought words among those left, the words one item takes (14 unless given) and the words; null when the
  *   editor offers no translation.
  */
 export function aiFill(ai) {
@@ -193,7 +193,9 @@ export function aiFill(ai) {
         },
 
         aiQuotaTip() {
-            return put(ai.w.quotaTip, { left: num(this.aiLeft), count: num(Math.floor(this.aiLeft / (ai.per || 14))) });
+            // the month's allowance pays first (AiWordQuota), so bought words go down only once it is used up
+            const lots = Math.min(ai.lots || 0, this.aiLeft);
+            return put(ai.w.quotaTip, { left: num(this.aiLeft), lots: num(lots), count: num(Math.floor(this.aiLeft / (ai.per || 14))) });
         },
 
         async aiRun() {

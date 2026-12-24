@@ -12608,6 +12608,8 @@
     "media.drw.ai_none_empty": "Mọi bản đã có mô tả — chỉ điền ô còn trống, không đè chữ bạn đã sửa.",
     "media.drw.ai_quota_tip": "Gói :plan · còn :left từ AI trong tháng — đủ dịch khoảng :count mô tả ảnh.",
     "media.drw.ai_quota_tip_no_plan": "Còn :left từ AI trong tháng — đủ dịch khoảng :count mô tả ảnh.",
+    "media.drw.ai_quota_tip_lots": "Gói :plan · còn :left từ AI, trong đó từ mua thêm còn :lots — đủ dịch khoảng :count mô tả ảnh.",
+    "media.drw.ai_quota_tip_lots_no_plan": "Còn :left từ AI, trong đó từ mua thêm còn :lots — đủ dịch khoảng :count mô tả ảnh.",
     "media.drw.ai_line_source": "Đây là bản nguồn — viết mô tả chuẩn rồi bấm Dịch để điền sẵn :n ngôn ngữ còn lại.",
     "media.drw.ai_line_done": "Bản :name được dịch tự động từ :source — sửa chỗ nào chưa ưng rồi bấm Lưu.",
     "media.drw.ai_line_empty": "Bản :name chưa có mô tả — bấm Dịch hoặc tự nhập.",
