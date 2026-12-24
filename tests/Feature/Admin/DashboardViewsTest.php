@@ -105,6 +105,15 @@ it('draws the card for whoever runs the settings or edits everyone\'s content, i
     expect($reads)->toBe(1);
 })->with(['settings.manage', 'entries.edit.any']);
 
+it('gives the card the whole width when neither the shortcuts nor «Cần giúp?» stand beside it', function (): void {
+    $columns = '@min-[56.25rem]/tq:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]';
+
+    dviewsScreen(dviewsMember(['settings.manage']), fn (Testable $c) => $c->assertSeeHtml('data-views-chart')
+        ->assertDontSeeHtml('id="tq-h-help"')->assertDontSeeHtml('id="tq-h-quick"')->assertDontSeeHtml($columns));
+    dviewsScreen(dviewsMember(['settings.manage', 'entries.create']), fn (Testable $c) => $c->assertSeeHtml('data-views-chart')
+        ->assertSeeHtml('id="tq-h-quick"')->assertSeeHtml($columns));
+});
+
 it('keeps the card, its numbers and its query from everyone else, and refuses their presses', function (): void {
     dviewsRows(1, [now('Asia/Ho_Chi_Minh')->toDateString() => 4321]);
     $member = dviewsMember(['entries.view', 'entries.create', 'entries.edit.own', 'forms.view', 'domains.manage']);
