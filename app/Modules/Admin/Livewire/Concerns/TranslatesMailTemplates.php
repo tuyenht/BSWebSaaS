@@ -171,20 +171,21 @@ trait TranslatesMailTemplates
      * `reason`: why there are copies to fill and none may be, shown under the button (null: nothing to say).
      *
      * @param  list<array{key: string, lang: string}>  $jobs
-     * @return array{blocked: bool, tip: string, reason: string|null, words: int, quota: string|null, quotaTip: string, low: bool, out: bool, left: int}
+     * @return array{blocked: bool, tip: string, reason: string|null, words: int, quota: string|null, quotaTip: string, low: bool, out: bool, left: int, mayBuy: bool|null}
      */
     private function aiState(array $jobs, bool $one): array
     {
         if (! AiGateway::enabled(AiTask::Translate)) {
             $off = Cast::string(__('entries.ai.off'));
 
-            return ['blocked' => true, 'tip' => $off, 'reason' => $off, 'words' => 0, 'quota' => null, 'quotaTip' => '', 'low' => false, 'out' => false, 'left' => 0];
+            return ['blocked' => true, 'tip' => $off, 'reason' => $off, 'words' => 0, 'quota' => null, 'quotaTip' => '', 'low' => false, 'out' => false, 'left' => 0, 'mayBuy' => null];
         }
         $state = app(AiWordQuota::class)->state();
         $words = $jobs === [] ? 0 : app(MailTemplateAiRun::class)->words($jobs);
         $left = $state['left'];
         // more words are offered to a member who handles the billing; anyone else hears what every AI button says
-        $ask = $words > $left && ! AiWordsShort::mayBuy();
+        $mayBuy = $words > $left ? AiWordsShort::mayBuy() : null;
+        $ask = $mayBuy === false;
         $why = match (true) {
             $jobs === [] => $one ? 'admin.mt_ai_none_one' : 'admin.mt_ai_none_tip',
             $words > 0 && $left <= 0 => $one ? 'admin.mt_ai_out_one' : 'admin.mt_ai_out',
@@ -209,13 +210,14 @@ trait TranslatesMailTemplates
             'low' => $labels['low'],
             'out' => $left <= 0,
             'left' => $left,
+            'mayBuy' => $mayBuy,
         ];
     }
 
     /**
      * The chip and button above the list, or null on a website in one language.
      *
-     * @return array{label: string, blocked: bool, tip: string, reason: string|null, words: int, quota: string|null, quotaTip: string, low: bool, out: bool, left: int}|null
+     * @return array{label: string, blocked: bool, tip: string, reason: string|null, words: int, quota: string|null, quotaTip: string, low: bool, out: bool, left: int, mayBuy: bool|null}|null
      */
     private function aiListBar(MailTemplateCopies $copies): ?array
     {
@@ -232,7 +234,7 @@ trait TranslatesMailTemplates
      * The button beside a template's languages: every other language while the default one is open, else
      * the open one. Null where the template has one language or the website may not word it.
      *
-     * @return array{label: string, target: string|null, blocked: bool, tip: string, reason: string|null, words: int, quota: string|null, quotaTip: string, low: bool, out: bool, left: int}|null
+     * @return array{label: string, target: string|null, blocked: bool, tip: string, reason: string|null, words: int, quota: string|null, quotaTip: string, low: bool, out: bool, left: int, mayBuy: bool|null}|null
      */
     private function aiEditorButton(MailTemplateCopies $copies, string $key, string $lang): ?array
     {
@@ -292,7 +294,7 @@ trait TranslatesMailTemplates
      * Null where there is nothing to translate, or nothing true to say.
      *
      * @param  array<string, array{kind: 'src'|'ok'|'partial'|'empty', missing: int, title: string}>  $progress  the default first
-     * @param  array{label: string, blocked: bool, quota: string|null, low: bool, out: bool, left: int}|null  $ai  the editor's button (aiEditorButton)
+     * @param  array{label: string, blocked: bool, quota: string|null, low: bool, out: bool, left: int, mayBuy: bool|null}|null  $ai  the editor's button (aiEditorButton)
      * @return array{tone: 'danger'|'warning'|'success'|'plain', icon: string, text: string}|null
      */
     private function langNote(MailTemplateCopies $copies, array $progress, string $key, string $lang, ?array $ai): ?array
@@ -310,7 +312,7 @@ trait TranslatesMailTemplates
             return ['tone' => 'success', 'icon' => 'ri-checkbox-circle', 'text' => Cast::string(__('admin.mt_ln_ok', ['lang' => $name]))];
         }
         if ($ai['out']) {
-            return ['tone' => 'danger', 'icon' => 'ri-lock', 'text' => ConsentNoticeAiRun::outMessage()];
+            return ['tone' => 'danger', 'icon' => 'ri-lock', 'text' => ConsentNoticeAiRun::outMessage($ai['mayBuy'])];
         }
         if ($ai['low']) {
             return ['tone' => 'warning', 'icon' => 'ri-flashlight', 'text' => Cast::string(__('admin.mt_ln_low', ['left' => number_format($ai['left'], 0, ',', '.')]))];

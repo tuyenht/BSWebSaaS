@@ -112,7 +112,7 @@ final readonly class AiSeoRun
             $why = match ($this->ai->reserve($slot, $units, $state['limit'])) {
                 AiReserve::Held => null,
                 AiReserve::Full => 'entries.seo_ai.err_held',
-                AiReserve::Expiring => 'entries.ai.err_expiring',
+                AiReserve::Expiring => AiWordsShort::expiringKey(),
                 AiReserve::Busy => 'entries.seo_ai.err_busy',
             };
             if ($why !== null) {

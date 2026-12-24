@@ -11460,6 +11460,7 @@
     "entries.ai.err_quota": "Cần :words từ AI nhưng chỉ còn :left từ (gồm cả từ mua thêm) — chưa trừ từ nào.",
     "entries.ai.err_quota_month": "Cần :words từ AI nhưng tháng này chỉ còn :left từ — chưa trừ từ nào.",
     "entries.ai.err_expiring": "Một phần từ AI mua thêm sắp hết hạn nên chưa dùng được cho lần này — chưa trừ từ AI nào. Thử lại với phần ngắn hơn hoặc mua thêm từ AI.",
+    "entries.ai.err_expiring_ask": "Một phần từ AI mua thêm sắp hết hạn nên chưa dùng được cho lần này — chưa trừ từ AI nào. Thử lại với phần ngắn hơn hoặc nhờ người quản lý thanh toán của website mua thêm từ AI.",
     "entries.ai.err_busy": "Đang có bản dịch AI khác chạy — chưa trừ từ AI nào. Thử lại sau ít phút.",
     "entries.ai.err_paused": "Mấy lần dịch AI vừa rồi của website đều lỗi nên dịch AI tạm dừng khoảng :minutes phút — chưa trừ từ AI nào. Thử lại sau khoảng thời gian đó.",
     "entries.ai.err_failed": "Chưa dịch được lúc này — không trừ từ AI nào. Thử lại sau ít phút.",

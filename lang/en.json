@@ -11460,6 +11460,7 @@
     "entries.ai.err_quota": "This needs :words AI words but only :left are left (extra words included) — nothing was used.",
     "entries.ai.err_quota_month": "This needs :words AI words but only :left are left this month — nothing was used.",
     "entries.ai.err_expiring": "Some of your extra AI words are about to expire, so they can't be used this time — no AI words were used. Try again with a shorter part or buy more AI words.",
+    "entries.ai.err_expiring_ask": "Some of your extra AI words are about to expire, so they can't be used this time — no AI words were used. Try again with a shorter part or ask whoever manages the website's payments to buy more AI words.",
     "entries.ai.err_busy": "Another AI translation is running — no AI words were used. Try again in a few minutes.",
     "entries.ai.err_paused": "The website's last few AI translations failed, so AI translation is paused for about :minutes min — no AI words were used. Try again after that.",
     "entries.ai.err_failed": "The translation did not go through — no AI words were used. Try again in a few minutes.",
