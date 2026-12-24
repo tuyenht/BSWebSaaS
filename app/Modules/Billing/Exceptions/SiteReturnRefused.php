@@ -36,6 +36,9 @@ final class SiteReturnRefused extends RuntimeException
     /** Its setup is still running. */
     public const string BEING_MADE = 'being_made';
 
+    /** Nobody owns it: its setup ended before it was given its owner and its content. */
+    public const string NO_OWNER = 'no_owner';
+
     /** Its first plan is ordered and waits for the payment. */
     public const string ORDER_WAITING = 'order_waiting';
 

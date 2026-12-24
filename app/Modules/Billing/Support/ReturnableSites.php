@@ -16,14 +16,17 @@ use stdClass;
 /**
  * Which of a customer's websites staff may put back on the customer's plan (ReturnSiteToCustomerPlan), and why
  * not for the others (a SiteReturnRefused reason, the first that holds in the order of refusal()). One that may
- * stands apart on the free plan while its customer's plan is a paid one (SitePlanHolder), with no plan of its
- * own, no order and no money waiting, and there is room.
+ * stands apart on the free plan while its customer's plan is a paid one (SitePlanHolder), has an owner (its
+ * setup gives it one last, in the transaction of its content: without one it is not finished and must not
+ * open), has no plan of its own, no order and no money waiting, and there is room.
  *
  * Room is counted as for a website whose own plan ends (TrialSiteGuard::fallBack()): the customer's other
  * websites still open and not paid up (SiteLimit::counted(), the open ones only; one waiting for a payment or
  * past due takes a place, a paused one none) against `sites.max` of the customer's plan.
  *
- * Two queries, however many websites. The tables have no row-level security: each query names the customer.
+ * Two queries, however many websites. The tables have no row-level security: each query names the customer. The
+ * list holds the trash too, and no index finds a customer's trashed websites, so of() reads through `sites`
+ * once: rare (staff open one customer), and what is asked of each website is asked of that customer's only.
  */
 final readonly class ReturnableSites
 {
@@ -32,7 +35,7 @@ final readonly class ReturnableSites
     /**
      * Every website of customer $tenantUlid, the trash included, in the order they were made; `refused` is null
      * for one that may go back now. Each is judged by itself: with one place left, putting one back refuses
-     * the rest.
+     * the rest. None for a customer in the trash, as for one that does not exist.
      *
      * @return list<array{site: string, name: string, status: string, refused: string|null}>
      *
@@ -71,15 +74,19 @@ final readonly class ReturnableSites
                     select 1 from billing_checkouts c join billing_attention_items i on i.checkout_id = c.id
                     where c.site_id = s.id and c.purpose in ('new', 'renew', 'upgrade', 'addon') and i.kind = 'transfer' and i.resolved_at is null
                 ) as received,
+                exists (
+                    select 1 from model_has_roles m join roles r on r.id = m.role_id
+                    where m.site_id = s.id and m.model_type = ? and r.site_id = s.id and r.name = 'owner' and r.deleted_at is null
+                ) as owned,
                 coalesce(own.is_free, false) as on_free, coalesce(not theirs.is_free, false) as customer_pays,
                 (select f.value from plan_features f where f.plan_id = t.plan_id and f.feature_key = ?) as places
             from sites s
             join tenants t on t.id = s.tenant_id
             left join plans own on own.id = s.plan_id
             left join plans theirs on theirs.id = t.plan_id
-            where {$which}
+            where {$which} and t.deleted_at is null
             order by s.id
-            SQL, [SiteLimit::KEY, ...$bindings]);
+            SQL, [User::class, SiteLimit::KEY, ...$bindings]);
         if (! ($rows[0] ?? null) instanceof stdClass) {
             return [];
         }
@@ -106,6 +113,7 @@ final readonly class ReturnableSites
             ! Cast::bool($row->on_free) => SiteReturnRefused::ALREADY_BACK,
             $row->status === 'provisioning' => SiteReturnRefused::BEING_MADE,
             ! in_array($row->status, ['active', 'paused'], true) => SiteReturnRefused::STOPPED,
+            ! Cast::bool($row->owned) => SiteReturnRefused::NO_OWNER,
             Cast::bool($row->ordered) => SiteReturnRefused::ORDER_WAITING,
             Cast::bool($row->received) => SiteReturnRefused::PAYMENT_WAITING,
             default => null,

@@ -42,6 +42,8 @@ beforeEach(function (): void {
     $admin->table('sites')->where('id', 2)->update(['plan_id' => $free, 'status' => 'paused']);
     $admin->table('sites')->insert(['ulid' => SRR_SITES[3], 'tenant_id' => 1, 'code' => 'cccccc', 'name' => 'C', 'status' => 'paused', 'plan_id' => $free,
         'created_at' => now(), 'updated_at' => now()]);
+    blockLibraryUser(2, 'owner');
+    blockLibraryUser(3, 'owner');
     $this->staff = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $this->staff->assignRole('billing'));
     app(PlatformAccess::class)->forgetMemo();

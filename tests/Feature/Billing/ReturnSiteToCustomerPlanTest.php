@@ -13,6 +13,7 @@ use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Actions\ChangeCustomerPlan;
+use App\Modules\Tenancy\Actions\SetSitePlan;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Entitlement\SiteLimit;
@@ -30,8 +31,8 @@ use Illuminate\Support\Str;
 /*
  * Staff put a website left on the free plan back on its customer's paid plan (ReturnSiteToCustomerPlan), and
  * the read that says which may go back and why the others may not (ReturnableSites). Customer 1 holds a paid
- * plan with room for two websites, website A on it and website B apart on the free plan, open, unless a test
- * says otherwise. Run with the tenant assertion strict, on the starting catalog.
+ * plan with room for two websites, website A on it and website B apart on the free plan, open and with its owner,
+ * unless a test says otherwise. Run with the tenant assertion strict, on the starting catalog.
  */
 
 const SRP_A = 'SITEA000000000000000000001';
@@ -56,6 +57,7 @@ beforeEach(function (): void {
     ]);
     srpCustomer(srpPlan('srp-two', 2));
     srpSite(2, ['plan_id' => srpFree()]);
+    blockLibraryUser(2, 'owner');
     // setting the transfer account above wrote an Audit line of its own
     DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity cascade');
 });
@@ -115,13 +117,29 @@ function srpSite(int $id, array $values): void
     DB::connection('pgsql_admin')->table('sites')->where('id', $id)->update($values);
 }
 
-/** One more website of customer $customer, C, open and apart on the free plan unless $values say otherwise; its id. */
+/** One more website of customer $customer, C, owned, open and apart on the free plan unless $values say otherwise; its id. */
 function srpThird(array $values = [], int $customer = 1): int
 {
-    return (int) DB::connection('pgsql_admin')->table('sites')->insertGetId([
+    $site = (int) DB::connection('pgsql_admin')->table('sites')->insertGetId([
         'ulid' => 'SITEC000000000000000000001', 'tenant_id' => $customer, 'code' => 'cccccc', 'name' => 'C', 'status' => 'active',
         'plan_id' => srpFree(), 'created_at' => now(), 'updated_at' => now(), ...$values,
     ]);
+    blockLibraryUser($site, 'owner');
+
+    return $site;
+}
+
+/** The history says website $ulid was made to be paid for by itself, as ProvisionSite writes it. */
+function srpMadeToBePaid(string $ulid): void
+{
+    TenantHistory::query()->create(['tenant_id' => 1, 'kind' => TenantHistory::KIND_SITE_CREATED,
+        'meta' => ['site' => $ulid, 'site_name' => 'Website', TenantHistory::AWAITS_PAYMENT => true]]);
+}
+
+/** Moves customer 1 to plan $plan; the ulids of the websites left on the free plan by themselves. */
+function srpMove(int $plan): array
+{
+    return app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail(1), Plan::query()->findOrFail($plan), 'Đổi gói')->freeSites;
 }
 
 /** Website $site's own subscription to plan.biz, $status. */
@@ -182,7 +200,7 @@ it('puts an open website back on its customer\'s plan, once: one history row and
     expect($reopened)->toBeFalse()
         ->and(DB::table('sites')->where('id', 2)->first(['plan_id', 'status']))->toEqual((object) ['plan_id' => $plan, 'status' => 'active'])
         ->and([$history->kind, $history->from_plan_id, $history->to_plan_id, $history->reason, $history->actor_user_id, $history->meta])
-        ->toBe([TenantHistory::KIND_PLAN_CHANGED, srpFree(), $plan, SRP_WHY, $staff->id, ['site' => SRP_B, 'site_name' => 'B']])
+        ->toBe([TenantHistory::KIND_PLAN_CHANGED, srpFree(), $plan, SRP_WHY, $staff->id, ['site' => SRP_B, 'site_name' => 'B', TenantHistory::BACK_ON_CUSTOMER_PLAN => true]])
         ->and((int) $audit->actor_id)->toBe($staff->id)
         ->and(json_decode((string) $audit->meta, true))->toEqual(['site' => 2, 'reason' => SRP_WHY, 'from_plan' => srpFree(), 'to_plan' => $plan, 'reopened' => false])
         ->and(DB::table('audit_logs')->count())->toBe(1)
@@ -213,6 +231,39 @@ it('opens a paused website again with the plan, through the reopening every plan
         ->and(app(SiteLimit::class)->counted(1))->toBe(2);
 });
 
+it('follows its customer from then on, through a free plan and a paid one, though it was made to be paid for by itself', function (): void {
+    // C was made the same way, and paid for a plan of its own once: neither that nor B's return puts it back
+    $third = srpThird(['status' => 'paused']);
+    srpMadeToBePaid(SRP_B);
+    srpMadeToBePaid('SITEC000000000000000000001');
+    app(SetSitePlan::class)->handle($third, srpPlan('srp-own', 1), 'Website C trả gói riêng');
+    app(SetSitePlan::class)->toFreePlan($third, 'Gói riêng dừng ở cuối kỳ');
+    srpSite($third, ['status' => 'paused']);
+    srpBack(srpStaff());
+
+    expect(srpMove(srpFree()))->toBe(['SITEC000000000000000000001'])
+        ->and(DB::table('sites')->where('id', 2)->value('plan_id'))->toBe(srpFree());
+
+    $next = srpPlan('srp-next', 3);
+    expect(srpMove($next))->toBe(['SITEC000000000000000000001'])
+        ->and(DB::table('sites')->orderBy('id')->pluck('plan_id', 'name')->all())->toBe(['A' => $next, 'B' => $next, 'C' => srpFree()]);
+    $this->artisan('tenancy:backfill-site-plans', ['--resync' => true])
+        ->expectsOutput("Resynced 0 website(s) to their customer's plan; drift 0.")
+        ->expectsOutput("1 website(s) stand apart from their customer's plan: 0 pay for their own, 1 on the free plan until paid for.")
+        ->assertSuccessful();
+});
+
+it('says a website is back on its customer\'s plan only when that is a paid one: on a free one it still waits to be paid for', function (): void {
+    $own = srpPlan('srp-own', 1);
+    srpMadeToBePaid(SRP_B);
+    srpCustomer(srpFree());
+    app(SetSitePlan::class)->handle(2, $own, 'Website B trả gói riêng');
+    app(SetSitePlan::class)->backToCustomer(2, 'Gói riêng dừng ở cuối kỳ');
+
+    expect(TenantHistory::query()->orderByDesc('id')->firstOrFail()->meta)->toBe(['site' => SRP_B, 'site_name' => 'B'])
+        ->and(srpMove($own))->toBe([SRP_B]);
+});
+
 it('refuses a website that has nothing to go back to, or something of its own, and writes nothing', function (Closure $given, string $reason): void {
     $given();
     $staff = srpStaff();
@@ -233,6 +284,15 @@ it('refuses a website that has nothing to go back to, or something of its own, a
     'suspended by staff' => [fn () => srpSite(2, ['status' => 'suspended']), SiteReturnRefused::STOPPED],
     'archived' => [fn () => srpSite(2, ['status' => 'archived']), SiteReturnRefused::STOPPED],
     'still being made' => [fn () => srpSite(2, ['status' => 'provisioning']), SiteReturnRefused::BEING_MADE],
+    'paused with no owner, its setup not finished' => [function (): void {
+        srpSite(2, ['status' => 'paused']);
+        DB::table('model_has_roles')->where('site_id', 2)->delete();
+    }, SiteReturnRefused::NO_OWNER],
+    'open, its owner role in the trash' => [fn () => DB::table('roles')->where('site_id', 2)->where('name', 'owner')->update(['deleted_at' => now()]), SiteReturnRefused::NO_OWNER],
+    'with a member who is no owner' => [function (): void {
+        DB::table('model_has_roles')->where('site_id', 2)->delete();
+        blockLibraryUser(2, 'editor');
+    }, SiteReturnRefused::NO_OWNER],
     'waiting for its first payment' => [fn () => srpSubscription(2, 'pending'), SiteReturnRefused::ORDER_WAITING],
     'no place left' => [fn () => srpThird(['plan_id' => DB::table('tenants')->where('id', 1)->value('plan_id')]), SiteReturnRefused::NO_ROOM],
 ]);
@@ -294,7 +354,9 @@ it('asks for a reason of at most 500 characters and a website that exists', func
         ->and(srpState())->toBe($before);
 
     DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['deleted_at' => now()]);
-    expect(srpRefused($staff))->toBe(SiteReturnRefused::SITE_NOT_FOUND);
+    expect(srpRefused($staff))->toBe(SiteReturnRefused::SITE_NOT_FOUND)
+        // the read says no more than the press
+        ->and(srpRead($staff))->toBe([]);
     DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['deleted_at' => null]);
 
     expect(srpRefused($staff, why: str_repeat('ă', 500)))->toBeNull();
@@ -336,6 +398,7 @@ it('neither shows, counts nor touches the websites of another customer', functio
     srpThird(['status' => 'paused'], 2);
     DB::connection('pgsql_admin')->table('sites')->insert(['ulid' => 'SITED000000000000000000001', 'tenant_id' => 1, 'code' => 'dddddd', 'name' => 'D',
         'status' => 'paused', 'plan_id' => srpFree(), 'created_at' => now(), 'updated_at' => now()]);
+    blockLibraryUser((int) DB::table('sites')->where('name', 'D')->value('id'), 'owner');
 
     expect(srpRead($staff))->toBe(['A' => SiteReturnRefused::ALREADY_BACK, 'D' => null])
         ->and(srpRead($staff, 2))->toBe(['B' => null, 'C' => SiteReturnRefused::NO_ROOM])
@@ -385,3 +448,16 @@ it('has every reason in plain words in the four languages', function (): void {
             ->and(array_unique($texts))->toHaveCount(count($reasons));
     }
 });
+
+it('names in no_room what takes a place, and sends nobody to reopen or restore a website', function (string $locale, array $takesAPlace, string $please): void {
+    app()->setLocale($locale);
+
+    expect((new SiteReturnRefused(SiteReturnRefused::NO_ROOM))->text())->toContain(...$takesAPlace)
+        ->and((new SiteReturnRefused(SiteReturnRefused::IN_TRASH))->text())->not->toContain($please)
+        ->and((new SiteReturnRefused(SiteReturnRefused::STOPPED))->text())->not->toContain($please);
+})->with([
+    'vi' => ['vi', ['Tạm ngưng', 'Lưu trữ'], 'Hãy'],
+    'en' => ['en', ['suspended', 'archived'], 'first'],
+    'ja' => ['ja', ['「一時停止」', '「アーカイブ」'], '先に'],
+    'zh' => ['zh', ['“已暂停”', '“已归档”'], '请'],
+]);

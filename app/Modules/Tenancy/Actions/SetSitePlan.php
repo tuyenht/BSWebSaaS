@@ -27,7 +27,9 @@ use Illuminate\Support\Facades\DB;
  * website's plan last. A real change leaves one `plan_changed` row in the customer's history, naming the
  * website as it is now (ulid and name), in the same transaction, and tells the storefront the website's
  * public pages may show something else (PublicSiteChanged, after the commit; never for a website in the
- * trash). Staying on the same plan changes nothing and records nothing.
+ * trash). Staying on the same plan changes nothing and records nothing. The row of a website put back on its
+ * customer's plan, a paid one, says so (TenantHistory::BACK_ON_CUSTOMER_PLAN): made to be paid for by itself or
+ * not, it follows that plan from then on.
  *
  * The free trial's idle pause follows the plan in the same write: a website that comes onto the free plan
  * starts its idle days then (sites.last_admin_seen_at = now), and a website paused as an idle trial that
@@ -57,7 +59,7 @@ final readonly class SetSitePlan
      */
     public function backToCustomer(int $siteId, string $reason, ?int $actorUserId = null): ?int
     {
-        return DB::transaction(fn (): ?int => $this->write($siteId, static fn (Tenant $customer): ?int => $customer->plan_id, $reason, $actorUserId));
+        return DB::transaction(fn (): ?int => $this->write($siteId, static fn (Tenant $customer): ?int => $customer->plan_id, $reason, $actorUserId, toCustomer: true));
     }
 
     /**
@@ -80,8 +82,9 @@ final readonly class SetSitePlan
 
     /**
      * @param  \Closure(Tenant): ?int  $plan  the plan to put the website on, given its customer as locked
+     * @param  bool  $toCustomer  whether that is the customer's plan because the website goes back to it
      */
-    private function write(int $siteId, \Closure $plan, string $reason, ?int $actorUserId): ?int
+    private function write(int $siteId, \Closure $plan, string $reason, ?int $actorUserId, bool $toCustomer = false): ?int
     {
         $tenantId = Cast::int(Site::query()->withTrashed()->whereKey($siteId)->value('tenant_id'));
         // the customer before the website, as a change of the customer's plan takes them
@@ -117,7 +120,8 @@ final readonly class SetSitePlan
             'to_plan_id' => $to,
             'reason' => $reason,
             'actor_user_id' => $actorUserId,
-            'meta' => ['site' => $site->ulid, 'site_name' => $site->name],
+            'meta' => ['site' => $site->ulid, 'site_name' => $site->name,
+                ...($toCustomer && $to !== null && ! $onTrial ? [TenantHistory::BACK_ON_CUSTOMER_PLAN => true] : [])],
         ]);
 
         if ($site->deleted_at === null) {
