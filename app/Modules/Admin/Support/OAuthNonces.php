@@ -17,7 +17,7 @@ use Symfony\Component\HttpFoundation\Cookie;
  * (OAuthController::callback) and asks for no nonce: the one it began with is not spent, it ages out here.
  *
  * Each answer writes the whole cookie from what its request carried: when two answers cross, the later
- * cookie wins, and a flow whose nonce is not in it ends on the failed screen with nothing stored.
+ * cookie wins, and a flow whose nonce is not in it ends on the failed screen.
  *
  * How long a flow may take is set by what the server keeps of it (its state, then its token): a nonce
  * left in the cookie after that matches nothing.
@@ -63,7 +63,7 @@ final class OAuthNonces
             return null;
         }
 
-        return $others === [] ? Cookies::forget(self::name()) : self::cookie(array_values($others), $minutes);
+        return $others === [] ? self::sent(Cookies::forget(self::name())) : self::cookie(array_values($others), $minutes);
     }
 
     /** @return list<string> oldest first */
@@ -77,6 +77,14 @@ final class OAuthNonces
     /** @param  list<string>  $nonces */
     private static function cookie(array $nonces, int $minutes): Cookie
     {
-        return Cookies::make(self::name(), implode(self::SEPARATOR, array_slice($nonces, -self::MAX)), $minutes, null, null, null, true, false, 'lax');
+        return self::sent(Cookies::make(self::name(), implode(self::SEPARATOR, array_slice($nonces, -self::MAX)), $minutes, null, null, null, true, false, 'lax'));
+    }
+
+    /** The cookie as its name asks for: under "__Host-" secure, for the whole host, with no Domain. */
+    private static function sent(Cookie $cookie): Cookie
+    {
+        return str_starts_with($cookie->getName(), '__Host-')
+            ? $cookie->withSecure()->withPath('/')->withDomain(null)
+            : $cookie;
     }
 }

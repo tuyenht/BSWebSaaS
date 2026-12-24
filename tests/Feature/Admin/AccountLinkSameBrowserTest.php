@@ -236,7 +236,8 @@ it('says in plain words to wait when the way back is opened too often, and goes 
 
 it('holds the browser\'s cookie to its one host wherever cookies go out over HTTPS only, for the whole host', function (): void {
     config(['session.secure' => true, 'session.path' => '/', 'session.domain' => null]);
-    Cookie::setDefaultPathAndDomain('/', null, true, 'lax');
+    // whatever the application's other cookies are sent with
+    Cookie::setDefaultPathAndDomain('/admin', '.a.test', false, 'lax');
     $member = alMember();
     $start = $this->actingAs($member)->withSession(alGrant($member))->get('http://a.test/admin/oauth/google/start?purpose=connect');
     $cookie = $start->getCookie('__Host-oauth_login_nonce');
