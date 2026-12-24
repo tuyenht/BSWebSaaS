@@ -323,7 +323,7 @@
                                                     <x-bs-admin::icon :name="$aiWriter['ai'] ? 'ri-quill-pen' : 'ri-lock'" class="size-(--icon-sm) shrink-0" />{{ __('entries.write_ai.open') }}
                                                 </x-bs-admin::button>
                                                 <x-bs-admin::button size="sm" variant="outline" color="neutral" data-write-self
-                                                                    x-on:click="ownWords = true; $nextTick(() => $root.querySelector('[data-writer-area] .jodit-wysiwyg')?.focus())">
+                                                                    x-on:click="ownWords = true; $nextTick(() => ([...$root.querySelectorAll('[data-writer-area] :is(.jodit-wysiwyg, textarea)')].find((el) => el.offsetParent) ?? document.getElementById('entry-ai-write'))?.focus())">
                                                     <x-bs-admin::icon name="ri-edit" class="size-(--icon-sm) shrink-0" />{{ __('entries.write_ai.start_self') }}
                                                 </x-bs-admin::button>
                                             </div>

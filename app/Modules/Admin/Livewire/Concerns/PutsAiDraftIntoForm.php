@@ -119,13 +119,13 @@ trait PutsAiDraftIntoForm
         }
         if ($answer['done'] !== [] || $answer['same'] !== []) {
             $this->writerDraft = $view['ulid'] ?? null;
-            $this->dispatch('bs-toast', text: implode('. ', array_filter([
-                $answer['done'] === [] ? '' : Cast::string(__('entries.write_ai.toast_in', ['parts' => self::aiPartNames($answer['done'])])),
-                $answer['same'] === [] ? '' : Cast::string(__('entries.write_ai.insert_same', ['parts' => self::aiPartNames($answer['same'])])),
-            ])));
         }
+        // one message for all of it (a second one would take the first away); a part the page held already is said by the panel
+        $in = $answer['done'] === [] ? '' : Cast::string(__('entries.write_ai.toast_in', ['parts' => self::aiPartNames($answer['done'])]));
         if ($why !== null) {
-            $this->dispatch('bs-toast', text: $why, icon: 'error', stay: true, close: Cast::string(__('admin.close')));
+            $this->dispatch('bs-toast', text: ($in === '' ? '' : $in.'. ').$why, icon: 'error', stay: true, close: Cast::string(__('admin.close')));
+        } elseif ($in !== '') {
+            $this->dispatch('bs-toast', text: $in);
         }
         $this->dispatch('ai-writer-inserted', no: $no, done: $answer['done'], kept: $answer['kept'], same: $answer['same']);
     }

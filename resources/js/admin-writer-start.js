@@ -1,5 +1,5 @@
 // Whether the post editor's text is empty, asked on the client so that «Bắt đầu bài» and the empty post's card
-// (entries/editor) leave with the first letter and no request. The rule of ContentProseBody::isBlank().
+// (entries/editor) leave with the first letter and no request. The rule of EntryProseBody::isBlank() (Cms).
 export function blankText(html) {
     const text = String(html ?? '');
 

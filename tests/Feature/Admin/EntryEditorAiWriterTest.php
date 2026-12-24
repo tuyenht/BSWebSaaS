@@ -11,6 +11,7 @@ use App\Modules\Cms\Actions\PublishEntry;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\LegalDocumentSection;
+use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Ai\Writing\PostAudience;
@@ -469,13 +470,21 @@ it('says that a part is there already instead of putting it in again', function 
     $post = eawPost();
     eawDraft($this->user, $post);
     $c = eawPress(eawEditor($this->user, ['ulid' => $post]), $this->user, ['title', 'excerpt', 'body']);
-    $all = __('entries.write_ai.insert_same', ['parts' => 'tiêu đề, mô tả ngắn, nội dung chi tiết']);
     $c = eawPress($c, $this->user, ['title', 'excerpt', 'body']);
-    eawAnswered($c, [], [], ['title', 'excerpt', 'body'])->assertDispatched('bs-toast', text: $all)
-        ->assertNotDispatched('bs-toast', fn (string $name, array $toast): bool => str_contains($toast['text'], 'Đã chèn'))
+    // the panel says it, once
+    eawAnswered($c, [], [], ['title', 'excerpt', 'body'])->assertNotDispatched('bs-toast')
         ->assertSet('bodyHtml', EAW_BODY);
     // the first undo still leads back to the person's own text
     eawOn(fn () => $c->call('undoAiInsert', 'title')->assertSet('title', 'Tiêu đề cũ'));
+});
+
+it('says in one message what went in and what did not', function (): void {
+    $post = eawPost(array_fill(0, ValidPageJson::MAX_BLOCKS, ['type' => 'heading', 'props' => ['level' => 2, 'text' => 'Mục']]));
+    $draft = eawDraft($this->user, $post);
+    $c = eawInsert(eawEditor($this->user, ['ulid' => $post]), $draft, ['title' => ['mode' => 'replace', 'at' => 1], 'body' => ['mode' => 'append']]);
+    eawAnswered($c, ['title'])->assertDispatched('bs-toast', text: __('entries.write_ai.toast_in', ['parts' => 'tiêu đề'])
+        .'. '.__('entries.pb.err_full', ['max' => ValidPageJson::MAX_BLOCKS]));
+    expect(collect($c->effects['dispatches'])->where('name', 'bs-toast'))->toHaveCount(1);
 });
 
 it('puts the body in the place of all after it went under, and the undo leads back to the person\'s own', function (bool $layout): void {
