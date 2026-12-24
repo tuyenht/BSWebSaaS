@@ -37,10 +37,21 @@ it('writes a total in megabytes with no «,0», to the places asked', function (
         ->and(Bytes::megabytes((int) round(312.4 * 1048576), locale: 'en'))->toBe('312.4 MB');
 });
 
-it('writes a total in gigabytes as the storage card does: megabytes over a thousand, one place at most', function (): void {
-    expect(Bytes::gigabytes(1200 * 1048576, 'vi'))->toBe('1,2 GB')
-        ->and(Bytes::gigabytes(2000 * 1048576, 'vi'))->toBe('2 GB')
-        ->and(Bytes::gigabytes(1200 * 1048576, 'en'))->toBe('1.2 GB');
+it('writes a plan’s room by the measure the plan itself is written in, megabytes below a gigabyte', function (): void {
+    expect(Bytes::ofPlan(1200 * 1048576, 2000 * 1048576, 'vi'))->toBe('1,2 GB')
+        ->and(Bytes::ofPlan(2048 * 1048576, 2048 * 1048576, 'vi'))->toBe('2 GB')
+        ->and(Bytes::ofPlan(1200 * 1048576, 2000 * 1048576, 'en'))->toBe('1.2 GB')
+        ->and(Bytes::ofPlan(36805018, 20480 * 1048576, 'vi'))->toBe('35,1 MB')
+        ->and(Bytes::ofPlan(20480 * 1048576, 20480 * 1048576, 'vi'))->toBe('20 GB')
+        ->and(Bytes::ofPlan(1023 * 1048576, 1024 * 1048576, 'vi'))->toBe('1.023 MB')
+        ->and(Bytes::ofPlan(5000 * 1048576, 5000 * 1048576, 'vi'))->toBe('5 GB');
+});
+
+it('never writes a part of a plan as the whole of it', function (): void {
+    expect(Bytes::ofPlan(20475 * 1048576, 20480 * 1048576, 'vi'))->toBe('19,99 GB') // 5 MB short of full
+        ->and(Bytes::ofPlan(4996 * 1048576, 5000 * 1048576, 'vi'))->toBe('4,99 GB')
+        ->and(Bytes::ofPlan((int) (999.96 * 1048576), 1000 * 1048576, 'vi'))->toBe('1 GB') // full to the tenth the meters decide by
+        ->and(Bytes::ofPlan(20490 * 1048576, 20480 * 1048576, 'vi'))->toBe('20,01 GB'); // above the plan, as it is
 });
 
 it('takes its unit words from the language files', function (): void {

@@ -4,16 +4,23 @@ declare(strict_types=1);
 
 namespace App\Http\Middleware;
 
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Signup\Http\Middleware\GuardSignupHost;
 use App\Modules\Storefront\Support\PageCsp;
 use App\Modules\Tenancy\Context\ResolvedHost;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Domains\DomainName;
+use App\Modules\Tenancy\Support\SignupHost;
+use App\Modules\Theme\Chrome\StorefrontCsp;
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Symfony\Component\HttpFoundation\Response;
+use Throwable;
 
 /**
- * Adds HTTP security headers to every web response on both planes.
+ * Adds HTTP security headers to every web response on both planes. First in the `web` group
+ * (bootstrap/app.php), so an answer given by any other middleware of the route carries them too.
  *
  * Five baseline headers apply unconditionally (storefront + admin + platform):
  *   Strict-Transport-Security (by kind of host, see hsts()), X-Content-Type-Options, X-Frame-Options,
@@ -23,13 +30,17 @@ use Symfony\Component\HttpFoundation\Response;
  *   Storefront (pure Blade SSR, known origins) — strict allow-list CSP applied (StorefrontCsp),
  *   as Storefront\Support\PageCsp decides it: loosened (StorefrontCsp::withEmbedCode) only on a page
  *   that printed the website's embed code; widened by the website's Google tags on a page that
- *   printed them, with their exact list sent as Content-Security-Policy-Report-Only.
+ *   printed them, with their exact list sent as Content-Security-Policy-Report-Only. A sign-up page
+ *   that names where its form may lead (GuardSignupHost::FORM_TARGETS) adds those hosts to form-action.
  *   Admin + platform (Livewire 4 / Alpine.js) — CSP omitted entirely.
  *   Livewire hydration and Alpine reactivity require 'unsafe-eval'; shipping a
  *   strict CSP on those planes would break the admin UI. Omitting CSP there is
  *   acceptable because access is gated behind authentication and the five
  *   baseline headers still protect against the most common framing / sniffing
  *   attacks.
+ *
+ * Cache-Control: a page answered to a signed-in person on the admin or the platform console is
+ * `no-store, private` (keepsNoCopy()). The storefront's caching headers are never touched here.
  *
  * Plane detection: a request is NOT on the storefront plane when it targets the
  * dedicated platform console host OR when its URL path starts with the
@@ -69,9 +80,35 @@ final readonly class AddSecurityHeaders
             foreach (app(PageCsp::class)->headers($response->getStatusCode()) as $name => $value) {
                 $response->headers->set($name, $value);
             }
+            // a sign-up page whose form ends on another host (Google, the new website) names it
+            $targets = SignupHost::matches($request) ? Cast::strings($request->attributes->get(GuardSignupHost::FORM_TARGETS)) : [];
+            if ($targets !== []) {
+                $response->headers->set(PageCsp::HEADER, StorefrontCsp::header(['form-action' => $targets]));
+            }
+        } elseif ($this->keepsNoCopy($response)) {
+            $response->headers->set('Cache-Control', 'no-store, private');
         }
 
         return $response;
+    }
+
+    /**
+     * Whether this admin or console answer is a page drawn for a signed-in person that does not yet
+     * tell the browser to keep no copy. Livewire says so for a page that holds one of its components;
+     * this holds for every other page too, however it is drawn, so Back after the session ended asks
+     * the server again. A redirect shows nothing and keeps its own caching (the 301 to a website's
+     * running address), as does anything that is not HTML (a download, JSON). Reads who the request
+     * already found signed in: no query.
+     */
+    private function keepsNoCopy(Response $response): bool
+    {
+        // An error page has no type yet at this point: Laravel fills it in later, and it is HTML.
+        $type = $response->headers->get('Content-Type');
+
+        return Auth::guard()->hasUser()
+            && ! $response->isRedirection()
+            && ($type === null || str_starts_with(strtolower($type), 'text/html'))
+            && ! $response->headers->hasCacheControlDirective('no-store');
     }
 
     /**
@@ -94,7 +131,13 @@ final readonly class AddSecurityHeaders
         }
 
         if (! $resolved instanceof ResolvedHost) {
-            $resolved = $this->sites->resolve($host);
+            try {
+                $resolved = $this->sites->resolve($host);
+            } catch (Throwable $e) {
+                // the answer in hand still leaves with its headers; a platform name was settled above
+                report($e);
+                $resolved = null;
+            }
         }
 
         return $resolved?->isPlatformSubdomain === true ? $strong : 'max-age=2592000';

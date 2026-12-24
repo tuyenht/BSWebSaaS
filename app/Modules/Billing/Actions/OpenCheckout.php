@@ -126,23 +126,30 @@ final readonly class OpenCheckout
     ) {}
 
     /**
-     * A ready plan for the website $siteUlid, paid monthly or for a year ahead.
+     * A ready plan for the website $siteUlid, paid monthly or for a year ahead. $shownVnd: the amount due the
+     * buyer was shown, after the promotion of the code typed; priced at any other under the item locks, nothing
+     * is written (total_changed).
      *
      * @throws AuthorizationException
      * @throws CheckoutRefused
      * @throws QuoteRefused
      */
-    public function plan(User $actor, string $siteUlid, string $planCode, string $cycle, string $returnUrl, string $locale = 'vi', ?string $promotionCode = null): OpenedCheckout
+    public function plan(User $actor, string $siteUlid, string $planCode, string $cycle, string $returnUrl, string $locale = 'vi', ?int $shownVnd = null, ?string $promotionCode = null): OpenedCheckout
     {
         $site = $this->authorizedSite($actor, $siteUlid);
         $offer = PromotionCodes::find($actor, $site['tenant'], $promotionCode);
 
-        return $this->open($actor, $site, [$planCode], fn (): Quote => $this->plans->plan($planCode, $cycle, $locale),
+        return $this->open($actor, $site, [$planCode], fn (): Quote => self::shown($this->plans->plan($planCode, $cycle, $locale), $offer === null ? $shownVnd : null),
             static function (BillingLocks $locks, Quote $quote) use ($actor, $site, $cycle): array {
                 $line = $quote->lines[0] ?? throw new LogicException('A plan quote has its plan line.');
 
                 return [...self::holdPending($locks, $actor, $site, $line->itemId, $line->priceId, $cycle, null), 'set' => null];
-            }, $returnUrl, $locale, $offer === null ? null : static fn (Quote $quote): PromotionPrice => PromotionBill::of($offer, $quote, $cycle));
+            }, $returnUrl, $locale, $offer === null ? null : static function (Quote $quote) use ($offer, $cycle, $shownVnd): PromotionPrice {
+                $price = PromotionBill::of($offer, $quote, $cycle);
+                self::shown($price->quote, $shownVnd);
+
+                return $price;
+            });
     }
 
     /**
@@ -389,13 +396,30 @@ final readonly class OpenCheckout
     }
 
     /**
-     * The refusals that need no lock, read before anything is written. Gives the customer's client
-     * reference at the gateway.
+     * $quote, when it comes to the amount the buyer was shown ($shownVnd null: not compared).
      *
-     * @param  array{id: int, tenant: int}  $site
+     * @throws CheckoutRefused total_changed
      */
-    private function checkBeforeInsert(array $site, Quote $quote): string
+    public static function shown(Quote $quote, ?int $shownVnd): Quote
     {
+        if ($shownVnd !== null && $quote->totals['amount'] !== $shownVnd) {
+            throw new CheckoutRefused(CheckoutRefused::TOTAL_CHANGED);
+        }
+
+        return $quote;
+    }
+
+    /**
+     * Refuses an amount no order can be opened for now, whoever the customer: for a caller that makes
+     * something before it orders. Reads only.
+     *
+     * @throws CheckoutRefused gateway_not_supported · zero_total · transfer_account_missing · amount_too_large
+     */
+    public function assertPayable(Quote $quote): void
+    {
+        if ($this->gateway->key() === 'whmcs') {
+            throw new CheckoutRefused(CheckoutRefused::GATEWAY_NOT_SUPPORTED);
+        }
         $amount = $quote->totals['amount'];
         if ($amount === 0) {
             throw new CheckoutRefused(CheckoutRefused::ZERO_TOTAL);
@@ -408,6 +432,17 @@ final readonly class OpenCheckout
                 throw new CheckoutRefused(CheckoutRefused::AMOUNT_TOO_LARGE);
             }
         }
+    }
+
+    /**
+     * The refusals that need no lock, read before anything is written. Gives the customer's client
+     * reference at the gateway.
+     *
+     * @param  array{id: int, tenant: int}  $site
+     */
+    private function checkBeforeInsert(array $site, Quote $quote): string
+    {
+        $this->assertPayable($quote);
 
         return $this->accounts->clientRef($site['tenant']) ?? throw new CheckoutRefused(CheckoutRefused::ACCOUNT_MISSING);
     }

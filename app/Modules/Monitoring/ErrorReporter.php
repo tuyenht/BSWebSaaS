@@ -11,14 +11,17 @@ use App\Modules\Monitoring\Support\EventCapture;
 use App\Modules\Monitoring\Support\NoticeMailer;
 use App\Modules\Monitoring\Support\ReportScope;
 use Closure;
+use Illuminate\Console\Events\ScheduledBackgroundTaskFinished;
 use Illuminate\Console\Events\ScheduledTaskFailed;
 use Illuminate\Console\Scheduling\Event as ScheduledEvent;
 use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Contracts\Queue\Job;
 use Illuminate\Foundation\Application;
+use Illuminate\Notifications\SendQueuedNotifications;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobReleasedAfterException;
 use Illuminate\Support\Facades\Log;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -107,6 +110,28 @@ final readonly class ErrorReporter
         });
     }
 
+    /**
+     * A scheduled command that ran in the background ended. A non-zero exit code is a failure like any
+     * other: counted, then written to the log by the handler. A good end takes back the mark of an
+     * exception the command reported and got over, so it cannot hide the next run's failure.
+     */
+    public function backgroundTaskFinished(ScheduledBackgroundTaskFinished $event): void
+    {
+        $code = (int) $event->task->exitCode;
+
+        if ($code === 0) {
+            $this->guarded(function () use ($event): void {
+                $this->counter->takeCommandReported(self::commandName($event->task));
+            });
+
+            return;
+        }
+
+        $failure = new RuntimeException("Scheduled background command failed with exit code [{$code}].");
+        $this->scheduledTaskFailed(new ScheduledTaskFailed($event->task, $failure));
+        report($failure);
+    }
+
     public function commandStarting(string $command): void
     {
         $this->scope->setCommand($command);
@@ -181,13 +206,62 @@ final readonly class ErrorReporter
     }
 
     /**
-     * The site a job runs for: its own `siteId` (or `tenantSiteId`) property, read straight
-     * from the serialized command as a plain integer. Unserializing would restore models — SQL —
-     * and nothing else of the payload is looked at. No such property (or an encrypted job) = none.
+     * What every queued job carries beside its command (Queue::createPayloadUsing): the id of the site
+     * it runs for, so a failure is told under that site when the command itself is encrypted. The id
+     * only, and nothing at all for a job of no site. It runs on every push, so it never stops one: a fault
+     * in here is reported and the job is queued without the id.
+     *
+     * @param  array<array-key, mixed>  $payload  as it is before the command is serialized
+     * @return array{siteId?: int}
+     */
+    public static function siteBesideCommand(array $payload): array
+    {
+        try {
+            $siteId = self::siteOfCommand($payload);
+        } catch (Throwable $e) {
+            try {
+                report($e);
+            } catch (Throwable) {
+                // the log itself is unavailable: the job still has to be queued
+            }
+
+            return [];
+        }
+
+        return $siteId === null ? [] : ['siteId' => $siteId];
+    }
+
+    /** @param  array<array-key, mixed>  $payload */
+    private static function siteOfCommand(array $payload): ?int
+    {
+        $data = $payload['data'] ?? null;
+        $command = is_array($data) ? ($data['command'] ?? null) : null;
+        if ($command instanceof SendQueuedNotifications) {
+            $command = $command->notification;
+        }
+        if (! is_object($command)) {
+            return null;
+        }
+
+        $public = get_object_vars($command);
+        $siteId = $public['siteId'] ?? $public['tenantSiteId'] ?? null;
+
+        return is_int($siteId) ? $siteId : null;
+    }
+
+    /**
+     * The site a job runs for: the id kept beside its command (siteBesideCommand()), else the command's
+     * own `siteId` (or `tenantSiteId`) property, read straight from the serialized text as a plain
+     * integer. Unserializing would restore models — SQL — and nothing else of the payload is looked at.
      */
     private static function siteOfJob(Job $job): ?int
     {
-        $data = $job->payload()['data'] ?? null;
+        $payload = $job->payload();
+        if (is_int($payload['siteId'] ?? null)) {
+            return $payload['siteId'];
+        }
+
+        $data = $payload['data'] ?? null;
         $command = is_array($data) ? ($data['command'] ?? null) : null;
 
         if (is_string($command) && preg_match('/s:\d+:"(?:\x00[^\x00]*\x00)?(?:siteId|tenantSiteId)";i:(\d+);/', $command, $match) === 1) {

@@ -9,6 +9,7 @@ use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Contracts\Component;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SectionProps;
 use Illuminate\Database\Eloquent\Builder;
@@ -147,6 +148,22 @@ final readonly class ProductGridComponent implements Component
     }
 
     /**
+     * The picked keys that name a product of this site, published or not and not in the trash, upper case,
+     * in the list's order: what a block copied from elsewhere keeps when it is pasted. One query.
+     *
+     * @return list<string>
+     */
+    public static function ownKeys(mixed $keys): array
+    {
+        $keys = self::keys($keys);
+        if ($keys === []) {
+            return [];
+        }
+
+        return array_values(array_intersect($keys, Cast::strings(Product::query()->whereIn('ulid', $keys)->pluck('ulid')->all())));
+    }
+
+    /**
      * The valid ulids of a saved list, upper case (as stored), no repeats, at most the pick limit, in order.
      *
      * @return list<string>
@@ -174,6 +191,9 @@ final readonly class ProductGridComponent implements Component
     private function products(array $props, string $source, array $keys): Builder
     {
         $query = Product::query()->where('status', 'published');
+        if (! app(PlanWrites::class)->productsShown()) {
+            return $query->whereRaw('false');   // the website's plan has no products: as with none published
+        }
 
         if ($source === 'picked') {
             return $query->whereIn('ulid', $keys);

@@ -44,7 +44,7 @@ use Illuminate\Support\Facades\DB;
  */
 final class SiteDirectory
 {
-    public const array STATUSES = ['active', 'provisioning', 'suspended', 'archived'];
+    public const array STATUSES = ['active', 'provisioning', 'suspended', 'paused', 'archived'];
 
     /** @var list<int> */
     public const array PER_PAGE = [10, 20, 50];

@@ -23,7 +23,7 @@
     @vite(['resources/css/app.css', 'resources/js/app.js'])
     @include('admin::partials.brand-tokens')
 </head>
-<body class="te-out min-h-full bg-bg font-sans text-base text-text antialiased">
+<body class="te-out min-h-full bg-bg font-sans text-body text-text antialiased">
 <div class="te-frame">
     <header class="te-top">
         <div class="te-logo">
@@ -46,7 +46,7 @@
         </nav>
     </header>
     <main class="te-body">
-        @include('admin::errors.partials.view', ['page' => $page])
+        @include($page['card'] !== null ? 'admin::errors.partials.paused' : 'admin::errors.partials.view', ['page' => $page])
     </main>
 </div>
 <div class="sr-only" aria-live="polite" data-te-live></div>

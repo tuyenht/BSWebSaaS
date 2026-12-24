@@ -232,8 +232,8 @@
                             </x-bs-admin::list.cell>
                             @if ($multi)
                                 <x-bs-admin::list.cell col="f1">
-                                    <span class="inline-flex h-6 min-w-8 items-center justify-center rounded border border-border-input px-1.5 text-caption font-semibold text-text-strong" title="{{ $langName }}">
-                                        <span aria-hidden="true">{{ strtoupper($r['locale']) }}</span><span class="sr-only">{{ $langName }}</span>
+                                    <span class="inline-flex min-h-6 min-w-8 items-center justify-center rounded border border-border-input px-1.5 text-center text-caption font-semibold text-text-strong" title="{{ $langName }}">
+                                        <span aria-hidden="true">{{ \App\Modules\Admin\Support\LangName::short($r['locale']) }}</span><span class="sr-only">{{ $langName }}</span>
                                     </span>
                                 </x-bs-admin::list.cell>
                             @endif

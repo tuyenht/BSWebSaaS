@@ -65,12 +65,13 @@ const ADMIN_HAND_BUILT_PARTS = [
     // covers the whole screen below the two-pane width (design 17 .sp-detail), which neither the modal
     // (a dimmed, centred dialog) nor the drawer (a side panel) draws
     'entries/review-inbox.blade.php' => [1, 0, 0],
+    // the line only a screen reader hears after a field moved: the place it stands at now
+    'forms/editor.blade.php' => [0, 1, 0],
     // The floating contact screen is being redesigned; its channel error box moves to the shared alert with that work.
     'floating-contact-settings.blade.php' => [0, 1, 0],
     'login.blade.php' => [0, 1, 0],
-    // the sign-in surface's own boxes (.auth-alert of the reset board): the field error, the expired-link
-    // state and the «link sent» state, outside the admin frame
-    'reset-password.blade.php' => [0, 3, 0],
+    // the polite line under the button saying the account is being taken back (a hint, not a box)
+    'not-me.blade.php' => [0, 1, 0],
     // the library's error state and its loading line, as board 12 draws them
     'media/library.blade.php' => [0, 2, 0],
     // the error line under the new folder's name field
@@ -82,6 +83,10 @@ const ADMIN_HAND_BUILT_PARTS = [
     'platform/audit/index.blade.php' => [0, 2, 0],
     // the lists' error states
     'platform/plans/index.blade.php' => [0, 2, 0],
+    // the same sign-in surface: the closed link, a refusal, and «signed in with another address»
+    'platform/staff/accept.blade.php' => [0, 3, 0],
+    // the filter line, the list's loading line and its error state
+    'platform/staff/index.blade.php' => [0, 3, 0],
     // the list's loading line, read out while it loads, as board 20 draws it
     'platform/support/index.blade.php' => [0, 1, 0],
     // the list's loading line and its error state, as board 04 draws them
@@ -95,6 +100,13 @@ const ADMIN_HAND_BUILT_PARTS = [
     'roles/index.blade.php' => [0, 3, 0],
     // + the screen's error state
     'settings/domains-body.blade.php' => [0, 3, 0],
+    // «Gói & mức dùng»: the skeleton card while the 30 days are read, and the board's one-line card with a
+    // coloured edge (why a block is missing, or what holds for this website), which the shared alert does not draw
+    'settings/plan-usage.blade.php' => [0, 1, 0],
+    'settings/partials/plan-usage-notice.blade.php' => [0, 1, 0],
+    // the line saying which role the clean-up list is kept to, with «Xem tất cả» in it that wraps under the
+    // words on a phone (its board's .tv-clfl: plain text on a pale band, which the shared alert does not draw)
+    'users/clean-up.blade.php' => [0, 1, 0],
     // the list's error state (its error lines are the shared field-error)
     'users/index.blade.php' => [0, 1, 0],
     // the invitations list's error state (heading, words, "Thử lại", as its board draws it)

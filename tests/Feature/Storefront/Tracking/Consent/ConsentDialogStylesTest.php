@@ -57,6 +57,7 @@ it('never dims, hides or shrinks «Từ chối» on the bar: an outlined button 
     preg_match('/\.sf-cookie__btn--line,\s*\.sf-cookie__btn--line:hover \{([^}]*)\}/', $base, $line);
 
     expect($line[1] ?? '')->toContain('border-color: var(--color-primary-text);')->toContain('color: var(--color-primary-text);')
+        // no button is dimmed, the waiting one included: its words would fall below 4.5:1 on an ordinary brand
         ->and($base.$phone.$wide)->not->toMatch('/\.sf-cookie__btn[^{]*\{[^}]*(?:opacity|display: none|visibility)/')
         ->and($phone.$wide)->not->toContain('.sf-cookie__btn--line');
 });
@@ -86,4 +87,33 @@ it('wraps the wide bar’s buttons under the words when the column is narrow, so
 
     expect(ccsRule($wide, '.sf-cookie'))->toContain('flex-flow: row wrap;')->toContain('align-items: center;')
         ->and(ccsRule($wide, '.sf-cookie__text'))->toContain('flex-basis: 18rem;');
+});
+
+it('stacks the bar’s buttons in the order Tab meets them, the sheet then taking the height above the strip less 8px', function (): void {
+    [$base, $phone] = ccsParts();
+
+    expect($phone)->toMatch('/@container \(max-width: 12rem\) \{\s*\.sf-cookie__actions \{\s*flex-direction: column;/')
+        ->and($base.$phone)->not->toContain('column-reverse')
+        ->and(ccsRule($phone, '.sf-cookie[data-sf-stacked]'))->toContain('max-height: calc(100vh - var(--sf-dock) - 8px);')->toContain('max-height: calc(100dvh - var(--sf-dock) - 8px);');
+});
+
+it('scrolls the dialog’s title and switches together with the not-saved line, its buttons staying at the foot', function (): void {
+    [$base, $phone] = ccsParts();
+
+    expect(ccsRule($base, '.sf-cookie-dlg__scroll:has(.sf-cookie__failed:not([hidden]))'))->toContain('display: block;')->toContain('overflow: auto;')
+        ->and(ccsRule($base, '.sf-cookie-dlg__scroll'))->toContain('min-height: 0;')
+        ->and(ccsRule($base, '.sf-cookie-dlg__foot'))->toContain('flex: none;')
+        ->and(ccsRule($phone, '.sf-cookie-dlg:has(.sf-cookie__failed:not([hidden]))'))->toContain('max-height: 100%;')
+        // large text on a narrow phone: the three in one column, in the order Tab meets them
+        ->and(ccsRule($base, '.sf-cookie-dlg'))->toContain('container-type: inline-size;')
+        ->and($phone)->toMatch('/@container \(max-width: 12rem\) \{\s*\.sf-cookie-dlg__foot \{\s*flex-direction: column;/');
+});
+
+it('keeps the notice of a failed save within the bar’s 60% of the screen, so the footer’s link stays reachable, its button in sight', function (): void {
+    [$base] = ccsParts();
+
+    expect(ccsRule($base, '.sf-cookie-toast__lost'))->toContain('max-height: calc(60dvh - var(--sf-dock, 0px));')->toContain('overflow: auto;')
+        ->and(ccsRule($base, '.sf-cookie-toast__x'))->toContain('position: sticky;')->toContain('top: 0;')
+        // the room at the end of the page is as tall as the script measured
+        ->and(ccsRule($base, '.sf-cookie-room'))->toContain('height: var(--sf-consent-h, 0px);');
 });

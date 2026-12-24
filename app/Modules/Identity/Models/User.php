@@ -2,13 +2,17 @@
 
 namespace App\Modules\Identity\Models;
 
+use App\Modules\Identity\Passwords\PasswordReplaced;
 use App\Modules\Shared\Concerns\HasUlidColumn;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Models\Tenant;
 use Database\Factories\UserFactory;
 use Illuminate\Auth\MustVerifyEmail as MustVerifyEmailTrait;
+use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Contracts\Translation\HasLocalePreference;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -34,13 +38,14 @@ use Spatie\Permission\Traits\HasRoles;
  * @property string|null $phone stored as E.164 ("+84901234567"); personal data, never on a storefront
  * @property string|null $two_factor_secret
  * @property list<string>|null $two_factor_recovery_codes
- * @property Carbon|null $two_factor_confirmed_at
+ * @property Carbon|null $two_factor_confirmed_at when two-step sign-in was turned on; a move to another phone leaves it
+ * @property Carbon|null $two_factor_secret_set_at when the secret in use was put in place (NULL: before this was kept, or no app)
  * @property array<string, mixed> $preferences
  * @property string|null $terms_version the terms and privacy version accepted at sign-up (NULL: none, staff-made or invited)
  * @property Carbon|null $terms_accepted_at
  * @property Carbon|null $marketing_opt_in_at
  */
-class User extends Authenticatable implements MustVerifyEmail
+class User extends Authenticatable implements HasLocalePreference, MustVerifyEmail
 {
     /** @use HasFactory<UserFactory> */
     use HasFactory;
@@ -61,6 +66,9 @@ class User extends Authenticatable implements MustVerifyEmail
     #[\Override]
     protected $guarded = ['preferences', 'job_title', 'phone', 'terms_version', 'terms_accepted_at', 'marketing_opt_in_at'];
 
+    /** The end of an address no mail can reach: .invalid is reserved and never resolves (RFC 2606). */
+    private const string UNREACHABLE = '@account.invalid';
+
     /** @var list<string> */
     #[\Override]
     protected $hidden = [
@@ -68,9 +76,37 @@ class User extends Authenticatable implements MustVerifyEmail
         'remember_token',
         'two_factor_secret',
         'two_factor_recovery_codes',
+        'two_factor_secret_set_at',
         // personal data: shown on purpose by the screens allowed to, never in a serialised user
         'phone',
     ];
+
+    /**
+     * The language a notice to this person is written in when its sender names none: the one they
+     * picked (the top bar's switcher, «Tài khoản của tôi»), else the website's default ('vi' with no
+     * website), as their own admin opens (SetLocale). A mail is written by a worker, whose own language says nothing about its reader.
+     * A notice about what the person just did themselves names the language on their screen instead.
+     */
+    public function preferredLocale(): ?string
+    {
+        $written = static fn (mixed $code): bool => is_string($code)
+            && preg_match('/^[A-Za-z_-]{2,12}$/', $code) === 1 && is_file(lang_path($code.'.json'));
+
+        $saved = $this->preferences['locale'] ?? null;
+        if (is_string($saved) && $written($saved)) {
+            return $saved;
+        }
+        $default = app(SiteLocale::class)->default();
+
+        return $written($default) ? $default : null;
+    }
+
+    /** The verification link, in the language of the screen that asked for it. */
+    #[\Override]
+    public function sendEmailVerificationNotification(): void
+    {
+        $this->notify((new VerifyEmail)->locale(app()->getLocale()));
+    }
 
     /**
      * @return BelongsToMany<Tenant, $this>
@@ -127,6 +163,90 @@ class User extends Authenticatable implements MustVerifyEmail
 
             return null;
         }
+    }
+
+    /**
+     * When the authenticator app in use was put in place: turned on, or moved to another phone since.
+     * An app from before that time was kept counts from when two-step sign-in was turned on.
+     */
+    public function authenticatorSetAt(): ?Carbon
+    {
+        return $this->two_factor_secret_set_at ?? $this->two_factor_confirmed_at;
+    }
+
+    /**
+     * A keyed hash of who this account is and what it signs in with (its address and password hash):
+     * lets a sign-in step begun earlier check, when it ends, that none of that changed meanwhile,
+     * without carrying any of it.
+     */
+    public function signInFingerprint(): string
+    {
+        return hash_hmac(
+            'sha256',
+            implode("\n", ['sign-in-state', (string) $this->id, $this->email, $this->getAuthPassword()]),
+            Cast::string(config('app.key')),
+        );
+    }
+
+    /** Whether $fingerprint is this account's signInFingerprint() now; an empty one never is. */
+    public function signsInAs(string $fingerprint): bool
+    {
+        return hash_equals($this->signInFingerprint(), $fingerprint);
+    }
+
+    /**
+     * This account's row as stored now, locked until the caller's transaction ends, and only while it
+     * still has the password this object was loaded with. A step behind a password check writes under
+     * it: whatever replaced the password after the check (a reset, an email change taken back) either
+     * comes first and is seen here, or waits for the step and then finds what it wrote.
+     *
+     * @throws PasswordReplaced the account has another password now, or is gone
+     */
+    public function lockUnderSamePassword(): self
+    {
+        $stored = $this->newQuery()->whereKey($this->getKey())->lockForUpdate()->first();
+
+        return $stored instanceof self && hash_equals(Cast::string($this->getAuthPassword()), Cast::string($stored->getAuthPassword()))
+            ? $stored
+            : throw new PasswordReplaced;
+    }
+
+    /** A new address of its own for an account that may keep none it had: no mail can reach it. */
+    public static function unreachableEmail(): string
+    {
+        return 'locked-'.Str::lower((string) Str::ulid()).self::UNREACHABLE;
+    }
+
+    /**
+     * Where a notification to this account is mailed (asked by the framework when it sends): null,
+     * so nothing is sent, while the account's address is one no mail can reach.
+     */
+    public function routeNotificationForMail(): ?string
+    {
+        return $this->hasNoAddress() ? null : $this->email;
+    }
+
+    /** Whether the account was left without an address of its own (unreachableEmail()). */
+    public function hasNoAddress(): bool
+    {
+        return self::isUnreachable($this->email);
+    }
+
+    /** Whether $email is an address no mail can reach, as unreachableEmail() makes. */
+    public static function isUnreachable(string $email): bool
+    {
+        return str_ends_with(Str::lower($email), self::UNREACHABLE);
+    }
+
+    /**
+     * The accounts left without an address of their own.
+     *
+     * @param  Builder<User>  $query
+     * @return Builder<User>
+     */
+    public function scopeWithoutAddress(Builder $query): Builder
+    {
+        return $query->where('email', 'like', '%'.self::UNREACHABLE);
     }
 
     /**
@@ -220,6 +340,7 @@ class User extends Authenticatable implements MustVerifyEmail
             'two_factor_secret' => 'encrypted',
             'two_factor_recovery_codes' => 'encrypted:array',
             'two_factor_confirmed_at' => 'datetime',
+            'two_factor_secret_set_at' => 'datetime',
             'preferences' => 'array',
             'terms_accepted_at' => 'datetime',
             'marketing_opt_in_at' => 'datetime',

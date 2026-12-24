@@ -6,6 +6,8 @@ use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Exceptions\ExpiredContentException;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\CategoryPublicCounts;
@@ -14,6 +16,7 @@ use App\Modules\Cms\Support\EntryNotifier;
 use App\Modules\Cms\Support\EntryStatusAudit;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\LegalDocumentPublication;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use App\Modules\Workflow\Services\WorkflowEngine;
@@ -56,6 +59,7 @@ final readonly class ApplyEntryWorkflowTransition
      * @throws EntryNotGovernedException no workflow governs this entry (the caller should use tier-1)
      * @throws InvalidTransitionException not a move of this flow from where the entry stands, or a missing required note
      * @throws AuthorizationException the actor lacks the move's permission, or sends an entry they may not edit
+     * @throws SectionReadOnlyException a move a section outside the website's plan does not take (SectionWrites::allowsMove())
      * @throws IncompleteLegalDocumentException a move that publishes an official document lacking something it needs on the website
      */
     public function handle(
@@ -104,6 +108,7 @@ final readonly class ApplyEntryWorkflowTransition
             // The engine knows the move's permission, not the entry: sending someone else's
             // draft along also needs the right to edit it. Judged on the locked row.
             $this->workflows->authorizeMove($workflow, $transitionKey, $entry, $actor);
+            app(SectionWrites::class)->guardMove($entry, $workflow, $transitionKey);
 
             $destination = $this->engine->apply(
                 $workflow, $transitionKey, $fromState, $actor, $entry->id, $locale, $note, $assignTo,
@@ -112,6 +117,14 @@ final readonly class ApplyEntryWorkflowTransition
             if ($destination->is_published) {
                 ExpiredContentException::guard($entry->expires_at);
                 $this->documents->guard($entry, $locale);   // nor an official document before its facts are complete
+            }
+            // live, or sent for review from the start: never with a template's sample text, a placeholder
+            // or a reference that leads nowhere; sent back, moved between review stages, or off the
+            // website («Lưu trữ») is always allowed (the stage that puts it live judges it again)
+            if ($destination->is_published || (! $destination->is_initial && ! $destination->is_terminal && $fromState === $workflow->initialState()?->key)) {
+                // a live entry that stays live puts up nothing it already shows; one leaving the website for
+                // review is judged on all it would put back
+                PublishBlockedException::guard($entry, going: [$locale], keepsLive: $wasLive && $destination->is_published);
             }
 
             // Map the workflow stage onto the public lifecycle: live only when the stage says so;

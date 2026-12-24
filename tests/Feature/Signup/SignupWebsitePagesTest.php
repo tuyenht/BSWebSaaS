@@ -175,6 +175,7 @@ it('runs steps 3 and 4: the account and website made, 4a while it runs, 4b once 
     expect($running->getContent())->toContain(e(__('signup.page.progress.making', ['name' => 'Cơ khí Tân Phát'])))
         ->toContain(__('signup.page.progress.lead'))
         ->toContain('role="progressbar"')
+        ->toContain(e(__('signup.page.progress.preparing', ['host' => 'tanphat.platform.test'])))
         ->toContain('data-su-poll="'.route('signup.progress').'" data-state="queued"')
         ->not->toContain('su-stp')->not->toContain(__('signup.page.have_account'))
         ->not->toContain(route('signup.handoff'))->not->toContain(route('signup.retry'));
@@ -194,6 +195,9 @@ it('runs steps 3 and 4: the account and website made, 4a while it runs, 4b once 
     $tenant = Tenant::query()->where('owner_user_id', $user->id)->sole();
     wpNoIds($ready, $user->id, (int) $tenant->id, (int) Site::query()->where('tenant_id', $tenant->id)->sole()->id);
 
+    // the browser follows the form's redirect only to an origin the page's policy names
+    expect((string) $ready->headers->get('Content-Security-Policy'))->toContain("form-action 'self' https://tanphat.platform.test");
+
     $away = wpSend('POST', '/dang-ky/vao-quan-tri')->assertStatus(303);
     expect((string) $away->headers->get('Location'))->toStartWith('https://tanphat.platform.test/admin/signup/enter?token=');
 });
@@ -205,12 +209,21 @@ it('says why the website is not made yet for every reason a run fails, and offer
     $page = wpPage();
     $html = (string) $page->getContent();
     $why = match ($reason) {
-        'trial_used' => __('signup.page.verify.trial_used', ['paid' => __('signup.page.verify.paid'), 'sign_in' => __('signup.page.verify.sign_in')]),
         'address' => __('signup.page.progress.reason.address', ['host' => 'tanphat.platform.test']),
         default => __('signup.page.progress.reason.'.$reason),
     };
 
-    expect($html)->toContain('<h1 class="su-h">'.__('signup.page.progress.failed').'</h1>')
+    $title = match ($reason) {
+        'trial_used' => __('signup.page.progress.failed_trial'),
+        'account_gone' => __('signup.page.progress.failed_access'),
+        default => __('signup.page.progress.failed'),
+    };
+    $user = User::query()->sole();
+
+    expect($html)->toContain('<h1 class="su-h">'.$title.'</h1>')
+        // the account's email in the header of those two cards only
+        ->and(str_contains($html, '<span class="su-hd__r su-hd__t">'.e($user->email).'</span>'))->toBe(in_array($reason, ['trial_used', 'account_gone'], true))
+        ->and($html)
         ->toContain('role="alert"')
         ->and(wpText($page))->toContain($why)
         ->and(str_contains($html, 'action="'.route('signup.retry').'"'))->toBe($retry)
@@ -222,7 +235,6 @@ it('says why the website is not made yet for every reason a run fails, and offer
     if ($retry) {
         expect($html)->toContain('name="name" value="Cơ khí Tân Phát"')->toContain('value="tanphat"')->toContain('name="type" value="corporate"');
     }
-    $user = User::query()->sole();
     wpNoIds($page, $user->id, (int) Tenant::query()->where('owner_user_id', $user->id)->sole()->id);
 })->with([
     'error' => ['error', true],
@@ -243,6 +255,13 @@ it('shows the support links of 4c when they are set', function (): void {
         ->toContain('href="https://ho-tro.example.vn">'.__('signup.page.progress.support_request').'</a>');
 });
 
+it('offers another account to an email that had its trial, where the sign-in page is set', function (): void {
+    config(['signup.sign_in_url' => 'https://dang-nhap.example.vn']);
+    app(SignupProgress::class)->failed(wpMade(), 'trial_used');
+
+    expect(wpPage()->getContent())->toContain('href="https://dang-nhap.example.vn">'.__('signup.page.progress.other_account').'</a>');
+});
+
 it('hides a support or sign-in link that is not a web address, and a phone with no digits', function (string $url): void {
     config(['signup.support_phone' => 'gọi tổng đài', 'signup.support_url' => $url, 'signup.sign_in_url' => $url]);
     $customer = wpMade();
@@ -254,10 +273,10 @@ it('hides a support or sign-in link that is not a web address, and a phone with 
         ->not->toContain(__('signup.page.progress.call_support'))
         ->not->toContain(__('signup.page.progress.support_request'));
 
-    // the sign-in link of «đã dùng thử» (4c, trial_used): the words without a link
+    // «Đăng nhập tài khoản khác» (4d): no address, no button
     app(SignupProgress::class)->failed($customer, 'trial_used');
     expect((string) wpPage()->getContent())->not->toContain(e($url))
-        ->toContain(e(__('signup.page.verify.sign_in')));
+        ->not->toContain(__('signup.page.progress.other_account'));
 })->with([
     'javascript:' => ['javascript:alert(1)'],
     'no scheme' => ['ho-tro.example.vn/yeu-cau'],
@@ -341,6 +360,7 @@ it('offers the one-time sign-in only on 4b, and the website’s own sign-in page
 
     // half an hour after the account was made: the link from the start
     $this->travel(SignupHandoff::ISSUE_MINUTES + 1)->minutes();
+    expect((string) wpPage()->headers->get('Content-Security-Policy'))->toContain("form-action 'self'")->not->toContain('platform.test');
     expect(wpPage()->getContent())->not->toContain('action="'.route('signup.handoff').'"')
         ->toContain('href="https://tanphat.platform.test/admin/login"');
 });

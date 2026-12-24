@@ -15,6 +15,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Cache\RateLimiter as Limiter;
 use Illuminate\Database\Connection;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\UploadedFile;
@@ -416,3 +417,194 @@ it('answers with the banner and takes the retry when the rolled back lead\'s fil
     lsfSend()->assertSessionHas('form_success');
     expect(lsfLeads())->toBe(1);
 });
+
+/*
+ * A browser keeps no chosen file across a page load: after a failed send that carried one, the banner and the
+ * file box both say to choose it again. A send without a file says nothing about files.
+ */
+
+function lsfDrawing(): array
+{
+    return [UploadedFile::fake()->createWithContent('banh-rang.step', "ISO-10303-21;\nHEADER;\n")];
+}
+
+/** A second file field on site 1's form, after the drawing. */
+function lsfSecondFileField(string $label = 'Ảnh mẫu'): void
+{
+    app(Tenancy::class)->enter(1, fn () => Form::query()->sole()->fields()->create(['key' => 'photo', 'type' => 'file',
+        'label' => ['vi' => $label], 'is_required' => false, 'sort_order' => 5, 'options' => ['accept' => 'cad'], 'validation' => ['max_files' => 1]]));
+}
+
+function lsfExpectNothingAboutFiles(string $html): void
+{
+    expect($html)->toContain('lead-form__fail')
+        ->not->toContain('lead-form__fail-files')
+        ->not->toContain('--lost')
+        ->not->toContain('Chọn lại tệp');
+}
+
+it('says to choose the file again, in the banner and under its box, after a failed send that carried one', function (): void {
+    Exceptions::fake();
+    lsfBreak((object) ['on' => true]);
+
+    lsfSend(['drawing' => lsfDrawing()])->assertSessionHas('form_send_failed');
+    // the field's key alone: nothing about the file itself
+    expect(session('form_files_lost'))->toBe(['drawing']);
+
+    $html = lsfPage();
+    expect($html)
+        ->toContain('<span>Tệp bạn đã chọn chưa được giữ lại. Hãy chọn lại tệp ở ô «Bản vẽ» rồi bấm Thử lại.</span></p>')
+        ->toMatch('#<p class="lead-form__fail-files"><svg[^>]*aria-hidden="true"#')
+        ->toMatch('#aria-describedby="lf-contact__drawing--files lf-contact__drawing--lost"#')
+        ->toMatch('#<p class="lead-form__field-error lead-form__field-error--lost" id="lf-contact__drawing--lost"><svg[^>]*aria-hidden="true".*?</svg><span>Chọn lại tệp: lần gửi trước chưa tới nên tệp chưa được giữ lại.</span></p>#s')
+        ->not->toContain('aria-invalid')
+        ->not->toContain('banh-rang');
+    // the sentence comes before the retry button
+    expect(strpos($html, 'lead-form__fail-files'))->toBeLessThan(strpos($html, 'lead-form__fail-retry'));
+    expect(substr_count($html, 'id="lf-contact__drawing--lost"'))->toBe(1);
+
+    lsfSend()->assertSessionHas('form_success')->assertSessionMissing('form_files_lost');
+    expect(lsfPage())->not->toContain('--lost')->not->toContain('lead-form__fail');
+});
+
+it('says nothing about files when the failed send carried none', function (): void {
+    Exceptions::fake();
+    lsfBreak((object) ['on' => true]);
+
+    lsfSend()->assertSessionHas('form_send_failed')->assertSessionMissing('form_files_lost');
+
+    lsfExpectNothingAboutFiles(lsfPage());
+});
+
+it('counts an empty file box as no file', function (): void {
+    Exceptions::fake();
+    lsfBreak((object) ['on' => true]);
+
+    $this->withCookie((string) config('session.cookie'), 'visitor')->call(
+        'POST', 'http://a.test/forms/contact', ['name' => 'Khách Lan', 'phone' => '0912000111'], $this->prepareCookiesForRequest(),
+        ['drawing' => [['name' => '', 'type' => '', 'tmp_name' => '', 'error' => UPLOAD_ERR_NO_FILE, 'size' => 0]]],
+        ['HTTP_REFERER' => 'http://a.test/lien-he'],
+    )->assertSessionHas('form_send_failed')->assertSessionMissing('form_files_lost');
+
+    lsfExpectNothingAboutFiles(lsfPage());
+});
+
+it('says nothing about files on a form with no file field', function (): void {
+    Exceptions::fake();
+    app(Tenancy::class)->enter(1, fn () => Form::query()->sole()->fields()->where('key', 'drawing')->delete());
+    lsfBreak((object) ['on' => true]);
+
+    lsfSend(['drawing' => lsfDrawing()])->assertSessionHas('form_send_failed')->assertSessionMissing('form_files_lost');
+
+    lsfExpectNothingAboutFiles(lsfPage());
+});
+
+it('says nothing about files when the field that carried one is no longer a file box on the page', function (Closure $change): void {
+    Exceptions::fake();
+    lsfBreak((object) ['on' => true]);
+
+    lsfSend(['drawing' => lsfDrawing()])->assertSessionHas('form_files_lost', ['drawing']);
+    app(Tenancy::class)->enter(1, fn () => $change(Form::query()->sole()->fields()->where('key', 'drawing')));
+
+    lsfExpectNothingAboutFiles(lsfPage());
+})->with([
+    'deleted' => [fn (HasMany $field) => $field->delete()],
+    'now a text box' => [fn (HasMany $field) => $field->update(['type' => 'text'])],
+]);
+
+it('says nothing about files when a second failed send carried none', function (): void {
+    Exceptions::fake();
+    $fault = (object) ['on' => true];
+    lsfBreak($fault);
+    lsfSend(['drawing' => lsfDrawing()])->assertSessionHas('form_files_lost', ['drawing']);
+
+    $fault->on = true;
+    lsfSend()->assertSessionHas('form_send_failed')->assertSessionMissing('form_files_lost');
+
+    lsfExpectNothingAboutFiles(lsfPage());
+});
+
+it('says nothing on another form of the page whose file box has the same key', function (): void {
+    Exceptions::fake();
+    app(Tenancy::class)->enter(1, function (): void {
+        Form::query()->create(['key' => 'quote', 'name' => ['vi' => 'Báo giá'], 'status' => 'active'])->fields()->create(['key' => 'drawing', 'type' => 'file',
+            'label' => ['vi' => 'Bản vẽ báo giá'], 'is_required' => false, 'sort_order' => 1, 'options' => ['accept' => 'cad'], 'validation' => ['max_files' => 1]]);
+        Entry::query()->sole()->translations()->sole()->update(['body' => ['blocks' => [
+            ['type' => 'form', 'props' => ['form_key' => 'quote']], ['type' => 'form', 'props' => ['form_key' => 'contact']],
+        ]]]);
+    });
+    lsfBreak((object) ['on' => true]);
+
+    lsfSend(['drawing' => lsfDrawing()])->assertSessionHas('form_send_failed');
+
+    expect(lsfPage())
+        ->toContain('id="lf-quote__drawing"')
+        ->toContain('id="lf-contact__drawing--lost"')
+        ->not->toContain('lf-quote__drawing--lost')
+        ->not->toContain('«Bản vẽ báo giá»');
+});
+
+it('names only the file boxes that carried a file, with their labels escaped', function (bool $both, string $named): void {
+    Exceptions::fake();
+    lsfSecondFileField('Ảnh <b>"mẫu"</b>');
+    lsfBreak((object) ['on' => true]);
+
+    lsfSend(['photo' => lsfDrawing(), ...($both ? ['drawing' => lsfDrawing()] : [])])->assertSessionHas('form_send_failed');
+
+    $html = lsfPage();
+    expect($html)->toContain("Hãy chọn lại tệp ở ô {$named} rồi bấm Thử lại.")
+        ->toContain('id="lf-contact__photo--lost"')
+        ->not->toContain('<b>');
+    expect(str_contains($html, 'id="lf-contact__drawing--lost"'))->toBe($both);
+})->with([
+    'one of two' => [false, '«Ảnh &lt;b&gt;&quot;mẫu&quot;&lt;/b&gt;»'],
+    'both' => [true, '«Bản vẽ», «Ảnh &lt;b&gt;&quot;mẫu&quot;&lt;/b&gt;»'],
+]);
+
+it('says it on the first copy of the form only', function (): void {
+    Exceptions::fake();
+    app(Tenancy::class)->enter(1, function (): void {
+        $block = ['type' => 'form', 'props' => ['form_key' => 'contact']];
+        Entry::query()->sole()->translations()->sole()->update(['body' => ['blocks' => [$block, $block]]]);
+    });
+    lsfBreak((object) ['on' => true]);
+
+    lsfSend(['drawing' => lsfDrawing()])->assertSessionHas('form_send_failed');
+
+    $html = lsfPage();
+    expect(substr_count($html, 'class="lead-form__form"'))->toBe(2)
+        ->and(substr_count($html, 'class="lead-form__fail-files"'))->toBe(1)
+        ->and(substr_count($html, 'Chọn lại tệp:'))->toBe(1)
+        ->and($html)->not->toContain('lf-contact--2__drawing--lost');
+});
+
+it('says to choose the file again when the lead is lost after the save', function (string $how): void {
+    Exceptions::fake();
+    Bus::fake([SendLeadWebhook::class, SendLeadConversion::class]);
+    lsfThankYou();
+    if ($how === 'dropped') {
+        lsfDropOn(fn (string $query): bool => str_contains($query, 'site_integrations'));
+        // the consent cookie is what makes that read happen
+        test()->withHeaders(['Cookie' => 'bs_consent=v2.111.vi:abc; __Host-bs_consent=v2.111.vi:abc; _ga=GA1.1.1234567890.1700000000']);
+    } else {
+        $seen = (object) ['page' => false, 'aborted' => false];
+        DB::beforeExecuting(function (string $query) use ($seen): void {
+            $seen->page = $seen->page || (str_contains($query, 'exists(select * from "entries"') && str_contains($query, '"type" = ?'));
+        });
+        Event::listen(TransactionCommitted::class, function (TransactionCommitted $event) use ($seen): void {
+            if ($seen->page && ! $seen->aborted && $event->connection->transactionLevel() === 1) {
+                $seen->aborted = true;
+                try {
+                    DB::select('select 1/0');
+                } catch (QueryException) {
+                    // swallowed, as careless code would
+                }
+            }
+        });
+    }
+
+    lsfSend(['drawing' => lsfDrawing()])->assertRedirect('http://a.test/lien-he')->assertSessionHas('form_send_failed');
+
+    expect(lsfLeads())->toBe(0)->and(session('form_files_lost'))->toBe(['drawing']);
+    expect(lsfPage())->toContain('lead-form__fail-files')->toContain('id="lf-contact__drawing--lost"');
+})->with(['dropped', 'rolled back']);

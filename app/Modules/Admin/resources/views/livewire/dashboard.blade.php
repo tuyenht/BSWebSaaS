@@ -138,13 +138,22 @@
         :desc="$headDesc"
         :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('dashboard', __('admin.dashboard'), $guideSteps, $guideWorkflows)" />
 
+    {{-- The member's sign-in opened the paused website again (SiteReopenedNotice): said on one visit, until «Đã hiểu». --}}
+    @if ($reopened)
+        <x-bs-admin::alert color="success" role="status" data-state="site-reopened" class="border border-success-base/25"><div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <x-bs-admin::icon name="ri-checkbox-circle" class="size-ic shrink-0" />
+            <span class="min-w-0 flex-[1_1_15rem]"><b>{{ __('dash.reopened') }}</b> {{ __('dash.reopened_text') }}@if ($reopenedIdleDays !== null) {{ __('dash.reopened_idle', ['days' => $reopenedIdleDays]) }}@endif</span>
+            <x-bs-admin::button variant="outline" color="neutral" wire:click="ackReopened" class="max-w-full shrink-0"><span>{{ __('admin.hint.ok') }}</span></x-bs-admin::button>
+        </div></x-bs-admin::alert>
+    @endif
+
     {{-- The free trial near or at a limit (Support\Dashboard\TrialRoom). Every meter the member may see, each with its own state. --}}
     @if ($room !== null)
         @php
             $roomWord = $room['full'] ? 'full' : 'near';
             // Who runs the website but is offered no plan now is told only what they can do themselves.
             $roomWay = $roomManage && ! ($roomOffer && $help['mailto'] !== '') ? '_own' : '';
-            $roomLabels = ['entries' => __('dash.tr_entries'), 'products' => __('dash.m_prod'), 'storage' => __('dash.tr_storage')];
+            $roomLabels = ['entries' => __('dash.tr_entries'), 'products' => __('dash.m_prod'), 'storage' => __('dash.st_label')];
             $roomBar = ['ok' => 'bg-primary', 'warn' => 'bg-warning', 'full' => 'bg-danger'];
         @endphp
         <section class="{{ $card }}" aria-labelledby="tq-h-tr" data-state="trial-room" data-k="{{ $roomWord }}">
@@ -157,9 +166,8 @@
                 <div class="grid w-full grid-cols-[repeat(auto-fit,minmax(min(100%,12.5rem),1fr))] gap-x-5 gap-y-3">
                     @foreach ($room['rows'] as $row)
                         @php
-                            $unit = $row['key'] === 'storage' ? '_mb' : '';
-                            $rowValue = __('dash.tr_value'.$unit, ['used' => $row['used'], 'limit' => $row['limit']]);
-                            $rowSay = $row['state'] === 'full' ? __('dash.tr_row_full') : __('dash.tr_left'.$unit, ['left' => $row['left']]);
+                            $rowValue = __('dash.tr_value', ['used' => $row['used'], 'limit' => $row['limit']]);
+                            $rowSay = $row['state'] === 'full' ? __('dash.tr_row_full') : __($row['key'] === 'storage' ? 'dash.tr_left_size' : 'dash.tr_left', ['left' => $row['left']]);
                         @endphp
                         <div class="flex min-w-0 flex-col gap-1.5" data-meter="{{ $row['key'] }}" data-k="{{ $row['state'] }}">
                             <div class="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-body">
@@ -265,7 +273,7 @@
     @endif
 
     {{-- Thẻ số liệu (board 02's figure row): «Trang», «Bài viết», «Sản phẩm», «Khách liên hệ · 7 ngày»
-         for whoever may open their lists, then «Dung lượng thư viện» for whoever runs the website's
+         for whoever may open their lists, then «Dung lượng đã dùng» for whoever runs the website's
          settings. A card is locked while the website lacks its module; a failed read shows «Thử lại».
          The columns follow the number of cards, as the board's `tq-stats[data-n]` does. --}}
     @php

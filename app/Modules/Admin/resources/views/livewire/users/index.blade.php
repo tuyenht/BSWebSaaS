@@ -362,7 +362,7 @@
                                     <span class="text-body font-medium text-text-strong [overflow-wrap:anywhere]">{{ RoleLabel::for($role) }}</span>
                                     <span class="text-small text-text-muted">{{ $fixed ? __('admin.members.role_fixed') : $describe($role) }}</span>
                                 </label>
-                                <button type="button" class="inline-flex min-h-control-row items-center text-sm font-medium text-primary-text transition-colors hover:underline any-pointer-coarse:min-h-hit" aria-label="{{ __('admin.members.x_more_aria', ['role' => RoleLabel::for($role)]) }}"
+                                <button type="button" class="inline-flex min-h-control-row items-center text-body font-medium text-primary-text transition-colors hover:underline any-pointer-coarse:min-h-hit" aria-label="{{ __('admin.members.x_more_aria', ['role' => RoleLabel::for($role)]) }}"
                                     wire:click="openExplain({{ Js::from($role->name) }})">{{ __('admin.members.x_more') }}</button>
                             </span>
                         </x-bs-admin::option-row>
@@ -482,21 +482,7 @@
         </x-bs-admin::confirm-dialog>
     @endif
 
-    @if ($revoking !== null)
-        <x-bs-admin::confirm-dialog model="revokeOpen" :title="__('admin.members.rv_title', ['email' => $revoking->email])" icon="ri-mail-close" danger
-            :ok="__('admin.members.rv_ok')" :cancel-label="__('admin.members.rv_keep')" confirm="confirmRevoke" cancel="cancelRevoke">
-            <x-bs-admin::confirm-line icon="ri-link-unlink">{{ __('admin.members.rv_body') }}</x-bs-admin::confirm-line>
-        </x-bs-admin::confirm-dialog>
-    @endif
-
-    @if ($removeMember !== null)
-        <x-bs-admin::confirm-dialog model="confirmOpen" :title="__('admin.members.rm_title', ['name' => $removeMember->name])" icon="ri-user-unfollow" danger
-            :ok="__('admin.members.rm_ok')" confirm="confirmRemove" cancel="cancelRemove">
-            <x-bs-admin::confirm-line icon="ri-login-box">{{ __('admin.members.rm_l1', ['name' => $first($removeMember->name)]) }}</x-bs-admin::confirm-line>
-            <x-bs-admin::confirm-line icon="ri-article">{{ __('admin.members.rm_l2') }}</x-bs-admin::confirm-line>
-            <x-bs-admin::confirm-line icon="ri-delete-bin">{{ __('admin.members.rm_l3') }}</x-bs-admin::confirm-line>
-        </x-bs-admin::confirm-dialog>
-    @endif
+    @include('admin::livewire.users.questions')
 
     @if ($canInvite)
         @php
@@ -530,7 +516,7 @@
                                         <span class="text-body font-medium text-text-strong [overflow-wrap:anywhere]">{{ RoleLabel::for($role) }}</span>
                                         <span class="text-small text-text-muted">{{ $describe($role) }}</span>
                                     </label>
-                                    <button type="button" class="inline-flex min-h-control-row items-center text-sm font-medium text-primary-text transition-colors hover:underline any-pointer-coarse:min-h-hit" aria-label="{{ __('admin.members.x_more_aria', ['role' => RoleLabel::for($role)]) }}"
+                                    <button type="button" class="inline-flex min-h-control-row items-center text-body font-medium text-primary-text transition-colors hover:underline any-pointer-coarse:min-h-hit" aria-label="{{ __('admin.members.x_more_aria', ['role' => RoleLabel::for($role)]) }}"
                                         wire:click="openExplain({{ Js::from($role->name) }})">{{ __('admin.members.x_more') }}</button>
                                 </span>
                             </x-bs-admin::option-row>
