@@ -156,8 +156,12 @@ final class ButtonActions
         $files = $this->files(array_values(array_unique($fileUlids)));
         $anchors = $this->anchors($blocks, $schemas);
         $gone = $places === [] ? [] : $this->places->missing($places, $blocks, $locale, $host ?? AnchorHost::page());
-        // a place in use that the page's own list does not show (in a shared block, say) is listed too
-        $elsewhere = array_values(array_diff(array_unique($places), $gone, array_column($anchors, 'id')));
+        // a place in use that the page's own list does not show (in a shared block, say) is listed too, when
+        // its name is one that a button takes (pickButtonAnchor)
+        $elsewhere = array_values(array_filter(
+            array_diff(array_unique($places), $gone, array_column($anchors, 'id')),
+            static fn (string $place): bool => ButtonLink::anchor($place) !== null,
+        ));
         $shared = $this->places->sharedNames($elsewhere, $blocks, $locale);
         $searches = [];
 

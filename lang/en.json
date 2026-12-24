@@ -11014,7 +11014,7 @@
     "entries.tpl.ask_text_big": "The page has :n blocks. “Replace all” removes these :n blocks and puts the template's :m blocks in their place; the text and pictures you changed in the :n old blocks will leave the page.",
     "entries.tpl.ask_text_big_some": "The page has :n blocks. “Replace all” removes these :n blocks and puts the template's blocks in their place; the text and pictures you changed in the :n old blocks will leave the page.",
     "entries.tpl.err_undo_big": "This page is over :max KB, so the template cannot be applied: if you replace everything, “Undo” cannot bring the old page back, and adding to the end would make the page larger still. The page is unchanged. Delete some blocks or shorten the content, then apply the template again.",
-    "entries.tpl.err_undo_parts": "This page has more blocks than a page takes, or a block that cannot be saved, so if you replace everything, “Undo” cannot bring the old page back. The page is unchanged. Delete those blocks, then apply the template again.",
+    "entries.tpl.err_undo_parts": "This page has too many blocks or too many shared blocks, or a block that cannot be saved, so if you replace everything, “Undo” cannot bring the old page back. The page is unchanged. Delete those blocks, then apply the template again.",
     "entries.tpl.ask_append": "Add to the end of the page",
     "entries.tpl.ask_replace": "Replace all :n blocks",
     "entries.tpl.ask_stale": "The page just changed and now has :n blocks. Please review it, then choose.",

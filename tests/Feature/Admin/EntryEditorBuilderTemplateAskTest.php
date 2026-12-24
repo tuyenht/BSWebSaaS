@@ -489,6 +489,12 @@ it('does not replace a page «Hoàn tác» could not bring back for its count or
     });
 })->with(['blocks', 'shared blocks']);
 
+it('names every reason a page cannot come back for its parts, too many shared blocks among them, in every language', function (): void {
+    foreach (['vi' => ['quá nhiều khối', 'khối dùng chung', 'không lưu được'], 'en' => ['too many blocks', 'shared blocks', 'cannot be saved'], 'ja' => ['ブロックまたは', '共通ブロック', '保存できない'], 'zh' => ['区块或', '共享区块', '无法保存']] as $locale => $reasons) {
+        expect(__('entries.tpl.err_undo_parts', [], $locale))->toContain(...$reasons);
+    }
+});
+
 it('promises «Hoàn tác» in the question only when the page can come back, in every language', function (): void {
     foreach (['vi' => ['Hoàn tác', 'Thêm vào cuối trang'], 'en' => ['Undo', 'Add to the end'], 'ja' => ['元に戻す', '最後に追加'], 'zh' => ['撤销', '添加到页面末尾']] as $locale => [$undo, $append]) {
         foreach (['', '_some'] as $end) {

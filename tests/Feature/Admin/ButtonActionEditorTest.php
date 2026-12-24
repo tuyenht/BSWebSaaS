@@ -10,6 +10,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Js;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -599,5 +600,52 @@ it('hides the file dialog in the browser first, then clears it without drawing a
             ->assertSet('buttonFilePath', '');
         expect($c->effects)->not->toHaveKey('html')
             ->and(json_encode($c->effects['xjs'] ?? []))->toContain('btn-act-0-props-button_url-file');
+    });
+});
+
+it('encodes every value the panel writes into a call', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $this->actingAs(actionEditor());
+        $path = "0.props.items.a'\"<b>.cta_url";
+        $name = "x'\"<b>&#039;y";
+        $row = ['label' => 'Nhãn', 'title' => 'Tên', 'meta' => '', 'icon' => 'ri-hashtag'];
+        $page = ['page' => null, 'pageShown' => '', 'query' => '', 'results' => [$row + ['ulid' => $name]]];
+        $phone = ['sitePhone' => '0915 668 383', 'siteSame' => false];
+        $calls = [];
+        foreach ([
+            ['kind' => 'page', 'searching' => false] + $page,
+            ['kind' => 'page', 'searching' => true, 'value' => ['page' => 'P']] + $page,
+            ['kind' => 'url'],
+            ['kind' => 'anchor', 'anchors' => [$row + ['id' => $name]]],
+            ['kind' => 'tel'] + $phone,
+            ['kind' => 'zalo'] + $phone,
+            ['kind' => 'mail'],
+            ['kind' => 'file', 'file' => null],
+            ['kind' => 'file', 'file' => null, 'value' => ['media' => 'M']],
+        ] as $view) {
+            $html = view('admin::livewire.entries.partials.button-action', ['button' => $view + [
+                'path' => $path, 'fid' => 'f', 'id' => 'btn-act-f', 'label' => 'A', 'icon' => 'ri-link', 'open' => true,
+                'auto' => false, 'raw' => '', 'value' => [], 'error' => null,
+            ]])->render();
+            preg_match_all('~\swire:(?:click|blur)="([^"]*)"~', $html, $found);
+            foreach ($found[1] as $value) {
+                $calls[] = html_entity_decode($value, ENT_QUOTES | ENT_HTML5);
+            }
+        }
+
+        $names = [];
+        foreach ($calls as $call) {
+            // with its quoted texts taken out, a call is its name and the places of its values
+            $bare = preg_replace("~'(?:[^'\\\\]|\\\\.)*'~", '§', $call);
+            expect($bare)->toMatch('~\A\w+\(§(?:, (?:§|\$event\.target\.value))*\)\z~u')
+                ->and($call)->toContain('('.Js::from($path));
+            $names[] = Str::before($call, '(');
+        }
+        expect(array_values(array_unique($names)))->toEqualCanonicalizing([
+            'setButtonKind', 'searchButtonPage', 'touchButton', 'pickButtonPage', 'keepButtonPage', 'setButtonField',
+            'toggleButtonBlank', 'pickButtonAnchor', 'useSitePhone', 'openButtonFilePicker', 'clearButtonFile',
+        ])
+            ->and($calls)->toContain('pickButtonAnchor('.Js::from($path).', '.Js::from($name).')')
+            ->toContain('pickButtonPage('.Js::from($path).', '.Js::from($name).')');
     });
 });

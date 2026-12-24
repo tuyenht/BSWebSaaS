@@ -461,6 +461,38 @@ it('has no reminder for a place the page gets when it is published, and one for 
     });
 });
 
+it('offers an address as a place only when the whole of it is a valid place name', function (): void {
+    $siteId = StorefrontCards::site();
+    $member = pubCheckMember($siteId);
+    // saved long ago as plain addresses: the first starts like a heading's, the rest of it is no name
+    $odd = 'muc-gia\'+("<i>Bảng giá</i>")+\'';
+    $to = fn (string $anchor): array => pubCheckCta('Xưởng', ['button_label' => 'Xem', 'button_url' => '#'.$anchor]);
+    $post = pubCheckPost($siteId, [$to($odd), $to('muc-gioi-thieu'), $to('lien-he'), pubCheckCta('Liên hệ', ['anchor_id' => 'lien-he'])], author: $member);
+
+    app(Tenancy::class)->enter($siteId, function () use ($post, $member, $odd): void {
+        $host = AnchorHost::post(fn (): ?Taxonomy => null);
+        $told = collect(app(PublishChecklist::class)->check(['vi' => pubCheckBody($post)], $host))->pluck('text')->filter(fn (string $t): bool => str_contains($t, '(#'))->values()->all();
+        expect($told)->toBe([__('entries.pf.anchor_gone', ['block' => __('entries.block.cta'), 'label' => 'Xem', 'anchor' => $odd])]);
+
+        $editor = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
+            ->call('openBuilder')
+            ->assertSee(__('entries.btn_err_anchor_gone', ['anchor' => $odd]));
+
+        // the expressions as the browser reads them
+        preg_match_all('~\s(?:wire:(?:click|blur|change)|x-on:[\w.:-]+|x-bind:[\w.:-]+|x-show|x-text)="([^"]*)"~', $editor->html(), $found);
+        $expressions = array_map(fn (string $value): string => html_entity_decode($value, ENT_QUOTES | ENT_HTML5), $found[1]);
+        $picks = array_values(array_filter($expressions, fn (string $e): bool => str_starts_with($e, 'pickButtonAnchor(')));
+        expect(array_filter($expressions, fn (string $e): bool => str_contains($e, 'muc-gia')))->toBe([])
+            // each button lists the page's own place; the second also the heading it leads to
+            ->and($picks)->toBe([
+                "pickButtonAnchor('0.props.button_url', 'lien-he')",
+                "pickButtonAnchor('1.props.button_url', 'lien-he')",
+                "pickButtonAnchor('1.props.button_url', 'muc-gioi-thieu')",
+                "pickButtonAnchor('2.props.button_url', 'lien-he')",
+            ]);
+    });
+});
+
 it('reads the bodies of shared blocks only for a link the page\'s own blocks do not answer', function (): void {
     $siteId = StorefrontCards::site();
     $ref = app(Tenancy::class)->enter($siteId, function (): array {
@@ -523,9 +555,28 @@ it('has no reminder for the id a form block prints, or a row of the alternating 
             return $count;
         };
         $own = pubCheckCta('Đầu', ['anchor_id' => 'dau']);
+        // a link to a form's id: one read of the forms that are on
+        expect($queries([$own, $form, $to('lf-contact')]) - $queries([$own, $form, $to('dau')]))->toBe(1);
         foreach (['zigzag' => 1, 'list' => 0] as $variant => $more) {
             expect($queries([$own, $grid($variant), $to('mat')]) - $queries([$own, $grid($variant), $to('dau')]))->toBe($more);
         }
+    });
+});
+
+it('reminds about a link to the id of a form that is switched off, which the page does not draw', function (): void {
+    $siteId = StorefrontCards::site();
+    app(Tenancy::class)->enter($siteId, function (): void {
+        // two keys with one id: the page numbers only the forms it draws
+        Form::query()->create(['key' => 'mau', 'name' => ['vi' => 'Mẫu cũ'], 'status' => 'disabled']);
+        Form::query()->create(['key' => 'Mau', 'name' => ['vi' => 'Mẫu mới'], 'status' => 'active']);
+        $form = fn (string $key): array => ['type' => 'form', 'props' => ['form_key' => $key]];
+        $to = fn (string $anchor): array => pubCheckCta('A', ['button_label' => 'Xem', 'button_url' => '#'.$anchor]);
+        $lost = fn (array $blocks): array => collect(app(PublishChecklist::class)->check(['vi' => $blocks]))->pluck('text')
+            ->map(fn (string $text): ?string => preg_match('/\(#([^)]+)\)/', $text, $m) === 1 ? $m[1] : null)->filter()->values()->all();
+
+        expect($lost([$form('mau'), $to('lf-mau')]))->toBe(['lf-mau'])
+            ->and($lost([$form('mau'), $form('Mau'), $to('lf-mau'), $to('lf-mau--2')]))->toBe(['lf-mau--2'])
+            ->and($lost([$form('Mau'), $form('khong-co'), $to('lf-mau')]))->toBe([]);
     });
 });
 

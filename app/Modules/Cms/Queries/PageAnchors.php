@@ -10,6 +10,7 @@ use App\Modules\Cms\Support\AnchorHost;
 use App\Modules\Cms\Support\LayoutSlotBlocks;
 use App\Modules\Cms\Support\ReusableBlockExpander;
 use App\Modules\Forms\Components\FormComponent;
+use App\Modules\Forms\Models\Form;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ListDisplay;
@@ -24,13 +25,15 @@ use Illuminate\Support\Facades\DB;
  * «Kiểm tra trước khi đăng» and of the button's own panel. A place is an anchor of the page's blocks, of a
  * published shared block in it (this language, else the default one: ReusableBlockExpander), of the
  * blocks a post's layout puts beside and below it, an id the layout prints, or a heading of the table of
- * contents (known by its prefix alone: the headings get their ids when the page is drawn). `#top` is the
- * top of any page.
+ * contents (known by its prefix: the headings get their ids when the page is drawn). `#top` is the top of
+ * any page. Any other address counts only when the whole of it is a valid place name
+ * (StyleProps::ANCHOR_PATTERN), whatever it starts with.
  *
  * The page's own blocks answer without a query; the shared blocks, then the layout's slots, are read only
- * when a link is still without a place. So are the ids two blocks print from what they show: a form's (from
- * its key, no query) and, one query, the rows of «Danh sách bài» in its alternating look (the slugs of the
- * posts listed: any published post of this website in this language counts).
+ * when a link is still without a place. So are the ids two blocks print from what they show, one query
+ * each: a form's (from its key; one that is switched off is not drawn, so it prints none) and the rows of
+ * «Danh sách bài» in its alternating look (the slugs of the posts listed: any published post of this website
+ * in this language counts).
  */
 final readonly class PageAnchors
 {
@@ -47,8 +50,9 @@ final readonly class PageAnchors
     {
         $blocks = array_values(array_filter($blocks, is_array(...)));
         $printed = [...StyleProps::LAYOUT_IDS, ...($host->post ? ArticleToc::LAYOUT_IDS : [])];
-        $left = array_filter(array_unique($wanted), static fn (string $anchor): bool => strtolower($anchor) !== 'top'
-            && ! in_array($anchor, $printed, true)
+        $wanted = array_filter(array_unique($wanted), static fn (string $anchor): bool => strtolower($anchor) !== 'top');
+        $names = array_filter($wanted, static fn (string $anchor): bool => preg_match(StyleProps::ANCHOR_PATTERN, $anchor) === 1);
+        $left = array_filter($names, static fn (string $anchor): bool => ! in_array($anchor, $printed, true)
             && ! ($host->contents && str_starts_with($anchor, ArticleToc::PREFIX)));
         $left = array_diff($left, self::of($blocks));
 
@@ -64,14 +68,14 @@ final readonly class PageAnchors
                 $drawn = [...$drawn, ...$list];
             }
         }
-        if ($left !== []) {
+        if (array_filter($left, static fn (string $anchor): bool => str_starts_with($anchor, FormComponent::ID_PREFIX)) !== []) {
             $left = array_diff($left, self::formIds($drawn));
         }
         if ($left !== [] && self::hasZigzag($drawn)) {
             $left = array_diff($left, self::postSlugs(array_values($left), $locale));
         }
 
-        return array_values($left);
+        return array_values(array_diff($wanted, array_diff($names, $left)));
     }
 
     /**
@@ -109,20 +113,31 @@ final readonly class PageAnchors
 
     /**
      * The ids the form blocks print (sections/form): the form's own, a number after it from the second copy.
+     * A form that is switched off or gone is not drawn: no id, and no number taken. One query for the forms.
+     * (The id of a key with a dash holds «_», which no place name does: missing() never asks for it.)
      *
      * @param  list<array<array-key, mixed>>  $blocks
      * @return list<string>
      */
     private static function formIds(array $blocks): array
     {
+        $keys = [];
+        foreach ($blocks as $block) {
+            if (($block['type'] ?? null) === 'form') {
+                $key = is_array($block['props'] ?? null) ? Cast::string($block['props']['form_key'] ?? '') : '';
+                $keys[] = $key !== '' ? $key : FormComponent::DEFAULT_KEY;
+            }
+        }
+        $active = $keys === [] ? [] : Form::query()->whereIn('key', array_values(array_unique($keys)))->where('status', 'active')
+            ->pluck('key')->map(Cast::string(...))->all();
+
         $ids = [];
         $copies = [];
-        foreach ($blocks as $block) {
-            if (($block['type'] ?? null) !== 'form') {
+        foreach ($keys as $key) {
+            if (! in_array($key, $active, true)) {
                 continue;
             }
-            $key = is_array($block['props'] ?? null) ? Cast::string($block['props']['form_key'] ?? '') : '';
-            $base = FormComponent::domId($key !== '' ? $key : FormComponent::DEFAULT_KEY);
+            $base = FormComponent::domId($key);
             $copies[$base] = ($copies[$base] ?? 0) + 1;
             $ids[] = $copies[$base] > 1 ? $base.'--'.$copies[$base] : $base;
         }

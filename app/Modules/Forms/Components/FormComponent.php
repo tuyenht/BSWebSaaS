@@ -28,10 +28,13 @@ final class FormComponent implements Component
     /** The form a block without a key shows. */
     public const string DEFAULT_KEY = 'contact';
 
+    /** What the id of every form's block starts with. */
+    public const string ID_PREFIX = 'lf-';
+
     /** The id a form's block prints (sections/form): the key reduced to [a-z0-9_]. */
     public static function domId(string $key): string
     {
-        return 'lf-'.trim((string) preg_replace('/[^a-z0-9]+/', '_', mb_strtolower($key)), '_');
+        return self::ID_PREFIX.trim((string) preg_replace('/[^a-z0-9]+/', '_', mb_strtolower($key)), '_');
     }
 
     public function view(): string
