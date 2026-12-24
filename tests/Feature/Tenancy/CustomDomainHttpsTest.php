@@ -233,7 +233,7 @@ it('sends no request for a domain that does not point at the public internet', f
     expect(certificateProbe(...$ips)->ensureCertificate('shop.example'))->toBe('certificate_not_issued');
 
     Http::assertNothingSent();
-    Exceptions::assertReported(SafeHttpException::class);
+    Exceptions::assertReported(fn (RuntimeException $e): bool => str_contains($e->getMessage(), 'shop.example') && $e->getPrevious() instanceof SafeHttpException);
 })->with([
     'a private address' => ['10.0.0.7'],
     'this machine' => ['127.0.0.1'],
@@ -262,7 +262,7 @@ it('reports a certificate that could not be issued', function (): void {
     expect(certificateProbe('93.184.216.34')->ensureCertificate('shop.example'))->toBe('certificate_not_issued');
 
     // the log says what the connection itself said
-    Exceptions::assertReported(fn (SafeHttpException $e): bool => str_contains((string) $e->getPrevious()?->getMessage(), 'no alternative certificate subject name'));
+    Exceptions::assertReported(fn (RuntimeException $e): bool => str_contains((string) $e->getPrevious()?->getPrevious()?->getMessage(), 'no alternative certificate subject name'));
 });
 
 // ── HTTPS on its own, once the name goes live ───────────────────────────────────────────────

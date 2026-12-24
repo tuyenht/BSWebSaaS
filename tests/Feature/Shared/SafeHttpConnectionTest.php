@@ -212,6 +212,20 @@ it('cannot be reached when the server leaves in the middle of its answer', funct
     expect(connectionRefusal(fn () => loopbackGuard([])->get("http://127.0.0.2:{$port}/cut?status={$status}")))->toBe('fetch_unreachable');
 })->with([200, 500]);
 
+it('keeps the addresses of one family when the name server fails for the other', function (int $failing, array $expected): void {
+    $query = static fn (string $host, int $type): array => match (true) {
+        $type === $failing => throw new ErrorException('dns_get_record(): A temporary server error occurred.'),
+        $type === DNS_A => [['type' => 'A', 'ip' => '93.184.216.34']],
+        default => [['type' => 'AAAA', 'ipv6' => '2606:4700::1111']],
+    };
+
+    expect(SafeHttp::lookup('vi-du.test', $query))->toBe($expected);
+})->with([
+    'none fails' => [0, ['93.184.216.34', '2606:4700::1111']],
+    'IPv6 fails' => [DNS_AAAA, ['93.184.216.34']],
+    'IPv4 fails' => [DNS_A, ['2606:4700::1111']],
+]);
+
 it('takes a failed name lookup for a name with no address', function (): void {
     // a label over 63 letters cannot be asked for: the lookup fails at once, on this machine
     $host = str_repeat('a', 64).'.test';

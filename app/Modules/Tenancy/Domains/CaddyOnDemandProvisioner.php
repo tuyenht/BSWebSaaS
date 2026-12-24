@@ -8,6 +8,7 @@ use App\Modules\Shared\Contracts\DomainProvisioner;
 use App\Modules\Shared\Http\SafeHttp;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Support\Facades\Http;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -18,9 +19,10 @@ use Throwable;
  * there is — the request verifies the certificate like any browser would.
  *
  * Any HTTP answer counts (a redirect to the primary domain, a 404): the TLS handshake is what is
- * being tested, so redirects are not followed and no body is read. The request goes to the domain's
- * public address through SafeHttp, like every request to an address that is not ours: a name that
- * points anywhere else than the public internet gets no request and no certificate. `tls_endpoint`
+ * being tested, so redirects are not followed. The request goes to the domain's public address
+ * through SafeHttp, like every request to an address that is not ours: a name that points anywhere
+ * else than the public internet gets no request and no certificate. It tries one of the name's
+ * addresses, not each in turn: the job's later tries are the second chance. `tls_endpoint`
  * (host:port, set by the platform) sends the request straight to the web server instead, the
  * customer's host kept as SNI — for a server that cannot reach its own public address from inside.
  *
@@ -48,7 +50,8 @@ final readonly class CaddyOnDemandProvisioner implements DomainProvisioner
                     ->get("https://{$host}/");
             }
         } catch (Throwable $e) {
-            report($e);
+            // one line of ours for every cause, with the domain in it
+            report(new RuntimeException("No certificate answered for {$host}: {$e->getMessage()}", previous: $e));
 
             return 'certificate_not_issued';
         }

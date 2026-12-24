@@ -92,7 +92,8 @@ class SafeHttp
     /**
      * The status of the one answer the address itself gives: a redirect is an answer and is not
      * followed, and no body is taken. For a caller that wants to know whether the address answers at
-     * all, its certificate verified. `$timeout` seconds hold the connection and the answer together.
+     * all, its certificate verified. `$timeout` seconds hold the connection and the answer together; the
+     * name lookup before them is not counted.
      *
      * @throws SafeHttpException
      */
@@ -134,23 +135,29 @@ class SafeHttp
     }
 
     /**
-     * Every A/AAAA answer for the host from real DNS; none when the lookup fails.
+     * Every A/AAAA answer for the host from real DNS, the A ones first; none when the lookup fails.
+     * The two are asked for one after the other: a name server that fails for one of them leaves the
+     * other's answers standing.
      *
+     * @param  (Closure(string, int): (list<array<string, mixed>>|false))|null  $query  dns_get_record when null
      * @return list<string>
      */
-    public static function lookup(string $host): array
+    public static function lookup(string $host, ?Closure $query = null): array
     {
-        try {
-            $records = dns_get_record($host, DNS_A + DNS_AAAA) ?: [];
-        } catch (ErrorException) {
-            return [];    // a DNS fault arrives as a PHP warning
-        }
+        $query ??= dns_get_record(...);
 
         $ips = [];
-        foreach ($records as $record) {
-            $ip = $record['ip'] ?? $record['ipv6'] ?? null;
-            if (is_string($ip)) {
-                $ips[] = $ip;
+        foreach ([DNS_A, DNS_AAAA] as $type) {
+            try {
+                $records = $query($host, $type) ?: [];
+            } catch (ErrorException) {
+                continue;    // a DNS fault arrives as a PHP warning
+            }
+            foreach ($records as $record) {
+                $ip = $record['ip'] ?? $record['ipv6'] ?? null;
+                if (is_string($ip)) {
+                    $ips[] = $ip;
+                }
             }
         }
 
