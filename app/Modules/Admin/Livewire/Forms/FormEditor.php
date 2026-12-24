@@ -31,7 +31,6 @@ use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Contracts\PageLinks;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
-use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Theme\Chrome\StorefrontChrome;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Model;
@@ -214,9 +213,6 @@ final class FormEditor extends Component
     /** @var array<string, true> what the member has left or tried to save: 'name', 'success', 'redirect', 'f:<key>' (a field's texts), 'k:<key>' (its keeping period) */
     #[Locked]
     public array $touched = [];
-
-    #[Locked]
-    public ?string $savedAt = null;
 
     public string $toastMsg = '';
 
@@ -495,32 +491,33 @@ final class FormEditor extends Component
      * «Lưu»: the draft is stored. With nothing changed nothing is written; only a version marked «AI vừa
      * dịch — chưa kiểm» then loses its mark (unchecked()), by the same right. With a change or not, the
      * mark stays when the texts now stored are not those that were on the page: they are shown first.
+     * True once something was stored or the version was confirmed: the save bar then says when.
      */
-    public function save(): void
+    public function save(): bool
     {
         $errors = $this->errorsByKey();
         if ($errors !== []) {
             $this->touched = [...$this->touched, ...array_fill_keys(array_keys($errors), true)];
             $this->openFirstError();
 
-            return;
+            return false;
         }
         $checked = $this->unchecked();
         if (($this->changeCount() === 0 && ! $checked) || ! $this->entitled()) {
-            return;
+            return false;
         }
 
         $form = $this->ulid !== null ? Form::query()->where('ulid', $this->ulid)->first() : null;
         if (($form === null && ($this->ulid !== null || Gate::denies('create', Form::class))) || ($form !== null && Gate::denies('update', $form))) {
             $this->toast(__('form_builder.toast_cannot'), 'error');
 
-            return;
+            return false;
         }
 
         if ($form === null && Form::query()->count() >= FormDraft::MAX_FORMS) {
             $this->toast(__('form_builder.forms_max', ['max' => FormDraft::MAX_FORMS]), 'error');
 
-            return;
+            return false;
         }
         $draft = $this->draft();
         $dropped = 0;
@@ -537,11 +534,11 @@ final class FormEditor extends Component
             $this->emailError = (string) __('form_builder.email_trial_member', ['email' => $e->email]);
             $this->toast($this->emailError, 'error');
 
-            return;
+            return false;
         } catch (InvalidArgumentException) {
             $this->toast(__('form_builder.toast_failed'), 'error');
 
-            return;
+            return false;
         }
 
         if ($this->ulid === null) {
@@ -571,9 +568,6 @@ final class FormEditor extends Component
         $this->readLangBar($form);
         // (a version somebody else saved meanwhile is not marked any more: nothing to read again)
         $readNew = ! $seen && isset($this->aiMarks[$this->locale]);
-        if (! $checked || ! $readNew) {
-            $this->savedAt = app(SiteTime::class)->forDisplay(now())?->format('H:i');
-        }
         $notes = [];
         // a line typed for a choice the main language has removed meanwhile is not kept: say so
         if ($dropped > 0) {
@@ -583,6 +577,8 @@ final class FormEditor extends Component
             $notes[] = Cast::string(__('form_builder.toast_read_new'));
         }
         $notes === [] ? $this->toast(__('form_builder.toast_saved')) : $this->toast(implode(' ', $notes), 'info');
+
+        return ! $checked || ! $readNew;
     }
 
     /** Whether the version open is one AI made, not saved since, with nothing changed: «Lưu» then says it was checked. */

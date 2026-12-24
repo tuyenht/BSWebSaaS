@@ -47,7 +47,7 @@ beforeEach(function (): void {
     ]);
 });
 
-/** The provider's key set, and the AI answering each text with $answer (by default "EN: <text>"); null leaves it out. */
+/** The provider's key set, and the AI answering each text with $answer (by default "EN: <text>"); null is an empty answer, which stores nothing for that text. */
 function faiOn(?Closure $answer = null, ?Closure $meanwhile = null): void
 {
     config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key']);
@@ -57,7 +57,7 @@ function faiOn(?Closure $answer = null, ?Closure $meanwhile = null): void
             $meanwhile();
         }
 
-        return ['translations' => array_map($answer, json_decode($prompt, true))];
+        return ['translations' => array_map(fn (string $text): string => $answer($text) ?? '', json_decode($prompt, true))];
     });
 }
 
@@ -269,14 +269,14 @@ it('keeps the mark at «Lưu» when texts were added after the page opened, and 
         faiOn();
         faiOpen($member, $form, 'en')->call('aiTranslate', 'en');
 
-        $c->call('save')->assertHasNoErrors();
+        $c->call('save')->assertHasNoErrors()->assertReturned(false);
         expect($c->get('toastMsg'))->toBe(__('form_builder.toast_read_new'))
             ->and($c->get('toastTone'))->toBe('info')
             ->and(array_keys($c->get('aiMarks')))->toBe(['en'])
             ->and(faiKind($c, 'en'))->toBe('ai')
             ->and($c->get('fields')[1]['choices'])->toContain('EN: Đồng đỏ');
 
-        $c->call('save')->assertHasNoErrors();
+        $c->call('save')->assertHasNoErrors()->assertReturned(true);
         expect($c->get('toastMsg'))->toBe(__('form_builder.toast_saved'))
             ->and($c->get('aiMarks'))->toBe([])
             ->and(faiKind($c, 'en'))->toBe('saved');
@@ -429,7 +429,7 @@ it('keeps the mark when who confirms may no longer change the form', function ()
         $member->roles()->firstOrFail()->revokePermissionTo('forms.manage');
         app(PermissionRegistrar::class)->forgetCachedPermissions();
         auth()->setUser($member->fresh() ?? $member);
-        $c->call('save')->assertSet('toastMsg', __('form_builder.toast_cannot'));
+        $c->call('save')->assertSet('toastMsg', __('form_builder.toast_cannot'))->assertReturned(false);
         expect(array_keys(FormAiItem::marks($form->ulid, ['en'])))->toBe(['en']);
     });
 });
