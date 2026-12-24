@@ -179,7 +179,8 @@ Mặc định tắt, chưa có màn hình. Hai việc, hai công tắc riêng, c
 - **Sửa đoạn** (`AiGateway::editText`, việc `rewrite`, `AI_REWRITE_ENABLED=true`): một chỉ dẫn trong danh sách đóng
   `EditInstruction` cho một số đoạn có đánh số. Đoạn không được hỏi thì bỏ; thẻ HTML phải đúng như đoạn gốc, không thêm
   liên kết hay ảnh; không được làm mất con số, chứng nhận, ô trống cần điền (`{{ten}}`) của đoạn gốc, trừ hai chỉ dẫn
-  `answer_reader` và `call_to_action`: chỗ mất được trả kèm ở `lost`; con số mới ở `toRead`. Số từ tính trên cả câu trả
+  `answer_reader` và `call_to_action`: chỗ mất được trả kèm ở `lost`; con số mới ở `toRead`.
+  Tên ngày, tháng, quý viết bằng chữ («thứ ba», «tháng giêng», «quý II») được bỏ đi (có báo ở `lost`), không được đổi sang tên khác. Số từ tính trên cả câu trả
   lời, gồm cả lần hỏi lại. Đoạn sai được hỏi lại một lần, vẫn sai thì để nguyên (`left`), các đoạn khác không bị ảnh hưởng.
 - **Câu hỏi kiểm bài** (`AiGateway::checkText`, việc `check`, `AI_CHECK_ENABLED=true`): câu hỏi nào chưa được trả lời,
   đoạn nào lạc, lời kêu gọi có thật không. Câu trả lời chỉ gồm mã đóng và số thứ tự. Miễn phí với khách; giá vốn vẫn ghi

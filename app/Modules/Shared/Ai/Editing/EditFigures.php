@@ -20,6 +20,9 @@ final class EditFigures
     /** The words that claim a certificate without naming one. */
     private const string CLAIM = '/chứng nhận|chứng chỉ|certif|認証|认证|認證/iu';
 
+    /** A day, month or quarter named in words alone. */
+    private const string NAME = '/\A(?:(?:thứ|tháng|quý|chủ|chúa)\s[^\p{N}]*|CN)\z/iu';
+
     /**
      * The figures of $text that $known does not hold, for a person to read again.
      *
@@ -51,6 +54,17 @@ final class EditFigures
         );
 
         return [...array_values(array_map(static fn (PostFigure $figure): string => $figure->words, $figures)), ...array_values(array_diff(PostText::blanks($source), PostText::blanks($text)))];
+    }
+
+    /**
+     * Whether what lost() told may be gone: only names of days, months and quarters in words, with no other named
+     * in their place. A list, a third party and a phrase that only sounds like one are written another way.
+     *
+     * @param  list<string>  $lost
+     */
+    public static function mayLose(array $lost, string $source, string $text): bool
+    {
+        return $lost === [] || (preg_grep(self::NAME, $lost, PREG_GREP_INVERT) === [] && ! PostFigures::swapped($source, $text));
     }
 
     /** @return list<PostFigure> */

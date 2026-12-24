@@ -81,7 +81,8 @@ final class EditText
     /**
      * Whether the links of $text lead where those of $source do. A link with the words or the picture of one of
      * the source leads where that one does. The others, whose words are new, are told by their order alone: they
-     * stand in the order of the links of the source that no words or picture told.
+     * stand in the order of the links of the source that no words or picture told. Links that share one picture
+     * are not told apart by it: with new words, one may stand for the other.
      */
     private static function linksKeepWords(string $source, string $text): bool
     {

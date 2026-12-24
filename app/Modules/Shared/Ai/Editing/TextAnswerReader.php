@@ -15,7 +15,8 @@ use App\Modules\Shared\Support\PlainText;
  * Reads what a text editor's provider answered, trusting none of it. An edit: the exact shape; a passage nobody
  * asked for is dropped; a new text has the tags of its source and no other, holds no mark, link or address the
  * request does not, is in the language asked, names no AI service, is of a sensible length, by itself and with
- * all the others, and keeps the source's figures where the instruction says so. A text that fails fails alone.
+ * all the others, and keeps the source's figures where the instruction says so; a day, month or quarter in words
+ * may be left out there, not changed. A text that fails fails alone.
  * Figures the request does not hold, and those of the source that are gone, are listed beside the text. A
  * verdict: closed codes and known numbers only. Deterministic, no AI. Pure and stateless.
  */
@@ -153,7 +154,7 @@ final class TextAnswerReader
             $passage->kind->isShort() && mb_strlen($plain) > max(PostBriefLimits::HEADING, mb_strlen($source)) => 'is a short text: write at most '.max(PostBriefLimits::HEADING, mb_strlen($source)).' characters.',
             $new > $most => "has {$new} words: write at most {$most}.",
             $seen >= self::SHORT && $sees < $least => "has {$sees} words: write at least {$least} and leave out nothing it says.",
-            $request->instruction->keepsFigures() && $lost !== [] => 'leaves out a figure, certificate, standard or blank to fill in of its source: keep every one as it is written there.',
+            $request->instruction->keepsFigures() && ! EditFigures::mayLose($lost, $source, $plain) => 'leaves out a figure, certificate, standard or blank to fill in of its source: keep every one as it is written there.',
             default => self::said($request, $plain, $known, $source),
         };
 

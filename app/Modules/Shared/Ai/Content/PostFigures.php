@@ -31,7 +31,8 @@ use RuntimeException;
  * the start of a line, a small number in words with no unit («ba cách») and a few names (B2B, 3D, CO2). Of
  * these the counts are found too when asked for (unsupported(), $counts), as far as they are surely one: «một»
  * and «không» never are, «năm» and «chín» only before a counting word. With them a day of the week, a month and
- * a quarter are found by their name, in words or digits: «thứ bảy» is «thứ 7» and no other seven.
+ * a quarter are found by their name, in words or digits: «thứ bảy» is «thứ 7» and no other seven. swapped()
+ * tells whether one of them stands for another.
  *
  * How it is compared: by value, however it is written: «1.500.000 đồng» and «1,5 triệu» are one price, «8h»
  * and «8:00» one time of day. A unit needs the same unit; none is converted («24 tháng», «2 năm»). A number
@@ -67,6 +68,12 @@ final class PostFigures
 
     /** Those of them that Unicode gives no plain form. */
     private const array PLAIN = ["\u{2044}" => '/', "\u{2011}" => '-', "\u{066A}" => '%'];
+
+    /** What makes «thứ hai» a second and no Monday: the noun it numbers. */
+    private const string SECOND = '/(?<![\p{L}\p{M}])(?:bên|lần|người|nhà|điều|bước|lý do|lí do|cách|phần|loại|nhóm|chiếc|cái|con|đời|thế hệ|tầng|hạng|đứng|vị trí|lớn|các|năm|tuần|tháng)\s+\z/iu';
+
+    /** The head of a sentence or line, where «Thứ hai, …» is a point of a list. */
+    private const string LISTED = '/(?:\A|[.!?;…\n]|\n\s*[\-–•*])\s*\z/u';
 
     /** Stands where blanked() took a figure out. */
     private const string BLANK = '…';
@@ -306,6 +313,22 @@ final class PostFigures
         }
 
         return $found;
+    }
+
+    /**
+     * Whether $text names another day of the week, month or quarter than $source: of one kind it has a new name
+     * and lacks one of the source's. One that is only gone or only new is no swap.
+     */
+    public static function swapped(string $source, string $text): bool
+    {
+        [$had, $has] = array_map(static fn (string $of): array => array_keys(array_filter(self::known($of, true)['values'], static fn (array $units): bool => isset($units[self::DATE]))), [$source, $text]);
+        foreach (['/\Aday \w+\z/', '/\Amonth \d+\z/', '/\Aquarter \d\z/'] as $kind) {
+            if (preg_grep($kind, array_diff($had, $has)) && preg_grep($kind, array_diff($has, $had))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -578,34 +601,48 @@ final class PostFigures
     }
 
     /**
-     * The days of the week and the quarters of a text, and the months whose year is said in words, by their name.
-     * The number alone is kept for the material: «thứ 2 đến thứ 6» holds the 6 of «thứ 2 – 6 hằng tuần».
+     * The days of the week and the quarters of a text, and the months that need more than their number, by their
+     * name. The number alone is kept for the material: «thứ 2 đến thứ 6» holds the 6 of «thứ 2 – 6 hằng tuần».
+     * What is surely a day has the unit DATE too, as months and quarters have.
      *
      * @param  callable(FigureKind, int, string, list<array{string, string}>, string|null, bool, list<array{string, string}>=, bool=): void  $add
      */
     private static function named(string &$left, callable $add): void
     {
+        $text = $left;
         $day = '(?:0?[1-9]|1[0-2])(?![\d%]|[.,:\/]\d)';
         foreach (self::take($left, '/(?<![\p{L}\d])thứ\s+'.$day.'(?:'.SpokenNumbers::DAYS_BETWEEN.$day.SpokenNumbers::DAYS_END.')*/iu') as [$offset, $m]) {
             preg_match_all('/\d+/', $m[0], $days);
             $numbers = array_map(static fn (string $number): string => self::value($number), $days[0]);
-            $add(FigureKind::Number, $offset, $m[0], array_map(static fn (string $number): array => ['day '.$number, self::BOUND], $numbers), null, false,
-                array_map(static fn (string $number): array => [$number, self::BOUND], $numbers));
+            $names = array_map(static fn (string $number): array => ['day '.$number, self::BOUND], $numbers);
+            $sure = count($numbers) > 1 || ! self::isOrdinal($text, $offset, $offset + strlen($m[0]));
+            $add(FigureKind::Number, $offset, $m[0], $names, null, false, [
+                ...array_map(static fn (string $number): array => [$number, self::BOUND], $numbers),
+                ...($sure ? array_map(static fn (array $name): array => [$name[0], self::DATE], $names) : []),
+            ]);
         }
-        foreach (self::take($left, '/(?<![\p{L}\d])(?:chủ|chúa)\s+nhật(?![\p{L}\p{M}]|\s+bản(?![\p{L}\p{M}]))/iu') as [$offset, $m]) {
-            $add(FigureKind::Number, $offset, $m[0], [['sunday', self::BOUND]], null, false);
-        }
-        // «CN» may be a branch as well: it holds a Sunday and is none to read again
-        foreach (self::take($left, '/(?<![\p{L}\d])CN(?![\p{L}\d])/u') as [$offset, $m]) {
-            $add(FigureKind::Number, $offset, $m[0], [['sunday', self::BOUND]], null, true);
+        // «chủ Nhật» may be an owner from Japan, «CN Hà Nội» is a branch
+        foreach (self::take($left, '/(?<![\p{L}\d])(?:(?:chủ|chúa)\s+nhật(?![\p{L}\p{M}]|\s+bản(?![\p{L}\p{M}]))|(?-i:CN)(?![\p{L}\d]|\s+(?-i:\p{Lu})))/iu') as [$offset, $m]) {
+            $add(FigureKind::Number, $offset, $m[0], [['day sunday', self::BOUND]], null, false, preg_match('/\Achủ\s+N/u', $m[0]) === 1 ? [] : [['day sunday', self::DATE]]);
         }
         $once = '(?<!mỗi\s)(?<!một\s)(?<!hàng\s)(?<!hằng\s)(?<!\d\s)(?<![\p{L}\d])';
         foreach (self::take($left, '/'.$once.'quý\s+([1-4])(?![\d\/%]|[.,]\d)(?!\s+lần(?![\p{L}\p{M}]))/iu') as [$offset, $m]) {
             $add(FigureKind::Year, $offset, $m[0], self::date('q', $m), null, false, [[$m[1], self::BOUND]]);
         }
-        foreach (self::take($left, '/'.$once.'tháng\s+(0?[1-9]|1[0-2])(?=\s+năm\s+(?:nay|ngoái|trước|sau|tới)(?![\p{L}\p{M}]))/iu') as [$offset, $m]) {
-            $add(FigureKind::Year, $offset, $m[0], self::date('m', $m), null, false);
+        $month = 'tháng\s+(0?[1-9]|1[0-2])';
+        foreach (self::take($left, '/'.SpokenNumbers::DAY_OF_MONTH.'\K'.$month.'(?![\d\/%]|[.,]\d)|'.$once.$month.'(?=\s+năm\s+(?:nay|ngoái|trước|sau|tới)(?![\p{L}\p{M}]))/iu') as [$offset, $m]) {
+            $add(FigureKind::Year, $offset, $m[0], self::date('m', [1 => $m[2] ?? $m[1]]), null, false);
         }
+    }
+
+    /** Whether the one «thứ 2» between $start and $end numbers a thing or a point («bên thứ 2», «Thứ 2, giá tốt»), and may be no day. */
+    private static function isOrdinal(string $text, int $start, int $end): bool
+    {
+        $before = mb_strcut($text, max(0, $start - 40), min(40, $start), 'UTF-8');
+
+        return preg_match(self::SECOND, $before) === 1
+            || preg_match('/\G\s*(?:là|thì)(?!\s+ngày)(?![\p{L}\p{M}])/iu', $text, offset: $end) === 1
+            || (preg_match('/\G\s*[,:](?!\s*(?:\d|thứ\s|chủ\s+nhật|CN))/iu', $text, offset: $end) === 1 && preg_match(self::LISTED, $before) === 1);
     }
 
     /**
@@ -769,7 +806,9 @@ final class PostFigures
             [$own, $also] = $name === 'hour' ? self::hours([self::plain($value)], $written) : [$name ?? ($value < 1_000 ? self::BOUND : self::noUnit($left, $end)), []];
             // the «ten» of «{{ten_khach}}» is no ten
             $inName = in_array($left[$from - 1] ?? '', ['_', '{'], true) || in_array($left[$end] ?? '', ['_', '}'], true);
-            $count = ! $figure && $name === null && $value >= 2 && ! $inName && (preg_match('/\G'.self::COUNTED.'/iu', $left, offset: $end) === 1
+            // «mọi thứ hai bên cần», «trong tháng ba người thợ đến»: read as no name, and no count to hold a text to
+            $behind = $named && preg_match('/\G(?<!thứ\s)(?<!(?<!mỗi\s|một\s|hàng\s|hằng\s)(?:tháng|quý)\s)/iu', $left, offset: $from) !== 1;
+            $count = ! $figure && $name === null && $value >= 2 && ! $inName && ! $behind && (preg_match('/\G'.self::COUNTED.'/iu', $left, offset: $end) === 1
                 || ! ($spoken === ['năm'] || $spoken === ['chín'] || ($spoken === ['ba'] && preg_match('/\G'.self::NO_THREE.'/iu', $left, offset: $end) === 1)));
             $add($kind, $from, substr($left, $from, $end - $from), [[self::plain($value), $own]], null, ! $figure, $also, $count);
         }

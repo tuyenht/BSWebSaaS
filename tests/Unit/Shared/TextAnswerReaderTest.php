@@ -340,8 +340,56 @@ it('compares the days, months and quarters a passage names in words', function (
     'a day and month' => ['Xưởng nghỉ ngày 20 tháng mười một.', 'Xưởng nghỉ ngày 20 tháng mười hai.', 'ngày 20 tháng mười một', 'ngày 20 tháng mười hai'],
     'a quarter' => ['Hàng về trong quý hai năm nay.', 'Hàng sẽ về trong quý ba năm nay.', 'quý hai', 'quý ba'],
     'a quarter in Roman numerals' => ['Hàng về trong quý II.', 'Hàng sẽ về trong quý IV.', 'quý II', 'quý IV'],
+    'the month of a first day' => ['Xưởng nghỉ mồng một tháng giêng.', 'Xưởng sẽ nghỉ mồng một tháng chạp.', 'tháng giêng', 'tháng chạp'],
+    'the month of a day in words' => ['Xưởng nghỉ ngày một tháng năm.', 'Xưởng sẽ nghỉ ngày một tháng sáu.', 'tháng năm', 'tháng sáu'],
+    'a month and a whole date' => ['Xưởng khai trương vào tháng chín.', 'Xưởng khai trương ngày 5/10/2026.', 'tháng chín', '5/10/2026'],
+    'one month of two' => ['Xưởng nghỉ các tháng năm và tháng sáu.', 'Xưởng nghỉ tháng bảy và tháng sáu.', 'tháng năm', 'tháng bảy'],
+    'one day of a list' => ['Xưởng giao thứ hai, thứ tư, thứ sáu.', 'Xưởng giao thứ hai, thứ năm, thứ sáu.', 'thứ tư', 'thứ năm'],
+    'Sunday, short' => ['Xưởng mở từ thứ hai đến CN.', 'Xưởng mở cửa từ thứ hai đến thứ bảy.', 'CN', 'thứ bảy'],
+    'a day at the head of its hours' => ['Thứ hai, 8h đến 17h.', 'Thứ ba, 8h đến 17h.', 'Thứ hai', 'Thứ ba'],
+    'a day off' => ['Thứ hai là ngày nghỉ của xưởng.', 'Thứ ba là ngày nghỉ của xưởng.', 'Thứ hai', 'Thứ ba'],
+    'a day before a comma' => ['Xưởng nghỉ thứ hai, trừ dịp lễ.', 'Xưởng nghỉ thứ ba, trừ dịp lễ.', 'thứ hai', 'thứ ba'],
+    'a month behind a bare day' => ['Khai trương 5 tháng chín.', 'Khai trương 5 tháng mười.', 'chín', 'mười'],
+    'our day' => ['Thứ hai bên mình nghỉ.', 'Thứ ba bên mình nghỉ.', 'Thứ hai', 'Thứ ba'],
     'how often in a month' => ['Bảo trì mỗi tháng hai lần.', 'Mỗi tháng bảo trì bốn lần.', 'hai lần', 'bốn lần'],
     'a price for a month' => ['Thuê máy mỗi tháng hai mươi triệu đồng.', 'Thuê máy mỗi tháng ba mươi triệu đồng.', 'hai mươi triệu đồng', 'ba mươi triệu đồng'],
+]);
+
+it('tells of a day, month or quarter in words that is only gone, and refuses nothing', function (string $source, string $answer, array $lost): void {
+    $reading = tarRead(tarRequest([$source]), [1 => $answer]);
+
+    expect($reading->problems)->toBe([])->and($reading->edits[1][0]->lost)->toBe($lost)->and($reading->edits[1][0]->toRead)->toBe([]);
+})->with([
+    'days of a weekend' => ['Xưởng nghỉ thứ bảy và chủ nhật.', 'Xưởng nghỉ cuối tuần.', ['thứ bảy', 'chủ nhật']],
+    'one day of two' => ['Xưởng nghỉ thứ bảy và CN.', 'Xưởng chỉ nghỉ thứ bảy thôi.', ['CN']],
+    'days of a week' => ['Xưởng mở cửa từ thứ hai đến thứ sáu.', 'Xưởng mở cửa các ngày trong tuần.', ['thứ hai', 'thứ sáu']],
+    'a list of days' => ['Lớp học vào thứ hai, tư, sáu.', 'Lớp học đều đặn trong tuần.', ['thứ hai, tư, sáu']],
+    'the first month' => ['Xưởng nghỉ mồng một tháng giêng.', 'Xưởng nghỉ mồng một Tết.', ['tháng giêng']],
+    'a quarter' => ['Sang quý II xưởng sẽ tăng ca.', 'Sắp tới xưởng sẽ tăng ca.', ['quý II']],
+    'points of a list' => ['Thứ nhất, thép bền. Thứ hai, giá tốt. Thứ ba, giao nhanh.', 'Trước hết, thép bền. Tiếp theo, giá tốt. Cuối cùng, giao nhanh.', ['Thứ hai', 'Thứ ba']],
+    'points counted' => ['Thứ nhất, thép bền. Thứ hai, giá tốt.', 'Một là thép bền. Hai là giá tốt.', ['Thứ hai']],
+    'points drawn together' => ['Thứ nhất, thép bền. Thứ hai, giá tốt. Thứ ba, giao nhanh.', 'Thứ nhất, thép bền và giá tốt. Thứ hai, giao nhanh.', ['Thứ ba']],
+    'one point' => ['Thứ hai, bạn nên hỏi giá.', 'Bạn cũng nên hỏi giá.', ['Thứ hai']],
+    'a third party' => ['Bên thứ ba không được xem dữ liệu của bạn.', 'Không ai khác được xem dữ liệu của bạn.', ['thứ ba']],
+    'a second home' => ['Đây là ngôi nhà thứ hai của thợ.', 'Thợ coi đây như nhà của mình.', ['thứ hai']],
+    'the next order' => ['Đơn hàng thứ hai được miễn phí giao.', 'Đơn hàng tiếp theo được miễn phí giao.', ['thứ hai']],
+    'an owner from Japan' => ['Máy của chủ Nhật giao lại còn tốt.', 'Máy do ông chủ người Nhật giao lại còn tốt.', ['chủ Nhật']],
+]);
+
+it('takes a point, an ordinal or a phrase for no day or month, also beside another one', function (string $source, string $answer): void {
+    foreach ([[$source, $answer], [$answer, $source]] as [$from, $to]) {
+        expect(tarOne($from, $to))->toBe($to);
+    }
+})->with([
+    'a third party and a second point' => ['Bên thứ ba không được xem dữ liệu.', 'Thứ hai, không ai khác được xem dữ liệu.'],
+    'a third party and a day' => ['Bên thứ ba không được xem dữ liệu.', 'Không ai khác được xem dữ liệu, kể cả vào thứ sáu.'],
+    'a point and a day' => ['Thứ hai, giao hàng nhanh trong tuần.', 'Giao hàng nhanh, kể cả vào thứ sáu trong tuần.'],
+    'points numbered anew' => ['Thứ hai, thợ giỏi; thứ ba là giá rẻ.', 'Xưởng có thợ giỏi; thứ tư là giá rẻ.'],
+    'an owner from Japan and a day' => ['Máy của chủ Nhật còn tốt.', 'Máy của người Nhật còn tốt, giao vào thứ hai.'],
+    'a branch and a day' => ['CN Hà Nội nhận đơn của khách.', 'Chi nhánh Hà Nội nhận đơn vào thứ hai.'],
+    'everything and a day' => ['Mọi thứ hai bên cần đều có.', 'Thứ ba có đủ đồ cho đôi bên.'],
+    'a month of advice and a month' => ['Miễn phí cả tháng tư vấn thiết kế.', 'Tư vấn thiết kế miễn phí từ tháng ba.'],
+    'time passing and a month' => ['Tháng năm trôi qua, máy vẫn chạy tốt.', 'Từ tháng sáu máy vẫn chạy tốt.'],
 ]);
 
 it('takes a day, month or quarter written another way, and no word that only sounds like one', function (string $source, string $answer): void {
@@ -365,6 +413,21 @@ it('takes a day, month or quarter written another way, and no word that only sou
     'once a month' => ['Bảo trì mỗi tháng một lần.', 'Bảo trì đều đặn hằng tháng.'],
     'day, month and year' => ['Hãy ghi ngày tháng năm sinh vào đơn.', 'Hãy điền ngày sinh vào đơn.'],
     'everything parents need' => ['Xưởng có mọi thứ ba mẹ cần.', 'Xưởng có đủ đồ cho cha mẹ.'],
+    'everything two sides agreed on' => ['Xưởng lo mọi thứ hai bên đã thỏa thuận.', 'Xưởng lo tất cả những gì hai bên đã thỏa thuận.'],
+    'things kept' => ['Có những thứ ba tôi luôn giữ gìn.', 'Có những món đồ cha tôi luôn giữ gìn.'],
+    'everything for two years' => ['Khách mua đủ thứ hai năm nay.', 'Hai năm nay khách mua đủ loại.'],
+    'everything six people make' => ['Mọi thứ sáu người thợ làm đều đẹp.', 'Sáu người thợ làm gì cũng đẹp.'],
+    'everything an adviser says' => ['Mọi thứ tư vấn viên nói đều đúng.', 'Tư vấn viên nói gì cũng đúng.'],
+    'every three months' => ['Thu phí ba tháng một kỳ.', 'Cứ ba tháng thu phí một kỳ.'],
+    'after three months' => ['Sau ba tháng hai bên họp lại.', 'Hai bên họp lại sau ba tháng.'],
+    'within the month' => ['Trong tháng hai bên sẽ ký lại.', 'Đôi bên sẽ ký lại trong tháng.'],
+    'people within the month' => ['Trong tháng ba người thợ sẽ đến.', 'Ba người thợ sẽ đến trong tháng.'],
+    'a month of advice' => ['Miễn phí cả tháng tư vấn thiết kế.', 'Tư vấn thiết kế miễn phí cả tháng.'],
+    'time passing' => ['Tháng năm trôi qua, máy vẫn chạy tốt.', 'Thời gian trôi qua, máy vẫn chạy tốt.'],
+    'time, at the end' => ['Máy bền theo tháng năm.', 'Máy bền theo thời gian.'],
+    'a kind of buyer' => ['Quý tư nhân cũng mua được.', 'Tư nhân cũng mua được.'],
+    'a third party in digits' => ['Bên thứ 3 không được xem dữ liệu.', 'Dữ liệu này bên thứ ba không được xem.'],
+    'the month of a first day in digits' => ['Xưởng nghỉ mồng một tháng giêng.', 'Xưởng sẽ nghỉ vào mồng một tháng 1.'],
     'a Japanese owner' => ['Xưởng của ông chủ Nhật Bản rất sạch.', 'Xưởng của người Nhật Bản rất sạch.'],
 ]);
 

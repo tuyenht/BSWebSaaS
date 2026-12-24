@@ -36,6 +36,9 @@ final class SpokenNumbers
 
     public const string DAYS_END = '(?=\s*(?:\z|[\r\n;!?)&\-–—\x01]|[.,:](?!\d)|(?:đến|tới|và|hoặc|hay|hằng|hàng|mỗi|trong|từ|lúc)(?![\p{L}\p{M}])))';
 
+    /** The day before a month: «ngày 5», «mồng một», «ngày hai mươi mốt». */
+    public const string DAY_OF_MONTH = '(?<![\p{L}\d])(?:ngày|mùng|mồng)\s+(?:\d{1,2}\s+|(?:(?:một|mốt|hai|ba|bốn|tư|năm|lăm|sáu|bảy|bẩy|tám|chín|mười|mươi)\s+){1,3})';
+
     /** Half of what was said last more, as «rưỡi» is. */
     private const string EN_HALF = '\s+and\s+a\s+half(?![\p{L}\p{M}])';
 
@@ -73,9 +76,9 @@ final class SpokenNumbers
 
     /**
      * The number of every day of the week, month and quarter named in Vietnamese words («thứ bảy», «thứ hai,
-     * tư, sáu», «tháng mười một», «quý hai», «quý II»), with the place of its words in bytes. «lần thứ hai» is
-     * read as one. No name is what counts behind them («mỗi tháng hai lần», «tháng ba triệu»), the «năm» that is
-     * the year («ngày tháng năm sinh») and the «ba» of a father («mọi thứ ba mẹ cần»).
+     * tư, sáu», «tháng mười một», «quý II»), with the place of its words in bytes. «lần thứ hai» is read as
+     * one. No name: a word that begins something else («mỗi tháng hai lần», «cả tháng tư vấn», «thứ ba mẹ
+     * cần»), «mọi thứ» and its like, a length of time («ba tháng một kỳ») and time passing («theo tháng năm»).
      *
      * @return list<array{int, int, int}> start, end, number
      *
@@ -83,16 +86,21 @@ final class SpokenNumbers
      */
     public static function names(string $text): array
     {
-        $year = 'năm(?!\s+(?:nay|ngoái|sinh|(?:19|20)\d{2}(?!\d)))';
-        $words = static fn (array $of): string => '(?>'.str_replace(['năm', 'ba|'], [$year, 'ba(?!'.PostFigures::NO_THREE.')|'], implode('|', array_keys($of))).')(?![\p{L}\p{M}])'
-            .'(?!\s+(?:mươi|chục|trăm|linh|lẻ|rưỡi|phần|'.implode('|', array_keys(self::VI_SCALES)).')(?![\p{L}\p{M}]))';
+        $not = static fn (string $words): string => '(?!\s+(?:'.$words.')(?![\p{L}\p{M}]))';
+        $words = static fn (array $of): string => '(?>'.strtr(implode('|', array_keys($of)), [
+            'ba|' => 'ba(?!'.PostFigures::NO_THREE.')|',
+            'tư' => 'tư'.$not('vấn|nhân|duy|liệu|cách|pháp'),
+            'năm' => 'năm'.$not('nay|ngoái|sinh|trôi|qua|(?:19|20)\d{2}'),
+        ]).')(?![\p{L}\p{M}])'.$not('mươi|chục|trăm|linh|lẻ|rưỡi|phần|lần|bên(?!\s(?:em|mình|tôi|anh|chúng))|người|'.implode('|', array_keys(self::VI_SCALES)));
         $day = $words(array_diff_key(self::MONTHS, ['giêng' => 0, 'chạp' => 0, 'một' => 0]));
-        $none = '(?<!mỗi\s)(?<!một\s)(?<!hàng\s)(?<!hằng\s)(?<![\p{L}\d])';
-        $behind = '(?!\s+lần(?![\p{L}\p{M}]))';
+        $month = $words(self::MONTHS);
+        $number = '\d\s|rưỡi\s|mười\s|mươi\s|'.implode('\s|', array_keys(self::VI_DIGITS)).'\s';
+        $once = '(?<!mỗi\s|hàng\s|hằng\s|vài\s|mấy\s|nhiều\s|'.$number.')(?<![\p{L}\d])';
         $patterns = [
-            [self::MONTHS, '/(?<![\p{L}\d])thứ\s+(?:'.$day.'|\d(?!\d))(?:'.self::DAYS_BETWEEN.'(?:'.$day.'|\d(?!\d))'.self::DAYS_END.')*/iu', '/(?<![\p{L}\p{M}])'.$day.'/iu'],
-            [self::MONTHS, '/'.$none.'(?:(?<!ngày\s)(?<!ngày,\s)(?<!những\s)(?<!các\s)(?<!bao\s)|(?=tháng\s+(?!năm)))tháng\s+\K'.$words(self::MONTHS).$behind.'/iu', null],
-            [self::QUARTERS, '/'.$none.'quý\s+\K'.$words(self::QUARTERS).$behind.'/iu', null],
+            [self::MONTHS, '/(?<!mọi\s|những\s|đủ\s|nhiều\s|trăm\s|một\s)(?<![\p{L}\d])thứ\s+(?:'.$day.'|\d(?!\d))(?:'.self::DAYS_BETWEEN.'(?:'.$day.'|\d(?!\d))'.self::DAYS_END.')*/iu', '/(?<![\p{L}\p{M}])'.$day.'/iu'],
+            // behind a number it is the month of a day where a date says so, or where nothing else follows
+            [self::MONTHS, '/(?:'.self::DAY_OF_MONTH.'|'.$once.'(?!(?<=ngày\s|ngày,\s|những\s|bao\s|theo\s|cùng\s|với\s)tháng\s+năm))tháng\s+\K'.$month.'|(?<='.$number.')tháng\s+\K'.$month.self::DAYS_END.'/iu', null],
+            [self::QUARTERS, '/'.$once.'quý\s+\K'.$words(self::QUARTERS).'/iu', null],
         ];
         $names = [];
         foreach ($patterns as [$values, $pattern, $each]) {
