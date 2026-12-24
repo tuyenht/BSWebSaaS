@@ -61,21 +61,21 @@
              (minus a 16px gutter each side) on any smaller screen — 768, 1280, 1920 all fit
              with no horizontal overflow. Below 600px (design 13, phones) it fills the screen with
              no gutter, edge or rounding. Inner panes carry their own breakpoints. --}}
-        <div x-trap="! shut" class="flex h-[min(660px,calc(100dvh-2rem))] w-[min(1040px,calc(100vw-2rem))] flex-col overflow-hidden rounded-[14px] border border-border-strong bg-surface text-sm text-text shadow-[0_24px_60px_-22px_rgba(56,65,74,0.4)] max-[599.98px]:h-dvh max-[599.98px]:w-full max-[599.98px]:rounded-none max-[599.98px]:border-0">
+        <div x-trap="! shut" class="flex h-[min(660px,calc(100dvh-2rem))] w-[min(1040px,calc(100vw-2rem))] flex-col overflow-hidden rounded-[14px] border border-border-strong bg-surface text-body text-text shadow-[0_24px_60px_-22px_rgba(56,65,74,0.4)] max-[599.98px]:h-dvh max-[599.98px]:w-full max-[599.98px]:rounded-none max-[599.98px]:border-0">
 
             {{-- Header --}}
             <div class="flex shrink-0 items-center justify-between gap-4 px-5 pb-[9px] pt-[15px]">
-                <div class="flex items-center gap-3">
-                    <div class="flex size-[34px] items-center justify-center rounded-[9px] bg-admin-primary/8">
+                <div class="flex min-w-0 items-center gap-3">
+                    <div class="flex size-[34px] shrink-0 items-center justify-center rounded-[9px] bg-admin-primary/8">
                         <x-bs-admin::icon name="ri-image-add" class="size-[19px] text-accent" />
                     </div>
                     <div class="flex flex-col gap-px">
-                        <span class="text-[15.5px] font-semibold leading-tight text-heading">{{ __('media.picker_title') }}</span>
-                        <span class="text-xs text-text-muted">{{ $canUpload ? __('media.picker_subtitle') : __('media.picker_subtitle_library') }}</span>
+                        <span class="text-lead font-semibold leading-tight text-heading">{{ __('media.picker_title') }}</span>
+                        <span class="text-caption text-text-muted">{{ $canUpload ? __('media.picker_subtitle') : __('media.picker_subtitle_library') }}</span>
                     </div>
                 </div>
                 <button type="button" x-on:click="close()" title="{{ __('admin.dismiss') }}"
-                        class="hit-area flex size-control items-center justify-center rounded-lg bg-surface-hover text-text-muted transition-colors hover:text-text">
+                        class="hit-area flex size-control shrink-0 items-center justify-center rounded-lg bg-surface-hover text-text-muted transition-colors hover:text-text">
                     <x-bs-admin::icon name="ri-close" class="size-[17px]" />
                 </button>
             </div>
@@ -84,15 +84,15 @@
             @if ($canUpload)
             <div class="flex shrink-0 gap-6 overflow-x-auto border-b border-border-strong bg-surface px-5">
                 <button type="button" wire:click="setPickerTab('upload')"
-                        class="inline-flex shrink-0 items-center gap-2 whitespace-nowrap px-1 py-3 text-[13.5px] {{ $pickerTab === 'upload' ? 'font-semibold text-accent shadow-[inset_0_-2.5px_0_var(--color-admin-primary)]' : 'font-medium text-body-muted' }}">
+                        class="inline-flex shrink-0 items-center gap-2 whitespace-nowrap px-1 py-3 text-body {{ $pickerTab === 'upload' ? 'font-semibold text-accent shadow-[inset_0_-2.5px_0_var(--color-admin-primary)]' : 'font-medium text-body-muted' }}">
                     <x-bs-admin::icon name="ri-upload-2" class="size-4 {{ $pickerTab === 'upload' ? 'text-accent' : 'text-body-muted' }}" />
                     {{ __('media.picker_tab_upload') }}
                 </button>
                 <button type="button" wire:click="setPickerTab('library')"
-                        class="inline-flex shrink-0 items-center gap-2 whitespace-nowrap px-1 py-3 text-[13.5px] {{ $pickerTab === 'library' ? 'font-semibold text-accent shadow-[inset_0_-2.5px_0_var(--color-admin-primary)]' : 'font-medium text-body-muted' }}">
+                        class="inline-flex shrink-0 items-center gap-2 whitespace-nowrap px-1 py-3 text-body {{ $pickerTab === 'library' ? 'font-semibold text-accent shadow-[inset_0_-2.5px_0_var(--color-admin-primary)]' : 'font-medium text-body-muted' }}">
                     <x-bs-admin::icon name="ri-image-2" class="size-4 {{ $pickerTab === 'library' ? 'text-accent' : 'text-body-muted' }}" />
                     {{ __('media.picker_tab_library') }}
-                    <span class="rounded-[10px] px-[7px] py-px text-[10.5px] font-semibold {{ $pickerTab === 'library' ? 'bg-admin-primary/8 text-accent' : 'bg-surface-hover text-body-muted' }}">{{ $mp['total'] }}</span>
+                    <span class="rounded-[10px] px-[7px] py-px text-caption font-semibold {{ $pickerTab === 'library' ? 'bg-admin-primary/8 text-accent' : 'bg-surface-hover text-body-muted' }}">{{ $mp['total'] }}</span>
                 </button>
             </div>
             @endif
@@ -125,9 +125,9 @@
             @php($pickCount = $urlPick ? 1 : count($pickerSelected))
             @if ($pickerTab === 'library' && $pickerTrash)
                 <div class="flex shrink-0 items-center gap-3.5 border-t border-border bg-surface px-[18px] py-3">
-                    <span class="min-w-0 flex-1 text-[12.5px] text-body-muted">{{ __('media.picker_trash_footer_hint') }}</span>
+                    <span class="min-w-0 flex-1 text-small text-body-muted">{{ __('media.picker_trash_footer_hint') }}</span>
                     <button type="button" x-on:click="close()"
-                            class="shrink-0 rounded-lg border border-border-strong bg-surface px-4 py-[9px] text-[13px] font-medium text-body-text">{{ __('media.picker_cancel') }}</button>
+                            class="shrink-0 rounded-lg border border-border-strong bg-surface px-4 py-[9px] text-small font-medium text-body-text">{{ __('media.picker_cancel') }}</button>
                 </div>
             @else
             {{-- Below 600px (design 13): what is chosen (or the note) takes its own line, the reminder the
@@ -141,7 +141,7 @@
                         <span class="size-8 overflow-hidden rounded-[7px] border-2 border-white shadow-sm">
                             <img src="{{ $pickerUrlPreview['url'] }}" alt="" class="size-full object-cover" onerror="this.style.display='none'">
                         </span>
-                        <span class="text-[12.5px] text-body-muted">{{ __('media.picker_footer_selected', ['count' => 1]) }}</span>
+                        <span class="text-small text-body-muted">{{ __('media.picker_footer_selected', ['count' => 1]) }}</span>
                     </div>
                 @elseif ($pickerSelected !== [])
                     <div class="flex min-w-0 flex-1 items-center gap-2.5 max-[599.98px]:order-[-2] max-[599.98px]:basis-full">
@@ -153,19 +153,19 @@
                                 </span>
                             @endforeach
                         </div>
-                        <span class="text-[12.5px] text-body-muted">{{ __('media.picker_footer_selected', ['count' => count($pickerSelected)]) }}</span>
+                        <span class="text-small text-body-muted">{{ __('media.picker_footer_selected', ['count' => count($pickerSelected)]) }}</span>
                     </div>
                 @else
-                    <span class="min-w-0 flex-1 text-[12.5px] text-text-muted max-[599.98px]:order-[-2] max-[599.98px]:basis-full">{{ $words['note'] ?? __('media.picker_footer_hint') }}</span>
+                    <span class="min-w-0 flex-1 text-small text-text-muted max-[599.98px]:order-[-2] max-[599.98px]:basis-full">{{ $words['note'] ?? __('media.picker_footer_hint') }}</span>
                 @endif
                 <button type="button" x-on:click="close()"
-                        class="shrink-0 rounded-lg border border-border-strong bg-surface px-4 py-[9px] text-[13px] font-medium text-text max-[599.98px]:min-h-control max-[599.98px]:min-w-fit max-[599.98px]:flex-[1_1_0]">{{ __('media.picker_cancel') }}</button>
+                        class="shrink-0 rounded-lg border border-border-strong bg-surface px-4 py-[9px] text-small font-medium text-text max-[599.98px]:min-h-control max-[599.98px]:min-w-fit max-[599.98px]:flex-[1_1_0]">{{ __('media.picker_cancel') }}</button>
                 @if ($pickCount === 0)
-                    <span id="mp-ihint" role="status" aria-live="polite" class="absolute size-px overflow-hidden" x-bind:class="hint ? 'static! size-auto! overflow-visible! max-[599.98px]:order-[-1] max-[599.98px]:basis-full' : ''"><span x-show="hint" x-cloak class="inline-flex items-center gap-1.5 text-[12.5px] font-semibold leading-normal text-warning-text"><x-bs-admin::icon name="ri-information" class="size-ic shrink-0" />{{ __('media.picker_pick_first') }}</span></span>
+                    <span id="mp-ihint" role="status" aria-live="polite" class="absolute size-px overflow-hidden" x-bind:class="hint ? 'static! size-auto! overflow-visible! max-[599.98px]:order-[-1] max-[599.98px]:basis-full' : ''"><span x-show="hint" x-cloak class="inline-flex items-center gap-1.5 text-small font-semibold leading-normal text-warning-text"><x-bs-admin::icon name="ri-information" class="size-ic shrink-0" />{{ __('media.picker_pick_first') }}</span></span>
                 @endif
                 <button type="button"
                         @if ($pickCount === 0) x-on:click="hint = true" x-bind:aria-describedby="hint ? 'mp-ihint' : null" @else wire:click="insertPicked" @endif
-                        class="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border px-[18px] py-[9px] text-[13px] font-semibold max-[599.98px]:min-h-control max-[599.98px]:min-w-fit max-[599.98px]:flex-[1_1_0] {{ $pickCount === 0 ? 'border-primary-text bg-surface text-primary-text hover:bg-primary-text/8' : 'border-primary bg-primary text-white' }}">
+                        class="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border px-[18px] py-[9px] text-small font-semibold max-[599.98px]:min-h-control max-[599.98px]:min-w-fit max-[599.98px]:flex-[1_1_0] {{ $pickCount === 0 ? 'border-primary-text bg-surface text-primary-text hover:bg-primary-text/8' : 'border-primary bg-primary text-white' }}">
                     <x-bs-admin::icon name="ri-check" class="size-[15px]" />
                     {{ $imagePickerMode === 'gallery' && $pickCount > 1
                         ? __('media.picker_insert_count', ['count' => $pickCount])
