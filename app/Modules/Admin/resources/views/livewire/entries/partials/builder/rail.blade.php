@@ -66,9 +66,9 @@
             @foreach ($groups as $group)
                 <div x-data="{ fold: false }" x-show="hits(@js($group['types'])) > 0">
                     <button type="button" class="pb-libgrp" x-on:click="fold = ! fold" x-bind:aria-expanded="fold ? 'false' : 'true'" aria-expanded="true" aria-controls="pb-grp-{{ $group['key'] }}">
-                        <x-bs-admin::icon name="ri-arrow-down-s" class="size-4 shrink-0 transition-transform" x-bind:class="fold && '-rotate-90'" />
                         <span>{{ $group['label'] }}</span>
-                        <span class="pb-libgrp__n" x-text="hits(@js($group['types']))">{{ count($group['types']) }}</span>
+                        <span class="pb-libgrp__n">· <span x-text="hits(@js($group['types']))">{{ count($group['types']) }}</span></span>
+                        <x-bs-admin::icon name="ri-arrow-down-s" class="ms-auto size-4 shrink-0 transition-transform" x-bind:class="fold && '-rotate-90'" />
                     </button>
                     <ul class="pb-items" id="pb-grp-{{ $group['key'] }}" x-show="! fold">
                         @foreach ($group['types'] as $type)
