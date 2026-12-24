@@ -490,7 +490,7 @@ it('refuses two languages that fit one by one and not together, calling nothing'
         expect($c->get('aiBar')['why'])->toBe(__('form_builder.ai.short', ['words' => $en + $ja, 'left' => max($en, $ja)]));
         $plan = faiReturned($c->call('aiTranslatePlan', ['en', 'ja']));
         expect($plan['ok'])->toBeFalse()
-            ->and($plan['message'])->toBe(__('entries.ai.err_quota', ['words' => $en + $ja, 'left' => max($en, $ja)]))
+            ->and($plan['message'])->toBe(__('entries.ai.err_quota_month', ['words' => $en + $ja, 'left' => max($en, $ja)]))
             ->and(faiReturned(faiOpen($member, $form)->call('aiTranslatePlan', ['en']))['ok'])->toBeTrue()
             ->and(faiReturned(faiOpen($member, $form)->call('aiTranslatePlan', ['ja']))['ok'])->toBeTrue()
             ->and(faiUsed())->toBe(0);

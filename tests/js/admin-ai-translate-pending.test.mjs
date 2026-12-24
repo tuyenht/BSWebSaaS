@@ -12,7 +12,7 @@ const end = view.indexOf('}" @endif>', start);
 assert.ok(start > 0 && end > start, 'the run\'s x-data literal is in the editor view');
 const literal = view.slice(start + 'x-data="'.length, end + 1).replace(/\{\{\s*Js::from\([\s\S]*?\)\s*\}\},\n/, '{{BAR}},\n');
 const make = (many) => {
-    const bar = JSON.stringify({ targets: ['en', 'ja'], names: { en: 'Tiếng Anh', ja: 'Tiếng Nhật' }, label: 'Dịch', many, job: { startOne: 's', startMany: 's', failed: 'f', unitOne: 'u', unitMany: ':words', cancelNone: 'c', cancelSome: 'c', doneMany: 'd', close: 'Đóng' } });
+    const bar = JSON.stringify({ targets: ['en', 'ja'], names: { en: 'Tiếng Anh', ja: 'Tiếng Nhật' }, label: 'Dịch', many, job: { startOne: 's', startMany: 's', failed: 'f', unitOne: 'u', unitMany: ':words', cancelNone: 'c', cancelSome: 'c', doneMany: 'd' }, close: 'Đóng' });
     return (wire, dispatch = () => {}) => new Function('$wire', '$dispatch', `return ${literal.replace('{{BAR}}', bar)}`)(wire, dispatch);
 };
 

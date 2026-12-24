@@ -197,9 +197,9 @@ final readonly class AiTranslationRun
             return self::refusePlan(reset($held));
         }
         $total = array_sum($words);
-        $left = $this->quota->state()['left'];
-        if ($total > $left) {
-            return self::refusePlan(__('entries.ai.err_quota', ['words' => self::number($total), 'left' => self::number($left)]));
+        $state = $this->quota->state();
+        if ($total > $state['left']) {
+            return self::refusePlan(AiWordsShort::tooFew($total, $state));
         }
 
         return ['ok' => true, 'tone' => 'ok', 'message' => '', 'codes' => array_map(strval(...), array_keys($words)), 'words' => max($words),
