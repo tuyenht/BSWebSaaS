@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fit, fold, followSort, formsKeeper, freshFrame, history, insPick, itemOf, keptDevice, makeNonce, markHint, markItem, matchField, moved, pacer, pageCode, rankTemplates, record, schemeTip, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+import { askFor, blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fill, fit, fold, followSort, formsKeeper, freshFrame, history, insPick, itemOf, keptDevice, lostKey, makeNonce, markHint, markItem, matchField, moved, pacer, pageCode, rankTemplates, record, schemeTip, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+
 
 const ORIGIN = 'https://admin.example.test';
 const shownWin = { name: 'shown' };
@@ -180,6 +181,7 @@ test('reads a written body with nothing to see as empty', () => {
 // posts to the editor is collected; `tell` sends it a message as the editor would (or as anyone else
 // would, with its options).
 let runs = 0;
+await import('../../resources/js/sf-builder-type.js'); // read once here, so no test ends while its page still loads it
 const GLOBALS = ['window', 'document', 'HTMLElement', 'Element', 'MutationObserver', 'requestAnimationFrame'];
 async function bridge(t, marks, { empty = [], html = null } = {}) {
     const nonce = 'b'.repeat(32);
@@ -199,7 +201,8 @@ async function bridge(t, marks, { empty = [], html = null } = {}) {
     for (const name of GLOBALS) {
         globalThis[name] = name === 'window' ? w : name === 'document' ? w.document : w[name];
     }
-    t.after(() => {
+    t.after(async () => {
+        await new Promise((r) => setTimeout(r));
         for (const name of GLOBALS) {
             delete globalThis[name];
         }
@@ -413,6 +416,25 @@ test('the frame leaves room for «Thêm khối vào cuối trang» right after t
     assert.equal(gap.inert, true);
 });
 
+test('a block hidden from visitors is veiled with a pill saying so, its own button still choosing it and naming it hidden', async (t) => {
+    const { sent, w, doc, tell } = await bridge(t, [], { html: '<section data-pb-i="0">a</section><section data-pb-i="1" data-pb-hidden>b</section><div data-pb-i="2" data-pb-empty="draft" data-pb-hidden></div>' });
+    tell({ type: 'init', names: ['A', 'Giá $& $1', 'C'], say: { ...SAY, off: 'Đã ẩn — khách không thấy khối này' } });
+    await new Promise((r) => w.setTimeout(r, 60));
+    const pick = (i) => doc.querySelector(`.pbx-pick[data-i="${i}"]`);
+    assert.equal(pick(0).querySelector('.pbx-off'), null, 'a block visitors get has no pill');
+    assert.equal(pick(0).classList.contains('pbx-pick--off'), false);
+    assert.equal(pick(0).getAttribute('aria-label'), 'Chọn khối A');
+    assert.equal(pick(1).classList.contains('pbx-pick--off'), true);
+    assert.equal(pick(1).querySelectorAll('.pbx-off').length, 1);
+    assert.equal(pick(1).querySelector('.pbx-off').textContent, 'Đã ẩn — khách không thấy khối này');
+    assert.equal(pick(1).querySelector('.pbx-off').getAttribute('aria-hidden'), 'true');
+    assert.equal(pick(1).getAttribute('aria-label'), 'Chọn khối Giá $& $1 · Đã ẩn — khách không thấy khối này');
+    assert.equal(pick(2).classList.contains('pbx-pick--off'), true, 'a hidden shared block that shows nothing too');
+    // a press on the pill is a press on the block
+    pick(1).querySelector('.pbx-off').dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
+    assert.equal(sent.at(-1).m.i, 1);
+});
+
 test('the room goes after a shared block’s wrapper, at the level of the first block', async (t) => {
     const { doc } = await bridge(t, [], { html: '<main><section data-pb-i="0">a</section><div class="shared"><section data-pb-i="1">b</section><section data-pb-i="1">c</section></div></main><footer>f</footer>' });
     const gap = doc.querySelector('.pbx-gap');
@@ -553,7 +575,7 @@ test('ranks by the whole search in the name, then words starting a word, then wo
 });
 
 test('closes the dialog when the editor inserted the template, keeps it open with the reason when not', async () => {
-    const cfg = { rows: libRows(), say: { none: 'none :q', hits: ':n', going: 'going', failed: 'failed' } };
+    const cfg = { rows: libRows(), say: { none: 'none :q', hits: ':n', going: 'going', call_lost: 'LOST', call_error: 'ERROR', err_403: 'E403', err_404: 'E404', err_419: 'E419' } };
     const part = tplPick(cfg);
     part.$watch = () => {};
     part.$wire = { applyPageTemplate: async () => ({ at: 3 }) };
@@ -568,10 +590,143 @@ test('closes the dialog when the editor inserted the template, keeps it open wit
     assert.equal(part.error, 'Ảnh trong Thùng rác');
     assert.equal(part.live(), 'Ảnh trong Thùng rác');
 
-    part.$wire = { applyPageTemplate: async () => { throw new Error('offline'); } };
+    // a call that did not come back says why in the builder's own words, never the box's title again
+    for (const [err, said] of [[new Error('offline'), 'LOST'], [{ status: 0 }, 'LOST'], [{ status: 500 }, 'ERROR'], [{ status: 403 }, 'E403'], [{ status: 404 }, 'E404'], [{ status: 419 }, 'E419'], [undefined, 'LOST']]) {
+        part.$wire = { applyPageTemplate: async () => { throw err; } };
+        await part.apply(keyOf('Nha khoa'));
+        assert.equal(part.error, said);
+        assert.equal(part.live(), said);
+        assert.equal(part.busy, null);
+        assert.equal(part.tp, true);
+    }
+    // answered with nothing it can read
+    part.$wire = { applyPageTemplate: async () => null };
     await part.apply(keyOf('Nha khoa'));
-    assert.equal(part.error, 'failed');
+    assert.equal(part.error, 'ERROR');
+});
+
+test('names the words for a call that did not come back by its status', () => {
+    assert.deepEqual([null, undefined, 'x', {}, { status: 0 }, { status: '500' }, { status: 403 }, { status: 404 }, { status: 419 }, { status: 422 }, { status: 500 }].map(lostKey),
+        ['call_lost', 'call_lost', 'call_lost', 'call_lost', 'call_lost', 'call_lost', 'err_403', 'err_404', 'err_419', 'call_error', 'call_error']);
+});
+
+test('fills a sentence in one pass, a name holding a placeholder staying as written', () => {
+    assert.equal(fill('Áp mẫu “:name” cho trang :page?', { name: 'Spa :n', page: 'Giới thiệu' }), 'Áp mẫu “Spa :n” cho trang Giới thiệu?');
+    assert.equal(fill('Trang đang có :n khối, mẫu có :m khối; :n khối cũ', { n: 4, m: 9 }), 'Trang đang có 4 khối, mẫu có 9 khối; 4 khối cũ');
+    assert.equal(fill(':max khối', { n: 1 }), ':max khối');
+    assert.deepEqual(askFor('template:spa', { n: 2, m: 7, name: 'Spa', page: 'Trang chủ', v: 4 }, { ask_title: ':name → :page', ask_text: ':n / :m', ask_text_some: ':n / các', ask_replace: 'Thay :n' }),
+        { key: 'template:spa', v: 4, n: 2, title: 'Spa → Trang chủ', text: '2 / 7', ok: 'Thay 2', danger: true });
+});
+
+test('says «các khối» when the template\'s count is not known, never «0 khối»', () => {
+    const say = { ask_title: ':name', ask_text: 'đặt :m khối của mẫu', ask_text_some: 'đặt các khối của mẫu', ask_replace: 'Thay :n' };
+    for (const m of [0, undefined, null, -1, 1.5, '3']) {
+        const q = askFor('k', { n: 2, m, name: 'x', page: 'y', v: 1 }, say);
+        assert.equal(q.text, 'đặt các khối của mẫu', `m = ${m}`);
+    }
+    assert.equal(askFor('k', { n: 2, m: 3, name: 'x', page: 'y' }, say).text, 'đặt 3 khối của mẫu');
+    assert.equal(askFor('k', { n: 2, m: 3, name: 'x', page: 'y' }, say).v, null, 'no version given: none kept');
+
+    // a page that could not be brought back: the sentence without «Hoàn tác», the editor's reason
+    const words = { ...say, ask_text_big: 'không hoàn tác được :m' };
+    const stays = askFor('k', { n: 2, m: 3, name: 'x', page: 'y', v: 1, why: 'lớn quá', both: true }, words);
+    assert.deepEqual([stays.why, stays.both, stays.text], ['lớn quá', true, 'không hoàn tác được 3']);
+    assert.equal(askFor('k', { n: 2, m: 3, name: 'x', page: 'y', v: 1, why: 'lớn quá' }, words).both, false);
+    assert.equal('why' in askFor('k', { n: 2, m: 3, name: 'x', page: 'y', v: 1 }, say), false);
+});
+
+test('sends no answer the question has turned off: never «Thay toàn bộ», «Thêm vào cuối trang» only when it can go', () => {
+    const part = tplPick({ rows: libRows(), say: {} });
+    const sent = [];
+    part.apply = (key, mode, v) => sent.push([key, mode, v]);
+    part.ask = { key: 'k', v: 1, why: 'lớn quá', both: true };
+    part.choose('replace');
+    part.choose('append');
+    assert.deepEqual(sent, []);
+    part.ask = { key: 'k', v: 1, why: 'có khối lạ', both: false };
+    part.choose('replace');
+    part.choose('append');
+    assert.deepEqual(sent, [['k', 'append', 1]]);
+});
+
+// A page that has blocks: the editor answers with the question; it takes the dialog's place, once the
+// dialog is closed; «Huỷ» sends nothing, each answer sends the template again with its mode.
+test('asks on a page that has blocks: Huỷ sends nothing, each answer sends its mode, a refusal stays in the question', async (t) => {
+    const heard = [];
+    globalThis.window = new EventTarget();
+    window.addEventListener('bs-ins-done', (e) => heard.push(e.detail.at));
+    t.after(() => delete globalThis.window);
+    const cfg = { rows: libRows(), say: { none: 'none :q', hits: ':n', going: 'going', call_lost: 'LOST', ask_title: 'Áp “:name” cho trang :page?', ask_text: 'Có :n khối, mẫu :m khối', ask_text_some: 'Có :n khối, các khối', ask_replace: 'Thay toàn bộ :n khối', ask_stale: 'Trang vừa thay đổi, nay có :n khối.' } };
+    const part = tplPick(cfg);
+    part.$watch = () => {};
+    const order = [];
+    part.$nextTick = async () => order.push(['tick', part.tp, part.ask]);
+    const calls = [];
+    let answer = { ask: { n: 3, m: 9, name: 'Nha khoa', page: 'Dịch vụ', v: 7 } };
+    part.$wire = { applyPageTemplate: async (k, mode, v) => (calls.push([k, mode, v]), answer) };
+    const key = keyOf('Nha khoa');
+
+    part.open();
+    await part.apply(key);
+    assert.deepEqual(calls, [[key, null, null]]);
+    assert.equal(part.tp, false);
+    assert.deepEqual(order, [['tick', false, null]], 'the dialog closes first, the question comes after');
+    assert.deepEqual(part.ask, { key, v: 7, n: 3, title: 'Áp “Nha khoa” cho trang Dịch vụ?', text: 'Có 3 khối, mẫu 9 khối', ok: 'Thay toàn bộ 3 khối', danger: true, stale: '' });
+
+    part.cancelAsk();
+    assert.equal(part.ask, null);
+    assert.equal(calls.length, 1, '«Huỷ» sends nothing');
+    assert.equal(await part.choose('replace'), undefined, 'no question, no answer');
+    assert.equal(calls.length, 1);
+
+    part.open();
+    await part.apply(key);
+    answer = { at: 0 };
+    await part.choose('replace');
+    assert.deepEqual(calls.at(-1), [key, 'replace', 7], 'the answer names the version it was asked on');
+    assert.equal(part.ask, null);
+    assert.equal(part.tp, false);
+    assert.deepEqual(heard, [null], 'the builder hears that every block was replaced');
+
+    answer = { ask: { n: 1, m: 2, name: 'x', page: 'y', v: 2 } };
+    part.open();
+    await part.apply(key);
+    answer = { error: 'Trang chứa tối đa 256 KB' };
+    await part.choose('append');
+    assert.deepEqual(calls.at(-1), [key, 'append', 2]);
+    assert.notEqual(part.ask, null, 'a refusal stays in the question');
+    assert.equal(part.error, 'Trang chứa tối đa 256 KB');
+    assert.deepEqual(heard, [null], 'nothing heard for a refusal');
+
+    // an answer while the first is on its way: one call; «Huỷ» waits for it
+    let release;
+    part.$wire.applyPageTemplate = (k, mode, v) => (calls.push([k, mode, v]), new Promise((go) => { release = go; }));
+    const n = calls.length;
+    const first = part.choose('append');
+    part.choose('replace');
+    part.cancelAsk();
+    assert.equal(calls.length, n + 1);
+    assert.notEqual(part.ask, null);
+    release({ at: 1 });
+    await first;
+    assert.equal(part.ask, null);
     assert.equal(part.busy, null);
+    assert.deepEqual(heard, [null, null], 'after blocks added at the end no block is chosen either');
+
+    // the page changed since the question: the editor asks again; the question shows the blocks it has
+    // now, says the page changed, and the next answer names the new version
+    const sent = [];
+    part.$wire.applyPageTemplate = async (k, mode, v) => (sent.push([k, mode, v]), { ask: { n: 6, m: 9, name: 'Nha khoa', page: 'Dịch vụ', v: 9 } });
+    part.ask = askFor(key, { n: 3, m: 9, name: 'Nha khoa', page: 'Dịch vụ', v: 7 }, cfg.say);
+    await part.choose('replace');
+    assert.deepEqual(sent, [[key, 'replace', 7]]);
+    assert.deepEqual(part.ask, { key, v: 9, n: 6, title: 'Áp “Nha khoa” cho trang Dịch vụ?', text: 'Có 6 khối, mẫu 9 khối', ok: 'Thay toàn bộ 6 khối', danger: true, stale: 'Trang vừa thay đổi, nay có 6 khối.' });
+    assert.equal(part.error, part.ask.stale, 'said on its own, not as a failure');
+    assert.equal(part.busy, null);
+    part.$wire.applyPageTemplate = async (k, mode, v) => (sent.push([k, mode, v]), { at: 0 });
+    await part.choose('replace');
+    assert.deepEqual(sent.at(-1), [key, 'replace', 9]);
+    assert.equal(part.ask, null);
 });
 
 // «Chọn khối để chèn» (builder/insert): everything goes in at the place it was opened for; the builder
@@ -976,6 +1131,53 @@ function undoRig(t) {
 
     return { b, calls, land };
 }
+
+test('a template added at the end leaves no block chosen, and «Hoàn tác» brings back the choice', async (t) => {
+    const { b, land } = undoRig(t);
+    b.open = true;
+    b.sel = 1;
+    b.hist.now.sel = 1;
+    b.committing = () => {};
+    land(() => {
+        b.$wire.blocks = [...b.$wire.blocks, { type: 'faq', props: {} }];
+    });
+    b.placed({ detail: { at: null }, preventDefault: () => {} });
+    assert.equal(b.sel, null);
+    assert.equal(b.count, 3);
+
+    assert.equal(await b.step(-1), true);
+    assert.equal(b.$wire.blocks.length, 2);
+    assert.equal(b.sel, 1);
+});
+
+test('a template in place of every block is a step of its own, leaves none chosen, and «Hoàn tác» brings back the layout with its choice', async (t) => {
+    const { b, land } = undoRig(t);
+    const first = JSON.stringify(b.$wire.blocks);
+    b.open = true;
+    b.sel = 1;
+    b.hist.now.sel = 1; // what the watcher of the choice keeps
+    b.committing = () => {}; // the dialog tells the builder before the landed update is read
+    land(() => {
+        b.$wire.blocks = [{ type: 'process', props: {} }, { type: 'faq', props: {} }, { type: 'form', props: {} }];
+    });
+    let kept = true;
+    b.placed({ detail: { at: null }, preventDefault: () => (kept = false) });
+    assert.equal(kept, false);
+    assert.equal(b.sel, null, 'the block chosen before is gone');
+    assert.equal(b.refocus, null);
+    assert.equal(b.count, 3);
+    assert.equal(b.hist.past.length, 1);
+    assert.equal(b.hist.past[0].sel, 1, 'the step before keeps its own choice');
+
+    b.placed({ detail: { at: 2 }, preventDefault: () => {} });
+    assert.equal(b.sel, 2, 'a block put at a place is chosen');
+    b.placed({ detail: {}, preventDefault: () => {} });
+    assert.equal(b.sel, 2, 'no place named: nothing changes');
+
+    assert.equal(await b.step(-1), true);
+    assert.equal(JSON.stringify(b.$wire.blocks), first);
+    assert.equal(b.sel, 1);
+});
 
 test('a delete asks nothing, says «Đã xóa khối “…”» with «Hoàn tác», and that puts the block back', async (t) => {
     const { b, calls } = undoRig(t);
@@ -1403,6 +1605,53 @@ test('the focus a block going in left for the next page is not taken back once t
     assert.equal(focuses().length, 1);
 });
 
+test('«Ẩn / hiện với khách» sends the state wanted once, keeps the block chosen and the focus on its button', async (t) => {
+    const { b, doc, el } = liveBuilder(t);
+    const barHide = el('barHide');
+    b.$refs.bar = { querySelector: (s) => (s === '[data-pb-bar-hide]' ? barHide : null), contains: () => false };
+    b.$refs.hid = { dataset: { pbHiddenAt: '[1]', pbSharedAt: '[1,2]', pbSay: 'Đã ẩn' } };
+    b.$refs.live.dataset.pbNames = '["A","B","C","D"]';
+    b.readNames();
+    assert.deepEqual([0, 1, 2].map((i) => b.isHidden(i)), [false, true, false]);
+    assert.deepEqual([0, 1, 2, null].map((i) => b.canHide(i)), [true, true, false, false], 'not for a shared block’s place, unless it is hidden');
+
+    const calls = [];
+    let answer;
+    b.sel = 0;
+    b.$wire = { hideBlock: (i, off) => { calls.push([i, off]); doc.activeElement = doc.body; return new Promise((r) => { answer = r; }); } };
+    doc.activeElement = barHide;
+    const first = b.hide(0, true, true);
+    const second = b.hide(0, true, true);
+    await second;
+    while (!answer) {
+        await Promise.resolve();
+    }
+    answer();
+    await first;
+    assert.deepEqual(calls, [[0, true]], 'a second press while the first is out does nothing');
+    assert.equal(b.sel, 0);
+    assert.equal(b.busy, false);
+    assert.equal(doc.activeElement, barHide);
+
+    await b.hide(null, true);
+    assert.equal(calls.length, 1, 'no block chosen: nothing');
+
+    // a broken list from the server hides nothing
+    b.$refs.hid = { dataset: { pbHiddenAt: '{"a":1' } };
+    b.readNames();
+    assert.equal(b.isHidden(1), false);
+});
+
+test('a call that fails while hiding a block is said, and the builder goes on', async (t) => {
+    const { b } = liveBuilder(t);
+    const said = [];
+    b.lost = (err) => said.push(err.status);
+    b.$wire = { hideBlock: async () => { throw Object.assign(new Error('x'), { status: 419 }); } };
+    await b.hide(0, true);
+    assert.deepEqual(said, [419]);
+    assert.equal(b.busy, false);
+});
+
 test('«Nhân bản» gives the focus back to the button pressed, which was disabled while the copy was made', async (t) => {
     const { b, doc, el } = liveBuilder(t);
     const barDup = el('barDup');
@@ -1666,6 +1915,7 @@ test('a step or a delete whose call did not come back says so in plain words; a 
     // refused because the page changed meanwhile (another change landed first): a redo says it could not
     // be redone, an undo that it could not be undone
     b.$wire.restoreLayout = async () => {
+        b.$wire.blocks = [...b.$wire.blocks, { type: 'faq', props: {} }];
         b.$wire.layoutVersion++;
 
         return null;
@@ -2924,8 +3174,9 @@ test('how far the toolbar reaches is not measured while no block is chosen, nor 
     assert.equal(b.barOver(), 0);
     b.sel = 1;
     b.hello(false);
-    assert.equal(told.at(-1).over, 0);
+    const over = () => told.findLast((m) => m.type === 'select').over;
+    assert.equal(over(), 0);
     assert.equal(reads, 0);
     b.hello(true);
-    assert.equal(told.at(-1).over, 40);
+    assert.equal(over(), 40);
 });

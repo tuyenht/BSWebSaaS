@@ -195,6 +195,18 @@ Schedule::command('page-views:prune')->daily()->withoutOverlapping(720);
 // record points at any more (consent_records, consent_notices).
 Schedule::command('consent:prune')->dailyAt('03:45')->timezone('UTC')->withoutOverlapping(720);
 
+// One mail to the platform's staff about the abuse reports of the days before that had no mail of their
+// own (abuse_reports.is_mailed); none when there is nothing to tell. After the morning summary.
+Schedule::command('abuse-reports:digest')
+    ->dailyAt('08:35')
+    ->timezone(Cast::string(config('monitoring.timezone'), 'Asia/Ho_Chi_Minh'))
+    ->withoutOverlapping(720)
+    ->onOneServer();
+
+// Retention: the abuse reports about free-trial websites are kept 12 months (abuse_reports). On one
+// machine a night, should the scheduler ever run on several.
+Schedule::command('abuse-reports:purge')->dailyAt('03:25')->timezone('UTC')->withoutOverlapping(720)->onOneServer();
+
 // Retention: in-app notifications are kept 90 days (site_notifications).
 Schedule::command('notifications:prune')->daily()->withoutOverlapping(720);
 // The same 90 days for the platform console's own notices (platform_notifications).
@@ -248,6 +260,10 @@ Schedule::command('mail:prune')->dailyAt('03:35')->timezone('UTC')->withoutOverl
 // The AI usage log is one table per month (UTC), kept 13 months: same pair as the mail log.
 Schedule::command('ai:usage-months')->dailyAt('03:10')->timezone('UTC')->withoutOverlapping(720);
 Schedule::command('ai:usage-prune')->dailyAt('03:40')->timezone('UTC')->withoutOverlapping(720);
+
+// Tokens and one-time codes of outside applications (MCP) go a week after they end; an access token stays
+// while its renewal still works. Never with --revoked: a used renewal's row is how a second use is noticed.
+Schedule::command('passport:purge --expired')->dailyAt('03:20')->timezone('UTC')->withoutOverlapping(720);
 
 // Retention: a request to undo a sign-in email change is kept 7 days after it expired, then removed
 // (email_change_reversals holds email addresses).

@@ -97,7 +97,11 @@ use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Mcp\Http\Controllers\AuthorizeController;
+use App\Modules\Mcp\Http\Middleware\ConsentHeaders;
+use App\Modules\Mcp\Http\Middleware\RequireConnectionsOn;
 use App\Modules\Media\Http\Controllers\MediaUploadController;
+use App\Modules\Signup\Http\Controllers\AbuseReportController;
 use App\Modules\Signup\Http\Controllers\GoogleSignupController;
 use App\Modules\Signup\Http\Controllers\SignupController;
 use App\Modules\Signup\Http\Controllers\SignupHandoffController;
@@ -237,8 +241,20 @@ Route::domain((string) config('tenancy.platform_host'))
 // authenticator app, or an e-mailed code for staff without one); working here also needs the app
 // turned on (owner decision 03/12/2026): without it an operator reaches only the account page and
 // what it uses (RequireConsoleAuthenticator, also on /livewire/update).
+$consoleSignedIn = [AddServerTiming::class, OwnSpeculationRules::class, 'web', KeepFlashOnNavWarm::class, 'auth', 'auth.session', 'platform', SetLocale::class, TrackSignedInDevice::class, RequireConsoleAuthenticator::class];
+
+// A signed-in operator allows an outside application (Claude Code) to work in one website; the other MCP
+// addresses, which the application itself calls, are in App\Modules\Mcp\routes.php. "Not found" while
+// connections are off, before anybody is sent to sign in.
 Route::domain((string) config('tenancy.platform_host'))
-    ->middleware([AddServerTiming::class, OwnSpeculationRules::class, 'web', KeepFlashOnNavWarm::class, 'auth', 'auth.session', 'platform', SetLocale::class, TrackSignedInDevice::class, RequireConsoleAuthenticator::class])
+    ->middleware([ConsentHeaders::class, RequireConnectionsOn::class, ...$consoleSignedIn])
+    ->group(function (): void {
+        Route::get('/mcp/oauth/authorize', [AuthorizeController::class, 'show'])->name('mcp.oauth.authorize');
+        Route::post('/mcp/oauth/authorize', [AuthorizeController::class, 'decide'])->name('mcp.oauth.decide');
+    });
+
+Route::domain((string) config('tenancy.platform_host'))
+    ->middleware($consoleSignedIn)
     ->group(function (): void {
         // Operator tenant management (read-only). `tenants` is GLOBAL (D6) — queried with no
         // tenant context; addressed by ulid (D2, never the raw id).
@@ -330,7 +346,8 @@ Route::domain((string) config('tenancy.platform_host'))
 
 // ── Customer sign-up — its own host (SIGNUP_HOST), NO tenant context, registered only when a host is
 //    set. GuardSignupHost (ahead of the web group's session) answers "not found" for every address on the host
-//    while sign-up is switched off (SIGNUP_ENABLED) and for any route not named signup.…, and gives
+//    while sign-up is switched off (SIGNUP_ENABLED; the page that reports a website stays open) and for
+//    any route not named signup.…, and gives
 //    the host __Host- session and XSRF cookies. Plain server-drawn pages and form posts (no Livewire:
 //    the host keeps the strict storefront CSP, and its guard serves no route but these). ──
 if (($signupHost = SignupHost::host()) !== null) {
@@ -352,7 +369,10 @@ if (($signupHost = SignupHost::host()) !== null) {
                 Route::post('/dang-ky/website', [SignupWebsiteController::class, 'complete'])->name('signup.website');
                 Route::post('/dang-ky/thu-lai', [SignupWebsiteController::class, 'retry'])->name('signup.retry');
                 Route::post('/dang-ky/vao-quan-tri', [SignupWebsiteController::class, 'handoff'])->name('signup.handoff');
+                Route::post('/bao-lam-dung', [AbuseReportController::class, 'send'])->name('signup.report.send');
             });
+            // «Báo lạm dụng» on a free-trial website's footer line (Theme's TrialNotices builds the link)
+            Route::get('/bao-lam-dung', [AbuseReportController::class, 'show'])->name('signup.report');
             // «Đăng xuất» and «Đăng nhập tài khoản khác» on step 4: never refused by the count of posts, it only forgets
             Route::post('/dang-ky/dang-xuat', [SignupWebsiteController::class, 'leave'])->name('signup.leave');
             // back from Google (oauth.callback sends the browser here, with a single-use token or nothing)

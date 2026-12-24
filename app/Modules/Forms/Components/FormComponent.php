@@ -26,6 +26,18 @@ use App\Modules\Theme\Components\SectionProps;
  */
 final class FormComponent implements Component
 {
+    /** The form a block without a key shows. */
+    public const string DEFAULT_KEY = 'contact';
+
+    /** What the id of every form's block starts with. */
+    public const string ID_PREFIX = 'lf-';
+
+    /** The id a form's block prints (sections/form): the key reduced to [a-z0-9_]. */
+    public static function domId(string $key): string
+    {
+        return self::ID_PREFIX.trim((string) preg_replace('/[^a-z0-9]+/', '_', mb_strtolower($key)), '_');
+    }
+
     public function view(): string
     {
         return 'theme::sections.form';
@@ -37,7 +49,7 @@ final class FormComponent implements Component
     public function schema(): array
     {
         return [
-            'form_key' => ['type' => 'text', 'default' => 'contact', 'translate' => false],
+            'form_key' => ['type' => 'text', 'default' => self::DEFAULT_KEY, 'translate' => false],
             // The form's title on this page; empty means the form's own name.
             'heading' => ['type' => 'text'],
             // Optional, opt-in: a line under the heading, and a map that puts the form in a card beside it.
@@ -55,7 +67,7 @@ final class FormComponent implements Component
      */
     public function data(array $props): array
     {
-        $key = is_string($props['form_key'] ?? null) && $props['form_key'] !== '' ? $props['form_key'] : 'contact';
+        $key = is_string($props['form_key'] ?? null) && $props['form_key'] !== '' ? $props['form_key'] : self::DEFAULT_KEY;
 
         $form = Form::query()
             ->where('key', $key)
@@ -83,9 +95,11 @@ final class FormComponent implements Component
                 'is_required' => $field->is_required,
                 'choices' => FormFieldTypes::isChoice($field->type) ? FormFieldTypes::choiceLabels($field, $locale) : [],
                 'placeholder' => $this->localized(Cast::arr($field->options)['placeholder'] ?? null, $locale),
-                // a file field: the input's `accept`, how many files it takes, and its hint's wording
+                // a file field: its kind, the input's `accept`, how many files it takes and how large, and its hint's wording
+                'file_kind' => $field->type === FormFieldTypes::FILE ? FormFieldTypes::fileKind($field) : '',
                 'accept' => $field->type === FormFieldTypes::FILE ? FormFieldTypes::accept(FormFieldTypes::fileKind($field)) : '',
                 'max_files' => $field->type === FormFieldTypes::FILE ? FormFieldTypes::maxFiles($field) : 0,
+                'max_bytes' => $field->type === FormFieldTypes::FILE ? LeadFileStorage::maxBytes() : 0,
                 'file_hint' => $field->type === FormFieldTypes::FILE ? $this->fileHint($field) : '',
                 // a CV field: the months just said, posted back with the lead (CvKeepingPeriod::POSTED)
                 'keep_months' => CvKeepingPeriod::of($field) === null ? null : $cvMonths,
