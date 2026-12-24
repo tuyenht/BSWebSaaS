@@ -28,11 +28,15 @@ final readonly class TextMeasure
     /** The least a sentence has for its length to be part of a rhythm. */
     private const array RHYTHM = [5, 30];
 
-    /** The end of a sentence: a Latin mark before a space, a full-width one anywhere. */
-    private const string SENTENCE_END = '/(?:(?<![.!?…])[.!?…]++[\p{Pe}\p{Pf}"\']*+(?=\s|\z)|[。！？｡]++[\p{Pe}\p{Pf}]*+)\s*+/u';
-
     /** Scripts written without spaces: a phrase may begin and end inside a run of them. */
     private const string UNSPACED = '\p{Han}\p{Hiragana}\p{Katakana}ー';
+
+    /**
+     * The end of a sentence: a Latin mark before a space, a full-width one anywhere, «!» and «?» also between
+     * letters of a script written without spaces.
+     */
+    private const string SENTENCE_END = '/(?:(?<![.!?…])[.!?…]++[\p{Pe}\p{Pf}"\']*+(?=\s|\z)|[。！？｡]++[\p{Pe}\p{Pf}]*+'
+        .'|(?<=['.self::UNSPACED.'])[!?]++[\p{Pe}\p{Pf}]*+(?=[\p{Ps}\p{Pi}]*+['.self::UNSPACED.']))\s*+/u';
 
     public bool $inCharacters;
 
@@ -69,7 +73,12 @@ final readonly class TextMeasure
 
     public function length(string $text): int
     {
-        return $this->inCharacters ? mb_strlen(preg_replace('/\s++/u', '', $text) ?? $text) : PostText::words($text);
+        if (! $this->inCharacters) {
+            return PostText::words($text);
+        }
+        $text = self::composed($text);
+
+        return mb_strlen(preg_replace('/\s++/u', '', $text) ?? $text);
     }
 
     /**
@@ -88,24 +97,37 @@ final readonly class TextMeasure
         return array_values(array_filter($sentences, static fn (string $sentence): bool => preg_match('/[\p{L}\p{N}]/u', $sentence) === 1));
     }
 
+    /** A text as a reader sees it: no invisible format characters, a letter and its marks as one. */
+    public static function composed(string $text): string
+    {
+        $text = mb_scrub($text, 'UTF-8');
+        $text = preg_replace('/\p{Cf}++/u', '', $text) ?? $text;
+        $composed = Normalizer::normalize($text, Normalizer::FORM_C);
+
+        return is_string($composed) ? $composed : $text;
+    }
+
     /** A text for comparison: small letters, one form of every letter and apostrophe, single spaces. */
     public static function plain(string $text): string
     {
-        $text = mb_scrub($text, 'UTF-8');
+        $text = self::composed($text);
         $composed = Normalizer::normalize($text, Normalizer::FORM_KC);
         $text = str_replace(['’', '‘'], "'", mb_strtolower(is_string($composed) ? $composed : $text, 'UTF-8'));
 
         return trim(preg_replace('/\s++/u', ' ', $text) ?? $text);
     }
 
-    /** How often the whole phrase stands in the text, both plain(): never inside a longer word. */
+    /**
+     * How often the whole phrase stands in the text, both plain(): never inside a longer word. Korean writes its
+     * particles onto a word, so a phrase may end before Hangul.
+     */
     public static function times(string $phrase, string $text): int
     {
         if ($phrase === '') {
             return 0;
         }
         $before = preg_match('/\A['.self::UNSPACED.']/u', $phrase) === 1 ? '' : '(?<![\p{L}\p{N}\p{M}](?<!['.self::UNSPACED.']))';
-        $after = preg_match('/['.self::UNSPACED.']\z/u', $phrase) === 1 ? '' : '(?!(?!['.self::UNSPACED.'])[\p{L}\p{N}\p{M}])';
+        $after = preg_match('/['.self::UNSPACED.']\z/u', $phrase) === 1 ? '' : '(?!(?![\p{Hangul}'.self::UNSPACED.'])[\p{L}\p{N}\p{M}])';
 
         return (int) preg_match_all('/'.$before.preg_quote($phrase, '/').$after.'/u', $text);
     }

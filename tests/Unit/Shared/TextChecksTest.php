@@ -205,6 +205,7 @@ it('ends a sentence where a reader does', function (string $text, array $sentenc
     'marks and brackets' => ['Anh nói: “Được!” Rồi đi… Thật?', ['Anh nói: “Được', 'Rồi đi', 'Thật']],
     'a decimal and an address' => ['Dày 3.5 mm. Xem abc.vn/a nhé', ['Dày 3.5 mm', 'Xem abc.vn/a nhé']],
     'full width' => ['速いです。「安い！」と言う？はい', ['速いです', '「安い', 'と言う', 'はい']],
+    'narrow marks in Japanese' => ['安い!早い!うまい?はい', ['安い', '早い', 'うまい', 'はい']],
     'marks alone' => ['... — !!', []],
     'nothing' => ['', []],
 ]);
@@ -302,3 +303,46 @@ it('stays quick on a text of 262,144 bytes', function (string $text): void {
     'prose' => ['Xưởng cơ khí của chúng tôi nhận tiện, phay và hàn theo bản vẽ. '],
     'dots' => ['.'], 'dots and letters' => ['.a'], 'brackets' => ['.)'], 'spaces' => [' '], 'one word' => ['a'], 'full-width stops' => ['。'],
 ]);
+
+it('leaves the keyword of the opening and of one heading when it names the surplus', function (): void {
+    $input = new CheckInput('vi', [checkPassage('Cơ khí và cơ khí.'), checkHeading('Cơ khí')], 'cơ khí');
+
+    expect(checkFound($input, CheckCode::KeywordRepeated))->toEqual([new CheckFinding(CheckCode::KeywordRepeated, 0, ['times' => 3, 'extra' => 1, 'share' => 85.7])]);
+});
+
+it('counts no invisible character and a letter with its marks as one', function (): void {
+    $passages = [checkHeading("cơ\u{200B} khí"), checkPassage("Xưởng cơ kh\u{00AD}í.")];
+    // «ệ» in three code points
+    $title = str_repeat("e\u{0323}\u{0302}", 60);
+
+    expect(checkFound(new CheckInput('vi', $passages, 'cơ khí', seoTitle: $title), CheckCode::KeywordNotInOpening, CheckCode::KeywordNotInHeading, CheckCode::SeoTitleTooLong))->toBe([]);
+});
+
+it('finds a Korean phrase with a particle written onto it', function (): void {
+    $input = new CheckInput('ko', [checkHeading('금속 가공은'), checkPassage('SUS304를 쓰는 금속 가공을 합니다.')], '금속 가공');
+
+    expect(checkFound($input, CheckCode::KeywordNotInOpening, CheckCode::KeywordNotInHeading))->toBe([])
+        ->and(TextMeasure::times('sus304', TextMeasure::plain('SUS304를')))->toBe(1)
+        ->and(TextMeasure::times('art', 'arts'))->toBe(0);
+});
+
+it('reads figures that are written without a digit', function (string $text): void {
+    $found = checkFound(new CheckInput('en', [checkPassage($text)], material: 'Steel.'), CheckCode::FigureWithoutSource);
+
+    expect($found)->toHaveCount(1);
+})->with([
+    'number words' => ['We have thirty workers.'],
+    'a share' => ['It saves a third of the cost.'],
+    'a certificate' => ['We hold HACCP.'],
+    'a claim of one' => ['We are certified.'],
+    'a website' => ['See example.com today.'],
+]);
+
+it('stays quick on many short passages with a material to hold them against', function (): void {
+    $passages = array_fill(0, 32_768, checkPassage('a'));
+    $start = hrtime(true);
+    TextChecks::findings(new CheckInput('vi', $passages, material: 'Bảo hành 24 tháng.'));
+
+    // reading each for figures takes about 17 s
+    expect((hrtime(true) - $start) / 1e9)->toBeLessThan(6.0);
+});

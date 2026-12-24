@@ -8,6 +8,7 @@ use App\Modules\Shared\Ai\Content\PostAnswerReader;
 use App\Modules\Shared\Ai\Content\PostText;
 use App\Modules\Shared\Ai\Writing\PostBlock;
 use App\Modules\Shared\Ai\Writing\PostBlockKind;
+use App\Modules\Shared\Ai\Writing\PostBriefLimits;
 use App\Modules\Shared\Support\PlainText;
 
 /**
@@ -76,7 +77,7 @@ final class DraftPassages
                 $change->action !== PassageAction::Append && $passage->mark !== $change->mark => PassageRefusal::Changed,
                 $change->isMarkup => PassageRefusal::NotText,
                 $lines === [] => PassageRefusal::Blank,
-                self::longest($lines, $change->action === PassageAction::Replace && $passage->kind !== PassageKind::List) > PostAnswerReader::TEXT => PassageRefusal::TooLarge,
+                self::longest($lines, $change->action === PassageAction::Replace && $passage->kind !== PassageKind::List) > self::most($change, $passage) => PassageRefusal::TooLarge,
                 default => null,
             };
             if ($why === null) {
@@ -131,6 +132,12 @@ final class DraftPassages
         }
 
         return new PassageResult($out, $refused, $places, $added);
+    }
+
+    /** The most characters of a text put in: a new heading is held to a heading's length. */
+    private static function most(PassageChange $change, Passage $passage): int
+    {
+        return $change->action === PassageAction::Replace && $passage->kind === PassageKind::Heading ? PostBriefLimits::HEADING : PostAnswerReader::TEXT;
     }
 
     private static function kind(PostBlockKind $kind): PassageKind

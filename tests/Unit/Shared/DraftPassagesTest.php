@@ -96,3 +96,11 @@ it('replaces a passage once', function (): void {
         ->and($result->refused)->toBe([['change' => 1, 'place' => '0.0', 'why' => PassageRefusal::Twice]])
         ->and(DraftPassages::change([], [PassageChange::append('A')])->refused[0]['why'])->toBe(PassageRefusal::Missing);
 });
+
+it('holds a new heading to the length of a heading', function (string $place): void {
+    $rows = [['heading' => 'A', 'blocks' => [new PostBlock(PostBlockKind::Heading, text: 'B')]]];
+    $mark = array_values(array_filter(DraftPassages::read($rows), fn (Passage $passage): bool => $passage->place === $place))[0]->mark;
+    $try = fn (int $letters): array => array_column(DraftPassages::change($rows, [PassageChange::replace($place, $mark, str_repeat('a', $letters))])->refused, 'why');
+
+    expect($try(200))->toBe([])->and($try(201))->toBe([PassageRefusal::TooLarge]);
+})->with(['0.h', '0.0']);

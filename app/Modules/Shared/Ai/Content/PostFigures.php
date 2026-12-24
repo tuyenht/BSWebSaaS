@@ -278,6 +278,9 @@ final class PostFigures
         $found = [];
         foreach ($texts as $place => $text) {
             $text = self::composed($text);
+            if (! self::mayHold($text)) {
+                continue;
+            }
             $chars = mb_str_split($text);
             $figures = self::figures($text);
             if ($figures === null) {
@@ -398,6 +401,26 @@ final class PostFigures
         }
 
         return $figure['parts'] !== [];
+    }
+
+    /**
+     * Whether a text has anything a figure is made of: a digit, a number or share in words, an e-mail or website
+     * address, a certificate. A cheap look, as reading a text for figures costs the same however short it is.
+     */
+    private static function mayHold(string $text): bool
+    {
+        $plain = self::read($text)[0];
+        foreach (['/\p{N}|@|[\p{L}\d]\.\p{L}/u', self::CERTIFICATE, self::CERTIFIED, self::SHARE] as $pattern) {
+            // a pattern that gives up says nothing: the text is read in full
+            if (preg_match($pattern, $plain) !== 0) {
+                return true;
+            }
+        }
+        try {
+            return SpokenNumbers::in($plain) !== [];
+        } catch (RuntimeException) {
+            return true;
+        }
     }
 
     /** A text in whole letters: one pasted from a Mac may hold its accents apart from them. */

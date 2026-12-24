@@ -8,11 +8,14 @@ use App\Modules\Cms\Support\EntryProseBody;
 use App\Modules\Cms\Support\GridCategoryKey;
 use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Media\Services\MediaUrlResolver;
+use App\Modules\Shared\Ai\Checks\CheckCode;
+use App\Modules\Shared\Ai\Checks\CheckInput;
 use App\Modules\Shared\Ai\Checks\Passage;
 use App\Modules\Shared\Ai\Checks\PassageChange;
 use App\Modules\Shared\Ai\Checks\PassageKind;
 use App\Modules\Shared\Ai\Checks\PassageRefusal;
 use App\Modules\Shared\Ai\Checks\PassageResult;
+use App\Modules\Shared\Ai\Checks\TextChecks;
 use App\Modules\Shared\Support\RichTextSanitizer;
 use App\Modules\Shared\Support\UntranslatedTextTranslator;
 use App\Modules\Theme\Components\ComponentRegistry;
@@ -341,7 +344,6 @@ it('reads and changes a text at the limit in one pass', function (string $unit):
     $start = hrtime(true);
     $read = entryPassages()->written($html);
     $seconds = (hrtime(true) - $start) / 1e9;
-    fwrite(STDERR, sprintf("\nread %d bytes, %d passages: %.0f ms", strlen($html), count($read), $seconds * 1000));
 
     expect($seconds)->toBeLessThan(2.0);
 })->with([
@@ -357,7 +359,6 @@ it('changes many passages of a long text quickly', function (): void {
     $start = hrtime(true);
     $result = entryPassages()->changeWritten($html, array_map(fn (Passage $p): PassageChange => PassageChange::replace($p->place, $p->mark, 'Mới <a href="/a">tiện</a>.', true), $read));
     $seconds = (hrtime(true) - $start) / 1e9;
-    fwrite(STDERR, sprintf("\nchanged %d of %d passages of %d bytes: %.0f ms", count($read) - count($result->refused), count($read), strlen($html), $seconds * 1000));
 
     expect($result->refused)->toBe([])->and($result->content)->toBe(str_repeat('<p>Mới <a href="/a">tiện</a>.</p>', 950))->and($seconds)->toBeLessThan(10.0);
 });
@@ -385,3 +386,55 @@ it('keeps the opening tag of a paragraph the editor wrote, and knows its link ag
 
     expect($result->content)->toBe('<p style="text-align: right"><a href="https://a.example/?b=1&amp;c=2">Đọc</a></p>');
 });
+
+it('reads the headings inside a formatted text of a layout, which stays one passage to change', function (): void {
+    $blocks = [['id' => 'text-one', 'type' => 'richtext_html', 'props' => ['html' => '<p>Đoạn một.</p>']]];
+    $codes = fn (array $blocks): array => array_column(TextChecks::findings(new CheckInput('vi', entryPassages()->layout($blocks), 'gia công cơ khí')), 'code');
+    $added = entryPassages()->changeLayout($blocks, [PassageChange::append('<h2>Gia công cơ khí</h2>', true)])->content;
+    $titled = [['id' => 'text-one', 'type' => 'richtext_html', 'props' => ['html' => '<h2>Gia công cơ khí</h2><p>Đoạn một.</p>']]];
+
+    expect($codes($blocks))->toContain(CheckCode::KeywordNotInHeading)
+        ->and($codes($added))->not->toContain(CheckCode::KeywordNotInHeading)
+        ->and($codes($titled))->not->toContain(CheckCode::KeywordNotInHeading)
+        // the answer behind it is asked about, and the opening is the paragraph, not the whole text
+        ->toContain(CheckCode::SectionWithoutAnswer, CheckCode::KeywordNotInOpening)
+        ->and(entryPassages()->layout($titled))->toHaveCount(1);
+});
+
+it('asks no answer of a block heading that only a button or questions follow', function (array $block): void {
+    $found = TextChecks::findings(new CheckInput('vi', entryPassages()->layout([$block])));
+
+    expect(array_column($found, 'code'))->not->toContain(CheckCode::SectionWithoutAnswer);
+})->with([
+    'a button' => [['id' => 'hero-one', 'type' => 'hero', 'props' => ['heading' => 'Xưởng An Vinh', 'cta_label' => 'Gọi']]],
+    'questions' => [['id' => 'faq-one', 'type' => 'faq', 'props' => ['heading' => 'Hỏi đáp', 'items' => [['q' => 'Giá?', 'a' => 'x']]]]],
+]);
+
+it('asks an answer of a block heading that its own paragraph follows', function (): void {
+    $blocks = [['id' => 'text-one', 'type' => 'richtext', 'props' => ['heading' => 'Xưởng', 'paragraphs' => ['Ngắn.']]]];
+    $found = TextChecks::findings(new CheckInput('vi', entryPassages()->layout($blocks)));
+
+    expect(array_column($found, 'code'))->toContain(CheckCode::SectionWithoutAnswer);
+});
+
+it('replaces a formatted text of a layout with plain words only where it holds paragraphs alone', function (string $html, bool $taken): void {
+    $blocks = [['id' => 'text-one', 'type' => 'richtext_html', 'props' => ['html' => $html]]];
+    $result = entryPassages()->changeLayout($blocks, [PassageChange::replace('text-one.html', layoutMark($blocks, 'text-one.html'), "Một.\nHai.")]);
+
+    expect($result->content[0]['props']['html'])->toBe($taken ? '<p>Một.</p><p>Hai.</p>' : $html)
+        ->and(array_column($result->refused, 'why'))->toBe($taken ? [] : [PassageRefusal::NotText]);
+})->with([
+    'paragraphs' => ['<p>a</p><p>b</p>', true],
+    'a heading' => ['<h2>a</h2><p>b</p>', false],
+    'a list' => ['<p>a</p><ul><li>b</li></ul>', false],
+    'a quote' => ['<blockquote><p>a</p></blockquote>', false],
+]);
+
+it('takes the whole element sent back as its inside', function (string $html, string $sent, string $stored): void {
+    $result = entryPassages()->changeWritten($html, [PassageChange::replace('0', writtenMark($html, 0), $sent, true)]);
+
+    expect($result->content)->toBe($stored)->and($result->refused)->toBe([]);
+})->with([
+    'a list' => ['<ul><li>x</li></ul>', "<ul><li>y</li></ul>\n", '<ul><li>y</li></ul>'],
+    'a paragraph' => ['<p>x</p>', '<p>y</p>', '<p>y</p>'],
+]);

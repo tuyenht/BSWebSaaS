@@ -35,7 +35,8 @@ use App\Modules\Theme\Components\HiddenBlocks;
  * Replaced are headings, paragraphs, lists and quotes. Pictures, frames, tables, and any passage that holds one
  * or an unknown element, are kept. What goes in passes the form's own cleaning (EntryProseBody::forStorage(), a
  * layout's through BlockLayoutTranslation::replaceText() as well), stays the element it replaces, and holds
- * exactly the links that were there; what is inserted holds none. A text longer than ValidPageJson takes is
+ * exactly the links that were there; what is inserted holds none. Plain words replace a formatted text of a
+ * layout only where it holds paragraphs alone. A text longer than ValidPageJson takes is
  * returned as it came, with every change refused. The save still judges the whole body.
  *
  * No query. Holds no state.
@@ -160,7 +161,7 @@ final readonly class EntryPassages
                     in_array($name, ['heading', 'title', 'q'], true) => [PassageKind::Heading, 3],
                     default => [PassageKind::Label, 0],
                 };
-                $passages[] = new Passage($place, Passage::markOf($segment['type'], $segment['text']), $kind, PlainText::lines($segment['text']), level: $level);
+                $passages[] = new Passage($place, Passage::markOf($segment['type'], $segment['text']), $kind, PlainText::lines($segment['text']), level: $level, block: $block);
 
                 continue;
             }
@@ -172,6 +173,11 @@ final readonly class EntryPassages
                 editable: array_all($parts, static fn (HtmlPart $part): bool => $part->isText()),
                 links: array_merge(...array_map(static fn (HtmlPart $part): array => $part->links, $parts)),
                 pictures: array_sum(array_map(static fn (HtmlPart $part): int => $part->pictures, $parts)),
+                pieces: array_map(static function (HtmlPart $part) use ($place): Passage {
+                    [$kind, $level] = self::kindOf($part);
+
+                    return new Passage($place, $part->mark, $kind, $part->text, level: $level, pictures: $part->pictures);
+                }, $parts),
             );
         }
 
@@ -206,6 +212,7 @@ final readonly class EntryPassages
                 $change->action === PassageAction::InsertAfter => $this->inserted($change),
                 ! $passage->editable => PassageRefusal::Fixed,
                 isset($texts[$passage->place]) => PassageRefusal::Twice,
+                $passage->markup !== '' && ! $change->isMarkup && ! self::paragraphsOnly($passage->markup) => PassageRefusal::NotText,
                 $passage->markup !== '' => $this->fragment($change->isMarkup ? $change->text : self::paragraphs($change->text), $passage->markup),
                 default => $this->words($named[$at[explode('.', $passage->place)[0]]], $passage, $change),
             };
@@ -251,7 +258,7 @@ final readonly class EntryPassages
     /** The new inside of a passage of a written body, ready to stand between its own tags. */
     private function replacement(string $html, HtmlPart $part, PassageChange $change): string|PassageRefusal
     {
-        $inside = $change->isMarkup ? $change->text : self::inside($part, $change->text);
+        $inside = $change->isMarkup ? self::unwrapped($change->text, $part->tag) : self::inside($part, $change->text);
         if ($inside === null) {
             return PassageRefusal::NotText;
         }
@@ -425,6 +432,23 @@ final readonly class EntryPassages
             $part->tag === 'p' => implode('<br>', $lines),
             default => implode(' ', $lines),
         };
+    }
+
+    /** Markup given as the inside of an element, without one element of that same kind around the whole of it. */
+    private static function unwrapped(string $markup, string $tag): string
+    {
+        $markup = trim($markup);
+        $parts = strlen($markup) > ValidPageJson::MAX_BYTES ? [] : HtmlParts::of($markup);
+
+        return count($parts) === 1 && $parts[0]->sound && $parts[0]->tag === $tag && $parts[0]->start === 0 && $parts[0]->end === strlen($markup)
+            ? substr($markup, $parts[0]->from, $parts[0]->to - $parts[0]->from)
+            : $markup;
+    }
+
+    /** Whether plain lines can stand for a formatted text: it has no heading, list or quote to lose. */
+    private static function paragraphsOnly(string $markup): bool
+    {
+        return array_all(HtmlParts::of($markup), static fn (HtmlPart $part): bool => $part->tag === 'p');
     }
 
     private static function paragraphs(string $text): string

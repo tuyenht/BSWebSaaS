@@ -17,6 +17,9 @@ final readonly class Passage
      * @param  bool  $editable  false: a picture, a table, an unknown element; it is read and never replaced
      * @param  int  $level  of a heading, from 1; 0 for anything else
      * @param  list<string>  $links  the addresses of its links
+     * @param  list<Passage>  $pieces  of a formatted text of a layout: its elements, which the checks read while
+     *                                 the passage is changed as a whole
+     * @param  string|null  $block  of a plain text of a layout: the block it belongs to
      */
     public function __construct(
         public string $place,
@@ -28,6 +31,8 @@ final readonly class Passage
         public int $level = 0,
         public array $links = [],
         public int $pictures = 0,
+        public array $pieces = [],
+        public ?string $block = null,
     ) {}
 
     /** The mark of a passage's content: the same for the same content, whatever run reads it. */

@@ -16,7 +16,8 @@ use App\Modules\Shared\Support\PlainText;
  * Nothing here stops a text from being saved or published. Pure; holds no state.
  *
  * Read: Vietnamese and English in words, Japanese and Chinese in characters (TextMeasure); stock phrases are
- * known in Vietnamese and English only. A picture, a table and an unknown element have no sentences.
+ * known in Vietnamese and English only. A picture, a table and an unknown element have no sentences. A formatted
+ * text of a layout is read element by element and named by its passage.
  */
 final class TextChecks
 {
@@ -47,17 +48,19 @@ final class TextChecks
             $words += PostText::words($passage->text);
         }
 
+        $read = self::read($input->passages);
+
         return [
-            ...self::keyword($input, $words),
+            ...self::keyword($input, $read, $words),
             ...self::depth($input, $words),
-            ...self::answers($input->passages, $measure),
+            ...self::answers($read, $measure),
             ...self::seoPair($input),
             ...self::address($input->address),
             ...$input->innerLinks === 0 ? [new CheckFinding(CheckCode::NoInnerLink)] : [],
             ...self::figures($input),
-            ...self::lengths($input->passages, $measure),
+            ...self::lengths($read, $measure),
             ...self::stockPhrases($input),
-            ...self::rhythm($input->passages, $measure),
+            ...self::rhythm($read, $measure),
             ...self::pictureNeeds($input, $words),
         ];
     }
@@ -89,44 +92,73 @@ final class TextChecks
     }
 
     /**
-     * The whole phrase stands in the opening (the first passage of sentences) and in one heading, and it does
-     * not take more than KEYWORD_SHARE of the words. What is too much is named where it stands: the first ones
-     * may stay, each later passage says how many of its own are to go.
+     * The elements in the order a visitor reads them, each with the number of its passage.
      *
+     * @param  list<Passage>  $passages
+     * @return list<array{int, Passage}>
+     */
+    private static function read(array $passages): array
+    {
+        $read = [];
+        foreach ($passages as $i => $passage) {
+            foreach ($passage->pieces === [] ? [$passage] : $passage->pieces as $piece) {
+                $read[] = [$i, $piece];
+            }
+        }
+
+        return $read;
+    }
+
+    /**
+     * The whole phrase stands in the opening (the first element of sentences) and in one heading, and it does
+     * not take more than KEYWORD_SHARE of the words. What is too much is named where it stands: the one of the
+     * opening and one of the first heading that holds it stay, then the first ones; each later passage says how
+     * many of its own are to go.
+     *
+     * @param  list<array{int, Passage}>  $read
      * @return list<CheckFinding>
      */
-    private static function keyword(CheckInput $input, int $words): array
+    private static function keyword(CheckInput $input, array $read, int $words): array
     {
         $keyword = TextMeasure::plain($input->keyword ?? '');
         $size = PostText::words($keyword);
         if ($size === 0) {
             return [];
         }
-        $times = [];
+        $times = array_map(static fn (Passage $passage): int => TextMeasure::times($keyword, TextMeasure::plain($passage->text)), $input->passages);
         $opening = null;
-        $inHeading = false;
-        foreach ($input->passages as $i => $passage) {
-            $times[$i] = TextMeasure::times($keyword, TextMeasure::plain($passage->text));
-            if ($opening === null && $passage->text !== '' && in_array($passage->kind, [PassageKind::Paragraph, PassageKind::List], true)) {
+        $opens = false;
+        $heading = null;
+        foreach ($read as [$i, $piece]) {
+            if ($opening === null && $piece->text !== '' && in_array($piece->kind, [PassageKind::Paragraph, PassageKind::List], true)) {
                 $opening = $i;
+                $opens = TextMeasure::times($keyword, TextMeasure::plain($piece->text)) > 0;
             }
-            $inHeading = $inHeading || ($passage->kind === PassageKind::Heading && $times[$i] > 0);
+            if ($heading === null && $piece->kind === PassageKind::Heading && TextMeasure::times($keyword, TextMeasure::plain($piece->text)) > 0) {
+                $heading = $i;
+            }
         }
 
         $findings = [];
-        if ($opening === null || $times[$opening] === 0) {
+        if (! $opens) {
             $findings[] = new CheckFinding(CheckCode::KeywordNotInOpening, $opening);
         }
-        if (! $inHeading) {
+        if ($heading === null) {
             $findings[] = new CheckFinding(CheckCode::KeywordNotInHeading);
         }
         $all = array_sum($times);
         $left = max(self::KEYWORD_LEAST, (int) floor(self::KEYWORD_SHARE * $words / 100 / $size));
         if ($all > $left) {
             $share = round(100 * $all * $size / $words, 1);
+            $kept = $opens ? [$opening => 1] : [];
+            if ($heading !== null) {
+                $kept[$heading] = ($kept[$heading] ?? 0) + 1;
+            }
+            $left -= array_sum($kept);
             foreach ($times as $i => $here) {
-                $extra = $here - min($here, $left);
-                $left -= $here - $extra;
+                $more = max(0, $here - ($kept[$i] ?? 0));
+                $extra = $more - min($more, $left);
+                $left -= $more - $extra;
                 if ($extra > 0) {
                     $findings[] = new CheckFinding(CheckCode::KeywordRepeated, $i, ['times' => $all, 'extra' => $extra, 'share' => $share]);
                 }
@@ -146,27 +178,31 @@ final class TextChecks
 
     /**
      * The first passage after a heading of the text's highest level is a short answer. A heading or a picture
-     * right behind it is none; a passage that shows nothing is passed over.
+     * right behind it is none; a passage that shows nothing is passed over. A layout block's own heading is
+     * asked only where running text of that block follows: what is put behind the block could not answer it.
      *
-     * @param  list<Passage>  $passages
+     * @param  list<array{int, Passage}>  $read
      * @return list<CheckFinding>
      */
-    private static function answers(array $passages, TextMeasure $measure): array
+    private static function answers(array $read, TextMeasure $measure): array
     {
-        $levels = array_map(static fn (Passage $passage): int => $passage->level, array_filter($passages, self::isHeading(...)));
+        $levels = array_map(static fn (Passage $passage): int => $passage->level, array_filter(array_column($read, 1), self::isHeading(...)));
         if ($levels === []) {
             return [];
         }
         $top = min($levels);
-        $shown = array_filter($passages, static fn (Passage $passage): bool => $passage->text !== '' || $passage->pictures > 0);
-        $order = array_keys($shown);
+        $shown = array_values(array_filter($read, static fn (array $one): bool => $one[1]->text !== '' || $one[1]->pictures > 0));
         $findings = [];
-        foreach ($order as $nth => $i) {
-            if (! self::isHeading($shown[$i]) || $shown[$i]->level !== $top) {
+        foreach ($shown as $nth => [$i, $heading]) {
+            if (! self::isHeading($heading) || $heading->level !== $top) {
                 continue;
             }
-            $next = isset($order[$nth + 1]) ? $shown[$order[$nth + 1]] : null;
-            $length = $next !== null && in_array($next->kind, [PassageKind::Paragraph, PassageKind::List], true) ? $measure->length($next->text) : 0;
+            $next = $shown[$nth + 1][1] ?? null;
+            $follows = $next !== null && in_array($next->kind, [PassageKind::Paragraph, PassageKind::List], true);
+            if ($heading->block !== null && (! $follows || $next->block !== $heading->block)) {
+                continue;
+            }
+            $length = $follows ? $measure->length($next->text) : 0;
             if ($length < $measure->answerLeast() || $length > $measure->paragraphMost()) {
                 $findings[] = new CheckFinding(CheckCode::SectionWithoutAnswer, $i, [$measure->unit() => $length, 'least' => $measure->answerLeast(), 'most' => $measure->paragraphMost()]);
             }
@@ -193,7 +229,7 @@ final class TextChecks
             }
             if (! PlainText::hasVisible($text)) {
                 $findings[] = new CheckFinding($missing);
-            } elseif (($length = mb_strlen(trim($text))) > $most) {
+            } elseif (($length = mb_strlen(trim(TextMeasure::composed($text)))) > $most) {
                 $findings[] = new CheckFinding($tooLong, null, ['characters' => $length, 'most' => $most]);
             }
         }
@@ -243,21 +279,25 @@ final class TextChecks
     /**
      * Long sentences and long paragraphs, one finding of each per passage.
      *
-     * @param  list<Passage>  $passages
+     * @param  list<array{int, Passage}>  $read
      * @return list<CheckFinding>
      */
-    private static function lengths(array $passages, TextMeasure $measure): array
+    private static function lengths(array $read, TextMeasure $measure): array
     {
-        $findings = [];
-        foreach ($passages as $i => $passage) {
-            if (! in_array($passage->kind, [PassageKind::Paragraph, PassageKind::List], true)) {
-                continue;
+        $running = [];
+        foreach ($read as [$i, $passage]) {
+            if (in_array($passage->kind, [PassageKind::Paragraph, PassageKind::List], true)) {
+                $running[$i][] = $passage->text;
             }
+        }
+        $findings = [];
+        foreach ($running as $i => $texts) {
+            $text = implode("\n", $texts);
             foreach ([
-                [CheckCode::LongSentence, 'sentences', TextMeasure::sentences($passage->text), $measure->sentenceMost()],
-                [CheckCode::LongParagraph, 'paragraphs', explode("\n", $passage->text), $measure->paragraphMost()],
-            ] as [$code, $name, $texts, $most]) {
-                $long = array_filter(array_map($measure->length(...), $texts), static fn (int $length): bool => $length > $most);
+                [CheckCode::LongSentence, 'sentences', TextMeasure::sentences($text), $measure->sentenceMost()],
+                [CheckCode::LongParagraph, 'paragraphs', explode("\n", $text), $measure->paragraphMost()],
+            ] as [$code, $name, $units, $most]) {
+                $long = array_filter(array_map($measure->length(...), $units), static fn (int $length): bool => $length > $most);
                 if ($long !== []) {
                     $findings[] = new CheckFinding($code, $i, [$name => count($long), $measure->unit() => max($long), 'most' => $most]);
                 }
@@ -293,14 +333,14 @@ final class TextChecks
      * other. The finding names the passage that holds the most of them. A very short sentence, a heading, a
      * list and a table end a row.
      *
-     * @param  list<Passage>  $passages
+     * @param  list<array{int, Passage}>  $read
      * @return list<CheckFinding>
      */
-    private static function rhythm(array $passages, TextMeasure $measure): array
+    private static function rhythm(array $read, TextMeasure $measure): array
     {
         /** @var list<array{int, int}> $rows a sentence's length and passage; a length of 0 ends a row */
         $rows = [];
-        foreach ($passages as $i => $passage) {
+        foreach ($read as [$i, $passage]) {
             if ($passage->text === '' && $passage->pictures === 0) {
                 continue;
             }
