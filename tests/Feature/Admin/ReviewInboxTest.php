@@ -101,6 +101,31 @@ it('lets an approve-only role work — no edit rights, and the editor stays shut
     $this->get('http://a.test/tin-tuc/ban-tin')->assertOk();
 });
 
+it('counts the words and paragraphs of the blocks visitors will get, and still lists a hidden one marked', function (): void {
+    $author = User::factory()->create();
+    $reviewer = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($author, $reviewer): void {
+        grantRole($author, 'author', ['entries.create', 'entries.edit.own', 'entries.submit']);
+        grantRole($reviewer, 'reviewer', ['entries.approve', 'entries.review']);
+        $post = submittedPost(inboxCollection(), $author);
+        $cta = fn (string $heading): array => ['type' => 'cta', 'props' => ['heading' => $heading]];
+        $reader = function (array $blocks) use ($post, $reviewer): array {
+            $post->translations()->update(['body' => json_encode(['blocks' => $blocks])]);
+
+            return Livewire::actingAs($reviewer->fresh())->test(ReviewInbox::class)->set('tab', 'queue')
+                ->call('open', $post->ulid)->viewData('reader');
+        };
+
+        $without = $reader([$cta('Xưởng cơ khí')]);
+        $with = $reader([$cta('Xưởng cơ khí'), $cta('Năm chữ đang được ẩn') + ['disabled' => true]]);
+        expect($with['words'])->toBe($without['words'])->toBeGreaterThan(2)
+            ->and($with['paragraphs'])->toBe($without['paragraphs'])->toBe(1)
+            ->and($with['body'])->toHaveCount(2)
+            ->and($with['body'][1]['t'])->toContain(__('entries.pb.hidden_line', ['block' => '']))->toContain('Năm chữ đang được ẩn');
+    });
+});
+
 it('shows only what is waiting for me — not drafts, not live posts, not another site', function (): void {
     $author = User::factory()->create();
     $reviewer = User::factory()->create();

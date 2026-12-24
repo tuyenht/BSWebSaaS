@@ -8,10 +8,12 @@ use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Shared\Support\RichTextSanitizer;
 use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\SchemaHtml;
 use Illuminate\Contracts\Database\Eloquent\CastsAttributes;
 use Illuminate\Contracts\Database\Eloquent\ComparesCastableAttributes;
 use Illuminate\Database\Eloquent\Model;
+use InvalidArgumentException;
 
 /**
  * The JSON cast of the two columns that hold a page or post body (ADR-19): entry_translations.body
@@ -26,7 +28,8 @@ use Illuminate\Database\Eloquent\Model;
  * keeps the block list and every list prop a list (BlockLists: keys 0..n-1, in their order).
  *
  * A block of a type the registry does not know is left untouched: it never renders, and the
- * editor's validation (ValidPageJson) refuses it. Holds no state, so it is safe under Octane.
+ * editor's validation (ValidPageJson) refuses it. A block whose `disabled` is anything but true
+ * (HiddenBlocks) is never stored: whether visitors see it would be unclear. Holds no state, so it is safe under Octane.
  *
  * @implements CastsAttributes<array<array-key, mixed>|null, mixed>
  */
@@ -128,6 +131,8 @@ final readonly class SanitizedPageBody implements CastsAttributes, ComparesCasta
      *
      * @param  array<array-key, mixed>  $body
      * @return array<array-key, mixed>
+     *
+     * @throws InvalidArgumentException when a block's `disabled` is anything but true
      */
     public static function cleanBody(array $body): array
     {
@@ -141,6 +146,9 @@ final readonly class SanitizedPageBody implements CastsAttributes, ComparesCasta
 
         $blocks = BlockLists::blocks($blocks);
         foreach ($blocks as $i => $block) {
+            if (HiddenBlocks::malformed($block)) {
+                throw new InvalidArgumentException('A block is hidden with `disabled: true` or not at all.');
+            }
             $type = is_array($block) ? ($block['type'] ?? null) : null;
             if (! is_string($type) || ! $registry->has($type) || ! is_array($block['props'] ?? null)) {
                 continue;
