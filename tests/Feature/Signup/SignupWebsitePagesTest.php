@@ -517,11 +517,11 @@ it('keeps steps 3 and 4 within their query budgets', function (): void {
     // 4b: and that the website is the customer's and open
     spRun(spJob($customer));
     expect(countQueries(fn () => wpPage()))->toBeLessThanOrEqual(2);
-    // 4c
+    // 4c: the ownership, and whether a website exists (then no name or address is asked for)
     app(SignupProgress::class)->forget($customer);
     app(SignupProgress::class)->queue($customer, spWebsite()->input(User::query()->sole()->id, 'vi'));
     app(SignupProgress::class)->failed($customer, 'error');
-    expect(countQueries(fn () => wpPage()))->toBeLessThanOrEqual(1);
+    expect(countQueries(fn () => wpPage()))->toBeLessThanOrEqual(2);
 });
 
 it('never lets a browser or a cache keep the progress page, which shows the account’s email and website address', function (): void {

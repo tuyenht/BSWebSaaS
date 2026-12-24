@@ -414,9 +414,11 @@ final readonly class SignupController
         $session->forget([self::TOKEN, self::UNSENT]);
 
         if ($account !== null) {
+            // read before the sign-up is forgotten; a press after a failed read proved it some time ago
+            $provedAt = $this->signups->provedAt($token) ?? 0;
             $this->signups->forget($token);
             $session->forget(self::VERIFIED);
-            SignupMade::keep($session, $account['customer'], $account['user']);
+            SignupMade::keep($session, $account['customer'], $account['user'], $provedAt);
 
             return redirect()->route('signup.progress', status: 303);
         }

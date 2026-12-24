@@ -47,7 +47,7 @@ use Throwable;
  * - The proved sign-up is read from the session only (SignupController::VERIFIED), never from the
  *   request: a form cannot name another sign-up.
  * - Once the account is made, or found again for a person who came back (ReopenSignup), the session holds
- *   only the customer's ulid and the account's id (MADE), with the time it got them. The progress, the
+ *   only the customer's ulid and the account's id (MADE), with their times (SignupMade). The progress, the
  *   retry and the hand-off trust that pair alone (and read the ownership again), never a customer named in
  *   the request.
  */
@@ -112,6 +112,7 @@ final readonly class SignupWebsiteController
 
         // read before: a refusal forgets it
         $proved = $this->signups->proved($token);
+        $provedAt = $this->signups->provedAt($token) ?? 0;
         $result = $this->complete->handle($token, self::website($request), (string) $request->ip());
 
         if ($result->ok()) {
@@ -122,7 +123,8 @@ final readonly class SignupWebsiteController
         $account = $result->refusal === SignupCompletion::EMAIL_TAKEN && $proved !== null ? $this->reopened($proved) : null;
         if ($account !== null) {
             $session->forget(SignupController::VERIFIED);
-            SignupMade::keep($session, $account['customer'], $account['user']);
+            // the proof may be much older than this press: the hand-off's time counts from it
+            SignupMade::keep($session, $account['customer'], $account['user'], $provedAt);
 
             return redirect()->route('signup.progress', status: 303);
         }
@@ -206,11 +208,26 @@ final readonly class SignupWebsiteController
         if (in_array($state, [SignupProgress::QUEUED, SignupProgress::RUNNING], true) && $this->progress->stale($made['customer'])) {
             [$state, $reason] = [SignupProgress::FAILED, 'error'];
         }
+        $retryable = $state === SignupProgress::FAILED && in_array($reason, SignupProgress::RETRYABLE, true);
+        // with no record, only a website left half made reads as such a failure
+        $websites = match (true) {
+            ! $retryable => SignupStage::NO_WEBSITE,
+            $stage['recorded'] => SignupStage::websites($owner['customer']),
+            default => SignupStage::MADE,
+        };
+        if ($websites === SignupStage::TRASHED) {
+            // no run makes another one (RetrySignupWebsite), so none is offered
+            [$reason, $retryable] = ['account_gone', false];
+        } elseif ($websites === SignupStage::MADE) {
+            // it keeps its own address, so there is none to choose
+            $reason = 'error';
+            $input ??= SignupStage::halfMade($owner['customer'], $made['user']);
+        }
         $none = $state === SignupStage::NONE;
         // the cards of a person who came back; with no record left they are the only ones that fit
         $back = $owner['returned'] || ! $stage['recorded'];
         $editing = $request->query->has(self::EDITING);
-        $editable = ($back || $editing) && $this->stage->editable($made['customer'], $owner['customer'], $stage);
+        $editable = ($back || $editing) && SignupStage::editable($stage, $websites);
         if ($editing && $editable) {
             return $this->page('website', [
                 'again' => true,
@@ -221,8 +238,7 @@ final readonly class SignupWebsiteController
         }
 
         $ready = $state === SignupProgress::READY && is_string($hostname);
-        $fresh = $made['at'] !== null && $made['at'] > now()->subMinutes(SignupHandoff::ISSUE_MINUTES)->getTimestamp();
-        $handoff = $ready && $stage['recorded'] && $fresh && $notice !== 'handoff_refused';
+        $handoff = $ready && $stage['recorded'] && SignupMade::fresh($made) && $notice !== 'handoff_refused';
         if ($handoff) {
             // the form of «Mở trang quản trị» is answered by a redirect to the new website
             $request->attributes->set(GuardSignupHost::FORM_TARGETS, ['https://'.$hostname]);
@@ -241,10 +257,11 @@ final readonly class SignupWebsiteController
             'reason' => $reason,
             'none' => $none,
             'back' => $back,
-            'retryable' => $state === SignupProgress::FAILED && in_array($reason, SignupProgress::RETRYABLE, true) && $input !== null,
+            'retryable' => $retryable && $input !== null,
             'editable' => $editable,
-            // a website left half made is finished under its own name and address: the page sends none
-            'recorded' => $stage['recorded'],
+            // the website there is keeps its own name and address: the page sends none
+            // (nor when the kind of website is not known, as for one finished once: the run needs none then)
+            'fields' => $websites === SignupStage::NO_WEBSITE && ($input['type'] ?? '') !== '',
             'input' => $input,
             'hostname' => $hostname,
             'email' => $ready ? $owner['email'] : null,
@@ -287,9 +304,10 @@ final readonly class SignupWebsiteController
 
     /**
      * «Đăng xuất» and «Đăng nhập tài khoản khác» on step 4: this browser forgets the account it stands for and
-     * whatever sign-up it was in the middle of; the account and its website stay as they are. A new session
-     * id, so a request still running with the old one cannot bring the account back. Step 1 follows, or
-     * the sign-in page of the platform for the second button while one is set.
+     * whatever sign-up it was in the middle of; the account and its website stay as they are. The browser gets
+     * a new session id and the old session is destroyed. A script's request still running may save the old
+     * one again, but its answer sets no cookie (GuardSignupHost), so the browser stays on the new id. Step 1
+     * follows, or the sign-in page of the platform for the second button while one is set.
      */
     public function leave(Request $request): RedirectResponse
     {
@@ -330,7 +348,9 @@ final readonly class SignupWebsiteController
      * «Thử lại», «Tạo lại website», and step 3's form drawn again for a person who came back (EDITING): step
      * 3's fields (the page fills them from the record), checked as step 3 checks them, except that the address
      * the customer's own run already holds is not "taken" from it. With no field at all, the run goes on with
-     * what it was first asked for (RetrySignupWebsite), or is refused when nobody knows that.
+     * what it was first asked for (RetrySignupWebsite), or is refused when nobody knows that. Once the
+     * customer has a website, its name and address are its own: fields sent then (a page drawn earlier) are
+     * neither checked nor used.
      */
     public function retry(Request $request): RedirectResponse
     {
@@ -341,8 +361,10 @@ final readonly class SignupWebsiteController
         }
 
         $editing = $request->has(self::EDITING);
+        $customer = SignupMade::customerOf($made);
+        $asks = $customer === null || SignupStage::websites($customer) === SignupStage::NO_WEBSITE;
         $website = null;
-        if ($editing || $request->hasAny(['name', 'slug', 'type', 'template'])) {
+        if ($asks && ($editing || $request->hasAny(['name', 'slug', 'type', 'template']))) {
             $validator = $this->websiteValidator($request, $this->ownAddress($made));
             if ($validator->fails()) {
                 return ($editing ? self::backToForm($request) : redirect()->route('signup.progress', status: 303)->withInput(self::typed($request)))->withErrors($validator);
@@ -362,9 +384,8 @@ final readonly class SignupWebsiteController
     /**
      * «Mở trang quản trị»: sends the browser to its new website with a one-time sign-in link (a GET on the
      * website's host, which the link leaves at once), bound to this browser. Refused unless the website is
-     * ready and is the customer's, the account is the session's own and may be handed off, and the session
-     * got it, its email just proved, less than SignupHandoff::ISSUE_MINUTES ago (later, the customer signs in
-     * the way they signed up).
+     * ready and is the customer's, the account is the session's own and may be handed off, and the time for
+     * it is not over (SignupMade::fresh(); later, the customer signs in the way they signed up).
      */
     public function handoff(Request $request): RedirectResponse
     {
@@ -375,8 +396,7 @@ final readonly class SignupWebsiteController
         }
 
         $record = $this->progress->get($made['customer']);
-        $fresh = $made['at'] !== null && $made['at'] > now()->subMinutes(SignupHandoff::ISSUE_MINUTES)->getTimestamp();
-        $customer = $fresh ? SignupMade::customerOf($made) : null;
+        $customer = SignupMade::fresh($made) ? SignupMade::customerOf($made) : null;
         $site = $customer === null || ($record['state'] ?? null) !== SignupProgress::READY || ! is_string($record['site'] ?? null)
             ? null
             : DB::table('sites')->where('ulid', $record['site'])->where('tenant_id', $customer)->where('status', 'active')->whereNull('deleted_at')->value('id');
@@ -448,7 +468,7 @@ final readonly class SignupWebsiteController
      * The address the customer's run already holds, which is not "taken" from it: only while a website
      * of theirs holds it (one another customer took meanwhile is taken again, and the form says so).
      *
-     * @param  array{customer: string, user: int, at: int|null}  $made
+     * @param  array{customer: string, user: int, at: int|null, proved: int|null}  $made
      */
     private function ownAddress(array $made): ?string
     {

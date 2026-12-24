@@ -22,15 +22,19 @@ use Illuminate\Support\Facades\DB;
  * Only for the account that owns the customer (the caller passes the pair its session made; the ownership
  * is read again here), and then:
  *
- *  - while the customer has a website (the run made it, then failed): only for a reason a new run may get
- *    past (SignupProgress::RETRYABLE), and with what step 3 asked for, kept in the progress record: the
- *    website keeps its address, whatever the form now says, so a retry never makes a second one. Once the
- *    record is gone, a website left half made is finished under its own name and address
- *    (SignupStage::halfMade);
+ *  - never while any website of the customer is in the trash;
+ *  - while the customer has a website: when the run failed for a reason a new one may get past
+ *    (SignupProgress::RETRYABLE), was lost on the way (below), or left no record any more. The website is
+ *    finished under its own name and address, whatever the form now says, so a retry never makes a second
+ *    one: with the kept input while that names the website's address, else with what the website itself
+ *    says (SignupStage::halfMade);
  *  - while it has none: when the run failed (whatever the reason: an address taken meanwhile is tried
  *    with a new one), when the record is gone (it lapsed, or was never written), or when the run has been
  *    queued or running for SignupProgress::STALE_MINUTES (lost on the way). The input comes from the
  *    retry form (step 3's fields, which the page fills from the record), else from the record.
+ *
+ * All of it is read, and the new run recorded as queued, with the customer's row locked: the lock a run takes
+ * to make its website and to open it, so neither happens between what is read here and what is decided.
  *
  * Throttled in the sign-up store, each count
  * taken before it is checked (one atomic increment): PER_ACCOUNT retries per customer and PER_NETWORK
@@ -85,45 +89,67 @@ final readonly class RetrySignupWebsite
 
     private function retry(string $customer, int $userId, string $ip, ?SignupWebsite $website): string
     {
-        $customerId = DB::table('tenants')->where('ulid', $customer)->where('owner_user_id', $userId)->whereNull('deleted_at')->value('id');
-        $record = $this->progress->get($customer);
-        $kept = $this->progress->input($customer);
-        if ($customerId === null || ($kept !== null && $kept['user'] !== $userId)) {
-            return self::REFUSED;
-        }
-
-        if (DB::table('sites')->where('tenant_id', $customerId)->whereNull('deleted_at')->exists()) {
-            $input = $record === null ? SignupStage::halfMade(Cast::int($customerId), $userId) : $kept;
-            if ($input === null || ($record !== null && ($record['state'] !== SignupProgress::FAILED
-                || ! in_array($record['reason'], SignupProgress::RETRYABLE, true)))) {
+        $next = DB::transaction(function () use ($customer, $userId, $ip, $website): ProvisionSignupWebsite|string {
+            $customerId = DB::table('tenants')->where('ulid', $customer)->where('owner_user_id', $userId)->whereNull('deleted_at')
+                ->lock('for no key update')->value('id');
+            if ($customerId === null) {
                 return self::REFUSED;
             }
-        } else {
-            $stale = $this->progress->stale($customer);
-            if ($record !== null && $record['state'] !== SignupProgress::FAILED && ! $stale) {
-                return self::REFUSED;
-            }
-            // a run only thought lost may still be waiting in the queue: the new one makes the same
-            // website, never a second one on another address
-            $input = $stale && $kept !== null ? $kept : ($website?->input($userId, app()->getLocale()) ?? $kept);
+            $input = $this->input($customer, Cast::int($customerId), $userId, $website);
             if ($input === null) {
                 return self::REFUSED;
             }
+
+            $limiter = SignupStore::limiter();
+            if ($limiter->hit('signup:retry:'.$customer, self::WINDOW) > self::PER_ACCOUNT
+                || $limiter->hit('signup:retry-ip:'.$this->signups->network($ip), self::WINDOW) > self::PER_NETWORK) {
+                return self::THROTTLED;
+            }
+            $this->progress->queue($customer, $input);
+
+            return new ProvisionSignupWebsite($customer, $userId, $input['name'], $input['hostname'], $input['locale']);
+        });
+        if (is_string($next)) {
+            return $next;
         }
 
-        $limiter = SignupStore::limiter();
-        if ($limiter->hit('signup:retry:'.$customer, self::WINDOW) > self::PER_ACCOUNT
-            || $limiter->hit('signup:retry-ip:'.$this->signups->network($ip), self::WINDOW) > self::PER_NETWORK) {
-            return self::THROTTLED;
-        }
-
-        $job = new ProvisionSignupWebsite($customer, $userId, $input['name'], $input['hostname'], $input['locale']);
         // the run failed or was lost, so none is in progress: a one-run lock it left behind (a worker
         // that died, the moment between its failure and its end) must not swallow this retry in silence
-        (new UniqueLock(app(Cache::class)))->release($job);
-        $this->progress->queue($customer, $input);
-        dispatch($job);
+        (new UniqueLock(app(Cache::class)))->release($next);
+        dispatch($next);
 
         return self::QUEUED;
+    }
+
+    /**
+     * What the new run is asked for; null when there may be none. Called with the customer's row locked.
+     *
+     * @return array{name: string, slug: string, hostname: string, type: string, template: string|null, locale: string, user: int}|null
+     */
+    private function input(string $customer, int $customerId, int $userId, ?SignupWebsite $website): ?array
+    {
+        $record = $this->progress->get($customer);
+        $kept = $this->progress->input($customer);
+        $stale = $this->progress->stale($customer);
+        $failed = $record !== null && $record['state'] === SignupProgress::FAILED;
+        if (($kept !== null && $kept['user'] !== $userId) || ($record !== null && ! $failed && ! $stale)) {
+            return null;
+        }
+
+        $websites = SignupStage::websites($customerId);
+        if ($websites === SignupStage::TRASHED) {
+            return null;
+        }
+        if ($websites === SignupStage::MADE) {
+            if ($failed && ! in_array($record['reason'], SignupProgress::RETRYABLE, true)) {
+                return null;
+            }
+
+            return $kept !== null && $this->holds($customer, $kept['hostname']) ? $kept : SignupStage::halfMade($customerId, $userId);
+        }
+
+        // a run only thought lost may still be waiting in the queue: the new one makes the same
+        // website, never a second one on another address
+        return $stale && $kept !== null ? $kept : ($website?->input($userId, app()->getLocale()) ?? $kept);
     }
 }

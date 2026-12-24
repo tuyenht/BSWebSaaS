@@ -7,7 +7,8 @@
 
     4c says why in plain words ($reason) and offers «Thử lại» only for a failure a new run may get
     past (SignupProgress::RETRYABLE): with what step 3 asked for, and the address field when the
-    address was taken meanwhile. «Gọi hỗ trợ» and «Gửi yêu cầu hỗ trợ» show when their settings are set.
+    address was taken meanwhile. Once a website was made, «Thử lại» sends no field ($fields false): the new
+    run finishes that one under its own name and address. «Gọi hỗ trợ» and «Gửi yêu cầu hỗ trợ» show when their settings are set.
 
     4k: «Mở trang quản trị» was refused for an account made with Google ($unopened), which has no password: its
     way in is «Đăng nhập bằng Google» on the website's own sign-in page. Any other account gets the message on 4b.
@@ -84,7 +85,7 @@
             default => __($unfinished ? 'signup.page.progress.back_error' : 'signup.page.progress.reason.error'),
         };
         $fieldError = $errors->first('name') ?: $errors->first('type');
-        $showAddress = $retryable && ($reason === 'address' || $errors->has('slug'));
+        $showAddress = $retryable && $fields && ($reason === 'address' || $errors->has('slug'));
     @endphp
     <h1 class="su-h">{{ $title }}</h1>
     @if ($none)
@@ -117,8 +118,7 @@
     @if ($retryable)
         <form method="post" action="{{ route('signup.retry') }}" novalidate data-su-once>
             @csrf
-            {{-- a website left half made is finished under its own name and address: nothing is sent --}}
-            @if ($recorded)
+            @if ($fields)
                 <input type="hidden" name="name" value="{{ old('name', $input['name']) }}">
                 <input type="hidden" name="type" value="{{ old('type', $input['type']) }}">
                 @if ($input['template'] !== null)
@@ -130,7 +130,7 @@
             @endif
             @if ($showAddress)
                 @include('signup::partials.address', ['value' => (string) old('slug', $input['slug']), 'bad' => $errors->has('slug') || $reason === 'address', 'focus' => true])
-            @elseif ($recorded)
+            @elseif ($fields)
                 <input type="hidden" name="slug" value="{{ old('slug', $input['slug']) }}">
             @endif
             <div class="su-go"><button type="submit" class="su-btn su-btn--f">{{ __($unfinished ? 'signup.page.progress.make_again' : 'signup.page.progress.retry') }}</button></div>

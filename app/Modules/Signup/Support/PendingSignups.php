@@ -384,6 +384,7 @@ final class PendingSignups
             if (! $this->store()->add($this->usedKey($token), '', now()->addMinutes(self::PENDING_MINUTES))) {
                 return SignupRefusal::Expired;
             }
+            $this->markProved($token);
             $this->dropCode($token);
 
             return $this->toSignup($token, $record);
@@ -418,7 +419,23 @@ final class PendingSignups
         }
 
         // the claim a right code makes too (verify())
-        return $this->store()->add($this->usedKey($token), $this->sessionKey($session), now()->addMinutes(self::PENDING_MINUTES));
+        if (! $this->store()->add($this->usedKey($token), $this->sessionKey($session), now()->addMinutes(self::PENDING_MINUTES))) {
+            return false;
+        }
+        $this->markProved($token);
+
+        return true;
+    }
+
+    /**
+     * When the email of this sign-up was proved (a timestamp), kept until the sign-up is forgotten; null
+     * when it was not, or nobody knows any more.
+     */
+    public function provedAt(string $token): ?int
+    {
+        $at = $this->store()->get($this->provedAtKey($token));
+
+        return is_numeric($at) ? (int) $at : null;
     }
 
     /**
@@ -524,6 +541,7 @@ final class PendingSignups
     public function forget(string $token): void
     {
         $this->store()->forget($this->key($token));
+        $this->store()->forget($this->provedAtKey($token));
         $this->dropCode($token);
     }
 
@@ -669,6 +687,17 @@ final class PendingSignups
     private function usedKey(string $token): string
     {
         return 'signup:used:'.hash('sha256', $token);
+    }
+
+    /** Written by the one request whose claim of the proof passed. */
+    private function markProved(string $token): void
+    {
+        $this->store()->put($this->provedAtKey($token), now()->getTimestamp(), now()->addMinutes(self::PENDING_MINUTES));
+    }
+
+    private function provedAtKey(string $token): string
+    {
+        return 'signup:proved-at:'.hash('sha256', $token);
     }
 
     private function newestKey(string $person): string

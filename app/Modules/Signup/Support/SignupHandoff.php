@@ -15,8 +15,7 @@ use App\Modules\Shared\Support\Cast;
  *  - 32 random bytes, kept only as a hash in the sign-up store for TOKEN_SECONDS, bound to the account,
  *    the website and the browser (a hash of its user agent, as the support sign-in does); the sign-up
  *    host issues it only for the account and website its session stands for (SignupMade), once the website
- *    is ready, and within ISSUE_MINUTES of the session getting that account, its email just proved
- *    (SignupWebsiteController);
+ *    is ready, and within ISSUE_MINUTES (SignupMade::fresh());
  *  - redeemed once (an atomic add before the read, so two requests in the same millisecond have one
  *    winner), on the website it names only;
  *  - once per account, ever: the redeem claims a mark under the account's id (an atomic add, kept
@@ -33,7 +32,10 @@ final readonly class SignupHandoff
 
     public const int USED_DAYS = 30;
 
-    /** How long after the session got the account (made, or its email proved again) the sign-up host still issues a link. */
+    /**
+     * How long the sign-up host still issues a link: from the moment the account was made or, for a person
+     * who came back to it, from the moment their email was proved again.
+     */
     public const int ISSUE_MINUTES = 30;
 
     /** A new link for the account and website, for this browser only, or null when the account may not be handed off. */

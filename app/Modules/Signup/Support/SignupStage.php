@@ -29,6 +29,13 @@ final readonly class SignupStage
     /** The customer has no website and no run to tell of (board 4g). */
     public const string NONE = 'unknown';
 
+    /** What websites() says. */
+    public const string NO_WEBSITE = 'none';
+
+    public const string MADE = 'made';
+
+    public const string TRASHED = 'trashed';
+
     public function __construct(private SignupProgress $progress, private TrialClaims $claims) {}
 
     /**
@@ -63,19 +70,35 @@ final readonly class SignupStage
     }
 
     /**
+     * The one rule for making the first website of customer $customerId (again), for the page and for
+     * RetrySignupWebsite:
+     *
+     *  - NO_WEBSITE: a run makes it with the name and address the person gives;
+     *  - MADE: a run only finishes the website there is, under its own name and address, so none are asked for;
+     *  - TRASHED: a website of theirs, whatever its state was, is in the trash: no run makes another.
+     */
+    public static function websites(int $customerId): string
+    {
+        $sites = DB::table('sites')->where('tenant_id', $customerId)->selectRaw('count(*) as made, count(deleted_at) as trashed')->first();
+
+        return match (true) {
+            Cast::int($sites->trashed ?? null, 0) > 0 => self::TRASHED,
+            Cast::int($sites->made ?? null, 0) > 0 => self::MADE,
+            default => self::NO_WEBSITE,
+        };
+    }
+
+    /**
      * Whether the name and address may still be changed before the website is made: there is none yet, not
      * even half made (that one keeps its own), and no run that may still be waiting in the queue.
      *
-     * @param  array{state: string, reason: string|null, recorded: bool}  $stage  what read() gave
+     * @param  array{state: string, reason: string|null}  $stage  what read() gave
+     * @param  string  $websites  what websites() gave
      */
-    public function editable(string $customer, int $customerId, array $stage): bool
+    public static function editable(array $stage, string $websites): bool
     {
-        if ($stage['state'] === self::NONE) {
-            return true;
-        }
-
-        return $stage['recorded'] && $stage['state'] === SignupProgress::FAILED && in_array($stage['reason'], SignupProgress::RETRYABLE, true)
-            && ! DB::table('sites')->where('tenant_id', $customerId)->exists();
+        return $stage['state'] === self::NONE
+            || ($websites === self::NO_WEBSITE && $stage['state'] === SignupProgress::FAILED && in_array($stage['reason'], SignupProgress::RETRYABLE, true));
     }
 
     /**

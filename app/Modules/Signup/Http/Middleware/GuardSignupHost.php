@@ -11,6 +11,7 @@ use Illuminate\Contracts\Session\Session;
 use Illuminate\Http\Request;
 use Illuminate\Session\SessionManager;
 use Symfony\Component\HttpFoundation\Cookie;
+use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
@@ -44,6 +45,9 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  * could only undo a newer one: the late second press of «Xác minh» still carries the id the first
  * press replaced, and setting it again would move the browser off its proved session. Leaving a
  * cookie out never gives a browser an id it does not already have.
+ *
+ * An answer to a script (JSON) to a GET never sets them: signup.js asks in the background, and an answer that
+ * comes in after «Đăng xuất» would put the browser back on the session it left.
  */
 final readonly class GuardSignupHost
 {
@@ -82,7 +86,7 @@ final readonly class GuardSignupHost
             config($config);
         }
 
-        if (! $request->isMethodSafe() && $this->keptId($request, $store)) {
+        if ($request->isMethodSafe() ? $response instanceof JsonResponse : $this->keptId($request, $store)) {
             $this->dropSessionCookies($response);
         }
         $this->renameXsrfCookie($response);
