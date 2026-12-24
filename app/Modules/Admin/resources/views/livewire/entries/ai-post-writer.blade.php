@@ -86,7 +86,7 @@
                                 <button type="button" wire:click="goTo('{{ $name }}')" @disabled(! $can && $name !== $step) @if ($name === $step) aria-current="step" @endif
                                         title="{{ __('entries.write_ai.step_'.$name.'_tip') }}"
                                         @class(['hit-area inline-flex min-h-control-row items-center gap-1.5 whitespace-nowrap rounded px-2 text-caption', 'bg-primary-soft font-semibold text-primary-text' => $name === $step, 'font-medium text-text hover:bg-surface-hover' => $can, 'font-medium text-text-muted' => ! $can && $name !== $step])>
-                                    <span aria-hidden="true" @class(['flex size-[calc(1.125rem+var(--user-text-boost))] items-center justify-center rounded-full font-bold', 'bg-admin-primary text-white' => $name === $step, 'bg-success-soft text-success-text' => $i < $stepAt, 'bg-surface-hover text-text-muted' => $i > $stepAt])>{{ $i + 1 }}</span>{{ __('entries.write_ai.step_'.$name) }}
+                                    <span aria-hidden="true" @class(['flex size-[calc(1.125rem+var(--user-text-boost))] items-center justify-center rounded-full font-bold', 'bg-primary text-white' => $name === $step, 'bg-success-soft text-success-text' => $i < $stepAt, 'bg-surface-hover text-text-muted' => $i > $stepAt])>{{ $i + 1 }}</span>{{ __('entries.write_ai.step_'.$name) }}
                                 </button>
                                 @if (! $loop->last)<x-bs-admin::icon name="ri-arrow-right-s" class="size-(--icon-sm) shrink-0 text-text-muted" />@endif
                             </li>

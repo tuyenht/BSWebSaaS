@@ -35,7 +35,7 @@
             </div>
         </div>
         @if ($before && $active)
-            <div class="h-1.5 overflow-hidden rounded bg-border" aria-hidden="true"><i class="block h-full w-2/5 animate-pulse bg-admin-primary motion-reduce:animate-none"></i></div>
+            <div class="h-1.5 overflow-hidden rounded bg-border" aria-hidden="true"><i class="block h-full w-2/5 animate-pulse bg-primary motion-reduce:animate-none"></i></div>
         @endif
         <div class="flex flex-wrap gap-2 empty:hidden">
             @if ($kind === 'waiting' || $kind === 'waiting_brief')

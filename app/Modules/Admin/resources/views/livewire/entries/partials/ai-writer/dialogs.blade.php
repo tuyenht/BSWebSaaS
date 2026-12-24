@@ -20,7 +20,7 @@
             <button type="button" wire:key="aw-answer-{{ $mode }}" wire:click="resolve('{{ $mode }}')" wire:loading.attr="disabled" wire:target="resolve" @class([$choice, 'border-primary-text bg-primary-soft' => $best, 'border-border-input bg-surface' => ! $best])>
                 <x-bs-admin::icon :name="$icon" :class="$sm.' text-primary-text'" />
                 <span class="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span class="flex flex-wrap items-center gap-x-2 text-small font-semibold text-text-strong">{{ __('entries.write_ai.conflict_'.$word) }}@if ($best)<span class="rounded-full bg-admin-primary px-2 text-caption font-bold text-white">{{ __('entries.write_ai.conflict_best') }}</span>@endif</span>
+                    <span class="flex flex-wrap items-center gap-x-2 text-small font-semibold text-text-strong">{{ __('entries.write_ai.conflict_'.$word) }}@if ($best)<span class="rounded-full bg-primary px-2 text-caption font-bold text-white">{{ __('entries.write_ai.conflict_best') }}</span>@endif</span>
                     <span class="text-caption text-text-muted">{{ __('entries.write_ai.conflict_'.$word.'_hint') }}</span>
                 </span>
             </button>
