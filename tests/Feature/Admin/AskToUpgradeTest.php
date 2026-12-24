@@ -434,7 +434,7 @@ it('never shows an e-mail address: a member without a name reads as unnamed', fu
 
     $notice = app(Tenancy::class)->enter(1, fn () => SiteNotification::query()->where('user_id', $owner->id)->sole());
 
-    expect($notice->data)->toEqual(['actor' => '', 'requester' => $asker->ulid, 'feature_key' => ATU_FEATURE])
+    expect($notice->data)->toEqual(['by_platform' => false, 'actor' => '  ', 'requester' => $asker->ulid, 'feature_key' => ATU_FEATURE])
         ->and($notice->summary())->toContain('(không tên)')
         ->and(json_encode($notice->getAttributes()))->not->toContain($asker->email);
 });
@@ -444,7 +444,7 @@ it('shows a typed name as text, on the page and in the mail', function (): void 
     atuAsk(atuWriter('<b>Lan</b> [bấm](https://khac.test)'));
 
     $page = $this->actingAs($owner)->withSession(['locale' => 'vi'])->get('http://a.test/admin/notifications')->assertOk()->getContent();
-    $mail = app(Tenancy::class)->enter(1, fn (): string => (string) (new UpgradeRequestedNotification('<b>Lan</b> [bấm](https://khac.test)', ATU_FEATURE, true))->toMail($owner)->render());
+    $mail = app(Tenancy::class)->enter(1, fn (): string => (string) (new UpgradeRequestedNotification(['by_platform' => false, 'actor' => '<b>Lan</b> [bấm](https://khac.test)'], ATU_FEATURE, true))->toMail($owner)->render());
 
     expect($page)->toContain('&lt;b&gt;Lan&lt;/b&gt;')->not->toContain('<b>Lan</b>')
         ->and($mail)->toContain('&lt;b&gt;Lan&lt;/b&gt; [bấm](https://khac.test)')->not->toContain('<b>Lan</b>')->not->toContain('href="https://khac.test')

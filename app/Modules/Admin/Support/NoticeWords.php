@@ -18,8 +18,7 @@ use Illuminate\Support\Traits\Localizable;
  * The admin's words for coded notice facts: `by_platform` (who acted, read as `:actor` where no name is
  * stored: SitePersonName::ofFacts()), `roles` (list of role name + whether built in),
  * `screen_route` (read as `:screen`, the name the menu gives it), an empty `staff` (support staff
- * with no name), `feature_key` (read as `:feature`, the name the plan screens give it; beside it an
- * empty `actor` reads «(không tên)») and a plan's room in bytes (`limit_bytes`, `left_bytes`, read as
+ * with no name), `feature_key` (read as `:feature`, the name the plan screens give it) and a plan's room in bytes (`limit_bytes`, `left_bytes`, read as
  * `:limit` and `:left`). A built-in role reads its translated label, a site's own role its own name; a
  * screen or a feature that no longer has a name reads "this item".
  */
@@ -84,9 +83,6 @@ final class NoticeWords implements NoticeWording
         $feature = $data['feature_key'] ?? null;
         if (is_string($feature)) {
             $facts['feature'] = [FeatureRegistry::has($feature) ? PlanFeatureText::name($feature) : Cast::string(__('errors.this_item'))];
-            if (($data['actor'] ?? null) === '') {
-                $facts['actor'] = [Cast::string(__('entries.unnamed'))];
-            }
         }
         $limit = $data['limit_bytes'] ?? null;
         if (is_int($limit)) {
