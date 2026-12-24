@@ -170,7 +170,8 @@ return [
     |
     | Each website's daily limit is the plan feature `mail.platform_daily`. Its ordinary mails
     | (invitations, domain notices) wait for the next day only past abuse_multiplier times that
-    | limit. platform_daily_cap is the ceiling of all websites together per UTC day (the
+    | limit (an invitation: past that many times the larger of it and the feature's default).
+    | platform_daily_cap is the ceiling of all websites together per UTC day (the
     | provider's own limit); a value saved in the platform settings (email / daily_cap) wins.
     | Unset = no platform ceiling.
     |

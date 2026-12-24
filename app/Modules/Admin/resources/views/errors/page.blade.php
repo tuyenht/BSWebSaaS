@@ -46,7 +46,7 @@
         </nav>
     </header>
     <main class="te-body">
-        @include('admin::errors.partials.view', ['page' => $page])
+        @include($page['card'] !== null ? 'admin::errors.partials.paused' : 'admin::errors.partials.view', ['page' => $page])
     </main>
 </div>
 <div class="sr-only" aria-live="polite" data-te-live></div>
