@@ -12,6 +12,7 @@ use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Livewire\Livewire;
@@ -65,6 +66,19 @@ function memberCleanUpModule(bool $on): void
     app()->forgetInstance(Entitlement::class);
 }
 
+/** Support staff signed in as $member on site 1, for the requests that follow. */
+function memberCleanUpSupport(User $member): void
+{
+    $session = app('session')->driver();
+    request()->setLaravelSession($session);
+    app()->rebinding('request', function ($app, Request $request) use ($session): void {
+        if (! $request->hasSession()) {
+            $request->setLaravelSession($session);
+        }
+    });
+    app(SupportSession::class)->start(User::factory()->create(), $member, 1, 'Hỗ trợ kiểm tra lỗi', now()->addMinutes(30));
+}
+
 it('lists for the owner each member with a way out or the reason, and each waiting invitation', function (): void {
     $owner = memberCleanUpUser('owner', ['name' => 'Trần Chủ']);
     $second = memberCleanUpUser('owner', ['name' => 'Phạm Đồng Chủ']);
@@ -109,11 +123,10 @@ it('gives everyone but the owner the card alone', function (): void {
 it('gives support staff signed in as the owner the card alone', function (): void {
     $owner = memberCleanUpUser('owner');
     $member = memberCleanUpUser('viewer', ['name' => 'Đỗ Thu Hà']);
-    $staff = User::factory()->create();
 
-    app(Tenancy::class)->enter(1, function () use ($owner, $member, $staff): void {
+    app(Tenancy::class)->enter(1, function () use ($owner, $member): void {
         $page = Livewire::actingAs($owner->fresh())->test(Index::class)->call('askRemove', $member->ulid);
-        app(SupportSession::class)->start($staff, $owner, 1, 'Hỗ trợ kiểm tra lỗi', now()->addMinutes(30));
+        memberCleanUpSupport($owner);
         (clone $page)->call('confirmRemove')->assertForbidden();
         Livewire::actingAs($owner->fresh())->test(Index::class)->assertDontSee('Đỗ Thu Hà')->assertDontSeeHtml('members-clean-h');
         expect($member->fresh()->roles()->count())->toBe(1);
@@ -224,6 +237,7 @@ it('follows the plan as it is at the click, for the owner and for the others', f
 
 it('reads the members and the invitations page by page on a flat query budget', function (): void {
     $owner = memberCleanUpUser('owner', ['name' => 'Trần Chủ']);
+    DB::connection('pgsql_admin')->table('site_features')->insert(['site_id' => 1, 'feature_key' => 'users.max', 'value' => '100', 'created_at' => now(), 'updated_at' => now()]);
     $more = function (int $from, int $to) use ($owner): void {
         foreach (range($from, $to) as $n) {
             memberCleanUpUser('viewer', ['name' => sprintf('Thành viên %02d', $n)]);
@@ -235,6 +249,7 @@ it('reads the members and the invitations page by page on a flat query budget', 
     $this->actingAs($owner)->get($url)->assertOk();
     $few = countQueries(fn () => $this->actingAs($owner)->get($url)->assertOk());
     $more(3, 24);
+    $this->actingAs($owner)->get($url)->assertOk();   // changing a role empties the permission cache; this request fills it again
     $many = countQueries(fn () => $this->actingAs($owner)->get($url)->assertOk());
     expect($many)->toBeLessThanOrEqual($few + 1);
 

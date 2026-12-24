@@ -13,6 +13,7 @@ use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -84,6 +85,19 @@ function roleCleanUpPage(User $user): Testable
     return Livewire::actingAs($user->fresh())->test(Index::class);
 }
 
+/** Support staff signed in as $member on site 1, for the requests that follow. */
+function roleCleanUpSupport(User $member): void
+{
+    $session = app('session')->driver();
+    request()->setLaravelSession($session);
+    app()->rebinding('request', function ($app, Request $request) use ($session): void {
+        if (! $request->hasSession()) {
+            $request->setLaravelSession($session);
+        }
+    });
+    app(SupportSession::class)->start(User::factory()->create(), $member, 1, 'Hỗ trợ kiểm tra lỗi', now()->addMinutes(30));
+}
+
 it('lists for the owner each role of the site’s own with its two ways out, or the reason', function (): void {
     $owner = roleCleanUpUser('owner');
     roleCleanUpRole();
@@ -113,7 +127,7 @@ it('gives everyone but the owner the card alone, support staff signed in as them
         }
 
         $trim = roleCleanUpPage($owner)->call('openTrim', ROLE_CLEAN_UP_NAME)->call('toggle', 'entries.approve');
-        app(SupportSession::class)->start(User::factory()->create(), $owner, 1, 'Hỗ trợ kiểm tra lỗi', now()->addMinutes(30));
+        roleCleanUpSupport($owner);
         $trim->call('save')->assertForbidden();
         roleCleanUpPage($owner)->assertDontSee(ROLE_CLEAN_UP_NAME)->assertDontSeeHtml('roles-clean-h');
         expect(roleCleanUpStored()['permissions'])->toContain('entries.approve');
@@ -259,6 +273,7 @@ it('reads the list on a flat query budget, whatever the number of roles', functi
     foreach (range(1, 12) as $n) {
         roleCleanUpRole(['entries.view'], "Nhóm {$n}");
     }
+    $this->actingAs($owner)->get($url)->assertOk();   // changing a role empties the permission cache; this request fills it again
     $many = countQueries(fn () => $this->actingAs($owner)->get($url)->assertOk());
     expect($many)->toBeLessThanOrEqual($few + 1);
 });
