@@ -459,14 +459,29 @@ trait EditsBlockList
         }
         $props = $this->lookProps($index);
         $props['anchor_id'] = $to;
-        $props = ButtonLink::walk($props, app(ComponentRegistry::class)->schemaFor($type), static function (array $do) use ($from, $to): array {
+        $this->setBlockProp("{$index}.props", $this->leadingTo($type, $props, $from, $to));
+    }
+
+    /**
+     * The props of a block of $type, its buttons that lead to the anchor $from leading to $to.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @return array<array-key, mixed>
+     */
+    private function leadingTo(string $type, array $props, string $from, string $to): array
+    {
+        $registry = app(ComponentRegistry::class);
+        if (! $registry->has($type)) {
+            return $props;
+        }
+
+        return ButtonLink::walk($props, $registry->schemaFor($type), static function (array $do) use ($from, $to): array {
             if (($do['k'] ?? null) === 'anchor' && ($do['anchor'] ?? null) === $from) {
                 $do['anchor'] = $to;
             }
 
             return $do;
         }, static fn (string $address): string => trim($address) === '#'.$from ? '#'.$to : $address);
-        $this->setBlockProp("{$index}.props", $props);
     }
 
     /** $anchor, or it with the first free number, when another block or the layout already uses it. */
@@ -480,6 +495,16 @@ trait EditsBlockList
             }
         }
 
+        return $this->numberedAnchor($anchor, $taken);
+    }
+
+    /**
+     * $anchor, or it with the first number that makes it none of $taken.
+     *
+     * @param  list<string>  $taken
+     */
+    private function numberedAnchor(string $anchor, array $taken): string
+    {
         $candidate = $anchor;
         for ($n = 2; in_array($candidate, $taken, true); $n++) {
             $suffix = '-'.$n;

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fit, fold, followSort, formsKeeper, freshFrame, history, insPick, itemOf, makeNonce, markHint, markItem, matchField, moved, pacer, pageCode, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+import { askFor, blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fill, fit, fold, followSort, formsKeeper, freshFrame, history, insPick, itemOf, makeNonce, markHint, markItem, matchField, moved, pacer, pageCode, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
 
 const ORIGIN = 'https://admin.example.test';
 const shownWin = { name: 'shown' };
@@ -570,6 +570,103 @@ test('closes the dialog when the editor inserted the template, keeps it open wit
     assert.equal(part.busy, null);
 });
 
+test('fills a sentence in one pass, a name holding a placeholder staying as written', () => {
+    assert.equal(fill('Áp mẫu “:name” cho trang :page?', { name: 'Spa :n', page: 'Giới thiệu' }), 'Áp mẫu “Spa :n” cho trang Giới thiệu?');
+    assert.equal(fill('Trang đang có :n khối, mẫu có :m khối; :n khối cũ', { n: 4, m: 9 }), 'Trang đang có 4 khối, mẫu có 9 khối; 4 khối cũ');
+    assert.equal(fill(':max khối', { n: 1 }), ':max khối');
+    assert.deepEqual(askFor('template:spa', { n: 2, m: 7, name: 'Spa', page: 'Trang chủ', v: 4 }, { ask_title: ':name → :page', ask_text: ':n / :m', ask_text_some: ':n / các', ask_replace: 'Thay :n' }),
+        { key: 'template:spa', v: 4, n: 2, title: 'Spa → Trang chủ', text: '2 / 7', ok: 'Thay 2', danger: true });
+});
+
+test('says «các khối» when the template\'s count is not known, never «0 khối»', () => {
+    const say = { ask_title: ':name', ask_text: 'đặt :m khối của mẫu', ask_text_some: 'đặt các khối của mẫu', ask_replace: 'Thay :n' };
+    for (const m of [0, undefined, null, -1, 1.5, '3']) {
+        const q = askFor('k', { n: 2, m, name: 'x', page: 'y', v: 1 }, say);
+        assert.equal(q.text, 'đặt các khối của mẫu', `m = ${m}`);
+    }
+    assert.equal(askFor('k', { n: 2, m: 3, name: 'x', page: 'y' }, say).text, 'đặt 3 khối của mẫu');
+    assert.equal(askFor('k', { n: 2, m: 3, name: 'x', page: 'y' }, say).v, null, 'no version given: none kept');
+});
+
+// A page that has blocks: the editor answers with the question; it takes the dialog's place, once the
+// dialog is closed; «Huỷ» sends nothing, each answer sends the template again with its mode.
+test('asks on a page that has blocks: Huỷ sends nothing, each answer sends its mode, a refusal stays in the question', async (t) => {
+    const heard = [];
+    globalThis.window = new EventTarget();
+    window.addEventListener('bs-ins-done', (e) => heard.push(e.detail.at));
+    t.after(() => delete globalThis.window);
+    const cfg = { rows: libRows(), say: { none: 'none :q', hits: ':n', going: 'going', failed: 'failed', ask_title: 'Áp “:name” cho trang :page?', ask_text: 'Có :n khối, mẫu :m khối', ask_text_some: 'Có :n khối, các khối', ask_replace: 'Thay toàn bộ :n khối', ask_stale: 'Trang vừa thay đổi, nay có :n khối.' } };
+    const part = tplPick(cfg);
+    part.$watch = () => {};
+    const order = [];
+    part.$nextTick = async () => order.push(['tick', part.tp, part.ask]);
+    const calls = [];
+    let answer = { ask: { n: 3, m: 9, name: 'Nha khoa', page: 'Dịch vụ', v: 7 } };
+    part.$wire = { applyPageTemplate: async (k, mode, v) => (calls.push([k, mode, v]), answer) };
+    const key = keyOf('Nha khoa');
+
+    part.open();
+    await part.apply(key);
+    assert.deepEqual(calls, [[key, null, null]]);
+    assert.equal(part.tp, false);
+    assert.deepEqual(order, [['tick', false, null]], 'the dialog closes first, the question comes after');
+    assert.deepEqual(part.ask, { key, v: 7, n: 3, title: 'Áp “Nha khoa” cho trang Dịch vụ?', text: 'Có 3 khối, mẫu 9 khối', ok: 'Thay toàn bộ 3 khối', danger: true, stale: '' });
+
+    part.cancelAsk();
+    assert.equal(part.ask, null);
+    assert.equal(calls.length, 1, '«Huỷ» sends nothing');
+    assert.equal(await part.choose('replace'), undefined, 'no question, no answer');
+    assert.equal(calls.length, 1);
+
+    part.open();
+    await part.apply(key);
+    answer = { at: 0 };
+    await part.choose('replace');
+    assert.deepEqual(calls.at(-1), [key, 'replace', 7], 'the answer names the version it was asked on');
+    assert.equal(part.ask, null);
+    assert.equal(part.tp, false);
+    assert.deepEqual(heard, [null], 'the builder hears that every block was replaced');
+
+    answer = { ask: { n: 1, m: 2, name: 'x', page: 'y', v: 2 } };
+    part.open();
+    await part.apply(key);
+    answer = { error: 'Trang chứa tối đa 256 KB' };
+    await part.choose('append');
+    assert.deepEqual(calls.at(-1), [key, 'append', 2]);
+    assert.notEqual(part.ask, null, 'a refusal stays in the question');
+    assert.equal(part.error, 'Trang chứa tối đa 256 KB');
+
+    // an answer while the first is on its way: one call; «Huỷ» waits for it
+    let release;
+    part.$wire.applyPageTemplate = (k, mode, v) => (calls.push([k, mode, v]), new Promise((go) => { release = go; }));
+    const n = calls.length;
+    const first = part.choose('append');
+    part.choose('replace');
+    part.cancelAsk();
+    assert.equal(calls.length, n + 1);
+    assert.notEqual(part.ask, null);
+    release({ at: 1 });
+    await first;
+    assert.equal(part.ask, null);
+    assert.equal(part.busy, null);
+    assert.deepEqual(heard, [null], 'nothing heard for a refusal, nor for blocks added at the end');
+
+    // the page changed since the question: the editor asks again; the question shows the blocks it has
+    // now, says the page changed, and the next answer names the new version
+    const sent = [];
+    part.$wire.applyPageTemplate = async (k, mode, v) => (sent.push([k, mode, v]), { ask: { n: 6, m: 9, name: 'Nha khoa', page: 'Dịch vụ', v: 9 } });
+    part.ask = askFor(key, { n: 3, m: 9, name: 'Nha khoa', page: 'Dịch vụ', v: 7 }, cfg.say);
+    await part.choose('replace');
+    assert.deepEqual(sent, [[key, 'replace', 7]]);
+    assert.deepEqual(part.ask, { key, v: 9, n: 6, title: 'Áp “Nha khoa” cho trang Dịch vụ?', text: 'Có 6 khối, mẫu 9 khối', ok: 'Thay toàn bộ 6 khối', danger: true, stale: 'Trang vừa thay đổi, nay có 6 khối.' });
+    assert.equal(part.error, part.ask.stale, 'said on its own, not as a failure');
+    assert.equal(part.busy, null);
+    part.$wire.applyPageTemplate = async (k, mode, v) => (sent.push([k, mode, v]), { at: 0 });
+    await part.choose('replace');
+    assert.deepEqual(sent.at(-1), [key, 'replace', 9]);
+    assert.equal(part.ask, null);
+});
+
 // «Chọn khối để chèn» (builder/insert): everything goes in at the place it was opened for; the builder
 // hears where it went; a refusal keeps the dialog open with the reason.
 test('the insert dialog puts a block at its place and tells the builder; a refusal stays open with the reason', async (t) => {
@@ -967,6 +1064,35 @@ function undoRig(t) {
 
     return { b, calls, land };
 }
+
+test('a template in place of every block is a step of its own, leaves none chosen, and «Hoàn tác» brings back the layout with its choice', async (t) => {
+    const { b, land } = undoRig(t);
+    const first = JSON.stringify(b.$wire.blocks);
+    b.open = true;
+    b.sel = 1;
+    b.hist.now.sel = 1; // what the watcher of the choice keeps
+    b.committing = () => {}; // the dialog tells the builder before the landed update is read
+    land(() => {
+        b.$wire.blocks = [{ type: 'process', props: {} }, { type: 'faq', props: {} }, { type: 'form', props: {} }];
+    });
+    let kept = true;
+    b.placed({ detail: { at: null }, preventDefault: () => (kept = false) });
+    assert.equal(kept, false);
+    assert.equal(b.sel, null, 'the block chosen before is gone');
+    assert.equal(b.refocus, null);
+    assert.equal(b.count, 3);
+    assert.equal(b.hist.past.length, 1);
+    assert.equal(b.hist.past[0].sel, 1, 'the step before keeps its own choice');
+
+    b.placed({ detail: { at: 2 }, preventDefault: () => {} });
+    assert.equal(b.sel, 2, 'a block put at a place is chosen');
+    b.placed({ detail: {}, preventDefault: () => {} });
+    assert.equal(b.sel, 2, 'no place named: nothing changes');
+
+    assert.equal(await b.step(-1), true);
+    assert.equal(JSON.stringify(b.$wire.blocks), first);
+    assert.equal(b.sel, 1);
+});
 
 test('a delete asks nothing, says «Đã xóa khối “…”» with «Hoàn tác», and that puts the block back', async (t) => {
     const { b, calls } = undoRig(t);
