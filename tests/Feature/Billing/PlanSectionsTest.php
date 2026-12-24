@@ -1065,6 +1065,15 @@ describe('the posts screens over a section the plan does not give', function ():
         });
     });
 
+    it('still take it off when the plan gives the section again while the form is open', function (): void {
+        $live = pscPost($this->news, 'published');
+        $form = pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $live->ulid])->assertSeeHtml('takeOffline()'));
+
+        config(['tenancy.writes_by_plan' => false]);
+        pscIn(fn () => $form->call('takeOffline')->assertHasNoErrors()->assertSet('status', 'archived')->assertSet('sectionShut', null));
+        expect(pscIn(fn (): string => $live->fresh()->status))->toBe('archived');
+    });
+
     it('take nothing off the website by that way where the member or the section does not allow it', function (): void {
         $live = pscPost($this->news, 'published');
         $open = pscPost($this->services, 'published');

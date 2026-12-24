@@ -2435,7 +2435,8 @@ final class Editor extends Component
     public function takeOffline(): void
     {
         $this->authorizeEditing();
-        if ($this->status !== EntryStatus::Published->value || $this->sectionClosed() === null) {
+        // a form opened read only keeps its button until it is opened again, though the plan gives the section by now
+        if ($this->status !== EntryStatus::Published->value || ($this->sectionShut === null && $this->sectionClosed() === null)) {
             return;
         }
         $this->statusTo = EntryStatus::Archived->value;
