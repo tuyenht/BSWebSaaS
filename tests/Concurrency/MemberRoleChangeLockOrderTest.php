@@ -1,0 +1,202 @@
+<?php
+
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Actions\AssignRole;
+use App\Modules\Rbac\Actions\RecoverSiteOwner;
+use App\Modules\Rbac\Actions\RevokeRole;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Models\Role;
+use App\Modules\Rbac\Registry\PermissionRegistry;
+use App\Modules\Rbac\Support\PlatformStaffRoster;
+use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+use Symfony\Component\Process\Process;
+
+/*
+ * Two owners change the roles of one member at the same moment: one takes the member's role away, the
+ * other gives another role in its place. Every such change takes the lock on the person, then the role
+ * row, then the member's category limits, so the second waits for the first and both are saved. A
+ * removal that locked the role row without the person would hold that row and wait for the limits, while
+ * the replacement held the limits and waited for the row: PostgreSQL stops one of the two (40P01).
+ *
+ * The removal runs in a PHP process of its own and stops just after its role row is deleted. Ours starts
+ * only then (an advisory mark the other process takes), and the other goes on only once Postgres shows
+ * ours waiting on it, so no sleep decides the order. Each side gives up after 20 s.
+ */
+
+const MRL_MARK = 7_204_883;
+
+beforeEach(function (): void {
+    mrlReset();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+
+    [$this->first, $this->second, $this->member] = User::factory()->count(3)->create()->all();
+    $this->roles = app(Tenancy::class)->enter(1, function (): array {
+        $roles = [];
+        foreach (['owner', 'editor', 'viewer'] as $name) {
+            $template = PermissionRegistry::tenantRoleTemplates('corporate')[$name];
+            $role = Role::findOrCreate($name, PermissionRegistry::GUARD);
+            $role->forceFill(['level' => $template['level'], 'is_system' => true])->save();
+            $role->syncPermissions($template['permissions'] === '*' ? PermissionRegistry::TENANT_PERMISSIONS : $template['permissions']);
+            $roles[$name] = $role;
+        }
+        $this->first->assignRole($roles['owner']);
+        $this->second->assignRole($roles['owner']);
+        $this->member->assignRole($roles['editor']);
+
+        return $roles;
+    });
+    app(TeamContext::class)->forget();
+});
+
+afterEach(function (): void {
+    mrlReset();
+});
+
+function mrlReset(): void
+{
+    truncateRbac();
+    seedTenancy();
+    DB::connection('pgsql_admin')->statement('truncate audit_logs, users restart identity cascade');
+}
+
+/**
+ * The other process: as user $argv[2] it takes role $argv[4] from user $argv[3] on website 1. Right after
+ * the role row is deleted it takes the mark $argv[5] and waits until another session waits on it. Prints
+ * the SQLSTATE it was stopped with (null: saved) and whether it held.
+ */
+const MRL_REMOVAL = <<<'PHP'
+    require $argv[1].'/vendor/autoload.php';
+    $app = require $argv[1].'/bootstrap/app.php';
+    $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+    [, , $actor, $member, $role, $mark] = $argv;
+    $held = false;
+    Illuminate\Support\Facades\DB::listen(function (Illuminate\Database\Events\QueryExecuted $query) use (&$held, $mark): void {
+        if ($held || ! str_starts_with($query->sql, 'delete from "model_has_roles"')) {
+            return;
+        }
+        $held = true;
+        $query->connection->select('select pg_advisory_xact_lock(?)', [(int) $mark]);
+        $query->connection->statement(<<<'SQL'
+            DO $$
+            BEGIN
+                FOR i IN 1..2000 LOOP
+                    IF EXISTS (SELECT 1 FROM pg_locks l WHERE NOT l.granted AND pg_backend_pid() = ANY (pg_blocking_pids(l.pid))) THEN
+                        RETURN;
+                    END IF;
+                    PERFORM pg_sleep(0.01);
+                END LOOP;
+                RAISE EXCEPTION 'nobody ever waited on the removal';
+            END $$
+            SQL);
+    });
+    $stopped = null;
+    try {
+        app(App\Modules\Tenancy\Context\Tenancy::class)->enter(1, fn () => app(App\Modules\Rbac\Actions\RevokeRole::class)->handle(
+            App\Modules\Identity\Models\User::query()->findOrFail((int) $actor),
+            App\Modules\Identity\Models\User::query()->findOrFail((int) $member),
+            App\Modules\Rbac\Models\Role::query()->findOrFail((int) $role),
+        ));
+    } catch (Illuminate\Database\QueryException $e) {
+        $stopped = (string) $e->getCode();
+    }
+    echo json_encode(['stopped' => $stopped, 'held' => $held]);
+    PHP;
+
+/**
+ * Starts the removal and, once its role row is deleted and not yet committed, runs $ours here. What each
+ * side was stopped with: a SQLSTATE, or null when it was saved.
+ *
+ * @param  list<string>  $args  the removal's arguments after the base path
+ * @return array{ours: string|null, removal: mixed}
+ */
+function mrlRace(array $args, Closure $ours): array
+{
+    $removal = new Process([PHP_BINARY, '-r', MRL_REMOVAL, '--', base_path(), ...$args, (string) MRL_MARK]);
+    $removal->setTimeout(60);
+    $removal->start();
+    try {
+        try {
+            DB::statement(sprintf(<<<'SQL'
+                DO $$
+                BEGIN
+                    FOR i IN 1..2000 LOOP
+                        IF EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted AND classid = 0 AND objid = %d AND pid <> pg_backend_pid()) THEN
+                            RETURN;
+                        END IF;
+                        PERFORM pg_sleep(0.01);
+                    END LOOP;
+                    RAISE EXCEPTION 'the removal never deleted its role row';
+                END $$
+                SQL, MRL_MARK));
+        } catch (QueryException $e) {
+            $removal->wait();
+
+            throw new RuntimeException('The removal never deleted its role row: '.$removal->getOutput().$removal->getErrorOutput(), 0, $e);
+        }
+        $stopped = null;
+        try {
+            $ours();
+        } catch (QueryException $e) {
+            $stopped = (string) $e->getCode();
+        }
+        $removal->wait();
+    } finally {
+        if ($removal->isRunning()) {
+            $removal->stop(0);
+        }
+    }
+
+    return ['ours' => $stopped, 'removal' => json_decode($removal->getOutput(), true) ?? $removal->getOutput().$removal->getErrorOutput()];
+}
+
+/** @return list<string> the member's roles on website 1, committed */
+function mrlRoles(User $member): array
+{
+    return DB::connection('pgsql_admin')->table('model_has_roles as m')->join('roles as r', 'r.id', '=', 'm.role_id')
+        ->where('m.model_id', $member->id)->where('m.site_id', 1)->orderBy('r.name')->pluck('r.name')->all();
+}
+
+it('saves both when one owner takes a member\'s role away while another gives a role in its place', function (): void {
+    $race = mrlRace([(string) $this->first->id, (string) $this->member->id, (string) $this->roles['editor']->id],
+        // one transaction, the new role first, as the members screen saves a change of role
+        fn () => app(Tenancy::class)->enter(1, function (): void {
+            $actor = User::query()->findOrFail($this->second->id);
+            $member = User::query()->findOrFail($this->member->id);
+            app(AssignRole::class)->handle($actor, $member, Role::query()->findOrFail($this->roles['viewer']->id));
+            app(RevokeRole::class)->handle($actor, $member, Role::query()->findOrFail($this->roles['editor']->id));
+        }));
+
+    expect($race)->toBe(['ours' => null, 'removal' => ['stopped' => null, 'held' => true]])
+        ->and(mrlRoles($this->member))->toBe(['viewer']);
+});
+
+it('takes the person, then the role row, then the category limits, on every road that changes a member\'s role', function (string $road): void {
+    $steps = [];
+    DB::listen(function (QueryExecuted $query) use (&$steps): void {
+        $step = match (true) {
+            str_contains($query->sql, 'pg_advisory_xact_lock') => strtok((string) ($query->bindings[0] ?? ''), ':'),
+            preg_match('/^(insert into|delete from) "model_has_roles"/', $query->sql) === 1 => 'role row',
+            default => null,
+        };
+        if ($step !== null) {
+            $steps[] = $step;
+        }
+    });
+
+    $operator = $road === 'recover' ? User::factory()->create() : null;
+    if ($operator !== null) {
+        app(PlatformStaffRoster::class)->setRole($operator, 'super_admin');
+    }
+    $steps = [];
+    app(Tenancy::class)->enter(1, fn () => match ($road) {
+        'give' => app(AssignRole::class)->handle($this->first->fresh(), $this->member->fresh(), $this->roles['viewer']),
+        'take away' => app(RevokeRole::class)->handle($this->first->fresh(), $this->member->fresh(), $this->roles['editor']),
+        'recover' => app(RecoverSiteOwner::class)->handle($operator, $this->member->fresh(), 'Chủ cũ mất hộp thư'),
+    });
+
+    expect($steps)->toBe(['person-roles', 'role row', 'category_scopes']);
+})->with(['give', 'take away', 'recover']);
