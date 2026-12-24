@@ -97,7 +97,7 @@ it('keeps the post editor within its page weight', function (): void {
         ->and($weight['elements'])->toBeLessThanOrEqual(1544);
 });
 
-it('adds only a button to the post editor where the AI writer is on and not opened', function (): void {
+it('adds only a button and the hidden card to the post editor where the AI writer is on and not opened', function (): void {
     $ulid = app(Tenancy::class)->enter(1, fn () => Entry::query()->where('type', 'post')->value('ulid'));
     $page = function () use ($ulid): array {
         app()->forgetScopedInstances();

@@ -884,6 +884,13 @@ it('closes after the parts were put in when that was the answer', function (): v
     expect(awpRow())->not->toBeNull();
 });
 
+it('stays open after that answer while a part was in the page already, and says so', function (): void {
+    $panel = awpWritten($this->user, ['filled' => ['title']]);
+    awpOn(fn () => $panel->call('insert', '', true)->call('resolve', 'skip'));
+    awpAnswer($panel, ['excerpt'], same: ['body'])->assertSet('shown', true)
+        ->assertSee(__('entries.write_ai.insert_same', ['parts' => mb_strtolower(__('entries.write_ai.part_body'))]));
+});
+
 it('has a hint for every length, and a name for every part a kind offers', function (): void {
     $panel = awpPanel($this->user);
     awpOn(fn () => $panel->assertSee(__('entries.write_ai.length_guide_med'))->assertSee(__('entries.write_ai.extra_tbl'))

@@ -184,7 +184,7 @@ trait WritesAiPost
             $same === [] ? '' : Cast::string(__('entries.write_ai.insert_same', ['parts' => self::partNames($same)])),
             $left === [] ? '' : Cast::string(__('entries.write_ai.insert_failed', ['parts' => self::partNames($left)])),
         ])));
-        if ($handed['shut'] && $kept === [] && $left === []) {
+        if ($handed['shut'] && $kept === [] && $left === [] && $same === []) {   // it stays while it has something to say
             $this->shut();
         }
     }
