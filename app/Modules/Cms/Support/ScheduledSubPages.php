@@ -149,8 +149,9 @@ final readonly class ScheduledSubPages
             return [];
         }
         $locked = [];
+        $all = null;
 
-        return $this->lockedUnder($asked, $actor, $locked);
+        return $this->lockedUnder($asked, $actor, $locked, $all);
     }
 
     /**
@@ -158,22 +159,23 @@ final readonly class ScheduledSubPages
      *
      * @param  array<int, Entry>  $asked  by id
      * @param  array<array-key, bool>  $locked  as isLocked()
+     * @param  list<Entry>|null  $all  every scheduled page of the site, read once, for the first branch too big to read
      * @return array<int, array<int, Entry>>
      */
-    private function lockedUnder(array $asked, ?User $actor, array &$locked): array
+    private function lockedUnder(array $asked, ?User $actor, array &$locked, ?array &$all): array
     {
         $levels = PageRules::under(array_keys($asked), PageRules::WALK_SIZE, withTrashed: true);
         if ($levels === null && count($asked) > 1) {
             $out = [];
             foreach (array_chunk($asked, intdiv(count($asked) + 1, 2), preserve_keys: true) as $half) {
-                $out += $this->lockedUnder($half, $actor, $locked);
+                $out += $this->lockedUnder($half, $actor, $locked, $all);
             }
 
             return $out;
         }
         $branch = $asked;
         $below = $levels === null
-            ? Entry::withTrashed()->where('type', 'page')->where('status', 'scheduled')->orderBy('id')->get(self::COLUMNS)->all()
+            ? $all ??= array_values(Entry::withTrashed()->where('type', 'page')->where('status', 'scheduled')->orderBy('id')->get(self::COLUMNS)->all())
             : array_merge([], ...$levels);
         foreach ($below as $sub) {
             $branch[$sub->id] = $sub;

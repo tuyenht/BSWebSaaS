@@ -843,6 +843,16 @@ describe('the Trash of a website that nests page addresses', function (): void {
             // a branch too big by itself is not known page by page: every scheduled page may be under it, the others’ answer stays
             sclRows($half, $one, $writer);
             expect($under())->toBe([$one->id => [$sub->id, $elsewhere->id], $two->id => [$sub->id]]);
+
+            // two of them: that list is read once, whatever the number of pages asked about
+            sclRows($half, $two, $writer);
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            expect($under())->toBe([$one->id => [$sub->id, $elsewhere->id], $two->id => [$sub->id, $elsewhere->id]]);
+            $queries = array_column(DB::getQueryLog(), 'query');
+            DB::disableQueryLog();
+            expect(count(array_filter($queries, fn (string $sql): bool => ! str_contains($sql, '"parent_id" in') && str_contains($sql, '"status" = ?'))))->toBe(1)
+                ->and(count($queries))->toBeLessThanOrEqual(20);
         });
     });
 
@@ -855,7 +865,8 @@ describe('the Trash of a website that nests page addresses', function (): void {
             if ($sub === 'out of the Trash') {
                 $kid->restore();
             }
-            Livewire::actingAs($writer)->test(Index::class)->call('forceDelete', $page->ulid)->assertDispatched('bs-toast', $said(sclNamed('doi-ngu')));
+            Livewire::actingAs($writer)->test(Index::class)->call('forceDelete', $page->ulid)
+                ->assertDispatched('bs-toast', $said($sub === 'in the Trash' ? '«Bài doi-ngu»: '.__('entries.err_scheduled_sub_trashed') : sclNamed('doi-ngu')));
             expect($kid->fresh()->parent_id)->toBe($page->id);
 
             Livewire::actingAs($publisher)->test(Index::class)->call('forceDelete', $page->ulid);
@@ -872,7 +883,7 @@ describe('the Trash of a website that nests page addresses', function (): void {
             $list = Livewire::actingAs($writer)->test(Index::class)->call('setTab', 'trash')->set('selected', [$page->ulid]);
             expect(collect($list->viewData('bulk'))->firstWhere('key', 'destroy')['ok'])->toBe(0)
                 ->and($list->viewData('bulkSkip'))->toContain(__('entries.skip_scheduled_sub'));
-            $list->call('bulkForceDelete')->assertDispatched('bs-toast', $contains(sclNamed('doi-ngu')));
+            $list->call('bulkForceDelete')->assertDispatched('bs-toast', $contains('«Bài doi-ngu»: '.__('entries.err_scheduled_sub_trashed')));
             expect($page->fresh())->not->toBeNull();
         });
     });

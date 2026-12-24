@@ -233,6 +233,35 @@ it('keeps a page for one more run when its scheduled sub-page is due but read in
     expect($left())->toBe([]);
 })->with(['the later chunk goes' => false, 'the later chunk fails' => true]);
 
+it('takes a chain of scheduled sub-pages read in three chunks from its lowest page up, and all of it by the next run', function (): void {
+    $this->travelTo(Carbon::parse('2027-01-15 10:00:00', 'UTC'));
+    $chain = app(Tenancy::class)->enter(1, function (): array {
+        SiteSetting::query()->updateOrCreate(['group_name' => 'permalinks', 'key' => 'pages'], ['value' => ['pattern' => 'nested']]);
+        $old = now()->subDays(60)->utc()->toDateTimeString().'+00';
+        $chain = [];
+        foreach (['Trang trên', 'Trang hẹn giờ', 'Trang hẹn giờ dưới'] as $level => $title) {
+            $page = ptEntry($title, now()->subDays(60), 'page', $chain[$level - 1] ?? null);
+            if ($level > 0) {
+                Entry::withTrashed()->whereKey($page->id)->toBase()->update(['status' => 'scheduled', 'published_at' => now()->addDays(60)]);
+            }
+            $chain[] = $page->id;
+            if ($level < 2) {
+                DB::table('entries')->insert(array_map(fn (int $i): array => ['ulid' => (string) Str::ulid(), 'site_id' => 1, 'type' => 'post', 'status' => 'draft',
+                    'meta' => '{}', 'created_at' => $old, 'updated_at' => $old, 'deleted_at' => $old], range(1, 200)));
+            }
+        }
+
+        return $chain;
+    });
+    $left = fn (): array => DB::connection('pgsql_admin')->table('entries')->where('site_id', 1)->orderBy('id')->pluck('parent_id', 'id')->all();
+
+    $this->artisan('entries:purge-trash')->expectsOutputToContain('Purged 401 post(s) and page(s)')->assertSuccessful()->run();
+    expect($left())->toBe([$chain[0] => null, $chain[1] => $chain[0]]);
+
+    $this->artisan('entries:purge-trash')->expectsOutputToContain('Purged 2 post(s) and page(s)')->assertSuccessful()->run();
+    expect($left())->toBe([]);
+});
+
 it('deletes nothing twice, and leaves an entry restored before the run', function (): void {
     $this->travelTo(Carbon::parse('2027-01-15 10:00:00', 'UTC'));
     [$restoredId, $goneId] = app(Tenancy::class)->enter(1, function (): array {

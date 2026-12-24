@@ -337,6 +337,9 @@ final class Index extends Component
     /** Why a scheduled page stays in the Trash while a page above it is there, and what brings it back. */
     private const string HELD_BY_PARENT = 'entries.err_scheduled_parent';
 
+    /** Why a page stays in the Trash while a scheduled page under it is there too. */
+    private const string HELD_BY_TRASHED_SUB = 'entries.err_scheduled_sub_trashed';
+
     /** The longest reason a move from the list takes (the reason dialog stops there too). */
     private const int NOTE_MAX = 2000;
 
@@ -1813,7 +1816,7 @@ final class Index extends Component
                 return 'done';
             });
             if (is_int($outcome)) {
-                $this->refuse($this->heldSentence($outcome));
+                $this->refuse($this->heldBelow($outcome));
 
                 return;
             }
@@ -2016,7 +2019,7 @@ final class Index extends Component
             waits: fn (array $rows): array => $this->waitsToGo($rows, $user),
         );
         $this->reportBulk($run, 'entries.bulk_destroyed', 'entries.bulk_skipped_trash',
-            held: isset($run['held']) ? $this->heldSentence($run['held']['for']) : null);
+            held: isset($run['held']) ? $this->heldBelow($run['held']['for']) : null);
     }
 
     /*
@@ -2138,6 +2141,23 @@ final class Index extends Component
     private function heldSentence(int $scheduledId, string $why = ScheduledSubPages::LOCKED): string
     {
         return ScheduledSubPages::sentence(app(ScheduledSubPages::class)->nameOf($scheduledId), $why);
+    }
+
+    /**
+     * Why a page is not deleted for good: the scheduled page under it. One that is itself in the Trash has
+     * no «Hủy hẹn giờ» there, so its sentence says what helps; it is named to whoever finds it in their Trash.
+     */
+    private function heldBelow(int $scheduledId): string
+    {
+        $sub = Entry::onlyTrashed()->whereKey($scheduledId)->first(['id', 'author_id']);
+        if ($sub === null) {
+            return $this->heldSentence($scheduledId);
+        }
+        $user = $this->actingUser();
+
+        return $user->can('entries.delete.any') || $sub->author_id === $user->id
+            ? $this->heldSentence($scheduledId, self::HELD_BY_TRASHED_SUB)
+            : ScheduledSubPages::sentence('', self::HELD_BY_TRASHED_SUB);
     }
 
     /**
