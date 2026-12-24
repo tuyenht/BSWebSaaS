@@ -14,7 +14,8 @@ use Throwable;
  * Tells whether a failure means the database connection itself is gone or could not be made. Only the
  * database's own exceptions are asked, so a missing file or a mail host that refuses never reads as one;
  * and Laravel's word list is asked only about the driver's message, never a failed query's, which holds
- * the values sent.
+ * the values sent. PostgreSQL also answers 08P01 to a statement sent with the wrong number of values, the
+ * connection being fine: a caller that would stop everything asks the connection first (Tenancy::eachSite).
  */
 final class LostConnection
 {

@@ -15,7 +15,9 @@ use Throwable;
  * Per-site inside Tenancy::enter so the UPDATE is RLS-scoped to that site. view_count is bumped
  * with a raw `view_count + n` so updated_at is NOT touched (a view must not look like an edit).
  * Scheduled every few minutes — the buffer smooths the write rate off the storefront hot path.
- * A site whose write fails gets its views back in the buffer for the next run and never stops the others.
+ * A site whose write fails, or never begins, gets its views back in the buffer for the next run and never
+ * stops the others. Views whose COMMIT failed are not put back: it may have gone through, and they would
+ * count twice.
  * The tally changes nothing a visitor sees, so it runs inside EdgeCachePause: no edge-cache purge.
  */
 class FlushEntryViews extends Command
@@ -30,18 +32,34 @@ class FlushEntryViews extends Command
     {
         $flushed = 0;
         $failure = null;
-        /** @var array<int, int> $counts the views of the site being visited */
-        $counts = [];
+        /** @var array<int, array<int, int>> $waiting views taken out whose write has not begun: site id => entry id => count */
+        $waiting = [];
+
+        $putBack = static function () use ($counter, &$waiting): void {
+            foreach ($waiting as $siteId => $counts) {
+                $counter->putBack($siteId, $counts);
+            }
+            $waiting = [];
+        };
 
         // Draining needs no tenant context, and most sites have no buffered views — only the ones
-        // that do pay for a transaction. The ids are read lazily: a site is drained right before its turn.
-        $viewed = $tenancy->siteIds()->filter(static function (int $siteId) use ($counter, &$counts): bool {
+        // that do pay for a transaction. The ids are read lazily: a site is drained right before its
+        // turn, so views still waiting then are those of a turn that failed before its write.
+        $viewed = $tenancy->siteIds()->filter(static function (int $siteId) use ($counter, $putBack, &$waiting): bool {
+            $putBack();
             $counts = $counter->drain($siteId);
+            if ($counts === []) {
+                return false;
+            }
+            $waiting[$siteId] = $counts;
 
-            return $counts !== [];
+            return true;
         });
 
-        $write = static function (int $siteId) use ($counter, &$counts): int {
+        $write = static function (int $siteId) use ($counter, &$waiting): int {
+            $counts = $waiting[$siteId] ?? [];
+            $waiting = [];
+
             try {
                 foreach ($counts as $entryId => $increment) {
                     // Raw bump so updated_at stays put (a view must not look like an edit); RLS
@@ -65,6 +83,8 @@ class FlushEntryViews extends Command
             $pause->during(static fn (): int => $tenancy->eachSite($write, kept: $kept, siteIds: $viewed));
         } catch (SitesFailed $failure) {
             // told below, after what was written
+        } finally {
+            $putBack();
         }
 
         $this->info("Flushed {$flushed} view(s).");

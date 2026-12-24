@@ -38,6 +38,7 @@ final class PruneEntryRevisions extends Command
         $cutoff = now()->subDays($days);
         $batch = max(1, is_numeric($this->option('batch')) ? (int) $this->option('batch') : 5000);
         $deleted = 0;
+        $sites = 0;
         $failure = null;
 
         $prune = static function (int $siteId) use ($keep, $cutoff, $batch): int {
@@ -66,11 +67,12 @@ final class PruneEntryRevisions extends Command
         };
 
         try {
-            $sites = $tenancy->eachSite($prune, kept: static function (int $gone) use (&$deleted): void {
+            $tenancy->eachSite($prune, kept: static function (int $gone) use (&$deleted, &$sites): void {
                 $deleted += $gone;
+                $sites++;
             });
         } catch (SitesFailed $failure) {
-            $sites = $failure->done;
+            // told below, after what was removed
         }
 
         $failed = $failure === null ? 0 : count($failure->siteIds);

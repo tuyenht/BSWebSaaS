@@ -27,18 +27,19 @@ final class PruneSiteNotifications extends Command
         $days = max(1, (int) $this->option('days'));
         $cutoff = now()->subDays($days);
         $deleted = 0;
-
+        $sites = 0;
         $failure = null;
 
         try {
-            $sites = $tenancy->eachSite(
+            $tenancy->eachSite(
                 static fn (): mixed => SiteNotification::query()->where('created_at', '<', $cutoff)->delete(),
-                kept: static function (mixed $removed) use (&$deleted): void {
+                kept: static function (mixed $removed) use (&$deleted, &$sites): void {
                     $deleted += is_int($removed) ? $removed : 0;
+                    $sites++;
                 },
             );
         } catch (SitesFailed $failure) {
-            $sites = $failure->done;
+            // told below, after what was removed
         }
 
         $this->info("Removed {$deleted} notifications older than {$days} days on {$sites} sites.");

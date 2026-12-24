@@ -44,7 +44,7 @@ final class SnapshotPublishedEntries extends Command
     {
         $written = 0;
         $failed = 0;
-
+        $sites = 0;
         $failure = null;
 
         $snapshot = static function () use ($revisions, &$failed): int {
@@ -100,11 +100,12 @@ final class SnapshotPublishedEntries extends Command
         };
 
         try {
-            $sites = $tenancy->eachSite($snapshot, kept: static function (int $recorded) use (&$written): void {
+            $tenancy->eachSite($snapshot, kept: static function (int $recorded) use (&$written, &$sites): void {
                 $written += $recorded;
+                $sites++;
             });
         } catch (SitesFailed $failure) {
-            $sites = $failure->done;
+            // told below, after what was recorded
         }
 
         $this->info("Recorded {$written} baseline revision(s) on {$sites} site(s), {$failed} failed.");

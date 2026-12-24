@@ -12,16 +12,22 @@ use Throwable;
  * One website's work failed in a sweep (Tenancy::eachSite), as it may be logged: which website, what
  * kind of fault, its SQLSTATE and where. Never the fault's own message, nor the fault as the previous
  * exception: a failed query's message carries the values of its rows. The exception stands at the line
- * of ours that failed, so an error counter tells the faults of two commands apart.
+ * of ours that failed, so an error counter tells the faults of two commands apart. A fault that shows
+ * only once the work has ended (undone by the database, a transaction left open, a lost connection it
+ * went on from) has no such line: it stands in Tenancy, the same for every command.
  */
 final class SiteWorkFailed extends RuntimeException
 {
     public readonly ?string $sqlState;
 
+    /** @var class-string|null the class of the fault, null when the database had undone the work */
+    public readonly ?string $causeClass;
+
     /** @param  Throwable|null  $cause  null when the work ended well but the database had undone it */
     public function __construct(public readonly int $siteId, ?Throwable $cause = null)
     {
         $this->sqlState = self::state($cause);
+        $this->causeClass = $cause === null ? null : $cause::class;
         $place = self::place($cause);
 
         parent::__construct($cause === null

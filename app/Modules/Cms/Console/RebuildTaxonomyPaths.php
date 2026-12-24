@@ -26,17 +26,19 @@ final class RebuildTaxonomyPaths extends Command
     public function handle(Tenancy $tenancy, TaxonomyPaths $paths): int
     {
         $written = 0;
+        $sites = 0;
         $failure = null;
 
         try {
-            $sites = $tenancy->eachSite(
+            $tenancy->eachSite(
                 static fn (): int => $paths->rebuild(),
-                kept: static function (int $rows) use (&$written): void {
+                kept: static function (int $rows) use (&$written, &$sites): void {
                     $written += $rows;
+                    $sites++;
                 },
             );
         } catch (SitesFailed $failure) {
-            $sites = $failure->done;
+            // told below, after what was written
         }
 
         $this->info("Checked {$sites} site(s); {$written} category path(s) written.");

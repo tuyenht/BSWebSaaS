@@ -19,7 +19,7 @@ use Illuminate\Support\Str;
  * Background sweeps (retention, scheduled publishing, view counters) reach every site through
  * Tenancy — never by loading the site registry: ids come by keyset, a chunk at a time, and
  * eachSite() runs the work inside that site's own tenant context. One site's fault costs that site
- * only; a fault of the isolation or of the connection ends the sweep.
+ * only; a fault of the isolation or of the connection ends the sweep, also one the work caught.
  */
 
 beforeEach(function (): void {
@@ -35,6 +35,44 @@ afterEach(fn () => app(CurrentSite::class)->clear());
 function sweepStoredProbes(): array
 {
     return DB::connection('pgsql_admin')->table('tenant_probes')->orderBy('site_id')->pluck('value', 'site_id')->all();
+}
+
+/**
+ * Sweep the three sites, each writing its probe row and then doing $then.
+ *
+ * @param  Closure(int): mixed  $then
+ * @return array{failure: Throwable|null, visited: list<int>, kept: list<int>, levels: list<int>} levels: how deep
+ *                                                                                                in transactions each site began
+ */
+function siteSweepOutcome(Closure $then): array
+{
+    $seen = ['failure' => null, 'visited' => [], 'kept' => [], 'levels' => []];
+
+    try {
+        app(Tenancy::class)->eachSite(
+            function (int $siteId) use ($then, &$seen): void {
+                $seen['visited'][] = $siteId;
+                $seen['levels'][] = DB::transactionLevel();
+                TenantProbe::create(['value' => "site {$siteId}"]);
+                $then($siteId);
+            },
+            kept: function (mixed $result, int $siteId) use (&$seen): void {
+                $seen['kept'][] = $siteId;
+            },
+        );
+    } catch (Throwable $e) {
+        $seen['failure'] = $e;
+    }
+
+    return $seen;
+}
+
+/** End the server side of the connection the work runs on, as a restart of the database would. */
+function siteSweepCutConnection(): void
+{
+    $pid = DB::scalar('select pg_backend_pid()');
+    DB::connection('pgsql_admin')->select('select pg_terminate_backend(?::integer)', [$pid]);
+    usleep(200_000);
 }
 
 it('lists every site id in order across chunk boundaries, without entering a site', function (): void {
@@ -124,25 +162,112 @@ it('counts work the database undid behind a swallowed failure as a fault, not as
     Exceptions::assertReportedCount(1);
 });
 
-it('counts work that was kept even when its after-commit step faults, and still fails', function (): void {
+it('counts work that was kept even when its after-commit step faults, and still fails', function (bool $nested): void {
     Exceptions::fake();
-    $kept = [];
 
-    $sweep = function () use (&$kept): void {
+    $seen = siteSweepOutcome(function (int $siteId) use ($nested): void {
+        $step = fn () => DB::afterCommit(fn () => $siteId === 2 ? throw new RuntimeException('the queue is away') : null);
+        $nested ? DB::transaction($step) : $step();
+    });
+
+    expect($seen['failure'])->toBeInstanceOf(SitesFailed::class)
+        ->and($seen['failure']->siteIds)->toBe([2])
+        ->and($seen['kept'])->toBe([1, 2, 3])
+        ->and(sweepStoredProbes())->toBe([1 => 'site 1', 2 => 'site 2', 3 => 'site 3']);
+    Exceptions::assertReportedCount(1);
+})->with(['registered by the work itself' => [false], 'registered inside a transaction of the work' => [true]]);
+
+it('takes a transaction left open, or ended by the work, as that site\'s fault and rolls it back before the next', function (string $how): void {
+    Exceptions::fake();
+
+    $seen = siteSweepOutcome(function (int $siteId) use ($how): void {
+        if ($siteId !== 2) {
+            return;
+        }
+        match ($how) {
+            'left open' => DB::beginTransaction(),
+            'left open by a fault' => [DB::beginTransaction(), DB::beginTransaction(), throw new RuntimeException('half way')],
+            'ended by hand' => DB::rollBack(),
+        };
+    });
+
+    expect($seen['failure'])->toBeInstanceOf(SitesFailed::class)
+        ->and($seen['failure']->siteIds)->toBe([2])
+        ->and($seen['kept'])->toBe([1, 3])
+        ->and($seen['levels'])->toBe([1, 1, 1])
+        ->and(sweepStoredProbes())->toBe([1 => 'site 1', 3 => 'site 3'])
+        ->and(DB::transactionLevel())->toBe(0);
+    Exceptions::assertReportedCount(1);
+})->with(['left open', 'left open by a fault', 'ended by hand']);
+
+it('rolls back a transaction a step after the commit left open, and keeps the work', function (): void {
+    Exceptions::fake();
+
+    $seen = siteSweepOutcome(fn (int $siteId) => DB::afterCommit(fn () => $siteId === 2 ? DB::beginTransaction() : null));
+
+    expect($seen['failure'])->toBeInstanceOf(SitesFailed::class)
+        ->and($seen['failure']->siteIds)->toBe([2])
+        ->and($seen['kept'])->toBe([1, 2, 3])
+        ->and($seen['levels'])->toBe([1, 1, 1])
+        ->and(sweepStoredProbes())->toBe([1 => 'site 1', 2 => 'site 2', 3 => 'site 3']);
+});
+
+it('gives a site another turn, in a transaction of its own, while kept asks for one', function (): void {
+    Exceptions::fake();
+    $turns = [];
+    $kept = [];
+    $failure = null;
+
+    try {
         app(Tenancy::class)->eachSite(
-            function (int $siteId): void {
-                TenantProbe::create(['value' => "site {$siteId}"]);
-                DB::afterCommit(fn () => $siteId === 2 ? throw new RuntimeException('the queue is away') : null);
+            function (int $siteId) use (&$turns): int {
+                $turns[$siteId] = ($turns[$siteId] ?? 0) + 1;
+                TenantProbe::create(['value' => "turn {$turns[$siteId]}"]);
+                if ($siteId === 2 && $turns[$siteId] === 2) {
+                    throw new RuntimeException('the second turn faults');
+                }
+
+                return $turns[$siteId];
             },
-            kept: function (mixed $result, int $siteId) use (&$kept): void {
-                $kept[] = $siteId;
+            kept: function (int $turn, int $siteId) use (&$kept): bool {
+                $kept[] = [$siteId, $turn];
+
+                return $turn < 3;
             },
         );
-    };
+    } catch (SitesFailed $failure) {
+        // looked at below
+    }
 
-    expect($sweep)->toThrow(SitesFailed::class, '1 of 3 website(s): 2');
-    expect($kept)->toBe([1, 2, 3])
-        ->and(sweepStoredProbes())->toBe([1 => 'site 1', 2 => 'site 2', 3 => 'site 3']);
+    expect($turns)->toBe([1 => 3, 2 => 2, 3 => 3])
+        ->and($kept)->toBe([[1, 1], [1, 2], [1, 3], [2, 1], [3, 1], [3, 2], [3, 3]])
+        ->and($failure?->siteIds)->toBe([2])
+        ->and($failure->done)->toBe(2)
+        ->and(DB::connection('pgsql_admin')->table('tenant_probes')->where('site_id', 2)->pluck('value')->all())->toBe(['turn 1']);
+});
+
+it('leaves a site for later, unreported, when the caller puts its fault off', function (): void {
+    Exceptions::fake();
+    $asked = [];
+
+    $done = app(Tenancy::class)->eachSite(
+        function (int $siteId): void {
+            TenantProbe::create(['value' => "site {$siteId}"]);
+            if ($siteId === 2) {
+                throw new RuntimeException('busy');
+            }
+        },
+        putOff: function (Throwable $e, int $siteId) use (&$asked): bool {
+            $asked[] = [$siteId, $e->getMessage()];
+
+            return true;
+        },
+    );
+
+    expect($done)->toBe(3)
+        ->and($asked)->toBe([[2, 'busy']])
+        ->and(sweepStoredProbes())->toBe([1 => 'site 1', 3 => 'site 3']);
+    Exceptions::assertNothingReported();
 });
 
 it('stops at once when the database sees another site than the one resolved', function (): void {
@@ -171,6 +296,58 @@ it('stops at once when the database sees another site than the one resolved', fu
     Exceptions::assertNothingReported();
 });
 
+it('stops at once on a broken isolation the work wrapped in a fault of its own', function (): void {
+    Exceptions::fake();
+
+    $seen = siteSweepOutcome(fn (int $siteId) => $siteId === 2
+        ? throw new RuntimeException('wrapped', 0, new TenantContextMismatch('1', 2))
+        : null);
+
+    expect($seen['failure'])->toBeInstanceOf(TenantContextMismatch::class)
+        ->and($seen['visited'])->toBe([1, 2])
+        ->and(DB::transactionLevel())->toBe(0);
+    Exceptions::assertNothingReported();
+});
+
+it('stops at once when the work caught the loss of the connection and went on', function (bool $thenFaults): void {
+    $seen = siteSweepOutcome(function (int $siteId) use ($thenFaults): void {
+        if ($siteId !== 2) {
+            return;
+        }
+        foreach (['lost', 'on a new connection'] as $row) {
+            rescue(fn () => DB::transaction(function () use ($row): void {
+                if ($row === 'lost') {
+                    siteSweepCutConnection();
+                }
+                DB::select('select 1');
+            }), report: false);
+        }
+        if ($thenFaults) {
+            throw new RuntimeException('something else');
+        }
+    });
+
+    expect($seen['failure'])->toBeInstanceOf(SiteWorkFailed::class)
+        ->and($seen['failure']->siteId)->toBe(2)
+        ->and($seen['visited'])->toBe([1, 2])
+        ->and($seen['kept'])->toBe([1])
+        ->and(sweepStoredProbes())->toBe([1 => 'site 1'])
+        ->and(DB::transactionLevel())->toBe(0);
+})->with(['and ended well' => [false], 'and faulted on something else' => [true]]);
+
+it('goes on after a statement whose refusal only reads like a lost connection', function (): void {
+    Exceptions::fake();
+
+    // one value for two places: PostgreSQL answers with a code of the connection class
+    $seen = siteSweepOutcome(fn (int $siteId) => $siteId === 2 ? DB::select('select ?::text, ?::text', ['one']) : null);
+
+    expect($seen['failure'])->toBeInstanceOf(SitesFailed::class)
+        ->and($seen['failure']->siteIds)->toBe([2])
+        ->and($seen['failure']->getPrevious()->sqlState)->toBe('08P01')
+        ->and($seen['kept'])->toBe([1, 3]);
+    Exceptions::assertReportedCount(1);
+});
+
 it('stops at once when the database connection is lost, naming the site and not the statement', function (): void {
     $visited = [];
     $stopped = null;
@@ -180,9 +357,7 @@ it('stops at once when the database connection is lost, naming the site and not 
             $visited[] = $siteId;
             TenantProbe::create(['value' => "site {$siteId}"]);
             if ($siteId === 2) {
-                $pid = DB::scalar('select pg_backend_pid()');
-                DB::connection('pgsql_admin')->select('select pg_terminate_backend(?::integer)', [$pid]);
-                usleep(200_000);
+                siteSweepCutConnection();
                 DB::select('select ?::text', ['Khách Bí Mật']);
             }
         });
@@ -255,5 +430,21 @@ it('tells the operator\'s notice which site failed, with the state and the line 
 
     expect($event->siteId)->toBe(2)
         ->and($event->sqlState)->toBe('22012')
+        ->and($event->exception)->toBe(QueryException::class)
         ->and($event->location)->toStartWith('tests/Feature/Tenancy/SiteSweepTest.php:');
+});
+
+it('names the kind of fault behind a site\'s failure, and counts two kinds at one line apart', function (): void {
+    $at = static fn (string $class): Throwable => new $class('x');
+    $capture = app(EventCapture::class);
+
+    $busy = $capture->fromThrowable(new SiteWorkFailed(1, $at(RuntimeException::class)), null, 'x');
+    $same = $capture->fromThrowable(new SiteWorkFailed(2, $at(RuntimeException::class)), null, 'x');
+    $wrong = $capture->fromThrowable(new SiteWorkFailed(2, $at(LogicException::class)), null, 'x');
+    $undone = $capture->fromThrowable(new SiteWorkFailed(2), null, 'x');
+
+    expect([$busy->exception, $wrong->exception, $undone->exception])->toBe([RuntimeException::class, LogicException::class, SiteWorkFailed::class])
+        ->and($wrong->location)->toBe($busy->location)
+        ->and($same->fingerprint)->toBe($busy->fingerprint)
+        ->and($wrong->fingerprint)->not->toBe($busy->fingerprint);
 });

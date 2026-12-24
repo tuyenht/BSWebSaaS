@@ -12,13 +12,14 @@ use App\Modules\Cms\Exceptions\WorkflowGovernedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Shared\Support\ConcurrencyError;
 use App\Modules\Tenancy\Context\DueSites;
+use App\Modules\Tenancy\Context\SitesFailed;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Console\Command;
 use Throwable;
 
 /**
  * Publishes entries whose scheduled slot has arrived (status=scheduled, published_at<=now). Only the
- * websites that have one are visited (DueSites: one read for all of them). Runs per-site inside Tenancy::enter so RLS + the model global scope resolve each tenant's own content
+ * websites that have one are visited (DueSites: one read for all of them). Runs per-site through Tenancy::eachSite so RLS + the model global scope resolve each tenant's own content
  * (a CLI has no site context otherwise) — the same shape as media:purge-trash. Scheduled every
  * minute so a page goes live within a minute of its slot.
  *
@@ -26,7 +27,9 @@ use Throwable;
  * aborted the transaction — Shared\Support\ConcurrencyError) ends that site's batch: Postgres has
  * aborted the site's whole transaction by then, so nothing more can run in it. The site is rolled back as
  * one and its entries stay due, so the next minute's run publishes them; the sites after it are
- * swept as usual.
+ * swept as usual. Any other fault outside one entry's work (the read of the due rows, the commit, a step
+ * after it) costs that site only too, but is a failure: reported with the site's id, and the run ends with
+ * a failure code (Tenancy::eachSite).
  *
  * A post approved for later under an approval workflow (entries.scheduled_by set) is not published
  * here directly: ApproveEntryForLater::publishDue applies the stage's publishing move through the
@@ -67,31 +70,35 @@ class PublishDueEntries extends Command
         $incomplete = 0;
         $closed = 0;
         $deferred = 0;
+        $failure = null;
 
-        foreach ($dueSites->ids(DueSites::ENTRIES_PUBLISH, now()) as $siteId) {
-            try {
-                // Counted per site and added only once the site commits: a site rolled back by a
-                // lock conflict published nothing.
-                [$sitePublished, $siteSkipped, $siteFailed, $siteHeld, $siteTaken, $siteExpired, $siteIncomplete, $siteClosed] = $tenancy->enter($siteId, fn (): array => $this->sweepSite($publisher, $approved));
-            } catch (Throwable $e) {
-                if (! ConcurrencyError::is($e)) {
-                    throw $e;
-                }
-
-                report($e);
-                $deferred++;
-
-                continue;
+        // a lock conflict is momentary: told, and the site stays due for the next run
+        $putOff = static function (Throwable $e) use (&$deferred): bool {
+            if (! ConcurrencyError::is($e)) {
+                return false;
             }
 
-            $published += $sitePublished;
-            $skipped += $siteSkipped;
-            $failed += $siteFailed;
-            $held += $siteHeld;
-            $taken += $siteTaken;
-            $expired += $siteExpired;
-            $incomplete += $siteIncomplete;
-            $closed += $siteClosed;
+            report($e);
+            $deferred++;
+
+            return true;
+        };
+
+        try {
+            // the counts come only once the site commits: a site rolled back published nothing
+            $tenancy->eachSite(fn (): array => $this->sweepSite($publisher, $approved), kept: static function (array $counts) use (&$published, &$skipped, &$failed, &$held, &$taken, &$expired, &$incomplete, &$closed): void {
+                [$sitePublished, $siteSkipped, $siteFailed, $siteHeld, $siteTaken, $siteExpired, $siteIncomplete, $siteClosed] = $counts;
+                $published += $sitePublished;
+                $skipped += $siteSkipped;
+                $failed += $siteFailed;
+                $held += $siteHeld;
+                $taken += $siteTaken;
+                $expired += $siteExpired;
+                $incomplete += $siteIncomplete;
+                $closed += $siteClosed;
+            }, siteIds: $dueSites->ids(DueSites::ENTRIES_PUBLISH, now()), putOff: $putOff);
+        } catch (SitesFailed $failure) {
+            // told below, after what was published
         }
 
         $this->info("Published {$published} scheduled entr(y/ies), skipped {$skipped} governed by an approval workflow, {$failed} failed, {$deferred} site(s) left for the next run after a lock conflict. {$held} approved entr(y/ies) held back and waiting for review again.");
@@ -99,6 +106,12 @@ class PublishDueEntries extends Command
         $this->info("{$expired} entr(y/ies) past their end time before they went live: archived, never published.");
         $this->info("{$incomplete} official document(s) not published because facts they need are missing: taken off the schedule, their author and scheduler told.");
         $this->info("{$closed} post(s) not published because the plan does not include their section: taken off the schedule, their author and scheduler told.");
+
+        if ($failure !== null) {
+            $this->error($failure->getMessage());
+
+            return self::FAILURE;
+        }
 
         return self::SUCCESS;
     }
