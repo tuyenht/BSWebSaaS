@@ -103,6 +103,24 @@ test('a post row reads as board 01: the post tile and «Bài viết · Tin tức
     ]);
 });
 
+test('a console row: a customer with its own tile, a website with its address and its status', () => {
+    const text = { sites: { active: 'Đang chạy', suspended: 'Tạm ngưng' } };
+    const rows = quickRows({ groups: [
+        { key: 'customers', label: 'Khách hàng', type: null, hits: [{ title: 'Cơ khí An Vinh', url: '/tenants/01JA', meta: 'Khách hàng · Nguyễn Văn An', status: 'active' }] },
+        { key: 'sites', label: 'Website', type: null, hits: [
+            { title: 'An Vinh', url: '/sites/01JB', meta: 'Website · anvinh.vn', status: 'active' },
+            { title: 'Green Farm', url: '/sites/01JC', meta: 'Website', status: 'suspended' },
+            { title: 'Lạ', url: '/sites/01JD', meta: 'Website', status: 'weird' },
+        ] },
+    ] }, text, 'vi');
+    assert.deepEqual(rows.map((r) => [r.icon, r.tone, r.title, r.kind]), [
+        ['customer', 'primary', 'Cơ khí An Vinh', 'Khách hàng · Nguyễn Văn An'],
+        ['site', 'success', 'An Vinh', 'Website · anvinh.vn · đang chạy'],
+        ['site', 'success', 'Green Farm', 'Website · tạm ngưng'],
+        ['site', 'success', 'Lạ', 'Website'],
+    ]);
+});
+
 test('↑ ↓ go round the rows; with no row nothing is chosen', () => {
     assert.equal(step(-1, 3, 1), 0);
     assert.equal(step(-1, 3, -1), 2);
@@ -332,8 +350,14 @@ async function bar() {
         </div></body></html>`, { url: 'https://a.test/admin', pretendToBeVisual: true });
     const w = dom.window;
     let factory = null;
-    w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
-    w.ResizeObserver = class { observe() {} disconnect() {} };
+    const wide = { matches: false, changed: null, addEventListener(name, fn) { this.changed = fn; }, removeEventListener() {} };
+    w.matchMedia = () => wide;
+    const observed = new Map();
+    w.ResizeObserver = class {
+        constructor(fn) { this.fn = fn; }
+        observe(el) { observed.set(el, this.fn); }
+        disconnect() {}
+    };
     for (const name of ['window', 'document', 'navigator', 'ResizeObserver', 'getComputedStyle']) {
         Object.defineProperty(globalThis, name, { value: name === 'window' ? w : w[name], configurable: true, writable: true });
     }
@@ -345,7 +369,7 @@ async function bar() {
     Object.assign(part, { $refs: { input: d.getElementById('input'), full: d.getElementById('full') }, $root: d.getElementById('root'), $nextTick: (fn) => fn() });
     part.init();
 
-    return { w, d, part };
+    return { w, d, part, wide, seenBy: (el) => observed.get(el)() };
 }
 
 test('Esc: the phone search closes and the magnifier gets the focus back; from 640px the list closes and the words stay', async () => {
@@ -407,6 +431,140 @@ test('Ctrl/⌘K leaves the page builder alone while it covers the frame', async 
     w.dispatchEvent(ctrlK);
     assert.equal(ctrlK.defaultPrevented, false);
     assert.equal(part.open, false);
+    part.destroy();
+});
+
+test('a download that ends after the cursor left the field opens nothing; the cursor coming back asks', async () => {
+    const { d, part } = await bar();
+    const seen = [];
+    let arrive;
+    part.quick = () => new Promise((resolve) => { arrive = () => resolve({ input: (again) => seen.push(again) }); });
+    const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    for (const step of ['focused', 'typed']) {
+        part.$refs.input.focus();
+        part[step]();
+        part.$refs.input.blur();
+        arrive();
+        await settled();
+        assert.deepEqual(seen, [], `${step}: nothing opens behind the member's back`);
+    }
+
+    part.$refs.input.focus();
+    part.focused();
+    arrive();
+    await settled();
+    assert.deepEqual(seen, [true]);
+
+    part.show();
+    assert.equal(d.activeElement.id, 'full');
+    part.typed();
+    arrive();
+    await settled();
+    assert.deepEqual(seen, [true, false], 'the phone search asks from its own field');
+    part.destroy();
+});
+
+test('words left in the phone search are asked when it is opened again', async () => {
+    const { part } = await bar();
+    const seen = [];
+    let arrive;
+    part.quick = () => new Promise((resolve) => { arrive = () => resolve({ input: (again) => seen.push(again) }); });
+    part.show();
+    part.q = 'an vinh';
+    part.typed();
+    part.hide();
+    arrive();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(seen, []);
+    part.show();
+    arrive();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(seen, [true]);
+    part.destroy();
+});
+
+test('the phone search asks while it is open, wherever its cursor is, and Tab keeps its list', async () => {
+    const { part } = await bar();
+    const seen = [];
+    let arrive;
+    part.quick = () => new Promise((resolve) => { arrive = () => resolve({ input: (again) => seen.push(again) }); });
+    part.show();
+    part.q = 'an vinh';
+    part.typed();
+    part.$refs.full.blur();
+    arrive();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(seen, [false]);
+    part.drop = true;
+    part.key({ key: 'Tab' });
+    assert.equal(part.drop, true);
+    part.destroy();
+});
+
+test('a lost download shows its line in the box the member is at, and opens nothing once they have left', async () => {
+    for (const [at, drop] of [[(p) => p.$refs.input.focus(), true], [(p) => p.$refs.input.blur(), false], [(p) => p.show(), true]]) {
+        const { part } = await bar();
+        part.load = () => Promise.reject(new Error('lost'));
+        part.q = 'an vinh';
+        at(part);
+        await part.quick();
+        assert.equal(part.status, 'error');
+        assert.equal(part.drop, drop);
+        part.destroy();
+    }
+});
+
+test('widening past the phone width closes the phone search and leaves the bar\'s list shut; a list open in the bar stays', async () => {
+    const { part, wide } = await bar();
+    part.show();
+    part.drop = true;
+    wide.matches = true;
+    wide.changed();
+    assert.deepEqual([part.open, part.drop], [false, false]);
+    part.drop = true;
+    wide.changed();
+    assert.equal(part.drop, true);
+    part.destroy();
+});
+
+test('once the part is there, words put in a field without the cursor are asked too', async () => {
+    const { part } = await bar();
+    const seen = [];
+    part.ctl = { input: (again) => seen.push(again), destroy() {} };
+    part.quick = () => Promise.resolve(part.ctl);
+    part.typed();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(seen, [false]);
+    part.destroy();
+});
+
+test('a 429 that comes after the list was closed does not open it', async () => {
+    const h = harness();
+    h.type('an vinh');
+    h.advance(WAIT);
+    h.view.drop = false;
+    h.calls[0].resolve(h.json({}, 429));
+    await h.flush();
+    assert.equal(h.view.status, 'limit');
+    assert.equal(h.view.drop, false);
+});
+
+test('the placeholder is the longest form that fits the field shown, the phone search\'s included', async () => {
+    const { w, d, part, seenBy } = await bar();
+    w.HTMLCanvasElement.prototype.getContext = () => ({ measureText: (text) => ({ width: text.length * 10 }) });
+    part.full = ['Ví dụ: tên khách hàng, tên miền', 'Tìm kiếm…', 'Tìm…'];
+    const width = (id, value) => Object.defineProperty(d.getElementById(id), 'clientWidth', { value, configurable: true });
+    width('full', 120);
+    part.show();
+    assert.equal(d.getElementById('full').placeholder, 'Tìm kiếm…');
+    width('full', 60); // the phone is turned
+    seenBy(d.getElementById('full'));
+    assert.equal(d.getElementById('full').placeholder, 'Tìm…');
+    part.hide();
+    width('input', 400);
+    part.fit();
+    assert.equal(d.getElementById('input').placeholder, 'Ví dụ: tên khách hàng, tên miền');
     part.destroy();
 });
 
