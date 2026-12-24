@@ -57,7 +57,8 @@ it('never dims, hides or shrinks «Từ chối» on the bar: an outlined button 
     preg_match('/\.sf-cookie__btn--line,\s*\.sf-cookie__btn--line:hover \{([^}]*)\}/', $base, $line);
 
     expect($line[1] ?? '')->toContain('border-color: var(--color-primary-text);')->toContain('color: var(--color-primary-text);')
-        ->and($base.$phone.$wide)->not->toMatch('/\.sf-cookie__btn[^{]*\{[^}]*(?:opacity|display: none|visibility)/')
+        // the one dimming there is: the pressed button while the website records a grant, which «Từ chối» never is
+        ->and(preg_replace('/\.sf-cookie__btn\[aria-busy="true"\] \{[^}]*\}/', '', $base.$phone.$wide))->not->toMatch('/\.sf-cookie__btn[^{]*\{[^}]*(?:opacity|display: none|visibility)/')
         ->and($phone.$wide)->not->toContain('.sf-cookie__btn--line');
 });
 
