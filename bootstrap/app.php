@@ -52,19 +52,18 @@ return Application::configure(basePath: dirname(__DIR__))
             headers: Request::HEADER_X_FORWARDED_FOR | Request::HEADER_X_FORWARDED_PROTO,
         );
 
-        // Append security headers to every web response. Placement at the end of the
-        // web group means headers are applied after routing but before the response
-        // leaves the pipeline, and they survive any earlier post-processing middleware.
-        $middleware->web(append: [AddSecurityHeaders::class]);
-
         // A signed-in session holds on the host it was signed in on: compared right after the session
         // starts, before any middleware that asks who is signed in (`auth`, the limiters, `auth.session`).
         $middleware->web(append: [HoldSessionToHost::class]);
         $middleware->prependToPriorityList(before: AuthenticatesRequests::class, prepend: HoldSessionToHost::class);
 
-        // The customer sign-up host only: closed while sign-up is off, sign-up routes only, __Host-
-        // session and XSRF cookies. First in the group, so it decides before any session starts.
-        $middleware->web(prepend: [GuardSignupHost::class]);
+        // First in the group, so the last to see the answer: every answer of a web route carries the
+        // security headers, whichever middleware gave it (a guest sent to the sign-in, a refused form
+        // token, a throttled request). Laravel's priority list only moves a middleware up to the place
+        // of another one on that list, never ahead of these two.
+        // Then the customer sign-up host only: closed while sign-up is off, sign-up routes only, __Host-
+        // session and XSRF cookies, decided before any session starts.
+        $middleware->web(prepend: [AddSecurityHeaders::class, GuardSignupHost::class]);
 
         // Storefront lead capture (POST /forms/{key}) is a public, session-less endpoint defended
         // by Turnstile (on hosts the platform's widget serves) + honeypot + per-address and per-site
