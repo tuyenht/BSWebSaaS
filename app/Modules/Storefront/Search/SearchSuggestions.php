@@ -289,9 +289,9 @@ final readonly class SearchSuggestions
      * read here by parent_id up to TaxonomyRules::MAX_DEPTH); the count is the one that layout lists:
      * the category's own items, or its whole branch on a card layout and on the catalog root (whose
      * page lists every product). A branch with a part the website's plan hides, or with the documents of a
-     * section that is off, has no count of its own, nor
-     * has a product category while the website hides what is out of stock
-     * (the stored total holds the hidden items too): it reads as none, and the row shows its kind alone.
+     * section that is off, has no count of its own (the stored total holds the hidden items too): it reads
+     * as none, and the row shows its kind alone. So does every category that lists products while the website
+     * hides the ones out of stock: a product category, and any at or below the one of the products section.
      *
      * @param  list<int>  $ids
      * @return array<int, array{name: string, slug: string, vocabulary: string, template: string|null, path: string|null, count: int}>
@@ -320,6 +320,11 @@ final readonly class SearchSuggestions
                 'exists (select 1 from taxonomies below where below.site_id = ? and below.id = any (?::bigint[]) and below.path <@ t.path) as hidden_below',
                 [$site, '{'.implode(',', $hidden).'}'],
             ))
+            ->when($soldOutHidden, fn (Builder $query) => $query->selectRaw(
+                "(t.vocabulary = 'product_cat' or exists (select 1 from content_sections cs join taxonomies top on top.site_id = cs.site_id and top.id = cs.taxonomy_id"
+                ." where cs.site_id = ? and cs.key = 'products' and t.path <@ top.path)) as sold_out_hidden",
+                [$site],
+            ))
             ->get();
         $out = [];
         foreach ($rows as $row) {
@@ -340,7 +345,7 @@ final readonly class SearchSuggestions
                 'template' => $template,
                 'path' => Cast::stringOrNull($row['path'] ?? null),
                 'count' => match (true) {
-                    $soldOutHidden && $vocabulary === 'product_cat' => 0,
+                    (bool) ($row['sold_out_hidden'] ?? false) => 0,
                     ! $branch => Cast::int($row['public_own_count'] ?? 0),
                     (bool) ($row['hidden_below'] ?? false) || (bool) ($row['documents_below'] ?? false) => 0,
                     default => Cast::int($row['public_tree_count'] ?? 0),

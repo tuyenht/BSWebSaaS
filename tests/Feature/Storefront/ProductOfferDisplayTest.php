@@ -201,12 +201,22 @@ it('takes a product out of stock off every list, block, search and sitemap when 
 
 it('counts no products beside a category in the suggestions while the sold out ones are hidden', function (): void {
     $site = offerSite();
-    $meta = fn (): mixed => $this->getJson('http://mau.platform.test'.PathBuilder::SUGGEST_PATH.'?q='.urlencode('sản phẩm'))->json('items.0.meta');
+    app(Tenancy::class)->enter($site, function (): void {
+        // the page of the products section is a post category here; one below it, a product category elsewhere, and a post one
+        $catalog = Taxonomy::query()->whereHas('translations', fn ($q) => $q->where('slug', 'san-pham'))->firstOrFail();
+        $below = StorefrontCards::category('Jig hàn', 'jig-han', $catalog);
+        StorefrontCards::product('Jig một', 'jig-mot', $below);
+        $apart = StorefrontCards::category('Dao phay', 'dao-phay', vocabulary: 'product_cat');
+        StorefrontCards::product('Dao một', 'dao-mot', $apart);
+        StorefrontCards::post(StorefrontCards::category('Tin xưởng', 'tin-xuong'), 'Tin một', 'tin-mot');
+    });
+    $meta = fn (string $typed): mixed => collect((array) $this->getJson('http://mau.platform.test'.PathBuilder::SUGGEST_PATH.'?q='.urlencode($typed))->json('items'))->firstWhere('label', $typed)['meta'] ?? null;
+    $all = fn (): array => array_map($meta, ['Sản phẩm', 'Jig hàn', 'Dao phay', 'Tin xưởng']);
     offerSettings($site, 'commerce', ['out_of_stock' => 'show']);
-    expect($meta())->toBe('Sản phẩm · 3 mục');
+    expect($all())->toBe(['Bài viết · 4 mục', 'Bài viết · 1 mục', 'Sản phẩm · 1 mục', 'Bài viết · 1 mục']);
 
     offerSettings($site, 'commerce', ['out_of_stock' => 'hide']);
-    expect($meta())->toBe('Sản phẩm');
+    expect($all())->toBe(['Bài viết', 'Bài viết', 'Sản phẩm', 'Bài viết · 1 mục']);
 });
 
 it('fills a list page and its next page past the hidden products', function (): void {
