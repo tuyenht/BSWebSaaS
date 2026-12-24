@@ -15,7 +15,9 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
@@ -173,6 +175,69 @@ it('refuses on the server what a held row does not offer, with the same reason',
     'move to' => ['movePageTo', []],
     'the places to move to' => ['moveTargets', []],
 ]);
+
+it('keeps a page and its sub-pages while somebody else has one of them open', function (bool $confirmed): void {
+    [$me, $nam] = [elpMember('Chị Hoa'), elpMember('Anh Nam')];
+    $page = elpEntry();
+    $child = elpEntry('Lịch sử', parent: $page->id);
+    $held = elpEntry('Đội ngũ', parent: $page->id, position: 2);
+    elpHold($nam, $held);
+    $before = elpStored();
+
+    elpIn(fn () => elpList($me)->call('trash', $page->ulid, $confirmed)
+        ->assertNotDispatched('entries-ask-trash')
+        ->assertDispatched('bs-toast', text: 'Trang con «Đội ngũ» đang được sửa: Anh Nam đang sửa trang này. Chưa trang nào vào Thùng rác.', stay: true));
+
+    expect(elpStored())->toBe($before);
+})->with(['asked' => [false], 'confirmed' => [true]]);
+
+it('takes a sub-page along when only the member has it open, or the other session ended', function (bool $own): void {
+    [$me, $nam] = [elpMember('Chị Hoa'), elpMember('Anh Nam')];
+    $page = elpEntry();
+    $child = elpEntry('Đội ngũ', parent: $page->id);
+    elpHold($own ? $me : $nam, $child);
+    if (! $own) {
+        $this->travel(EditPresence::LIVE_SECONDS + 1)->seconds();
+    }
+
+    elpIn(fn () => elpList($me)->call('trash', $page->ulid, true));
+
+    expect(DB::connection('pgsql_admin')->table('entries')->whereIn('id', [$page->id, $child->id])->whereNotNull('deleted_at')->count())->toBe(2);
+})->with(['the member\'s own' => [true], 'ended' => [false]]);
+
+it('draws the list and saves a rename when who has a row open cannot be read', function (): void {
+    [$me, $nam] = [elpMember('Chị Hoa'), elpMember('Anh Nam')];
+    $page = elpEntry();
+    elpHold($nam, $page);
+    Exceptions::fake();
+    // a statement that really fails in place of the read, so the request's transaction would stay broken without a savepoint
+    DB::connection()->beforeExecuting(function (string $sql, array $bindings, $connection): void {
+        if (str_contains($sql, '"edit_sessions"')) {
+            $connection->select('select 1 from no_such_table');
+        }
+    });
+
+    elpIn(fn () => elpList($me)->assertSee('Giới thiệu')->assertDontSeeHtml('data-guide="row-lock"')
+        ->call('saveTitle', $page->ulid, 'Về chúng tôi'));
+
+    Exceptions::assertReported(QueryException::class);
+    expect(DB::connection('pgsql_admin')->table('entry_translations')->where('entry_id', $page->id)->value('title'))->toBe('Về chúng tôi');
+});
+
+it('draws a plain status on a held post the approval flow offers the member no move on', function (): void {
+    [$nam, $me] = [elpMember('Anh Nam'), elpMember('Chị Hoa', ['entries.view', 'entries.edit.any', 'entries.publish'])];
+    elpIn(function (): void {
+        $root = app(CreateTaxonomy::class)->handle('post_cat', null, new TaxonomyData(names: ['vi' => 'Tin tức']));
+        ContentSection::query()->create(['key' => 'tin-tuc', 'label' => 'Tin tức', 'entry_type' => 'post', 'taxonomy_id' => $root->id,
+            'permission_prefix' => 'entries', 'sort_order' => 1]);
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'tin-tuc', active: true);
+    });
+    $post = elpEntry('Hội chợ', type: 'post');
+    elpIn(fn () => $post->assignCategories([ContentSection::query()->where('key', 'tin-tuc')->firstOrFail()->taxonomy_id]));
+    elpHold($nam, $post);
+
+    elpIn(fn () => elpList($me, 'tin-tuc')->assertSee('Anh Nam đang sửa')->assertDontSee('đổi trạng thái sau khi họ lưu xong'));
+});
 
 it('says a member has no right to a change before it says who has the row open', function (): void {
     [$me, $nam] = [elpMember('Chị Hoa', ['entries.view']), elpMember('Anh Nam')];

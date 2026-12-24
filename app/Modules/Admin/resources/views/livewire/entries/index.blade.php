@@ -81,10 +81,6 @@
             $cardOptions[$k] = $colOptions[$k];
         }
     }
-    // a row that turned held is drawn anew: a focus it had goes to its name, else its ⋮
-    $refocus = <<<'JS'
-$nextTick(() => { if ($refs.rows?.rowAt === $el.dataset.rk && (! document.activeElement || document.activeElement === document.body)) { ['a.list-name', '.list-more [aria-haspopup]'].map((q) => $el.querySelector(q)).find((el) => el && el.getClientRects().length > 0)?.focus() } })
-JS;
     // «Nút trên dòng»: offered while some row of this view could show Nhân bản or Thùng rác beside «Sửa»
     $xLabels = [];
     if ($tab !== 'trash') {
@@ -319,6 +315,11 @@ JS;
                      if (ae?.closest?.('.list-x') && ! ae.getClientRects().length) { const row = ae.closest('.list-acts'), more = row?.querySelector('.list-more button'); (more && more.getClientRects().length ? more : row?.querySelector('[data-guide=row-edit]'))?.focus(); }
                  },
                  show(k) { return this.mode === 'line' || (this.mode === 'cols' ? this.$wire.cols : this.$wire.card).includes(k); },
+                 {{-- a row that turned held, or free again, is drawn anew: a focus it had goes to its name, else its ⋮ --}}
+                 refocus(row) {
+                     if (this.$refs.rows?.rowAt !== row.dataset.rk || (document.activeElement && document.activeElement !== document.body)) return;
+                     ['a.list-name', '.list-more [aria-haspopup]'].map((q) => row.querySelector(q)).find((el) => el && el.getClientRects().length > 0)?.focus();
+                 },
                  get vPath() { return this.show('path'); },
                  get vLangs() { return this.show('langs'); },
                  get vTpl() { return this.show('tpl'); },
@@ -517,7 +518,7 @@ JS;
                          Quick title edit: it opens on the title the row shows now (data-t, kept current by each render);
                          Esc or an empty title puts that title back in the field. --}}
                     <x-bs-admin::list.row :selected="$isSelected" wire:key="entry-{{ $entry->ulid }}{{ $lock !== null && ! $typed ? '-held' : '' }}" data-rk="{{ $entry->ulid }}"
-                        :x-init="$lock !== null ? $refocus : null"
+                        :x-init="$editor || $lock !== null ? '$nextTick(() => refocus($el))' : null"
                         :data-pk="$inTree ? $entry->ulid : null" :data-pp="$inTree ? ($rowParent[$entry->ulid] ?? '') : null" :data-lv="$inTree ? $depth + 1 : null"
                         :data-home="$inTree && $isHome ? '1' : null" :data-name="$inTree ? $title : null"
                         x-data="{ editing: false, value: '', orig: '', cancel: false, slugEd: false }"
@@ -674,7 +675,7 @@ JS;
 
                         <x-bs-admin::list.cell col="st">
                             <div class="list-stw" data-guide="row-status">
-                                @if ($lock !== null && ($may['publish'] || $may['send'] || ($rowMoves[$entry->ulid] ?? []) !== []))
+                                @if ($lock !== null && ($governed && array_key_exists($entry->ulid, $rowMoves) ? $rowMoves[$entry->ulid] !== [] : $may['publish'] || $may['send']))
                                     {{-- somebody else has it open: the pill says why it offers no move --}}
                                     @php $stWhy = __('entries.held_status', ['why' => $lock['why']]); @endphp
                                     <x-bs-admin::status-pill button :status="$status" aria-disabled="true" :title="$stWhy" x-on:click="$bsToast({{ $lockToast($stWhy) }})">{{ __('entries.status_'.$status) }}<span class="sr-only"> · {{ $stWhy }}</span></x-bs-admin::status-pill>

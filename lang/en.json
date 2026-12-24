@@ -4694,6 +4694,7 @@
     "entries.trashed_many": "Moved :count :noun to the Trash",
     "entries.undo_trash_done": "Undone — :count :noun back in the list",
     "entries.trash_kids_refused": "Not moved: this page has sub-pages you may not delete. Sub-pages go with their parent so their addresses do not break — ask the website manager.",
+    "entries.trash_kid_held": "The sub-page “:title” is being edited: :why. No page was moved to the Trash.",
     "entries.trash_kids_too_many": "Not moved: this page has too many sub-pages below it (more than :max pages, or deeper than :depth levels). Move some of its sub-pages to the Trash first, then try again.",
     "entries.trash_ask_title": "Move “:name” to the Trash?",
     "entries.home_trash_why": "To remove this page, first choose another page as the Home page.",

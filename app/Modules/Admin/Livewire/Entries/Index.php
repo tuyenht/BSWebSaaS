@@ -1239,7 +1239,7 @@ final class Index extends Component
      * under the site's page-tree lock (PageRules::lock, taken first, as a move takes it): its branch is
      * read and moved inside it, so no page can be moved under it meanwhile and stay live under a parent
      * in the Trash. Nothing moves when one of them is a scheduled page this member may not publish and a page
-     * above it is in the Trash already (ScheduledSubPages::heldOutOfTrash).
+     * above it is in the Trash already (ScheduledSubPages::heldOutOfTrash), or while somebody else has a sub-page open.
      */
     public function trash(string $ulid, bool $confirmed = false): void
     {
@@ -1255,7 +1255,7 @@ final class Index extends Component
 
         $user = $this->actingUser();
         try {
-            /** @var array{0: string, 1?: list<Entry>} $outcome */
+            /** @var array{0: string, 1?: list<Entry>, 2?: string} $outcome */
             $outcome = DB::transaction(fn (): mixed => app(CategoryItemCounts::class)->batch(function () use ($entry, $confirmed, $user): array {
                 if ($entry->type === 'page') {
                     PageRules::lock(app(CurrentSite::class)->id());
@@ -1271,6 +1271,13 @@ final class Index extends Component
                 // the Home page never goes to the Trash, nor with a branch it sits in: another page becomes the Home page first
                 if ($this->homeIds(array_map(static fn (Entry $row): string => $row->ulid, [$live, ...$kids])) !== []) {
                     return ['home'];
+                }
+                // a sub-page somebody else has open would leave with its parent: nothing moves, asked or confirmed
+                $holds = $kids === [] ? [] : $this->holds(array_map(static fn (Entry $row): int => $row->id, $kids));
+                foreach ($kids as $kid) {
+                    if (isset($holds[$kid->id])) {
+                        return ['kid_held', [$kid], $holds[$kid->id]['why']];
+                    }
                 }
                 if (! $confirmed && $kids !== []) {
                     return ['ask', $kids];
@@ -1309,6 +1316,7 @@ final class Index extends Component
             'ask' => $this->askTrash($entry, count($rows)),
             'kids_refused' => $this->refuse(Cast::string(__('entries.trash_kids_refused'))),
             'held' => $this->refuse(app(ScheduledSubPages::class)->whyOutOfTrash($rows[0])),
+            'kid_held' => $this->refuse(Cast::string(__('entries.trash_kid_held', ['title' => $this->titleOf($rows[0]), 'why' => $outcome[2] ?? '']))),
             default => $this->saidTrashed($entry, $rows),
         };
     }
