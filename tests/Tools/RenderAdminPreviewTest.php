@@ -85,6 +85,7 @@ use App\Modules\Cms\Models\ContentBlockTranslation;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryRevision;
+use App\Modules\Cms\Models\LegalDocumentDetail;
 use App\Modules\Cms\Models\Menu;
 use App\Modules\Cms\Models\MenuAssignment;
 use App\Modules\Cms\Models\MenuItem;
@@ -95,6 +96,7 @@ use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryCap;
 use App\Modules\Cms\Support\EntryTags;
+use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Forms\Actions\StoreLeadFile;
 use App\Modules\Forms\Models\Form;
@@ -3046,6 +3048,51 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
         expect($html)->toContain(...$shown);
         file_put_contents($dir.'/'.$name.'.html', $html);
+    }
+
+    // A document in the post editor: its facts with a main file and two annexes (one with a long name); a
+    // publish stopped with what is missing named; a number another document has; and the cards only read, in
+    // a language that is not the website's default.
+    [$document, $unfinished] = app(Tenancy::class)->enter(1, function () use ($owner): array {
+        $files = [];
+        foreach ([
+            ['quyet-dinh-15-2026-qd-ubnd', 'application/pdf', 2_450_000],
+            ['phu-luc-1-danh-muc-chat-thai-cong-nghiep-phai-thu-gom-va-phan-loai-tai-nguon-tren-dia-ban-thanh-pho-ha-noi-giai-doan-2026-2030', 'application/pdf', 780_000],
+            ['phu-luc-2-ban-do-diem-tap-ket', 'image/png', 1_200_000],
+        ] as [$slug, $mime, $size]) {
+            $ending = $mime === 'image/png' ? '.png' : '.pdf';
+            $hash = hash('sha256', 'legal-document-'.$slug);
+            $files[] = Media::query()->create(['collection' => 'library', 'slug' => $slug, 'hash' => $hash, 'original_filename' => $slug.$ending,
+                'storage_key' => 's/library/'.$slug.'-'.substr($hash, 0, 12).$ending, 'disk' => 'r2', 'mime' => $mime, 'size' => $size])->ulid;
+        }
+        $ofNumber = fn (string $number): Entry => Entry::query()->whereKey(LegalDocumentDetail::query()->where('doc_number', $number)->value('entry_id'))->firstOrFail();
+        $document = $ofNumber('08/2026/QĐ-CT');   // in force from a day still to come
+        app(LegalDocumentFiles::class)->sync($document, $files, $owner);
+        $document->translations()->create(['locale' => 'en', 'title' => 'Working rules of the office departments', 'slug' => 'office-working-rules', 'status' => 'draft', 'body' => ['blocks' => []]]);
+
+        return [$document, Entry::query()->whereHas('translations', fn ($t) => $t->where('slug', 'van-ban-7'))->firstOrFail()];
+    });
+    $documentPage = function (Entry $entry, string $query = '') use ($owner): string {
+        $this->flushSession();
+        app('livewire')->flushState();
+
+        return (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$entry->ulid.'/edit'.$query)->assertOk()->getContent();
+    };
+    $html = $documentPage($document);
+    expect($html)->toContain('data-legal-facts', '08/2026/QĐ-CT', 'phu-luc-2-ban-do-diem-tap-ket', e(__('legal_documents.ed.add_annex')))->not->toContain('id="entry-cover-h"');
+    file_put_contents($dir.'/legal-document-editor.html', $html);
+    $readOnly = $documentPage($document, '?locale=en');
+    expect($readOnly)->toContain('data-legal-facts', 'id="entry-legal-ro"')->not->toContain('id="entry-legal-add"');
+    file_put_contents($dir.'/legal-document-editor-read.html', $readOnly);
+    $html = $documentPage($unfinished);
+    $documentForm = fn (): Testable => Livewire::actingAs($owner)->test(App\Modules\Admin\Livewire\Entries\Editor::class, ['ulid' => $unfinished->ulid]);
+    foreach ([
+        'legal-document-editor-missing' => ['id="entry-legal-miss"', fn () => $documentForm()->call('publish')],
+        'legal-document-editor-duplicate' => ['id="entry-legal-dup"', fn () => $documentForm()->set('legalNumber', '08/2026/QĐ-CT')->set('legalIssued', '2026-02-10')->call('save')],
+    ] as $name => [$shown, $state]) {
+        $part = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot($state()));
+        expect($part)->toContain($shown);
+        file_put_contents($dir.'/'.$name.'.html', $swap($html, $part, 'admin\\.entries\\.editor'));
     }
 
     // a floor, not the exact number: branches that each add a screen do not all have to edit this line
