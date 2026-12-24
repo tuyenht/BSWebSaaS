@@ -2,6 +2,7 @@
 // record per key with its time, a week's limit, a full store that says so, and the time shown.
 // `node --test tests/js/admin-kept.test.mjs`.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
 
@@ -48,6 +49,14 @@ test('the kept values carry the share image, and whether each picture was change
     assert.equal(kept.valuesOf({ ...form, saved: { coverUlid: 'C1', shareUlid: 'S1' } }).shareTouched, false);
     // a form that does not say changed nothing
     assert.equal(kept.valuesOf({ blocks: [] }).coverTouched, false);
+});
+
+// tests/Feature/Admin/LegalDocumentEditorTest.php puts the same «kept» back into the editor
+test('the kept values carry the boxes of a document this form changed, an emptied one too, and no box it left alone', () => {
+    const { form, kept: values } = JSON.parse(readFileSync(new URL('../Fixtures/kept-legal.json', import.meta.url), 'utf8'));
+    const got = JSON.parse(JSON.stringify(kept.valuesOf(form)));   // as the record is written: a field the form lacks is left out
+    assert.deepEqual(got, values);
+    assert.equal('legalIssuer' in got, false);
 });
 
 test('clearAll removes only the kept records', () => {

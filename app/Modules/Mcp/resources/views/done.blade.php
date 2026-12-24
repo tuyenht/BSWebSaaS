@@ -12,7 +12,7 @@
     </div>
 @endsection
 @section('script')
-    @include('mcp::close-script')
+    @include('mcp::close-script', ['focus' => true])
     <script>
         setTimeout(function () { window.location.replace(document.getElementById('mc-done').getAttribute('data-next')); }, 1500);
     </script>

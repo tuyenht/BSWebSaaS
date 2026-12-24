@@ -92,7 +92,6 @@
     $tones = ['warning' => 'bg-warning-soft text-warning-text', 'danger' => 'bg-danger-soft text-danger-text', 'success' => 'bg-success-soft text-success-text'];
     $statLabel = 'flex items-center gap-2 font-semibold text-text-muted';
     $statGrid = 'grid grid-cols-1 gap-4 @min-[40rem]/ov:grid-cols-2 @min-[62.5rem]/ov:grid-cols-3';
-    $bar = 'block animate-pulse rounded bg-surface-hover';
 @endphp
 <div class="@container/ov mx-auto flex w-full max-w-[90rem] flex-col gap-4 text-body"
      x-data x-on:overview-focus.window="$nextTick(() => document.getElementById('ov-h1')?.focus())">
@@ -116,8 +115,8 @@
                         @foreach ($missing as [$icon, $label])
                             <div class="{{ $card }} flex flex-col gap-2 p-4">
                                 <div class="{{ $statLabel }}"><x-bs-admin::icon :name="$icon" class="size-5 shrink-0 text-primary-text" />{{ $label }}</div>
-                                <span aria-hidden="true" class="{{ $bar }} h-[1.875rem] w-2/5"></span>
-                                <span aria-hidden="true" class="{{ $bar }} h-3.5 w-4/5"></span>
+                                <x-bs-admin::skeleton class="h-[1.875rem] w-2/5" />
+                                <x-bs-admin::skeleton class="h-3.5 w-4/5" />
                             </div>
                         @endforeach
                     </div>
@@ -125,7 +124,7 @@
                 @if ($attention && ! $attentionShown)
                     <div class="{{ $card }}">
                         <div class="border-b border-border px-4 py-3 text-[calc(1rem+var(--user-text-boost))] font-semibold leading-[1.4] text-text-strong">{{ __('admin.overview.attention') }}</div>
-                        <div aria-hidden="true" class="flex flex-col gap-3 p-4"><span class="{{ $bar }} h-3.5 w-[70%]"></span><span class="{{ $bar }} h-3.5 w-[55%]"></span><span class="{{ $bar }} h-3.5 w-[62%]"></span></div>
+                        <div aria-hidden="true" class="flex flex-col gap-3 p-4"><x-bs-admin::skeleton class="h-3.5 w-[70%]" /><x-bs-admin::skeleton class="h-3.5 w-[55%]" /><x-bs-admin::skeleton class="h-3.5 w-[62%]" /></div>
                     </div>
                 @endif
             </div>
