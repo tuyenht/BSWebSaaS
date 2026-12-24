@@ -58,6 +58,7 @@ use App\Modules\Admin\Livewire\Login;
 use App\Modules\Admin\Livewire\LoginSecuritySettings;
 use App\Modules\Admin\Livewire\Menus\Index as MenusIndex;
 use App\Modules\Admin\Livewire\NotificationBell;
+use App\Modules\Admin\Livewire\NotMe;
 use App\Modules\Admin\Livewire\Placeholder;
 use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog as PlatformAuditCleanupDialog;
 use App\Modules\Admin\Livewire\Platform\Audit\Index as PlatformAuditIndex;
@@ -268,6 +269,7 @@ final class AdminServiceProvider extends ServiceProvider
         Livewire::component('admin.login', Login::class);
         Livewire::component('admin.forgot-password', ForgotPassword::class);
         Livewire::component('admin.reset-password', ResetPassword::class);
+        Livewire::component('admin.not-me', NotMe::class);
         Livewire::component('admin.two-factor-challenge', TwoFactorChallenge::class);
         Livewire::component('admin.otp-challenge', EmailOtpChallenge::class);
         Livewire::component('admin.account', Account::class);

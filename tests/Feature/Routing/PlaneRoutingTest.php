@@ -163,6 +163,7 @@ it('keeps the console host\'s open (no sign-in) routes to an exact list', functi
         'platform.admin-address',
         'platform.admin-unknown',
         'platform.dashboard',
+        'platform.email.not-me',
         'platform.locale',
         'platform.login',
         'platform.otp.challenge',

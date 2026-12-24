@@ -101,6 +101,10 @@ final class ResetPassword extends Component
     #[Locked]
     public string $deadReason = 'broken';
 
+    /** The account was taken back a moment ago in this browser (NotMe): said above the form. */
+    #[Locked]
+    public bool $takenBack = false;
+
     /** A new link was asked for from this page («Kiểm tra hộp thư»). */
     #[Locked]
     public bool $sent = false;
@@ -117,7 +121,11 @@ final class ResetPassword extends Component
         $this->email = self::clean(Cast::string(request('email')));
         $this->invite = Cast::string(request('invite')) === '1';
         $this->linkValid = $this->linkHoldsOnOpen();
+        $this->takenBack = session()->pull(NotMe::TAKEN_BACK) === true;
 
+        if ($this->takenBack) {
+            $this->focusField('rp-h');
+        }
         if (! $this->linkValid) {
             $this->resendWait = $this->mayOfferResend() ? self::waitMinutes(self::resendKey($this->email), 1) : 0;
             // A screen reader hears why before anything else.
@@ -375,7 +383,7 @@ final class ResetPassword extends Component
     }
 
     /** The address as the page shows it: the first letters of the name, then the whole domain. */
-    private static function masked(string $email): string
+    public static function masked(string $email): string
     {
         $at = mb_strrpos($email, '@');
         if ($at === false) {

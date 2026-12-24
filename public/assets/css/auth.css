@@ -1425,6 +1425,85 @@ label.text-base {
   margin: 6px 0 0;
 }
 
+/* «Không phải tôi»: a plain box with a list of lines, each led by its icon, and a quiet second choice. */
+.rp-box {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.rp-box > b {
+  display: block;
+  font-size: 14px;
+  color: #0f172a;
+}
+
+.rp-list {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rp-list li {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-size: 14px;
+  line-height: 1.55;
+  color: #1e293b;
+}
+
+.rp-list li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rp-list li > svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  margin-top: 2px;
+  color: #1d4ed8;
+}
+
+/* a line's link: 44px to tap, with no change to the line's height */
+.rp-list a {
+  display: inline-block;
+  margin: -12px 0;
+  padding: 12px 0;
+  color: #1d4ed8;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.rp-list a:focus-visible,
+.rp-alt:focus-visible {
+  outline: 2px solid #1d4ed8;
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.rp-alt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: #1d4ed8;
+  font: inherit;
+  font-weight: 600;
+  font-size: 14px;
+  cursor: pointer;
+}
+
 /* The title takes the cursor when the page reports a dead link (read first by a screen reader). */
 .auth-title[tabindex="-1"]:focus {
   outline: none;

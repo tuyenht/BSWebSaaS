@@ -28,9 +28,9 @@ use Throwable;
  * «It was not me» for a changed sign-in email: for TTL_HOURS after a change, whoever holds that
  * change's token can take the account back to the address it had before, once.
  *
- * Who calls what: EmailChange::confirm() calls issue() with every change. The token it gets is not
- * handed to anyone yet, as no page exists to open it; find() is for that page when it opens (it only
- * reads) and use() for the press of its button (never for opening a link: mail scanners open links).
+ * Who calls what: EmailChange::confirm() calls issue() with every change and mails the token to the
+ * old address, as a link to the page NotMe. That page calls find() when it opens (it only reads) and
+ * use() on the press of its button (never for opening a link: mail scanners open links).
  * `email-reversals:prune` calls purge().
  *
  * What was added to the account in the LOOKBACK_HOURS before the change is as doubtful as what came

@@ -353,7 +353,7 @@ final class AdminErrorPages
         if (! AdminPlane::isPlatform() && $plain !== $prefix && ! str_starts_with($plain, $prefix.'/')) {
             return null;
         }
-        if (preg_match('#/(login|logout|session-expired|forgot-password|reset-password|two-factor|otp)(/|$)#', $plain) === 1) {
+        if (preg_match('#/(login|logout|session-expired|forgot-password|reset-password|email/not-me|two-factor|otp)(/|$)#', $plain) === 1) {
             return null;
         }
 

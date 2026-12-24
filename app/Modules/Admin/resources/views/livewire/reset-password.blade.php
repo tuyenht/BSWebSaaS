@@ -11,10 +11,13 @@
 <div class="auth-glass">
     <h1 class="auth-title" id="rp-h" tabindex="-1" wire:key="rp-h-{{ $state }}">{{ $title }}</h1>
     <p class="rp-sub">{{ $sub }}</p>
+    @if ($takenBack)
+        <x-bs-admin::auth-alert tone="success" icon="ri-shield-check" :head="__('auth.not_me_done_head')" style="margin-bottom:16px" wire:key="rp-taken-back">{{ __('auth.not_me_done_text', ['email' => $masked]) }}</x-bs-admin::auth-alert>
+    @endif
 
     @if ($state === 'form')
         @error('email')
-            <div class="auth-alert auth-alert--error" role="alert" style="margin-bottom:14px">{{ $message }}</div>
+            <x-bs-admin::auth-alert style="margin-bottom:14px">{{ $message }}</x-bs-admin::auth-alert>
         @enderror
 
         <form wire:submit="resetPassword" class="auth-form" novalidate>
@@ -70,10 +73,7 @@
                 default => [__('auth.reset_broken_head'), __('auth.reset_failed').' '.__('auth.reset_broken_hint')],
             };
         @endphp
-        <div class="auth-alert auth-alert--error rp-alert" role="alert">
-            <x-bs-admin::icon name="ri-link-unlink-m" />
-            <div><b>{{ $head }}</b><span>{{ $text }}</span></div>
-        </div>
+        <x-bs-admin::auth-alert icon="ri-link-unlink-m" :head="$head">{{ $text }}</x-bs-admin::auth-alert>
         <div class="rp-acts">
             @if ($offerResend)
                 @if ($resendWait > 0)
@@ -102,10 +102,7 @@
             <a href="{{ $plane::route('login') }}" class="rp-back"><x-bs-admin::icon name="ri-arrow-left" />{{ __('auth.reset_back') }}</a>
         </div>
     @else
-        <div class="auth-alert auth-alert--success rp-alert" role="status">
-            <x-bs-admin::icon name="ri-mail-check" />
-            <div><b>{{ __('auth.reset_sent_head') }}</b><span>{{ __('auth.reset_sent_text', ['email' => $masked, 'minutes' => $minutes]) }}</span></div>
-        </div>
+        <x-bs-admin::auth-alert tone="success" icon="ri-mail-check" :head="__('auth.reset_sent_head')">{{ __('auth.reset_sent_text', ['email' => $masked, 'minutes' => $minutes]) }}</x-bs-admin::auth-alert>
         <div class="rp-acts">
             <a href="{{ $plane::route('login') }}" class="rp-back"><x-bs-admin::icon name="ri-arrow-left" />{{ __('auth.reset_back') }}</a>
         </div>
