@@ -1,6 +1,6 @@
 {{-- The block rows of «Trình dựng» (design 07), shared by the content editor and the reusable block
      editor: the host draws them with EditsBlockList and gives $blocks, $kinds, $schemas, $looks,
-     $blockImageUrls, $goneProducts, $openBlock, $rowButton, $askDelete, $error, $localeLabel and $unit, and
+     $blockImageUrls, $openBlock, $rowButton, $askDelete, $error, $localeLabel and $unit, and
      may give $emptyText for an empty list. A host that gives $refs (what each placed shared block says, by
      ulid; absent = deleted) draws a shared block placed in the layout (reusable_ref, board 27) with
      shared-block-card; any other host keeps its plain row. A host that gives $opensBuilder (the content

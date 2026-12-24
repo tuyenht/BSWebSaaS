@@ -7,8 +7,9 @@ namespace App\Modules\Admin\Livewire\Concerns;
 use App\Modules\Admin\Support\BlockKinds;
 use App\Modules\Admin\Support\Builder\BuilderClipboard;
 use App\Modules\Admin\Support\Builder\LayoutForStorage;
+use App\Modules\Admin\Support\Builder\LookRows;
 use App\Modules\Admin\Support\EntryProseBody;
-use App\Modules\Catalog\Components\ProductGridComponent;
+use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Cms\Support\GridCategoryKey;
@@ -20,9 +21,12 @@ use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\HiddenBlocks;
+use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SchemaImages;
 use App\Modules\Theme\Components\SlideButtons;
 use App\Modules\Theme\Components\StyleProps;
+use App\Modules\Theme\Theming\ReadableColor;
 use App\Modules\Theme\Theming\ThemeResolver;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Validator;
@@ -44,6 +48,8 @@ use Livewire\Attributes\Locked;
  */
 trait EditsBlockList
 {
+    use PicksBlockContent;
+
     /** Block image picker: the target prop path inside $blocks (e.g. "0.props.image_url" or
      *  "0.props.logos.1.image_url"), held while the shared «Chọn ảnh» dialog is open for a block
      *  image field (the host uses WithMediaLibraryPicker; its single pick lands in placeBlockImage).
@@ -94,6 +100,9 @@ trait EditsBlockList
             $blocks = BlockLists::blocks($this->blocks);
             $this->blocks = $blocks;
         }
+        if ($name === 'blocks') {
+            $this->closeProductSearch();
+        }
     }
 
     /** The blocks, and a written body where the screen has one: what one step of the history holds. */
@@ -118,6 +127,7 @@ trait EditsBlockList
     {
         $this->authorizeEditing();
         $this->openBlock = $this->openBlock === $index || ! array_key_exists($index, $this->blocks) ? null : $index;
+        $this->closeProductSearch();
     }
 
     public function moveUp(int $index): void
@@ -131,6 +141,7 @@ trait EditsBlockList
         [$blocks[$index - 1], $blocks[$index]] = [$blocks[$index], $blocks[$index - 1]];
         $this->blocks = $blocks;
         $this->lookSplit = [];
+        $this->closeProductSearch();
         $this->resetErrorBag('blocks');
         $this->followMove($index, $index - 1);
     }
@@ -146,6 +157,7 @@ trait EditsBlockList
         [$blocks[$index], $blocks[$index + 1]] = [$blocks[$index + 1], $blocks[$index]];
         $this->blocks = $blocks;
         $this->lookSplit = [];
+        $this->closeProductSearch();
         $this->resetErrorBag('blocks');
         $this->followMove($index, $index + 1);
     }
@@ -176,6 +188,7 @@ trait EditsBlockList
         array_splice($blocks, $position, 0, $moved);
         $this->blocks = $blocks;
         $this->lookSplit = [];
+        $this->closeProductSearch();
         $this->resetErrorBag('blocks');
         if ($this->openBlock !== null) {
             $open = $this->openBlock;
@@ -236,8 +249,8 @@ trait EditsBlockList
 
             return;
         }
-        // a copy is a block of its own wherever it goes: it takes no block id along
-        $stored = ['type' => $stored['type'], 'props' => $stored['props']];
+        // a copy is a block of its own wherever it goes: it takes no block id along (a hidden one stays hidden)
+        $stored = ['type' => $stored['type'], 'props' => $stored['props']] + HiddenBlocks::keyOf($stored);
         $json = json_encode($stored, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $name = $this->clipNameOf($stored);
         if ($json === false || strlen($json) > ValidPageJson::MAX_BYTES || ! app(BuilderClipboard::class)->putBlock($stored, $name)) {
@@ -256,8 +269,9 @@ trait EditsBlockList
      * is taken as a saved block opens: what it names is looked up in this website and what is gone is said
      * (BuilderClipboard::pastable), then put in the editor's form (layoutForEditor). Then come the save's
      * checks (LayoutForStorage, the screen's ValidPageJson rule) and the screen's own limits (pastePlaced:
-     * the most blocks, the most shared blocks, the size of the whole layout). Returns where it went, or
-     * null when nothing was pasted (the reason is said).
+     * the most blocks, the most shared blocks, the size of the whole layout). A hidden block stays hidden
+     * only where the screen can show it again (pasteKeepsHidden). Returns where it went, or null when
+     * nothing was pasted (the reason is said).
      */
     public function pasteBlock(): ?int
     {
@@ -283,6 +297,9 @@ trait EditsBlockList
             return null;
         }
 
+        if (! $this->pasteKeepsHidden()) {
+            unset($taken['block'][HiddenBlocks::KEY]);
+        }
         $dropped = $taken['dropped'];
         $block = $this->normalizeBlocks([$taken['block']])[0] ?? null;
         if ($block === null) {
@@ -314,8 +331,13 @@ trait EditsBlockList
             $this->renameAnchor($at, $anchor, $this->freeAnchor($anchor, $at));
         }
         $this->resetErrorBag('blocks');
-        $words = ['name' => $clip['name'], 'n' => $dropped];
-        $this->dispatch('bs-toast', text: Cast::string(__($dropped > 0 ? 'entries.pb.pasted_dropped' : 'entries.pb.pasted', $words)));
+        if ($dropped > 0) {
+            // what to choose again is read, not glimpsed: it stays until closed
+            $text = Cast::string(__('entries.pb.pasted_dropped', ['name' => $clip['name'], 'n' => $dropped, 'list' => $taken['list']]));
+            $this->dispatch('bs-toast', text: $text, stay: true, close: Cast::string(__('admin.close')));
+        } else {
+            $this->dispatch('bs-toast', text: Cast::string(__('entries.pb.pasted', ['name' => $clip['name']])));
+        }
 
         return $at;
     }
@@ -408,6 +430,82 @@ trait EditsBlockList
         $this->setBlockProp("{$index}.props", $props);
     }
 
+    /**
+     * One choice of the block's own schema made on the builder's «Trình bày» (LookRows): its layout, a
+     * presentation choice, how its list is laid out. Only a value the schema lists is kept, on a prop
+     * that belongs there; the choice already shown changes nothing. The list's settings count only once
+     * the block has a `layout`, so the first one on an older block writes with it, in the same change,
+     * how its list is drawn so far (ListDisplay::begin).
+     */
+    public function setBlockChoice(int $index, string $prop, string $value): void
+    {
+        $this->authorizeEditing();
+        $type = $this->blocks[$index]['type'] ?? null;
+        $registry = app(ComponentRegistry::class);
+        if (! is_string($type) || $type === BlockReference::TYPE || ! $registry->has($type)) {
+            return;
+        }
+        $spec = $registry->schemaFor($type)[$prop] ?? null;
+        if (! is_array($spec) || ! LookRows::holds($type, $prop, $spec)
+            || ! in_array($value, is_array($spec['options'] ?? null) ? $spec['options'] : [], true)) {
+            return;
+        }
+
+        $props = $this->lookProps($index);
+        if (LookRows::now($prop, $spec, $props) === $value) {
+            return;
+        }
+        if (($spec['group'] ?? null) === 'display') {
+            $props = $this->listBegun($type, $props);
+        }
+        $props[$prop] = $value;
+        $this->setBlockProp("{$index}.props", $props);
+    }
+
+    /**
+     * One tick of «Hiện trên mỗi thẻ» (LookRows::ticks). What the page draws already changes nothing; the
+     * first one on an older block starts the list's settings like any other (setBlockChoice).
+     */
+    public function setBlockTick(int $index, string $prop, bool $on): void
+    {
+        $this->authorizeEditing();
+        $type = $this->blocks[$index]['type'] ?? null;
+        $registry = app(ComponentRegistry::class);
+        if (! is_string($type) || $type === BlockReference::TYPE || ! $registry->has($type)) {
+            return;
+        }
+        $props = $this->lookProps($index);
+        $now = array_column(LookRows::ticks($type, $registry->schemaFor($type), $props), 'on', 'prop')[$prop] ?? null;
+        if ($now === null || $now === $on) {
+            return;
+        }
+
+        $props = $this->listBegun($type, $props);
+        $props[$prop] = $on;
+        $this->setBlockProp("{$index}.props", $props);
+    }
+
+    /**
+     * The props of a list block with its settings begun (ListDisplay::begin), as the page draws it now.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @return array<array-key, mixed>
+     */
+    private function listBegun(string $type, array $props): array
+    {
+        return ListDisplay::applies($props) ? $props : ListDisplay::begin($type, $props, $this->tabsDrawn($type, $props));
+    }
+
+    /**
+     * Whether the page draws the tabs of this block: they need two sub-categories with posts.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    private function tabsDrawn(string $type, array $props): bool
+    {
+        return $type === GridCategoryKey::TYPE && app(EntryGridComponent::class)->drawsTabs($props, $this->locale);
+    }
+
     /** Show the top and bottom spacing apart, or join them again (bottom takes the top step). */
     public function toggleLookSplit(int $index): void
     {
@@ -474,14 +572,29 @@ trait EditsBlockList
         }
         $props = $this->lookProps($index);
         $props['anchor_id'] = $to;
-        $props = ButtonLink::walk($props, app(ComponentRegistry::class)->schemaFor($type), static function (array $do) use ($from, $to): array {
+        $this->setBlockProp("{$index}.props", $this->leadingTo($type, $props, $from, $to));
+    }
+
+    /**
+     * The props of a block of $type, its buttons that lead to the anchor $from leading to $to.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @return array<array-key, mixed>
+     */
+    private function leadingTo(string $type, array $props, string $from, string $to): array
+    {
+        $registry = app(ComponentRegistry::class);
+        if (! $registry->has($type)) {
+            return $props;
+        }
+
+        return ButtonLink::walk($props, $registry->schemaFor($type), static function (array $do) use ($from, $to): array {
             if (($do['k'] ?? null) === 'anchor' && ($do['anchor'] ?? null) === $from) {
                 $do['anchor'] = $to;
             }
 
             return $do;
         }, static fn (string $address): string => trim($address) === '#'.$from ? '#'.$to : $address);
-        $this->setBlockProp("{$index}.props", $props);
     }
 
     /** $anchor, or it with the first free number, when another block or the layout already uses it. */
@@ -495,6 +608,16 @@ trait EditsBlockList
             }
         }
 
+        return $this->numberedAnchor($anchor, $taken);
+    }
+
+    /**
+     * $anchor, or it with the first number that makes it none of $taken.
+     *
+     * @param  list<string>  $taken
+     */
+    private function numberedAnchor(string $anchor, array $taken): string
+    {
         $candidate = $anchor;
         for ($n = 2; in_array($candidate, $taken, true); $n++) {
             $suffix = '-'.$n;
@@ -658,10 +781,17 @@ trait EditsBlockList
         }
         /** @var list<array{type: string, props: array<string, mixed>}> $blocks only a slider's props change */
         $blocks = SlideButtons::moveAll($blocks)['blocks'];
-        $prose = app(EntryProseBody::class);
+        $texts = [];
         foreach ($blocks as $index => $block) {
             if ($block['type'] === EntryProseBody::TYPE && is_string($block['props']['html'] ?? null)) {
-                $blocks[$index]['props']['html'] = $prose->forEditor($block['props']['html']);
+                $texts[$index] = $block['props']['html'];
+            }
+        }
+        // every formatted text at once: one lookup of their pictures, whatever the number of blocks
+        $texts = app(EntryProseBody::class)->allForEditor($texts);
+        foreach ($blocks as $index => $block) {
+            if (isset($texts[$index])) {
+                $blocks[$index]['props']['html'] = $texts[$index];
             }
         }
 
@@ -753,9 +883,11 @@ trait EditsBlockList
 
     /**
      * The site's colours for each set, so a "Bộ màu" card shows the band it paints: `light` is the
-     * page itself, the others the roles ThemeResolver derives.
+     * page itself, the others the roles ThemeResolver derives. `readable`: the heading and the body text
+     * on the band and the words on the button all reach 4.5:1; null when a colour cannot be measured.
+     * `light` paints no band: its words stand on the page's own background, and on the surface in cards.
      *
-     * @return array<string, array{bg: string, head: string, body: string, button: string, button_text: string}>
+     * @return array<string, array{bg: string, head: string, body: string, button: string, button_text: string, readable: bool|null}>
      */
     private function schemeColours(): array
     {
@@ -771,26 +903,17 @@ trait EditsBlockList
             ];
         }
 
-        return $colours;
-    }
+        $page = $variables['page'] ?? ReadableColor::mix($variables['surface'], $variables['ink'], ThemeResolver::PAGE_SURFACE_SHARE) ?? '';
 
-    /**
-     * The hand-picked product keys of the product grids in the body that name no published product of
-     * this site (deleted, unpublished or another site's), upper case: the list shows them as gone. One query.
-     *
-     * @return list<string>
-     */
-    private function goneProductKeys(): array
-    {
-        $keys = [];
-        foreach ($this->blocks as $block) {
-            $props = Cast::arr($block['props'] ?? null);
-            if (($block['type'] ?? null) === 'product_grid' && ($props['source'] ?? null) === 'picked') {
-                $keys = array_merge($keys, Cast::arr($props['product_keys'] ?? null));
+        return array_map(static function (array $c) use ($colours, $page): array {
+            $ratios = [ReadableColor::ratio($c['button_text'], $c['button'])];
+            foreach ($c === $colours['light'] ? [$c['bg'], $page] : [$c['bg']] as $behind) {
+                $ratios[] = ReadableColor::ratio($c['head'], $behind);
+                $ratios[] = ReadableColor::ratio($c['body'], $behind);
             }
-        }
 
-        return ProductGridComponent::goneKeys($keys);
+            return $c + ['readable' => in_array(null, $ratios, true) ? null : min($ratios) >= ReadableColor::AA_NORMAL_TEXT];
+        }, $colours);
     }
 
     /**
@@ -907,6 +1030,10 @@ trait EditsBlockList
     {
         $props = [];
         foreach ($schema as $prop => $spec) {
+            // a tick with no starter value is not saved: the block draws its own default
+            if (is_array($spec) && ($spec['type'] ?? null) === 'bool' && ! is_bool($spec['default'] ?? null)) {
+                continue;
+            }
             $props[(string) $prop] = $this->defaultForSpec($spec);
         }
 
@@ -976,6 +1103,7 @@ trait EditsBlockList
     /**
      * The stored blocks in the editor's form: each its type and props (numbers pulled into range), and
      * its lists renumbered (BlockLists: a body stored with other keys opens as 0..n-1), and
+     * `disabled` while it is hidden from visitors, and
      * its block id and source id when well-formed (BlockIds; a malformed one is dropped here and a host
      * that keeps ids gives a new one when the layout opens).
      *
@@ -1050,6 +1178,12 @@ trait EditsBlockList
      * @return list<string>
      */
     abstract private function pasteKinds(): array;
+
+    /** Whether a hidden block is pasted hidden: only on a screen that marks it and can show it again. */
+    private function pasteKeepsHidden(): bool
+    {
+        return false;
+    }
 
     /**
      * A pasted block goes at the end of the layout, its form open (the page editor has its own place for it); refused when the layout holds the most

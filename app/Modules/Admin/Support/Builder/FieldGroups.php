@@ -31,6 +31,7 @@ final class FieldGroups
         'btn' => 'ri-cursor',
         'contact' => 'ri-map-pin',
         'media' => 'ri-image',
+        'show' => 'ri-eye',
         'src' => 'ri-database-2',
         'list' => 'ri-list-check',
         'text' => 'ri-text',
@@ -51,15 +52,27 @@ final class FieldGroups
     /**
      * Whether the content form draws this prop: not a look (StyleProps, the section heading's decoration
      * and alignment, list display: all on «Trình bày», board 27),
-     * not a background video (kept as saved), not an article grid's old slug (its category is picked).
+     * not a background video (kept as saved), not an article grid's old slug (its category is picked), not a
+     * tick of what a card shows (the panel's own group, LookRows::ticks; the form under a row has none).
      *
      * @param  array<array-key, mixed>  $spec
      */
     public static function drawn(string $type, string $prop, array $spec): bool
     {
         return ! in_array($spec['group'] ?? null, ['style', 'heading', 'display'], true)
-            && ($spec['type'] ?? null) !== 'video'
+            && ! in_array($spec['type'] ?? null, ['video', 'bool'], true)
             && ! ($type === GridCategoryKey::TYPE && $prop === 'taxonomy_slug');
+    }
+
+    /**
+     * Whether the builder's panel draws this prop on «Nội dung»: a drawn prop that is not one of the
+     * choices of «Trình bày» (LookRows). The form under a block's row has no tabs and draws them all.
+     *
+     * @param  array<array-key, mixed>  $spec
+     */
+    public static function onContent(string $type, string $prop, array $spec): bool
+    {
+        return self::drawn($type, $prop, $spec) && ! LookRows::holds($type, $prop, $spec);
     }
 
     /** @param  array<array-key, mixed>  $spec */
@@ -68,6 +81,7 @@ final class FieldGroups
         $kind = $spec['type'] ?? 'text';
 
         return match (true) {
+            $kind === 'bool' => 'show',
             in_array($prop, ['side', 'side_items'], true) => 'side',
             preg_match('/^(cta|button|view_all)/', $prop) === 1 => 'btn',
             $type === 'contact' && in_array($prop, ['zalo', 'hours'], true) => 'contact',
@@ -93,10 +107,11 @@ final class FieldGroups
         $type = $block['type'];
         $props = is_array($block['props'] ?? null) ? $block['props'] : [];
         $by = [];
+        $ticks = array_column(LookRows::ticks($type, $schema, $props), 'prop');
         foreach ($schema as $prop => $spec) {
             $prop = (string) $prop;
             $spec = is_array($spec) ? $spec : [];
-            if (self::drawn($type, $prop, $spec)) {
+            if (self::onContent($type, $prop, $spec) || in_array($prop, $ticks, true)) {
                 $by[self::of($type, $prop, $spec)][] = $prop;
             }
         }
@@ -135,6 +150,10 @@ final class FieldGroups
                 $title = $text('heading') !== '' ? $text('heading') : $text('title');
 
                 return $title !== '' ? self::cut($title, self::TITLE_CHARS) : $count;
+            case 'show':
+                $on = array_column(array_filter(LookRows::ticks($type, $schema, $props), static fn (array $tick): bool => $tick['on']), 'label');
+
+                return $on !== [] ? implode(', ', $on) : Cast::string(__('entries.grp.show_none'));
             case 'media':
                 $image = false;
                 foreach ($members as $prop) {
