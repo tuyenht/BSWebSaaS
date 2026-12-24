@@ -115,6 +115,7 @@ use App\Modules\Tenancy\Events\DomainMadePrimary;
 use App\Modules\Tenancy\Events\DomainNeedsAttention;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Rendering\LayoutSlots;
+use Illuminate\Auth\Events\CurrentDeviceLogout;
 use Illuminate\Auth\Events\Login as SignedIn;
 use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -397,6 +398,8 @@ final class AdminServiceProvider extends ServiceProvider
         // When and on which host each session signed in: an ended session the index may have forgotten is
         // told apart by the time, and a session holds on its own host only (SessionHost).
         Event::listen(SignedIn::class, TrackSignedInDevice::signedIn(...));
+        // A sign-in taken back with its request's transaction leaves no entry in the index.
+        Event::listen(CurrentDeviceLogout::class, TrackSignedInDevice::signedOutHere(...));
 
         // The dynamic menu (content_sections ∩ permissions) for every admin layout render.
         View::composer('admin::layouts.app', function (ViewContract $view): void {

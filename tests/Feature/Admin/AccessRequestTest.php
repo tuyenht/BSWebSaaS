@@ -389,3 +389,23 @@ it('opens the member named by ?mo= from the bell, through the panel\'s own check
     $page(strtoupper((string) Str::ulid()))->assertSet('panelFor', '')->assertSet('toast', __('admin.member_not_found'));
     $page('not-a-ulid')->assertSet('panelFor', '')->assertSet('toast', __('admin.member_not_found'));
 });
+
+it('offers to ask again when the request that asked is rolled back', function (): void {
+    askMember('owner', 90, '*');
+    $member = askMember('media-only', 10, ['media.view']);
+    $requests = app(AccessRequests::class);
+
+    $state = null;
+    try {
+        app(Tenancy::class)->enter(1, function () use ($requests, $member, &$state): void {
+            $state = $requests->ask($member, 'admin.settings.general', 'settings.manage', 'Cài đặt');
+            throw new RuntimeException('broken');
+        });
+    } catch (RuntimeException) {
+        // the request failed after the ask
+    }
+
+    expect($state)->toBe('sent')
+        ->and(RateLimiter::attempts('access-request:1:'.$member->id))->toBe(0)
+        ->and(app(Tenancy::class)->enter(1, fn (): string => $requests->state($member, 'admin.settings.general')))->toBe('ready');
+});

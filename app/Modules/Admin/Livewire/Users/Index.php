@@ -1415,7 +1415,8 @@ final class Index extends Component
     /**
      * Queue the invitation mail. Everything is composed here, in the request: the worker has no
      * host to build the link from and no site context to read names in. Same mail for every
-     * address — the invitation page decides whether to sign in or create the account.
+     * address — the invitation page decides whether to sign in or create the account. It leaves
+     * after the commit: a link whose invitation was rolled back would open nothing.
      *
      * @param  list<array{name: string, system: bool}>  $roles
      */
@@ -1434,6 +1435,6 @@ final class Index extends Component
         ))->forCurrentSite();
 
         Notification::route('mail', $invitation->email)
-            ->notify($notification->locale(app(SiteLocale::class)->default()));
+            ->notify($notification->locale(app(SiteLocale::class)->default())->afterCommit());
     }
 }
