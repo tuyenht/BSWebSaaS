@@ -2480,5 +2480,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
     // a floor, not the exact number: branches that each add a screen do not all have to edit this line
-    expect(count(glob($dir.'/*.html') ?: []))->toBeGreaterThanOrEqual(250);
+    expect(count(glob($dir.'/*.html') ?: []))->toBeGreaterThanOrEqual(254);
 });
