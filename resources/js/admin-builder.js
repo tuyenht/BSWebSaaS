@@ -70,6 +70,7 @@ export function fit(roomWidth, roomHeight, width) {
 }
 
 const whole = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+const pixels = (v, n) => Array.isArray(v) && v.length === n && v.every((x) => whole(x, 0, MAX_PX));
 
 /**
  * The data of a message the editor may act on, or null. `frames.shown` / `frames.loading` are
@@ -124,7 +125,7 @@ export function trusted(event, { origin, frames, count }) {
             return (d.key === 'Delete' || d.key === 'Backspace') && whole(d.i, 0, count - 1) ? d : null;
         default:
             return Array.isArray(d.rects) && d.rects.length <= count
-                && d.rects.every((r) => Array.isArray(r) && r.length === 4 && r.every((n) => whole(n, 0, MAX_PX))) ? d : null;
+                && d.rects.every((r) => pixels(r, 4)) && (d.pill == null || pixels(d.pill, 2)) ? d : null;
     }
 }
 
@@ -572,6 +573,11 @@ export function builder(cfg) {
         barFocus: false,
         barWant: false,
         lastAt: {},
+        // [right, bottom] of «Chèn khối» on the chosen block's top line, in the page's view
+        pill: null,
+        // a row was chosen by the last press on the rows (`at`: that press)
+        fresh: false,
+        at: null,
         // «Hoàn tác» / «Làm lại»: the history (history() above), a step being put back, the editor's
         // updates still on their way (and who waits for them), the message at the bottom (x-bs-admin::toast)
         hist: null,
@@ -770,7 +776,7 @@ export function builder(cfg) {
                 boost: Number.isFinite(px) ? Math.max(0, Math.min(16, Math.round(px))) : 0,
             });
             this.tell('scale', { s: this.scale });
-            this.tell('select', { i: this.sel, show, over: this.barOver() });
+            this.tell('select', { i: this.sel, show, over: show ? this.barOver() : 0 });
             for (const [id, n] of Object.entries(this.slideAt)) {
                 const i = this.ids.indexOf(id);
                 if (i >= 0 && i < this.count) {
@@ -1190,6 +1196,7 @@ export function builder(cfg) {
                 this.scroll = { i: d.i, off: d.off };
             } else if (d.type === 'rects') {
                 this.box = d.rects[0] ?? null;
+                this.pill = d.pill ?? null;
                 // drawn, the toolbar has its real size: placed again, and given the focus it waited for
                 this.$nextTick(() => {
                     this.moved++;
@@ -1356,8 +1363,22 @@ export function builder(cfg) {
 
         pick(i) {
             this.sel = this.sel === i ? null : i;
-            if (this.sel !== null && window.matchMedia('(max-width: 1023px)').matches) {
+            this.fresh = this.sel !== null;
+            if (this.fresh && window.matchMedia('(max-width: 1023px)').matches) {
                 this.closeDrawer();
+            }
+        },
+
+        // choosing a row moves the rows below the one that was open, so the second press of a double-click (or
+        // of a double tap: the same place within half a second) would land on a button nobody aimed at: only
+        // that press is dropped. A press anywhere else, and the keyboard (detail 0), always counts
+        again(e) {
+            const p = this.at;
+            if (this.fresh && e.detail > 0 && (e.detail > 1 || (e.timeStamp - p.timeStamp < 500 && Math.hypot(e.clientX - p.clientX, e.clientY - p.clientY) < 20))) {
+                e.stopPropagation();
+            } else {
+                this.fresh = false;
+                this.at = e;
             }
         },
 
@@ -1500,7 +1521,7 @@ export function builder(cfg) {
         // how far down the page the toolbar reaches when it lies over the top of a frame drawn smaller, in
         // real pixels (read even while it is not shown yet): a block shown on choosing starts below it
         barOver() {
-            if (this.barIn()) {
+            if (this.sel === null || this.barIn()) {
                 return 0;
             }
             const bar = this.$refs.bar;
@@ -1514,7 +1535,7 @@ export function builder(cfg) {
             const h = bar.offsetHeight;
             bar.style.display = was;
 
-            return Math.max(0, Math.min(300, Math.ceil(h - (frame.getBoundingClientRect().top - wrap.getBoundingClientRect().top))));
+            return Math.max(0, Math.ceil(h - frame.getBoundingClientRect().top + wrap.getBoundingClientRect().top));
         },
 
         barAt() {
@@ -1536,8 +1557,11 @@ export function builder(cfg) {
             const bar = this.$refs.bar;
             const bh = bar?.offsetHeight || 48;
             const bw = bar?.offsetWidth || 190;
-            const top = Math.min(f.top - w.top + b[1] + 6, f.bottom - w.top - bh - 6);
             const right = Math.min(w.right - (f.left + b[0] + b[2]) + 6, w.right - f.left - bw - 6);
+            // below «Chèn khối» of the block's top line where the two would meet (a phone's width)
+            const p = this.pill;
+            const under = p && w.right - right - bw < f.left + p[0] ? p[1] : 0;
+            const top = Math.min(f.top - w.top + Math.max(b[1] + 6, under), f.bottom - w.top - bh - 6);
 
             this.lastAt = {
                 top: Math.round(Math.max(f.top - w.top, top)) + 'px',

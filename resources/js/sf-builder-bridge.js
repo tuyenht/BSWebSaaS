@@ -90,17 +90,26 @@ if (nonce && window.parent !== window && error) {
                 rects = [[round(fromX), round(from), round(toX - fromX), round(to - from)]];
             }
         }
-        const now = JSON.stringify(rects);
+        // at full size the editor's toolbar lies in the block's corner: where «Chèn khối» of the block's top
+        // line is, so the two never cover each other
+        let pill = null;
+        if (rects.length > 0 && inv === 1) {
+            const r = layer.querySelector(`.pbx-ins[data-i="${chosen}"] .pbx-pill`)?.getBoundingClientRect();
+            if (r && r.width > 0 && r.bottom > 0) {
+                pill = [round(Math.max(0, r.right)), round(r.bottom)];
+            }
+        }
+        const now = JSON.stringify(rects) + (pill ?? '');
         if (now !== told) {
             told = now;
-            send({ type: 'rects', rects });
+            send({ type: 'rects', rects, pill });
         }
     };
 
     // each block's box on the page: every element of its place together (a shared block of three
-    // blocks is one place); a place drawn nowhere (hidden at this width) has no box. A block the next one
-    // is drawn over (a band of figures pulled up over the header) ends where that one begins, so its ring
-    // never crosses it; 44 real pixels of it, or all of a lower one, are always left to press
+    // blocks is one place); a place drawn nowhere (hidden at this width) has no box. A block a later one
+    // is drawn over (a band of figures pulled up over the header) ends where the first of those begins, so
+    // its ring never crosses it; 44 real pixels of it, or all of a lower one, are always left to press
     const measure = () => {
         const found = new Map();
         for (const el of blocks()) {
@@ -118,9 +127,9 @@ if (nonce && window.parent !== window && error) {
         const drawn = Array.from(found.keys()).sort((a, b) => a - b);
         drawn.forEach((i, k) => {
             const b = found.get(i);
-            const next = found.get(drawn[k + 1]);
-            if (next && !b.empty && next.y > b.y && next.y < b.b && next.x < b.r && next.r > b.x) {
-                b.b = Math.max(next.y, Math.min(b.b, b.y + 44 * inv));
+            const over = drawn.slice(k + 1).map((j) => found.get(j)).filter((n) => n.y > b.y && n.y < b.b && n.x < b.r && n.r > b.x);
+            if (over.length > 0 && !b.empty) {
+                b.b = Math.max(Math.min(...over.map((n) => n.y)), Math.min(b.b, b.y + 44 * inv));
             }
         });
 
@@ -270,10 +279,11 @@ if (nonce && window.parent !== window && error) {
         lines.forEach((el, k) => el.classList.toggle('is-on', at >= 0 && (k === at || k === at + 1)));
     };
     // the line the mouse is near (within the height of its pill): the lines themselves take no pointer, so
-    // a finger never presses one that is not shown
-    const near = (e) => {
-        const y = e && e.pointerType === 'mouse' ? e.clientY + window.scrollY : null;
-        const x = e ? e.clientX + window.scrollX : 0;
+    // a finger never presses one that is not shown. Asked again when the page moves under a still mouse
+    let mouse = null;
+    const near = () => {
+        const y = mouse ? mouse.clientY + window.scrollY : null;
+        const x = mouse ? mouse.clientX + window.scrollX : 0;
         let best = null;
         let far = 20 * inv;
         for (const el of layer.children) {
@@ -334,6 +344,7 @@ if (nonce && window.parent !== window && error) {
             }
         }
         marks();
+        near();
         tell();
     };
 
@@ -385,6 +396,7 @@ if (nonce && window.parent !== window && error) {
                 requestAnimationFrame(() => {
                     where = false;
                     scrolled();
+                    near();
                     tell();
                 });
             }
@@ -395,8 +407,12 @@ if (nonce && window.parent !== window && error) {
             blocks().forEach((el) => ro.observe(el));
         }
         window.addEventListener('resize', later);
-        window.addEventListener('pointermove', near, { passive: true });
-        document.documentElement.addEventListener('pointerleave', () => near(null));
+        const follow = (e) => {
+            mouse = e.type === 'pointermove' && e.pointerType === 'mouse' ? e : null;
+            near();
+        };
+        window.addEventListener('pointermove', follow, { passive: true });
+        document.documentElement.addEventListener('pointerleave', follow);
         // what the page adds to the body later (a widget's popup) is inert as well
         new MutationObserver((list) => {
             for (const m of list) {

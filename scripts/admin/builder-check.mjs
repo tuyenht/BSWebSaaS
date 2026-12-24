@@ -27,7 +27,9 @@
 //   - on a page like a member's own (editor-builder-panel) at 1536 with touch, 1366, 1024 and 390, at the
 //     default and the largest text size: the frame fits its column before and after the editor is drawn
 //     again, nothing in either panel is wider than it or cut, every name of «Bố cục» shows whole and the
-//     chosen row alone has its buttons;
+//     chosen row alone has its buttons; the frame leaves out the website's contact buttons and preview band,
+//     its header scrolls with the page, and a block's ring ends where the block drawn over it begins; a
+//     double-click on a row chooses it and presses none of its buttons;
 //   - text sizes Lớn and Cực lớn, the dark theme, and axe (WCAG 2 A/AA, contrast included) on the open
 //     layer and each dialog; a clean console all along.
 //
@@ -383,8 +385,9 @@ try {
 
     // a click on a block in the frame chooses it, and its toolbar shows (board 27): with the page drawn
     // smaller (1366), at its real size over the frame's top right corner with the block's name (.pb3-sctb);
-    // at full size (390), its buttons alone in the block's top right corner, 6px in (.pb3-itb), going
-    // with the block when the page scrolls it out of view
+    // at full size (390), its buttons alone in the block's top right corner, 6px in (.pb3-itb) or, where it
+    // would cover «Chèn khối» of the block's top line, right under that; going with the block when the page
+    // scrolls it out of view
     const FRAME = `[...document.querySelectorAll('.pb-fr')].find(f=>f.dataset.on==='true')`;
     const clickBlock = async (i) => {
         const at = await evaluate(`(()=>{const f=${FRAME};const e=f.contentDocument.querySelector('.pbx-pick[data-i="${i}"]');e.scrollIntoView({block:'start',behavior:'instant'});const fr=f.getBoundingClientRect();const k=fr.width/f.contentWindow.innerWidth;const r=e.getBoundingClientRect();return {x:fr.x+(r.x+r.width/2)*k,y:fr.y+(r.y+Math.min(r.height/2,60))*k}})()`);
@@ -399,8 +402,8 @@ try {
     await clickBlock(1);
     await until(`(${shown})(document.querySelector('[data-pb-bar]'))`, 'the block toolbar at full size');
     await sleep(200);
-    const inBlock = await evaluate(`(()=>{const f=${FRAME};const d=Alpine.$data(document.querySelector('[data-pb-host]'));const bar=document.querySelector('[data-pb-bar]');const b=bar.getBoundingClientRect();const fr=f.getBoundingClientRect();const k=fr.width/f.contentWindow.innerWidth;const blk=f.contentDocument.querySelector('.pbx-pick[data-i="1"]').getBoundingClientRect();const top=fr.top+blk.top*k;const right=fr.left+blk.right*k;const name=bar.querySelector('.pb-btb__n');return {scale:d.scale,inner:bar.classList.contains('pb-btb--in'),dTop:Math.round(b.top-top),dRight:Math.round(right-b.right),nameShown:!!name&&name.getClientRects().length>0}})()`);
-    check('at full size the toolbar sits in the chosen block\'s top right corner, its buttons alone', inBlock.scale === 1 && inBlock.inner && Math.abs(inBlock.dTop - 6) <= 2 && Math.abs(inBlock.dRight - 6) <= 2 && !inBlock.nameShown, inBlock);
+    const inBlock = await evaluate(`(()=>{const f=${FRAME};const d=Alpine.$data(document.querySelector('[data-pb-host]'));const bar=document.querySelector('[data-pb-bar]');const b=bar.getBoundingClientRect();const fr=f.getBoundingClientRect();const k=fr.width/f.contentWindow.innerWidth;const blk=f.contentDocument.querySelector('.pbx-pick[data-i="1"]').getBoundingClientRect();const top=fr.top+blk.top*k;const right=fr.left+blk.right*k;const name=bar.querySelector('.pb-btb__n');const p=f.contentDocument.querySelector('.pbx-ins[data-i="1"] .pbx-pill').getBoundingClientRect();const meets=fr.left+p.right*k>b.left;const want=meets?Math.max(6,Math.round((p.bottom-blk.top)*k)):6;return {meets,want,over:meets&&fr.top+p.bottom*k>b.top+1,scale:d.scale,inner:bar.classList.contains('pb-btb--in'),dTop:Math.round(b.top-top),dRight:Math.round(right-b.right),nameShown:!!name&&name.getClientRects().length>0}})()`);
+    check('at full size the toolbar sits in the chosen block\'s top right corner, its buttons alone, never over «Chèn khối»', inBlock.scale === 1 && inBlock.inner && !inBlock.over && Math.abs(inBlock.dTop - inBlock.want) <= 2 && Math.abs(inBlock.dRight - 6) <= 2 && !inBlock.nameShown, inBlock);
     await shot('chosen-phone-full');
     await evaluate(`(()=>{const f=${FRAME};f.contentWindow.scrollTo({top:f.contentDocument.documentElement.scrollHeight,behavior:'instant'});return true})()`);
     await sleep(400);
@@ -720,8 +723,9 @@ try {
     const added = await evaluate(`({sel:${host}.sel,busy:${host}.busy})`);
     check('a block the editor gives no place for (a full page) chooses no block', before === null && added.sel === null && added.busy === false, { before, ...added });
 
-    // «Nhân bản» in «Bố cục» and on the toolbar: the button pressed has the focus again once the copy is made
-    // a row's buttons show while the pointer is over the row (or the row holds the focus), as for a member
+    // «Nhân bản» in «Bố cục» and on the toolbar, a copy the editor refused (this static copy answers null):
+    // the button pressed has the focus again. After a copy that went through the focus goes to the copy's own
+    // button, which only the script's own tests can show. A row's buttons are there on the chosen row alone
     const chooseRow = async (i) => {
         await evaluate(`(()=>{${host}.sel=${i};return true})()`);
         await sleep(150);
@@ -732,7 +736,7 @@ try {
     await click('[data-pb-dup="1"]');
     await sleep(800);
     const railDup = await evaluate(`(()=>{const a=document.activeElement;const b=document.querySelector('[data-pb-dup="1"]');return {on:a===b,label:a?.getAttribute('aria-label')??a?.tagName,busy:${host}.busy,disabled:b.disabled,sel:${host}.sel}})()`);
-    check('«Nhân bản» in «Bố cục» keeps the focus on the button pressed', railDup.on, railDup);
+    check('«Nhân bản» in «Bố cục», refused, keeps the focus on the button pressed', railDup.on, railDup);
     // (a click on the block already chosen would let it go)
     await chooseRow(null);
     await clickBlock(1);
@@ -740,7 +744,7 @@ try {
     await click('[data-pb-bar-dup]');
     await sleep(800);
     const barDup = await evaluate(`(()=>{const a=document.activeElement;return {on:a===document.querySelector('[data-pb-bar-dup]'),label:a?.getAttribute('aria-label')??a?.tagName}})()`);
-    check('«Nhân bản» on the toolbar keeps the focus on the button pressed', barDup.on, barDup);
+    check('«Nhân bản» on the toolbar, refused, keeps the focus on the button pressed', barDup.on, barDup);
 
     // a removal (no question in the builder), then the same row's «Xóa» pressed twice more while it is on
     // its way (the editor's update held back): the editor hears one removal, so no other block goes with it
@@ -1023,6 +1027,62 @@ try {
         }
     }
     await send('Emulation.setTouchEmulationEnabled', { enabled: false });
+
+    // the page in the frame: what floats or sticks over a visitor's page is not over the block being edited
+    stage = 'panel-frame';
+    await open(1366, 768, { screen: 'editor-builder-panel', blocks: 8 });
+    const left = await evaluate(`(()=>{const f=${FRAME};const d=f.contentDocument;const w=f.contentWindow;const boxes=(q)=>[...d.querySelectorAll(q)].map(e=>e.getClientRects().length);
+        const own=w.getComputedStyle(d.querySelector('.site-header')).position;const rich=d.createElement('header');rich.className='sf-header sf-header--sticky';d.body.append(rich);const richPos=w.getComputedStyle(rich).position;rich.remove();
+        w.scrollTo({top:600,behavior:'instant'});const head=d.querySelector('.site-header').getBoundingClientRect();const out={contact:boxes('[data-fc-root]'),bar:boxes('.sf-fc-bar'),ghost:boxes('.sf-fc-ghost'),band:boxes('.sf-preview'),own,richPos,scrolled:w.scrollY,headBottom:Math.round(head.bottom)};w.scrollTo({top:0,behavior:'instant'});return out})()`);
+    check('the frame leaves out the contact buttons, the phone bar and the preview band', [left.contact, left.bar, left.ghost, left.band].every((b) => b.length > 0 && b.every((n) => n === 0)), left);
+    check('the website\'s header scrolls away with the page in the frame', left.own !== 'sticky' && left.richPos !== 'sticky' && left.scrolled > 100 && left.headBottom <= 0, left);
+    for (const device of ['desktop', 'phone']) {
+        await setDevice(device);
+        await sleep(500);
+        await pb('sel = 0');
+        await sleep(300);
+        const ringed = await evaluate(`(()=>{const f=${FRAME};const d=f.contentDocument;const box=(q)=>d.querySelector(q).getBoundingClientRect();const a=box('[data-pb-i="0"]'),b=box('[data-pb-i="1"]'),r=box('.pbx-pick[data-i="0"]');return {overlap:Math.round(a.bottom-b.top),ringEnd:Math.round(r.bottom*10)/10,nextTop:Math.round(b.top*10)/10,pressed:d.querySelector('.pbx-pick[data-i="0"]').getAttribute('aria-pressed'),h:Math.round(r.height)}})()`);
+        check(`the ring of a block ends where the figures drawn over it begin (${device})`, ringed.overlap > 0 && ringed.pressed === 'true' && ringed.h >= 44 && ringed.ringEnd <= ringed.nextTop + 1, ringed);
+    }
+    await setDevice('desktop');
+
+    // «Bố cục»: the row below the chosen one moves up when it is chosen, and its buttons then lie under the pointer
+    stage = 'double-click';
+    await open(1366, 900, { screen: 'editor-builder-panel', blocks: 8 });
+    await evaluate(watchCalls);
+    await pb('tab = "outline"');
+    const mouse = async (p, clickCount) => {
+        for (const type of ['mousePressed', 'mouseReleased']) {
+            await send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', clickCount });
+        }
+    };
+    const landed = [];
+    for (const name of ['dup', 'del']) {
+        await pb('sel = 0');
+        await sleep(200);
+        const p = await evaluate(`(()=>{const row=document.querySelector('[data-pb-pick="5"]').getBoundingClientRect();const b=document.querySelector('[data-pb-${name}="0"]').getBoundingClientRect();return {x:b.x+b.width/2,y:row.y+row.height/2}})()`);
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y });
+        await mouse(p, 1);
+        await sleep(120);
+        const under = await evaluate(`document.elementFromPoint(${p.x},${p.y})?.closest('button')?.getAttribute('data-pb-${name}') ?? null`);
+        await mouse(p, 2);
+        await sleep(400);
+        landed.push({ name, under, sel: await evaluate(`${HOST}.sel`), sent: await calls() });
+    }
+    check('a double-click on a row chooses it and presses none of the buttons that came under the pointer', landed.every((l) => l.under === '5' && l.sel === 5 && l.sent.length === 0), { landed });
+    // one press on a button of the row straight after choosing it: heard
+    await pb('sel = 0');
+    await sleep(200);
+    const nameAt = await evaluate(`(()=>{const r=document.querySelector('[data-pb-pick="3"]').getBoundingClientRect();return {x:r.x+30,y:r.y+r.height/2}})()`);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: nameAt.x, y: nameAt.y });
+    const pressedAt = Date.now();
+    await mouse(nameAt, 1);
+    await until(`(${shown})(document.querySelector('[data-pb-dup="3"]'))`, 'the buttons of the chosen row');
+    await click('[data-pb-dup="3"]');
+    const soon = Date.now() - pressedAt;
+    await sleep(500);
+    const heard = (await calls()).filter((c) => c[0] === 'duplicateBlock');
+    check('one press on a button straight after choosing its row is heard', heard.length === 1 && heard[0][1][0] === 3, { heard, ms: soon });
 } catch (e) {
     console.error(`could not finish: ${e.message}`);
     results.error = e.message;

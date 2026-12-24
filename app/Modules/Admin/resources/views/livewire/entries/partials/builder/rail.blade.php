@@ -149,7 +149,7 @@
                  takes it to the end, «Thả vào cuối trang» once it would go there (27:538-541); only rows are
                  sorted (draggable), so the slot never moves. «Lên» / «Xuống» and the keys do the same without
                  dragging. Each row's key is its place as text: the sort plugin skips a key that is 0 as no key. --}}
-            <ol class="pb-rows" x-sort.ghost="sorted($item, $position)" x-sort:config="{ draggable: '.pb-row' }" x-on:pointerdown.capture="held($event)" x-on:mousedown.capture="held($event)" x-on:touchstart.capture="held($event)">
+            <ol class="pb-rows" x-sort.ghost="sorted($item, $position)" x-sort:config="{ draggable: '.pb-row' }" x-on:click.capture="again($event)" x-on:pointerdown.capture="held($event)" x-on:mousedown.capture="held($event)" x-on:touchstart.capture="held($event)">
                 @foreach ($blocks as $i => $block)
                     @php
                         $i = (int) $i;

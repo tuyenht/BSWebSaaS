@@ -362,6 +362,8 @@ it('keeps the size the script gave the page’s column when the editor is drawn 
         $html = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])->call('openBuilder')->html();
         // its own attributes stay (the scale is written on it), what is in it still follows the editor
         expect($html)->toMatch('~<div class="pb-center"[^>]*\swire:ignore\.self[\s>]~');
+        // the rows hear a press before their buttons do: the second one of a double-click is dropped there
+        expect($html)->toMatch('~<ol class="pb-rows"[^>]*\sx-on:click\.capture="again\(\$event\)"~');
 
         $head = substr($html, (int) strpos($html, 'class="pb-sel"'));
         $head = substr($head, 0, (int) strpos($head, 'class="pb-form"'));
