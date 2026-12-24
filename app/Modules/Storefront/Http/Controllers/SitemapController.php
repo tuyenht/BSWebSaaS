@@ -8,6 +8,7 @@ use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Storefront\Http\Middleware\StorefrontSession;
+use App\Modules\Storefront\Support\RawQuery;
 use App\Modules\Storefront\Support\SitemapRoutes;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Theme\Theming\SiteSeo;
@@ -142,7 +143,7 @@ final readonly class SitemapController
     /** A sitemap has one address: with a query string, which no edge keeps, it answers with that address. */
     private function plainAddress(Request $request): ?Response
     {
-        return ($request->getQueryString() ?? '') === '' ? null : redirect()->to($request->url(), 301);
+        return RawQuery::of($request) === '' ? null : redirect()->to($request->url(), 301);
     }
 
     /**

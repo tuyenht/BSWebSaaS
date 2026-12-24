@@ -43,7 +43,7 @@ final readonly class PresignMediaUpload
         // With the storage switch on, a file that would not fit is told so before its bytes travel
         // (register and replace check again, in the same statement that counts it).
         if (! $this->storage->fits($declaredSize - max(0, $replacedSize))) {
-            throw new MediaRejectedException('storage_full');
+            throw $this->storage->refusal($declaredSize);
         }
 
         // Leading `_incoming/` prefix — the site slug is nested INSIDE it, not before it — so ONE R2

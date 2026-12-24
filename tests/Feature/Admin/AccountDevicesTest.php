@@ -4,6 +4,7 @@ use App\Modules\Admin\Livewire\Account;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\SignedInDevices;
+use App\Modules\Admin\Support\SocialLinkGrant;
 use App\Modules\Admin\Support\SupportSessions;
 use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Audit\Models\AuditLog;
@@ -697,6 +698,19 @@ it('refuses the start of an OAuth link or sender connect to an ended session wri
         ->and(DB::connection('pgsql_admin')->table('social_identities')->where('user_id', $user->id)->count())->toBe(0);
 })->with(['connect', 'email']);
 
+it('saves no language for an ended session written back by a request in flight', function (string $address): void {
+    $user = dvMember();
+    $sid = dvSid();
+    dvEndedWrittenBack($this, $user, $sid);
+
+    $this->actingAs($user)->withCookie(config('session.cookie'), $sid)
+        ->get($address, ['X-Livewire-Navigate' => '1'])
+        ->assertRedirectContains('/login');
+
+    $this->assertGuest();
+    expect($user->fresh()->preferences['locale'] ?? null)->toBeNull();
+})->with(['http://a.test/admin/locale?set=ja', 'http://platform.bswebsaas.test/locale?set=ja']);
+
 it('refuses the start of an OAuth link or sender connect from a session whose password changed elsewhere', function (string $purpose): void {
     $user = dvOAuthManager();
     $sid = dvSid();
@@ -716,7 +730,11 @@ it('still starts an OAuth link or sender connect from a live session', function 
     $sid = dvSid();
     $this->actingAs($user)->withCookie(config('session.cookie'), $sid)->get('http://a.test/admin/account')->assertOk();
 
-    $states = dvOAuthStates(fn () => $this->actingAs($user)->withCookie(config('session.cookie'), $sid)
+    // a link starts right after the account page confirmed who the member is
+    $grant = $purpose === 'connect'
+        ? [SocialLinkGrant::KEY => ['user' => $user->id, 'provider' => 'google', 'host' => 'a.test', 'until' => now()->getTimestamp() + 60]]
+        : [];
+    $states = dvOAuthStates(fn () => $this->actingAs($user)->withSession($grant)->withCookie(config('session.cookie'), $sid)
         ->get("http://a.test/admin/oauth/google/start?purpose={$purpose}")
         ->assertRedirectContains('accounts.google.com')
         ->assertRedirectContains("client_id={$client}"));

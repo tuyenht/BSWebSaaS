@@ -132,7 +132,7 @@ final class EntryNotifier
     /**
      * A post that could not go live at its time, for a reason that stays until someone changes the post:
      * an address it needs is taken (`failed_address`, with its `path`), or it is an official document whose
-     * facts are not complete (`failed_document`). The author and whoever scheduled it learn it, once, and
+     * facts are not complete (`failed_document`), or the plan no longer gives its section (`failed_plan`). The author and whoever scheduled it learn it, once, and
      * how to fix it. $sentence: the name alone (a draft again, to be scheduled again), with `_draft` (a
      * draft at the flow's start, to be sent for review) or with `_review` (waiting for review again).
      * Nobody made this move, so nobody is left out.

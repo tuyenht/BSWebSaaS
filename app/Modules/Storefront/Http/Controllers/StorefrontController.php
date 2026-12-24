@@ -25,6 +25,7 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Storefront\EdgeCache\PageEndTime;
+use App\Modules\Storefront\Markdown\PageFormat;
 use App\Modules\Storefront\Rendering\EntryPage;
 use App\Modules\Storefront\Rendering\EntryPreviewPage;
 use App\Modules\Storefront\Search\SearchHit;
@@ -45,6 +46,7 @@ use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Rendering\PageRenderer;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use App\Modules\Theme\Rendering\TemplateResolver;
+use App\Modules\Theme\Theming\SiteSeo;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Query\JoinClause;
@@ -98,7 +100,8 @@ final readonly class StorefrontController
         // is never a page of the site: every slug is lower-case words joined by hyphens, and the
         // sitemap and robots files have routes of their own. These are scanners, so the only thing
         // looked up for them is a stored redirect (checked with the same call as any other path);
-        // without one they get the plain 404 before any content, settings or menus are read.
+        // without one they get the plain 404 before any content, settings or menus are read (a path of plain
+        // words ending in `.md` costs one more look, for the page of that name: markdownAddress()).
         $dotted = str_contains(rawurldecode($requestPath), '.');
         // …except the address of a page of the website this one replaced (`/gioi-thieu.html`,
         // `/san-pham.aspx`): a visitor followed an old link, so without a redirect it gets the
@@ -113,7 +116,8 @@ final readonly class StorefrontController
             return redirect()->to($redirectTo, 301);
         }
         // The default language's code before a dotted path (`/vi/gioi-thieu.html`): the address is never
-        // rewritten (`/vi//evil.example/x`), but a stored redirect answers as it does without the code.
+        // rewritten (`/vi//evil.example/x`), but a stored redirect and a page's `.md` address answer as they do
+        // without the code.
         if ($redirectTo !== null) {
             [$locale, $path] = $this->localeContext(RedirectRules::withoutCode($requestPath, $default, every: true), $default);
         }
@@ -130,6 +134,12 @@ final readonly class StorefrontController
             }
 
             $moved = $locale === $default ? $this->resolver->heldElsewhere($this->formerLocales($default), $path, routes: false) : null;
+            // …and `/page.md`, the address many AI tools try for a page's Markdown, leads to that reading
+            // when the website has that page.
+            $markdown = $moved === null ? $this->markdownAddress($request, $path, $locale) : null;
+            if ($markdown !== null) {
+                return redirect()->away($request->getSchemeAndHttpHost().$markdown, 301);
+            }
             if ($moved === null) {
                 return $this->dottedNotFound($request, $oldPage, $locale, $default, $requestPath, $path);
             }
@@ -247,6 +257,28 @@ final readonly class StorefrontController
         $request->attributes->set(self::NOT_FOUND_LOCALE, $locale);
 
         abort(404);
+    }
+
+    /**
+     * Where `/page.md` leads: the page's own address on this website with `?format=markdown` (`/index.md`
+     * is the home page), its list position kept; null for any path that is not plain page words ending in
+     * `.md`, for a page a visitor cannot open (a redirect would tell that a draft exists) and while the
+     * website has no Markdown at all. $path is the content path of $locale, unprefixed.
+     */
+    private function markdownAddress(Request $request, string $path, string $locale): ?string
+    {
+        if (preg_match('#\A((?:/[\pL\pN]+(?:-+[\pL\pN]+)*)+)\.md\z#u', rawurldecode($path), $match) !== 1) {
+            return null;
+        }
+        $page = $match[1] === '/index' ? '/' : implode('/', array_map(rawurlencode(...), explode('/', $match[1])));
+        $found = $this->resolver->resolve($locale, $match[1] === '/index' ? '/' : $match[1]);
+        $open = $found instanceof ResolvedProduct ? $this->productPage->published($found->productId, $locale)?->translationFor($locale) !== null : $found !== null;
+        if (! $open || ! app(SiteSeo::class)->readableByAi()) {
+            return null;
+        }
+        $position = array_filter($request->only(['page', 'sau']), is_string(...));
+
+        return PageFormat::url($this->paths->publicUrl($page, $locale).($position === [] ? '' : '?'.http_build_query($position)), PageFormat::MARKDOWN);
     }
 
     /**

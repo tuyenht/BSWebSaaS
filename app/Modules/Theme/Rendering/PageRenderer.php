@@ -312,12 +312,13 @@ final readonly class PageRenderer
      * site's default in the page's language; the head falls back to the brand description), and
      * `noindex, nofollow` on every page while the site is hidden from search engines (over any
      * robots line the page asked for). The page's language and the site's name come from the
-     * chrome the controller already resolved: no query here.
+     * chrome the controller already resolved: no query here. `readableByAi`: whether the head may name
+     * the page's Markdown reading and the website's llms.txt.
      *
      * @param  array{title?: string|null, description?: string|null, home?: bool, pageTitle?: string}  $seo  `pageTitle`: the name the title template is given when it differs from the heading (a parent added to keep titles unique)
      * @param  array<string, mixed>  $extra
      * @param  string|null  $fallback  the page's own words (DescriptionFallback), the head's last choice of description
-     * @return array{seoTitle: string, seoDescription: string|null, seoFallback: string|null, robots?: string}
+     * @return array{seoTitle: string, seoDescription: string|null, seoFallback: string|null, readableByAi: bool, robots?: string}
      */
     private function head(array $seo, string $title, array $extra, ?string $fallback = null): array
     {
@@ -326,6 +327,7 @@ final readonly class PageRenderer
             'seoTitle' => $this->seo->title($seo['title'] ?? null, $seo['pageTitle'] ?? $title, $seo['home'] ?? false, $locale, Cast::string(data_get($extra, 'brand.name'))),
             'seoDescription' => $this->seo->description($seo['description'] ?? null, $locale),
             'seoFallback' => $fallback === null || $fallback === '' ? null : $fallback,
+            'readableByAi' => $this->seo->readableByAi(),
         ];
         if (! $this->seo->indexable()) {
             $head['robots'] = SiteSeo::HIDDEN;

@@ -38,7 +38,8 @@ use Illuminate\Support\Facades\Gate;
  *     the website's scope and RLS, so a post of another website is never found and the row always names
  *     the post's own website.
  *   - It needs the right to change the post (EntryPolicy::update: the section's entries.* rights, the
- *     member's own/any reach and category limits). No permission of its own.
+ *     member's own/any reach and category limits). No permission of its own. A scheduled post is written
+ *     only by a member it is not locked for (SaveEntryDraft::scheduleLock).
  *   - The post must be a post filed under the «Văn bản» section (SectionResolver, from its main category).
  *   - A draft may leave the number, the day issued and the issuer out; a post on the website may not
  *     (LegalDocumentPublication), so a save that would empty them there is refused whole.
@@ -62,6 +63,7 @@ final readonly class SaveLegalDocument
         private SectionResolver $sections,
         private LegalDocumentPublication $publication,
         private SiteTime $time,
+        private SaveEntryDraft $changes,
     ) {}
 
     /**
@@ -69,7 +71,7 @@ final readonly class SaveLegalDocument
      *
      * @throws LegalDocumentRejectedException off: the website's plan does not include the section · issued_in_future · not_in_section
      * @throws IncompleteLegalDocumentException the post is on the website and would lack something it needs there
-     * @throws AuthorizationException the member may not change this post
+     * @throws AuthorizationException the member may not change this post, or not while it is scheduled
      * @throws DuplicateLegalDocumentException the issuer already used this number that year on another post
      * @throws ModelNotFoundException the post left meanwhile (purged), or is another website's
      */
@@ -90,6 +92,10 @@ final readonly class SaveLegalDocument
 
             if (! Gate::forUser($actor)->allows('update', $entry)) {
                 throw new AuthorizationException(__('entries.err_update_forbidden'));
+            }
+            $lock = $this->changes->scheduleLock($entry, $actor);
+            if ($lock !== null) {
+                throw new AuthorizationException(__('entries.err_'.$lock));
             }
 
             if ($withEntry === null) {
@@ -151,8 +157,8 @@ final readonly class SaveLegalDocument
     /**
      * The spelling the website already stores for $issuer on another post, case ignored, or $issuer when
      * none does, so one issuer is shown and suggested under one spelling. When two spellings are
-     * stored (two first saves at once), the one of the document listed first wins, as in the
-     * suggestions.
+     * stored (two first saves at once), the one of a draft with no day issued wins, else of the document
+     * issued last, as in the suggestions.
      * One lookup on the index (site_id, issuer_key, issued_on DESC, entry_id), read in its order.
      */
     private function spellingOf(string $issuer, int $entryId): string

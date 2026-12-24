@@ -12,10 +12,10 @@
     <link rel="icon" href="/favicon.ico" sizes="any">
     <meta name="description" content="{{ $metaDescription ?? config('admin.brand.name').' — '.config('admin.brand.tagline') }}">
     @vite(['resources/css/app.css', 'resources/js/app.js'])
-    <link rel="stylesheet" href="{{ asset('assets/css/auth.css') }}?v=19">
+    <link rel="stylesheet" href="{{ asset('assets/css/auth.css') }}?v=21">
     {{-- auth.css golden-standard values are sized against a 14px root (Velzon convention) --}}
     <style>html{font-size:14px}</style>
-    {{-- Text size before sign-in («Cỡ chữ», top right). The level lives in this browser under
+    {{-- Text size before sign-in («Cỡ chữ», in the language row). The level lives in this browser under
          localStorage bs-ui.fontSize (md/lg/xl/xxl, the object the admin keeps its UI prefs in);
          this head script sets --auth-zoom before the first paint, so a stored level never flashes,
          and handles the control by delegation on document. Values are allow-listed: storage is

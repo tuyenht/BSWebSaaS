@@ -51,8 +51,7 @@ final class FieldGroups
     /**
      * Whether the content form draws this prop: not a look (StyleProps, the section heading's decoration
      * and alignment, list display: all on «Trình bày», board 27),
-     * not a background video (kept as saved), not an article grid's old slug (its category is picked),
-     * not a prop of an older shape (`legacy`: the slider's band buttons, now each slide's own).
+     * not a background video (kept as saved), not an article grid's old slug (its category is picked).
      *
      * @param  array<array-key, mixed>  $spec
      */
@@ -60,7 +59,6 @@ final class FieldGroups
     {
         return ! in_array($spec['group'] ?? null, ['style', 'heading', 'display'], true)
             && ($spec['type'] ?? null) !== 'video'
-            && ($spec['legacy'] ?? false) !== true
             && ! ($type === GridCategoryKey::TYPE && $prop === 'taxonomy_slug');
     }
 
