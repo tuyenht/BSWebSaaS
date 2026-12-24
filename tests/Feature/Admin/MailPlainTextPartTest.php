@@ -10,6 +10,7 @@ use App\Modules\Admin\Notifications\MemberInvitationNotification;
 use App\Modules\Admin\Notifications\OwnerRecoveredNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
 use App\Modules\Admin\Notifications\SiteOwnerInvitationNotification;
+use App\Modules\Admin\Notifications\SocialLinkedNotification;
 use App\Modules\Admin\Notifications\SupportSignInNotification;
 use App\Modules\Admin\Notifications\TrackingHelpRequestNotification;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
@@ -76,6 +77,7 @@ function mptCases(): array
         'site owner invitation' => [fn () => new SiteOwnerInvitationNotification('https://a.test/admin/set-password/abc', 'An Vinh', '24/12/2026'), ['https://a.test/admin/set-password/abc']],
         'support sign in' => [fn () => new SupportSignInNotification('Nhân viên', 'Lan', 'Hỗ trợ', '10:30 17/12/2026'), []],
         'tracking help' => [fn () => new TrackingHelpRequestNotification('An Vinh', 'G-ABC123', 'Lan', 'lan@anvinh.test'), []],
+        'sign-in account linked' => [fn () => new SocialLinkedNotification('Google', '17/12/2026 10:30'), []],
         'two factor' => [fn () => new TwoFactorDisabledNotification('10:30 17/12/2026'), []],
         'leads held' => [fn () => new LeadsHeldNotification('https://a.test/admin/forms', true), ['https://a.test/admin/forms']],
         'lead mails held back' => [fn () => new LeadsHeldNotification('https://a.test/admin/forms'), ['https://a.test/admin/forms']],
