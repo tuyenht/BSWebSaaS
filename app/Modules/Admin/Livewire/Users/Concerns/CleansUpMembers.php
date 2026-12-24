@@ -131,7 +131,14 @@ trait CleansUpMembers
      */
     private static function roleNames(iterable $roles): string
     {
-        return collect($roles)->filter(fn (Model $role): bool => $role instanceof Role)->sortByDesc('level')
-            ->map(fn (Model $role): string => $role instanceof Role ? RoleLabel::for($role) : '')->implode(', ');
+        $names = [];
+        foreach ($roles as $role) {
+            if ($role instanceof Role) {
+                $names[] = ['level' => $role->level, 'name' => RoleLabel::for($role)];
+            }
+        }
+        usort($names, fn (array $a, array $b): int => $b['level'] <=> $a['level']);
+
+        return implode(', ', array_column($names, 'name'));
     }
 }
