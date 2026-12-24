@@ -6,6 +6,7 @@ namespace App\Modules\Import\Actions;
 
 use App\Modules\Cms\Actions\CreateEntryDraft;
 use App\Modules\Cms\Data\EntryDraftData;
+use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Exceptions\PageMoveRejectedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Support\EntryCap;
@@ -127,9 +128,11 @@ final readonly class ImportEntryDrafts
     }
 
     /**
-     * One item, inside the website's context: its row taken, then the draft written, or why not.
+     * One item, inside the website's context: its row taken, then the draft written, or why not. $full
+     * (a trial): why there is no room for it after the items tried before it, which an import meets where
+     * the writer asks for the cap: after the item's own faults, before its place in the page tree.
      */
-    private function bring(int $position, ImportedEntry $item, User $actor, ?int $runId): ImportItemResult
+    private function bring(int $position, ImportedEntry $item, User $actor, ?int $runId, ?string $full = null): ImportItemResult
     {
         $address = SourceAddress::of($item->sourceUrl);
         if ($address === null) {
@@ -148,7 +151,9 @@ final readonly class ImportEntryDrafts
         try {
             $entry = $this->write($item, $actor);
         } catch (AuthorizationException|ValidationException|PageMoveRejectedException|ImportRefused $refused) {
-            $problem = self::sentence($refused);
+            $problem = $full !== null && ($refused instanceof EntryCapReachedException || $refused instanceof PageMoveRejectedException)
+                ? $full
+                : self::sentence($refused);
             $this->ledger->settle($runId, [[
                 'id' => $row->id, 'status' => 'failed', 'problem' => $problem,
                 'address' => $address, 'publishedAt' => $item->sourcePublishedAt,
@@ -266,7 +271,7 @@ final readonly class ImportEntryDrafts
             foreach ($parents as $parent) {
                 $this->bring(0, $parent, $actor, null);
             }
-            $result = $this->bring($position, $item, $actor, null);
+            $result = $this->bring($position, $item, $actor, null, $full);
 
             return $full !== null && $result->outcome === ImportOutcome::Created ? self::failed($position, $item, $full) : $result;
         }, keep: false)->undone();

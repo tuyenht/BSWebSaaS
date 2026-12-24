@@ -437,6 +437,27 @@ describe('a trial', function (): void {
         }, pages: 2);
     });
 
+    it('names the reason an import names when an item meets two', function (int $max, int $pages, Closure $items, string $why): void {
+        $writer = iedMember();
+        $category = iedCategory('tin');
+
+        iedCapped($max, function () use ($writer, $category, $items, $why, $max, $pages): void {
+            iedImport([iedPage('co-san', 'Có sẵn')], $writer);
+            $batch = $items($category->ulid);
+            $trial = iedSaid(iedImport($batch, $writer, trial: true));
+
+            expect(end($trial))->toBe(['failed', __($why, ['max' => $why === 'entries.err_cap_full' ? $max : $pages, 'legal' => PageCap::LEGAL_FREE])])
+                ->and(iedSaid(iedImport($batch, $writer)))->toBe($trial);
+        }, $pages);
+    })->with([
+        'no entry left and no page either' => [2, 1, static fn (string $category): array => [
+            iedPage('t', 'Tin', kind: ImportedKind::Post, categoryUlid: $category), iedPage('a', 'A'),
+        ], 'entries.err_cap_full'],
+        'no page left and a place too deep' => [20, 5, static fn (string $category): array => [
+            iedPage('x', 'X'), iedPage('a', 'A'), iedPage('b', 'B', parent: 'a'), iedPage('c', 'C', parent: 'b'), iedPage('d', 'D', parent: 'c'),
+        ], 'entries.err_pages_full'],
+    ]);
+
     it('holds the items\' rows before the cap\'s lock, as an import does', function (): void {
         $writer = iedMember();
         config(['database.connections.ied_rival' => config('database.connections.pgsql_admin')]);
