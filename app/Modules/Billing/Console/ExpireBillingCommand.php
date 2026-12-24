@@ -34,7 +34,7 @@ final class ExpireBillingCommand extends Command
         $checkouts = $expire->checkouts(failed: $onFailure);
         $changes = $expire->changeCheckouts(failed: $onFailure);
         $subscriptions = $expire->pendingSubscriptions(failed: $onFailure);
-        $this->info("Expired {$checkouts} checkout(s); cancelled {$changes} plan change checkout(s) past their days of grace; expired {$subscriptions} plan(s) never paid; {$failed} failed.");
+        $this->info("Expired {$checkouts} checkout(s); cancelled {$changes} plan change or discounted service checkout(s) past their days of grace; expired {$subscriptions} plan(s) never paid; {$failed} failed.");
 
         return $failed === 0 ? self::SUCCESS : self::FAILURE;
     }
