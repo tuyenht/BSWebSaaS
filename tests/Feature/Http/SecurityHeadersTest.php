@@ -160,6 +160,18 @@ it('runs around every other middleware of a web route that can answer by itself'
         ->and($late)->toBe([]);
 });
 
+it('leaves no route without the headers but the ones that draw no page of ours', function (): void {
+    // Livewire's own script and style files, files of the public disk, the health check
+    $known = '#^(livewire-[0-9a-f]+/(?!update).+|storage/\{path\}|up)$#';
+    $bare = collect(Route::getRoutes()->getRoutes())
+        ->reject(fn (RouteItem $route): bool => in_array(AddSecurityHeaders::class, app('router')->gatherRouteMiddleware($route), true))
+        ->map(fn (RouteItem $route): string => $route->uri())
+        ->reject(fn (string $uri): bool => preg_match($known, $uri) === 1)
+        ->values()->all();
+
+    expect($bare)->toBe([]);
+});
+
 it('sends a guest to the sign-in with the baseline headers', function (string $url, string $signIn): void {
     $response = $this->get($url)->assertRedirect($signIn)->assertHeaderMissing('Content-Security-Policy');
 
