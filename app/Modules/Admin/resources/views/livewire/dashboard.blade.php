@@ -633,7 +633,7 @@
                                 <li class="relative grid grid-cols-[1.75rem_minmax(0,1fr)] gap-2.5 pb-3.5 before:absolute before:bottom-0.5 before:left-[0.8125rem] before:top-7 before:border-l before:border-border before:content-[''] last:pb-0 last:before:hidden">
                                     <x-bs-admin::avatar :name="$row['by']" quiet aria-hidden="true" />
                                     <div class="min-w-0">
-                                        <div class="text-body leading-normal text-text [overflow-wrap:anywhere]"><b class="font-semibold text-text-strong">{{ __('dash.act_who', ['who' => $row['who']]) }}</b> {{ $row['what'] }}</div>
+                                        <div class="text-body leading-normal text-text [overflow-wrap:anywhere]"><b class="font-semibold text-text-strong">{{ $row['lead'] }}</b>{{ $row['what'] }}</div>
                                         <div class="{{ $ts }}">{{ $stamp($row['at']) }}</div>
                                     </div>
                                 </li>

@@ -12,6 +12,7 @@ use App\Modules\Shared\Support\BoundedRead;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Spatie\Permission\PermissionRegistrar;
@@ -122,7 +123,7 @@ it('names people as the log\'s screen does: support staff, the platform, a domai
         "HT {$shown} (Nền tảng Thử) thay mặt Ngọc Anh lưu trình đơn «Đầu trang»",
         "HT {$shown} mở phiên đăng nhập hỗ trợ",
         'TT Nền tảng Thử xóa trình đơn «Chân trang»',
-        'HT Hệ thống tên miền đã chuyển sang website khác «shop.example»',
+        'HT Hệ thống: Tên miền đã chuyển sang website khác «shop.example»',
     ]);
 
     // the same people, word for word, as the screen the card links to
@@ -187,10 +188,12 @@ it('keeps the page up when the log cannot be read, and reads it again on «Thử
             throw new QueryException('pgsql', $query->sql, [], new RuntimeException('connection lost'));
         }
     });
+    Exceptions::fake();
 
     $this->actingAs($reader)->get('http://a.test/admin')->assertOk()
         ->assertSee(__('dash.act_title'))->assertSee(__('dash.card_error'))->assertDontSee('Đầu trang')
         ->assertSee(__('dash.rec_title_view'))->assertSee(__('dash.rec_all'));
+    Exceptions::assertReported(QueryException::class);
 
     app(Tenancy::class)->enter(1, function () use ($reader, &$broken): void {
         $page = Livewire::actingAs($reader)->test(Dashboard::class)->call('retry', 'activity')
@@ -224,10 +227,12 @@ it('stops a slow read at the log\'s time limit: the card says so and the rest of
         }
     };
     app()->instance(BoundedRead::class, $slow);
+    Exceptions::fake();
 
     $this->actingAs($reader)->get('http://a.test/admin')->assertOk()
         ->assertSee(__('dash.card_error'))->assertDontSee('Đầu trang')->assertSee(__('dash.rec_all'));
     expect($slow->limits)->toBe([3000]);
+    Exceptions::assertNothingReported();
 });
 
 it('writes the sentence in each admin language, and keeps the capitals of a word like HTTPS', function (string $locale, string $first, string $second): void {
@@ -246,6 +251,24 @@ it('writes the sentence in each admin language, and keeps the capitals of a word
 })->with([
     ['vi', 'Ngọc Anh lưu trình đơn «Menu <b>A</b>»', 'Ngọc Anh yêu cầu bật HTTPS cho tên miền «shop.example, www.shop.example»'],
     ['en', 'Ngọc Anh: menu saved «Menu <b>A</b>»', 'Ngọc Anh: HTTPS requested for a domain «shop.example, www.shop.example»'],
-    ['ja', 'Ngọc Anh： メニューを保存「Menu <b>A</b>」', 'Ngọc Anh： ドメインの HTTPS を要求「shop.example, www.shop.example」'],
-    ['zh', '「Menu <b>A</b>」', '「shop.example, www.shop.example」'],
+    ['ja', 'Ngọc Anh：メニューを保存「Menu <b>A</b>」', 'Ngọc Anh：ドメインの HTTPS を要求「shop.example, www.shop.example」'],
+    ['zh', 'Ngọc Anh：保存菜单「Menu <b>A</b>」', 'Ngọc Anh：为域名申请 HTTPS「shop.example, www.shop.example」'],
+]);
+
+it('puts a colon before a label with a subject of its own, and keeps the capital of a foreign word', function (string $locale, string $code, string $expected): void {
+    $reader = dashActMember('Ngọc Anh');
+    dashActRow($code, 1, ['actor_id' => $reader->id]);
+
+    app()->setLocale($locale);
+    app(Tenancy::class)->enter(1, function () use ($reader, $expected): void {
+        $lines = dashActLines(Livewire::actingAs($reader)->test(Dashboard::class)->html());
+        expect($lines)->toHaveCount(1)->and($lines[0])->toContain($expected);
+    });
+})->with([
+    ['vi', 'tenancy.domain.failing', 'Ngọc Anh: Tên miền không còn trỏ về hệ thống'],
+    ['vi', 'tenancy.domain.expiring', 'Ngọc Anh: Tên miền sắp ngừng chạy vì trỏ sai đã lâu'],
+    ['vi', 'tenancy.domain.recovered', 'Ngọc Anh: Tên miền trỏ đúng trở lại'],
+    ['vi', 'rbac.owner.recovered', 'Ngọc Anh: Nền tảng đặt lại Chủ website'],
+    ['en', 'tenancy.domain.failing', 'Ngọc Anh: Domain no longer points here'],
+    ['ja', 'settings.consent_policy_page.changed', 'Ngọc Anh：Cookie 通知のプライバシーページを変更'],
 ]);

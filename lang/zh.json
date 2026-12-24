@@ -9031,6 +9031,7 @@
     "dash.rec_all": "查看全部内容",
     "dash.act_title": "最近活动",
     "dash.act_who": ":who：",
+    "dash.act_who_own": ":who：",
     "dash.act_what": ":what「:target」",
     "dash.act_all": "查看活动日志",
     "dash.reopened": "网站已重新开放。",

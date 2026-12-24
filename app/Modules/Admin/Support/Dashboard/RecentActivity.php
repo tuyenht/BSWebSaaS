@@ -23,13 +23,19 @@ final readonly class RecentActivity
 {
     public const int ROWS = 5;
 
+    /** Codes whose label is a sentence with a subject of its own («Tên miền không còn trỏ về hệ thống»): a colon goes before it. */
+    private const array OWN_SUBJECT = [
+        'tenancy.domain.taken_over', 'tenancy.domain.failing', 'tenancy.domain.expiring', 'tenancy.domain.recovered', 'rbac.owner.recovered',
+    ];
+
     public function __construct(private AuditCatalog $catalog, private BoundedRead $bounded) {}
 
     /**
      * Newest first: one read of the log and one of the names, under the log screen's time limit. `by`
-     * is the person whose initials stand beside the row: the support staff member when there is one.
+     * is the person whose initials stand beside the row: the support staff member when there is one. `lead`
+     * is who did it, with what the language puts before `what`.
      *
-     * @return list<array{who: string, by: string, what: string, at: Carbon|null}>
+     * @return list<array{lead: string, by: string, what: string, at: Carbon|null}>
      */
     public function read(int $siteId): array
     {
@@ -48,10 +54,11 @@ final readonly class RecentActivity
             $list = [];
             foreach ($rows as $row) {
                 $at = $row->getAttribute('created_at');
+                $own = in_array($row->action, self::OWN_SUBJECT, true);
                 $list[] = [
-                    'who' => $entries->who($row),
+                    'lead' => Cast::string(__($own ? 'dash.act_who_own' : 'dash.act_who', ['who' => $entries->who($row)])),
                     'by' => $entries->staff($row) ?? $entries->member($row),
-                    'what' => $this->sentence($this->catalog->label($row->action, onSite: true), $entries->target($row)),
+                    'what' => $this->sentence($this->catalog->label($row->action, onSite: true), $entries->target($row), $own),
                     'at' => $at instanceof Carbon ? $at : null,
                 ];
             }
@@ -60,10 +67,14 @@ final readonly class RecentActivity
         });
     }
 
-    /** The log's label after the person's name, so without its capital (one that opens «HTTPS» stays), and what it was done to. */
-    private function sentence(string $label, string $target): string
+    /**
+     * The log's label after the person's name, and what it was done to. The label loses its capital, except
+     * one that opens «HTTPS», a sentence of its own, and a foreign word in Japanese or Chinese.
+     */
+    private function sentence(string $label, string $target, bool $own): string
     {
-        $what = preg_match('/^\p{Lu}(?!\p{Lu})/u', $label) === 1 ? mb_lcfirst($label) : $label;
+        $keep = $own || in_array(app()->getLocale(), ['ja', 'zh'], true);
+        $what = ! $keep && preg_match('/^\p{Lu}(?!\p{Lu})/u', $label) === 1 ? mb_lcfirst($label) : $label;
 
         return $target === '' ? $what : Cast::string(__('dash.act_what', ['what' => $what, 'target' => $target]));
     }

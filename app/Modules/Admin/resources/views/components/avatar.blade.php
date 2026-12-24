@@ -16,7 +16,7 @@
     // `quiet` is the disc beside a row of a timeline (board 02): neutral, its letters follow the member's text size.
     $box = $quiet
         ? 'size-7 bg-surface-hover text-caption font-bold text-text'
-        : 'bg-admin-primary/10 font-semibold text-accent '.($sizes[$size] ?? $sizes['md']);
+        : 'bg-primary/10 font-semibold text-primary-text '.($sizes[$size] ?? $sizes['md']);
     $initial = \App\Modules\Admin\Support\DisplayName::initials((string) $name) ?: 'U';
 @endphp
 <span role="img" aria-label="{{ $name }}"

@@ -17,6 +17,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Media\Support\MediaStorage;
+use App\Modules\Shared\Support\BoundedRead;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Entitlement\Entitlement;
@@ -197,7 +198,7 @@ final class Dashboard extends Component
 
         // 4 · Hoạt động gần đây — for whoever may open «Nhật ký hoạt động», asked as that screen asks it.
         $activity = AuditLogFilter::mayReadSite($user)
-            ? $this->read(fn (): array => app(RecentActivity::class)->read(app(CurrentSite::class)->id()))
+            ? $this->read(fn (): array => app(RecentActivity::class)->read(app(CurrentSite::class)->id()), quietTimeout: true)
             : null;
 
         // «Website dùng thử sắp đầy / đã đầy»: nothing off the trial or under 80 %, and nothing when it cannot be read.
@@ -280,14 +281,17 @@ final class Dashboard extends Component
      * @template T
      *
      * @param  Closure(): T  $read
+     * @param  bool  $quietTimeout  a read with a time limit of its own: stopped by it, the card says so and nothing is reported
      * @return array{ok: bool, data: T|null}
      */
-    private function read(Closure $read): array
+    private function read(Closure $read, bool $quietTimeout = false): array
     {
         try {
             return ['ok' => true, 'data' => DB::transaction($read)];
         } catch (QueryException $e) {
-            report($e);
+            if (! $quietTimeout || ! BoundedRead::timedOut($e)) {
+                report($e);
+            }
 
             return ['ok' => false, 'data' => null];
         }

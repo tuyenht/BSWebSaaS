@@ -9031,6 +9031,7 @@
     "dash.rec_all": "すべてのコンテンツを見る",
     "dash.act_title": "最近のアクティビティ",
     "dash.act_who": ":who：",
+    "dash.act_who_own": ":who：",
     "dash.act_what": ":what「:target」",
     "dash.act_all": "アクティビティログを見る",
     "dash.reopened": "ウェブサイトを再開しました。",
