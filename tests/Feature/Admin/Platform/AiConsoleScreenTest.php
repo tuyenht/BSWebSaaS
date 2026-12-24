@@ -157,15 +157,15 @@ it('splits the month by provider and by job, stripes and short texts together, d
     expect($data->monthSplit('provider'))->toBe([['key' => 'OpenAI', 'micro' => 530_000], ['key' => 'Anthropic', 'micro' => 200_000]])
         ->and($data->monthSplit('job'))->toBe([['key' => 'image', 'micro' => 530_000], ['key' => 'label', 'micro' => 200_000]]);
 
-    aicScreen($this->admin)->assertSee('0,53 USD')->call('splitBy', 'job')
-        ->assertSeeInOrder([__('admin.aic.bar_image'), '0,53 USD', __('admin.aic.bar_label'), '0,2 USD']);
+    $html = aicScreen($this->admin)->assertSee('0,530 USD')->call('splitBy', 'job')->html();
+    expect($html)->toMatch('~'.__('admin.aic.bar_image').'.*0,530 USD.*'.__('admin.aic.bar_label').'.*0,200 USD~s');
 });
 
 it('names what needs attention from the catalog', function (): void {
     $this->travelTo('2026-12-20 05:00:00');
     $this->seed(AiCatalogSeeder::class);
     AiTaskRoute::query()->delete();
-    AiTaskRoute::query()->create(['task' => 'translate', 'position' => 1, 'model_id' => aicChannel('anthropic', 'claude-haiku-4-5-20251001')->model_id, 'params' => []]);
+    AiTaskRoute::query()->create(['task' => 'translate', 'position' => 1, 'model_id' => aicChannel('anthropic', 'claude-haiku-4-5-20251001')->model_id, 'params' => ['max_tokens' => 1000]]);
 
     aicScreen($this->admin)
         ->assertSee(__('admin.aic.attn_data', ['name' => 'OpenAI']))
@@ -209,7 +209,7 @@ it('lists each job with its route, the newest eval score and what cannot run', f
     AiTaskRoute::query()->delete();
     $claude = aicChannel('anthropic', 'claude-haiku-4-5-20251001');
     foreach ([$claude, aicChannel('gemini', 'gemini-3.6-flash')] as $i => $channel) {
-        AiTaskRoute::query()->create(['task' => 'translate', 'position' => $i + 1, 'model_id' => $channel->model_id, 'params' => []]);
+        AiTaskRoute::query()->create(['task' => 'translate', 'position' => $i + 1, 'model_id' => $channel->model_id, 'params' => ['max_tokens' => 1000]]);
     }
     foreach ([[8000, '2026-12-01'], [9100, '2026-12-10']] as $i => [$score, $at]) {
         DB::connection('pgsql_admin')->table('ai_eval_runs')->insert([
@@ -247,6 +247,8 @@ it('writes money from whole micro-dollars', function (int $micro, string $vi, st
     [40, 'dưới 0,0001 USD', 'under 0.0001 USD'],
     [6_200, '0,0062 USD', '0.0062 USD'],
     [53_000, '0,053 USD', '0.053 USD'],
+    [200_000, '0,200 USD', '0.200 USD'],
+    [1_500_000, '1,5 USD', '1.5 USD'],
     [999_999, '1 USD', '1 USD'],
     [1_234_567_890, '1.234,57 USD', '1,234.57 USD'],
 ]);

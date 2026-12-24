@@ -79,7 +79,7 @@
                     $daily = $catalog->dailyBudget();
                     $ceiling = $daily === null ? 0 : $daily * 30;
                     $pct = $ceiling > 0 ? intdiv($cost * 100 + intdiv($ceiling, 2), $ceiling) : 0;
-                    $most = max(1, ...array_column($split, 'micro'));
+                    $most = max([1, ...array_column($split, 'micro')]);
                 @endphp
                 <div class="grid grid-cols-1 gap-4 @min-[30rem]/ai:grid-cols-2 @min-[64rem]/ai:grid-cols-4">
                     <div class="flex flex-col gap-1 {{ $card }} p-4">

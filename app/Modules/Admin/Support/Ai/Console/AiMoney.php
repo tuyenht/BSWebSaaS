@@ -9,14 +9,14 @@ use Illuminate\Support\Number;
 /** Micro-USD (integer, as stored) as words for the console. Integer arithmetic only: no float. */
 final class AiMoney
 {
-    /** An amount spent, rounded for reading: four decimals under one cent, three under a dollar, else two. */
+    /** An amount spent, rounded for reading: four decimals under one cent, three under a dollar, else at most two. */
     public static function usd(int $micro): string
     {
         if ($micro > 0 && $micro < 100) {
             return __('admin.aic.under_usd', ['n' => self::decimal(100, 4)]);
         }
 
-        return __('admin.aic.usd', ['n' => self::decimal($micro, $micro < 10_000 ? 4 : ($micro < 1_000_000 ? 3 : 2))]);
+        return __('admin.aic.usd', ['n' => $micro === 0 ? '0' : self::decimal($micro, $micro < 10_000 ? 4 : ($micro < 1_000_000 ? 3 : 2))]);
     }
 
     /** A list price, exact (up to the stored six decimals). */
@@ -30,7 +30,10 @@ final class AiMoney
         $unit = 10 ** (6 - $digits);
         $scale = 10 ** $digits;
         $rounded = intdiv($micro + intdiv($unit, 2), $unit);
-        $fraction = rtrim(str_pad((string) ($rounded % $scale), $digits, '0', STR_PAD_LEFT), '0');
+        $fraction = str_pad((string) ($rounded % $scale), $digits, '0', STR_PAD_LEFT);
+        if ($digits === 2 || $digits === 6 || (int) $fraction === 0) {
+            $fraction = rtrim($fraction, '0');
+        }
         $locale = app()->getLocale();
         $whole = (string) Number::format(intdiv($rounded, $scale), locale: $locale);
 
