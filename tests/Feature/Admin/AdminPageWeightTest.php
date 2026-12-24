@@ -86,5 +86,6 @@ it('keeps the post editor within its page weight', function (): void {
         // the step that asks with «Quay lại» and «Xoá và thoát» (28 elements, none per row); 1,499 with its red
         // line when «Xoá và thoát» could not reach the server (template, line, icon and words: 5 elements)
         // 10 more with the card of a page that could not be opened (two groups, title, line, buttons and icon)
-        ->and($weight['elements'])->toBeLessThanOrEqual(1513);
+        // 1,518 with the support desk's channels at the end of «Hướng dẫn»: the heading, the list and one row per channel that is set
+        ->and($weight['elements'])->toBeLessThanOrEqual(1518);
 });
