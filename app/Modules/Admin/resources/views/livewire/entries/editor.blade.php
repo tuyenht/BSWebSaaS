@@ -901,6 +901,8 @@
         @if ($builderOpen)
             @include('admin::livewire.entries.partials.builder.templates')
             @include('admin::livewire.entries.partials.builder.insert')
+            {{-- with the blocks' forms, the only ones that open it: every icon in it is a drawing the closed page would carry --}}
+            @include('admin::livewire.entries.partials.builder.icon-picker')
         @endif
     @endif
     <x-bs-admin::unsaved-dialog :count="$changes" :label="$frame['title']" :save="$leave['method'] ?? 'save'" :saveable="$leave['method'] !== null" discard="discardChanges" :body="$leave['body']" :save-label="$leave['save']" :discard-label="$leave['discard']" />

@@ -109,9 +109,9 @@ final class NotificationRows
             'system.domain_problem' => ['ri-global', in_array($sentence, ['recovered', 'secured', 'secured_primary'], true) ? 'ok' : 'danger'],
             'member.access_requested' => ['ri-user-add', 'info'],
             'member.role_changed' => ['ri-shield-user', 'info'],
-            'promotion.submitted' => ['ri-git-pull-request', 'brand'],
-            'promotion.approved' => ['ri-checkbox-circle', 'ok'],
-            'promotion.rejected' => ['ri-arrow-go-back', 'warn'],
+            'promotion.submitted' => ['ri-coupon-3', 'warn'],
+            'promotion.approved' => ['ri-checkbox-circle-line', 'ok'],
+            'promotion.rejected' => ['ri-close-circle', 'danger'],
             default => ['ri-information', 'info'],
         };
     }

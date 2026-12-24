@@ -21,13 +21,17 @@
 // inside a clipping box when the middle column is narrower, so the page inside never re-flows and
 // the column never scrolls sideways.
 
+import { mainParts } from './admin-builder-main.js';
+import { frame, panelParts } from './admin-builder-panel.js';
+import { typeParts, typeShape } from './admin-builder-type.js';
+
 export const WIDTHS = { desktop: 1080, tablet: 834, phone: 390 };
 export const CODES = [403, 404, 413, 419, 422, 429, 500, 503]; // BuilderFrameError::CODES
 export const DEBOUNCE = 600;
 export const GAP = 2000;
 export const TIMEOUT = 8000;
 const SLOW = 300;
-const TYPES = ['ready', 'rects', 'select', 'insert', 'scroll', 'key', 'error', 'slide'];
+const TYPES = ['ready', 'rects', 'select', 'insert', 'scroll', 'key', 'error', 'slide', 'text', 'typed', 'done', 'notype'];
 const MAX_SLIDES = 100;
 const KEEP = 'bswebsaas:pb:device';
 const MAX_PX = 10_000_000;
@@ -107,6 +111,13 @@ export function trusted(event, { origin, frames, count }) {
                 return rest;
             }
 
+            return d;
+        case 'text':
+            return typeShape(d, count) ? { ...d, hint: d.hint === undefined ? null : fieldHint(d.hint) } : null;
+        case 'typed':
+        case 'done':
+            return typeShape(d, count) ? d : null;
+        case 'notype':
             return d;
         case 'insert':
             return whole(d.at, 0, count) ? d : null;
@@ -213,7 +224,7 @@ export function fieldsIn(panel, i) {
         let value = '';
         let src = '';
         if (el.tagName === 'BUTTON') {
-            src = (el.getAttribute('wire:click') ?? '').startsWith(pick) ? el.parentElement?.querySelector('img')?.getAttribute('src') ?? '' : '';
+            src = (el.getAttribute('wire:click') ?? '').startsWith(pick) ? (el.closest('[data-picker-home]') ?? el.parentElement)?.querySelector('img')?.getAttribute('src') ?? '' : '';
             if (src === '') {
                 continue;
             }
@@ -224,7 +235,7 @@ export function fieldsIn(panel, i) {
             }
             value = el.value;
         }
-        out.push({ value, src, at: el.closest('.prop-list__item') ?? el.closest('label') ?? el, item: el.closest('[data-pb-item]')?.dataset.pbItem ?? '' });
+        out.push({ value, src, at: el.closest('.prop-list__item') ?? el.closest('label, .pb-pic') ?? el, item: el.closest('[data-pb-item]')?.dataset.pbItem ?? '' });
     }
 
     return out;
@@ -293,6 +304,21 @@ export function markItem(panel, i, list, n, still = () => true) {
     return markWith(panel, i, (fields) => fields.findIndex((f) => f.item === want), still);
 }
 
+/**
+ * Part `prop` of block i in the right panel (a line under the block in «Bố cục»): its field, its list or its
+ * «Mở trình soạn đầy đủ» marked and scrolled into view, its group opened, like markHint.
+ */
+export function markPart(panel, i, prop, still = () => true) {
+    const own = `blocks.${i}.props.${prop}`;
+
+    return markWith(panel, i, () => {
+        const box = panel.querySelector(`[wire\\:key="list-${i}-${prop}"], [wire\\:key="pv-open-${i}-${prop}"]`);
+        const field = box ? null : Array.from(panel.querySelectorAll('input, textarea, select')).find((el) => Array.from(el.attributes).some((a) => a.name.startsWith('wire:model') && a.value === own));
+
+        return box ?? field?.closest('label, .pb-pic') ?? field ?? null;
+    }, still);
+}
+
 /** A colour set of the right panel says what it is like as its tip (its words are in the button, drawn hidden there). */
 export function schemeTip(el) {
     const set = el?.closest?.('.pb-form .block-look__scheme');
@@ -309,6 +335,15 @@ export function itemOf(value) {
     return m ? { i: Number(m[1]), list: m[2], n: Number(m[3]) } : null;
 }
 
+// the form of block i opens the group (its first one when no field is given), the tab and the item a field is in
+function openAt(panel, i, at) {
+    const tell = (el, name, detail) => el?.dispatchEvent(new el.ownerDocument.defaultView.CustomEvent(name, { detail }));
+    tell(panel.querySelector(`[data-pb-groups="${i}"]`), 'pb-grp', at?.closest('[data-pb-grp]')?.dataset.pbGrp ?? null);
+    if (at) {
+        tell(panel.querySelector(`[data-pb-insp="${i}"]`), 'pb-at', { tab: at.closest('[data-pb-pane]')?.dataset.pbPane ?? 'content', item: itemOf(at.closest('[data-pb-item]')?.dataset.pbItem) });
+    }
+}
+
 function markWith(panel, i, pick, still) {
     const run = ++hit.run;
     unmark();
@@ -321,16 +356,18 @@ function markWith(panel, i, pick, still) {
             }
             const fields = fieldsIn(panel, i);
             const box = panel.querySelector(`[data-pb-groups="${i}"]`);
-            // a form in groups shows at least its group buttons; a field in a closed group is hidden
-            if (!(box ? box.getClientRects().length > 0 : fields.some((f) => f.at.getClientRects().length > 0))) {
+            // the block's own part of the panel; a form in groups shows at least its group buttons (a field
+            // in a closed group, tab or item is hidden)
+            const insp = panel.querySelector(`[data-pb-insp="${i}"]`);
+            const part = insp ?? box;
+            if (!(part ? part.getClientRects().length > 0 : fields.some((f) => f.at.getClientRects().length > 0))) {
                 return ++tries < 30 ? requestAnimationFrame(go) : done(null);
             }
+            // a place among the fields, or the element itself
             const k = pick(fields);
-            const at = k < 0 ? null : fields[k].at;
-            if (box) {
-                const Ev = box.ownerDocument.defaultView.CustomEvent;
-                box.dispatchEvent(new Ev('pb-grp', { detail: at?.closest('[data-pb-grp]')?.dataset.pbGrp ?? null }));
-            }
+            const at = typeof k !== 'number' ? k : k < 0 ? null : fields[k].at;
+            // its group, its tab and its item opened before it is scrolled to
+            openAt(panel, i, at);
             if (!at) {
                 return done(null);
             }
@@ -549,11 +586,16 @@ export function followSort(sel, from, to) {
 
 export function builder(cfg) {
     return {
+        // typing on the page itself (admin-builder-type.js)
+        ...typeParts({ mark: { hint: markHint, item: markItem } }),
+        typeCfg: cfg.texts ?? {},
         open: false,
         drawer: null,
         tab: 'lib',
         sel: null,
         q: '',
+        ...panelParts(),
+        ...mainParts(),
         device: 'desktop',
         menu: false,
         // «Mã trang» (bsPageCode below): its drawer is open
@@ -614,6 +656,11 @@ export function builder(cfg) {
         // by b.id), so a page drawn again shows it again, also after the blocks moved
         slideAt: {},
         icons: [],
+        // the places of the blocks hidden from visitors, and of the shared blocks, from the last
+        // redraw; and what the page says over a hidden one
+        hiddenAt: [],
+        sharedAt: [],
+        offSay: '',
         // where the focus goes on the next page drawn, set when a block went in or was removed from the
         // toolbar; dropped as soon as the member is elsewhere (typing, a panel, a failed load, closing)
         refocus: null,
@@ -649,18 +696,7 @@ export function builder(cfg) {
                 }
             };
             this._open = (e) => this.start(e.detail && e.detail.opener, true, e.detail || {});
-            // a block went in from «Chọn khối để chèn» or the shared block picker opened from it: chosen,
-            // with the focus on its own button on the page once the page is drawn again
-            this._placed = (e) => {
-                if (!this.open || !e.detail || !Number.isInteger(e.detail.at)) {
-                    return;
-                }
-                e.preventDefault();
-                this.track();
-                this.count = this.liveCount();
-                this.sel = Math.min(e.detail.at, Math.max(0, this.count - 1));
-                this.refocus = { i: this.sel, ins: false };
-            };
+            this._placed = (e) => this.placed(e);
             window.addEventListener('message', this._msg);
             this._item = (e) => this.panelItem(e);
             window.addEventListener('focusin', this._item);
@@ -677,6 +713,7 @@ export function builder(cfg) {
                 this._clip.onmessage = () => this.clipMoved();
             }
             this.$watch('sel', (i) => {
+                this.itemLeft(i);
                 // nothing chosen: no toolbar is waited for any more
                 if (i === null) {
                     this.barWant = false;
@@ -686,7 +723,14 @@ export function builder(cfg) {
                 if (this.hist) {
                     this.hist.now.sel = i;
                 }
+                // the text being typed on the page ends with the choice of its block
+                if (this.typing && this.typing.i !== i) {
+                    this.typeStop();
+                }
+                this.pop = null;
                 this.tell('select', { i, show: true, over: this.barOver() });
+                // once the press has shown its answer: only the ring under the mouse needs it
+                setTimeout(() => this.typeTell(), 60);
             });
             const lw = window.Livewire;
             if (lw && typeof lw.hook === 'function') {
@@ -710,6 +754,27 @@ export function builder(cfg) {
             }
         },
 
+        // a block went in from «Chọn khối để chèn» or the shared block picker opened from it: chosen, with the
+        // focus on its own button on the page once the page is drawn again. A template put on a page that has
+        // blocks (at: null) leaves none chosen (board 27 applyTemplate). The step is recorded first
+        placed(e) {
+            const at = e.detail?.at;
+            if (!this.open || !(Number.isInteger(at) || at === null)) {
+                return;
+            }
+            e.preventDefault();
+            this.track();
+            this.count = this.liveCount();
+            this.itemReset(); // a group brings several blocks, a template another layout: no press waits, no item stays open
+            if (at === null) {
+                this.sel = null;
+
+                return;
+            }
+            this.sel = Math.min(at, Math.max(0, this.count - 1));
+            this.refocus = { i: this.sel, ins: false };
+        },
+
         destroy() {
             window.removeEventListener('message', this._msg);
             window.removeEventListener('focusin', this._item);
@@ -720,6 +785,7 @@ export function builder(cfg) {
             window.removeEventListener('bs-ins-done', this._placed);
             window.removeEventListener('bs-ref-placed', this._placed);
             this._clip?.close();
+            this.disarm();
             // closed first, so the last writing-area push cannot schedule a request on a component that is gone
             this.open = false;
             this.pvOff();
@@ -740,9 +806,9 @@ export function builder(cfg) {
 
         // each block's name and glyph as «Bố cục» shows them (null for a written body), from the last redraw
         readNames() {
-            const read = (key) => {
+            const read = (key, from = this.$refs.live) => {
                 try {
-                    const v = JSON.parse(this.$refs.live?.dataset[key] ?? '[]');
+                    const v = JSON.parse(from?.dataset[key] ?? '[]');
 
                     return Array.isArray(v) ? v : [];
                 } catch {
@@ -752,6 +818,18 @@ export function builder(cfg) {
             this.names = read('pbNames');
             this.icons = read('pbIcons');
             this.ids = read('pbIds');
+            this.hiddenAt = read('pbHiddenAt', this.$refs.hid);
+            this.sharedAt = read('pbSharedAt', this.$refs.hid);
+            this.offSay = this.$refs.hid?.dataset.pbSay ?? '';
+        },
+
+        // whether block i is hidden from visitors, and whether its toolbar offers «Ẩn / hiện với khách»
+        // (board 27: not for a shared block's place, unless it is hidden already)
+        isHidden(i) {
+            return this.hiddenAt.includes(i);
+        },
+        canHide(i) {
+            return Number.isInteger(i) && (this.isHidden(i) || !this.sharedAt.includes(i));
         },
 
         // a message to the page on screen, which drops anything without its nonce
@@ -772,11 +850,13 @@ export function builder(cfg) {
                 say: {
                     pick: this.say('pick'), ins: this.say('ins'), insAt: this.say('ins_at'), pill: this.say('ins_pill'), end: this.say('end'),
                     slPrev: this.say('sl_prev'), slNext: this.say('sl_next'), slGo: this.say('sl_go'), slOf: this.say('sl_of'), slGroup: this.say('sl_group'), slTip: this.say('sl_tip'),
+                    off: this.offSay,
                 },
                 boost: Number.isFinite(px) ? Math.max(0, Math.min(16, Math.round(px))) : 0,
             });
             this.tell('scale', { s: this.scale });
             this.tell('select', { i: this.sel, show, over: show ? this.barOver() : 0 });
+            this.typeTell();
             for (const [id, n] of Object.entries(this.slideAt)) {
                 const i = this.ids.indexOf(id);
                 if (i >= 0 && i < this.count) {
@@ -839,16 +919,14 @@ export function builder(cfg) {
                 }
                 this.busy = false;
                 if (!url) {
-                    requestAnimationFrame(() => {
-                        const bad = Array.from(document.querySelectorAll('[aria-invalid="true"]:not([disabled])')).find(shownEl);
-                        (bad || document.getElementById('entry-title'))?.focus();
-                    });
+                    this.toBad(document, document.getElementById('entry-title'));
 
                     return;
                 }
                 this.preview = url;
             }
             this.open = true;
+            this.offSaid = false;
             this.forms.sync(true);
             document.documentElement.classList.add('pb-lock');
             if (push) {
@@ -894,7 +972,12 @@ export function builder(cfg) {
             if (!this.open) {
                 return;
             }
+            if (this.typing) {
+                this.typeEnd(null);
+            }
+            this.pop = null;
             this.open = false;
+            this.disarm();
             this.drawer = null;
             this.menu = false;
             this.refocus = null;
@@ -930,6 +1013,9 @@ export function builder(cfg) {
             if (this.busy) {
                 return;
             }
+            if (this.typing) {
+                await this.typeStop();
+            }
             try {
                 await this.$wire.$commit();
             } catch {
@@ -964,11 +1050,20 @@ export function builder(cfg) {
         async saveShrink() {
             const save = this.$refs.live?.dataset.pbSave ?? 'save';
             // '': content locked for this member, no save to run
-            if (this.busy || save === '') {
+            if (this.busy || save === '' || this.justStopped()) {
                 return;
             }
             this.busy = true;
             let sent = true;
+            if (this.typing) {
+                await this.typeStop();
+            }
+            if (this.unkeptStops()) {
+                // the message goes with the builder: it is said before the builder closes
+                this.busy = false;
+
+                return;
+            }
             try {
                 await this.$wire[save]();
             } catch {
@@ -980,10 +1075,36 @@ export function builder(cfg) {
 
                 return;
             }
-            requestAnimationFrame(() => {
-                const bad = Array.from(this.$root.querySelectorAll('[aria-invalid="true"]:not([disabled])')).find(shownEl);
-                (bad || this.$refs.status)?.focus();
-            });
+            await this.toBad(this.$root, this.$refs.status);
+        },
+
+        // The focus on the first field to fix, also one that is hidden: its block is chosen, its part of the
+        // panel and what folds it open first. One that cannot be shown leaves it to the next that is, then to
+        // `other`.
+        async toBad(root, other = null) {
+            await frame();
+            const fields = () => Array.from(root.querySelectorAll('[aria-invalid="true"]:not([disabled])'));
+            const bad = fields()[0];
+            const insp = this.open ? bad?.closest('[data-pb-insp]') : null;
+            if (insp) {
+                const i = Number(insp.dataset.pbInsp);
+                if (this.writing) {
+                    await this.closeProse(i);
+                }
+                this.sel = i;
+                if (this.drawer !== 'right' && window.matchMedia('(max-width: 1023px)').matches) {
+                    this.openDrawer('right');
+                }
+                openAt(this.$root, i, bad);
+            }
+            for (let fold = bad?.closest('details'); fold; fold = fold.parentElement?.closest('details')) {
+                fold.open = true;
+            }
+            // once it shows, and after a drawer that opens has given the focus to its close button
+            await this.$nextTick();
+            await frame();
+            await frame();
+            (shownEl(bad) ? bad : fields().find(shownEl) ?? other)?.focus();
         },
 
         // An update of this editor is sent (Livewire's commit hook): on its way it may move the blocks, so
@@ -994,6 +1115,7 @@ export function builder(cfg) {
                 return;
             }
             this.rev++;
+            this.typeSent();
             this.pending++;
             let ended = false;
             succeed(() => requestAnimationFrame(() => this.changed()));
@@ -1015,6 +1137,10 @@ export function builder(cfg) {
             this.rev++;
             this.count = this.liveCount();
             this.readNames();
+            // nothing left to look at: no second press is asked for
+            if (this.armed && !this.lookCount()) {
+                this.disarm();
+            }
             if (this.sel !== null && this.sel >= this.count) {
                 this.sel = this.count > 0 ? this.count - 1 : null;
             }
@@ -1095,6 +1221,12 @@ export function builder(cfg) {
             if (!this.open || !this.preview) {
                 return;
             }
+            // never drawn again under the letters being typed on it: once they end
+            if (this.typing) {
+                this.typing.late = true;
+
+                return;
+            }
             const blocks = this.blocksNow();
             if (blocks.length === 0) {
                 this.view = 'empty';
@@ -1165,6 +1297,12 @@ export function builder(cfg) {
             if (d.type === 'ready') {
                 clearTimeout(this._timer);
                 clearTimeout(this._slow);
+                if (this.typing) {
+                    // the next page is ready while the one on screen is typed in: it takes its place after
+                    this.typing.held = event;
+
+                    return;
+                }
                 // the focus was in the page that is going: it goes on in the new one, at the same button
                 const was = this.shown ? this.$refs['frame_' + this.shown] : null;
                 const inPage = !!was && document.activeElement === was;
@@ -1202,6 +1340,10 @@ export function builder(cfg) {
                     this.moved++;
                     this.barFocusNow(this.box === null);
                 });
+            } else if (d.type === 'typed' || d.type === 'done') {
+                this.typeSay(d);
+            } else if (d.type === 'notype') {
+                this.typeOff();
             } else if (d.type === 'key' && d.key === 'Escape') {
                 this.escape(true);
             } else if (d.type === 'key' && ['z', 'y', 'd'].includes(d.key)) {
@@ -1210,10 +1352,14 @@ export function builder(cfg) {
                     this.hotkey(d.key, d.shift);
                 }
             } else if (d.type === 'key' && (d.key === 'Delete' || d.key === 'Backspace')) {
-                if (current(this.frames[this.shown], this.rev) && typeof this.names[d.i] === 'string') {
+                if (this.typeCurrent(this.frames[this.shown], this.rev) && typeof this.names[d.i] === 'string') {
                     this.remove(d.i, true);
                 }
-            } else if (d.type === 'slide' && current(this.frames[this.shown], this.rev)) {
+            } else if (d.type === 'text') {
+                if (this.typeHears()) {
+                    this.typeAsk(d);
+                }
+            } else if (d.type === 'slide' && this.typeCurrent(this.frames[this.shown], this.rev)) {
                 // a slide shown with the page's arrows or dots: its block chosen, its card in «Nội dung» marked
                 this.keepSlide(d.i, d.n);
                 if (this.sel !== d.i) {
@@ -1223,7 +1369,8 @@ export function builder(cfg) {
                 if (panel) {
                     markItem(panel, d.i, 'slides', d.n, () => this.sel === d.i);
                 }
-            } else if ((d.type === 'select' || d.type === 'insert') && current(this.frames[this.shown], this.rev)) {
+            } else if ((d.type === 'select' || d.type === 'insert') && this.typeCurrent(this.frames[this.shown], this.rev)) {
+                this.pop = null;
                 if (d.type === 'select') {
                     this.choose(d.i, d.kb === true);
                     // a pointer's click: the field holding what was under it (and its group), once the form shows
@@ -1362,6 +1509,7 @@ export function builder(cfg) {
         },
 
         pick(i) {
+            this.sub = null;
             this.sel = this.sel === i ? null : i;
             this.fresh = this.sel !== null;
             if (this.fresh && window.matchMedia('(max-width: 1023px)').matches) {
@@ -1384,16 +1532,43 @@ export function builder(cfg) {
         },
 
         // an item of «Kiểm tra trước khi đăng»: its block chosen (never let go, as a row pressed again is)
-        pfGo(i) {
+        // («images.2»: the item of its list it is about, opened and marked)
+        pfGo(i, at = null) {
             this.sel = i;
+            this.inspTab = 'content';
+            const it = itemOf(at === null ? null : `${i}.${at}`);
+            const panel = globalThis.document?.getElementById('pb-right');
+            if (it && panel) {
+                markItem(panel, i, it.list, it.n, () => this.sel === i);
+            }
             if (window.matchMedia('(max-width: 1023px)').matches) {
                 this.closeDrawer();
+            }
+        },
+
+        // a part under a block in «Bố cục» (board 27 selectSub): its block chosen (never let go), the panel on
+        // «Nội dung» with the part's field marked, a list with all its items shown; at 1023px and below the
+        // panel is a drawer: it opens
+        part(i, prop) {
+            this.sel = i;
+            this.sub = { i, prop };
+            this.inspTab = 'content';
+            this.item = null;
+            const panel = globalThis.document?.getElementById('pb-right');
+            const mark = () => panel && markPart(panel, i, prop, () => this.sel === i);
+            if (window.matchMedia('(max-width: 1023px)').matches) {
+                this.openDrawer('right', this.$refs.h1fo);
+                // once the drawer has given the focus to its close button: a focus elsewhere takes the mark away
+                this.$nextTick(() => frame().then(mark));
+            } else {
+                mark();
             }
         },
 
         // a block chosen on the page itself: chosen as in «Bố cục» (pressed again, let go); from the keyboard
         // the focus moves on to its toolbar
         choose(i, kb) {
+            this.sub = null;
             this.sel = this.sel === i && !kb ? null : i;
             // chosen from the keyboard: the focus goes to its toolbar once it shows (at full size, once the
             // page said where the block is)
@@ -1456,6 +1631,7 @@ export function builder(cfg) {
             if (Number.isInteger(at)) {
                 this.track();
                 this.count = this.liveCount();
+                this.itemFollow((k) => (k >= at ? k + 1 : k));
                 this.sel = at;
             }
             this.$nextTick(() => {
@@ -1480,6 +1656,34 @@ export function builder(cfg) {
             });
         },
 
+        // «Ẩn / hiện với khách»: the block stays in its place and says so; one step of «Hoàn tác». The state
+        // wanted is sent, so a press that arrives twice changes nothing more
+        async hide(i, off, fromBar = false) {
+            if (this.busy || !Number.isInteger(i)) {
+                return;
+            }
+            const was = document.activeElement;
+            this.busy = true;
+            try {
+                await this.flush();
+                await this.$wire.hideBlock(i, off);
+                this.track();
+            } catch (err) {
+                this.lost(err);
+            } finally {
+                this.busy = false;
+            }
+            this.$nextTick(() => {
+                const to = fromBar ? this.$refs.bar?.querySelector('[data-pb-bar-hide]') : null;
+                const a = document.activeElement;
+                if (shownEl(to) && !to.disabled && (!a || a === document.body || a === was)) {
+                    to.focus();
+                } else {
+                    this.focusBack(was);
+                }
+            });
+        },
+
         // After a call: the focus a disabled button or a row taken away dropped (on the page's body, where
         // the builder's keys would not reach) goes back to the button pressed when it is there again, else
         // to the chosen block's row, else to the layer itself. Focus anywhere else is the member's: kept.
@@ -1498,9 +1702,7 @@ export function builder(cfg) {
         // A call of the editor that did not come back (Livewire rejects it: no connection, an expired
         // session, no right any more, a server fault): said at the bottom, in plain words, until closed
         lost(err) {
-            const code = err && typeof err === 'object' && Number.isInteger(err.status) ? err.status : null;
-            const key = code === null || code === 0 ? 'call_lost' : ([403, 404, 419].includes(code) ? 'err_' + code : 'call_error');
-            this.toast = { text: this.say(key), tone: 'error', seq: ++this.toastSeq };
+            this.toast = { text: this.say(lostKey(err)), tone: 'error', seq: ++this.toastSeq };
         },
 
         // the toolbar (board 27 tbKey): Escape, or Shift+Tab on its first button, back to the block's own
@@ -1511,7 +1713,7 @@ export function builder(cfg) {
         // the toolbar of a block that can be chosen, in the frame view; at full size only while its block is
         // in view, but never taken away from under the keyboard's focus
         barShown() {
-            return this.sel !== null && this.view === 'frame' && typeof this.names[this.sel] === 'string'
+            return this.sel !== null && !this.typing && this.view === 'frame' && typeof this.names[this.sel] === 'string'
                 && (!this.barIn() || this.box !== null || this.barFocus);
         },
 
@@ -1604,11 +1806,15 @@ export function builder(cfg) {
         // (another epoch: a pending change applied, the form kept after a lost session) starts again
         track() {
             const w = this.$wire;
-            if (!w || !Number.isInteger(w.layoutVersion)) {
+            // (what is typed on the page is one step, once it ends)
+            if (!w || this.typing || !Number.isInteger(w.layoutVersion)) {
                 return;
             }
             const v = w.layoutVersion;
             if (!this.hist || this.hist.epoch !== w.layoutEpoch) {
+                if (this.hist) {
+                    this.itemReset(); // another layout altogether
+                }
                 this.hist = history({ json: this.snapNow(), v, sel: this.sel }, w.layoutEpoch);
 
                 return;
@@ -1616,7 +1822,14 @@ export function builder(cfg) {
             if (this.restoring || v === this.hist.now.v) {
                 return;
             }
-            record(this.hist, { json: this.snapNow(), v, sel: this.sel });
+            const json = this.snapNow();
+            if (json === this.hist.now.json) {
+                // the same layout again (words typed, saved by itself meanwhile, then taken back): no step
+                this.hist.now = { ...this.hist.now, v };
+
+                return;
+            }
+            record(this.hist, { json, v, sel: this.sel });
         },
 
         // every update of the editor on its way has landed (or failed)
@@ -1625,12 +1838,17 @@ export function builder(cfg) {
         // the panel's own buttons (wire:click: Lên/Xuống, «Thêm mục»…) then find it on its way and
         // Livewire holds theirs until it lands, even on a tap where change and click come together
         async flush() {
+            if (this.typing) {
+                await this.typeStop();
+            }
             if (this.dirty) {
                 this.dirty = false;
                 // offline: the editor's own bar says so; the field stays unsent, so the next call sends
                 // it first again
-                const sent = this.$wire.$commit().catch(() => {
+                this.unsentFor = null;
+                const sent = this.$wire.$commit().catch((err) => {
                     this.dirty = true;
+                    this.unsentFor = err; // why, for whoever has to say so
                 });
                 this.flushing = sent;
                 sent.then(() => {
@@ -1694,6 +1912,7 @@ export function builder(cfg) {
                     this.toast = null;
                     this.count = this.liveCount();
                     this.readNames();
+                    this.itemReset();
                     this.sel = to.sel !== null && to.sel < this.count && typeof this.names[to.sel] === 'string' ? to.sel : null;
                     // a screen reader hears that it went (the page itself changes without a word); emptied
                     // first so the same words twice are read twice
@@ -1767,6 +1986,10 @@ export function builder(cfg) {
         // or on the chosen block's toolbar; nowhere else (an older person's stray key deletes nothing)
         blockAt(t) {
             if (!(t instanceof Element)) {
+                return null;
+            }
+            // a part of the block, under its row: Delete there would take the whole block
+            if (t.closest('.pb-kids')) {
                 return null;
             }
             const pick = t.closest('[data-pb-pick]') || t.closest('.pb-row')?.querySelector('[data-pb-pick]');
@@ -1902,6 +2125,7 @@ export function builder(cfg) {
             }
             this.track();
             this.count = this.liveCount();
+            this.itemFollow((k) => (k >= at ? k + 1 : k));
             this.sel = at;
             this.toast = { text: this.say('pv_added'), tone: 'success', seq: ++this.toastSeq };
             this.$nextTick(async () => {
@@ -1950,6 +2174,7 @@ export function builder(cfg) {
                 this.track();
                 // a row picked while the call was out was picked among the rows as drawn before it landed
                 // (Livewire redraws them before the call returns): it follows its block, as the chosen one does
+                this.itemFollow((k) => followSort(k, a, b));
                 this.sel = followSort(this.sel, a, b);
                 this.toast = { text: this.say('moved'), tone: 'success', seq: ++this.toastSeq };
             } else {
@@ -2020,6 +2245,7 @@ export function builder(cfg) {
             if (Number.isInteger(at)) {
                 this.track();
                 this.count = this.liveCount();
+                this.itemFollow((k) => (k >= at ? k + 1 : k));
                 this.sel = at;
                 this.showNext = true;
             }
@@ -2047,6 +2273,7 @@ export function builder(cfg) {
             if (Number.isInteger(at)) {
                 this.track();
                 this.count = this.liveCount();
+                this.itemFollow((k) => (k >= at ? k + 1 : k));
                 this.sel = at;
                 this.showNext = true;
             }
@@ -2066,8 +2293,10 @@ export function builder(cfg) {
                 await this.$wire[step < 0 ? 'moveUp' : 'moveDown'](i);
                 done = true;
                 this.track();
+                const to = Math.max(0, Math.min(this.liveCount() - 1, i + step));
+                this.itemFollow((k) => followSort(k, i, to));
                 if (this.sel === i) {
-                    this.sel = Math.max(0, Math.min(this.liveCount() - 1, i + step));
+                    this.sel = to;
                 }
             } catch (err) {
                 this.lost(err);
@@ -2127,6 +2356,7 @@ export function builder(cfg) {
             if (this.hist && this.hist.now.v !== before) {
                 this.toast = { text: this.say('removed', { name: typeof name === 'string' ? name : '' }), tone: 'success', undo: true, seq: ++this.toastSeq, at: this.hist.now.v };
             }
+            this.itemFollow((k) => (k === i ? null : k > i ? k - 1 : k));
             if (this.sel === i) {
                 this.sel = null;
             } else if (this.sel !== null && this.sel > i) {
@@ -2179,7 +2409,7 @@ export function builder(cfg) {
             if (this.st === 'offline') {
                 document.querySelector('[data-entry-editor] .ped-retry')?.click();
             } else if (this.st === 'error') {
-                Array.from(this.$root.querySelectorAll('[aria-invalid="true"]')).find(shownEl)?.focus();
+                this.toBad(this.$root);
             }
         },
 
@@ -2187,7 +2417,9 @@ export function builder(cfg) {
         // focus stays where it is)
         escape(fromPage = false) {
             this.barWant = false;
-            if (this.code) {
+            if (this.pop) {
+                this.popOff();
+            } else if (this.code) {
                 this.closeCode();
             } else if (this.menu) {
                 this.menu = false;
@@ -2265,7 +2497,7 @@ export function builder(cfg) {
                 return;
             }
             if (e.key === 'Escape' && !e.defaultPrevented) {
-                if (this.code || this.menu || this.drawer || this.writing || this.sel !== null) {
+                if (this.pop || this.code || this.menu || this.drawer || this.writing || this.sel !== null) {
                     e.preventDefault();
                 }
                 this.escape();
@@ -2336,8 +2568,57 @@ export function rankTemplates(rows, query) {
 }
 
 /**
- * The template dialog: open on bs-tpl-pick, a card inserts its template through the editor
- * (applyPageTemplate) and the dialog closes; a refusal stays open with its reason.
+ * A sentence with its :name, :page, :n and :m filled in one pass (a name holding ":n" stays as written).
+ */
+export function fill(text, vars) {
+    return String(text).replace(/:(name|page|n|m)\b/g, (all, k) => (k in vars ? String(vars[k]) : all));
+}
+
+/**
+ * The question before a template goes onto a page that has blocks (board 27): its title, its
+ * sentence and the replace button's words, from the editor's numbers (applyPageTemplate's `ask`), with
+ * the layout's version it was asked on (`v`, sent back with the answer) and the blocks it counted (`n`).
+ * A template's count that is not known says «các khối» as the board does (ask_text_some), never «0 khối».
+ */
+export function askFor(key, ask, say) {
+    const known = Number.isInteger(ask.m) && ask.m > 0;
+    const vars = { n: ask.n, m: known ? ask.m : '', name: ask.name, page: ask.page };
+
+    // a page that could not be brought back (`why`): nothing promises «Hoàn tác», and the page is not
+    // replaced; `both`: the template cannot go at its end either
+    const why = ask.why || '';
+    const text = why ? (known ? say.ask_text_big : say.ask_text_big_some) : (known ? say.ask_text : say.ask_text_some);
+
+    return {
+        key,
+        v: Number.isInteger(ask.v) ? ask.v : null,
+        n: ask.n,
+        ...(why ? { why, both: ask.both === true } : {}),
+        title: fill(say.ask_title, vars),
+        text: fill(text, vars),
+        ok: fill(say.ask_replace, vars),
+        danger: true,
+    };
+}
+
+/** Which words say why a call of the editor did not come back: no answer, 403 / 404 / 419, or a fault there. */
+export function lostKey(err) {
+    const code = err?.status;
+
+    return !Number.isInteger(code) || code === 0 ? 'call_lost' : ([403, 404, 419].includes(code) ? 'err_' + code : 'call_error');
+}
+
+/**
+ * The template dialog: open on bs-tpl-pick, a card applies its template through the editor
+ * (applyPageTemplate) and the dialog closes; a refusal stays open with its reason. On a page that has
+ * blocks the editor asks first: the question takes the dialog's place, once the dialog has given the
+ * focus back to the button that opened it (the question's own trap takes it from there and gives it
+ * back there). «Thêm vào cuối trang» / «Thay toàn bộ N khối» apply it so, naming the layout's version
+ * the question was asked on: when the page changed since, the editor applies nothing and asks again,
+ * and the question shows the blocks counted anew and says the page changed. Either way no block is
+ * chosen after it (bs-ins-done with no place). «Huỷ» and Escape change
+ * nothing; while an answer is on its way every button of the question shows it is busy (they wait for
+ * it); a refusal stays in the question with its reason.
  */
 export function tplPick(cfg) {
     return {
@@ -2345,6 +2626,7 @@ export function tplPick(cfg) {
         q: '',
         busy: null,
         error: '',
+        ask: null,
         v: { order: {}, gorder: {}, n: 0 },
 
         init() {
@@ -2358,6 +2640,7 @@ export function tplPick(cfg) {
         open() {
             this.q = '';
             this.error = '';
+            this.ask = null;
             this.calc();
             this.tp = true;
         },
@@ -2385,26 +2668,61 @@ export function tplPick(cfg) {
             return cfg.say.none.replace(':q', this.q.trim());
         },
 
-        async apply(k) {
+        async apply(k, mode = null, v = null) {
             if (this.busy !== null) {
                 return;
             }
             this.busy = k;
             this.error = '';
             let r = null;
+            let lost = 'call_error';
             try {
-                r = await this.$wire.applyPageTemplate(k);
-            } catch {
-                r = null;
+                r = await this.$wire.applyPageTemplate(k, mode, v);
+            } catch (err) {
+                lost = lostKey(err);
             } finally {
                 this.busy = null;
             }
-            if (r && typeof r.at === 'number') {
-                this.tp = false;
+            if (r && r.ask && typeof r.ask === 'object') {
+                if (mode === null) {
+                    this.tp = false;
+                    await this.$nextTick();
+                } else {
+                    // an answer on a page that changed since the question: asked again, with the blocks it has now
+                    this.error = fill(cfg.say.ask_stale, { n: r.ask.n });
+                }
+                this.ask = { ...askFor(k, r.ask, cfg.say), stale: this.error };
 
                 return;
             }
-            this.error = r && typeof r.error === 'string' ? r.error : cfg.say.failed;
+            if (r && typeof r.at === 'number') {
+                this.tp = false;
+                this.ask = null;
+                if (mode !== null) {
+                    window.dispatchEvent(new CustomEvent('bs-ins-done', { detail: { at: null }, cancelable: true }));
+                }
+
+                return;
+            }
+            this.error = r && typeof r.error === 'string' ? r.error : cfg.say[lost];
+        },
+
+        // «Thêm vào cuối trang» ('append') / «Thay toàn bộ N khối» ('replace') in the question
+        choose(mode) {
+            if (this.ask === null || this.busy !== null || (mode === 'replace' ? this.ask.why : this.ask.both)) {
+                return undefined;
+            }
+
+            return this.apply(this.ask.key, mode, this.ask.v);
+        },
+
+        // «Huỷ», Escape or the backdrop: nothing was sent, nothing changes (not while a choice is on its way)
+        cancelAsk() {
+            if (this.busy !== null) {
+                return;
+            }
+            this.ask = null;
+            this.error = '';
         },
     };
 }
