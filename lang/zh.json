@@ -12208,6 +12208,7 @@
     "categories.ui_held_products": "已关联的产品",
     "categories.ui_cx_leave_trash_title": "回收站中的文章将离开此内容类型",
     "categories.ui_cx_leave_trash_line": "回收站中属于此分类的文章将离开 :from — 权限和审批流程将遵循网站默认设置。",
+    "categories.ui_cx_leave_trash_note": "回收站中的文章将离开此内容类型：回收站中属于此分类的文章将离开 :from — 权限和审批流程将遵循网站默认设置。",
     "sections.legal_documents.entries.title_label": "编号 · 标题",
     "sections.legal_documents.categories.ui_in_trash_posts": "回收站中的文件",
     "sections.legal_documents.categories.ui_held_posts": "已关联的文件",

@@ -12208,6 +12208,7 @@
     "categories.ui_held_products": "products attached",
     "categories.ui_cx_leave_trash_title": "Posts in the Trash will leave this content type",
     "categories.ui_cx_leave_trash_line": "Posts in the Trash that belong to this category will leave :from — permissions and the approval workflow will follow the website defaults.",
+    "categories.ui_cx_leave_trash_note": "Posts in the Trash will leave this content type: posts in the Trash that belong to this category will leave :from — permissions and the approval workflow will follow the website defaults.",
     "sections.legal_documents.entries.title_label": "Number · title",
     "sections.legal_documents.categories.ui_in_trash_posts": "documents in the Trash",
     "sections.legal_documents.categories.ui_held_posts": "documents attached",

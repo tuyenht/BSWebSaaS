@@ -41,7 +41,8 @@ use Illuminate\Support\Facades\Gate;
  *    (has_items): inTrash when some of them are in the Trash, which the count leaves out;
  *  - targets: where the items can go — same vocabulary, outside what goes (for a merge, outside
  *    the whole branch) — each with its refusal reason (workflow_governed,
- *    document_kind_required — for documents, a place that is no document type — outside_category_limits).
+ *    document_kind_required — for a document type, filed or not, a place that is no document type —
+ *    outside_category_limits).
  * A merge is a delete with the items moved and the sub-categories lifted (MergeTaxonomy).
  * A bounded number of queries, whatever the size of the tree.
  */
@@ -102,7 +103,7 @@ final readonly class CategoryDeletePreview
                 $reason = null;
                 if ($governed && $forest->sectionOf($id) !== $from) {
                     $reason = 'workflow_governed';
-                } elseif ($kindRequired && ($forest->sectionOf($id) !== $from || $forest->isSectionRoot($id))) {
+                } elseif ($isKind && ($forest->sectionOf($id) !== $from || $forest->isSectionRoot($id))) {
                     $reason = 'document_kind_required';
                 } elseif ($limited && ! $this->scopes->coversId($viewer, $id, $taxonomy->vocabulary)) {
                     $reason = 'outside_category_limits';

@@ -120,6 +120,81 @@ test('a parent in another section is asked about before Save, then moved with th
     assert.equal(move[5], true, 'the move carries the consent');
 });
 
+// The sentences of a section change, as the language file has them (tests/Feature/Admin/LegalDocumentsKindsTest.php holds the file).
+const CX = {
+    cxLine: ':n bài: :from → :section', cxTrashLine: 'Thùng rác: :from → :section', cxLeaveLine: ':n bài rời :from', cxLeaveTrashNote: 'Rời loại này: Thùng rác rời :from',
+    cxLeaveTrashLine: 'Thùng rác rời :from', cxLeaveTitle: 'Có :n bài sẽ rời', cxLeaveTrashTitle: 'Thùng rác sẽ rời', mvLock: 'Khóa: :why', cxOk: 'Chuyển :n bài sang :section', mvGoUnder: 'Chuyển ngay dưới :section',
+    saveMove: 'Lưu và chuyển :n bài', save: 'Lưu', delOk: 'Xóa chuyên mục', delLead: 'Có :what.', inTrash: 'bài trong Thùng rác', delLeadNone: 'Không có :none', noPosts: 'Chưa có bài', pickTarget: 'Chọn nơi nhận',
+};
+const words = new Proxy(CX, { get: (o, k) => (k in o ? o[k] : String(k)) });
+
+test('a category whose posts are all in the Trash is asked about without a number on any button', async () => {
+    const targets = { ok: true, items: 0, groups: [
+        { section: 'posts', label: 'Tin tức', current: true, locked: false, options: [{ key: '01R', name: '', level: 1, root: true, current: true, ok: false, confirm: false }] },
+        { section: 'services', label: 'Dịch vụ', current: false, locked: false, options: [{ key: '01S', name: '', level: 1, root: true, current: false, ok: true, confirm: true }] },
+    ] };
+    const { c } = screen([[R, 1], [A, 2]], { moveTargets: () => targets }, { texts: words });
+    await c.openMv('01A');
+    c.mvPick(c.mv.groups[1].options[0], c.mv.groups[1]);
+    assert.equal(c.mvBtn, 'Chuyển ngay dưới Dịch vụ');
+    c.mvGo();
+    assert.deepEqual([c.ask.lines, c.ask.ok], [['Thùng rác: Tin tức → Dịch vụ'], 'Chuyển ngay dưới Dịch vụ']);
+    c.askClose();
+    c.openEdit('01A');
+    await wait(5);
+    c.pan.d.parent = '01S';
+    assert.deepEqual([c.panCxLines, c.saveText], [['Thùng rác: Tin tức → Dịch vụ'], 'Lưu']);
+});
+
+test('a place a document type cannot go to gives its reason as the sentence it is; the other locks say "Khóa" first', () => {
+    const { c } = screen([[R, 1], [A, 2]], {}, { texts: words });
+    assert.equal(c.mvSub({ ok: false, reason: 'section_locked', message: 'Loại văn bản chỉ chuyển được trong mục Văn bản.' }), 'Loại văn bản chỉ chuyển được trong mục Văn bản.');
+    assert.equal(c.mvSub({ ok: false, reason: 'path_taken', message: 'Trùng.' }), 'Khóa: Trùng.');
+});
+
+test('the delete dialog says which section the posts go to, or that they leave, and only of the choice the server answered', async () => {
+    const targets = [
+        { section: 'posts', label: 'Tin tức', options: [{ key: '01B', name: 'B', level: 2, ok: true }] },
+        { section: 'services', label: 'Dịch vụ', options: [{ key: '01S', name: '', level: 1, root: true, ok: true }] },
+    ];
+    for (const items of [0, 4]) {
+        const answer = (s, k, children, target, merge, how) => {
+            const leaves = how === 'detach' || target !== '01B';
+            return { ok: true, children: 0, categories: 1, items, leavingItems: leaves ? items : 0, sectionChange: leaves, held: items === 0, inTrash: items === 0, menuLinks: 0, limitedMembers: [], governed: false, kindRequired: false, targets };
+        };
+        const { c, calls } = screen([[R, 1], [A, 2]], { deletePreview: answer, delete: () => ({ ok: true, items, categories: 1 }) }, { texts: words });
+        await c.openDel('01A');
+        assert.equal(c.delLead, items ? 'Có 4 nounPosts.' : 'Có bài trong Thùng rác.');
+        assert.equal(c.delSecLine, '', 'no place picked: nothing is said to leave');
+        await c.delGo();
+        assert.equal(c.del.err, 'Chọn nơi nhận');
+
+        c.del.target = '01S';
+        assert.equal(c.delSecLine, '', 'the server has not answered for this place yet');
+        await c.delLoad();
+        const goes = items ? '4 bài: Tin tức → Dịch vụ' : 'Thùng rác: Tin tức → Dịch vụ';
+        assert.equal(c.delSecLine, goes);
+        await c.delGo();
+        assert.deepEqual(c.ask.lines, [goes]);
+        c.askClose();
+
+        await c.openDel('01A');
+        c.del.target = '01B';
+        await c.delLoad();
+        assert.equal(c.delSecLine, '');
+
+        c.delPick('items', 'detach');
+        await wait(5);
+        assert.equal(c.delSecLine, items ? '4 bài rời Tin tức' : 'Rời loại này: Thùng rác rời Tin tức');
+        await c.delGo();
+        assert.deepEqual([c.ask.title, c.ask.lines], items ? ['Có 4 bài sẽ rời', ['4 bài rời Tin tức']] : ['Thùng rác sẽ rời', ['Thùng rác rời Tin tức']]);
+        assert.equal(calls.filter((x) => x[0] === 'delete').length, 0, 'nothing is deleted before the answer');
+        c.askOk();
+        await wait(5);
+        assert.deepEqual(calls.find((x) => x[0] === 'delete').slice(3), [null, 'detach', null, true]);
+    }
+});
+
 test('the search and "Chuyển đến…" wait on their own timers', async () => {
     const { c, calls } = screen([[R, 1], [A, 2], [B, 2]], { search: () => ({ ok: true, keys: ['01A'] }), moveTargets: () => ({ ok: true, items: 0, groups: [] }) });
     c.q = 'tin';

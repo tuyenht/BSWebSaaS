@@ -419,6 +419,9 @@ window.Alpine.data('bsCategories', (cfg) => {
                 return t.mvHere;
             }
             if (!o.ok) {
+                if (o.reason === 'section_locked') {
+                    return o.message;   // a whole sentence of its own
+                }
                 return o.reason === 'depth_exceeded' ? fill(t.mvLockDepth, { n: cfg.limits.depth }) : fill(t.mvLock, { why: o.message });
             }
             return fill(t.mvLevel, { n: o.newLevel });
@@ -499,6 +502,7 @@ window.Alpine.data('bsCategories', (cfg) => {
         },
         async delLoad() {
             const D = this.del;
+            const at = D.items === 'detach' ? '' : D.target;
             try {
                 const r = await this.$wire.deletePreview(cfg.section, D.k, D.children, D.target || null, D.merge, D.items === 'detach' ? 'detach' : 'reassign');
                 if (this.del !== D) {
@@ -510,6 +514,7 @@ window.Alpine.data('bsCategories', (cfg) => {
                 }
                 D.err = '';
                 D.p = r;
+                D.at = at;
                 if (D.target && !r.targets.some((g) => g.options.some((o) => o.key === D.target && o.ok))) {
                     D.target = '';
                 }
@@ -551,6 +556,21 @@ window.Alpine.data('bsCategories', (cfg) => {
                 }
             }));
             return name;
+        },
+        // Where the posts that change section go: their new section, or none when they are only taken out.
+        // Said only of the choice the server answered for.
+        get delSecLine() {
+            const D = this.del;
+            const p = D?.p;
+            const to = D && this.delMove ? D.target : '';
+            if (!p?.sectionChange || to !== D.at || (this.delMove && !to)) {
+                return '';
+            }
+            if (!to) {
+                return fill(p.leavingItems ? t.cxLeaveLine : t.cxLeaveTrashNote, { n: p.leavingItems, from: cfg.label });
+            }
+            const group = p.targets.find((g) => g.options.some((o) => o.key === to));
+            return fill(p.leavingItems ? t.cxLine : t.cxTrashLine, { n: p.leavingItems, from: cfg.label, section: group?.label || '' });
         },
         get delLead() {
             const D = this.del;
@@ -626,12 +646,14 @@ window.Alpine.data('bsCategories', (cfg) => {
                 this.$nextTick(() => document.getElementById('cm-dt')?.focus());
                 return;
             }
-            if (p.sectionChange && !confirm) {
+            const line = this.delSecLine;
+            if (line && !confirm) {
                 const D2 = D;
+                const out = !p.leavingItems && !(this.delMove && D.target);   // the title already says the first half
                 this.del = null;
                 this.askOpen({
                     title: fill(p.leavingItems ? t.cxLeaveTitle : t.cxLeaveTrashTitle, { n: p.leavingItems }),
-                    lines: [fill(p.leavingItems ? t.cxLeaveLine : t.cxLeaveTrashLine, { n: p.leavingItems, from: cfg.label })],
+                    lines: [out ? fill(t.cxLeaveTrashLine, { from: cfg.label }) : line],
                     ok: this.delBtnFor(D2),
                     danger: true,
                 }, () => {

@@ -163,6 +163,12 @@ it('asks where the documents go when all of a type\'s are in the Trash', functio
     });
 });
 
+it('says what happens to posts in the Trash in the words of the board', function (): void {
+    $r = ['from' => 'Tin tức', 'section' => 'Dịch vụ'];
+    expect(__('categories.ui_cx_trash_line', $r))->toBe('Bài trong Thùng rác của chuyên mục sẽ chuyển từ Tin tức sang Dịch vụ — quyền và quy trình duyệt sẽ theo Dịch vụ.')
+        ->and(__('categories.ui_cx_leave_trash_note', $r))->toBe('Bài trong Thùng rác sẽ rời loại nội dung này: bài trong Thùng rác thuộc chuyên mục này sẽ rời Tin tức — quyền và quy trình duyệt sẽ theo mặc định của website.');
+});
+
 it('lets a type go when its documents have another one next, or it has none', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $user = ldkManager();
@@ -218,7 +224,12 @@ it('offers in both dialogs only the places the rules allow', function (): void {
 
         // nothing filed there: nothing to choose
         $preview = fn (): array => ldkAnswer($screen, 'deletePreview', LegalDocumentSection::KEY, $kind->ulid, 'lift', null, false, 'reassign');
-        expect($preview()['kindRequired'])->toBeFalse();
+        $empty = $preview();
+        expect($empty['kindRequired'])->toBeFalse()
+            // a merge still asks for a place, and only a document type is one
+            ->and(ldkPlaces($empty['targets'])['Quy chế']['ok'])->toBeTrue()
+            ->and(ldkPlaces($empty['targets'])['Tin công ty']['reason'])->toBe('document_kind_required')
+            ->and(collect($empty['targets'])->flatMap(fn (array $group): array => $group['options'])->firstWhere('key', $root->ulid)['reason'])->toBe('document_kind_required');
         ldkDraft($kind);
         $screen = ldkScreen($user);
         $shown = $preview();

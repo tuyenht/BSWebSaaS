@@ -12208,6 +12208,7 @@
     "categories.ui_held_products": "紐付け中の商品",
     "categories.ui_cx_leave_trash_title": "ゴミ箱の投稿がこのコンテンツタイプから外れます",
     "categories.ui_cx_leave_trash_line": "このカテゴリーに属するゴミ箱の投稿が :from から外れます — 権限と承認フローはサイトの既定に従います。",
+    "categories.ui_cx_leave_trash_note": "ゴミ箱の投稿がこのコンテンツタイプから外れます。このカテゴリーに属するゴミ箱の投稿は :from から外れ、権限と承認フローはサイトの既定に従います。",
     "sections.legal_documents.entries.title_label": "番号・件名",
     "sections.legal_documents.categories.ui_in_trash_posts": "ゴミ箱の文書",
     "sections.legal_documents.categories.ui_held_posts": "紐付け中の文書",

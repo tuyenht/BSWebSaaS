@@ -12208,6 +12208,7 @@
     "categories.ui_held_products": "sản phẩm đang gắn",
     "categories.ui_cx_leave_trash_title": "Bài trong Thùng rác sẽ rời loại nội dung này",
     "categories.ui_cx_leave_trash_line": "Bài trong Thùng rác thuộc chuyên mục này sẽ rời :from — quyền và quy trình duyệt sẽ theo mặc định của website.",
+    "categories.ui_cx_leave_trash_note": "Bài trong Thùng rác sẽ rời loại nội dung này: bài trong Thùng rác thuộc chuyên mục này sẽ rời :from — quyền và quy trình duyệt sẽ theo mặc định của website.",
     "sections.legal_documents.entries.title_label": "Số hiệu · trích yếu",
     "sections.legal_documents.categories.ui_in_trash_posts": "văn bản trong Thùng rác",
     "sections.legal_documents.categories.ui_held_posts": "văn bản đang gắn",
