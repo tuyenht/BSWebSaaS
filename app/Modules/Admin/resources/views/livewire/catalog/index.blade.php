@@ -402,7 +402,7 @@
                                     this.$el.addEventListener('list-slug-edit', () => { this.from = '.list-more [aria-haspopup]'; this.slugEditing = true; this.cancel = false; this.slugErr = ''; this.$nextTick(() => { this.$refs.slugInput.focus(); this.$refs.slugInput.select() }) })
                                 },
                                 back() { if (this.byKey) { const ulid = this.ulid, from = this.from; this.$nextTick(() => { const row = document.querySelector('[data-row-ulid=' + JSON.stringify(ulid) + ']'); const shown = (el) => el && el.getClientRects().length > 0; const to = [from, '.list-name', '.list-qe'].map((q) => row?.querySelector(q)).find(shown); to?.focus() }) } this.byKey = false },
-                                stay(r, field) { const key = this.byKey; if (r.held) { this.byKey = false; if (! key) { return } } this.$nextTick(() => field.focus()) },
+                                stay(r, field) { const key = this.byKey; this.byKey = false; if (r.held && ! key) { return } this.$nextTick(() => field.focus()) },
                                 async saveName() {
                                     if (this.busy) { return }
                                     if (this.cancel || this.value.trim() === this.orig) { this.value = this.orig; this.err = ''; this.editing = false; this.cancel = false; this.back(); return }
