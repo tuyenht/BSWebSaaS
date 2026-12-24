@@ -492,8 +492,9 @@ it('has its words in each language of the console', function (string $locale): v
         [psnStaff('support'), Index::class, []],
     ];
     foreach ($pages as [$user, $component, $params]) {
-        $html = Livewire::actingAs($user)->test($component, $params)->html();
-        expect($html)->not->toMatch('/\b(admin|billing)\.(promo|plans|promotion|platform)[a-z_.]*/')
-            ->not->toMatch('/:(name|off|limit|budget|percent|why|date|by|at|n|max|code)\b(?!["=])/');
+        $words = strip_tags(Livewire::actingAs($user)->test($component, $params)->html());
+        expect(trim($words))->not->toBe('')
+            ->and($words)->not->toMatch('/\b(admin|billing)\.[a-z_]+/')
+            ->and($words)->not->toMatch('/:(name|off|limit|budget|percent|why|date|by|at|n|max|code)\b/');
     }
 })->with(['vi', 'en', 'ja', 'zh']);
