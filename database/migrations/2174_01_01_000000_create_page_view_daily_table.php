@@ -5,13 +5,13 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Daily page views of a website: one row per website and day with one total. Filled in batches by
- * `page-views:flush` from the Valkey buffer the page-view beacon (`POST /_view/{ulid}`) writes to (a
+ * `page-views:flush` from the Valkey buffer the page-view beacon writes to (a
  * view never writes to this table by itself); the last 400 days are kept, `page-views:prune` removes
  * the older ones daily. An indicative number for the website's managers, never a basis for billing.
  *
  *  - day: the website's own calendar day (its timezone setting, else Asia/Ho_Chi_Minh), worked out
  *    when the buffer is flushed, from the quarter hour of the view.
- *  - views: counted views of published pages and posts («lượt», not visitors), never negative
+ *  - views: counted views of the website's public pages («lượt», not visitors), never negative
  *    (CHECK), 0 by default.
  *  - UNIQUE (site_id, day): the flush's ON CONFLICT target, a day range of one website, the daily
  *    removal and the site_id foreign key's lookup all walk it. No other index.
