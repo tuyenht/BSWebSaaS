@@ -106,7 +106,8 @@ function aulPlan(string $anchor, string $newer): array
         });
     } finally {
         $pdo->setNoticeCallback(null);
-        $admin->disconnect();
+        // auto_explain stays loaded in its session: the next use of the connection opens another
+        DB::purge('pgsql_admin');
     }
     expect($plans)->toHaveCount(1);
     $steps = [];

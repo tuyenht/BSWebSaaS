@@ -18,6 +18,7 @@ use App\Modules\Tenancy\Context\SiteTime;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\QueryException;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 
@@ -54,6 +55,10 @@ final class Index extends Component
     #[Url(except: '')]
     public string $before = '';
 
+    /** Whether the page on screen is the error card, which has no search box to change the search in. */
+    #[Locked]
+    public bool $failed = false;
+
     public function boot(): void
     {
         abort_unless(app(PlatformAccess::class)->isOperator($this->member()), 403);
@@ -63,7 +68,10 @@ final class Index extends Component
     {
         abort_unless(in_array($tab, $this->allowedTabs(), true), 403);
         $this->tab = $tab;
-        $this->wholeLog();
+        if ($this->failed) {
+            $this->wholeLog();
+        }
+        $this->after = $this->before = '';
         $this->keepFocus();
     }
 
@@ -138,7 +146,7 @@ final class Index extends Component
         $data = app(AiConsoleData::class);
         $log = app(AiCallLog::class);
         $catalog = $today = $calls = $counts = null;
-        $failed = false;
+        $this->failed = false;
         $cost = 0;
         $split = [];
         if ($tabs !== []) {
@@ -158,7 +166,7 @@ final class Index extends Component
                 }
             } catch (QueryException $e) {
                 report($e);
-                $failed = true;
+                $this->failed = true;
                 $catalog = null;
             }
         }
@@ -170,7 +178,6 @@ final class Index extends Component
             'tabs' => $tabs,
             'manages' => $access->mayManage($user),
             'seesCost' => $access->maySeeCost($user),
-            'failed' => $failed,
             'today' => $today,
             'calls' => $calls,
             'counts' => $counts,

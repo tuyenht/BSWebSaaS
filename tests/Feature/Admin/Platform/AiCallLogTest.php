@@ -314,6 +314,16 @@ it('lets the reader go on after a search that takes too long', function (string 
     expect(aclgRows($screen))->toBe([$steel, $call]);
 })->with(['«Thử lại»' => ['retry'], 'the tab again' => ['tab']]);
 
+it('keeps the search while the reader looks at another tab', function (): void {
+    $this->seed(AiCatalogSeeder::class);
+    $call = aclgCall('2026-12-20 10:00+07');
+    aclgCall('2026-12-20 10:01+07', ['site_id' => 2]);
+
+    $screen = aclgScreen(aclgPerson('super_admin'), ['q' => 'nha', 'res' => 'ok'])->call('openTab', 'overview')->call('openTab', 'logs')
+        ->assertSet('q', 'nha')->assertSet('res', 'ok');
+    expect(aclgRows($screen))->toBe([$call]);
+});
+
 it('reads the log in a fixed number of queries, however many calls and websites it holds', function (): void {
     $this->seed(AiCatalogSeeder::class);
     $user = aclgPerson('super_admin');
