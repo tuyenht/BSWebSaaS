@@ -1216,7 +1216,7 @@
     "admin.mt_ai_stopped_half": "停止しました — 「:name」は:langs版のみ翻訳済みで、その分の:words語のみAI語数を差し引きました。送信メールには翻訳がすぐに使われます。内容をご確認ください。",
     "admin.mt_ai_stopped_more": "停止しました — 翻訳が完了した:done件のテンプレートと「:name」の:langs版を残し、その分の:words語のみAI語数を差し引きました。送信メールには翻訳がすぐに使われます。内容をご確認ください。",
     "admin.mt_ai_res_done": ":count件のテンプレートを翻訳しました — AI語数を:words語使用。送信メールには翻訳がすぐに使われます。内容をご確認ください。",
-    "admin.mt_ai_res_half": "「:name」は:langs版のみ翻訳済みです — AI語数を:words語使用。送信メールには翻訳がすぐに使われます。内容をご確認ください。",
+    "admin.mt_ai_res_half": "今回は「:name」の:langs版を翻訳しました — AI語数を:words語使用。送信メールには翻訳がすぐに使われます。内容をご確認ください。",
     "admin.mt_ai_res_part": "「:name」には:langs版があります。",
     "admin.mt_ai_res_missing": "翻訳がまだないテンプレート：:count件",
     "admin.mt_ai_res_lost": ":count件のテンプレートを翻訳した後、接続が切れました。",
