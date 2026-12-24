@@ -904,6 +904,21 @@ describe('the categories screen', function (): void {
                 ->and($ok('posts', 'deletePreview', $own, 'lift', null, true))->toMatchArray(['posts' => [null], 'services' => [null]]);
         });
 
+        // each place is judged by its nearest section, as the server does: a closed one kept under an open one stays closed
+        $nested = pscCategory('du-an', $this->services);
+        pscIn(fn () => ContentSection::query()->create(['key' => 'projects', 'label' => 'Dự án', 'entry_type' => 'post', 'taxonomy_id' => $nested->id, 'permission_prefix' => 'entries', 'sort_order' => 2]));
+        $under = pscCategory('du-an-con', $nested);
+        pscIn(function () use ($from, $nested, $under): void {
+            $screen = Livewire::withQueryParams(['section' => 'services'])->actingAs($this->member)->test(CategoriesScreen::class)->instance();
+            $why = fn (array $groups, Taxonomy $place): array => collect($groups)->flatMap(fn (array $group): array => $group['options'])
+                ->where('key', $place->ulid)->pluck('reason')->unique()->values()->all();
+            foreach ([$screen->moveTargets('services', $from->ulid)['groups'], $screen->deletePreview('services', $from->ulid, 'lift', null, true)['targets']] as $groups) {
+                expect($why($groups, $nested))->toBe(['section_read_only'])
+                    ->and($why($groups, $under))->toBe(['section_read_only']);
+            }
+        });
+        expect(fn () => pscIn(fn () => app(MoveTaxonomy::class)->handle($from->fresh(), $under->fresh(), 0, true)))->toThrow(TaxonomyChangeRejectedException::class, 'section_read_only');
+
         // product categories: in the products' words, and with no other section to be moved to
         enableCatalog(1);   // the website has a shop, its plan no longer gives products
         $seller = pscMember(['catalog.view', 'catalog.manage', 'taxonomies.manage']);
@@ -1215,7 +1230,7 @@ describe('the posts screens over a section the plan does not give', function ():
         $keeper = pscMember(['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish', 'taxonomies.manage', 'settings.manage']);
         foreach ([$list, $form, $tree] as $screen) {
             $screen()->assertSeeHtml('data-read-only-strip')->assertDontSee(__('admin.ro_strip.cta'))->assertDontSee('âng gói');
-            $screen($keeper)->assertSee(__('admin.ro_strip.cta'));
+            $screen($keeper)->assertSee(__('admin.ro_strip.cta'))->assertSeeHtml('href="'.route('admin.settings.plan-usage').'"');
         }
         $list($keeper)->assertSee(__('entries.ro_text_up'))->assertSeeHtml(e(LeaveWebsiteAsk::js('Tin tức', true)));
         $form($keeper)->assertSee(__('entries.ro_text_up'))->assertSeeHtml('this.'.e(LeaveWebsiteAsk::js('Tin tức', true)));
