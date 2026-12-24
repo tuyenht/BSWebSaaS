@@ -14,6 +14,7 @@
 # one needs review).
 # Every changed path must belong to a known class (scripts/deploy/README.md); an unknown path, a server
 # file, a deleted migration, or an edited one whose exact bytes the release does not pin (MIG_EDIT_OK) stops.
+# Of the server files only config/octane.php can pass, pinned the same way (SERVER_OK).
 # Classes that need a human look (migrations, schedule,
 # dependencies, permissions, sanitizer, content packs, backup scripts) must be declared in the release file.
 # The first run records OLD, TARGET, the engine blob and the release sha256; a resume or rollback reads only
@@ -257,6 +258,16 @@ mig_edit_check() { # mig_edit_check <git dir> <status> <name>: 0 when MIG_EDIT_O
     have=${have%% *}
     [ "$have" = "$want" ] || { echo "MIG_EDIT_OK ghi sha256 $want, tệp ở ${TARGET:0:8} có sha256 $have"; return 1; }
 }
+# config/octane.php, read by every worker at its start: SERVER_OK[config/octane.php]="<sha256 of the file at TARGET> · <reason
+# a reload is enough>". No other file of the server class can pass: those need the container built or made again.
+server_ok() { # server_ok <git dir> <status> <path>: 0 when SERVER_OK pins the file's exact bytes at TARGET with a reason
+    local v=${SERVER_OK[$3]:-} want have
+    [ "$3" = config/octane.php ] && [ "$2" = M ] && [[ "$v" =~ $MIG_EDIT_RE ]] || return 1
+    want=${BASH_REMATCH[1]}
+    [[ "${BASH_REMATCH[2]}" =~ [^[:space:]] ]] || return 1
+    have=$(git -C "$1" cat-file blob "$TARGET:$3" | sha256sum) || return 1
+    [ "${have%% *}" = "$want" ]
+}
 env_names() { # env_names <git dir> <commit>: env('X') names in config/bootstrap + keys of .env.example
     { git -C "$1" grep -ohE "env\(['\"][A-Z][A-Z0-9_]*" "$2" -- config bootstrap 2>/dev/null | sed -E "s/^env\(['\"]//"
       git -C "$1" show "$2:.env.example" 2>/dev/null | sed -nE 's/^#?[[:space:]]*([A-Z][A-Z0-9_]*)=.*/\1/p'; } | sort -u
@@ -283,7 +294,17 @@ analyse() {
         k=$(kind_of "$c"); [ "$c" != migration-edit ] || k="$k, trừ tệp sửa khớp MIG_EDIT_OK"
         printf '     %-14s %5s tệp  (%s)\n' "$c" "$n" "$k"
     done
-    x=$(printf '%s\n' "$rows" | awk -F'\t' '$1=="unknown"||$1=="server"')
+    x=
+    while IFS=$'\t' read -r c s p; do
+        [ -n "$p" ] || continue
+        if [ "$c" = server ] && server_ok "$g" "$s" "$p"; then
+            echo "OK   $p sửa đúng tệp đã duyệt (SERVER_OK): ${SERVER_OK[$p]#* · }"
+            git -C "$g" -c core.quotePath=false diff --no-ext-diff --no-color --text --no-textconv "$OLD" "$TARGET" -- "$p" | sed 's/^/       | /'
+        else x="$x${x:+$'\n'}$c"$'\t'"$s"$'\t'"$p"; fi
+    done <<< "$(printf '%s\n' "$rows" | awk -F'\t' '$1=="unknown"||$1=="server"')"
+    for p in "${!SERVER_OK[@]}"; do   # one that did not match stops below as server; a key for a file this release leaves alone is stale
+        grep -qxF "server"$'\t'"M"$'\t'"$p" <<< "$rows" || die "SERVER_OK nêu tệp không được sửa trong bản này: $p"
+    done
     # an edited migration (prod already ran it) passes only when MIG_EDIT_OK pins its bytes at TARGET; it stays out of
     # MIGRATIONS: never staged, never run again
     EDITS=()
@@ -292,7 +313,7 @@ analyse() {
         m=${p#database/migrations/}; m=${m%.php}
         if why=$(mig_edit_check "$g" "$s" "$m"); then EDITS[$m]=1; else x="$x${x:+$'\n'}$c"$'\t'"$s"$'\t'"$p  ← $why"; fi
     done <<< "$(printf '%s\n' "$rows" | awk -F'\t' '$1=="migration-edit"')"
-    if [ -n "$x" ]; then printf '%s\n' "$x" | sed 's/^/     DỪNG  /'; die "có tệp thuộc nhóm phải dừng (lạ, cấu hình máy chủ, hoặc migration bị sửa/xóa; một migration đã chạy trên prod mà bị sửa chỉ qua được khi MIG_EDIT_OK ghi đúng sha256 của tệp ở đích và lý do)"; fi
+    if [ -n "$x" ]; then printf '%s\n' "$x" | sed 's/^/     DỪNG  /'; die "có tệp thuộc nhóm phải dừng (lạ, cấu hình máy chủ, hoặc migration bị sửa/xóa; một migration đã chạy trên prod mà bị sửa, hoặc config/octane.php, chỉ qua được khi MIG_EDIT_OK, SERVER_OK ghi đúng sha256 của tệp ở đích và lý do)"; fi
     CLASSES=$(printf '%s\n' "$rows" | cut -f1 | sort -u | tr '\n' ' ')
     detected=$(for c in $CLASSES; do [ "$(kind_of "$c")" != declare ] || echo "$c"; done | sort -u | joinw)
     want=$(printf '%s\n' "${DECLARED[@]}" | sort -u | joinw)
@@ -937,7 +958,7 @@ rollback() { # CODE only: the schema stays (expand-only migrations; step 4 prove
 load_release() { # data + one-off functions only; arrays default to empty
     DECLARED=() MIGRATIONS=() SCHEDULE_ADDED=() SCHEDULE_REMOVED=() ENV_DEFAULT_OK=() ONEOFFS=() ONEOFFS_PRE=() PAGES=(/ /admin/login)
     SCHEMA_REMOVED_OK=() BUILD_DYNAMIC=() BUILD_MARKERS=()
-    declare -gA MIG_OK=() MIG_NOTX_OK=() PGB_SKIP=() MIG_EDIT_OK=()
+    declare -gA MIG_OK=() MIG_NOTX_OK=() PGB_SKIP=() MIG_EDIT_OK=() SERVER_OK=()
     RESANITIZE=dry-run HOST= OLD= TARGET= SCHEMA_REMOVED_NONE=
     # shellcheck disable=SC1090
     . "$1"

@@ -89,6 +89,9 @@ declare -gA MIG_NOTX_OK=(
 declare -gA PGB_SKIP=(
     [2166_01_01_000000_index_expiring_form_submission_files]="a check validated and an index, no column: no prepared plan changes its result type"
 )
+declare -gA SERVER_OK=(
+    [config/octane.php]="9560f16df9e6a726e8bc6046b03089ba19e3596a9081f279c6caf4a8a8578d41 · three listeners more, read once at the start of each worker: octane:reload starts them all anew"
+)
 SCHEMA_REMOVED_NONE="2165 drops a check of its own name only before adding it, 2166 an INVALID index of its own name, 2167 a policy of its own table: nothing that was there before the release goes"
 SCHEDULE_ADDED=(presence:purge storefront:purge-edge-waiting)
 SCHEDULE_REMOVED=()
