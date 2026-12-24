@@ -16,6 +16,8 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Plan;
 use Carbon\CarbonImmutable;
+use Dom\Element;
+use Dom\HTMLDocument;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Http\Request;
@@ -260,11 +262,30 @@ it('tells until when a late transfer for a first plan still counts, without the 
 
     Carbon::setTestNow($due->addDays(2));
     $html = html_entity_decode(cbsShown($owner, $code));
-    expect($html)->toContain('data-bl-standing="late"')->toContain('Đơn đã quá hạn ngày '.$due->setTimezone('Asia/Ho_Chi_Minh')->format('d/m/Y').'.')->toContain('đến hết ngày '.$due->addDays(7)->setTimezone('Asia/Ho_Chi_Minh')->format('d/m/Y'))
+    $late = $due->addDays(7)->setTimezone('Asia/Ho_Chi_Minh');
+    expect($html)->toContain('data-bl-standing="late"')->toContain('Đơn đã quá hạn ngày '.$due->setTimezone('Asia/Ho_Chi_Minh')->format('d/m/Y').'.')->toContain('đến '.$late->format('H:i').' ngày '.$late->format('d/m/Y'))
         ->toContain('Mua gói Cơ bản · trả theo năm')->not->toContain('0123 4567 89');
 
     Carbon::setTestNow($due->addDays(8));
     expect(cbsShown($owner, $code))->toContain('data-bl-standing="expired"');
+});
+
+it('takes a plan change past its time to pay as over, with no late days and no account', function (): void {
+    TransferAccount::tidy('970436', '0123456789', 'CONG TY BAO SON')->save();
+    $owner = cbsOwner();
+    $end = CarbonImmutable::now()->addDays(20)->startOfSecond();
+    $plan = cbsPlan();
+    DB::table('subscriptions')->where('id', $plan)->update(['status' => 'active', 'current_period_start' => $end->subYear(), 'current_period_end' => $end]);
+    $from = DB::table('subscriptions')->where('id', $plan)->first(['item_id', 'price_id']);
+    $due = CarbonImmutable::now()->addDays(3);
+    $code = cbsOrder(['purpose' => 'upgrade', 'cycle' => 'yearly', 'subscription_id' => $plan, 'expires_at' => $due,
+        'composition' => json_encode(['kind' => 'change', 'from' => ['item' => $from?->item_id, 'price' => $from?->price_id, 'set' => null], 'period' => ['end' => $end->toIso8601String()]])], plan: true);
+
+    expect(cbsShown($owner, $code))->toContain('data-bl-standing="waiting"')->toContain('0123 4567 89');
+
+    Carbon::setTestNow($due->addMinute());
+    expect(html_entity_decode(cbsShown($owner, $code)))->toContain('data-bl-standing="expired"')->toContain('Không chuyển khoản cho đơn này nữa.')
+        ->not->toContain('nhận tiền về muộn')->not->toContain('0123 4567 89');
 });
 
 it('does not find another website\'s order, and says when no receiving account is set', function (): void {
@@ -458,6 +479,21 @@ it('is in the settings menu once there is something to pay, for who may read it'
 
         return array_column(SettingsMenu::sections(), 'key');
     }))->not->toContain('billing');
+});
+
+it('leads each page with one trail and lights the settings in the main menu', function (): void {
+    $owner = cbsOwner();
+    // the main menu carries the settings of a website that has them
+    DB::connection('pgsql_admin')->table('site_modules')->insertOrIgnore(['site_id' => 1, 'module_key' => 'settings', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
+    $code = cbsOrder();
+
+    foreach ([CBS_URL, CBS_URL.'/orders/'.$code] as $url) {
+        $dom = HTMLDocument::createFromString((string) $this->actingAs($owner)->get($url)->assertOk()->getContent(), LIBXML_NOERROR);
+        $lit = array_map(static fn (Element $link): string => (string) $link->getAttribute('aria-label'), iterator_to_array($dom->querySelectorAll('aside a[aria-current="page"]')));
+
+        expect($dom->querySelectorAll('nav[aria-label="'.__('admin.breadcrumb').'"]'))->toHaveCount(1)
+            ->and($lit)->toContain(__('admin.settings'));
+    }
 });
 
 it('reads a list in as many queries for twenty orders as for one', function (): void {

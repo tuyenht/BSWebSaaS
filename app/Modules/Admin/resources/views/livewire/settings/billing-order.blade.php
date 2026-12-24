@@ -3,6 +3,7 @@
     // or how to pay it, beside its lines; one under the other where there is no room for both.
     use App\Modules\Admin\Support\Billing\OrderText;
     $tones = ['open' => 'warning', 'paid' => 'success', 'expired' => 'secondary', 'cancelled' => 'secondary'];
+    $pair = 'flex items-baseline justify-between gap-3';
     $h = 'm-0 text-lead font-semibold leading-tight text-text-strong';
 @endphp
 <div>
@@ -32,7 +33,7 @@
                                 <x-bs-admin::alert color="warning" icon="ri-alarm-warning" role="status"><b>{{ __('admin.bl.today', ['date' => $due]) }}</b> {{ __('admin.bl.today_text', ['time' => OrderText::time($order['expires_at'])]) }}</x-bs-admin::alert>
                                 @break
                             @case ('late')
-                                <x-bs-admin::alert color="warning" icon="ri-time" role="status"><b>{{ __('admin.bl.late', ['date' => $due]) }}</b> {{ __('admin.bl.late_text', ['date' => OrderText::day($lateUntil)]) }}</x-bs-admin::alert>
+                                <x-bs-admin::alert color="warning" icon="ri-time" role="status"><b>{{ __('admin.bl.late', ['date' => $due]) }}</b> {{ __('admin.bl.late_text', ['time' => OrderText::time($lateUntil), 'date' => OrderText::day($lateUntil)]) }}</x-bs-admin::alert>
                                 @break
                             @case ('late_open')
                                 <x-bs-admin::alert color="warning" icon="ri-time" role="status"><b>{{ __('admin.bl.late', ['date' => $due]) }}</b></x-bs-admin::alert>
@@ -75,6 +76,8 @@
 
                     <x-bs-admin::card class="min-w-0">
                         <x-slot:header><h3 class="{{ $h }}">{{ __('admin.bl.lines') }}</h3></x-slot:header>
+                        <div class="@container">
+                        <div class="hidden @min-[26rem]:block">
                         <x-bs-admin::table>
                             <thead>
                                 <tr>
@@ -101,6 +104,23 @@
                                 <tr class="font-semibold text-text-strong"><td colspan="4">{{ __('admin.bl.total') }}</td><td class="whitespace-nowrap">{{ OrderText::vnd($order['amount_vnd']) }}</td></tr>
                             </tbody>
                         </x-bs-admin::table>
+                        </div>
+                        {{-- where five columns do not fit: the same figures, each amount at the end of its own line --}}
+                        <ul class="m-0 flex list-none flex-col p-0 @min-[26rem]:hidden" data-bl-lines>
+                            @foreach ($lines as $line)
+                                <li class="border-b border-border py-2.5">
+                                    <div class="{{ $pair }}"><span class="min-w-0 [overflow-wrap:anywhere]">{{ $line['label'] }}</span><span class="shrink-0 whitespace-nowrap">{{ OrderText::vnd($line['net_vnd']) }}</span></div>
+                                    <div class="mt-1 text-small text-text-muted">{{ __('admin.bl.col.qty') }} {{ $line['quantity'] }} · {{ __('admin.bl.col.unit') }} {{ OrderText::vnd($line['unit_price_vnd']) }} · {{ __('admin.bl.col.discount') }} {{ $line['discount_vnd'] > 0 ? OrderText::vnd($line['discount_vnd']) : '—' }}</div>
+                                </li>
+                            @endforeach
+                            <li class="{{ $pair }} border-b border-border py-2.5"><span>{{ __('admin.bl.net') }}</span><span class="shrink-0 whitespace-nowrap">{{ OrderText::vnd($order['net_vnd']) }}</span></li>
+                            <li class="{{ $pair }} border-b border-border py-2.5">
+                                <span class="min-w-0">{{ $rate === null ? __('admin.bl.vat') : __('admin.bl.vat_rate', ['rate' => $rate]) }} <span class="text-small text-text-muted">{{ __('admin.bl.vat_hint') }}</span></span>
+                                <span class="shrink-0 whitespace-nowrap">{{ OrderText::vnd($order['vat_vnd']) }}</span>
+                            </li>
+                            <li class="{{ $pair }} py-2.5 font-semibold text-text-strong"><span>{{ __('admin.bl.total') }}</span><span class="shrink-0 whitespace-nowrap">{{ OrderText::vnd($order['amount_vnd']) }}</span></li>
+                        </ul>
+                        </div>
                         @if ($pays)
                             <p class="m-0 mt-2.5 text-small text-text-muted">{{ __('admin.bl.invoice_after') }}</p>
                         @endif

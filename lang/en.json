@@ -12279,7 +12279,7 @@
     "admin.bl.today": "Payment is due today (:date).",
     "admin.bl.today_text": "Transfer before :time to keep the order.",
     "admin.bl.late": "The order was due on :date.",
-    "admin.bl.late_text": "If you have already transferred, we still accept late money until the end of :date and will confirm it by then. If you have not, please create a new order.",
+    "admin.bl.late_text": "If you have already transferred, we still accept late money until :time on :date and will confirm it by then. If you have not, please create a new order.",
     "admin.bl.paid": "Paid.",
     "admin.bl.overpaid": "Paid, :amount too much.",
     "admin.bl.overpaid_text": "The plan is applied; the excess will be returned to you.",

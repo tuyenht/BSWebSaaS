@@ -25,7 +25,8 @@ use Livewire\Component;
  *
  * Where to send money is shown only while a transfer sent now would pay the order (CustomerBilling::payment()).
  * A first plan's order past its time to pay is told until when a transfer already sent still counts, without
- * the account; a renewal or a service paid late keeps it, as its reminder mail does.
+ * the account; a renewal or a service paid late keeps it, as its reminder mail does; a plan change takes no
+ * money past its time to pay, so it is over at once.
  */
 #[Layout('admin::layouts.app')]
 final class BillingOrder extends Component

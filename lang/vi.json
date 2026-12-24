@@ -12279,7 +12279,7 @@
     "admin.bl.today": "Hạn trả là hôm nay (:date).",
     "admin.bl.today_text": "Chuyển khoản trước :time để giữ đơn.",
     "admin.bl.late": "Đơn đã quá hạn ngày :date.",
-    "admin.bl.late_text": "Nếu bạn đã chuyển khoản, chúng tôi vẫn nhận tiền về muộn đến hết ngày :date và sẽ xác nhận trong thời gian đó. Chưa chuyển thì hãy tạo đơn mới.",
+    "admin.bl.late_text": "Nếu bạn đã chuyển khoản, chúng tôi vẫn nhận tiền về muộn đến :time ngày :date và sẽ xác nhận trong thời gian đó. Chưa chuyển thì hãy tạo đơn mới.",
     "admin.bl.paid": "Đã thanh toán.",
     "admin.bl.overpaid": "Đã thanh toán, chuyển thừa :amount.",
     "admin.bl.overpaid_text": "Gói đã được áp dụng; phần thừa sẽ được hoàn lại cho bạn.",

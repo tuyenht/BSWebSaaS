@@ -12279,7 +12279,7 @@
     "admin.bl.today": "付款期限为今天（:date）。",
     "admin.bl.today_text": "请在 :time 前转账以保留订单。",
     "admin.bl.late": "订单已于 :date 逾期。",
-    "admin.bl.late_text": "如果您已转账，我们在 :date 当天结束前仍接受迟到的款项，并会在此期间确认。如尚未转账，请创建新订单。",
+    "admin.bl.late_text": "如果您已转账，我们在 :date :time 前仍接受迟到的款项，并会在此期间确认。如尚未转账，请创建新订单。",
     "admin.bl.paid": "已付款。",
     "admin.bl.overpaid": "已付款，多转了 :amount。",
     "admin.bl.overpaid_text": "套餐已生效；多付部分将退还给您。",

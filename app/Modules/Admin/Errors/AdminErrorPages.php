@@ -651,6 +651,7 @@ final class AdminErrorPages
             'admin.users.' => 'admin.members.title',
             'admin.settings.domains' => 'admin.domains_title',
             'admin.settings.' => 'admin.settings',
+            'admin.billing.' => 'admin.bl.title',
             'admin.entries.' => 'errors.screen.content',
             'admin.catalog.' => 'admin.catalog',
             'admin.taxonomies.' => 'admin.categories',

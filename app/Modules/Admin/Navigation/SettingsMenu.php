@@ -171,7 +171,8 @@ final class SettingsMenu
         $advanced = $manage && ($active === 'advanced' || SiteOwner::is(auth()->user()));
 
         // Thanh toán & hóa đơn: for who may read what the website pays, once there is something to pay (an order,
-        // or customers may open one); never on the console, which has no website. The page itself opens for any member and tells whom to ask, so it stays.
+        // or customers may open one); never on the console, which has no website. The page itself opens for any
+        // member and tells whom to ask, so it stays while it is open.
         $billing = $active === 'billing' || (app(CurrentSite::class)->hasId() && Gate::allows('view', CustomerBilling::class) && self::hasBilling());
 
         $groups[] = self::group('general', $manage ? [

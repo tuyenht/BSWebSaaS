@@ -819,9 +819,6 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/social')->assertOk()->getContent();
     expect($html)->toContain(e(__('admin.sl.providers_site')));
     file_put_contents($dir.'/social.html', $html);
-    // «Thanh toán & hóa đơn»: its three tabs empty and with orders, one order in each state, the invoice
-    // details refused and being saved, and what a member without the right reads.
-    renderCustomerBillingPreview($dir, $owner);
     // «Email» → «Nhà cung cấp khác»: «Chọn dịch vụ» on SendGrid not set up yet, then Amazon SES with
     // its key saved and checked (with two notice addresses); then a signed-in Google mailbox, whose
     // sending address is locked
@@ -1221,6 +1218,9 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         ->not->toContain('<script>window.chatId');
     file_put_contents($dir.'/advanced-code.html', $html);
     $siteAdmin = blockLibraryUser(1, 'admin');
+    // «Thanh toán & hóa đơn»: its three tabs empty and with orders, one order in each state, the invoice
+    // details refused and being saved, and what a member without the right reads.
+    renderCustomerBillingPreview($dir, $owner, $siteAdmin);
     $this->flushSession();
     $html = $this->actingAs($siteAdmin)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/advanced')->assertOk()->getContent();
     expect($html)->toContain('Chỉ xem', 'nên chỉ xem được', 'data-adv-code-box="foot"', 'readonly', 'data-adv-ip-row="3"')->not->toContain('data-adv-ip-remove');
@@ -2491,7 +2491,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
 });
 
 /** Orders, invoices and the switch of website 1 for «Thanh toán & hóa đơn», each state to its file; the tables are left empty. */
-function renderCustomerBillingPreview(string $dir, User $owner): void
+function renderCustomerBillingPreview(string $dir, User $owner, User $member): void
 {
     $db = DB::connection('pgsql_admin');
     $clear = static function () use ($db): void {
@@ -2552,7 +2552,7 @@ function renderCustomerBillingPreview(string $dir, User $owner): void
         expect($page('billing-order-'.str_replace('_', '-', $standing), '/orders/'.$code))->toContain('data-bl-standing="'.$standing.'"');
     }
     test()->travelBack();
-    expect($page('billing-locked', '', blockLibraryUser(1, 'admin')))->toContain('data-bl-locked');
+    expect($page('billing-locked', '', $member))->toContain('data-bl-locked');
 
     // the form as it answers: every field refused, and while the save is under way
     Queue::fake();
@@ -2570,7 +2570,14 @@ function renderCustomerBillingPreview(string $dir, User $owner): void
             return $state->call('save')->html();
         });
         expect(preg_match('~<form wire:submit="save".*?</form>~s', $html, $part))->toBe(1)->and($part[0])->toContain($shows);
-        file_put_contents($dir.'/'.$name.'.html', (string) preg_replace_callback('~<form wire:submit="save".*?</form>~s', static fn (): string => $part[0], $form, 1));
+        // the browser fills the fields from the page's own stored values, so those are the typed ones too
+        $filled = $form;
+        foreach ($typed as $field => $value) {
+            $was = e((string) json_encode($field === 'buyer_kind' ? 'person' : ''));
+            $filled = str_replace('&quot;'.$field.'&quot;:'.$was, '&quot;'.$field.'&quot;:'.e((string) json_encode($value)), $filled, $times);
+            expect($times)->toBeGreaterThan(0);
+        }
+        file_put_contents($dir.'/'.$name.'.html', (string) preg_replace_callback('~<form wire:submit="save".*?</form>~s', static fn (): string => $part[0], $filled, 1));
     }
     $clear();
 }

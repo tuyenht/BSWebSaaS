@@ -12279,7 +12279,7 @@
     "admin.bl.today": "支払期限は本日（:date）です。",
     "admin.bl.today_text": "注文を維持するには :time までにお振り込みください。",
     "admin.bl.late": "この注文は :date に期限を過ぎました。",
-    "admin.bl.late_text": "すでに振り込み済みの場合、:date まで遅れた入金を受け付け、その間に確認します。まだの場合は、新しい注文を作成してください。",
+    "admin.bl.late_text": "すでに振り込み済みの場合、:date :time まで遅れた入金を受け付け、その間に確認します。まだの場合は、新しい注文を作成してください。",
     "admin.bl.paid": "お支払い済みです。",
     "admin.bl.overpaid": "お支払い済み（:amount の過払い）。",
     "admin.bl.overpaid_text": "プランは適用されました。過払い分は返金します。",

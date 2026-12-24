@@ -89,7 +89,7 @@ final class AdminNav
     private const NO_SHELL_TRAIL = [
         'admin.dashboard', 'admin.entries.review', 'admin.gallery',
         'admin.entries.index', 'admin.entries.create', 'admin.entries.edit',
-        'admin.catalog.*', 'admin.settings.*', 'platform.settings.*', 'admin.form-builder.create', 'admin.form-builder.edit',
+        'admin.catalog.*', 'admin.settings.*', 'admin.billing.*', 'platform.settings.*', 'admin.form-builder.create', 'admin.form-builder.edit',
         'admin.form-builder.index', 'admin.forms.index', 'admin.forms.show', 'admin.taxonomies.index', 'admin.menus.index', 'admin.media.index', 'admin.users.index',
         'admin.activity.index',
     ];
@@ -412,7 +412,7 @@ final class AdminNav
                 ),
                 icon: 'ri-settings-4',
                 // The member's own account page (opened from the user-name menu) belongs to no menu entry.
-                active: $request->routeIs('admin.settings*'),
+                active: $request->routeIs('admin.settings*', 'admin.billing.*'),
             );
         }
 
