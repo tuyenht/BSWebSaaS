@@ -4167,27 +4167,25 @@ final class Editor extends Component
 
         $held = '';
         try {
-            $outcome = DB::transaction(fn (): mixed => app(CategoryItemCounts::class)->batch(function () use ($entry, &$held): string {
+            [$outcome, $held] = DB::transaction(fn (): array => app(CategoryItemCounts::class)->batch(function () use ($entry): array {
                 if ($entry->type === 'page') {
                     PageRules::lock(app(CurrentSite::class)->id());
                 }
                 $live = Entry::query()->whereKey($entry->id)->lockForUpdate()->first();
                 if ($live === null) {
-                    return 'gone';
+                    return ['gone', ''];
                 }
                 if ($live->type === 'page' && Entry::query()->where('type', 'page')->where('parent_id', $live->id)->exists()) {
-                    return 'kids';
+                    return ['kids', ''];
                 }
                 $rule = app(ScheduledSubPages::class);
                 if ($rule->heldOutOfTrash([$live], $this->user()) !== []) {
-                    $held = $rule->whyOutOfTrash($live);
-
-                    return 'held';
+                    return ['held', $rule->whyOutOfTrash($live)];
                 }
                 HomePages::remember([$live]);
                 $live->delete();
 
-                return 'done';
+                return ['done', ''];
             }));
         } catch (HomePageLockedException) {
             $outcome = 'home';
