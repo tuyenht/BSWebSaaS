@@ -2544,6 +2544,7 @@ test('a drop the editor did not take, or whose call was lost, draws the rows aga
     doc.activeElement = doc.body;
     await b.sorted(0, 1);
     assert.deepEqual(calls, [['sortBlocks', 0, 1], ['$refresh']], 'refused: the rows are drawn again');
+    assert.equal(b.toast, null, 'refused: nothing is said to have moved');
     assert.equal(b.sel, 2, 'refused: the chosen block stays where it is');
     assert.equal(doc.activeElement.name, 'row2', 'the focus the drag dropped goes to the chosen row');
 
@@ -2579,6 +2580,7 @@ test('a drop the editor did not take, or whose call was lost, draws the rows aga
     doc.activeElement = doc.body;
     await b.sorted(2, 0);
     assert.deepEqual(calls, [['sortBlocks', 2, 0]]);
+    assert.deepEqual([b.toast.text, b.toast.tone], ['moved', 'success']);
     assert.equal(b.sel, 0);
     assert.equal(doc.activeElement.name, 'row0');
     // the member's focus elsewhere is left there

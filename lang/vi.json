@@ -11899,6 +11899,7 @@
     "entries.pb.pv_empty_title": "Chưa có nội dung văn bản",
     "entries.pb.pv_empty_text": "Thêm một khối \"Văn bản có định dạng\" để soạn nội dung như bài viết.",
     "entries.pb.pv_add": "Thêm đoạn văn bản",
+    "entries.pb.moved": "Đã di chuyển khối",
     "entries.pb.pv_added": "Đã thêm đoạn văn bản",
     "entries.pb.pv_tools": "Định dạng văn bản",
     "entries.pb.pv_bold": "Đậm",

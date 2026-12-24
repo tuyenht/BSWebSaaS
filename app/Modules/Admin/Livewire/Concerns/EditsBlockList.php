@@ -465,7 +465,7 @@ trait EditsBlockList
             }
 
             return $do;
-        });
+        }, static fn (string $address): string => trim($address) === '#'.$from ? '#'.$to : $address);
         $this->setBlockProp("{$index}.props", $props);
     }
 
@@ -1033,10 +1033,26 @@ trait EditsBlockList
     abstract private function pasteKinds(): array;
 
     /**
-     * Puts a pasted block (in the editor's form, already checked as a save checks it) at the end of the
-     * layout, chosen, within this screen's limits; null, with the reason said, when it does not go in.
+     * A pasted block goes at the end of the layout, its form open (the page editor has its own place for it); refused when the layout holds the most
+     * blocks or would be larger than a save takes.
      *
      * @param  array{type: string, props: array<string, mixed>}  $block
      */
-    abstract private function pastePlaced(array $block): ?int;
+    private function pastePlaced(array $block): ?int
+    {
+        if (count($this->blocks) >= ValidPageJson::MAX_BLOCKS) {
+            $this->addError('blocks', Cast::string(__('entries.pb.err_full', ['max' => ValidPageJson::MAX_BLOCKS])));
+
+            return null;
+        }
+        if (! $this->fitsSave([...$this->blocks, $block])) {
+            $this->refuseTooBig();
+
+            return null;
+        }
+        $this->blocks[] = $block;
+        $this->openBlock = array_key_last($this->blocks);
+
+        return $this->openBlock;
+    }
 }

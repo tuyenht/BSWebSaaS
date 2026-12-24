@@ -11899,6 +11899,7 @@
     "entries.pb.pv_empty_title": "まだ本文がありません",
     "entries.pb.pv_empty_text": "「書式付きテキスト」ブロックを追加すると、記事のように本文を書けます。",
     "entries.pb.pv_add": "テキストを追加",
+    "entries.pb.moved": "ブロックを移動しました",
     "entries.pb.pv_added": "テキストを追加しました",
     "entries.pb.pv_tools": "テキストの書式",
     "entries.pb.pv_bold": "太字",

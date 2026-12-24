@@ -1887,6 +1887,7 @@ export function builder(cfg) {
                 // a row picked while the call was out was picked among the rows as drawn before it landed
                 // (Livewire redraws them before the call returns): it follows its block, as the chosen one does
                 this.sel = followSort(this.sel, a, b);
+                this.toast = { text: this.say('moved'), tone: 'success', seq: ++this.toastSeq };
             } else {
                 await this.redraw();
             }

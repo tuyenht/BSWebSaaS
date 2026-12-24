@@ -832,6 +832,12 @@ it('leads a pasted block\'s own button to the block\'s new anchor, and leaves a 
         $c->call('pasteBlock')->assertReturned(2);
         expect($c->get('blocks.2.props.anchor_id'))->toBe('gia')
             ->and($c->get('blocks.2.props.button_url_do'))->toBe($to('lien-he'));
+
+        // a button saved as a plain address, before the button values
+        espClip($member, espCta('D', ['anchor_id' => 'lien-he', 'button_label' => 'Xuống', 'button_url' => '#lien-he']));
+        $c->call('pasteBlock')->assertReturned(3);
+        expect($c->get('blocks.3.props.anchor_id'))->toBe('lien-he-3')
+            ->and($c->get('blocks.3.props.button_url'))->toBe('#lien-he-3');
     });
 });
 
