@@ -183,6 +183,7 @@ trait ShowsSearchResults
             'filtered' => $filtered,
             'languages' => $this->languages(),
             ...$this->words(),
+            'hint' => $searched && ! $limited ? $this->hint() : null,
             'typeChips' => [
                 ['key' => '', 'label' => Cast::string(__('admin.search_page.all')), 'n' => self::number($total, $plus)],
                 ...array_map(static fn (array $g): array => ['key' => $g['key'], 'label' => $g['label'], 'n' => self::number($g['count'], $g['plus'])], $this->groups),
@@ -419,4 +420,10 @@ trait ShowsSearchResults
      * @return array{desc: string, placeholder: string, startText: string}
      */
     abstract private function words(): array;
+
+    /** A line for words this side cannot look up everywhere: above the groups, or in place of the advice when nothing is found. */
+    private function hint(): ?string
+    {
+        return null;
+    }
 }

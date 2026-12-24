@@ -141,11 +141,13 @@ final readonly class AiTranslationRun
         if ($source['refused'] !== null) {
             return self::refusePlan($source['refused']['message']);
         }
-        if ($replace) {
-            $why = count($codes) === 1 ? $item->replaceRefusal($codes[0]) : 'entries.ai.err_language';
-            if ($why !== null) {
-                return self::refusePlan(__($why));
-            }
+        $why = match (true) {
+            ! $replace => $item->writeRefusal($codes),
+            count($codes) === 1 => self::said($item->replaceRefusal($codes[0])),
+            default => self::said('entries.ai.err_language'),
+        };
+        if ($why !== null) {
+            return self::refusePlan($why);
         }
         $states = $item->filled();
         $empty = $replace ? $codes : array_values(array_filter($codes, static fn (string $code): bool => ($states[$code] ?? 0) === 0));
@@ -261,9 +263,9 @@ final readonly class AiTranslationRun
         if ($version === null && $this->filled($item, $to)) {
             return self::refuse(__('entries.ai.err_filled', ['lang' => LangBar::name($to)]));
         }
-        $why = $version !== null ? self::replaceRefusal($item, $to, $version) : null;
+        $why = $version !== null ? self::said(self::replaceRefusal($item, $to, $version)) : $item->writeRefusal([$to]);
         if ($why !== null) {
-            return self::refuse(__($why));
+            return self::refuse($why);
         }
         $siteId = app(CurrentSite::class)->id();
         $paused = $this->ai->pausedFor(AiTask::Translate, $siteId);
@@ -290,9 +292,9 @@ final readonly class AiTranslationRun
             if ($version === null && $this->filled($item, $to)) {
                 return self::refuse(__('entries.ai.err_filled', ['lang' => LangBar::name($to)]));
             }
-            $why = $version !== null ? self::replaceRefusal($item, $to, $version) : null;
+            $why = $version !== null ? self::said(self::replaceRefusal($item, $to, $version)) : $item->writeRefusal([$to]);
             if ($why !== null) {
-                return self::refuse(__($why));
+                return self::refuse($why);
             }
             if ($item instanceof AiFillsMissing) {
                 // a part that finished since the read above may have filled some of the texts and left others:
@@ -433,17 +435,22 @@ final readonly class AiTranslationRun
             return self::refuse(__('entries.ai.err_partial'));
         }
 
-        // the item's row first, as every writer of it takes it; then the target must still be empty, or
-        // (a confirmed «Dịch lại») still be the version confirmed, one the member may write over now
+        // the item's row first, as every writer of it takes it; then the target must still be empty and the
+        // item one the member may write to, or (a confirmed «Dịch lại») the target still be the version
+        // confirmed, one the member may write over now
         $item->lock();
         $filled = $this->filled($item, $to);
-        $why = $version !== null ? self::replaceRefusal($item, $to, $version) : ($filled ? 'entries.ai.err_filled' : null);
+        $why = match (true) {
+            $version !== null => self::said(self::replaceRefusal($item, $to, $version)),
+            $filled => Cast::string(__('entries.ai.err_filled', ['lang' => $toName])),
+            default => $item->writeRefusal([$to]),
+        };
         if ($why !== null) {
             // the AI was paid for and nothing is written: counted toward the pause, and recorded
             $this->ai->failed(AiTask::Translate, $slot->siteId);
-            $this->record($slot, 'skipped', $version !== null ? 'refused' : 'filled');
+            $this->record($slot, 'skipped', $version === null && $filled ? 'filled' : 'refused');
 
-            return self::refuse(__($why, ['lang' => $toName]));
+            return self::refuse($why);
         }
         // what the AI left out counts toward the pause (below), not a text somebody filled while it worked
         $back = AiWordQuota::words($answered);
@@ -665,6 +672,12 @@ final readonly class AiTranslationRun
     private static function replaceRefusal(AiTranslatable $item, string $to, string $version): ?string
     {
         return $item->replaceRefusal($to) ?? (hash_equals($item->version($to), $version) ? null : 'entries.ai.err_changed');
+    }
+
+    /** The sentence of a refusal's lang key, in the current locale; null stays null. */
+    private static function said(?string $key): ?string
+    {
+        return $key === null ? null : Cast::string(__($key));
     }
 
     /**

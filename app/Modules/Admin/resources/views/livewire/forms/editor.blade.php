@@ -367,7 +367,7 @@
                                 <span role="listitem" wire:key="bm-em-{{ $j }}-{{ md5($email) }}" class="inline-flex min-h-8 max-w-full items-center gap-1 rounded-full bg-surface-hover pe-1 ps-2.5 text-small text-text-strong [overflow-wrap:anywhere]">
                                     {{ $email }}
                                     <button type="button" class="hit-area inline-flex size-6 shrink-0 items-center justify-center rounded-full text-text-muted hover:bg-surface hover:text-text"
-                                        aria-label="{{ __('form_builder.email_remove', ['email' => $email]) }}" title="{{ __('form_builder.email_remove', ['email' => $email]) }}" wire:click="removeEmail({{ $j }})" @disabled($translating)>
+                                        aria-label="{{ __('form_builder.email_remove', ['email' => $email]) }}" title="{{ __('form_builder.email_remove', ['email' => $email]) }}" wire:click="removeEmail({{ \Illuminate\Support\Js::from($j) }})" @disabled($translating)>
                                         <x-bs-admin::icon name="ri-close" class="size-4" />
                                     </button>
                                 </span>

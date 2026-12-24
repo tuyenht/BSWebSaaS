@@ -48,7 +48,8 @@ final class LocaleSwitchController
      * session had ended when it was opened): the page before is then a sign-in page, or the step of a
      * Google or Facebook sign-in that works once, which has nothing left for a signed-in member, so
      * they go to the first page of the admin. The page before is never this address itself, which would
-     * send the browser round in circles, nor a page of another host, whoever asks.
+     * send the browser round in circles, nor a page of another host, whoever asks. What was read of the
+     * page before is what is returned to: its path and query, on this website's own address.
      */
     private function back(Request $request): RedirectResponse
     {
@@ -63,6 +64,7 @@ final class LocaleSwitchController
             return redirect()->to($fallback);
         }
 
-        return back(fallback: $fallback);
+        return redirect()->to(rtrim(url('/'), '/').'/'.ltrim($path, '/')
+            .(isset($previous['query']) ? '?'.$previous['query'] : ''));
     }
 }

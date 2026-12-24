@@ -216,6 +216,7 @@ trait MovesPostToSection
             'path_taken' => __('entries.move.err_path_taken', ['path' => $path]),
             'outside_limits' => app(CategoryScopes::class)->refusal($this->user()),
             'languages_live' => __('entries.move.err_languages_live', ['section' => $choices->sectionLabel($to) ?? $to]),
+            'scheduled_later' => __('entries.err_scheduled_later'),
             'section_unavailable', 'category_invalid', 'not_post', 'trashed', 'approved_later', 'change_open' => __('entries.move.err_'.$reason),
             default => __('entries.move.err_forbidden'),
         });
