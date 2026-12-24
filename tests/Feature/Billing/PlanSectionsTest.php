@@ -227,6 +227,7 @@ function pscWrites(): array
         },
         'back from the Trash' => function (Entry $post): void {
             $post->delete();
+            $post->forceFill(['deleted_at' => now()->subMinutes(PlanWrites::UNDO_MINUTES + 1)])->saveQuietly();
             $post->restore();
         },
         'an older version' => function (Entry $post, User $who): void {
@@ -424,7 +425,7 @@ describe('a post in a section the plan does not give', function (): void {
         $post = pscPost($this->news);
         $service = pscPost($this->services);
         $before = pscStored();
-        pscIn(fn () => expect(app(MoveEntryToSection::class)->openSections($service, $this->member, 'vi'))->not->toContain('posts'));
+        pscIn(fn () => expect(app(MoveEntryToSection::class)->sectionsFor($service, $this->member, 'vi')['open'])->not->toContain('posts'));
         expect(pscRefusal(fn () => app(MoveEntryToSection::class)->handle($service, 'posts', $this->news, $this->member, 'vi')))->toBe(pscWords())
             // the road every filing takes, whoever files (nobody: a change folded in by the system)
             ->and(pscRefusal(fn () => app(EntryCategoryWriter::class)->assign($service, [$this->news->id], null)))->toBe(pscWords())
@@ -726,6 +727,7 @@ describe('the list', function (): void {
     it('brings nothing back from the Trash there, and still deletes for good', function (): void {
         $gone = pscPost($this->news);
         pscIn(fn () => $gone->delete());
+        $this->travel(PlanWrites::UNDO_MINUTES + 1)->minutes();
         pscIn(function () use ($gone): void {
             $list = Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts'])
                 ->call('restore', $gone->ulid)->assertDispatched('bs-toast', text: pscWords())
@@ -737,7 +739,21 @@ describe('the list', function (): void {
         });
     });
 
-    it('undoes a move to the Trash for the posts the plan takes back, and says how many with why the others stay', function (): void {
+    it('takes a slip back: a post moved to the Trash a moment ago returns to the closed section as it was', function (): void {
+        $post = pscPost($this->news, 'published');
+        pscIn(function () use ($post): void {
+            $list = Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts']);
+            $list->call('trash', $post->ulid)->assertSet('trashUndo', [$post->ulid])->call('undoTrash')
+                ->assertSet('toastMsg', __('entries.undo_trash_done', ['count' => 1, 'noun' => __('entries.noun_post')]));
+            expect(Entry::query()->whereKey($post->id)->value('status'))->toBe('published');
+
+            // from the Trash too, once the message is gone
+            $list->call('trash', $post->ulid)->call('restore', $post->ulid);
+            expect(Entry::query()->whereKey($post->id)->value('status'))->toBe('published');
+        });
+    });
+
+    it('undoes a late move to the Trash for the posts the plan takes back, and says how many with why the others stay', function (): void {
         $stays = pscPost($this->news);
         $back = pscPost($this->news);
         $last = pscPost($this->news);
@@ -747,11 +763,14 @@ describe('the list', function (): void {
             // one of them goes to a section the plan gives before «Hoàn tác»
             DB::table('entry_taxonomies')->where('entry_id', $back->id)->update(['taxonomy_id' => $this->services->id]);
             $done = __('entries.undo_trash_done', ['count' => 1, 'noun' => __('entries.noun_post')]);
+            $this->travel(PlanWrites::UNDO_MINUTES + 1)->minutes();
             $list->call('undoTrash')->assertDispatched('bs-toast', text: $done.' · '.pscWords())->assertSet('trashUndo', null);
             expect(Entry::query()->whereKey([$stays->id, $back->id])->pluck('id')->all())->toBe([$back->id]);
 
             // nothing came back: only why
-            $list->call('trash', $last->ulid)->call('undoTrash')->assertDispatched('bs-toast', text: pscWords());
+            $list->call('trash', $last->ulid);
+            $this->travel(PlanWrites::UNDO_MINUTES + 1)->minutes();
+            $list->call('undoTrash')->assertDispatched('bs-toast', text: pscWords());
         });
     });
 

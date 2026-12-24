@@ -5,11 +5,14 @@ namespace App\Modules\Identity\Models;
 use App\Modules\Identity\Passwords\PasswordReplaced;
 use App\Modules\Shared\Concerns\HasUlidColumn;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Models\Tenant;
 use Database\Factories\UserFactory;
 use Illuminate\Auth\MustVerifyEmail as MustVerifyEmailTrait;
+use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Contracts\Translation\HasLocalePreference;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -42,7 +45,7 @@ use Spatie\Permission\Traits\HasRoles;
  * @property Carbon|null $terms_accepted_at
  * @property Carbon|null $marketing_opt_in_at
  */
-class User extends Authenticatable implements MustVerifyEmail
+class User extends Authenticatable implements HasLocalePreference, MustVerifyEmail
 {
     /** @use HasFactory<UserFactory> */
     use HasFactory;
@@ -77,6 +80,33 @@ class User extends Authenticatable implements MustVerifyEmail
         // personal data: shown on purpose by the screens allowed to, never in a serialised user
         'phone',
     ];
+
+    /**
+     * The language a notice to this person is written in when its sender names none: the one they
+     * picked (the top bar's switcher, «Tài khoản của tôi»), else the website's default ('vi' with no
+     * website), as their own admin opens (SetLocale). A mail is written by a worker, whose own language says nothing about its reader.
+     * A notice about what the person just did themselves names the language on their screen instead.
+     */
+    public function preferredLocale(): ?string
+    {
+        $written = static fn (mixed $code): bool => is_string($code)
+            && preg_match('/^[A-Za-z_-]{2,12}$/', $code) === 1 && is_file(lang_path($code.'.json'));
+
+        $saved = $this->preferences['locale'] ?? null;
+        if (is_string($saved) && $written($saved)) {
+            return $saved;
+        }
+        $default = app(SiteLocale::class)->default();
+
+        return $written($default) ? $default : null;
+    }
+
+    /** The verification link, in the language of the screen that asked for it. */
+    #[\Override]
+    public function sendEmailVerificationNotification(): void
+    {
+        $this->notify((new VerifyEmail)->locale(app()->getLocale()));
+    }
 
     /**
      * @return BelongsToMany<Tenant, $this>
@@ -193,7 +223,30 @@ class User extends Authenticatable implements MustVerifyEmail
      */
     public function routeNotificationForMail(): ?string
     {
-        return str_ends_with($this->email, self::UNREACHABLE) ? null : $this->email;
+        return $this->hasNoAddress() ? null : $this->email;
+    }
+
+    /** Whether the account was left without an address of its own (unreachableEmail()). */
+    public function hasNoAddress(): bool
+    {
+        return self::isUnreachable($this->email);
+    }
+
+    /** Whether $email is an address no mail can reach, as unreachableEmail() makes. */
+    public static function isUnreachable(string $email): bool
+    {
+        return str_ends_with(Str::lower($email), self::UNREACHABLE);
+    }
+
+    /**
+     * The accounts left without an address of their own.
+     *
+     * @param  Builder<User>  $query
+     * @return Builder<User>
+     */
+    public function scopeWithoutAddress(Builder $query): Builder
+    {
+        return $query->where('email', 'like', '%'.self::UNREACHABLE);
     }
 
     /**

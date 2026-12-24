@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Http\Middleware\AuthenticateUpdateSession;
 use App\Modules\Admin\Livewire\Account;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SettingsRepository;
@@ -17,6 +18,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Cache\Events\KeyWritten;
 use Illuminate\Http\Request;
 use Illuminate\Redis\RedisManager;
+use Illuminate\Session\Middleware\AuthenticateSession;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -310,7 +312,8 @@ it('keeps a member signed in whose entry expired while the session lived on, and
 });
 
 it('checks the password on /livewire/update too, as the admin pages do', function (): void {
-    expect(Route::getRoutes()->getByName('livewire.update')->gatherMiddleware())->toContain('auth.session');
+    expect(Route::getRoutes()->getByName('livewire.update')->gatherMiddleware())->toContain(AuthenticateUpdateSession::class)
+        ->and(is_subclass_of(AuthenticateUpdateSession::class, AuthenticateSession::class))->toBeTrue();
 });
 
 it('drops the entry of a session that signs out', function (): void {
@@ -697,6 +700,19 @@ it('refuses the start of an OAuth link or sender connect to an ended session wri
     expect($states)->toBe([])
         ->and(DB::connection('pgsql_admin')->table('social_identities')->where('user_id', $user->id)->count())->toBe(0);
 })->with(['connect', 'email']);
+
+it('saves no language for an ended session written back by a request in flight', function (string $address): void {
+    $user = dvMember();
+    $sid = dvSid();
+    dvEndedWrittenBack($this, $user, $sid);
+
+    $this->actingAs($user)->withCookie(config('session.cookie'), $sid)
+        ->get($address, ['X-Livewire-Navigate' => '1'])
+        ->assertRedirectContains('/login');
+
+    $this->assertGuest();
+    expect($user->fresh()->preferences['locale'] ?? null)->toBeNull();
+})->with(['http://a.test/admin/locale?set=ja', 'http://platform.bswebsaas.test/locale?set=ja']);
 
 it('refuses the start of an OAuth link or sender connect from a session whose password changed elsewhere', function (string $purpose): void {
     $user = dvOAuthManager();

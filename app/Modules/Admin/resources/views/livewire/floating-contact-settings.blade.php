@@ -56,7 +56,7 @@
     // member has put that away it lives in the section's (i) note and only the live part stays (how
     // many languages still lack labels) — on a phone inside the bar's own row, otherwise under it.
     // The other languages' lines are live information and always show.
-    $srcHint = __('admin.fc.note_src', ['code' => strtoupper($defaultLocale)]);
+    $srcHint = __('admin.fc.note_src', ['lang' => \App\Modules\Admin\Support\LangName::short($defaultLocale)]);
     $srcHintOk = FirstHints::dismissed(FirstHints::LANG_SOURCE);
     $missingText = $missingLangs > 0 ? __('admin.fc.note_src_missing', ['count' => $missingLangs]) : '';
     $note = match (true) {
@@ -368,7 +368,7 @@
                                                        aria-invalid="{{ $errors->has("channels.$i.tips.$lang") ? 'true' : 'false' }}" lang="{{ $lang }}"
                                                        class="field w-full min-w-0 rounded-md border bg-surface px-2.5 text-text placeholder:text-placeholder {{ $errors->has("channels.$i.tips.$lang") ? 'border-danger-text' : 'border-border-input' }}">
                                                 @if (count($locales) > 1)
-                                                    <span class="inline-flex shrink-0 items-center rounded-sm bg-primary-soft px-1.5 py-px text-caption font-bold text-primary-text uppercase" title="{{ __('admin.fc.lang_chip_title') }}">{{ $lang }}</span>
+                                                    <span class="inline-flex shrink-0 items-center rounded-sm bg-primary-soft px-1.5 py-px text-caption font-bold text-primary-text" title="{{ __('admin.fc.lang_chip_title') }}">{{ \App\Modules\Admin\Support\LangName::short($lang) }}</span>
                                                 @endif
                                             </span>
                                             @error("channels.$i.tips.$lang") <p class="text-caption text-danger-text">{{ $message }}</p> @enderror
@@ -410,7 +410,7 @@
                                                 @error("channels.$i.img") <p class="text-caption text-danger-text">{{ $message }}</p> @enderror
                                             </div>
                                             <div class="flex justify-end">
-                                                <x-bs-admin::button size="sm" x-on:click="ico = null; $nextTick(() => document.getElementById('fc-ico-t-{{ $key }}')?.focus())">{{ __('admin.fc.ico_done') }}</x-bs-admin::button>
+                                                <x-bs-admin::button size="sm" x-on:click="ico = null; $nextTick(() => document.getElementById({{ \Illuminate\Support\Js::from('fc-ico-t-'.$key) }})?.focus())">{{ __('admin.fc.ico_done') }}</x-bs-admin::button>
                                             </div>
                                         </div>
 
@@ -721,6 +721,50 @@
                         @if ($stats['total'] === 0)
                             <p class="text-caption leading-normal text-text-muted">{{ __('admin.fc.kpi_empty') }}</p>
                         @endif
+                        @php
+                            $code = 'rounded-[5px] border border-border bg-surface-muted px-[7px] py-0.5 font-mono text-[calc(0.75rem+var(--user-text-boost))] text-text-strong';
+                            $sending = $track && $sendsTo !== [];
+                            $waiting = $track && $sendsTo === [] && $heldTools !== [];
+                            $list = fn (array $names): string => implode(__('admin.fc.integ_sep'), $names);
+                        @endphp
+                        {{-- where a tap goes besides this count (board: .fc-kpi-dst) --}}
+                        <div class="flex flex-wrap items-center gap-2 rounded-lg bg-surface-muted px-2.5 py-[9px] text-[calc(0.75rem+var(--user-text-boost))] leading-[1.45] text-text">
+                            <x-bs-admin::icon :name="$sending ? 'ri-checkbox-circle' : ($waiting ? 'ri-time' : 'ri-information')" class="size-ic shrink-0 {{ $sending ? 'text-success-text' : 'text-text-muted' }}" />
+                            <span id="fc-integ" class="min-w-0 flex-1">{{ match (true) {
+                                ! $track => __('admin.fc.integ_off'),
+                                $sendsTo !== [] && $heldTools !== [] => __('admin.fc.integ_mixed', ['tools' => $list($sendsTo), 'held' => $list($heldTools)]),
+                                $sendsTo !== [] => __('admin.fc.integ_on', ['tools' => $list($sendsTo)]),
+                                $heldTools !== [] => __('admin.fc.integ_held', ['tools' => $list($heldTools)]),
+                                default => __('admin.fc.integ_none'),
+                            } }}</span>
+                            @can('settings.manage')
+                                <a href="{{ route('admin.settings.integrations') }}" wire:navigate aria-describedby="fc-integ" class="hit-area inline-flex min-h-8 shrink-0 items-center rounded-[7px] border border-border-strong bg-surface px-2.5 text-[calc(0.78125rem+var(--user-text-boost))] font-semibold text-primary-text">{{ __('admin.fc.'.($sendsTo !== [] ? 'integ_manage' : ($heldTools !== [] ? 'integ_why' : 'integ_connect'))) }}</a>
+                            @endcan
+                        </div>
+                        <details class="group border-t border-border-soft pt-2" wire:ignore.self>
+                            <summary class="hit-area inline-flex min-h-8 cursor-pointer list-none items-center gap-1 text-[calc(0.78125rem+var(--user-text-boost))] font-semibold text-text [&::-webkit-details-marker]:hidden">
+                                <x-bs-admin::icon name="ri-arrow-right-s" class="size-ic shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none" />{{ __('admin.fc.tech_title') }} <span class="text-caption font-normal leading-normal text-text-muted">{{ __('admin.fc.tech_for') }}</span>
+                            </summary>
+                            <div class="flex flex-col gap-[9px] pt-1.5">
+                                <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+                                    <span class="text-[calc(0.78125rem+var(--user-text-boost))] font-semibold text-text">{{ __('admin.fc.tech_event') }}</span>
+                                    <code class="{{ $code }}">contact_click</code><span class="text-caption leading-normal text-text-muted">{{ __('admin.fc.tech_ga') }}</span>
+                                    <code class="{{ $code }}">Contact</code><span class="text-caption leading-normal text-text-muted">{{ __('admin.fc.tech_std') }}</span>
+                                </div>
+                                <p class="text-caption leading-normal text-text-muted">{!! __('admin.fc.tech_fields', [
+                                    'fields' => collect(['channel', 'placement', 'device', 'page_path', 'link_type'])->map(fn (string $f): string => '<code class="'.$code.'">'.$f.'</code>'.($f === 'page_path' ? e(__('admin.fc.tech_path_note')) : ''))->implode(' · '),
+                                    'channel' => '<code class="'.$code.'">channel</code>',
+                                    'event' => '<code class="'.$code.'">contact_click</code>',
+                                ]) !!}</p>
+                                <p class="flex items-start gap-1.5 text-caption leading-normal text-text-muted">
+                                    <x-bs-admin::icon name="ri-shield-check" class="mt-px size-ic-sm shrink-0 text-success-text" />{{ __('admin.fc.tech_privacy') }}
+                                </p>
+                                <div class="flex items-center justify-between gap-3 border-t border-border-soft pt-2.5">
+                                    <span id="fc-trk-l" class="text-[calc(0.78125rem+var(--user-text-boost))] font-semibold text-text">{{ __('admin.fc.track_label') }}</span>
+                                    <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $track ? 'true' : 'false' }}" aria-labelledby="fc-trk-l" wire:click="toggleTrack"></button>
+                                </div>
+                            </div>
+                        </details>
                     </div>
                 </div>
 

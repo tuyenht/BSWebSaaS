@@ -64,8 +64,8 @@
                 </div>
                 <div class="flex shrink-0 items-center gap-2.5 @max-[27.875rem]/inv:order-1">
                     <span class="text-body text-text">{{ $invitation ? __('admin.plans_on') : __('admin.plans_off') }}</span>
-                    <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $invitation ? 'true' : 'false' }}"
-                            aria-label="{{ __('admin.plans_inv_title') }}" wire:click="toggleInvitation" wire:loading.attr="disabled" wire:target="toggleInvitation"></button>
+                    <x-bs-admin::switch :checked="$invitation"
+                        aria-label="{{ __('admin.plans_inv_title') }}" wire:click="toggleInvitation" wire:loading.attr="disabled" wire:target="toggleInvitation" />
                 </div>
             </div>
             @if ($invitation && ! $plansDiffer)
@@ -192,9 +192,9 @@
                                     </div>
                                 </div>
                                 <div class="col-start-2 row-start-1 flex items-center gap-2.5 justify-self-end @min-[52rem]/pl:col-start-auto @min-[52rem]/pl:row-start-auto @min-[52rem]/pl:justify-self-start">
-                                    <button type="button" class="switch hit-area" data-guide="row-switch" role="switch" aria-checked="{{ $row['sold'] ? 'true' : 'false' }}"
-                                            aria-label="{{ __('admin.plans_sold_aria', ['name' => $row['name']]) }}"
-                                            wire:click="toggleSold({{ Js::from($row['key']) }})" wire:loading.attr="disabled" wire:target="toggleSold"></button>
+                                    <x-bs-admin::switch data-guide="row-switch" :checked="$row['sold']"
+                                        aria-label="{{ __('admin.plans_sold_aria', ['name' => $row['name']]) }}"
+                                        wire:click="toggleSold({{ Js::from($row['key']) }})" wire:loading.attr="disabled" wire:target="toggleSold" />
                                     <x-bs-admin::status-pill :status="$statusPill[$row['status']]">{{ $statusText[$row['status']] }}</x-bs-admin::status-pill>
                                 </div>
                                 <div class="col-span-2 text-body text-text @min-[52rem]/pl:col-span-1">{{ $row['customers'] > 0 ? __('admin.plans_customers_n', ['n' => $num($row['customers'])]) : __('admin.plans_customers_none') }}</div>

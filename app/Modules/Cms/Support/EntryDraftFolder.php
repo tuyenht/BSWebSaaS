@@ -10,6 +10,7 @@ use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Identity\Models\User;
+use App\Modules\Shared\Support\Cast;
 use Illuminate\Support\Facades\DB;
 use LogicException;
 
@@ -22,7 +23,7 @@ use LogicException;
  * Called by the roads that take an entry offline, inside their transaction and after they set the
  * new status — writing while the entry is still published would move live routes. Content that no
  * longer passes the editor's checks (a language whose layout uses a retired block, a category that
- * would leave the approval workflow or lies in a section the plan does not give), and a page's kind the
+ * would leave the approval workflow or lies in another section the plan does not give), and a page's kind the
  * plan's number of pages has no room for, is skipped rather than blocking the entry from going offline.
  * The audit line names the skipped languages and kind; a skipped category is not named. No revision
  * is recorded: nothing new reached visitors.
@@ -37,10 +38,18 @@ use LogicException;
  * A page's live sub-pages keep their addresses (owner decision): the new slug was never approved, and
  * a sub-page's nested address built from it would put it on the website. They move, each with its
  * 301, when the page goes live again (RouteSync::syncSubPagesOf, on every road that publishes).
+ *
+ * A scheduled sub-page goes live by itself, at the address its parent's stored link gives then. So where
+ * page addresses are nested, a page keeps its stored link in each language a scheduled page under it
+ * holds, whoever takes it down and at its end time alike; the rest of the change is folded in. In a
+ * language the page has no version in yet there is no link to keep, and leaving the version out would lose
+ * its text: it is written with its own link, which the scheduled page's address in that language then
+ * starts with. The audit line names both (`proposed_links`): by language, the link the change proposed and
+ * the one `kept` instead of it, null where the proposed one was written.
  */
 final readonly class EntryDraftFolder
 {
-    public function __construct(private EntryDraftApplier $applier, private RouteSync $routes) {}
+    public function __construct(private EntryDraftApplier $applier, private RouteSync $routes, private ScheduledSubPages $scheduledSubPages) {}
 
     /**
      * Fold the entry's pending change into it; false when it has none.
@@ -62,7 +71,15 @@ final readonly class EntryDraftFolder
             return false;
         }
 
-        $applied = $this->applier->apply($entry, $change, lenient: true, actor: $actor);
+        $proposed = array_filter(array_map(static fn (array $text): string => Cast::string($text['slug'] ?? null), $change->content['locales']),
+            static fn (string $link): bool => $link !== '');
+        $held = $this->scheduledSubPages->linksHeld($entry, $proposed);
+        $keep = array_filter($held, static fn (string $now): bool => trim($now) !== '');
+        $applied = $this->applier->apply($entry, $change, lenient: true, actor: $actor, keepLinks: $keep);
+        $links = [];
+        foreach (array_keys(array_intersect_key($held, array_flip($applied['locales']))) as $locale) {
+            $links[$locale] = ['proposed' => $proposed[$locale], 'kept' => $keep[$locale] ?? null];
+        }
         $change->delete();
         $this->followAddresses($entry);
 
@@ -70,7 +87,8 @@ final readonly class EntryDraftFolder
             'skipped_locales' => $applied['skipped'],
             'status' => $entry->status,
             'dropped_media' => $applied['dropped_media'],
-        ] + ($applied['skipped_kind'] !== null ? ['skipped_page_kind' => $applied['skipped_kind']] : []));
+        ] + ($applied['skipped_kind'] !== null ? ['skipped_page_kind' => $applied['skipped_kind']] : [])
+            + ($links !== [] ? ['proposed_links' => $links] : []));
 
         return true;
     }

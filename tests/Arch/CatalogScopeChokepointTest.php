@@ -54,6 +54,7 @@ it('touches products in the admin only in the known places', function (): void {
     ));
 
     expect($admin)->toBe([
+        'app/Modules/Admin/Http/Controllers/EditPresenceController.php', // finds the product an open editor names, asks the policy about it, writes nothing on it
         'app/Modules/Admin/Livewire/Catalog/Editor.php',            // writes: asks the policy about the product
         'app/Modules/Admin/Livewire/Catalog/Index.php',             // writes: through products() / the list query
         'app/Modules/Admin/Navigation/AdminNav.php',               // asks the policy whether the reader may add a product, reads no rows
@@ -61,6 +62,7 @@ it('touches products in the admin only in the known places', function (): void {
         'app/Modules/Admin/Support/Catalog/ProductAiItem.php',     // writes the AI's draft of the product the editor checked (update)
         'app/Modules/Admin/Support/Catalog/ProductLangStates.php', // reads the editor's own product's versions (the bar), writes nothing
         'app/Modules/Admin/Support/Catalog/ProductListQuery.php',  // reads the list, narrowed by `within`
+        'app/Modules/Admin/Support/Categories/CategoryDeletePreview.php', // asks only whether the Trash holds a product of a category, writes nothing
         'app/Modules/Admin/Support/MediaUsageLocator.php',         // reads names only
         'app/Modules/Admin/Support/Menus/MenuSourceSearch.php',    // reads names to pick a menu target, writes nothing
         'app/Modules/Admin/Support/Menus/MenuSources.php',         // reads menu targets only

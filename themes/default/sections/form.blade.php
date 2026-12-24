@@ -45,7 +45,8 @@
     request()->attributes->set('lead_form_ids.'.$sfBase, $sfTaken + 1);
     $sfFormId = $sfBase.($sfTaken > 0 ? '--'.($sfTaken + 1) : '');
     // Field ids inside the form: "__" + the field key reduced the same way ("--n" on a clash), and the
-    // error, hint and alert ids add "--error", "--hint", "--alert", which no reduced key can hold.
+    // error, hint, alert and choose-again ids add "--error", "--hint", "--alert", "--lost", which no reduced
+    // key can hold.
     $sfFieldIds = [];
     foreach ($fields as $sfField) {
         $sfF = trim((string) preg_replace('/[^a-z0-9]+/', '_', mb_strtolower($sfField['key'])), '_');
@@ -80,6 +81,14 @@
         }
     }
     $sfFailed = $sfMine && (bool) $sfSession?->get('form_send_failed');
+    // The file fields that carried a file in the failed send (a browser keeps none): key => label.
+    $sfLostKeys = $sfFailed ? (array) $sfSession?->get('form_files_lost', []) : [];
+    $sfLost = [];
+    foreach ($fields as $sfField) {
+        if ($sfField['type'] === 'file' && in_array($sfField['key'], $sfLostKeys, true)) {
+            $sfLost[$sfField['key']] = $sfField['label'];
+        }
+    }
     $sfAlert = $sfErr->first('form') ?: ($sfFirstBad !== null ? $sfFieldErr($sfFirstBad) : $sfErr->first());
     $sfKeys = array_column($fields, 'key');
     // The "phone or email" rule (StoreLeadRequest) is told once, under the later of the two fields.
@@ -155,6 +164,9 @@
                 <div class="lead-form__fail lead-form__wide" id="{{ $sfFormId }}--failed" role="alert">
                     <p class="lead-form__fail-title"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg>{{ __('forms.send_failed_heading') }}</p>
                     <p>@if (! empty($callLine)){{ $sfCallBefore }}<a href="{{ $callLine['href'] }}">{{ $callLine['label'] }}</a>{{ $sfCallAfter }}@else{{ __('forms.send_failed_wait') }}@endif</p>
+@if ($sfLost !== [])
+                    <p class="lead-form__fail-files"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 11l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.9-8.9a3.7 3.7 0 0 1 5.2 5.2l-8.9 8.9a1.8 1.8 0 0 1-2.6-2.6L15 6.6"/></svg><span>{{ __('forms.send_failed_files', ['field' => implode(__('forms.send_failed_files_join'), $sfLost)]) }}</span></p>
+@endif
                     <button type="submit" class="lead-form__fail-retry" aria-describedby="{{ $sfFormId }}--failed" autofocus><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5"/></svg>{{ __('forms.send_failed_retry') }}</button>
                 </div>
             @endif
@@ -257,9 +269,15 @@
                                @if (($field['max_files'] ?? 1) > 1) multiple @endif
                                @if ($field['is_required']) required @endif
                                @if ($sfBad) aria-invalid="true" @endif
-                               aria-describedby="{{ trim($sfId.'--files '.$sfDescribed) }}"
+                               aria-describedby="{{ trim($sfId.'--files '.$sfDescribed).(isset($sfLost[$field['key']]) ? ' '.$sfId.'--lost' : '') }}"
                                @if ($sfFirstBad === $field['key']) autofocus @endif>
                         <p class="lead-form__hint" id="{{ $sfId }}--files">{{ $field['file_hint'] }}</p>
+@if (isset($sfLost[$field['key']]))
+                        <p class="lead-form__field-error lead-form__field-error--lost" id="{{ $sfId }}--lost"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg><span>{{ __('forms.file_choose_again') }}</span></p>
+@endif
+                        @if (($field['keep_months'] ?? null) !== null)
+                            <input type="hidden" name="{{ \App\Modules\Forms\Support\CvKeepingPeriod::POSTED }}[{{ $field['key'] }}]" value="{{ $field['keep_months'] }}">
+                        @endif
                     @elseif ($field['type'] === 'select')
                         {{-- The empty pick comes first: it is the answer an optional select leaves, and what a
                              required one asks to change. It reads the field's own example, else the general one.

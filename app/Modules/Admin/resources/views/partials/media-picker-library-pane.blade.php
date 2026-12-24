@@ -16,23 +16,25 @@
      button and its «Lọc ảnh» sheet; its count says how many differ from how the picker opened. --}}
 @php($typeDefault = $imagePickerMode === 'single' ? 'image' : 'all')
 @php($filterOn = ($pickerSort !== 'recent' ? 1 : 0) + ($pickerType !== $typeDefault ? 1 : 0) + ($pickerFormat !== 'all' ? 1 : 0))
+{{-- Several may be chosen in a gallery and in the Trash; elsewhere a choice replaces the one before (togglePickerItem). --}}
+@php($multi = $imagePickerMode === 'gallery' || $pickerTrash ? 'true' : 'false')
 <div class="flex min-h-0 flex-1" x-data="{ sheet: false }">
 
     {{-- Folder sidebar — a rail ≥640px, collapsed into the toolbar dropdown below on narrow screens. --}}
-    <div class="hidden w-[184px] shrink-0 flex-col gap-0.5 overflow-auto border-r border-border p-[14px_10px] min-[640px]:flex">
-        <div class="px-2 pb-1.5 pt-0.5 text-[11px] font-semibold uppercase tracking-[.05em] text-body-muted">{{ __('media.picker_folders') }}</div>
+    <div class="hidden w-[calc(184px+var(--user-text-boost)*6)] shrink-0 flex-col gap-0.5 overflow-auto border-r border-border p-[14px_10px] min-[640px]:flex">
+        <div class="px-2 pb-1.5 pt-0.5 text-caption font-semibold uppercase tracking-[.05em] text-text-muted">{{ __('media.picker_folders') }}</div>
         <button type="button" wire:click="setPickerFolder(null)"
-                class="flex w-full items-center gap-2 rounded-[7px] px-[9px] py-[7px] text-left text-[13px] {{ $pickerFolderId === null ? 'bg-admin-primary/8 font-semibold text-accent' : 'font-medium text-body-text hover:bg-surface-hover' }}">
+                class="flex w-full items-center gap-2 rounded-[7px] px-[9px] py-[7px] text-left text-small {{ $pickerFolderId === null ? 'bg-primary/8 font-semibold text-primary-text' : 'font-medium text-text hover:bg-surface-hover' }}">
             <x-bs-admin::icon name="ri-stack" class="size-[15px] shrink-0" />
             <span class="flex-1 truncate">{{ __('media.picker_all_images') }}</span>
-            <span class="text-[11px] {{ $pickerFolderId === null ? 'text-accent' : 'text-body-muted' }}">{{ $mp['total'] }}</span>
+            <span class="text-caption {{ $pickerFolderId === null ? 'text-primary-text' : 'text-text-muted' }}">{{ $mp['total'] }}</span>
         </button>
         @foreach ($mp['folders'] as $folder)
             <button type="button" wire:key="mp-folder-{{ $folder->id }}" wire:click="setPickerFolder({{ $folder->id }})"
-                    class="flex w-full items-center gap-2 rounded-[7px] {{ $folder->parent_id !== null ? 'ps-[25px]' : 'ps-[9px]' }} pe-[9px] py-[7px] text-left text-[13px] {{ $pickerFolderId === $folder->id ? 'bg-primary/8 font-semibold text-primary-text' : 'font-medium text-text hover:bg-surface-hover' }}">
+                    class="flex w-full items-center gap-2 rounded-[7px] {{ $folder->parent_id !== null ? 'ps-[25px]' : 'ps-[9px]' }} pe-[9px] py-[7px] text-left text-small {{ $pickerFolderId === $folder->id ? 'bg-primary/8 font-semibold text-primary-text' : 'font-medium text-text hover:bg-surface-hover' }}">
                 <x-bs-admin::icon name="ri-folder-3" class="size-[15px] shrink-0" />
                 <span class="flex-1 truncate">{{ $folder->name }}@if ($folder->parent_id !== null)<span class="sr-only">{{ __('media.lib.in_folder', ['name' => $folderNames[$folder->parent_id] ?? '']) }}</span>@endif</span>
-                <span class="text-[11px] {{ $pickerFolderId === $folder->id ? 'text-accent' : 'text-body-muted' }}">{{ $folder->media_count }}</span>
+                <span class="text-caption {{ $pickerFolderId === $folder->id ? 'text-primary-text' : 'text-text-muted' }}">{{ $folder->media_count }}</span>
             </button>
         @endforeach
         @can('media.folders')
@@ -41,18 +43,18 @@
                     <input type="text" wire:model.live.debounce.300ms="pickerNewFolderName" wire:keydown.enter="createPickerFolder"
                            placeholder="{{ __('media.picker_folder_name_placeholder') }}" x-init="$el.focus()"
                            class="field block w-full rounded-[7px] border border-border-strong bg-surface px-2 text-text placeholder:text-placeholder focus:border-primary-text">
-                    @error('pickerNewFolderName') <p class="text-[11px] text-admin-danger-text">{{ $message }}</p> @enderror
+                    @error('pickerNewFolderName') <p class="text-caption text-danger-text">{{ $message }}</p> @enderror
 
                     {{-- Slug preview /{slug}; the pencil opens it for hand-editing (freezes auto-derive). --}}
                     @if ($pickerNewFolderSlugEdited)
-                        <div class="flex items-center gap-1.5 text-[11px]">
+                        <div class="flex items-center gap-1.5 text-caption">
                             <x-bs-admin::icon name="ri-link" class="size-3 shrink-0 text-body-muted" />
                             <span class="text-body-muted">/</span>
                             <input type="text" wire:model.live.debounce.300ms="pickerNewFolderSlug"
                                    class="field field-row min-w-0 flex-1 rounded border border-border-strong bg-surface px-1.5 font-semibold text-primary-text focus:border-primary-text">
                         </div>
                     @elseif ($pickerNewFolderSlug !== '')
-                        <div class="flex min-w-0 items-center gap-1.5 text-[11px] text-body-muted">
+                        <div class="flex min-w-0 items-center gap-1.5 text-caption text-text-muted">
                             <x-bs-admin::icon name="ri-link" class="size-3 shrink-0" />
                             <span class="truncate font-semibold text-accent">/{{ $pickerNewFolderSlug }}</span>
                             <button type="button" wire:click="editPickerFolderSlug" title="{{ __('media.picker_folder_slug_edit') }}"
@@ -62,19 +64,19 @@
                         </div>
                     @endif
                     @if ($pickerNewFolderSlugFallback)
-                        <p class="text-[10.5px] leading-tight text-admin-warning-text">{{ __('media.picker_folder_slug_fallback') }}</p>
+                        <p class="text-caption leading-tight text-warning-text">{{ __('media.picker_folder_slug_fallback') }}</p>
                     @endif
 
                     <div class="flex gap-1">
                         <button type="button" wire:click="createPickerFolder"
-                                class="flex-1 rounded-[7px] bg-admin-primary px-2 py-1 text-[11.5px] font-semibold text-white">{{ __('media.picker_folder_create') }}</button>
+                                class="flex-1 rounded-[7px] bg-primary px-2 py-1 text-caption font-semibold text-white">{{ __('media.picker_folder_create') }}</button>
                         <button type="button" wire:click="$set('pickerNewFolderOpen', false)"
-                                class="rounded-[7px] border border-border-strong px-2 py-1 text-[11.5px] text-body-muted">{{ __('media.picker_cancel') }}</button>
+                                class="rounded-[7px] border border-border-strong px-2 py-1 text-caption text-text-muted">{{ __('media.picker_cancel') }}</button>
                     </div>
                 </div>
             @else
                 <button type="button" wire:click="$set('pickerNewFolderOpen', true)"
-                        class="mt-1.5 flex w-full items-center gap-2 rounded-[7px] border border-dashed border-placeholder bg-transparent px-[9px] py-2 text-[12.5px] text-body-muted hover:border-accent hover:text-accent">
+                        class="mt-1.5 flex w-full items-center gap-2 rounded-[7px] border border-dashed border-placeholder bg-transparent px-[9px] py-2 text-small text-text-muted hover:border-primary-text hover:text-primary-text">
                     <x-bs-admin::icon name="ri-add" class="size-[15px]" />{{ __('media.picker_new_folder') }}
                 </button>
             @endif
@@ -84,10 +86,10 @@
         @canany(['media.delete.own', 'media.delete.any'])
             <div class="mt-2 border-t border-border pt-2">
                 <button type="button" wire:click="openPickerTrash"
-                        class="flex w-full items-center gap-2 rounded-[7px] px-[9px] py-[7px] text-left text-[13px] {{ $pickerTrash ? 'bg-admin-danger/8 font-semibold text-admin-danger-text' : 'font-medium text-body-text hover:bg-surface-hover' }}">
+                        class="flex w-full items-center gap-2 rounded-[7px] px-[9px] py-[7px] text-left text-small {{ $pickerTrash ? 'bg-danger-base/8 font-semibold text-danger-text' : 'font-medium text-text hover:bg-surface-hover' }}">
                     <x-bs-admin::icon name="ri-delete-bin" class="size-[15px] shrink-0" />
                     <span class="flex-1 truncate">{{ __('media.picker_trash') }}</span>
-                    <span class="text-[11px] {{ $pickerTrash ? 'text-admin-danger-text' : 'text-body-muted' }}">{{ $mp['trashTotal'] }}</span>
+                    <span class="text-caption {{ $pickerTrash ? 'text-danger-text' : 'text-text-muted' }}">{{ $mp['trashTotal'] }}</span>
                 </button>
             </div>
         @endcanany
@@ -101,7 +103,7 @@
         <div class="flex shrink-0 flex-wrap items-center gap-[9px] border-b border-border px-4 py-3">
             @unless ($pickerTrash)
                 {{-- Folder picker on narrow screens (the sidebar rail is hidden <640px). --}}
-                <select wire:model.live="pickerFolderId" class="field cursor-pointer rounded-lg border border-border-strong bg-surface px-2.5 text-text min-[640px]:hidden" aria-label="{{ __('media.picker_folders') }}">
+                <select wire:model.live="pickerFolderId" class="field max-w-full cursor-pointer rounded-lg border border-border-strong bg-surface px-2.5 text-text min-[640px]:hidden" aria-label="{{ __('media.picker_folders') }}">
                     <option value="">{{ __('media.picker_all_images') }} ({{ $mp['total'] }})</option>
                     @foreach ($mp['folders'] as $folder)
                         <option value="{{ $folder->id }}">{{ $folder->parent_id !== null ? "\u{00A0}\u{00A0}\u{00A0}\u{00A0}" : '' }}{{ $folder->name }}{{ $folder->parent_id !== null ? __('media.lib.in_folder', ['name' => $folderNames[$folder->parent_id] ?? '']) : '' }} ({{ $folder->media_count }})</option>
@@ -149,11 +151,11 @@
             @else
                 @if (! $mp['page']->isEmpty() && auth()->user()?->can('media.purge'))
                     @if ($supportLocked)
-                        <span class="w-full text-[12.5px] text-text-muted" role="note">{{ __('admin.support.locked') }}</span>
+                        <span class="w-full text-small text-text-muted" role="note">{{ __('admin.support.locked') }}</span>
                     @endif
                     <button type="button"
                             @if ($supportLocked) aria-disabled="true" title="{{ __('admin.support.locked') }}" @else x-on:click="$bsConfirm({ icon: 'trash-danger', text: @js(__('media.picker_trash_empty_confirm')), confirm: @js(__('media.picker_trash_empty')), cancel: @js(__('media.picker_cancel')) }).then(ok => ok && $wire.emptyPickerTrash())" @endif
-                            class="aria-disabled:opacity-60 inline-flex items-center gap-1.5 rounded-lg border border-danger-base/25 bg-surface px-3 py-2 text-[12.5px] font-semibold text-danger-text">
+                            class="aria-disabled:opacity-60 inline-flex items-center gap-1.5 rounded-lg border border-danger-base/25 bg-surface px-3 py-2 text-small font-semibold text-danger-text">
                         <x-bs-admin::icon name="ri-delete-bin" class="size-3.5" />{{ __('media.picker_trash_empty') }}
                     </button>
                 @endif
@@ -172,36 +174,37 @@
 
         {{-- Bulk-selection bar. Trash mode swaps Move/Delete for Restore/Delete-permanently. --}}
         @if ($pickerSelected !== [])
-            <div class="flex shrink-0 items-center gap-2.5 border-b border-border {{ $pickerTrash ? 'bg-admin-danger/4' : 'bg-admin-primary/4' }} px-4 py-[9px]">
-                <span class="text-[12.5px] font-semibold {{ $pickerTrash ? 'text-admin-danger-text' : 'text-accent' }}">{{ __('media.picker_selected_count', ['count' => count($pickerSelected)]) }}</span>
-                <div class="ml-auto flex gap-1.5">
+            <div class="flex shrink-0 flex-wrap items-center gap-2.5 border-b border-border {{ $pickerTrash ? 'bg-danger-base/4' : 'bg-primary/4' }} px-4 py-[9px]">
+                <span class="text-small font-semibold {{ $pickerTrash ? 'text-danger-text' : 'text-primary-text' }}">{{ __('media.picker_selected_count', ['count' => count($pickerSelected)]) }}</span>
+                <div class="relative ml-auto flex flex-wrap justify-end gap-1.5">
                     @if ($pickerTrash)
                         @canany(['media.delete.own', 'media.delete.any'])
                             <button type="button" wire:click="restorePickerSelection"
-                                    class="inline-flex items-center gap-1.5 rounded-[7px] border border-admin-success/30 bg-surface px-[11px] py-1.5 text-xs font-medium text-admin-success-text">
+                                    class="inline-flex items-center gap-1.5 rounded-[7px] border border-success-base/30 bg-surface px-[11px] py-1.5 text-caption font-medium text-success-text">
                                 <x-bs-admin::icon name="ri-refresh" class="size-[13px]" />{{ __('media.picker_trash_restore') }}
                             </button>
                         @endcanany
                         @can('media.purge')
                             <button type="button"
                                     @if ($supportLocked) aria-disabled="true" title="{{ __('admin.support.locked') }}" @else x-on:click="$bsConfirm({ icon: 'trash-danger', text: @js(__('media.picker_trash_purge_confirm', ['count' => count($pickerSelected)])), confirm: @js(__('media.picker_trash_purge')), cancel: @js(__('media.picker_cancel')) }).then(ok => ok && $wire.purgePickerSelection())" @endif
-                                    class="aria-disabled:opacity-60 inline-flex items-center gap-1.5 rounded-[7px] border border-danger-base/25 bg-surface px-[11px] py-1.5 text-xs text-danger-text">
+                                    class="aria-disabled:opacity-60 inline-flex items-center gap-1.5 rounded-[7px] border border-danger-base/25 bg-surface px-[11px] py-1.5 text-caption text-danger-text">
                                 <x-bs-admin::icon name="ri-delete-bin" class="size-[13px]" />{{ __('media.picker_trash_purge') }}
                             </button>
                         @endcan
                     @else
                         @can('media.upload')
-                            <div class="relative" x-data="{ open: false }" x-on:click.outside="open = false">
+                            {{-- on a phone the menu hangs from the whole group: from this button it would leave the dialog on the left --}}
+                            <div class="relative max-[639.98px]:static" x-data="{ open: false }" x-on:click.outside="open = false">
                                 <button type="button" x-on:click="open = !open"
-                                        class="inline-flex items-center gap-1.5 rounded-[7px] border border-border-strong bg-surface px-[11px] py-1.5 text-xs text-body-text">
+                                        class="inline-flex items-center gap-1.5 rounded-[7px] border border-border-strong bg-surface px-[11px] py-1.5 text-caption text-text">
                                     <x-bs-admin::icon name="ri-folder-transfer" class="size-[13px]" />{{ __('media.picker_move') }}
                                 </button>
                                 <div class="absolute right-0 top-full z-10 mt-1 max-h-56 w-48 overflow-auto rounded-lg border border-border bg-surface py-1 shadow-card" x-show="open" x-cloak>
                                     <button type="button" wire:click="pickerBulkMove(null)" x-on:click="open = false"
-                                            class="block w-full px-3 py-1.5 text-left text-[12.5px] text-body-text hover:bg-surface-hover">{{ __('media.picker_move_root') }}</button>
+                                            class="block w-full px-3 py-1.5 text-left text-small text-text hover:bg-surface-hover">{{ __('media.picker_move_root') }}</button>
                                     @foreach ($mp['folders'] as $folder)
                                         <button type="button" wire:key="mp-move-{{ $folder->id }}" wire:click="pickerBulkMove({{ $folder->id }})" x-on:click="open = false"
-                                                class="block w-full truncate {{ $folder->parent_id !== null ? 'ps-7' : 'ps-3' }} pe-3 py-1.5 text-left text-[12.5px] text-text hover:bg-surface-hover">{{ $folder->name }}@if ($folder->parent_id !== null)<span class="sr-only">{{ __('media.lib.in_folder', ['name' => $folderNames[$folder->parent_id] ?? '']) }}</span>@endif</button>
+                                                class="block w-full truncate {{ $folder->parent_id !== null ? 'ps-7' : 'ps-3' }} pe-3 py-1.5 text-left text-small text-text hover:bg-surface-hover">{{ $folder->name }}@if ($folder->parent_id !== null)<span class="sr-only">{{ __('media.lib.in_folder', ['name' => $folderNames[$folder->parent_id] ?? '']) }}</span>@endif</button>
                                     @endforeach
                                 </div>
                             </div>
@@ -209,13 +212,13 @@
                         @canany(['media.delete.own', 'media.delete.any'])
                             <button type="button"
                                     x-on:click="$bsConfirm({ icon: 'trash', text: @js(__('media.picker_delete_confirm', ['count' => count($pickerSelected)])), confirm: @js(__('media.picker_delete')), cancel: @js(__('media.picker_cancel')) }).then(ok => ok && $wire.pickerBulkDelete())"
-                                    class="inline-flex items-center gap-1.5 rounded-[7px] border border-admin-danger/20 bg-surface px-[11px] py-1.5 text-xs text-admin-danger-text">
+                                    class="inline-flex items-center gap-1.5 rounded-[7px] border border-danger-base/20 bg-surface px-[11px] py-1.5 text-caption text-danger-text">
                                 <x-bs-admin::icon name="ri-delete-bin" class="size-[13px]" />{{ __('media.picker_delete') }}
                             </button>
                         @endcanany
                     @endif
                     <button type="button" wire:click="clearPickerSelection"
-                            class="rounded-[7px] border border-border-strong bg-surface px-[11px] py-1.5 text-xs text-body-muted">{{ __('media.picker_clear') }}</button>
+                            class="rounded-[7px] border border-border-strong bg-surface px-[11px] py-1.5 text-caption text-text-muted">{{ __('media.picker_clear') }}</button>
                 </div>
             </div>
         @endif
@@ -225,31 +228,34 @@
             @if ($mp['page']->isEmpty())
                 <div class="px-5 py-[50px] text-center text-placeholder">
                     <x-bs-admin::icon name="{{ $pickerTrash ? 'ri-delete-bin' : 'ri-image-2' }}" class="mx-auto size-10" />
-                    <div class="mt-2.5 text-[13.5px] text-body-muted">{{ $pickerTrash ? __('media.picker_trash_empty_state') : __('media.picker_empty') }}</div>
+                    <div class="mt-2.5 text-body text-text-muted">{{ $pickerTrash ? __('media.picker_trash_empty_state') : __('media.picker_empty') }}</div>
                 </div>
             @elseif ($pickerView === 'grid')
-                <div class="grid grid-cols-[repeat(auto-fill,minmax(118px,1fr))] gap-3">
+                {{-- The «Chi tiết» buttons lie over their tiles from a layer beside the listbox: an option may hold no control. --}}
+                <div wire:key="mp-grid" x-data="bsPickList" x-on:focusin="focusin($event)" x-on:focusout="focusout($event)" x-on:keydown="keydown($event)" class="relative">
+                <div role="listbox" aria-multiselectable="{{ $multi }}" aria-label="{{ __('media.picker_grid_label') }}"
+                     class="grid grid-cols-[repeat(auto-fill,minmax(118px,1fr))] gap-3">
                     @foreach ($mp['page'] as $m)
                         @php($picked = in_array($m->id, $pickedIds ?? [], true))
                         @php($selected = in_array($m->id, $pickerSelected, true))
-                        {{-- The tile is a real button (Enter and Space pick it, a keyboard reaches it); the ⓘ detail
-                             button and the manage-mode check sit beside it in the same square, never inside it. --}}
-                        <div wire:key="mp-item-{{ $m->id }}" @class(['relative aspect-square', 'pointer-events-none opacity-60' => $picked])>
-                            <button type="button" wire:click="{{ $manage ? "openPickerDetail('{$m->ulid}')" : "togglePickerItem({$m->id})" }}" title="{{ $m->original_filename }}"
-                                    @unless ($manage) aria-pressed="{{ $selected ? 'true' : 'false' }}" @endunless @disabled($picked)
-                                    class="absolute inset-0 cursor-pointer overflow-hidden rounded-[11px] border border-border bg-surface-hover">
+                        {{-- The square is the listbox option (a click, Enter or Space picks it; bsPickList moves between
+                             options). --}}
+                        <div wire:key="mp-item-{{ $m->id }}" @class(['relative aspect-square cursor-pointer rounded-[11px]', 'pointer-events-none opacity-60' => $picked])
+                             role="option" aria-selected="{{ $selected ? 'true' : 'false' }}" aria-label="{{ $m->original_filename }}" data-mpid="{{ $m->ulid }}" tabindex="{{ $loop->first ? '0' : '-1' }}" title="{{ $m->original_filename }}"
+                             @if ($picked) aria-disabled="true" @else wire:click="{{ $manage ? "openPickerDetail('{$m->ulid}')" : "togglePickerItem({$m->id})" }}" @endif>
+                            <div class="absolute inset-0 overflow-hidden rounded-[11px] border border-border bg-surface-hover">
                             @if (str_starts_with($m->mime, 'image/'))
                                 <img src="{{ $mp['urls']->url($m->storage_key, 320) }}" alt="{{ $m->original_filename }}" loading="lazy"
                                      class="absolute inset-0 size-full object-cover"
                                      onerror="this.style.display='none'; this.nextElementSibling.style.display='flex'">
-                                <span class="absolute inset-0 items-center justify-center p-1 text-center text-[10px] leading-tight text-body-muted" style="display:none">{{ $m->original_filename }}</span>
+                                <span class="absolute inset-0 items-center justify-center p-1 text-center text-caption leading-tight text-text-muted" style="display:none">{{ $m->original_filename }}</span>
                             @else
                                 @php([$glyph, $glyphColor] = $fileGlyph($m->mime))
                                 <span class="absolute inset-0 flex items-center justify-center" style="background: {{ $glyphColor }}14;">
                                     <x-bs-admin::icon :name="$glyph" class="size-[34px]" style="color: {{ $glyphColor }}" />
                                 </span>
                             @endif
-                            <span class="absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/55 to-transparent px-2 pb-1.5 pt-3.5 text-left text-[10px] text-white">{{ $m->original_filename }}</span>
+                            <span class="absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/55 to-transparent px-2 pb-1.5 pt-3.5 text-left text-caption text-white">{{ $m->original_filename }}</span>
                             {{-- Selected = primary tint wash + a filled check badge that reads clearly on any
                                  image; unselected = a subtle ring that darkens on hover (touch-friendly). --}}
                             @if ($selected)
@@ -261,17 +267,7 @@
                                 <span class="pointer-events-none absolute inset-0 rounded-[11px] bg-admin-primary/10"></span>
                                 <span class="pointer-events-none absolute inset-0 rounded-[11px] ring-2 ring-inset ring-admin-primary/60"></span>
                             @endif
-                            </button>
-                            {{-- ⓘ only in the picker (manage-mode tile click already opens detail; trash hides it). --}}
-                            @unless ($pickerTrash || $manage)
-                                <button type="button" wire:click.stop="openPickerDetail('{{ $m->ulid }}')" title="{{ __('media.picker_detail') }}"
-                                        aria-label="{{ __('media.picker_detail') }}"
-                                        class="group absolute start-[3px] top-[3px] grid size-control any-pointer-coarse:size-hit place-items-center">
-                                    <span class="grid size-[calc(1.375rem+var(--user-text-boost))] place-items-center rounded-md bg-black/30 text-white transition-colors group-hover:bg-black/50">
-                                        <x-bs-admin::icon name="ri-information" class="size-3.5" />
-                                    </span>
-                                </button>
-                            @endunless
+                            </div>
                             @php($checkClass = 'absolute right-[7px] top-[7px] flex size-[22px] items-center justify-center rounded-full border-2 transition-transform '.($selected || $picked ? 'scale-110 border-white bg-admin-primary text-white shadow-md' : 'border-white bg-black/25 text-white/0'))
                             @if ($manage)
                                 {{-- Manage mode: the checkbox is the SELECT affordance (tile click = detail). --}}
@@ -284,31 +280,50 @@
                         </div>
                     @endforeach
                 </div>
+                    {{-- ⓘ only in the picker (manage-mode tile click already opens detail; trash hides it). The same grid as
+                         the tiles, so each button keeps its corner. --}}
+                    @unless ($pickerTrash || $manage)
+                        <div class="pointer-events-none absolute inset-0 grid grid-cols-[repeat(auto-fill,minmax(118px,1fr))] content-start gap-3">
+                            @foreach ($mp['page'] as $m)
+                                <div wire:key="mp-info-{{ $m->id }}" @class(['relative aspect-square', 'opacity-60' => in_array($m->id, $pickedIds ?? [], true)])>
+                                    <button type="button" wire:click.stop="openPickerDetail('{{ $m->ulid }}')" data-mp-of="{{ $m->ulid }}" title="{{ __('media.picker_detail') }}" tabindex="{{ $loop->first ? '0' : '-1' }}"
+                                            aria-label="{{ __('media.picker_detail') }}"
+                                            class="group pointer-events-auto absolute start-[3px] top-[3px] grid size-control any-pointer-coarse:size-hit place-items-center">
+                                        <span class="grid size-[calc(1.375rem+var(--user-text-boost))] place-items-center rounded-md bg-black/30 text-white transition-colors group-hover:bg-black/50">
+                                            <x-bs-admin::icon name="ri-information" class="size-3.5" />
+                                        </span>
+                                    </button>
+                                </div>
+                            @endforeach
+                        </div>
+                    @endunless
+                </div>
             @else
-                <div class="flex flex-col gap-0.5">
-                    <div class="flex items-center gap-3 px-2.5 py-[7px] text-[11px] font-semibold uppercase tracking-[.03em] text-body-muted">
-                        <span class="w-[22px]"></span><span class="w-[42px]"></span>
-                        <span class="flex-1">{{ __('media.picker_col_name') }}</span>
-                        <span class="w-[100px]">{{ __('media.picker_col_dims') }}</span>
-                        <span class="w-[70px]">{{ __('media.picker_col_size') }}</span>
-                        <span class="w-[52px]">{{ __('media.picker_col_type') }}</span>
+                <div class="mp-rows flex flex-col gap-0.5">
+                    <div class="flex items-center gap-3 px-2.5 py-[7px] text-caption font-semibold uppercase tracking-[.03em] text-text-muted">
+                        <span class="w-[22px] shrink-0"></span><span class="w-[42px] shrink-0"></span>
+                        <span class="min-w-0 flex-1">{{ __('media.picker_col_name') }}</span>
+                        <span class="mp-more-col w-[calc(100px+var(--user-text-boost)*6)] shrink-0 max-[599.98px]:hidden">{{ __('media.picker_col_dims') }}</span>
+                        <span class="mp-more-col w-[calc(70px+var(--user-text-boost)*2)] shrink-0">{{ __('media.picker_col_size') }}</span>
+                        <span class="w-[calc(52px+var(--user-text-boost)*4)] shrink-0 max-[599.98px]:hidden">{{ __('media.picker_col_type') }}</span>
+                        <span class="w-control-row shrink-0"></span>{{-- above the ⓘ's place, so each title stands over its column --}}
                     </div>
+                    <div wire:key="mp-list" x-data="bsPickList" x-on:focusin="focusin($event)" x-on:focusout="focusout($event)" x-on:keydown="keydown($event)" class="relative">
+                    <div role="listbox" aria-multiselectable="{{ $multi }}" aria-label="{{ __('media.picker_list_label') }}" class="flex flex-col gap-0.5">
                     @foreach ($mp['page'] as $m)
                         @php($picked = in_array($m->id, $pickedIds ?? [], true))
                         @php($selected = in_array($m->id, $pickerSelected, true))
                         @php($viewing = ($pickerDetailUlid ?? null) === $m->ulid)
-                        {{-- As the tile: the row's name part is the button; the manage-mode check and ⓘ sit beside it. --}}
                         <div wire:key="mp-row-{{ $m->id }}"
-                                @class(['flex items-center gap-3 rounded-[9px] px-2.5 py-2 text-left', 'bg-primary/10 shadow-[inset_3px_0_0_var(--color-primary)]' => $selected, 'bg-primary/5 shadow-[inset_2px_0_0_var(--color-primary)]' => $viewing && ! $selected, 'hover:bg-surface-hover' => ! $selected && ! $viewing, 'pointer-events-none opacity-60' => $picked])>
+                                role="option" aria-selected="{{ $selected ? 'true' : 'false' }}" aria-label="{{ $m->original_filename }}" data-mpid="{{ $m->ulid }}" tabindex="{{ $loop->first ? '0' : '-1' }}"
+                                @if ($picked) aria-disabled="true" @else wire:click="{{ $manage ? "openPickerDetail('{$m->ulid}')" : "togglePickerItem({$m->id})" }}" @endif
+                                @class(['flex cursor-pointer items-center gap-3 rounded-[9px] px-2.5 py-2 text-left', 'bg-primary/10 shadow-[inset_3px_0_0_var(--color-primary)]' => $selected, 'bg-primary/5 shadow-[inset_2px_0_0_var(--color-primary)]' => $viewing && ! $selected, 'hover:bg-surface-hover' => ! $selected && ! $viewing, 'pointer-events-none opacity-60' => $picked])>
                             @php($rowCheckClass = 'flex size-[22px] shrink-0 items-center justify-center rounded-md border-[1.5px] '.($selected || $picked ? 'border-admin-primary bg-admin-primary text-white' : 'border-placeholder bg-surface text-transparent'))
                             @if ($manage)
                                 <button type="button" wire:click.stop="togglePickerItem({{ $m->id }})" class="{{ $rowCheckClass }}">
                                     <x-bs-admin::icon name="ri-check" class="size-3" />
                                 </button>
                             @endif
-                            <button type="button" wire:click="{{ $manage ? "openPickerDetail('{$m->ulid}')" : "togglePickerItem({$m->id})" }}"
-                                    @unless ($manage) aria-pressed="{{ $selected ? 'true' : 'false' }}" @endunless @disabled($picked)
-                                    class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left">
                             @unless ($manage)
                                 <span class="{{ $rowCheckClass }}"><x-bs-admin::icon name="ri-check" class="size-3" /></span>
                             @endunless
@@ -322,21 +337,32 @@
                                     </span>
                                 @endif
                             </span>
-                            <span class="min-w-0 flex-1 truncate text-[13px] text-body-text">{{ $m->original_filename }}</span>
-                            <span class="w-[100px] text-[12.5px] text-body-muted">{{ $m->width !== null ? $m->width.' × '.$m->height : '—' }}</span>
-                            <span class="w-[70px] text-[12.5px] text-text-muted">{{ \App\Modules\Shared\Support\Bytes::size((int) $m->size) }}</span>
-                            <span class="w-[52px]"><span class="rounded-[5px] bg-admin-primary/8 px-[7px] py-0.5 text-[10px] font-semibold uppercase text-accent">{{ $m->extLabel() }}</span></span>
-                            </button>
-                            @unless ($pickerTrash)
-                                <button type="button" wire:click.stop="openPickerDetail('{{ $m->ulid }}')" title="{{ __('media.picker_detail') }}"
-                                        class="hit-area flex size-control-row shrink-0 items-center justify-center rounded text-text-muted hover:text-primary-text">
-                                    <x-bs-admin::icon name="ri-information" class="size-4" />
-                                </button>
-                            @else
-                                <span class="w-control-row shrink-0"></span>
-                            @endunless
+                            {{-- in a narrow list at a larger text size, file size and dimensions move under the name (admin-upload.css) --}}
+                            <span class="min-w-0 flex-1 text-small text-text"><span class="block truncate">{{ $m->original_filename }}</span><span class="mp-more-sub truncate text-caption text-text-muted">{{ \App\Modules\Shared\Support\Bytes::size((int) $m->size) }}@if ($m->width !== null)<span class="max-[599.98px]:hidden"> · {{ $m->width }} × {{ $m->height }}</span>@endif</span></span>
+                            <span class="mp-more-col w-[calc(100px+var(--user-text-boost)*6)] shrink-0 whitespace-nowrap text-small max-[599.98px]:hidden text-text-muted">{{ $m->width !== null ? $m->width.' × '.$m->height : '—' }}</span>
+                            <span class="mp-more-col w-[calc(70px+var(--user-text-boost)*2)] shrink-0 whitespace-nowrap text-small text-text-muted">{{ \App\Modules\Shared\Support\Bytes::size((int) $m->size) }}</span>
+                            <span class="w-[calc(52px+var(--user-text-boost)*4)] shrink-0 whitespace-nowrap max-[599.98px]:hidden"><span class="rounded-[5px] bg-primary/8 px-[7px] py-0.5 text-caption font-semibold uppercase text-primary-text">{{ $m->extLabel() }}</span></span>
+                            {{-- the ⓘ's place (none in the Trash): the button itself is in the layer beside the listbox --}}
+                            <span class="size-control-row shrink-0"></span>
                         </div>
                     @endforeach
+                    </div>
+                        {{-- As the grid's: beside the listbox, one equal share per row. Every cell of a row stays on one
+                             line, so all rows are equally high and each button is on its own row. --}}
+                        @unless ($pickerTrash)
+                            <div class="pointer-events-none absolute inset-0 flex flex-col gap-0.5">
+                                @foreach ($mp['page'] as $m)
+                                    <div wire:key="mp-info-{{ $m->id }}" @class(['flex flex-1 items-center justify-end px-2.5', 'opacity-60' => in_array($m->id, $pickedIds ?? [], true)])>
+                                        <button type="button" wire:click.stop="openPickerDetail('{{ $m->ulid }}')" data-mp-of="{{ $m->ulid }}" title="{{ __('media.picker_detail') }}" tabindex="{{ $loop->first ? '0' : '-1' }}"
+                                                aria-label="{{ __('media.picker_detail') }}"
+                                                class="hit-area pointer-events-auto flex size-control-row shrink-0 items-center justify-center rounded text-text-muted hover:text-primary-text">
+                                            <x-bs-admin::icon name="ri-information" class="size-4" />
+                                        </button>
+                                    </div>
+                                @endforeach
+                            </div>
+                        @endunless
+                    </div>
                 </div>
             @endif
         </div>
@@ -344,13 +370,13 @@
         {{-- Server-side pager --}}
         @if ($mp['page']->lastPage() > 1)
             <div class="flex shrink-0 items-center justify-end gap-2 border-t border-border px-4 py-2">
-                <span class="text-xs text-body-muted">{{ __('media.picker_page_of', ['page' => $mp['page']->currentPage(), 'pages' => $mp['page']->lastPage()]) }}</span>
-                <button type="button" wire:click="pickerPrev" @disabled($mp['page']->onFirstPage()) title="{{ __('media.picker_prev') }}"
-                        class="pager-link border border-border-strong text-text-muted disabled:opacity-40">
+                <span class="text-caption text-text-muted">{{ __('media.picker_page_of', ['page' => $mp['page']->currentPage(), 'pages' => $mp['page']->lastPage()]) }}</span>
+                <button type="button" wire:click="pickerPrev" aria-disabled="{{ $mp['page']->onFirstPage() ? 'true' : 'false' }}" title="{{ __('media.picker_prev') }}"
+                        class="pager-link border border-border-strong text-text-muted aria-disabled:opacity-40">
                     <x-bs-admin::icon name="chevron-left" class="size-3.5" />
                 </button>
-                <button type="button" wire:click="pickerNext" @disabled(! $mp['page']->hasMorePages()) title="{{ __('media.picker_next') }}"
-                        class="pager-link border border-border-strong text-text-muted disabled:opacity-40">
+                <button type="button" wire:click="pickerNext" aria-disabled="{{ $mp['page']->hasMorePages() ? 'false' : 'true' }}" title="{{ __('media.picker_next') }}"
+                        class="pager-link border border-border-strong text-text-muted aria-disabled:opacity-40">
                     <x-bs-admin::icon name="chevron-right" class="size-3.5" />
                 </button>
             </div>

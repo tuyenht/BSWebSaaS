@@ -23,6 +23,10 @@
 | morning summary. 0 or blank = never. Nothing is refused: the codes share the outbox of the sign-in codes and
 | password links of every website, so someone should look.
 |
+| trial_ad — the platform's ad block on free-trial websites, from the trial's ad day on. enabled is its
+| switch; url is where its button leads, a full http(s) address (anything else = no block). Blank = the
+| sign-up page of the sign-up host while sign-up is open, else no block.
+|
 | posts_per_ip_per_minute — how many sign-up form posts (any step) one network address may send in a
 | minute, counted before the bot check: what keeps a flood off Cloudflare and off the code checks.
 |
@@ -36,7 +40,9 @@
 |
 | support_phone, support_url — «Gọi hỗ trợ» and «Gửi yêu cầu hỗ trợ» on the page that says a new
 | website could not be made yet (step 4c). support_url must be a full http(s) address and the phone
-| must hold digits; blank or anything else = that link is not shown.
+| must hold digits; blank or anything else = that link is not shown there. The phone is also what
+| «gọi hỗ trợ» calls in the messages of steps 1 and 2 about the bot check and the network's hourly
+| limit; with none, those words stay, without a link.
 */
 
 return [
@@ -62,5 +68,10 @@ return [
     'support_phone' => env('SIGNUP_SUPPORT_PHONE') ?: null,
 
     'support_url' => env('SIGNUP_SUPPORT_URL') ?: null,
+
+    'trial_ad' => [
+        'enabled' => (bool) env('SIGNUP_TRIAL_AD_ENABLED', true),
+        'url' => env('SIGNUP_TRIAL_AD_URL') ?: null,
+    ],
 
 ];

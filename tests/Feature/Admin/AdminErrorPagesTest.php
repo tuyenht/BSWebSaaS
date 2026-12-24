@@ -7,6 +7,7 @@ use App\Modules\Admin\Http\Middleware\RequireConsoleAuthenticator;
 use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
 use App\Modules\Admin\Http\Middleware\ResumePausedSite;
 use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
+use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
@@ -610,9 +611,9 @@ it('leaves a place on the sign-in for the one-time «text cleared» notice, read
 });
 
 it('shows a step\'s confirmation in that box over the «text cleared» notice when both arrive', function (): void {
-    // a password reset finished in this tab after «Xoá và thoát»: the box says the reset worked (the
-    // flag is still read and dropped, so the cleared-text words do not come back later)
-    $done = __('auth.reset_done');
+    // an e-mail address confirmed in this tab after «Xoá và thoát»: the box says the address is confirmed
+    // (the flag is still read and dropped, so the cleared-text words do not come back later)
+    $done = __('auth.email_verified');
     $this->withSession(['status' => $done])->get('http://a.test/admin/login')->assertOk()
         ->assertSee('style="margin-bottom:14px" x-data="bsWiped" x-show="on || true" wire:ignore.self>'.e($done).'</div>', false)
         ->assertDontSee(e(__('errors.warn.wiped')), false);
@@ -858,3 +859,28 @@ it('opens the platform sign-in straight from the ended-session dialog', function
         ->assertRedirect(route('platform.login'))
         ->assertSessionHas('url.intended', $platform.'/tenants');
 });
+
+it('offers the upgrade on a section outside the plan only while the platform invites upgrades', function (array $permissions, bool $maySee): void {
+    config(['support.mailbox' => 'help@example.test']);
+    app(UpgradeInvitation::class)->set(true);
+    $member = errorMember($maySee ? 'manager' : 'editor', $permissions);
+    errorMember('site-boss', ['settings.manage']);
+
+    $html = (string) $this->actingAs($member)->get('http://a.test/admin/_fault/shop')->assertForbidden()->getContent();
+    app(UpgradeInvitation::class)->set(false);
+
+    expect($html)->toContain('data-te-page="lock"', e(__('errors.lock.up_title', ['module' => 'Sản phẩm'])), e(__('errors.lock.benefit_catalog')))
+        ->not->toContain(e(__('errors.lock.line')))
+        ->and(str_contains($html, e(__('admin.plan_lock.cta'))))->toBe($maySee)
+        ->and(str_contains($html, 'href="mailto:help@example.test"'))->toBe($maySee)
+        ->and(str_contains($html, 'data-te-why'))->toBe(! $maySee)
+        // whoever may not see the plan reads which roles can
+        ->and(str_contains($html, 'site-boss'))->toBe(! $maySee);
+
+    $off = (string) $this->actingAs($member)->get('http://a.test/admin/_fault/shop')->assertForbidden()->getContent();
+    expect($off)->toContain(e(__('errors.lock.title', ['module' => 'Sản phẩm'])), e(__('errors.lock.line')))
+        ->not->toContain(e(__('admin.plan_lock.cta')))->not->toContain('data-te-why');
+})->with([
+    'may see the plan' => [['settings.manage'], true],
+    'may not' => [['entries.view'], false],
+]);

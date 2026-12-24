@@ -11,6 +11,7 @@ use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Models\Role;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Models\Site;
@@ -71,9 +72,10 @@ final readonly class SupportSignInController
         // here, before this one starts, so each end row carries the code of the session it ends.
         $this->signIn->endOthers($staff, $link['session_ulid']);
         // The entered row is what the console lists and ends, and what the next enter ends: no row,
-        // no session. The row and the owners' notices share one savepoint, so a failure in either
-        // leaves no row behind (the request's own transaction still commits: the router turns the
-        // error into a response first), and the browser is signed out again before the error goes on.
+        // no session. A failure here signs the browser out again before the error goes on, and the
+        // error page the router makes of it takes the request's transaction back: this row, and the end
+        // rows above, so the staff member's other sessions stay open. A fault after this controller
+        // does the same (UndoSignInOnRollback).
         try {
             Auth::login($member);
             $request->session()->regenerate();
@@ -153,7 +155,12 @@ final readonly class SupportSignInController
             : redirect()->route('admin.login')->withErrors(['email' => __('admin.support.link_invalid')]);
     }
 
-    /** Every owner of the website hears of it — in the bell and by mail (a locked notice). */
+    /**
+     * Every owner of the website hears of it — in the bell and by mail (a locked notice). Queued before
+     * the commit, unlike other mail about a written row: a notice that cannot be queued must stop the
+     * session from opening. Should the request fail after this, they are told of a sign-in
+     * that did not last.
+     */
     private function tellOwners(User $staff, User $member, string $reason): void
     {
         try {
@@ -165,7 +172,8 @@ final readonly class SupportSignInController
         $at = app(SiteTime::class)->now()->format('d/m/Y H:i');
         foreach ($owners as $owner) {
             $owner->notify((new SupportSignInNotification(
-                SupportSession::staffLabel($staff),
+                // '' when the account has no name: the notice then says «support staff» in the language it is read in
+                trim(Cast::string($staff->getAttribute('name'))),
                 SupportSession::labelOf($member),
                 $reason,
                 $at,

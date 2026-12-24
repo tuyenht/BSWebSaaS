@@ -26,13 +26,17 @@ final class AuditCatalog
             'auth.password.reset', 'auth.password.forgot_throttled', 'auth.password.reset_send_failed',
             'auth.password.changed', 'auth.session.signed_out', 'auth.2fa.enabled', 'auth.2fa.disabled', 'auth.2fa.recovery_regenerated', 'auth.2fa.moved', 'auth.2fa.locked', 'auth.passkey.added', 'auth.passkey.renamed', 'auth.passkey.removed', 'auth.social.linked', 'auth.social.notice_failed', 'auth.social.unlinked', 'auth.social.facebook_deletion',
             'identity.email.changed', 'identity.email.change_locked', 'identity.email.code_throttled', 'identity.email.code_send_failed',
-            'identity.email.notice_failed', 'signup.code.send_failed',
+            'identity.email.notice_failed', 'identity.email.reversed', 'identity.email.given_back', 'signup.code.send_failed',
         ],
         'members' => [
             'rbac.role.assigned', 'rbac.role.revoked', 'rbac.role.created', 'rbac.role.updated', 'rbac.role.deleted', 'rbac.role.restored', 'rbac.role.purged',
             'rbac.invitation.sent', 'rbac.invitation.accepted', 'rbac.invitation.revoked', 'rbac.invitation.send_failed',
             'cms.category_scopes.changed', 'cms.category_scopes.cleared', 'cms.category_scopes.invited', 'identity.profile.updated',
             'rbac.owner.recovered',
+        ],
+        'platform_staff' => [
+            'platform.staff.invited', 'platform.staff.invitation_resent', 'platform.staff.invitation_revoked', 'platform.staff.invitation_send_failed',
+            'platform.staff.joined', 'platform.staff.role_changed', 'platform.staff.removed',
         ],
         'content' => [
             'entries.status.changed', 'entries.change.applied', 'entries.change.discarded', 'entries.change.folded',
@@ -43,7 +47,7 @@ final class AuditCatalog
             'cms.content_block.deleted', 'forms.lead.erased', 'forms.leads.exported', 'forms.leads.export_finished',
             'forms.lead.trashed', 'forms.lead.restored', 'forms.leads.trash_purged',
             'forms.leads.retention_changed', 'forms.leads.retention_purged', 'forms.leads.spam_purged',
-            'forms.lead.file_downloaded', 'forms.lead_files.swept', 'forms.lead_files.reconciled',
+            'forms.lead.file_downloaded', 'forms.lead.file_deleted', 'forms.lead_files.swept', 'forms.lead_files.reconciled',
             'media.file.replaced', 'import.run.finished',
             'forms.form.saved', 'forms.form.status', 'forms.form.deleted', 'forms.form.delete_failed',
             'cms.page.moved', 'content_pack.applied', 'content_pack.media_applied',
@@ -51,7 +55,7 @@ final class AuditCatalog
         'menus' => [
             'cms.menu.saved', 'cms.menu.assigned', 'cms.menu.followed', 'cms.menu.deleted', 'cms.menu_item.saved', 'cms.menu_item.moved',
             'cms.menu_item.deleted', 'cms.menu_item.restored', 'cms.taxonomy.created', 'cms.taxonomy.updated', 'cms.taxonomy.moved',
-            'cms.taxonomy.deleted',
+            'cms.taxonomy.deleted', 'cms.legal_documents.section_opened',
             'cms.menu.duplicated', 'cms.menu.draft_saved', 'cms.menu.auto_add', 'cms.menu_item.duplicated', 'cms.menu_item.auto_added', 'cms.tag.created',
         ],
         'domains' => [
@@ -73,7 +77,7 @@ final class AuditCatalog
         ],
         'new_site' => ['provisioning.site.provisioned', 'provisioning.site.limit_overridden', 'provisioning.site.owner_invite_failed'],
         'support' => ['support.session.issued', 'support.session.entered', 'support.session.ended', 'support.session.notice_failed'],
-        'settings' => ['settings.support_access.changed', 'settings.locales.changed', 'settings.locales.default_changed', 'settings.maintenance.on', 'settings.maintenance.off', 'settings.embed_code.on', 'settings.embed_code.off', 'settings.embed_code.changed', 'settings.admin_ip.on', 'settings.admin_ip.off', 'settings.admin_ip.changed', 'settings.integrations.changed', 'settings.integrations.help_requested', 'settings.consent_policy_page.changed', 'platform.security.turnstile_login', 'platform.oauth_social.status', 'platform.oauth_social.keys', 'platform.oauth_social.switch', 'platform.oauth_social.disconnected', 'audit.month_deleted', 'audit.months_pruned', 'audit.exported', 'audit.export_finished', 'activity.exported', 'activity.export_finished',
+        'settings' => ['settings.support_access.changed', 'settings.passkey_first.changed', 'settings.locales.changed', 'settings.locales.default_changed', 'settings.maintenance.on', 'settings.maintenance.off', 'settings.embed_code.on', 'settings.embed_code.off', 'settings.embed_code.changed', 'settings.admin_ip.on', 'settings.admin_ip.off', 'settings.admin_ip.changed', 'settings.integrations.changed', 'settings.integrations.help_requested', 'settings.consent_policy_page.changed', 'platform.security.turnstile_login', 'platform.security.passkey_first', 'platform.oauth_social.status', 'platform.oauth_social.keys', 'platform.oauth_social.switch', 'platform.oauth_social.disconnected', 'audit.month_deleted', 'audit.months_pruned', 'audit.exported', 'audit.export_finished', 'activity.exported', 'activity.export_finished',
             'cms.redirect.external_added', 'cms.redirect.external_changed', 'cms.redirect.external_trashed', 'cms.redirect.external_restored', 'cms.redirect.external_purged'],
     ];
 
@@ -145,6 +149,7 @@ final class AuditCatalog
         'forms.leads.retention_purged' => [],
         'forms.leads.spam_purged' => [],
         'forms.lead.file_downloaded' => [],
+        'forms.lead.file_deleted' => [],
         'forms.form.saved' => [],
         'forms.form.status' => [],
         'forms.form.deleted' => [],
@@ -172,6 +177,7 @@ final class AuditCatalog
         'cms.taxonomy.updated' => [],
         'cms.taxonomy.moved' => [],
         'cms.taxonomy.deleted' => [],
+        'cms.legal_documents.section_opened' => [],
         'tenancy.domain.attached' => ['hostnames'],
         'tenancy.domain.verified' => ['hostname'],
         'tenancy.domain.primary_changed' => ['hostname'],
@@ -191,6 +197,7 @@ final class AuditCatalog
         'support.session.entered' => ['reason', 'minutes'],
         'support.session.ended' => ['why'],
         'settings.support_access.changed' => [],
+        'settings.passkey_first.changed' => [],
         'settings.locales.changed' => [],
         'settings.locales.default_changed' => [],
         'settings.maintenance.on' => [],
@@ -233,11 +240,21 @@ final class AuditCatalog
         'auth.password.forgot_throttled',
         'auth.password.reset_send_failed',
         'auth.social.facebook_deletion',
+        // who works for the platform: never a website's business
+        'platform.staff.invited',
+        'platform.staff.invitation_resent',
+        'platform.staff.invitation_revoked',
+        'platform.staff.invitation_send_failed',
+        'platform.staff.joined',
+        'platform.staff.role_changed',
+        'platform.staff.removed',
         'auth.social.notice_failed',
         'identity.email.change_locked',
         'identity.email.code_throttled',
         'identity.email.code_send_failed',
         'identity.email.notice_failed',
+        'identity.email.reversed',
+        'identity.email.given_back',
         'signup.code.send_failed',
         'rbac.invitation.send_failed',
         'forms.lead_files.swept',
@@ -247,6 +264,7 @@ final class AuditCatalog
         'provisioning.site.owner_invite_failed',
         'support.session.notice_failed',
         'platform.security.turnstile_login',
+        'platform.security.passkey_first',
         'platform.oauth_social.status',
         'platform.oauth_social.keys',
         'platform.oauth_social.switch',
@@ -266,7 +284,6 @@ final class AuditCatalog
      * @var list<string>
      */
     public const array SITE_HIDDEN_UNNAMED = [
-        'identity.email.reversed',    // nobody can press the undo yet: its sentence comes with its page
         'tenancy.plan.discarded', 'platform.ai.writing_guide.set', 'platform.ai.writing_guide.cleared', 'content.entry_authors_filled', 'rbac.owner.recovered_notice_failed',
         'auth.2fa.disabled_notice_failed', 'auth.2fa.enabled_notice_failed', 'auth.2fa.moved_notice_failed', 'auth.2fa.passkey_added_notice_failed', 'auth.2fa.passkey_removed_notice_failed',
         'billing.account.created', 'billing.account.updated', 'billing.ai_costing.set', 'billing.attention_item.resolved', 'billing.catalog_defaults.filled', 'billing.cost.recorded',
@@ -274,6 +291,7 @@ final class AuditCatalog
         'billing.discount.cancelled', 'billing.discount.scheduled',
         'billing.invoice.adjustment_requested', 'billing.invoice.buyer_corrected', 'billing.invoice.buyer_unreadable', 'billing.invoice.corrected', 'billing.invoice.failed', 'billing.invoice.issued', 'billing.invoice.lookup_filled', 'billing.invoice.replacement_requested', 'billing.invoice.requested', 'billing.invoice.retried', 'billing.invoice.withdrawn',
         'billing.item.created', 'billing.item.text_approved', 'billing.item.text_saved', 'billing.item.updated', 'billing.plan.composition_saved', 'billing.price.cancelled', 'billing.price.scheduled', 'billing.price_tiers.filled', 'billing.site.values_kept',
+        'billing.promotion.account_removed', 'billing.promotion.accounts_added', 'billing.promotion.approved', 'billing.promotion.created', 'billing.promotion.rejected', 'billing.promotion.stopped', 'billing.promotion.submitted', 'billing.promotion.updated',
         'billing.subscription.cancel_at_period_end', 'billing.subscription.changed', 'billing.subscription.changed_now', 'billing.subscription.end_promised', 'billing.subscription.end_withdrawn', 'billing.subscription.ended', 'billing.subscription.expired', 'billing.subscription.expired_unpaid', 'billing.subscription.next_set', 'billing.subscription.past_due', 'billing.subscription.renewal_paid', 'billing.subscription.renewed', 'billing.transfer_account.set',
     ];
 
