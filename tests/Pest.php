@@ -106,6 +106,9 @@ function seedTenancy(): void
 {
     $admin = DB::connection('pgsql_admin');
     $admin->statement('truncate tenant_probes, domains, sites, tenants restart identity cascade');
+    // The trail names a record by its number and no foreign key ties it to a website, while the numbers
+    // restart: a line an earlier test left would be read as this test's own.
+    $admin->statement('truncate audit_logs');
     // A removed website's code stays reserved (never issued again); truncate removes none, but a test
     // that deleted site A or B would otherwise keep its code from the next seed.
     $admin->table('reserved_site_codes')->where('reason', 'deleted_site')->delete();
