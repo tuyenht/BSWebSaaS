@@ -3072,6 +3072,7 @@
     "forms.err_contact_required": "请留下邮箱或电话，方便我们联系您。",
     "forms.contact_form_name": "联系我们",
     "forms.consent_label": "我同意本网站保存上述信息并用于与我联系。",
+    "forms.cv_kept": "简历（CV）自发送之日起保存 :count 个月用于招聘审核，到期自动删除。",
     "forms.err_consent_required": "请勾选同意，以便我们保存并使用您的联系信息。",
     "forms.err_field_required": "请填写:attribute。",
     "forms.err_field_invalid": ":attribute不正确，请重新输入。",

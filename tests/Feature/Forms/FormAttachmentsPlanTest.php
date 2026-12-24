@@ -98,7 +98,7 @@ function fapSend(UploadedFile $file): array
     app()->forgetScopedInstances(); // a new request: the plan is read again
     $drawn = array_column(app(Tenancy::class)->enter(1, fn () => app(FormComponent::class)->data(['form_key' => 'quote']))['fields'], 'key');
     Cache::flush();
-    test()->from('http://a.test/bao-gia')->post('http://a.test/forms/quote', ['name' => 'Bình', 'drawing' => [$file]])->assertSessionHasNoErrors();
+    test()->from('http://a.test/bao-gia')->post('http://a.test/forms/quote', ['name' => 'Bình', 'drawing' => [$file], '_cv_months' => ['drawing' => '3']])->assertSessionHasNoErrors();
 
     return app(Tenancy::class)->enter(1, fn (): array => [
         $drawn,

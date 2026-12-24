@@ -3072,6 +3072,7 @@
     "forms.err_contact_required": "ご連絡のため、メールアドレスまたは電話番号をご記入ください。",
     "forms.contact_form_name": "お問い合わせ",
     "forms.consent_label": "上記の情報を保存し、ご連絡のために使用することに同意します。",
+    "forms.cv_kept": "履歴書（CV）は選考のため送信日から:countか月間保存し、期限が過ぎると自動で削除します。",
     "forms.err_consent_required": "連絡先情報の保存と利用に同意いただける場合は、チェックを入れてください。",
     "forms.err_field_required": ":attributeを入力してください。",
     "forms.err_field_invalid": ":attributeが正しくありません。もう一度入力してください。",

@@ -75,7 +75,7 @@ function lbSubmit(Form $form, string $name = 'Trần Văn Bình', bool $spam = f
 
 function lbFile(FormSubmission $lead, int $pad = 500, string $name = 'ho-so.pdf'): ?FormSubmissionFile
 {
-    return lbIn(fn (): ?FormSubmissionFile => app(StoreLeadFile::class)->handle($lead, 'cv', 'cv', UploadedFile::fake()->createWithContent($name, "%PDF-1.4\n".str_repeat('x', $pad))), $lead->site_id);
+    return lbIn(fn (): ?FormSubmissionFile => app(StoreLeadFile::class)->handle($lead, 'cv', 'cv', UploadedFile::fake()->createWithContent($name, "%PDF-1.4\n".str_repeat('x', $pad)), 3), $lead->site_id);
 }
 
 /** The reads of what rows are about to leave, while $work runs. */
@@ -218,7 +218,7 @@ it('adds nothing for a file whose savepoint rolled back, and never moves another
     lbIn(function () use ($lead): void {
         try {
             DB::transaction(function () use ($lead): void {
-                app(StoreLeadFile::class)->handle($lead, 'cv', 'cv', UploadedFile::fake()->createWithContent('a.pdf', "%PDF-1.4\nxxx"));
+                app(StoreLeadFile::class)->handle($lead, 'cv', 'cv', UploadedFile::fake()->createWithContent('a.pdf', "%PDF-1.4\nxxx"), 3);
                 throw new RuntimeException('this file fails');
             });
         } catch (RuntimeException) {

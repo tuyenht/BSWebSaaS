@@ -68,7 +68,7 @@ function lfdFile(int $site = 1, string $name = 'Hồ sơ Bình.pdf', array $lead
         $form = Form::query()->firstOrCreate(['key' => 'tuyen-dung'], ['name' => ['vi' => 'Tuyển dụng'], 'status' => 'active']);
         $submission = FormSubmission::query()->create(array_merge(['form_id' => $form->id, 'name' => 'Trần Văn Bình', 'status' => 'new', 'data' => []], $lead));
 
-        $file = app(StoreLeadFile::class)->handle($submission, 'cv', 'cv', UploadedFile::fake()->createWithContent($name, "%PDF-1.4\nCV"));
+        $file = app(StoreLeadFile::class)->handle($submission, 'cv', 'cv', UploadedFile::fake()->createWithContent($name, "%PDF-1.4\nCV"), 3);
         expect($file)->not->toBeNull();
 
         return $file;

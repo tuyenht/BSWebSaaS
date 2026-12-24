@@ -3072,6 +3072,7 @@
     "forms.err_contact_required": "Vui lòng để lại email hoặc số điện thoại để chúng tôi liên hệ.",
     "forms.contact_form_name": "Liên hệ",
     "forms.consent_label": "Tôi đồng ý để website lưu các thông tin trên và dùng chúng để liên hệ lại với tôi.",
+    "forms.cv_kept": "Hồ sơ (CV) được giữ :count tháng kể từ ngày gửi để xét tuyển, hết hạn tự xoá.",
     "forms.err_consent_required": "Vui lòng đánh dấu ô đồng ý để chúng tôi được lưu và dùng thông tin liên hệ của bạn.",
     "forms.err_field_required": "Vui lòng điền :attribute.",
     "forms.err_field_invalid": ":Attribute chưa đúng, vui lòng nhập lại.",

@@ -8,6 +8,7 @@ use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Models\FormSubmissionFile;
 use App\Modules\Forms\Notifications\LeadMailCeiling;
 use App\Modules\Forms\Notifications\NewLeadNotification;
+use App\Modules\Forms\Support\CvKeepingPeriod;
 use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Forms\Support\LeadCounts;
@@ -59,7 +60,9 @@ use Throwable;
  * up to the field's «Số tệp tối đa» each goes through StoreLeadFile (kept, or refused with a row),
  * the rest are recorded as refused unread. Each file runs in its own savepoint, so one that cannot
  * be written (the disk is down) is reported and left out while the lead and the other files stay:
- * a file never costs the visitor their lead. A spam or held lead keeps no file at all. The lead comes back
+ * a file never costs the visitor their lead. A CV is kept for the smaller of the period its sender was shown
+ * and the field's own (CvKeepingPeriod::agreed); sent from a page that showed none, it is recorded as
+ * refused. A spam or held lead keeps no file at all. The lead comes back
  * with the rows written as its `files` relation, and the email says how many came.
  */
 final readonly class SubmitForm
@@ -75,6 +78,7 @@ final readonly class SubmitForm
      * @param  string|null  $host  the host the form was posted to; null (no request) checks the token unbound
      * @param  int  $ceilingWeight  what the lead itself weighs on the website's hourly submission ceiling (1 from a
      *                              request; each file kept with it adds one); 0 counts nothing (no request: an import, a test)
+     * @param  array<array-key, mixed>  $cvMonths  the months the page showed for each CV field, by its key, as posted
      */
     public function handle(
         Form $form,
@@ -85,9 +89,11 @@ final readonly class SubmitForm
         array $files = [],
         ?string $host = null,
         int $ceilingWeight = 0,
+        array $cvMonths = [],
     ): FormSubmission {
         $ip = $meta['ip'] ?? null;
-        $data = $this->recordConsent($form, $data);
+        $cvMonths = $this->agreedCvMonths($form, $cvMonths);
+        $data = $this->recordConsent($form, $data, $cvMonths);
         $isSpam = $this->isSpam($honeypot, $turnstileToken, $ip, $host);
         // Each file counts up to its field's number (the most that can be kept): what the sender sends
         // past it weighs nothing; the files then not kept are given back below.
@@ -125,7 +131,7 @@ final readonly class SubmitForm
         // number, in this same transaction (written at its commit, like the day count above)
         app(LeadSpamReview::class)->received($submission);
 
-        $submission->setRelation('files', new Collection($isSpam || $overCeiling ? [] : $this->keepFiles($form, $submission, $files)));
+        $submission->setRelation('files', new Collection($isSpam || $overCeiling ? [] : $this->keepFiles($form, $submission, $files, $cvMonths)));
         if (! $isSpam) {
             $unkept = max(0, $fileWeight - $submission->files->where('status', FormSubmissionFile::STORED)->count());
             $this->giveBack($form, $unkept, $hourEndsBy);
@@ -168,17 +174,20 @@ final readonly class SubmitForm
 
     /**
      * A ticked checkbox is kept as the sentence the visitor agreed to, in the language they read
-     * it in — the evidence of consent; the submission's created_at says when. Reads the form's
+     * it in — the evidence of consent; the submission's created_at says when. The consent box's own ends
+     * with how long a CV of this lead is kept, as it did on the form. Reads the form's
      * fields as loaded (the lead request loads them with the form), so no second lookup.
      *
      * @param  array<string, mixed>  $data
+     * @param  array<string, int|null>  $cvMonths
      * @return array<string, mixed>
      */
-    private function recordConsent(Form $form, array $data): array
+    private function recordConsent(Form $form, array $data, array $cvMonths): array
     {
         foreach ($form->fields as $field) {
             if ($field->type === 'checkbox' && ! empty($data[$field->key])) {
-                $data[$field->key] = FormDraft::text($field->label, app()->getLocale()) ?: true;
+                $data[$field->key] = trim(FormDraft::text($field->label, app()->getLocale())
+                    .($field->key === Form::CONSENT_KEY ? ' '.CvKeepingPeriod::sentence($cvMonths) : '')) ?: true;
             }
         }
 
@@ -186,10 +195,30 @@ final readonly class SubmitForm
     }
 
     /**
+     * How many months a CV of each CV field the form collects is kept, by field key: null when the page
+     * the lead came from showed none of the periods.
+     *
+     * @param  array<array-key, mixed>  $shown
+     * @return array<string, int|null>
+     */
+    private function agreedCvMonths(Form $form, array $shown): array
+    {
+        $months = [];
+        foreach ($form->fields as $field) {
+            if (CvKeepingPeriod::of($field) !== null && FormFieldTypes::isCollectable($field)) {
+                $months[$field->key] = CvKeepingPeriod::agreed($field, $shown[$field->key] ?? null);
+            }
+        }
+
+        return $months;
+    }
+
+    /**
      * @param  array<string, list<UploadedFile>>  $files
+     * @param  array<string, int|null>  $cvMonths
      * @return list<FormSubmissionFile>
      */
-    private function keepFiles(Form $form, FormSubmission $lead, array $files): array
+    private function keepFiles(Form $form, FormSubmission $lead, array $files, array $cvMonths): array
     {
         $rows = [];
         $level = DB::transactionLevel();
@@ -204,7 +233,7 @@ final readonly class SubmitForm
                 $i++;
                 try {
                     $row = DB::transaction(fn (): ?FormSubmissionFile => $i <= $max
-                        ? $this->storeFile->handle($lead, $field->key, $kind, $file)
+                        ? $this->storeFile->handle($lead, $field->key, $kind, $file, $cvMonths[$field->key] ?? null)
                         : $this->storeFile->refuse($lead, $field->key, $file));
                 } catch (Throwable $e) {
                     if (DB::transactionLevel() < $level) {

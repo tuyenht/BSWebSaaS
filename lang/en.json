@@ -3072,6 +3072,7 @@
     "forms.err_contact_required": "Please leave an email or phone number so we can reach you.",
     "forms.contact_form_name": "Contact",
     "forms.consent_label": "I agree that this website may store the details above and use them to contact me.",
+    "forms.cv_kept": "{1} Your CV is kept for :count month from the day you send it, for recruitment, then deleted automatically.|[2,*] Your CV is kept for :count months from the day you send it, for recruitment, then deleted automatically.",
     "forms.err_consent_required": "Please tick the box to let us store and use your contact details.",
     "forms.err_field_required": "Please fill in :attribute.",
     "forms.err_field_invalid": ":Attribute is not valid, please enter it again.",

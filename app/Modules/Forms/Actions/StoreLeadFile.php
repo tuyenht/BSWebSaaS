@@ -6,6 +6,7 @@ namespace App\Modules\Forms\Actions;
 
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Models\FormSubmissionFile;
+use App\Modules\Forms\Support\CvKeepingPeriod;
 use App\Modules\Forms\Support\LeadFileKinds;
 use App\Modules\Forms\Support\LeadFileStorage;
 use App\Modules\Shared\Support\Cast;
@@ -30,6 +31,9 @@ use Throwable;
  *    `leads/{site ulid}/{file ulid}` (never read whole into memory), then its `stored` row is
  *    written. When the object cannot be written nothing is recorded and a RuntimeException is
  *    thrown: the caller decides what the visitor is told.
+ *  - A CV is kept for $keepMonths (CvKeepingPeriod::MONTHS, what its sender was told): the months and the
+ *    moment they end, counted from the lead's own time, are written with its row and never changed after.
+ *    Without one of those periods it is recorded as refused. No other kind has a period.
  *
  * The object is written before its row, inside the caller's transaction. If that transaction rolls
  * back, the object is deleted again (afterRollBack); if the row cannot be written, at once. A worker
@@ -40,7 +44,7 @@ use Throwable;
  */
 final class StoreLeadFile
 {
-    public function handle(FormSubmission $lead, string $fieldKey, string $kind, UploadedFile $file): ?FormSubmissionFile
+    public function handle(FormSubmission $lead, string $fieldKey, string $kind, UploadedFile $file, ?int $keepMonths = null): ?FormSubmissionFile
     {
         if (! array_key_exists($kind, LeadFileKinds::KINDS)) {
             throw new InvalidArgumentException("Unknown file kind [{$kind}].");
@@ -64,7 +68,9 @@ final class StoreLeadFile
         $path = $file->isValid() ? $file->getRealPath() : false;
         $size = $path === false ? self::sentSize($file) : max(0, (int) filesize($path));
 
+        $months = $kind === CvKeepingPeriod::KIND ? CvKeepingPeriod::months($keepMonths) : null;
         $refused = $path === false
+            || ($kind === CvKeepingPeriod::KIND && $months === null)
             || $size > LeadFileStorage::maxBytes()
             || LeadFileKinds::refusal($kind, $name, $path) !== null;
         if ($refused) {
@@ -111,6 +117,8 @@ final class StoreLeadFile
                 'size_bytes' => $size,
                 'storage_key' => $key,
                 'status' => FormSubmissionFile::STORED,
+                'keep_months' => $months,
+                'delete_after' => $months === null ? null : CvKeepingPeriod::endsAt($lead->created_at ?? now(), $months),
             ]);
         } catch (Throwable $e) {
             $disk->delete($key);
@@ -120,7 +128,8 @@ final class StoreLeadFile
     }
 
     /**
-     * Records $file as refused without looking at it: a file over the field's «Số tệp tối đa».
+     * Records $file as refused without looking at it: a file over the field's «Số tệp tối đa», or a CV
+     * whose sender was not told how long it is kept.
      * Its bytes are never read or kept; a spam lead keeps nothing (null), as in handle().
      */
     public function refuse(FormSubmission $lead, string $fieldKey, UploadedFile $file): ?FormSubmissionFile
