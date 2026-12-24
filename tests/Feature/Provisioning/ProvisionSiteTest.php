@@ -12,8 +12,10 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Provisioning\Exceptions\OwnerChangeRefusedException;
+use App\Modules\Provisioning\Exceptions\OwnerIsPlatformStaffException;
 use App\Modules\Rbac\Support\MembershipLock;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Rbac\Support\PlatformStaffRoster;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
 use App\Modules\Tenancy\Models\ContentSection;
@@ -22,6 +24,7 @@ use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteModule;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Registry\ModuleCatalog;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -157,6 +160,64 @@ it('refuses the second of two unfinished runs with different owners once the fir
     expect($done)->toBeTrue()
         ->and(provisionOwners($site))->toBe(['owner@anvinh.test'])
         ->and(User::query()->where('email', 'chu-moi@example.test')->exists())->toBeFalse();
+});
+
+/** An account of the platform's staff. */
+function provisionStaff(string $email): User
+{
+    test()->artisan('rbac:sync')->assertSuccessful();
+    $staff = User::query()->firstWhere('email', $email) ?? User::factory()->create(['email' => $email]);
+    app(PlatformStaffRoster::class)->setRole($staff, 'support');
+
+    return $staff;
+}
+
+it('makes nothing for an owner who is on the platform\'s staff', function (): void {
+    $staff = provisionStaff('nhan-vien@example.test');
+
+    expect(fn () => provisionAnVinh('Nhan-Vien@example.test'))->toThrow(OwnerIsPlatformStaffException::class);
+
+    $this->artisan('site:provision', ['--name' => 'An Vinh', '--host' => 'anvinh.platform.test', '--new-tenant' => 'An Vinh', '--owner-email' => 'nhan-vien@example.test'])
+        ->expectsQuestion('Owner password (leave blank to auto-generate)', '')
+        ->expectsOutputToContain(__('provisioning.owner_is_staff'))
+        ->assertFailed();
+
+    expect([Site::query()->count(), Tenant::query()->count(), Domain::query()->count()])->toBe([0, 0, 0])
+        ->and($staff->tenants()->count())->toBe(0)
+        ->and(app(PlatformStaffRoster::class)->belongsToWebsite($staff))->toBeFalse();
+});
+
+it('refuses an owner who joins the staff during the run, and finishes the website with another one', function (): void {
+    $person = User::factory()->create(['email' => 'nhung@example.test']);
+    $this->artisan('rbac:sync')->assertSuccessful();
+    $admin = DB::connection('pgsql_admin');
+    $support = $admin->table('roles')->where('site_id', 0)->where('name', 'support')->value('id');
+    $joined = false;
+    // another connection, committed at once, after this run's first look at the owner
+    DB::listen(function ($query) use (&$joined, $admin, $support, $person): void {
+        if (! $joined && str_starts_with((string) ($query->bindings[0] ?? ''), 'site-owner:')) {
+            $joined = true;
+            $admin->table('model_has_roles')->insert(['role_id' => $support, 'model_type' => User::class, 'model_id' => $person->id, 'site_id' => 0]);
+        }
+    });
+
+    expect(fn () => provisionAnVinh('nhung@example.test'))->toThrow(OwnerIsPlatformStaffException::class);
+    expect($joined)->toBeTrue()
+        ->and(app(PlatformStaffRoster::class)->belongsToWebsite($person))->toBeFalse();
+
+    // the website left at `provisioning` still refuses them, and takes someone else
+    expect(fn () => provisionAnVinh('nhung@example.test'))->toThrow(OwnerIsPlatformStaffException::class);
+    $site = provisionAnVinh();
+    expect($site->status)->toBe('active')
+        ->and(provisionOwners($site))->toBe(['owner@anvinh.test']);
+});
+
+it('still re-runs for an owner who was on the staff already', function (): void {
+    $site = provisionAnVinh();
+    provisionStaff('owner@anvinh.test');
+
+    expect(provisionAnVinh()->id)->toBe($site->id)
+        ->and(provisionOwners($site))->toBe(['owner@anvinh.test']);
 });
 
 it('creates the platform subdomain already verified and primary', function (): void {

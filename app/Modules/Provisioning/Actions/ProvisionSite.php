@@ -21,11 +21,13 @@ use App\Modules\Provisioning\Exceptions\HostnameOwnedByAnotherTenantException;
 use App\Modules\Provisioning\Exceptions\HostnamePendingVerificationException;
 use App\Modules\Provisioning\Exceptions\HostnameReservedLabelException;
 use App\Modules\Provisioning\Exceptions\OwnerChangeRefusedException;
+use App\Modules\Provisioning\Exceptions\OwnerIsPlatformStaffException;
 use App\Modules\Provisioning\Exceptions\SiteLimitReachedException;
 use App\Modules\Provisioning\Exceptions\TenantSelectionException;
 use App\Modules\Rbac\Models\Permission;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
+use App\Modules\Rbac\Support\PlatformStaffRoster;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\DomainName;
@@ -58,6 +60,8 @@ use Spatie\Permission\PermissionRegistrar;
  * the unique primary domain), so it is safe for An Vinh and for site #2..#10000.
  * A re-run must name the site's own customer (HostnameOwnedByAnotherTenantException) and one of
  * its own owners (OwnerChangeRefusedException): provisioning never changes who owns a website.
+ * The owner is never one of the platform's staff (OwnerIsPlatformStaffException), unless they own that
+ * website already and the run is a re-run.
  *
  * Order respects the defense layers: global identity/site rows first, then per-site
  * (RLS) config + RBAC inside the tenant context, then flip the site to 'active'.
@@ -96,6 +100,7 @@ final readonly class ProvisionSite
         private SiteResolver $sites,
         private SiteLimit $siteLimit,
         private FindTenant $find,
+        private PlatformStaffRoster $roster,
     ) {}
 
     /**
@@ -131,6 +136,10 @@ final readonly class ProvisionSite
             if (Domain::query()->where('hostname', $hostname)->whereNull('verified_at')->exists()) {
                 throw new HostnamePendingVerificationException($hostname);
             }
+
+            // Before the website is committed below: a refusal leaves neither it nor a new customer behind.
+            // Asked again under the person's lock, where the role is given.
+            $this->assertNotStaff(User::query()->firstWhere('email', $data->ownerEmail));
 
             [$site, $tenant] = DB::transaction(function () use ($data, $hostname): array {
                 // A new customer is created here, in the same transaction as its first website, so
@@ -212,7 +221,11 @@ final readonly class ProvisionSite
 
         // Before any account or role is touched: a re-run never hands the website to someone new.
         // Asked again under the owner lock below, where the owner is actually given.
-        $this->tenancy->enter($site->id, fn () => $this->assertOwnerUnchanged($site->id, $hostname, $data->ownerEmail));
+        $this->tenancy->enter($site->id, function () use ($site, $hostname, $data): void {
+            if (! $this->ownsAlready($site->id, $hostname, $data->ownerEmail)) {
+                $this->assertNotStaff(User::query()->firstWhere('email', $data->ownerEmail));
+            }
+        });
 
         // Functional shape (design.md §15.2): GĐ1 ships only `corporate`. Stamp it idempotently so a
         // re-run also backfills a site provisioned before the type axis existed.
@@ -233,7 +246,7 @@ final readonly class ProvisionSite
             // the check above: they queue here, and the second finds the first one's owner and is
             // refused before its account or role exists.
             DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['site-owner:'.$site->id]);
-            $this->assertOwnerUnchanged($site->id, $hostname, $data->ownerEmail);
+            $ownsAlready = $this->ownsAlready($site->id, $hostname, $data->ownerEmail);
 
             $owner = User::query()->firstWhere('email', $data->ownerEmail);
             if ($owner === null) {
@@ -248,6 +261,12 @@ final readonly class ProvisionSite
                     $made = $owner->ulid;
                     DB::afterCommit(fn () => $ownerMade($made));
                 }
+            }
+            // On the platform's staff or on websites, never both: someone joining the staff right now is
+            // waited for, then seen.
+            $this->roster->lockPerson($owner);
+            if (! $ownsAlready) {
+                $this->assertNotStaff($owner);
             }
             // Attach membership from the User side (Tenancy must not depend on Identity).
             $owner->tenants()->syncWithoutDetaching([$tenant->id]);
@@ -334,9 +353,11 @@ final readonly class ProvisionSite
      * audited and mailed — never here. Runs inside the website's tenant context; the website's status
      * is read afresh, as it is now.
      *
+     * @return bool whether the email is one of the website's owners already; false: it has none yet
+     *
      * @throws OwnerChangeRefusedException
      */
-    private function assertOwnerUnchanged(int $siteId, string $hostname, string $email): void
+    private function ownsAlready(int $siteId, string $hostname, string $email): bool
     {
         $owners = DB::table('model_has_roles')
             ->join('roles', 'roles.id', '=', 'model_has_roles.role_id')
@@ -351,10 +372,18 @@ final readonly class ProvisionSite
         $isOwner = $hasOwner && User::query()->whereIn('id', $owners)->where('email', $email)->exists();
 
         if ($isOwner || (! $hasOwner && Site::query()->whereKey($siteId)->value('status') === 'provisioning')) {
-            return;
+            return $isOwner;
         }
 
         throw new OwnerChangeRefusedException($hostname);
+    }
+
+    /** @throws OwnerIsPlatformStaffException */
+    private function assertNotStaff(?User $owner): void
+    {
+        if ($owner !== null && $this->roster->roleOf($owner) !== null) {
+            throw new OwnerIsPlatformStaffException;
+        }
     }
 
     /**
