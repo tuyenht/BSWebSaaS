@@ -18,6 +18,7 @@ paths:
 - Octane keeps singletons between requests.
   - No request state in singletons or static properties.
   - A per-request `config([...])` change to an already-built service (e.g. `session.cookie`) is a no-op. Act on the resolved object and verify with a live request, not a config-value test.
+  - A request that ends in a worker error (its answer could not be sent, or its terminate step threw) skips `RequestTerminated` and `OperationTerminated`. Anything reset only there must also be reset on `WorkerErrorOccurred`, in `config/octane.php`, before `ReportException` (`tests/Feature/Tenancy/FailedRequestLeavesNothingTest.php`).
 - CI's `ContextIsolationTest` only interleaves sites over one pooled connection. When changing tenancy middleware, Octane listeners or site resolution, also run the real worker-pool hammer: `docker compose run --rm --no-deps app bash tests/Concurrency/octane-hammer.sh`.
   - ⚠ It runs `migrate:fresh` on the shared dev/test DB and takes no Pest lock.
   - Run it only when no Pest run or other session is using the DB, and with the owner's OK.
