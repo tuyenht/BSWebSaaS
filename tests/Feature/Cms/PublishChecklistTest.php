@@ -779,3 +779,41 @@ it('lists a text page from the text being typed, before it is saved', function (
             ->assertSeeHtml('data-pf="ok"');
     });
 });
+
+it('judges a language already published when it goes back up with a page that is off the website', function (): void {
+    $siteId = StorefrontCards::site();
+    $member = pubCheckMember($siteId);
+    $post = pubCheckPost($siteId, [pubCheckCta('Xưởng cơ khí An Phú')], author: $member, more: ['en' => [pubCheckCta('Call '.PUBCHECK_SLOT)]]);
+
+    app(Tenancy::class)->enter($siteId, function () use ($post, $member): void {
+        SiteLocale::query()->create(['locale' => 'en', 'enabled' => true, 'is_public' => true, 'is_default' => false]);
+        $post->translations()->where('locale', 'en')->update(['status' => 'published']);
+
+        expect(fn () => app(PublishEntry::class)->handle($post->fresh(), 'vi', $member))->toThrow(PublishBlockedException::class)
+            ->and($post->fresh()->status)->toBe('draft');
+    });
+});
+
+it('judges a workflow move of a live page by what it puts up: nothing when it stays live, all of it when it leaves for review', function (string $stage, string $move, bool $refused): void {
+    $siteId = StorefrontCards::site();
+    $approver = pubCheckMember($siteId, [...PUBCHECK_AUTHOR, 'entries.edit.any', 'entries.review', 'entries.approve']);
+    $post = pubCheckPost($siteId, [pubCheckCta('Gọi '.PUBCHECK_SLOT)], 'published');
+
+    app(Tenancy::class)->enter($siteId, function () use ($post, $approver, $stage, $move, $refused): void {
+        app(InstantiateWorkflow::class)->handle('admin_approval', pubCheckNewsSection(), active: true);
+        // a live post whose stored stage is behind its status, so that either move is open to it
+        $post->forceFill(['workflow_state' => $stage])->save();
+
+        $go = fn () => app(ApplyEntryWorkflowTransition::class)->handle($post->fresh(), 'vi', $approver, $move);
+        if ($refused) {
+            expect($go)->toThrow(PublishBlockedException::class);
+        } else {
+            $go();
+        }
+        expect($post->fresh()->workflow_state)->toBe($refused ? $stage : 'published')
+            ->and($post->fresh()->status)->toBe('published');
+    });
+})->with([
+    'stays live' => ['pending', 'approve', false],
+    'leaves the website for review' => ['draft', 'submit', true],
+]);

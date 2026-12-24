@@ -11047,7 +11047,7 @@
     "entries.pf.two_heroes": "The page has more than one Hero band — each page should have only one main heading (H1).",
     "entries.pf.refused": "Not published yet. Errors to fix in the built content: :n (:first). Open the Page builder › Layout tab to see and fix them.",
     "entries.pf.dlg_title": "Not published yet",
-    "entries.pf.dlg_text": "Errors to fix in the built content: :n",
+    "entries.pf.dlg_text": "Errors to fix in the built content (:n):",
     "entries.pf.dlg_where": "Open the Page builder › Layout tab to see and fix them.",
     "entries.pb.ins": "Insert a block here",
     "entries.pb.ins_at": "Insert a block here, before the :name block",
