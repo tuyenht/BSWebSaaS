@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Cms\Exceptions;
 
+use App\Modules\Cms\Support\ScheduledSubPages;
 use DomainException;
 
 /**
@@ -32,6 +33,10 @@ final class EntryLanguageRejectedException extends DomainException
     /** The sentence to show, in the current locale. */
     public function userMessage(): string
     {
-        return $this->reason === 'subpage_scheduled' ? $this->sentence : __('entries.lang_err_'.$this->reason);
+        return match (true) {
+            $this->sentence !== '' => $this->sentence,
+            $this->reason === 'subpage_scheduled' => ScheduledSubPages::sentence(''),
+            default => __('entries.lang_err_'.$this->reason),
+        };
     }
 }

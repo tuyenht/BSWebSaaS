@@ -245,8 +245,7 @@ it('says the sentence in every admin language', function (string $locale): void 
         ->and(trans('entries.err_scheduled_under_trash', [], $locale))->not->toBe('entries.err_scheduled_under_trash')
         ->and(trans('entries.skip_scheduled_under_trash', [], $locale))->not->toBe('entries.skip_scheduled_under_trash')
         ->and(trans('entries.skip_too_many_below', [], $locale))->not->toBe('entries.skip_too_many_below')
-        ->and(trans('entries.err_too_many_below', [], $locale))->not->toBe('entries.err_too_many_below')
-        ->and(trans('entries.err_too_many_below_restore', [], $locale))->not->toBe('entries.err_too_many_below_restore');
+        ->and(trans('entries.err_too_many_below', [], $locale))->not->toBe('entries.err_too_many_below');
 })->with(['vi', 'en', 'zh', 'ja']);
 
 it('opens scheduled content locked for a member who may not publish it: the reason, no save and no «Hủy hẹn giờ»', function (string $type): void {
@@ -939,22 +938,22 @@ describe('the Trash of a website that nests page addresses', function (): void {
         });
     })->with([[true, false], [true, true], [false, false], [false, true]]);
 
-    it('keeps a page in the Trash when too many pages are under it to find the scheduled ones', function () use ($said): void {
+    it('brings a page back past scheduled pages that do not move with it, though too many are under it to read', function (): void {
         $writer = sclDeleter();
         $publisher = sclMember(['entries.view', 'entries.edit.any', 'entries.delete.any', 'entries.publish']);
 
-        app(Tenancy::class)->enter(1, function () use ($writer, $publisher, $said): void {
+        app(Tenancy::class)->enter(1, function () use ($writer, $publisher): void {
             sclPageAddresses('nested');
             $page = sclDraft($writer, 'gioi-thieu', 'page');
             sclRows(PageRules::WALK_SIZE + 1, $page, $writer);
-            sclScheduled($writer, $publisher, 'noi-khac', 'page', sclDraft($writer, 'bon', 'page'));
+            $elsewhere = sclScheduled($writer, $publisher, 'noi-khac', 'page', sclDraft($writer, 'bon', 'page'));
+            $below = sclScheduled($writer, $publisher, 'doi-ngu', 'page', $between = sclDraft($writer, 'cong-ty', 'page', $page));
+            $between->delete();
             $page->delete();
-            Livewire::actingAs($writer)->test(Index::class)->call('restore', $page->ulid)
-                ->assertDispatched('bs-toast', $said(__('entries.err_too_many_below_restore')));
-            expect($page->fresh()->trashed())->toBeTrue();
-
-            Livewire::actingAs($publisher)->test(Index::class)->call('restore', $page->ulid);
-            expect($page->fresh()->trashed())->toBeFalse();
+            $before = [sclAddress($elsewhere), sclAddress($below)];
+            Livewire::actingAs($writer)->test(Index::class)->call('restore', $page->ulid);
+            expect($page->fresh()->trashed())->toBeFalse()
+                ->and([sclAddress($elsewhere), sclAddress($below)])->toBe($before);
         });
     });
 
@@ -1152,7 +1151,8 @@ describe('the Trash of a website that nests page addresses', function (): void {
             $list = Livewire::actingAs($writer)->test(Index::class)->call('restore', $top->ulid);
             expect($top->fresh()->trashed())->toBe($held)->and($addresses())->toBe($before);
             if ($held) {
-                $list->assertDispatched('bs-toast', $contains(__('entries.err_scheduled_sub_on_restore')));
+                // named in a language it has, also when that is not the website's default one
+                $list->assertDispatched('bs-toast', $contains('»: '.__('entries.err_scheduled_sub_on_restore')));
                 Livewire::actingAs($publisher)->test(Index::class)->call('restore', $top->ulid);
                 expect($addresses())->not->toBe($before);
             }
@@ -1180,13 +1180,15 @@ describe('the Trash of a website that nests page addresses', function (): void {
 
             $list = Livewire::actingAs($writer)->test(Index::class)->call('setTab', 'trash')->set('selected', [$page->ulid]);
             [$said, $other] = $under ? ['entries.skip_scheduled_sub', 'entries.skip_too_many_below'] : ['entries.skip_too_many_below', 'entries.skip_scheduled_sub'];
-            foreach (['restore', 'destroy'] as $key) {
-                $button = collect($list->viewData('bulk'))->firstWhere('key', $key);
-                expect($button['ok'])->toBe(0)->and($button['title'])->toContain(__($said))->not->toContain(__($other));
-            }
+            $button = fn (string $key): array => collect($list->viewData('bulk'))->firstWhere('key', $key);
+            expect($button('destroy')['ok'])->toBe(0)->and($button('destroy')['title'])->toContain(__($said))->not->toContain(__($other))
+                ->and($button('restore')['ok'])->toBe($under ? 0 : 1);
             // the page really under it is the one named, though another was made first
-            $list->call('bulkRestore')->assertDispatched('bs-toast', fn (string $name, array $params): bool => str_contains((string) $params['text'],
-                $under ? sclMovedBack('doi-ngu') : __('entries.err_too_many_below_restore')));
+            $list->call('bulkRestore');
+            expect($page->fresh()->trashed())->toBe($under);
+            if ($under) {
+                $list->assertDispatched('bs-toast', fn (string $name, array $params): bool => str_contains((string) $params['text'], sclMovedBack('doi-ngu')));
+            }
         });
     })->with(['none found under it' => false, 'one found under it' => true]);
 

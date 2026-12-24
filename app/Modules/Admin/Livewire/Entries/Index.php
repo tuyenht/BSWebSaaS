@@ -2072,7 +2072,7 @@ final class Index extends Component
         $id = array_key_first($moved);
 
         return app(ScheduledSubPages::class)->whyHeld($id, $moved[$id][array_key_first($moved[$id])], $this->actingUser(),
-            tooMany: ScheduledSubPages::TOO_MANY_TO_RESTORE, waiting: ScheduledSubPages::MOVED_BY_RESTORE);
+            waiting: ScheduledSubPages::MOVED_BY_RESTORE);
     }
 
     /**
@@ -3730,7 +3730,7 @@ final class Index extends Component
                 $moved = $this->movedByRestore($rows, $user);
                 $under = $rule->scheduledUnder($rows, $user);
                 $specs[] = ['restore', 'entries.action_restore', 'ri-arrow-go-back', 'primary', 'bulkRestore',
-                    self::orTooBig($this->orWaits(fn (Entry $e): ?string => $this->whyNotRestore($e, $user) ?? (isset($moved[$e->id]) ? 'entries.skip_scheduled_sub' : null), $rule->trashedAbove($rows, $user), $rows, 'entries.skip_scheduled_parent'), $rule->heldBySize($moved))];
+                    $this->orWaits(fn (Entry $e): ?string => $this->whyNotRestore($e, $user) ?? (isset($moved[$e->id]) ? 'entries.skip_scheduled_sub' : null), $rule->trashedAbove($rows, $user), $rows, 'entries.skip_scheduled_parent')];
                 $specs[] = ['destroy', 'entries.action_destroy', 'ri-delete-bin-2', 'danger', 'bulkForceDelete',
                     self::orTooBig($this->orWaits(fn (Entry $e): ?string => $this->whyNotForceDelete($e, $user), array_map(array_keys(...), $under), $rows, 'entries.skip_scheduled_sub'), $rule->heldBySize($under))];
             }

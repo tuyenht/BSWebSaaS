@@ -55,9 +55,6 @@ final readonly class ScheduledSubPages
     /** Said when the pages below are too many to read, so none is named. */
     private const string TOO_MANY = 'entries.err_too_many_below';
 
-    /** The same for a page coming back from the Trash, where only the pages out of it are read. */
-    public const string TOO_MANY_TO_RESTORE = 'entries.err_too_many_below_restore';
-
     public function __construct(
         private SaveEntryDraft $changes,
         private PermalinkConfig $permalinks,
@@ -99,12 +96,12 @@ final readonly class ScheduledSubPages
      * the state it is in ($waiting for one out of the Trash). One approved for later is locked for everyone, so
      * nobody is sent to someone who may publish. One in the Trash gets $inTrash, and is named only to a member
      * whose Trash lists it. A page not found under $pageId stands for a branch too big to read
-     * (scheduledUnder()): no name, $tooMany.
+     * (scheduledUnder()): no name, TOO_MANY.
      */
-    public function whyHeld(int $pageId, Entry $sub, User $actor, string $inTrash = self::IN_TRASH, string $tooMany = self::TOO_MANY, string $waiting = self::LOCKED): string
+    public function whyHeld(int $pageId, Entry $sub, User $actor, string $inTrash = self::IN_TRASH, string $waiting = self::LOCKED): string
     {
         if (! $this->isUnder($sub->id, $pageId)) {
-            return self::sentence('', $tooMany);
+            return self::sentence('', self::TOO_MANY);
         }
         if (! $sub->trashed()) {
             return self::sentence($this->nameOf($sub->id), $sub->approvedForLater() ? self::APPROVED : $waiting);
@@ -255,10 +252,11 @@ final readonly class ScheduledSubPages
      * The scheduled pages out of the Trash, locked for $actor, whose address changes when each of these pages
      * comes back from it: page id => those pages by id. They are reached through pages out of the Trash only: a
      * page in the Trash between them keeps the ones below it at their address. As many queries as
-     * scheduledUnder(), a branch too big to read counted the same way. The answer for a page does not depend
-     * on which of the others come back first: one that stands between a page and such a scheduled page is held
-     * by it as well. A scheduled page whose address holds no link of the page coming back does not count
-     * (sharingLink()). Asked under the page-tree lock (PageRules::lock).
+     * scheduledUnder(), and one per level above the pages found. The answer for a page does not depend on
+     * which of the others come back first: one that stands between a page and such a scheduled page is held by
+     * it as well. A scheduled page whose address holds no link of the page coming back does not count
+     * (sharingLink()), nor does one in the Trash: whoever put it there may publish it, or did so before the
+     * page above, and both come back together. Asked under the page-tree lock (PageRules::lock).
      *
      * With $lock the pages found below are locked in id order and judged as they are then, so one scheduled
      * meanwhile counts; $pages are locked by the caller first, a page before those under it, as a delete for
@@ -319,7 +317,7 @@ final readonly class ScheduledSubPages
      * read: none of the scheduled pages found really stands under them. One query per level, none when each
      * page is the parent of one of its own.
      *
-     * @param  array<int, array<int, Entry>>  $held  as scheduledUnder() and movedByRestore() give them
+     * @param  array<int, array<int, Entry>>  $held  as scheduledUnder() gives them
      * @return array<int, true>
      */
     public function heldBySize(array $held): array
@@ -332,11 +330,12 @@ final readonly class ScheduledSubPages
     }
 
     /**
-     * Of the scheduled pages found under each page coming back, those whose address would hold its link, those
-     * really under it first. As PathBuilder composes it, a page's address in a language starts with its
-     * parent's address in that language, and a page with no link there (or the site root's) ends the chain: so
-     * the page coming back, and each page between, must have a link in a language of the scheduled page. One
-     * found only because the branch is too big to read is judged by the two pages alone.
+     * Of the scheduled pages found for each page coming back, those whose address would hold its link. As
+     * PathBuilder composes it, a page's address in a language starts with its parent's address in that
+     * language, and a page with no link there (or the site root's) ends the chain: so the page coming back, and
+     * each page between, must have a link in a language of the scheduled page. One found only because the
+     * branch is too big to read is left out here: the pages above it are read, and the page coming back is not
+     * among them, or one between is in the Trash.
      *
      * @param  array<int, non-empty-array<int, Entry>>  $held
      * @return array<int, non-empty-array<int, Entry>>
@@ -360,24 +359,16 @@ final readonly class ScheduledSubPages
 
         $out = [];
         foreach ($held as $id => $subs) {
-            $under = [];
-            $elsewhere = [];
             foreach ($subs as $sub) {
                 $trail = self::trail($sub->id, $sub->parent_id, $known);
                 $at = array_search($id, $trail, true);
-                $chain = $at === false ? [$id] : array_slice($trail, 0, $at + 1);
-                $shared = array_reduce($chain, static fn (array $left, int $above): array => array_intersect($left, $languages[$above] ?? []), $languages[$sub->id] ?? []);
-                if ($shared === []) {
+                if ($at === false || array_any(array_slice($trail, 0, $at), static fn (int $between): bool => $known[$between]->trashed())) {
                     continue;
                 }
-                if ($at === false) {
-                    $elsewhere[$sub->id] = $sub;
-                } else {
-                    $under[$sub->id] = $sub;
+                $shared = array_reduce(array_slice($trail, 0, $at + 1), static fn (array $left, int $above): array => array_intersect($left, $languages[$above] ?? []), $languages[$sub->id] ?? []);
+                if ($shared !== []) {
+                    $out[$id][$sub->id] = $sub;
                 }
-            }
-            if ($under + $elsewhere !== []) {
-                $out[$id] = $under + $elsewhere;
             }
         }
 
@@ -483,10 +474,11 @@ final readonly class ScheduledSubPages
         return false;
     }
 
-    /** The page's name in the website's default language, as sentence() takes it. */
+    /** The page's name as sentence() takes it: in the website's default language, else in one the page has. */
     public function nameOf(int $id): string
     {
-        return Cast::string(EntryTranslation::query()->where('entry_id', $id)->where('locale', $this->locales->default())->value('title'));
+        return Cast::string(EntryTranslation::query()->where('entry_id', $id)->where('title', '!=', '')
+            ->orderByRaw('locale = ? desc', [$this->locales->default()])->orderBy('id')->value('title'));
     }
 
     /**
