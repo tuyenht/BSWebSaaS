@@ -180,19 +180,31 @@ it('counts customers and websites by status, and the websites of the last 30 day
     $admin->table('tenants')->insert(['ulid' => 'TENANT0000000000000000002', 'name' => 'T2', 'status' => 'suspended', 'settings' => '{}', 'created_at' => now(), 'updated_at' => now()]);
     $admin->table('sites')->where('id', 2)->update(['status' => 'suspended', 'created_at' => $first->subSecond()->utc()]);
     $admin->table('sites')->where('id', 1)->update(['created_at' => $first->utc()]);
-    foreach (['cccccc' => ['provisioning', null], 'dddddd' => ['archived', null], 'eeeeee' => ['active', now()]] as $code => [$status, $trashed]) {
+    foreach (['cccccc' => ['provisioning', null], 'dddddd' => ['archived', null], 'ffffff' => ['paused', null], 'eeeeee' => ['active', now()]] as $code => [$status, $trashed]) {
         $admin->table('sites')->insert(['ulid' => strtoupper(str_pad($code, 26, '0')), 'tenant_id' => 1, 'code' => $code, 'name' => $code, 'status' => $status,
             'deleted_at' => $trashed, 'created_at' => now(), 'updated_at' => now()]);
     }
 
-    expect(app(PlatformOverview::class)->websites())->toBe(['all' => 4, 'active' => 1, 'provisioning' => 1, 'suspended' => 1, 'archived' => 1, 'new' => 3]);
+    expect(app(PlatformOverview::class)->websites())->toBe(['all' => 5, 'active' => 1, 'provisioning' => 1, 'suspended' => 1, 'paused' => 1, 'archived' => 1, 'new' => 4]);
 
     $dom = platOverviewPage($this, platOverviewAs('super_admin'));
     expect(platOverviewText($dom, '[data-ov-stat="customers"] [data-ov-n]'))->toBe('2')
         ->and(platOverviewText($dom, '[data-ov-stat="customers"] ul'))->toBe(__('admin.overview.active', ['n' => 1]).' '.__('admin.overview.suspended', ['n' => 1]))
-        ->and(platOverviewText($dom, '[data-ov-stat="sites"] [data-ov-n]'))->toBe('4')
-        ->and(platOverviewText($dom, '[data-ov-stat="new"] [data-ov-n]'))->toBe('3')
+        ->and(platOverviewText($dom, '[data-ov-stat="sites"] [data-ov-n]'))->toBe('5')
+        ->and(platOverviewText($dom, '[data-ov-stat="sites"] ul'))->toBe(implode(' ', array_map(fn (string $k): string => (string) __('admin.overview.'.$k, ['n' => 1]), ['active', 'provisioning', 'suspended', 'paused', 'archived'])))
+        ->and(platOverviewText($dom, '[data-ov-stat="new"] [data-ov-n]'))->toBe('4')
         ->and(platOverviewText($dom, '[data-ov-stat="new"] ul'))->toContain('10/09 – 09/10/2026');
+});
+
+it('names the paused websites on the «Website» card only while there are some', function (): void {
+    platOverviewForget();
+    $admin = platOverviewAs('super_admin');
+    $word = trim(str_replace(':n', '', (string) __('admin.overview.paused')));
+    expect(platOverviewText(platOverviewPage($this, $admin), '[data-ov-stat="sites"] ul'))->not->toContain($word);
+
+    platOverviewForget();
+    DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['status' => 'paused']);
+    expect(platOverviewText(platOverviewPage($this, $admin), '[data-ov-stat="sites"] ul'))->toContain(__('admin.overview.paused', ['n' => 1]));
 });
 
 it('lists a website once under its most urgent name, with its customer, its days and the way to its «Tên miền» tab', function (): void {

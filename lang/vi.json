@@ -2723,6 +2723,7 @@
     "admin.overview.new_window": "trong 30 ngày qua (:from – :to)",
     "admin.overview.active": "Đang hoạt động :n",
     "admin.overview.suspended": "Tạm ngưng :n",
+    "admin.overview.paused": "Tạm dừng :n",
     "admin.overview.provisioning": "Đang khởi tạo :n",
     "admin.overview.archived": "Lưu trữ :n",
     "admin.overview.see_customers": "Xem khách hàng",
