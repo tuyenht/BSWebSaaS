@@ -151,10 +151,23 @@ final class AcceptInvitation extends Component
             'mode' => $mode,
             'invitation' => $invitation,
             'siteName' => $this->siteName(),
-            'inviterName' => SitePersonName::named([$invitation->invited_by], $invitation->site_id)[$invitation->invited_by ?? 0] ?? null,
+            'inviterName' => $this->inviterName($invitation),
             'roleLabels' => $invitation->roles()->get()->map(fn (Role $role): string => RoleLabel::for($role))->all(),
             'signedInAs' => $user instanceof User ? $user->email : null,
         ];
+    }
+
+    /**
+     * Who invites, as the website's screens name them; null for somebody who left and for a member whose
+     * account has no name: the page then says the website's administrator, as the mail does.
+     */
+    private function inviterName(Invitation $invitation): ?string
+    {
+        $inviter = $invitation->invited_by === null ? null : SitePersonName::people($invitation->site_id)->find($invitation->invited_by);
+        $unnamed = $inviter !== null && trim($inviter->name) === ''
+            && SitePersonName::byPlatform($inviter->getAttribute(SitePersonName::STANDING)) === false;
+
+        return $unnamed ? null : SitePersonName::of($inviter);
     }
 
     private function siteName(): string

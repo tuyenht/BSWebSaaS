@@ -23,6 +23,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 use PragmaRX\Google2FA\Google2FA;
 
@@ -59,6 +60,16 @@ function screensMember(string $name, array $attributes = []): User
     });
 
     return $user;
+}
+
+/** The platform's super admin called $name, with no role on site 1. */
+function screensStaff(string $name): User
+{
+    $staff = User::factory()->withAuthenticatorApp()->create(['name' => $name]);
+    app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('super_admin'));
+    app(PlatformAccess::class)->forgetMemo();
+
+    return $staff->fresh() ?? $staff;
 }
 
 /** Invite $email to site 1 as a viewer; returns the plain token. */
@@ -138,29 +149,73 @@ it('mails a link to the invitation page on the site’s own host', function (): 
     });
 });
 
-it('names the platform\'s staff who invite as «Nhân viên hỗ trợ», in the mail\'s language and on the invitation\'s page', function (): void {
+it('names the inviter in the mail and on the invitation\'s page, or the website\'s administrator while their account has no name', function (string $name, string $said): void {
     Notification::fake();
+    $owner = screensMember('owner', ['name' => $name]);
     screensMember('viewer');
-    $staff = User::factory()->withAuthenticatorApp()->create(['name' => 'Phúc Kỹ Thuật']);
-    app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('super_admin'));
 
-    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($staff->fresh())->test(Index::class)
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner->fresh())->test(Index::class)
         ->set('inviteEmail', 'moi@example.test')->set('inviteRoles', ['viewer'])->call('sendInvites')->assertHasNoErrors());
 
-    $url = '';
-    Notification::assertSentOnDemand(MemberInvitationNotification::class, function (MemberInvitationNotification $note, array $channels, object $notifiable) use (&$url): bool {
-        foreach (['vi' => 'Nhân viên hỗ trợ', 'en' => 'Support staff'] as $locale => $words) {
-            app()->setLocale($locale);
-            $mail = $note->toMail($notifiable);
-            expect($mail->subject.' '.$mail->render())->toContain($words)->not->toContain('Phúc Kỹ Thuật');
-        }
-        $url = (string) $mail->actionUrl;
+    $token = '';
+    Notification::assertSentOnDemand(MemberInvitationNotification::class, function (MemberInvitationNotification $note, array $channels, object $notifiable) use (&$token, $said): bool {
+        app()->setLocale('vi');
+        $mail = $note->toMail($notifiable);
+        $token = basename((string) $mail->actionUrl);
 
-        return ! str_contains(serialize($note), 'Phúc Kỹ Thuật');
+        return str_contains((string) $mail->render(), $said.' mời bạn');
     });
 
     auth()->logout();
-    $this->withSession(['locale' => 'vi'])->get($url)->assertOk()->assertSee('Nhân viên hỗ trợ')->assertDontSee('Phúc Kỹ Thuật');
+    $this->withSession(['locale' => 'vi'])->get("http://a.test/admin/invitations/{$token}")->assertOk()->assertSee($said.' mời bạn');
+})->with([
+    'a name' => ['Lan Biên Tập', 'Lan Biên Tập'],
+    'no name' => ['', 'Quản trị viên của website'],
+]);
+
+it('says in the mail\'s own language who invites when there is no name to tell', function (?string $inviter, array $words): void {
+    $note = new MemberInvitationNotification('http://a.test/admin/invitations/token', 'A', $inviter, [['name' => 'viewer', 'system' => true]], null, '15/10/2026');
+
+    foreach ($words as $locale => $said) {
+        app()->setLocale($locale);
+        expect((string) $note->toMail(new AnonymousNotifiable)->render())->toContain($said);
+    }
+})->with([
+    'the platform\'s staff' => [null, ['vi' => 'Nhân viên hỗ trợ', 'en' => 'Support staff', 'ja' => 'サポート担当者', 'zh' => '支持人员']],
+    'no name' => [' ', ['vi' => 'Quản trị viên của website', 'en' => 'The site administrator', 'ja' => 'サイトの管理者', 'zh' => '网站管理员']],
+]);
+
+it('names whoever invited on the invitation\'s page by what they are on the website', function (Closure $inviter, string $said): void {
+    $invitedBy = $inviter()->id;
+    $viewer = screensMember('viewer')->id;
+    $token = str_repeat('b', 64);
+    $id = DB::connection('pgsql_admin')->table('invitations')->insertGetId([
+        'ulid' => strtoupper((string) Str::ulid()), 'site_id' => 1, 'email' => 'moi@example.test', 'token_hash' => Invitation::hashToken($token),
+        'invited_by' => $invitedBy, 'expires_at' => now()->addDays(3), 'sent_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    DB::connection('pgsql_admin')->table('invitation_roles')->insert([
+        'invitation_id' => $id, 'site_id' => 1, 'role_id' => DB::connection('pgsql_admin')->table('model_has_roles')->where('model_id', $viewer)->value('role_id'),
+    ]);
+
+    $this->withSession(['locale' => 'vi'])->get("http://a.test/admin/invitations/{$token}")
+        ->assertOk()->assertSee($said.' mời bạn')->assertDontSee('Phúc Kỹ Thuật');
+})->with([
+    'the platform\'s staff' => [fn (): User => screensStaff('Phúc Kỹ Thuật'), 'Nhân viên hỗ trợ'],
+    'the platform\'s staff, no name' => [fn (): User => screensStaff(''), 'Nhân viên hỗ trợ'],
+    'somebody who left' => [fn (): User => User::factory()->create(['name' => 'Phúc Kỹ Thuật']), 'Quản trị viên của website'],
+]);
+
+it('sends nothing when the platform\'s staff try to invite', function (): void {
+    Notification::fake();
+    screensMember('viewer');
+    $staff = screensStaff('Phúc Kỹ Thuật');
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($staff)->test(Index::class)
+        ->set('inviteEmail', 'moi@example.test')->set('inviteRoles', ['viewer'])->call('sendInvites')
+        ->assertSet('toast', __('admin.staff.locked'))->assertSet('inviteResults', []));
+
+    Notification::assertNothingSent();
+    expect(app(Tenancy::class)->enter(1, fn (): int => Invitation::query()->count()))->toBe(0);
 });
 
 it('keeps names and the personal message as plain text in the invitation mail', function (): void {

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support;
 
 use App\Modules\Admin\Errors\AdminErrorPages;
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Notifications\Contracts\NoticeWording;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Bytes;
@@ -12,8 +13,8 @@ use App\Modules\Shared\Support\Cast;
 use Illuminate\Support\Traits\Localizable;
 
 /**
- * The admin's words for coded notice facts: `by_platform` (the platform's staff did it: `:actor` reads
- * «Nhân viên hỗ trợ», no name is stored), `roles` (list of role name + whether built in),
+ * The admin's words for coded notice facts: `by_platform` (who acted, read as `:actor` where no name is
+ * stored: SitePersonName::ofFacts()), `roles` (list of role name + whether built in),
  * `screen_route` (read as `:screen`, the name the menu gives it), an empty `staff` (support staff
  * with no name) and a plan's room in bytes (`limit_bytes`, `left_bytes`, read as `:limit` and `:left`). A built-in role reads its translated label, a site's own role its own name; a screen
  * that no longer has a name reads "this item".
@@ -55,8 +56,9 @@ final class NoticeWords implements NoticeWording
     private function labels(array $data): array
     {
         $facts = [];
-        if (($data['by_platform'] ?? null) === true) {
-            $facts['actor'] = [Cast::string(__('admin.support.staff'))];
+        $actor = SitePersonName::ofFacts($data);
+        if ($actor !== null) {
+            $facts['actor'] = [$actor];
         }
         $roles = $data['roles'] ?? null;
         if (is_array($roles)) {

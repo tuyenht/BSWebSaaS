@@ -16,7 +16,8 @@ use Illuminate\Database\Eloquent\Builder;
  * reviewer's note — and an assignee when work is handed to them. Never the person who made the
  * move. In-app notices only; each person's preferences decide. Runs inside the caller's tenant
  * transaction, so a move that rolls back takes its notices with it. Who made the move is kept as
- * SitePersonName::actorFacts() says: never the name of the platform's staff.
+ * SitePersonName::actorFacts() says: a member's name, never one of the platform's staff. The facts are
+ * read only for a notice somebody gets.
  *
  * A pending change to a live entry moves through the same stages with the same kinds of notice.
  * Passing it as $change adds the `change` fact (the sentence then speaks of a change to the
@@ -57,7 +58,7 @@ final class EntryNotifier
         $authorId = $entry->author_id;
 
         Notify::holdersOf(
-            $permission, 'workflow.pending_review', $this->facts($entry, $locale, $actor, $change), $actor,
+            $permission, 'workflow.pending_review', fn (): array => $this->facts($entry, $locale, $actor, $change), $actor,
             function (Builder $members) use ($categories, $mustEdit, $authorId): void {
                 app(CategoryScopes::class)->whereMayWriteIn($members, ...$categories);
                 if ($mustEdit) {
@@ -71,17 +72,17 @@ final class EntryNotifier
 
     public function published(Entry $entry, string $locale, User $actor, ?EntryDraft $change = null): void
     {
-        Notify::user($this->author($entry, $change), 'workflow.published', $this->facts($entry, $locale, $actor, $change), $actor);
+        Notify::user($this->author($entry, $change), 'workflow.published', fn (): array => $this->facts($entry, $locale, $actor, $change), $actor);
     }
 
     public function returned(Entry $entry, string $locale, User $actor, ?string $note, ?EntryDraft $change = null): void
     {
-        Notify::user($this->author($entry, $change), 'workflow.returned', [...$this->facts($entry, $locale, $actor, $change), 'note' => $note ?? ''], $actor);
+        Notify::user($this->author($entry, $change), 'workflow.returned', fn (): array => [...$this->facts($entry, $locale, $actor, $change), 'note' => $note ?? ''], $actor);
     }
 
     public function assigned(Entry $entry, string $locale, User $actor, int $assigneeId, ?EntryDraft $change = null): void
     {
-        Notify::user($assigneeId, 'workflow.assigned', $this->facts($entry, $locale, $actor, $change), $actor);
+        Notify::user($assigneeId, 'workflow.assigned', fn (): array => $this->facts($entry, $locale, $actor, $change), $actor);
     }
 
     /**
@@ -90,7 +91,7 @@ final class EntryNotifier
      */
     public function scheduled(Entry $entry, string $locale, User $actor, string $time): void
     {
-        Notify::user($entry->author_id, 'workflow.scheduled', [...$this->facts($entry, $locale, $actor, null), 'sentence' => 'approved', 'time' => $time], $actor);
+        Notify::user($entry->author_id, 'workflow.scheduled', fn (): array => [...$this->facts($entry, $locale, $actor, null), 'sentence' => 'approved', 'time' => $time], $actor);
     }
 
     /**
@@ -100,12 +101,12 @@ final class EntryNotifier
      */
     public function unscheduled(Entry $entry, string $locale, User $actor, ?string $step, bool $archived = false): void
     {
-        $facts = $this->facts($entry, $locale, $actor, null);
-        Notify::user($entry->author_id, 'workflow.scheduled', match (true) {
-            $step !== null => [...$facts, 'sentence' => 'cancelled', 'step' => $step],
-            $archived => [...$facts, 'sentence' => 'cancelled_archived'],
-            default => [...$facts, 'sentence' => 'cancelled_draft'],
-        }, $actor);
+        $sentence = match (true) {
+            $step !== null => ['sentence' => 'cancelled', 'step' => $step],
+            $archived => ['sentence' => 'cancelled_archived'],
+            default => ['sentence' => 'cancelled_draft'],
+        };
+        Notify::user($entry->author_id, 'workflow.scheduled', fn (): array => [...$this->facts($entry, $locale, $actor, null), ...$sentence], $actor);
     }
 
     /** A post approved for later went live at its time: its author learns it (nobody made this move). */

@@ -13,7 +13,8 @@ use Illuminate\Support\Facades\Notification;
 /**
  * Sends in-app notices on the current site — the one way content modules notify people. Never
  * notifies the person who caused the event. Recipients by permission are resolved in the site's
- * team (spatie teams = site_id), so only members of THIS site are reached.
+ * team (spatie teams = site_id), so only members of THIS site are reached. Facts given as a closure
+ * are read only once there is somebody to tell.
  */
 final class Notify
 {
@@ -21,10 +22,10 @@ final class Notify
      * Everyone on the current site who holds $permission (through any of their roles) — narrowed
      * further by $among when only some holders may act on this subject.
      *
-     * @param  array<string, mixed>  $data
+     * @param  array<string, mixed>|(Closure(): array<string, mixed>)  $data
      * @param  (Closure(Builder<User>): void)|null  $among
      */
-    public static function holdersOf(string $permission, string $kind, array $data, ?User $except = null, ?Closure $among = null): void
+    public static function holdersOf(string $permission, string $kind, array|Closure $data, ?User $except = null, ?Closure $among = null): void
     {
         // A permission a site has not been synced with yet has no holders: nobody to tell.
         $holders = User::query()->holdingPermission($permission)
@@ -33,8 +34,11 @@ final class Notify
             $among($holders);
         }
         $users = $holders->get();
+        if ($users->isEmpty()) {
+            return;
+        }
 
-        Notification::send($users, new SiteNotice($kind, $data));
+        Notification::send($users, new SiteNotice($kind, self::facts($data)));
     }
 
     /**
@@ -64,9 +68,9 @@ final class Notify
     /**
      * One person, by id — skipped when they caused the event or no longer exist.
      *
-     * @param  array<string, mixed>  $data
+     * @param  array<string, mixed>|(Closure(): array<string, mixed>)  $data
      */
-    public static function user(?int $userId, string $kind, array $data, ?User $except = null): void
+    public static function user(?int $userId, string $kind, array|Closure $data, ?User $except = null): void
     {
         if ($userId === null || ($except instanceof User && $except->getKey() === $userId)) {
             return;
@@ -74,7 +78,16 @@ final class Notify
 
         $user = User::query()->find($userId);
         if ($user instanceof User) {
-            $user->notify(new SiteNotice($kind, $data));
+            $user->notify(new SiteNotice($kind, self::facts($data)));
         }
+    }
+
+    /**
+     * @param  array<string, mixed>|(Closure(): array<string, mixed>)  $data
+     * @return array<string, mixed>
+     */
+    private static function facts(array|Closure $data): array
+    {
+        return $data instanceof Closure ? $data() : $data;
     }
 }

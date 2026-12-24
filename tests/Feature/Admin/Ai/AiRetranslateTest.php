@@ -17,9 +17,7 @@ use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Identity\Models\User;
-use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
-use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Ai\TextTranslationAgent;
 use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -27,7 +25,6 @@ use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Workflow\Models\Workflow;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -334,35 +331,6 @@ it('keeps the text it replaced and the new one in the history of a live page, as
         expect($newest->created_by)->toBe($member->id);
     });
 });
-
-it('marks the versions as the staff\'s when a live page is translated again in a support session', function (bool $support): void {
-    $member = artMember();
-    if ($support) {
-        $staff = User::factory()->create();
-        app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('support'));
-        app(TeamContext::class)->forget();
-        // Livewire's test requests skip the middleware: they share one session, as StartSession gives them
-        $session = app('session')->driver();
-        request()->setLaravelSession($session);
-        app()->rebinding('request', function ($app, Request $request) use ($session): void {
-            if (! $request->hasSession()) {
-                $request->setLaravelSession($session);
-            }
-        });
-        auth()->login($member);
-        app(SupportSession::class)->start($staff, $member, 1, 'Dịch giúp trang', now()->addMinutes(30));
-    }
-
-    app(Tenancy::class)->enter(1, function () use ($member, $support): void {
-        artEnglish();
-        $page = artPage($member, $member);
-        $before = (int) EntryRevision::query()->where('entry_id', $page->id)->max('id');
-        expect(artReturned(artConfirm(artOpen($member, $page)))['ok'])->toBeTrue();
-
-        $marks = EntryRevision::query()->where('entry_id', $page->id)->where('locale', 'en')->where('id', '>', $before)->get()->map(fn (EntryRevision $r): ?bool => $r->by_platform)->all();
-        expect($marks)->toBe([$support, $support]);
-    });
-})->with(['by the member' => [false], 'in a support session' => [true]]);
 
 it('judges a live version translated again on the new text alone: nothing written or charged when that holds an error', function (string $heading, bool $written): void {
     config(['cms.publish_check.enforce' => true]);

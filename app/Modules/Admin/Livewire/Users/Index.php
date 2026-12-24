@@ -1460,7 +1460,7 @@ final class Index extends Component
         $notification = (new MemberInvitationNotification(
             acceptUrl: AdminPlane::accountRoute('invitations.accept', ['token' => $issued->token]),
             siteName: $siteName,
-            inviterName: SitePersonName::actorFacts($actor, $invitation->site_id)['actor'] ?? null,
+            inviterName: SitePersonName::actorFacts($actor, $invitation->site_id)['actor'] ?? '',
             roles: $roles,
             personalMessage: $invitation->message,
             expiresOn: $expiresAt?->format('d/m/Y H:i') ?? '',

@@ -42,7 +42,8 @@ final class MemberInvitationNotification extends Notification implements ShouldB
     public int $tries = 3;
 
     /**
-     * @param  string|null  $inviterName  null for the platform's staff, whose name the website is not told
+     * @param  string|null  $inviterName  '' for somebody with no name to tell (the mail says the website's administrator);
+     *                                    null for the platform's staff, whose name the website is not told
      * @param  list<array{name: string, system: bool}>  $roles  labelled in toMail(), i.e. in the mail's own locale
      */
     public function __construct(
@@ -94,7 +95,11 @@ final class MemberInvitationNotification extends Notification implements ShouldB
             static fn (array $role): string => RoleLabel::forName($role['name'], $role['system']),
             $this->roles,
         ));
-        $inviter = $this->inviterName ?? Cast::string(__('admin.support.staff'));
+        $inviter = match (true) {
+            $this->inviterName === null => Cast::string(__('admin.support.staff')),
+            trim($this->inviterName) === '' => Cast::string(__('rbac.invitation.someone')),
+            default => $this->inviterName,
+        };
         // The website's (or the platform's) wording of «Lời mời thành viên» when it has one.
         $templated = app(MailTemplateMail::class)->message('team_invite', [
             '{inviter_name}' => $inviter,
