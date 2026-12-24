@@ -147,13 +147,14 @@ trait QueuesTenantMail
      *
      * An outbox that is stored but cannot be used just now fails this try before anything leaves: the
      * queue tries the mail again (its $tries and backoff()), and only the last failure is recorded. With
-     * none stored a retry would change nothing: the mail goes to the log mailer, recorded as not sent.
+     * none stored a retry would change nothing: the mail goes to the log mailer, recorded as not sent,
+     * and the answer is false.
      *
      * @throws MailExpired
      * @throws PlatformOutboxNotReady
      */
-    protected function applyPlatformMailer(): void
+    protected function applyPlatformMailer(): bool
     {
-        $this->setUpPlatformOutbox();
+        return $this->setUpPlatformOutbox();
     }
 }
