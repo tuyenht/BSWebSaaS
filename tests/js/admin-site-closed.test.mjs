@@ -163,8 +163,10 @@ test('an update sent after the refusal and going through takes the box and the s
     refused(poll);
     through(early); // sent while the website was open, answered late
     assert.equal(g.kind, 'owner');
+    assert.equal(window.bsClosedRefusal, '<h1>closed</h1>');
     g.close();
     through(sent(poll));
+    assert.equal(window.bsClosedRefusal, undefined, 'the page builder tells a later refusal itself');
     assert.equal(g.kind, null);
     assert.equal(g.shut, false);
     refused(poll); // closed again: the box again, even for a poll

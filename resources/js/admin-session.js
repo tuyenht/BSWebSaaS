@@ -797,6 +797,7 @@ document.addEventListener('livewire:init', () => {
                 markActivity();
             }
             if (refusals > 0 && sentAfter === refusals && response.ok && !response.redirected) {
+                delete window.bsClosedRefusal; // a later refusal is the caller's own to tell
                 window.dispatchEvent(new CustomEvent('bs-site-open'));
             }
         });
