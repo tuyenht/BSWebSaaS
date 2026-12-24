@@ -26,6 +26,7 @@ use App\Modules\Admin\Http\Middleware\SetLocale;
 use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
 use App\Modules\Admin\Livewire\AcceptInvitation;
 use App\Modules\Admin\Livewire\Account;
+use App\Modules\Admin\Livewire\Activity\Index as ActivityIndex;
 use App\Modules\Admin\Livewire\AdminUiSettings;
 use App\Modules\Admin\Livewire\AdvancedSettings;
 use App\Modules\Admin\Livewire\Blocks\Editor as BlockEditor;
@@ -60,6 +61,7 @@ use App\Modules\Admin\Livewire\Platform\Notifications as PlatformNotifications;
 use App\Modules\Admin\Livewire\Platform\Plans\Edit as PlanEdit;
 use App\Modules\Admin\Livewire\Platform\Plans\Index as PlansIndex;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PricingIndex;
+use App\Modules\Admin\Livewire\Platform\SearchResults as PlatformSearchResults;
 use App\Modules\Admin\Livewire\Platform\Sites\Create as SiteCreate;
 use App\Modules\Admin\Livewire\Platform\Sites\Detail as SiteDetail;
 use App\Modules\Admin\Livewire\Platform\Sites\Index as SiteIndex;
@@ -93,6 +95,7 @@ use App\Modules\Signup\Http\Controllers\SignupWebsiteController;
 use App\Modules\Signup\Http\Middleware\ThrottleSignupPosts;
 use App\Modules\Storefront\Http\Controllers\ConsentNoticePreviewController;
 use App\Modules\Storefront\Http\Controllers\FormSubmissionController;
+use App\Modules\Storefront\Http\Controllers\LlmsTxtController;
 use App\Modules\Storefront\Http\Controllers\MaintenancePreviewController;
 use App\Modules\Storefront\Http\Controllers\ProductPreviewController;
 use App\Modules\Storefront\Http\Controllers\RecordConsent;
@@ -106,9 +109,11 @@ use App\Modules\Storefront\Http\Controllers\StorefrontController;
 use App\Modules\Storefront\Http\Middleware\ConditionalGet;
 use App\Modules\Storefront\Http\Middleware\EdgeCacheHeaders;
 use App\Modules\Storefront\Http\Middleware\PreloadHeadAssets;
+use App\Modules\Storefront\Http\Middleware\ServePageFormat;
 use App\Modules\Storefront\Http\Middleware\ShowSiteStatePage;
 use App\Modules\Storefront\Http\Middleware\StorefrontSession;
 use App\Modules\Storefront\IndexNow\IndexNowKey;
+use App\Modules\Storefront\Markdown\PageFormat;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Http\Controllers\CaddyAskController;
 use App\Modules\Tenancy\Http\Middleware\ServeOnPrimaryDomain;
@@ -241,6 +246,8 @@ Route::domain((string) config('tenancy.platform_host'))
         Route::get('/notifications', PlatformNotifications::class)->name('platform.notifications');
         // The top-bar search's quick results (JSON): any operator; each group asks the right of its own screen.
         Route::get('/search/quick', [QuickSearchController::class, 'platform'])->middleware('throttle:'.QuickSearchController::LIMITER)->name('platform.search.quick');
+        // «Kết quả tìm kiếm», the full results of the same search: any operator; each group asks the right of its own screen.
+        Route::get('/search', PlatformSearchResults::class)->name('platform.search');
         // "Tài khoản của tôi": the operator's own account, the same page as a website's (own
         // profile, password, two-step sign-in, devices, linked accounts, preferences).
         Route::get('/account', Account::class)->name('platform.account');
@@ -349,6 +356,13 @@ Route::prefix(config('admin.prefix', 'admin'))
         // Social-login session completes here (origin host) via a single-use token from the
         // centralized callback — see the global oauth.callback route below.
         Route::get('/oauth/finish', [OAuthController::class, 'finish'])->name('admin.oauth.finish');
+
+        // Linking a sign-in account or connecting the site's mailbox ends here, on the website's own
+        // host, after the same checks of the signed-in session as its start: the controller stores the
+        // provider's answer only for the member and the browser that began.
+        Route::get('/oauth/return', [OAuthController::class, 'finishOnSite'])
+            ->middleware(['auth.session', TrackSignedInDevice::class, 'throttle:30,1,oauth-return'])
+            ->name('admin.oauth.return');
 
         // Support sign-in: the console's single-use link lands here (a GET — CSP form-action 'self'
         // forbids a cross-host form post) and signs the staff member in as the chosen member.
@@ -478,6 +492,12 @@ Route::prefix(config('admin.prefix', 'admin'))
         // member without roles.manage sees the screen's own no-permission card.
         Route::get('/roles', RolesIndex::class)->name('admin.roles.index');
 
+        // «Nhật ký hoạt động»: who did what on this website. No `can:` here either: a member without
+        // activity.view sees the screen's own no-permission card, and the component asks again on every
+        // later request. Its file (CSV) asks activity.view and "not a support session" itself.
+        Route::get('/activity', ActivityIndex::class)->name('admin.activity.index');
+        Route::get('/activity/export', [AuditExportController::class, 'site'])->middleware('throttle:10,1')->name('admin.activity.export');
+
         // Dev-only design-system showcase (component mount() aborts in production).
         Route::get('/_gallery', ComponentGallery::class)->name('admin.gallery');
 
@@ -591,7 +611,8 @@ Route::prefix(config('admin.prefix', 'admin'))
 
 // Centralized OAuth2 callback — the ONE canonical redirect URI (project main domain) shared
 // by all tenants + the platform. No tenant context: the controller resolves the origin from
-// single-use state, enters that tenant, then stores (email) or bounces back to log in (social).
+// single-use state, enters that tenant, exchanges the code and bounces back to the website, which
+// finishes there (a console link is finished here: the console is this host).
 Route::get('/oauth/callback', [OAuthController::class, 'callback'])
     ->middleware('web')
     ->name('oauth.callback');
@@ -684,7 +705,7 @@ Route::post(RecordCspReport::PATH, RecordCspReport::class)
 $storefrontSessionless = [StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class];
 $storefrontPage = [
     StorefrontSession::class, ServeOnPrimaryDomain::class, SetCurrentSite::class, 'site.active',
-    ConditionalGet::class, PreloadHeadAssets::class, EdgeCacheHeaders::class,
+    ConditionalGet::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
 ];
 
 // ── Per-tenant sitemap + robots (same middleware as storefront; registered BEFORE the
@@ -707,6 +728,15 @@ Route::get('/robots.txt', function (Request $request, SiteSeo $seo) {
 
     return response($seo->robotsTxt($sitemap), 200, ['Content-Type' => 'text/plain; charset=utf-8', 'X-Content-Type-Options' => 'nosniff']);
 })->withoutMiddleware($storefrontSessionless)->middleware($storefrontPage);
+
+// The website's index for AI tools (LlmsTxtController): the default language unprefixed, every other
+// public language under its prefix, like the search page's addresses. Before the catch-all page route,
+// which refuses any address with a dot in it.
+Route::get(PageFormat::INDEX_PATH, LlmsTxtController::class)
+    ->withoutMiddleware($storefrontSessionless)->middleware($storefrontPage);
+Route::get('/{locale}'.PageFormat::INDEX_PATH, LlmsTxtController::class)
+    ->where('locale', '[A-Za-z]{2}(-[A-Za-z0-9]{2,8})?')
+    ->withoutMiddleware($storefrontSessionless)->middleware($storefrontPage);
 
 // The website's IndexNow key, read by the search engines to check that an announcement of its pages
 // (AnnounceSitePages) comes from it. Only this website's own key answers; any other name of that shape
@@ -742,7 +772,7 @@ Route::prefix(config('admin.prefix', 'admin'))
 //    page here too; its slug is reserved, so no content can take the address (PathBuilder). ─────────
 $storefrontSearch = [
     StorefrontSession::class, ServeOnPrimaryDomain::class, SetCurrentSite::class, ShowSiteStatePage::class,
-    ConditionalGet::class, PreloadHeadAssets::class, EdgeCacheHeaders::class,
+    ConditionalGet::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
 ];
 Route::get(PathBuilder::SEARCH_PATH, SearchController::class)
     ->withoutMiddleware($storefrontSessionless)->middleware($storefrontSearch);
@@ -770,5 +800,5 @@ Route::fallback(StorefrontController::class)
     ->withoutMiddleware($storefrontSessionless)
     ->middleware([
         StorefrontSession::class, ServeOnPrimaryDomain::class, SetCurrentSite::class, ShowSiteStatePage::class,
-        ConditionalGet::class, PreloadHeadAssets::class, EdgeCacheHeaders::class,
+        ConditionalGet::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
     ]);

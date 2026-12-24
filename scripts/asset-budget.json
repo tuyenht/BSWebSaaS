@@ -90,7 +90,7 @@
     },
     "resources/css/sf-consent.css": {
       "js": 0,
-      "css": 1690
+      "css": 1988
     },
     "resources/css/sf-builder-bridge.css": {
       "js": 0,
@@ -185,7 +185,11 @@
       "css": 0
     },
     "resources/js/sf-consent.js": {
-      "js": 2970,
+      "js": 4040,
+      "css": 0
+    },
+    "resources/js/sf-ad-pixels.js": {
+      "js": 673,
       "css": 0
     },
     "resources/js/storefront.js": {
@@ -295,7 +299,7 @@
       "css": 0
     },
     "resources/js/admin-search-quick.js": {
-      "js": 1633,
+      "js": 1751,
       "css": 0
     },
     "resources/js/admin-consent-notice.js": {

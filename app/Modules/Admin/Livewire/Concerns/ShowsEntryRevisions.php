@@ -10,7 +10,9 @@ use App\Modules\Admin\Support\Locales;
 use App\Modules\Cms\Actions\RestoreEntryRevision;
 use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Enums\RevisionKind;
+use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Exceptions\RevisionRestoreRejectedException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Queries\EntryRevisions;
@@ -201,6 +203,10 @@ trait ShowsEntryRevisions
             $dropped = app(RestoreEntryRevision::class)->handle($revision, $this->user());
         } catch (RevisionRestoreRejectedException $refused) {
             $this->revRefusal = $refused->userMessage();
+
+            return false;
+        } catch (EntryCapReachedException|SectionReadOnlyException $full) {
+            $this->revRefusal = $full->getMessage();
 
             return false;
         } catch (AuthorizationException) {

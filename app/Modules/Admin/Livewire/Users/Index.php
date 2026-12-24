@@ -1431,7 +1431,7 @@ final class Index extends Component
             roles: $roles,
             personalMessage: $invitation->message,
             expiresOn: $expiresAt?->format('d/m/Y H:i') ?? '',
-        ))->forCurrentSite();
+        ))->validUntil($invitation->expires_at)->forCurrentSite();
 
         Notification::route('mail', $invitation->email)
             ->notify($notification->locale(app(SiteLocale::class)->default()));

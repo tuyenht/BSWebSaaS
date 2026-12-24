@@ -18,6 +18,8 @@ return [
     |
     */
 
+    // `log` sends nothing. Only where APP_ENV is `local` does it write the mail to the application log;
+    // anywhere else just the mail's kind and the reason are logged (Admin\Support\Mail\UnsentTransport).
     'default' => env('MAIL_MAILER', 'log'),
 
     /*
@@ -106,11 +108,12 @@ return [
             'transport' => 'array',
         ],
 
+        // Never `log` here: it sends nothing, so a mail the server refused would count as sent. The entry
+        // itself stays, since the framework puts its own list (`smtp`, `log`) in place of a missing one.
         'failover' => [
             'transport' => 'failover',
             'mailers' => [
                 'smtp',
-                'log',
             ],
             'retry_after' => 60,
         ],
@@ -167,7 +170,8 @@ return [
     |
     | Each website's daily limit is the plan feature `mail.platform_daily`. Its ordinary mails
     | (invitations, domain notices) wait for the next day only past abuse_multiplier times that
-    | limit. platform_daily_cap is the ceiling of all websites together per UTC day (the
+    | limit (an invitation: past that many times the larger of it and the feature's default).
+    | platform_daily_cap is the ceiling of all websites together per UTC day (the
     | provider's own limit); a value saved in the platform settings (email / daily_cap) wins.
     | Unset = no platform ceiling.
     |

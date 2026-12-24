@@ -125,6 +125,7 @@ it('completes oauth finish when the browser nonce matches the login token', func
         ->assertRedirect('http://a.test/admin');
 
     $this->assertAuthenticatedAs($user->fresh());
+    expect(session('signed_in_host'))->toBe('a.test');
 });
 
 it('asks a login token that does not vouch for the mailbox for the emailed code', function (): void {
@@ -263,8 +264,8 @@ it('connects the sender only if the person still manages settings when the provi
         'openidconnect.googleapis.com/*' => Http::response(['sub' => '42', 'email' => 'box@example.com']),
     ]);
 
-    $location = (string) $this->actingAs($manager)->get('http://a.test/admin/oauth/google/start?purpose=email')->headers->get('Location');
-    parse_str((string) parse_url($location, PHP_URL_QUERY), $query);
+    $start = $this->actingAs($manager)->get('http://a.test/admin/oauth/google/start?purpose=email');
+    parse_str((string) parse_url((string) $start->headers->get('Location'), PHP_URL_QUERY), $query);
 
     if (! $keepsRight) {
         app(Tenancy::class)->enter(1, fn () => $manager->roles()->detach());
@@ -272,8 +273,14 @@ it('connects the sender only if the person still manages settings when the provi
         app(TeamContext::class)->forget();
     }
 
-    $this->get('http://a.test/oauth/callback?code=the-code&state='.$query['state'])
-        ->assertRedirectContains('/admin/settings/email');
+    $back = $this->get('http://a.test/oauth/callback?code=the-code&state='.$query['state']);
+    if ($keepsRight) {
+        // nothing is stored on the callback's host: the website's own host finishes
+        expect(siteEmailConfig(1)['method'] ?? null)->toBe('smtp_password');
+        $back = $this->withCookie('oauth_login_nonce', (string) $start->getCookie('oauth_login_nonce')?->getValue())
+            ->get((string) $back->headers->get('Location'));
+    }
+    $back->assertRedirectContains('/admin/settings/email');
 
     $email = siteEmailConfig(1);
     expect($email['method'] ?? null)->toBe($keepsRight ? 'oauth2' : 'smtp_password')

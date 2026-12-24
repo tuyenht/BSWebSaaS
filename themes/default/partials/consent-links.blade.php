@@ -4,5 +4,5 @@
      banner (ConsentBanner); elsewhere this prints nothing, so the footer keeps its bytes. --}}
 @php($sfConsentLinks = app(\App\Modules\Storefront\Tracking\Consent\ConsentBanner::class)->forPage((string) ($lang ?? 'vi')))
 @if ($sfConsentLinks !== null)
-<span class="sf-cookie-links">@if ($sfConsentLinks['policy'] !== null)<a class="sf-cookie-links__item" href="{{ $sfConsentLinks['policy'] }}">{{ $sfConsentLinks['text']['policy'] }}</a>@endif<button type="button" class="sf-cookie-links__item" data-sf-consent-open aria-haspopup="dialog">@include('theme::partials.sf-icon', ['name' => 'settings', 'size' => 18]){{ $sfConsentLinks['text']['settings'] }}</button></span>
+<span class="sf-cookie-links">@if ($sfConsentLinks['policy'] !== null)<a class="sf-cookie-links__item" href="{{ $sfConsentLinks['policy'] }}">{{ __('storefront.cookie.policy_page', [], $sfConsentLinks['locale']) }}</a>@endif<button type="button" class="sf-cookie-links__item" data-sf-consent-open aria-haspopup="dialog">@include('theme::partials.sf-icon', ['name' => 'settings', 'size' => 18]){{ $sfConsentLinks['text']['settings'] }}</button></span>
 @endif

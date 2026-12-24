@@ -224,6 +224,7 @@ it('signs the new owner in on the website once, by a one-time link that leaves t
     expect($response->headers->get('Location'))->toBe('https://tanphat.platform.test/admin')
         ->and($response->headers->get('Location'))->not->toContain('token');
     $this->assertAuthenticatedAs($user);
+    expect(session('signed_in_host'))->toBe('tanphat.platform.test');
     expect(DB::table('audit_logs')->where('action', 'auth.login.succeeded')->where('actor_id', $user->id)->exists())->toBeTrue();
 
     // the same link again

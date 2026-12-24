@@ -623,6 +623,19 @@ it('keeps the address of the website a stopped run made, so finishing it never m
         ->and(AuditLog::query()->where('action', 'provisioning.site.limit_overridden')->exists())->toBeFalse();
 });
 
+it('finishes a website whose address the platform has kept for itself since', function (): void {
+    scwPlan('basic', 'Cơ bản');
+    $fail = true;
+    scwFailModules($fail);
+    $wizard = scwFilledNew(scwStaff('super_admin'))->call('createSite')->assertSet('stopped.done', 3);
+    $fail = false;
+    config(['tenancy.reserved_labels' => ['nha-khoa-tam-duc']]);
+
+    $wizard->call('createSite')->assertSet('stopped', null)->assertSet('done.host', 'nha-khoa-tam-duc.platform.test');
+
+    expect(Site::query()->sole()->status)->toBe('active');
+});
+
 it('keeps the address and the customer of a run cut off after it made them', function (): void {
     scwPlan('basic', 'Cơ bản');
     $user = scwStaff('super_admin');
@@ -760,7 +773,9 @@ it('invites an owner the run makes, once, with a link that sets the password on 
     $site = Site::query()->where('name', 'Nha khoa Tâm Đức')->firstOrFail();
     $owner = User::query()->where('email', 'chu@tamduc.vn')->firstOrFail();
     Notification::assertSentToTimes($owner, SiteOwnerInvitationNotification::class, 1);
-    Notification::assertSentTo($owner, SiteOwnerInvitationNotification::class, fn (SiteOwnerInvitationNotification $mail): bool => $mail->tenantSiteId === $site->id && $mail->afterCommit === true && $mail->locale === 'en');
+    Notification::assertSentTo($owner, SiteOwnerInvitationNotification::class, fn (SiteOwnerInvitationNotification $mail): bool => $mail->tenantSiteId === $site->id && $mail->afterCommit === true && $mail->locale === 'en'
+        // never sent once the link is past its date
+        && abs($mail->validUntil - app(OwnerInvites::class)->expiresAt()->getTimestamp()) < 60);
 
     $link = scwInviteLink($owner);
     expect(parse_url($link['url'], PHP_URL_HOST))->toBe('nha-khoa.platform.test')

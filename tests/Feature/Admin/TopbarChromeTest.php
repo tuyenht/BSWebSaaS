@@ -450,9 +450,9 @@ it('draws the top bar\'s icon buttons with one shared button on both planes', fu
 
     // a website: search (phone), language, fullscreen, light/dark, the bell (the phone search's ← is in its own
     // full-screen dialog; it is skipped because that dialog sits in a <template x-teleport> fragment, which the
-    // DOM scan does not enter); the console: the last four
+    // DOM scan does not enter); the console: the same five, for an operator its search lets in
     expect(topbarIconButtons($site))->toHaveCount(5)
-        ->and(topbarIconButtons($console))->toHaveCount(4);
+        ->and(topbarIconButtons($console))->toHaveCount(5);
     foreach ([$site, $console] as $dom) {
         foreach (topbarIconButtons($dom) as $button) {
             expect(platformShellClasses($button))->toContain('rounded-lg', 'text-topbar-fg-strong', 'hover:bg-topbar-button-hover', 'transition-colors');

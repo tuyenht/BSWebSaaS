@@ -54,6 +54,7 @@ use App\Modules\Cms\Exceptions\HomePageLockedException;
 use App\Modules\Cms\Exceptions\PageMoveRejectedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\SchedulePastException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Exceptions\TaxonomyChangeRejectedException;
 use App\Modules\Cms\Exceptions\WorkflowGovernedException;
 use App\Modules\Cms\Models\ContentBlock;
@@ -79,7 +80,9 @@ use App\Modules\Cms\Support\EntryTags;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\HomePages;
 use App\Modules\Cms\Support\LegalDocumentSection;
+use App\Modules\Cms\Support\PageCap;
 use App\Modules\Cms\Support\PageRules;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Taxonomy\TaxonomyRules;
 use App\Modules\Cms\Validation\DisplayDateNotAfterToday;
 use App\Modules\Cms\Validation\EntryContentRules;
@@ -2207,6 +2210,12 @@ final class Editor extends Component
     public function save(): void
     {
         $to = $this->statusChoice();
+        $closed = $this->sectionClosed();
+        if ($closed !== null) {
+            $this->saveClosed($closed, $to);
+
+            return;
+        }
         if ($to === EntryStatus::Scheduled->value && $this->status === EntryStatus::Published->value && $this->textChanges() > 0) {
             // edited after «Hẹn giờ đăng» was picked: the save would put the edits on the website and then take it
             // off until the time; the pick is dropped, so the next save updates the website as it is
@@ -2269,6 +2278,41 @@ final class Editor extends Component
         $this->dispatch('bs-toast', text: $this->status === 'draft'
             ? __('entries.ed.toast_draft', ['time' => $time])
             : __('entries.ed.toast_kept', ['status' => $this->statusPill()['label']]));
+    }
+
+    /** Why nothing written in this form can be saved (SectionWrites: the plan does not give the post's section), or null. */
+    private function sectionClosed(): ?string
+    {
+        $sections = app(SectionWrites::class);
+
+        return $this->ulid === null || $this->type !== 'post' || ! $sections->limits() ? null : $sections->refusal($this->resolveOrFail($this->ulid));
+    }
+
+    /**
+     * A save in a section the plan does not give: the post still leaves the website or its schedule, and its end
+     * time still changes, without the text being written. What is typed stays in the form, and $why says it is
+     * not saved.
+     */
+    private function saveClosed(string $why, ?string $to): void
+    {
+        $entry = $this->resolveOrFail(Cast::string($this->ulid));
+        $this->authorize('update', $entry);
+        $this->resetErrorBag();
+        $off = in_array($to, [EntryStatus::Draft->value, EntryStatus::Archived->value], true);
+        $timed = $this->expiresAt !== $this->expiresLoaded;
+        if ($off || ($timed && $to === null)) {
+            $waits = false;
+            if (! $this->applyExpiry($entry, false, $waits, $to) || ($off && ! $this->moveStatus($entry, (string) $to))
+                || ($waits && ! $this->applyExpiry($entry->refresh()))) {
+                return;
+            }
+            $this->dispatch('bs-toast', text: Cast::string($off ? __('entries.status_changed') : ($this->expiryPanel()['hint'] ?? '')));
+            if ($this->textChanges() === 0) {
+                return;
+            }
+        }
+        $this->saveFailed = true;
+        $this->addError('workflow', $why);
     }
 
     /** "Đăng" / "Cập nhật" (live content) / "Gửi duyệt" (no right to publish): save, then publish or send. */
@@ -2343,8 +2387,38 @@ final class Editor extends Component
     }
 
     /**
+     * The post as stored, when the closed section it is in still takes this move of its workflow
+     * (SectionWrites::allowsMove()); else null, and persist() says why. One approved for later is not moved
+     * from here in any section: only «Hủy hẹn giờ» takes its time back.
+     */
+    private function movableAsStored(string $key): ?Entry
+    {
+        $entry = $this->resolveOrFail(Cast::string($this->ulid));
+        $this->authorize('update', $entry);
+        if ($entry->approvedForLater()) {
+            return null;
+        }
+        $workflow = app(EntryWorkflowResolver::class)->forEntry($entry);
+
+        return $workflow !== null && app(SectionWrites::class)->allowsMove($entry, $workflow, $key) ? $entry : null;
+    }
+
+    /** The language a post moved without a save is moved in: the tab's when the post has it, else the website's default, else its first version. */
+    private function storedLocale(Entry $entry): string
+    {
+        foreach ([$this->locale, app(SiteLocale::class)->default()] as $locale) {
+            if ($entry->translationFor($locale) !== null) {
+                return $locale;
+            }
+        }
+
+        return Cast::string($entry->translations()->orderBy('id')->value('locale'), $this->locale);
+    }
+
+    /**
      * Move the post along its workflow (design screen 2 action bar). Persists first, exactly
-     * like publish(), so an unsaved post can be submitted in one move. The engine is the only
+     * like publish(), so an unsaved post can be submitted in one move; a post in a section the plan does
+     * not give is moved as stored, where that section still takes the move. The engine is the only
      * judge of the move — the pre-checks below just put the failure on the right field.
      */
     public function applyTransition(string $key): void
@@ -2353,7 +2427,10 @@ final class Editor extends Component
 
         // the save this move starts with is what a held change refuses (nothing moved): «Chưa lưu được thay đổi»
         $this->changeAct = 'save';
-        $entry = $this->persist('transition', $key);
+        $closed = $this->sectionClosed();
+        // a move a section the plan does not give still takes: the text stays in the form, unsaved, and no version is made
+        $stored = $closed !== null ? $this->movableAsStored($key) : null;
+        $entry = $stored ?? $this->persist('transition', $key);
         if (! $entry instanceof Entry || ! $this->applyExpiry($entry)) {
             return;
         }
@@ -2393,7 +2470,7 @@ final class Editor extends Component
 
         try {
             $destination = app(ApplyEntryWorkflowTransition::class)->handle(
-                $entry, $this->locale, $this->user(), $key, $note !== '' ? $note : null, $assignTo,
+                $entry, $stored !== null ? $this->storedLocale($stored) : $this->locale, $this->user(), $key, $note !== '' ? $note : null, $assignTo,
             );
         } catch (RouteConflictException $e) {
             $this->addressTaken($e, $entry);
@@ -2408,8 +2485,8 @@ final class Editor extends Component
             $this->addError('workflow', $refused->getMessage());   // a step that publishes, past the end time
 
             return;
-        } catch (AuthorizationException) {
-            $this->addError('workflow', __('admin.wfb.err_forbidden'));
+        } catch (AuthorizationException $refused) {
+            $this->addError('workflow', SectionReadOnlyException::said($refused) ?? __('admin.wfb.err_forbidden'));
 
             return;
         } catch (EntryNotGovernedException) {
@@ -2420,6 +2497,9 @@ final class Editor extends Component
             return;
         }
 
+        if ($closed !== null && $this->textChanges() > 0) {
+            $this->addError('workflow', $closed);
+        }
         $entry->refresh();
         $this->status = $entry->status;
         $this->liveAddress = $this->routedAddress($entry->id);
@@ -5053,8 +5133,18 @@ final class Editor extends Component
                     throw $e;
                 }
             }
-            // the plan's cap on pages and posts (the free trial's): its lock first, held to the request's end
-            $full = app(EntryCap::class)->refusal();
+            // a section the plan does not give takes no new post: refused before anything is written
+            $closed = $this->type === 'post' ? app(SectionWrites::class)->filingRefusal(null, array_values(array_unique($this->categoryIds))) : null;
+            if ($closed !== null) {
+                if ($filled) {
+                    $this->slug = '';
+                }
+                $this->saveFailed = true;
+
+                throw ValidationException::withMessages(['workflow' => $closed]);
+            }
+            // the plan's cap on pages and posts (the free trial's) and on pages: its lock first, held to the request's end
+            $full = app(EntryCap::class)->refusal($this->type, $this->kindChanged() && ! $this->sharedLocked() ? $this->kindPicked() : null);
             if ($full !== null) {
                 if ($filled) {
                     $this->slug = '';
@@ -5123,6 +5213,17 @@ final class Editor extends Component
                 return null;
             }
 
+            // a post in a section the plan does not give is only read, and none goes into one: before anything is written
+            $closed = $this->type === 'post' ? app(SectionWrites::class)->savingRefusal($entry, array_values(array_unique($this->categoryIds))) : null;
+            if ($closed !== null) {
+                if ($filled) {
+                    $this->slug = '';
+                }
+                $this->saveFailed = true;
+
+                throw ValidationException::withMessages(['workflow' => $closed]);
+            }
+
             // Live content whose edits this member makes into its pending change, judged now, under the lock
             // (SaveEntryDraft::holdsBack). The change this form read must still be the change: another
             // save, a move or its application came first otherwise, and nothing is written.
@@ -5135,6 +5236,18 @@ final class Editor extends Component
                 $this->changeRefused('change_stale');
 
                 return null;
+            }
+
+            // a legal text made an ordinary page is one more page of the website's own: refused before anything is
+            // written (a change held back is asked when it is applied, EntryDraftApplier)
+            $full = ! $held && ! $this->sharedLocked() && $this->kindChanged() ? app(PageCap::class)->refusalOfKind($entry, $this->kindPicked()) : null;
+            if ($full !== null) {
+                if ($filled) {
+                    $this->slug = '';
+                }
+                $this->saveFailed = true;
+
+                throw ValidationException::withMessages(['workflow' => $full]);
             }
 
             // Ask before writing over someone else's save. Every writer of these values takes the
@@ -5554,8 +5667,8 @@ final class Editor extends Component
             $why = Cast::string(__('entries.workflow_governed'));
         } catch (HomePageLockedException|ExpiredContentException $refused) {
             $why = $refused->getMessage();
-        } catch (AuthorizationException) {
-            $why = EntryRefusal::for($this->user(), $entry, 'status');
+        } catch (AuthorizationException $refused) {
+            $why = SectionReadOnlyException::said($refused) ?? EntryRefusal::for($this->user(), $entry, 'status');
         }
         if ($why !== null) {
             $this->saved['scheduleAt'] = $this->scheduleLoaded;
@@ -5753,8 +5866,8 @@ final class Editor extends Component
             $why = $refused->getMessage();
         } catch (EntryDraftRejectedException $refused) {
             $why = $refused->userMessage();   // a schedule while a pending change is open
-        } catch (AuthorizationException) {
-            $why = EntryRefusal::for($this->user(), $entry, 'status');
+        } catch (AuthorizationException $refused) {
+            $why = SectionReadOnlyException::said($refused) ?? EntryRefusal::for($this->user(), $entry, 'status');
         }
         if ($why !== null) {
             $this->addError($field, $why);
@@ -6190,10 +6303,10 @@ final class Editor extends Component
         $this->authorizeEditing();
     }
 
-    /** A post approved for later, or whose change waits for review, takes no edit: its save would be refused. */
+    /** A post approved for later, whose change waits for review, or in a section the plan does not give, takes no edit: its save would be refused. */
     private function seoLocked(): ?string
     {
-        $why = $this->ulid === null ? null : $this->aiItem()->replaceRefusal($this->locale);
+        $why = $this->ulid === null ? app(SectionWrites::class)->filingRefusal(null, array_values(array_unique($this->categoryIds))) : $this->aiItem()->replaceRefusal($this->locale);
 
         return $why === null ? null : Cast::string(__($why));
     }
@@ -6224,6 +6337,12 @@ final class Editor extends Component
     private function aiAuthorize(): void
     {
         $this->authorizeEditing();
+    }
+
+    /** A post in a section the plan does not give takes no AI words either; any other page or post held can be changed. */
+    private function aiClosed(): ?string
+    {
+        return $this->sectionClosed();
     }
 
     /** «Dịch bằng AI»: the stored entry, read once per request, for this member («Dịch lại» writes as their save). */
