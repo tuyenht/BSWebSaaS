@@ -80,7 +80,7 @@ final readonly class AiQuotaBook implements AiUsageBook
         int $cacheReadTokens = 0,
         int $cacheWriteTokens = 0,
     ): ?int {
-        $user = Auth::id();
+        $user = $hold->userId ?? Auth::id();
         try {
             return $this->ledger->settle(new AiAttempt(
                 ulid: Str::upper($attemptUlid),
@@ -94,7 +94,7 @@ final readonly class AiQuotaBook implements AiUsageBook
                 costMicroUsd: $costMicroUsd,
                 book: $hold->book(),
                 units: $units,
-                holdUlid: $hold->ulid,
+                holdUlid: $hold->units > 0 ? $hold->ulid : null,
                 limit: $units > 0 ? max($hold->limit, $this->limit($hold->book()) ?? 0) : $hold->limit,
                 errorCode: $errorCode,
                 inputTokens: $inputTokens,

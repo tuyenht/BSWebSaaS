@@ -129,14 +129,24 @@ Mỗi lần gọi đi đúng một đường:
   trong các model đạt, chọn cái rẻ hơn. Model mới có thể chạy thử qua `share_pct` (ví dụ 10%) trước khi lên chính.
 - Gói cao có thể dùng tuyến tốt hơn (ví dụ ảnh chất lượng cao, nhiều phương án) — ghi đè theo `plan_id`.
 
-### 2.5 Viết bài (`WritePost`) — phần lõi đã có, đang tắt
+### 2.5 Viết bài (`WritePost`) — phần lõi và bản nháp chạy nền đã có, đang tắt, chưa có màn hình
 - **Có trong code**: contract `Shared\Contracts\PostWriter` (bản Anthropic `Shared\Ai\AnthropicPostWriter`; tắt hoặc
   thiếu khoá thì là `NoPostWriter`), ba bước: `outline` (dàn ý 3–12 mục, mỗi mục 20–1.200 từ, tổng số từ lệch tối đa 10%), `section` (một
   mục, trả về khối có kiểu), `finish` (3 tiêu đề + 1 mô tả ngắn). Mỗi bước là một lần gọi, thêm tối đa một lần sửa.
   Mục tóm tắt và mục điểm chính (`PostExtra::sumsUp`) viết sau cùng, gửi kèm bản rút gọn của bài (`digest`); viết lại một
   mục thì gửi kèm đoạn đang có (`replaced`). Hai thứ này không làm chứng cho con số nào.
-  Qua điều phối: `AiGateway::writeOutline` / `writeSection` / `finishPost`. **Chưa có** màn hình, đường dẫn, hàng đợi,
-  bảng, trừ từ.
+  Qua điều phối: `AiGateway::writeOutline` / `writeSection` / `finishPost`. **Chưa có** màn hình, đường dẫn.
+- **Bản nháp chạy nền** (`Admin\Support\Ai\AiPostDrafts`, bảng `ai_post_drafts`): mỗi người, mỗi bài, mỗi ngôn ngữ một
+  bản; không ghi gì vào bài. Mỗi bước là một job `Admin\Jobs\WritePostStep` trên kết nối `redis-ai`, hàng đợi `ai`,
+  supervisor `supervisor-ai` (`retry_after` 360 > thời gian chạy tối đa 300 > khoá slot 265 giây). Lúc gọi AI không mở
+  giao dịch cơ sở dữ liệu nào. Chữ và số từ trừ được ghi trong cùng một giao dịch.
+  - `run` tăng mỗi lần bắt đầu, dừng, viết tiếp, sửa dàn ý; job của lần cũ không ghi, không trừ. Riêng «dừng»: mục đang
+    viết dở vẫn được giữ và trừ, trừ khi khách làm việc khác với bản đó trước khi nó về.
+  - Chưa tới lượt thì xếp lại sau khoảng 10 giây, tối đa 30 phút. Bước chết giữa chừng hiện là lỗi, viết tiếp từ mục đầu
+    tiên chưa có. Bảy ngày không đổi thì `ai:purge-drafts` xoá.
+  - **Giá**: dàn ý 120 từ AI; mỗi mục bằng số từ viết ra × 6, không quá số đã giữ; tiêu đề và mô tả không tính. Muốn bắt
+    đầu viết phải còn đủ từ cho mọi mục chưa viết (`AiPostDrafts::estimate`).
+  - **Ai dùng được**: gói có `ai.write_post` (mặc định tắt), người sửa được bài đó; không dùng cho trang và mục Văn bản.
 - **Bật**: cần cả khoá của nhà cung cấp và `AI_WRITE_POST_ENABLED=true` (`config/bs-ai.php`, `write_post`; giới hạn độ dài
   từng ô nằm ở `limits`, vượt thì từ chối kèm tên ô và con số, không tự cắt).
 - **Kiểm câu trả lời** (`Shared\Ai\Content\PostAnswerReader`): sai khuôn, có HTML / Markdown, địa chỉ web khách không
