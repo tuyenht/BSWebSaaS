@@ -8,6 +8,7 @@ use App\Modules\Shared\Concerns\HasUlidColumn;
 use App\Modules\Tenancy\Concerns\BelongsToSite;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Carbon;
 
 /**
  * One file a visitor sent with a lead («Tệp đính kèm»). Tenant table (site_id + RLS). Written only
@@ -26,6 +27,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property int $size_bytes
  * @property string|null $storage_key
  * @property string $status
+ * @property int|null $keep_months the keeping period its sender was told (a CV only), with delete_after; never changed
+ * @property Carbon|null $delete_after when that period ends; null: kept as long as its lead
  */
 final class FormSubmissionFile extends Model
 {
@@ -48,6 +51,8 @@ final class FormSubmissionFile extends Model
         return [
             'size_bytes' => 'integer',
             'form_submission_id' => 'integer',
+            'keep_months' => 'integer',
+            'delete_after' => 'datetime',
         ];
     }
 
