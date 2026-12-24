@@ -51,8 +51,7 @@ final class AuditService
      * names the platform and not the person. Nobody but staff is ever signed in on the console's host;
      * a command that acts for a staff member says it with the context key of this name.
      * Never taken from a caller's `meta`, which may hold what somebody typed.
-     * Not said on a support session's rows: the
-     * website is told who that was.
+     * Not said on a support session's rows: the website is told who that was.
      */
     public const string BY_PLATFORM = 'by_platform';
 
