@@ -1,7 +1,7 @@
-# Release file: prod 8c2b5dc5 → ef0a554b (main on 24/12). Data checks only; the engine (scripts/deploy/deploy.sh)
+# Release file: prod 8c2b5dc5 → 88d8382d (main on 25/12). Data checks only; the engine (scripts/deploy/deploy.sh)
 # does every generic step. Review this file and the printed plan:
-#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/8c2b5dc5-ef0a554b.sh
-# Range (`git log 8c2b5dc5..ef0a554b`):
+#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/8c2b5dc5-88d8382d.sh
+# Range (`git log 8c2b5dc5..88d8382d`):
 #
 # Migrations, five, all before the new code, each in one transaction that gives up after 5 s of waiting for a lock:
 #   2143 `platform_notifications`, empty: the notices of the platform's own staff. No row security and no site_id, on
@@ -49,7 +49,16 @@
 # A website whose plan has the trial line now shows it in its footer (step 0 prints how many). The platform's ad block needs
 #   an address: SIGNUP_TRIAL_AD_URL is not set and sign-up is closed (step 0 stops when it is open), so none shows.
 #   SIGNUP_TRIAL_AD_ENABLED keeps its default.
-# In the code, switched off: a passkey in place of the password (step 0 stops when a stored setting turns it on; no screen
+# The mail about a changed sign-in address has a button «Không phải tôi», open 72 hours, which gives the earlier address
+#   back. A mail queued by the old code goes out without it. That page and the new-password page of a website now open from
+#   any network address and while the website is paused or suspended; nothing else of its admin does.
+# A customer who pays for a further website: the server part, behind billing.checkout_enabled. Step 0 stops when that switch
+#   is on, or when a website is not on its customer's plan (0 of both today), so nothing of it can run.
+# The cookie notice: a website that uses the standard words asks its visitors once more, because those words changed. A
+#   notice a website wrote itself keeps its words and asks nobody again.
+# New read-only page «Gói & mức dùng»; staff may open a website again whose trial was paused. The list of «Văn bản» shows
+#   only where a plan has that section: none has it until `cms:open-legal-documents` runs, which this file does not.
+# In the code, switched off: writing a post with AI (bs-ai.write_post.enabled, false without its .env name), a passkey in place of the password (step 0 stops when a stored setting turns it on; no screen
 #   does), sign-up and its Google button, and refusing to publish a page with errors (cms.publish_check.enforce is false:
 #   the builder lists them, nothing is refused). A sign-in with a passkey left open during the reload is asked for again.
 # Rights: the staff screen uses a right that super_admin already had. The engine runs no rbac:sync.
@@ -64,7 +73,8 @@
 #   - The old code does not read the mark: it goes by who is on the staff at that moment, as before. Rows written after a
 #     rollback carry no mark; going up again marks them in step 7, because the rollback makes that step due again.
 #   - The two new kinds of mail still queued fail in Horizon and are listed there. A notice «storage is full» already in the
-#     bell shows its key instead of a sentence. An invitation's link answers «not found» until the release goes up again.
+#     bell shows its key instead of a sentence. An invitation's link answers «not found» until the release goes up again, and so does the
+#     button «Không phải tôi» of a mail already sent.
 #   - is_first_factor stays as it is and is read by nothing while the switch is off. Page views waiting in Valkey are
 #     added up when the release goes up again. The five new jobs rest.
 #   NEVER further back than da4a5c36: older code loses the sliders' buttons.
@@ -75,7 +85,7 @@
 #   (nobody is signed in here): the list release_smoke prints last.
 # shellcheck shell=bash disable=SC2034
 OLD=8c2b5dc5f94b708444df7c0a80cca0594d563c4d
-TARGET=ef0a554bfd7350b815d4ffc81351c07e9af67a4e
+TARGET=88d8382db1c072ac5a96b2e37d6aa9e8b1d059b6
 HOST=ckanvinh.vn
 # asked in step 0 (old code), step 4 and step 8, each with the same answer, whatever it is: the public pages, the sitemap,
 # robots.txt, the search and its suggestions, an unknown address, an address behind the default language's code (/vi/…)
@@ -105,7 +115,7 @@ declare -gA PGB_SKIP=(
 SCHEMA_REMOVED_NONE="2171 sets the type of a column of the table it has just created, 2174 drops a policy of its own table before creating it: nothing that was there before the release goes"
 SCHEDULE_ADDED=(page-views:flush page-views:prune platform-notifications:prune staff:prune-invitations storage:notify-near-limit)
 SCHEDULE_REMOVED=()
-ENV_DEFAULT_OK=(SIGNUP_TRIAL_AD_ENABLED SIGNUP_TRIAL_AD_URL)
+ENV_DEFAULT_OK=(SIGNUP_TRIAL_AD_ENABLED SIGNUP_TRIAL_AD_URL AI_WRITE_POST_ENABLED AI_WRITE_POST_PROVIDER AI_WRITE_POST_MODEL AI_WRITE_POST_TIMEOUT AI_WRITE_POST_BUDGET AI_WRITE_POST_REPAIR AI_WRITE_POST_MAX_TOKENS AI_WRITE_POST_CONCURRENT AI_WRITE_POST_PLATFORM)
 ONEOFFS=(staff_rows)
 
 # a name this range adds to the admin's script: it proves the new build
@@ -131,6 +141,9 @@ REL_COLUMN_SQL="select coalesce((select format_type(a.atttypid, a.atttypmod) || 
 REL_COLUMN_WANT='boolean 1 false 111'
 # a stored setting that lets a passkey stand in for the password, on the console or on a website
 REL_PASSKEY_SQL="select (select count(*) from platform_settings where group_name = 'security' and key = 'passkey_first' and value ->> 'enabled' = 'true') + (select count(*) from site_settings where group_name = 'admin_access' and key = 'passkey_first' and value ->> 'enabled' = 'true')"
+# the stored switch that lets customers open a payment themselves; websites on another plan than their customer's
+REL_CHECKOUT_SQL="select count(*) from platform_settings where group_name = 'billing' and key = 'checkout_enabled' and value = 'true'::jsonb"
+REL_APART_SQL="select count(*) from sites s join tenants t on t.id = s.tenant_id where s.deleted_at is null and s.plan_id is distinct from t.plan_id"
 # the rows 2172 marks: its own condition, word for word
 REL_STAFF_WHERE="site_id IS NOT NULL
               AND impersonator_id IS NULL
@@ -336,6 +349,13 @@ release_before() { # read-only, step 0, old code serving: a stop here leaves pro
     s=$(rel_config signup.enabled) || die "không đọc được signup.enabled"
     [ "$s" = false ] || die "khách tự đăng ký (signup.enabled) là '${s:-không đọc được}', trong khi bản này được duyệt cho lúc nó tắt: khi mở, trang đăng ký có thêm nút Google và website dùng thử có thể hiện quảng cáo của nền tảng. Website vẫn chạy bản cũ, chưa đổi gì. Nhắn AI: anh quyết đóng đăng ký rồi chạy lại từ bước 0, hay làm tệp khai báo cho lúc nó mở"
     echo "OK   khách tự đăng ký đang đóng (signup.enabled = false)"
+    # proves that no further website waiting for its payment can be made, and that the new rule on such websites finds none
+    n=$(rel_count "công tắc khách tự thanh toán" "$REL_CHECKOUT_SQL") || die "không đọc được công tắc khách tự thanh toán"
+    [ "$n" = 0 ] || die "công tắc cho khách tự thanh toán đang BẬT, trong khi bản này được duyệt cho lúc nó tắt. Website vẫn chạy bản cũ, chưa đổi gì. Nhắn AI: anh quyết tắt rồi chạy lại từ bước 0, hay làm tệp khai báo cho lúc nó bật"
+    echo "OK   khách tự thanh toán đang tắt"
+    n=$(rel_count "website có gói khác gói của khách" "$REL_APART_SQL") || die "không đếm được website có gói khác gói của khách"
+    [ "$n" = 0 ] || die "$n website có gói khác gói của khách, trong khi bản này được duyệt cho lúc không có website nào như vậy: bản mới coi website ở gói miễn phí là đang chờ thanh toán. Website vẫn chạy bản cũ, chưa đổi gì. Nhắn AI: chạy tenancy:backfill-site-plans --dry-run và xem các website đó"
+    echo "OK   mọi website đang theo đúng gói của khách"
     s=$(q "$REL_SITES_SQL") || die "không đếm được website theo dung lượng và gói dùng thử"
     [[ "$s" =~ ^([0-9]+)\ ([0-9]+)\ ([0-9]+)$ ]] || die "không đếm được website theo dung lượng và gói dùng thử (nhận '$s')"
     note "website đã dùng từ 80% dung lượng: ${BASH_REMATCH[1]} (trong đó từ 95%: ${BASH_REMATCH[2]}): 04:35 sáng tới, người quản lý của các website này nhận một thông báo, trong chuông và qua thư nếu họ để bật"
@@ -427,6 +447,9 @@ release_smoke() { # after the engine asked every address of PAGES again
     echo "       6. thư viện ảnh: AI điền mô tả ảnh còn trống ở ngôn ngữ khác"
     echo "       7. trang liên hệ trên điện thoại: gửi thử một biểu mẫu có tệp đính kèm, nếu website có"
     echo "       8. «Tùy chỉnh giao diện» của trang quản trị: đổi cỡ chữ, chọn «Theo máy»; tải lại trang vẫn giữ"
+    echo "       9. «Gói & mức dùng» và «Nhật ký» của trang đó mở được; «Chuyên mục»: mở hộp xoá một chuyên mục (không cần xoá) xem số bài đúng"
+    echo "      10. trang chủ trên điện thoại, cửa sổ ẩn danh: bảng xin phép cookie hiện một lần, «Từ chối» được ghi nhớ khi sang trang khác"
+    echo "      11. trang nền tảng, «Website»: có mục «Tạm dừng» (chưa có website nào trong đó là đúng)"
     echo "     Trong vài giờ tới, AI đếm lại các loại dòng này (nhiều hơn số lúc này là có lỗi mới; lỗi cơ sở dữ liệu đã biết có thể được báo lại một lần như lỗi mới):"
     for s in "$REL_GUARD_MSG" 'The request ended in a fault' 'Scheduled background command failed' 'The work for website'; do
         echo "       grep -acF '$s' $PROD/storage/logs/laravel.log   (lúc này: $(rel_logged "$s"))"
@@ -443,7 +466,7 @@ release_rollback() { # after the engine has put 8c2b5dc5 back
     rm -f "$STATE/oneoff-staff_rows"   # the old code writes rows without the mark: going up again must mark them
     note "Bản cũ chạy đủ trên cơ sở dữ liệu hiện tại; bảng, cột mới và dấu trên nhật ký để yên: bản cũ không đọc tới."
     note "Dòng nhật ký ghi từ giờ chưa có dấu; lên lại trong vòng 6 ngày kể từ bước 3 thì bước 7 đánh dấu tiếp."
-    note "Thư mời nhân sự và thông báo sắp đầy dung lượng còn trong hàng đợi thì không gửi được (Horizon ghi là lỗi). Liên kết trong thư mời đã gửi chỉ mở được khi lên lại."
+    note "Thư mời nhân sự và thông báo sắp đầy dung lượng còn trong hàng đợi thì không gửi được (Horizon ghi là lỗi). Liên kết trong thư mời, và nút «Không phải tôi» trong thư báo đổi email, chỉ mở được khi lên lại."
     note "Năm lịch chạy mới nghỉ tới khi lên lại; lượt xem trang đang chờ cộng thì giữ nguyên tới lúc đó."
     note "Dừng ở đây; KHÔNG lùi quá da4a5c36: băng chuyển ảnh sẽ mất nút."
     note "Lên lại: chạy dòng tmux với $forward."
