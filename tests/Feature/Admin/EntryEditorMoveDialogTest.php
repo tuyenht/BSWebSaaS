@@ -434,7 +434,7 @@ it('names no section to a member who may choose no category of it', function ():
     });
 });
 
-it('says the member may not move a scheduled or waiting post when they may send it for review but not publish it', function (string $status): void {
+it('says why a member who may send for review but not publish cannot move a scheduled or waiting post', function (string $status, string $why): void {
     $events = emdCategory('su-kien', emdSection('tin-tuc'));
     $jobs = emdSection('tuyen-dung', 2);
     app(Tenancy::class)->enter(1, fn () => app(InstantiateWorkflow::class)->handle('admin_approval', 'tuyen-dung', active: true));
@@ -442,17 +442,20 @@ it('says the member may not move a scheduled or waiting post when they may send 
     $post = emdPost($events);
     app(Tenancy::class)->enter(1, fn () => Entry::query()->whereKey($post->id)->update(['status' => $status]));
 
-    app(Tenancy::class)->enter(1, function () use ($member, $post, $jobs): void {
+    app(Tenancy::class)->enter(1, function () use ($member, $post, $jobs, $why): void {
         Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
             ->call('askMove')
-            ->assertSet('moveWhy', __('entries.move.err_forbidden'))
+            ->assertSet('moveWhy', __($why))
             ->assertSeeHtml('data-move-refusal')
             ->assertDontSeeHtml('data-move-go')
             // the sentence the move itself refuses with
             ->call('moveToSection', 'tuyen-dung', $jobs->ulid)
-            ->tap(fn ($c) => expect($c->errors()->first('move'))->toBe(__('entries.move.err_forbidden')));
+            ->tap(fn ($c) => expect($c->errors()->first('move'))->toBe(__($why)));
     });
-})->with(['scheduled', 'pending']);
+})->with([
+    'scheduled: until its schedule is cancelled' => ['scheduled', 'entries.err_scheduled_later'],
+    'waiting: the right to publish is missing' => ['pending', 'entries.move.err_forbidden'],
+]);
 
 it('says no other section can take the post, not that the member may not move it, when only the targets are closed to them', function (): void {
     // no right to send for review: the only other section runs an approval workflow, so it takes nothing from this member
