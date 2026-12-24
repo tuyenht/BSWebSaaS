@@ -12,7 +12,8 @@ namespace App\Modules\Shared\Events;
  *  - `site_80`, `site_100`: a website's mails through the shared outbox reached 80% / 100% of its
  *    daily limit today (its day, in its time zone): its managers should connect their own outbox.
  *  - `site_abuse`: a website reached its abuse ceiling (ten times its limit); its ordinary mails
- *    wait for the next day. For the platform's operators.
+ *    wait for the next day. For the platform's operators. `limit` is the one the ceiling was made
+ *    from: for a website whose own limit is 0, the default limit (MailQuotaGate, invitations).
  *  - `platform_90`: all websites together reached 90% of the platform's daily ceiling of the shared
  *    outbox (UTC day); `siteId` is null.
  */
