@@ -4,6 +4,8 @@ namespace App\Modules\Admin\Support\Entries;
 
 use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\LegalDocumentDetail;
+use App\Modules\Cms\Queries\LegalDocumentList;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\VietnameseFold;
@@ -179,10 +181,56 @@ final class EntryListQuery
         $folded = VietnameseFold::pattern($term);
         $literal = '%'.addcslashes($term, '\\%_').'%';
 
+        if ($this->filter->documents !== null) {
+            $this->whereDocumentSearch($query, $this->filter->documents, $term, $folded, $literal);
+
+            return;
+        }
+
         $query->whereExists(fn (QueryBuilder $text) => $text->selectRaw('1')->from('entry_translations as st')
             ->where('st.site_id', $this->siteId)
             ->whereColumn('st.entry_id', 'entries.id')
             ->where(fn (QueryBuilder $either) => $either->whereRaw('st.title ~ ?', [$folded])->orWhere('st.slug', 'ilike', $literal))
+            ->offset(0));
+    }
+
+    /**
+     * The search of the «Văn bản» list: the title or the address as everywhere else, or the document's
+     * number. A part of the number is enough, typed with or without spaces («15/2026», «qd-tp»); or every
+     * word typed starts a word of the number or the title («qd tp», «nd cp 15»), after the kind when the
+     * search names one first. The number is split into words as the stored search words split it.
+     *
+     * @param  Builder<Entry>  $query
+     */
+    private function whereDocumentSearch(Builder $query, LegalDocumentFilter $documents, string $term, string $folded, string $literal): void
+    {
+        $words = preg_split('/[^\p{L}\p{N}]+/u', $documents->searchRest, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $starts = array_map(static fn (string $word): string => '(^|[^[:alnum:]])'.VietnameseFold::pattern($word), array_values(array_unique($words)));
+
+        $query->whereExists(fn (QueryBuilder $text) => $text->selectRaw('1')->from('entry_translations as st')
+            ->leftJoin('legal_document_details as sd', fn (JoinClause $facts) => $facts->on('sd.site_id', '=', 'st.site_id')->on('sd.entry_id', '=', 'st.entry_id'))
+            ->where('st.site_id', $this->siteId)
+            ->whereColumn('st.entry_id', 'entries.id')
+            ->where(function (QueryBuilder $either) use ($documents, $term, $folded, $literal, $starts): void {
+                $either->whereRaw('st.title ~ ?', [$folded])
+                    ->orWhere('st.slug', 'ilike', $literal)
+                    ->orWhereRaw('sd.doc_number::text ~ ?', [VietnameseFold::pattern(preg_replace('/\s+/u', '', $term) ?? $term)]);
+                if ($starts === [] && $documents->searchKinds === []) {
+                    return;
+                }
+                $either->orWhere(function (QueryBuilder $every) use ($documents, $starts): void {
+                    foreach ($starts as $start) {
+                        $every->whereRaw("concat_ws(' ', sd.doc_number::text, st.title) ~ ?", [$start]);
+                    }
+                    if ($documents->searchKinds !== []) {
+                        $every->whereExists(fn (QueryBuilder $kind) => $kind->selectRaw('1')->from('entry_taxonomies as sk')
+                            ->where('sk.site_id', $this->siteId)
+                            ->whereColumn('sk.entry_id', 'st.entry_id')
+                            ->where('sk.position', 0)
+                            ->whereRaw('sk.taxonomy_id = any(?::bigint[])', [self::pgArray($documents->searchKinds)]));
+                    }
+                });
+            })
             ->offset(0));
     }
 
@@ -202,6 +250,12 @@ final class EntryListQuery
                 ->whereColumn('ft.entry_id', 'entries.id')
                 ->where('ft.position', 0)
                 ->whereRaw('ft.taxonomy_id = any(?::bigint[])', [self::pgArray($f->categories)]));
+        }
+
+        if ($f->documents?->filtering() === true) {
+            $facts = LegalDocumentDetail::query()->selectRaw('1')->whereColumn('legal_document_details.entry_id', 'entries.id');
+            LegalDocumentList::narrow($facts, $f->documents->issuers, $f->documents->years, $f->documents->states);
+            $query->whereExists($facts);
         }
 
         if ($f->within !== null) {
@@ -306,6 +360,13 @@ final class EntryListQuery
 
         $groups = match ($key) {
             'pub' => [new ListGroup('', null, 'entries.published_at', 'entries.published_at', 'timestamptz', true, $dir)],
+            // the order of LegalDocumentList::page(); the posts with no day issued follow, whichever way the days run
+            'issued' => [
+                new ListGroup('dated', fn (Builder $q) => LegalDocumentList::joinDated($q, $this->siteId),
+                    'ld.issued_on', 'ld.issued_on', 'date', false, $dir, tie: 'ld.entry_id', tieTurned: true),
+                new ListGroup('undated', fn (Builder $q) => LegalDocumentList::whereUndated($q, $this->siteId),
+                    null, null, 'text', false, $dir, rare: true, tieTurned: true),
+            ],
             'views' => [new ListGroup('', null, 'entries.view_count', 'entries.view_count', 'bigint', false, $dir)],
             'order' => [new ListGroup('', null, 'entries.position', 'entries.position', 'integer', false, $dir)],
             'status' => array_map(fn (string $status): ListGroup => $edited($status, fn (Builder $q) => $q->where('entries.status', $status)), self::RANK),
@@ -538,13 +599,17 @@ final class EntryListQuery
     private function afterAnchor(ListGroup $group, array $anchor): array
     {
         $op = $group->dir === 'desc' ? '<' : '>';
-        $tie = [$group->tie.' '.$op.' ?', [$anchor['id']]];
+        $tieOp = $group->tieDir() === 'desc' ? '<' : '>';
+        $tie = [$group->tie.' '.$tieOp.' ?', [$anchor['id']]];
         if ($group->order === null) {
             return [[null, $tie]];
         }
 
         $value = $anchor['v'];
-        $row = ["({$group->order}, {$group->tie}) {$op} (?::{$group->cast}, ?)", [$value, $anchor['id']]];
+        // the first condition walks the index from the anchor's value; the second skips its own rows already shown
+        $row = $group->tieTurned
+            ? ["({$group->order} {$op}= ?::{$group->cast} and ({$group->order} {$op} ?::{$group->cast} or {$group->tie} {$tieOp} ?))", [$value, $value, $anchor['id']]]
+            : ["({$group->order}, {$group->tie}) {$op} (?::{$group->cast}, ?)", [$value, $anchor['id']]];
         if (! $group->nullable) {
             return $value === null ? [] : [[null, $row]];
         }
@@ -595,12 +660,12 @@ final class EntryListQuery
     private function orderSql(ListGroup $group, ?string $part): string
     {
         if ($group->order === null || $part === 'null') {
-            return "{$group->tie} {$group->dir}";
+            return "{$group->tie} {$group->tieDir()}";
         }
         // spelled out: an index on "x NULLS FIRST" read backwards is "x DESC NULLS LAST"
         $nulls = $group->nullable ? ($group->dir === 'desc' ? ' nulls last' : ' nulls first') : '';
 
-        return "{$group->order} {$group->dir}{$nulls}, {$group->tie} {$group->dir}";
+        return "{$group->order} {$group->dir}{$nulls}, {$group->tie} {$group->tieDir()}";
     }
 
     /**

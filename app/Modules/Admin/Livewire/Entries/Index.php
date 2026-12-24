@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\Entries\EntryListFilter;
 use App\Modules\Admin\Support\Entries\EntryListGuide;
 use App\Modules\Admin\Support\Entries\EntryListQuery;
 use App\Modules\Admin\Support\Entries\EntryRefusal;
+use App\Modules\Admin\Support\Entries\LegalDocumentFilter;
 use App\Modules\Admin\Support\Entries\ListCursor;
 use App\Modules\Admin\Support\Entries\ListGroup;
 use App\Modules\Admin\Support\Entries\PageKindNames;
@@ -16,6 +17,7 @@ use App\Modules\Admin\Support\Entries\PostRoleNote;
 use App\Modules\Admin\Support\Entries\ScheduleInput;
 use App\Modules\Admin\Support\Entries\SectionListViews;
 use App\Modules\Admin\Support\FirstHints;
+use App\Modules\Admin\Support\SectionWords;
 use App\Modules\Admin\Support\SeoFields;
 use App\Modules\Admin\Support\TreeRows;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
@@ -26,6 +28,7 @@ use App\Modules\Cms\Actions\PublishEntry;
 use App\Modules\Cms\Actions\RecordEntryRevision;
 use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Actions\TransitionEntryStatus;
+use App\Modules\Cms\Data\LegalDocumentData;
 use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Enums\RevisionKind;
@@ -43,6 +46,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Queries\LegalDocumentList;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\BlankEntrySlug;
@@ -67,6 +71,7 @@ use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ConcurrencyError;
 use App\Modules\Shared\Support\Slugger;
+use App\Modules\Shared\Support\VietnameseFold;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -219,6 +224,18 @@ final class Index extends Component
     /** @var list<string> the categories as they were before a change from the browser (see updating()) */
     private array $catBefore = [];
 
+    /** @var list<string> «Năm ban hành», and below «Cơ quan ban hành» and «Tình trạng hiệu lực»: the «Văn bản» list only (documents()) */
+    #[Url(as: 'year')]
+    public array $yearF = [];
+
+    /** @var list<string> */
+    #[Url(as: 'issuer')]
+    public array $issuerF = [];
+
+    /** @var list<string> */
+    #[Url(as: 'validity')]
+    public array $validityF = [];
+
     /** The section's categories, read once per request (a post list only). */
     private ?CategoryTree $catTree = null;
 
@@ -294,6 +311,12 @@ final class Index extends Component
     /** Translation states: every site language has content, some do, only one does. */
     public const array TRANS = ['full', 'partial', 'none'];
 
+    /** The states of a document (LegalDocumentDetail::whereState()), in the filter's order. */
+    public const array VALIDITY = ['in_force', 'not_yet', 'partial', 'expired'];
+
+    /** The most issuers one address may choose. */
+    private const int ISSUERS_CHOSEN = 50;
+
     /**
      * The address parameter the editor adds, with the entry's ulid, when it leaves for this list after
      * «Chuyển vào Thùng rác»: the list says the move with its own message and «Hoàn tác»
@@ -302,7 +325,7 @@ final class Index extends Component
     public const string TRASHED_IN_EDITOR = 'trashed';
 
     /** Sort keys, each with the one type it belongs to (null = both). */
-    public const array SORTS = ['order' => 'page', 'name' => null, 'updated' => null, 'pub' => 'post', 'status' => null, 'views' => null, 'creator' => null];
+    public const array SORTS = ['order' => 'page', 'issued' => 'post', 'name' => null, 'updated' => null, 'pub' => 'post', 'status' => null, 'views' => null, 'creator' => null];
 
     /**
      * Optional columns of a wide list ("Cột"), in the menu's order, and the ones on until the member says
@@ -362,6 +385,8 @@ final class Index extends Component
     public function hydrate(): void
     {
         $this->authorize('viewAny', Entry::class);
+        // «Văn bản» switched off while its list stayed open: the section is gone, never every post in its place
+        abort_if($this->documents() && app(LegalDocumentSection::class)->hides(LegalDocumentSection::KEY), 404);
     }
 
     /** Whether this member's role may see entries at all (the screen's one read decision). */
@@ -401,6 +426,7 @@ final class Index extends Component
         // them), unless the address already chooses filters or a search (the admin search opens a row of
         // someone else's here, by its title) or they took that filter off before
         if ($this->mineFirst && $this->ownOnly() && $this->search === '' && $this->creatorF === [] && $this->catF === [] && $this->langF === []
+            && $this->yearF === [] && $this->issuerF === [] && $this->validityF === []
             && $this->templateF === [] && $this->transF === [] && $this->when === '' && $this->from === '' && $this->to === '') {
             $this->creatorF = [(string) $this->actingUser()->ulid];
         }
@@ -446,7 +472,7 @@ final class Index extends Component
         if ($name === 'creatorF') {
             $this->rememberMine();
         }
-        if (in_array($name, ['tab', 'catF', 'transF', 'langF', 'creatorF', 'templateF', 'when', 'from', 'to', 'sortKey', 'sortDir'], true)) {
+        if (in_array($name, ['yearF', 'issuerF', 'validityF', 'tab', 'catF', 'transF', 'langF', 'creatorF', 'templateF', 'when', 'from', 'to', 'sortKey', 'sortDir'], true)) {
             $this->clean();
             $this->restart();
         }
@@ -585,7 +611,14 @@ final class Index extends Component
             $this->templateF = $this->toggleIn($this->templateF, $value);
         } elseif ($group === 'trans' && in_array($value, self::TRANS, true)) {
             $this->transF = $this->toggleIn($this->transF, $value);
+        } elseif ($group === 'year') {
+            $this->yearF = $this->toggleIn($this->yearF, $value);
+        } elseif ($group === 'issuer') {
+            $this->issuerF = $this->toggleIn($this->issuerF, $value);
+        } elseif ($group === 'validity') {
+            $this->validityF = $this->toggleIn($this->validityF, $value);
         }
+        $this->cleanDocuments();
 
         $this->restart();
     }
@@ -603,6 +636,12 @@ final class Index extends Component
             $this->templateF = [];
         } elseif ($group === 'trans') {
             $this->transF = [];
+        } elseif ($group === 'year') {
+            $this->yearF = [];
+        } elseif ($group === 'issuer') {
+            $this->issuerF = [];
+        } elseif ($group === 'validity') {
+            $this->validityF = [];
         }
 
         $this->restart();
@@ -617,6 +656,7 @@ final class Index extends Component
         $this->rememberMine();
         $this->templateF = [];
         $this->transF = [];
+        $this->yearF = $this->issuerF = $this->validityF = [];
         $this->when = $this->from = $this->to = '';
         $this->search = '';
         if ($this->tab !== 'all') {
@@ -2811,6 +2851,7 @@ final class Index extends Component
             ))));
         }
         $this->catF = $this->entryType === 'post' ? array_values(array_unique(array_filter($this->catF, 'is_string'))) : [];
+        $this->cleanDocuments();
         if ($this->entryType !== 'post') {
             $this->when = $this->from = $this->to = ''; // Thời gian is a post filter (pages have no publish date to pick by)
         }
@@ -2827,6 +2868,121 @@ final class Index extends Component
         $this->sortDir = in_array($this->sortDir, ['asc', 'desc'], true) ? $this->sortDir : '';
     }
 
+    /** Whether this is the «Văn bản» section's list: its rows carry the facts of a document. */
+    private function documents(): bool
+    {
+        return $this->entryType === 'post' && $this->section === LegalDocumentSection::KEY;
+    }
+
+    /** The document filters, kept to values that can be one: a year of four digits, an issuer tidied as a save tidies it, a known state. */
+    private function cleanDocuments(): void
+    {
+        if (! $this->documents()) {
+            $this->yearF = $this->issuerF = $this->validityF = [];
+
+            return;
+        }
+        $years = array_map(static fn (mixed $year): string => is_int($year) ? (string) $year : (is_string($year) ? $year : ''), $this->yearF);
+        $this->yearF = array_values(array_unique(array_filter($years, static fn (string $year): bool => preg_match('/^[1-9]\d{3}$/', $year) === 1)));
+        $issuers = array_map(static fn (string $issuer): string => LegalDocumentData::normalized(mb_substr($issuer, 0, 500)),
+            array_filter($this->issuerF, 'is_string'));
+        $this->issuerF = array_slice(array_values(array_unique(array_filter($issuers, static fn (string $issuer): bool => $issuer !== ''))), 0, self::ISSUERS_CHOSEN);
+        $this->validityF = self::known($this->validityF, self::VALIDITY);
+    }
+
+    /**
+     * What the «Văn bản» list asks for of its own; null on every other list. A search that starts with the
+     * name of a kind («Quyết định số 15») is read as that kind and the words after it.
+     */
+    private function documentFilter(CategoryTree $tree): ?LegalDocumentFilter
+    {
+        if (! $this->documents()) {
+            return null;
+        }
+        [$kind, $rest] = $this->kindSearched($tree);
+
+        return new LegalDocumentFilter(array_map(intval(...), $this->yearF), $this->issuerF, $this->validityF, $kind === null ? [] : $tree->idsUnder([$kind]), $rest);
+    }
+
+    /**
+     * The kind the search names first (the longest name that fits; its ulid) and the words after it.
+     *
+     * @return array{0: string|null, 1: string}
+     */
+    private function kindSearched(CategoryTree $tree): array
+    {
+        $typed = trim(mb_substr(trim($this->search), 0, 100));
+        $folded = VietnameseFold::text($typed);
+        $kind = null;
+        $length = 0;
+        foreach ($tree->options() as $option) {
+            $name = VietnameseFold::text($option['label']);
+            if (mb_strlen($name) > $length && ($folded === $name || str_starts_with($folded, $name.' '))) {
+                $kind = $option['ulid'];
+                $length = mb_strlen($name);
+            }
+        }
+
+        return $kind === null ? [null, $typed] : [$kind, trim(preg_replace('/^\s*so\b/u', '', mb_substr($folded, $length)) ?? '')];
+    }
+
+    /**
+     * The document filters' choices, chips and rows for the «Văn bản» list; null on every other list.
+     *
+     * @param  list<Entry>  $rows  the page's rows, their facts loaded
+     * @return array{years: list<array{value: string, label: string}>, issuers: list<array{value: string, label: string}>, validity: list<array{value: string, label: string}>, chips: list<array{group: string, value: string, label: string}>, rows: array<string, array{kind: string|null, number: string|null, line: string, state: string|null}>, marks: string}|null
+     */
+    private function documentView(CategoryTree $tree, array $rows, ?int $trashOwner): ?array
+    {
+        if (! $this->documents()) {
+            return null;
+        }
+        $choices = app(LegalDocumentList::class)->choices(app(CurrentSite::class)->id(), $this->tab === 'trash', $this->tab === 'trash' ? $trashOwner : null);
+        $plain = static fn (int|string $value): array => ['value' => (string) $value, 'label' => (string) $value];
+        $state = static fn (string $value): string => Cast::string(__('legal_documents.validity.'.$value));
+
+        $chips = [];
+        foreach ($this->yearF as $year) {
+            $chips[] = ['group' => 'year', 'value' => $year, 'label' => Cast::string(__('legal_documents.list.chip_year', ['year' => $year]))];
+        }
+        foreach ($this->issuerF as $issuer) {
+            $chips[] = ['group' => 'issuer', 'value' => $issuer, 'label' => Cast::string(__('legal_documents.list.chip_issuer', ['issuer' => $issuer]))];
+        }
+        foreach ($this->validityF as $value) {
+            $chips[] = ['group' => 'validity', 'value' => $value, 'label' => Cast::string(__('legal_documents.list.chip_validity', ['state' => $state($value)]))];
+        }
+
+        $shown = [];
+        foreach ($rows as $entry) {
+            $facts = $entry->legalDocument;
+            $primary = $entry->relationLoaded('taxonomies') ? $entry->taxonomies->first() : null;
+            $path = $tree->label($primary instanceof Taxonomy ? $primary->id : null);
+            $line = $facts === null ? [] : array_filter([
+                $facts->issued_on === null ? null : __('legal_documents.list.issued', ['date' => $facts->issued_on->format('d/m/Y')]),
+                $facts->issuer,
+                $facts->effective_on === null ? null : __('legal_documents.list.effective', ['date' => $facts->effective_on->format('d/m/Y')]),
+            ], filled(...));
+            $value = $facts === null ? 'in_force' : ($facts->notYetInForce() ? 'not_yet' : $facts->validity->value);
+            $shown[$entry->ulid] = [
+                'kind' => $path === null ? null : Str::afterLast($path, ' › '),
+                'number' => $facts?->doc_number,
+                'line' => implode(' · ', array_map(Cast::string(...), $line)),
+                'state' => $value === 'in_force' ? null : $value,
+            ];
+        }
+
+        [$kind, $rest] = $this->kindSearched($tree);
+
+        return [
+            'years' => array_map($plain, $choices['years']),
+            'issuers' => array_map($plain, $choices['issuers']),
+            'validity' => array_map(static fn (string $value): array => ['value' => $value, 'label' => $state($value)], self::VALIDITY),
+            'chips' => $chips,
+            'rows' => $shown,
+            'marks' => $kind === null ? trim($this->search) : $rest,
+        ];
+    }
+
     /** "2026-10-08" as the date field sends it, a real day; anything else is dropped. */
     private static function dateOr(string $value): string
     {
@@ -2835,19 +2991,19 @@ final class Index extends Component
 
     private function sortsHere(string $key): bool
     {
-        return array_key_exists($key, self::SORTS) && (self::SORTS[$key] === null || self::SORTS[$key] === $this->entryType);
+        return array_key_exists($key, self::SORTS) && ($key !== 'issued' || $this->documents()) && (self::SORTS[$key] === null || self::SORTS[$key] === $this->entryType);
     }
 
     /** Dates and views read newest / most first; names, order, status and people A to Z. */
     private static function naturalDir(string $key): string
     {
-        return in_array($key, ['updated', 'pub', 'views'], true) ? 'desc' : 'asc';
+        return in_array($key, ['updated', 'pub', 'views', 'issued'], true) ? 'desc' : 'asc';
     }
 
-    /** The type's own default: pages in their order on the website, posts last edited first. */
+    /** The type's own default: pages in their order on the website, documents last issued first, other posts last edited first. */
     private function defaultSortKey(): string
     {
-        return $this->entryType === 'page' ? 'order' : 'updated';
+        return $this->entryType === 'page' ? 'order' : ($this->documents() ? 'issued' : 'updated');
     }
 
     /**
@@ -2918,7 +3074,7 @@ final class Index extends Component
     private function filterCount(): int
     {
         return ($this->catF === [] ? 0 : count($this->categoryTree()->topmost($this->catF)) + (in_array(self::CAT_SCOPE, $this->catF, true) ? 1 : 0)) + count($this->templateF) + count($this->transF) + count($this->creatorF) + count($this->langF)
-            + ($this->when !== '' ? 1 : 0);
+            + count($this->yearF) + count($this->issuerF) + count($this->validityF) + ($this->when !== '' ? 1 : 0);
     }
 
     /**
@@ -3014,11 +3170,12 @@ final class Index extends Component
         $scopeOn = $type === 'post' && in_array(self::CAT_SCOPE, $this->catF, true) && $scopes->isLimited($user);
         $catKeys = $tree->known($this->catF);
         $this->catF = [...($scopeOn ? [self::CAT_SCOPE] : []), ...$catKeys];
+        // the Trash: everyone's for who may remove any record, only their own for who may remove only theirs, none otherwise
+        $trashOwner = $user->can('entries.delete.any') ? null : ($user->can('entries.delete.own') ? (int) $user->id : 0);
         $filter = new EntryListFilter($type === 'post' ? 'post' : 'page', $this->tab, $this->coveringSectionId(), $this->search, $this->langF, $this->creatorF,
             $this->templateF, $this->transF, $locales, $locale, $from, $until, $tree->idsUnder($catKeys),
             $scopeOn ? ($scopes->allowedTaxonomyIds($user) ?? []) : null,
-            // the Trash: everyone's for who may remove any record, only their own for who may remove only theirs, none otherwise
-            $user->can('entries.delete.any') ? null : ($user->can('entries.delete.own') ? (int) $user->id : 0));
+            $trashOwner, $this->documentFilter($tree));
         // Whether this member has category limits here rides along on the rows' own query, so a
         // member without limits costs the list nothing more; so does a post's cover (its storage key
         // alone, never the whole meta).
@@ -3199,11 +3356,12 @@ final class Index extends Component
         if ($scoped && $catOptions !== []) {
             array_unshift($catOptions, ['value' => self::CAT_SCOPE, 'label' => Cast::string(__('entries.f_scope')), 'depth' => 0]);
         }
-        $catChips = array_map(fn (array $c): array => ['group' => 'cat', 'value' => $c['ulid'], 'label' => Cast::string(__('entries.chip_cat', ['name' => $c['label']]))],
+        $catChips = array_map(fn (array $c): array => ['group' => 'cat', 'value' => $c['ulid'], 'label' => SectionWords::text($this->section, 'entries.chip_cat', ['name' => $c['label']])],
             $tree->topmost($catKeys));
         if ($scopeOn) {
             array_unshift($catChips, ['group' => 'cat', 'value' => self::CAT_SCOPE, 'label' => Cast::string(__('entries.f_scope'))]);
         }
+        $documents = $this->documentView($tree, array_values(array_map(static fn (array $item): Entry => $item['entry'], $rows->items())), $trashOwner);
 
         // The role card stays until this member presses "Đã hiểu"; nothing of it is read after that.
         // The guide (first draw only) words the same workflow, read once for both.
@@ -3239,7 +3397,12 @@ final class Index extends Component
             if ($type === 'page') {
                 $filters[] = ['key' => 'tpl', 'label' => Cast::string(__('entries.filter_template'))];
             } elseif ($catOptions !== [] || $this->catF !== []) {
-                $filters[] = ['key' => 'cat', 'label' => Cast::string(__('entries.col_category'))];
+                $filters[] = ['key' => 'cat', 'label' => SectionWords::text($this->section, 'entries.col_category')];
+            }
+            foreach ($documents === null ? [] : ['years', 'issuers', 'validity'] as $group) {
+                if ($documents[$group] !== []) {
+                    $filters[] = ['key' => $group, 'label' => Cast::string(__('legal_documents.list.f_'.$group))];
+                }
             }
             if ($multilingual) {
                 $filters[] = ['key' => 'trans', 'label' => Cast::string(__('entries.f_trans'))];
@@ -3251,7 +3414,7 @@ final class Index extends Component
             if ($type === 'post') {
                 $filters[] = ['key' => 'when', 'label' => Cast::string(__('entries.f_when'))];
             }
-            $cols = $type === 'post' ? [Cast::string(__('entries.col_category'))] : [];
+            $cols = $type === 'post' ? [SectionWords::text($this->section, 'entries.col_category')] : [];
             $cols[] = Cast::string(__('entries.col_path'));
             if ($multilingual) {
                 $cols[] = Cast::string(__('entries.col_translations'));
@@ -3298,7 +3461,8 @@ final class Index extends Component
             'addLock' => $addLock,
             'counts' => $counts,
             'facets' => $read['facets'],
-            'activeChips' => [...$catChips, ...$this->activeChips($read['facets'])],
+            'documents' => $documents,
+            'activeChips' => [...$catChips, ...($documents['chips'] ?? []), ...$this->activeChips($read['facets'])],
             'catOptions' => $catOptions,
             'rowCategory' => $rowCategory,
             'rowCover' => $rowCover,
@@ -3654,6 +3818,9 @@ final class Index extends Component
         if ($type === 'post') {
             // the row's category column, and what the category limits read
             $all->load(self::primaryCategoryOnly());
+            if ($this->documents()) {
+                $all->load(['legalDocument' => static fn ($facts) => $facts->select(LegalDocumentList::COLUMNS)]);
+            }
         }
 
         $rows = new LengthAwarePaginator(collect($items), max($page['total'], $page['to']), $this->perPage, $page['current'],
@@ -3821,7 +3988,7 @@ final class Index extends Component
                 // read backwards from the row the next page starts with, then turn the rows round
                 $last = count($groups) - 1;
                 $back = array_reverse(array_map(fn (ListGroup $g): ListGroup => new ListGroup($g->key, $g->where, $g->order, $g->value, $g->cast,
-                    $g->nullable, $g->dir === 'desc' ? 'asc' : 'desc', $g->joinTitle, $g->tie, $g->rare), $groups));
+                    $g->nullable, $g->dir === 'desc' ? 'asc' : 'desc', $g->joinTitle, $g->tie, $g->rare, $g->tieTurned), $groups));
                 $anchor['g'] = $last - $anchor['g'];
                 $rows = $list->rows($back, 0, $size, $anchor)->reverse()->values();
                 foreach ($rows as $row) {
@@ -3935,7 +4102,7 @@ final class Index extends Component
     private function fingerprint(): string
     {
         return hash('xxh128', json_encode([$this->entryType, $this->section, $this->tab, trim($this->search), $this->catF, $this->langF, $this->creatorF,
-            $this->templateF, $this->transF, $this->when, $this->from, $this->to, $this->sorting(), $this->perPage], JSON_THROW_ON_ERROR));
+            $this->templateF, $this->transF, $this->yearF, $this->issuerF, $this->validityF, $this->when, $this->from, $this->to, $this->sorting(), $this->perPage], JSON_THROW_ON_ERROR));
     }
 
     /**

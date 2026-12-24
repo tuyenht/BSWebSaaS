@@ -2728,6 +2728,33 @@
     }
 
     /* «Mô tả»: the record's excerpt under its name, wrapped in full like every other list text (never cut). */
+    /* A document's row (the «Văn bản» list): its kind and number over the title, then its days, issuer and state. */
+    .list-doc {
+        display: block;
+        margin-bottom: 0.125rem;
+        font-size: var(--text-caption);
+        line-height: 1.4;
+        font-weight: 500;
+        color: var(--color-text-muted);
+        overflow-wrap: anywhere;
+    }
+    .list-doc b {
+        font-family: var(--font-mono);
+        font-weight: 600;
+        color: var(--color-text-strong);
+    }
+    .list-doc-meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.375rem;
+        margin: 0.125rem 0 0;
+        font-size: var(--text-caption);
+        line-height: 1.45;
+        color: var(--color-text-muted);
+        overflow-wrap: anywhere;
+    }
+
     .list-desc {
         margin: 0.25rem 0 0;
         font-size: var(--text-caption);

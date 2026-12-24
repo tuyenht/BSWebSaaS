@@ -1,0 +1,247 @@
+<?php
+
+use App\Modules\Admin\Livewire\Entries\Index as EntriesIndex;
+use App\Modules\Cms\Actions\OpenLegalDocumentSection;
+use App\Modules\Cms\Actions\SaveLegalDocument;
+use App\Modules\Cms\Data\LegalDocumentData;
+use App\Modules\Cms\Enums\LegalDocumentValidity;
+use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Queries\LegalDocumentList;
+use App\Modules\Cms\Support\LegalDocumentSection;
+use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\TeamContext;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Models\ContentSection;
+use Carbon\CarbonImmutable;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
+use Illuminate\Support\Facades\DB;
+use Livewire\Livewire;
+
+/*
+ * The «Văn bản» section's list in the admin: ordered by the day issued, filtered by the facts of the
+ * documents, searched by number, and every other list left as it was.
+ */
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app()->setLocale('vi');
+    $this->withoutMiddleware(PreventRequestForgery::class);
+    foreach ([1, 2] as $site) {
+        ldlSwitch($site, true);
+        app(Tenancy::class)->enter($site, fn (): bool => app(OpenLegalDocumentSection::class)->handle());
+    }
+});
+
+function ldlSwitch(int $siteId, bool $on): void
+{
+    DB::connection('pgsql_admin')->table('site_features')->upsert(
+        [['site_id' => $siteId, 'feature_key' => LegalDocumentSection::FEATURE, 'value' => $on ? 'true' : 'false', 'created_at' => now(), 'updated_at' => now()]],
+        ['site_id', 'feature_key'],
+        ['value', 'updated_at'],
+    );
+}
+
+function ldlEditor(): User
+{
+    $user = User::factory()->create();
+    grantRole($user, 'editor', ['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish', 'entries.delete.any']);
+
+    return $user->fresh();
+}
+
+function ldlKind(string $name): Taxonomy
+{
+    $root = ContentSection::query()->where('key', LegalDocumentSection::KEY)->firstOrFail()->taxonomy_id;
+
+    return Taxonomy::query()->where('parent_id', $root)
+        ->whereHas('translations', fn ($t) => $t->where('locale', 'vi')->where('name', $name))->firstOrFail();
+}
+
+/** A draft of the section; its facts are saved unless $number, $issued and $issuer are all null. */
+function ldlDoc(User $user, string $title, string $kind, ?string $number, ?string $issued, ?string $issuer, ?string $effective = null, LegalDocumentValidity $validity = LegalDocumentValidity::InForce): Entry
+{
+    $entry = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'meta' => []]);
+    $entry->translations()->create(['locale' => 'vi', 'title' => $title, 'slug' => 'vb-'.$entry->id, 'status' => 'draft', 'body' => ['blocks' => []]]);
+    $entry->assignCategories([ldlKind($kind)->id]);
+    if ($number !== null || $issued !== null || $issuer !== null) {
+        app(SaveLegalDocument::class)->handle($entry->fresh(), new LegalDocumentData($number, $issued === null ? null : CarbonImmutable::parse($issued), $issuer,
+            $effective === null ? null : CarbonImmutable::parse($effective), $validity), $user);
+    }
+
+    return $entry;
+}
+
+/** @return list<string> the titles the list shows, in its order */
+function ldlTitles(mixed $test): array
+{
+    return array_values(array_map(static fn (array $row): string => $row['entry']->translations->first()->title, $test->viewData('rows')->items()));
+}
+
+/** Four documents and a post with no facts. */
+function ldlSeed(User $user): void
+{
+    ldlDoc($user, 'Mua sắm vật tư', 'Quyết định', '15/2026/QĐ-TP', '2026-03-01', 'UBND Thành phố', '2099-01-01');
+    ldlDoc($user, 'Đào tạo an toàn', 'Kế hoạch', '7/2025/KH-CT', '2025-06-10', 'Công ty Mẫu', null, LegalDocumentValidity::Expired);
+    ldlDoc($user, 'Bản nháp chưa có ngày', 'Nghị định', '20/NĐ-CP', null, 'Chính phủ');
+    ldlDoc($user, 'Trực sản xuất', 'Quyết định', '8/2026/QĐ-CT', '2026-03-01', 'Công ty Mẫu');
+    ldlDoc($user, 'Chưa điền gì', 'Thông báo', null, null, null);
+}
+
+function ldlList(User $user, array $query = []): mixed
+{
+    return Livewire::actingAs($user)->withQueryParams($query)->test(EntriesIndex::class, ['section' => LegalDocumentSection::KEY]);
+}
+
+it('lists the newest issued first, then the drafts with no day, and turns round without moving those up', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        ldlSeed($user = ldlEditor());
+        $test = ldlList($user);
+
+        expect(ldlTitles($test))->toBe(['Mua sắm vật tư', 'Trực sản xuất', 'Đào tạo an toàn', 'Bản nháp chưa có ngày', 'Chưa điền gì'])
+            // the same order as the section's own list, for the posts that carry facts
+            ->and(app(LegalDocumentList::class)->page('vi')['rows']->map(fn ($row) => $row->entry->translations->first()->title)->all())
+            ->toBe(array_slice(ldlTitles($test), 0, 4))
+            ->and(ldlTitles(ldlList($user, ['sort' => 'issued', 'dir' => 'asc'])))
+            ->toBe(['Đào tạo an toàn', 'Trực sản xuất', 'Mua sắm vật tư', 'Chưa điền gì', 'Bản nháp chưa có ngày']);
+    });
+});
+
+it('leaves no row out and repeats none from page to page', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = ldlEditor();
+        for ($i = 1; $i <= 23; $i++) {
+            ldlDoc($user, "Văn bản {$i}", 'Thông báo', "{$i}/TB", $i > 17 ? null : '2026-0'.(1 + $i % 3).'-05', 'Công ty Mẫu');
+        }
+        $test = ldlList($user, ['per_page' => 10]);
+        $seen = ldlTitles($test);
+        foreach ([2, 3] as $page) {
+            $seen = [...$seen, ...ldlTitles($test->call('gotoPage', $page))];
+        }
+
+        expect($seen)->toHaveCount(23)->and(array_unique($seen))->toHaveCount(23);
+    });
+});
+
+it('writes the kind, number, days, issuer and state on the row, and no picture', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        ldlSeed($user = ldlEditor());
+        $test = ldlList($user);
+
+        $test->assertSeeInOrder(['Quyết định số', '15/2026/QĐ-TP', 'Mua sắm vật tư', 'Ban hành 01/03/2026 · UBND Thành phố · hiệu lực từ 01/01/2099', 'Chưa có hiệu lực'])
+            ->assertSee('Loại văn bản')->assertDontSeeHtml('class="list-th"');
+        expect(collect($test->viewData('documents')['rows'])->pluck('state')->all())->toBe(['not_yet', null, 'expired', null, null]);
+    });
+});
+
+it('filters by year, issuer and validity from the address, and drops what cannot be a value', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        ldlSeed($user = ldlEditor());
+
+        expect(ldlTitles(ldlList($user, ['year' => ['2026']])))->toBe(['Mua sắm vật tư', 'Trực sản xuất'])
+            ->and(ldlTitles(ldlList($user, ['year' => ['2025', '2026'], 'issuer' => ['CÔNG TY  mẫu']])))->toBe(['Trực sản xuất', 'Đào tạo an toàn'])
+            ->and(ldlTitles(ldlList($user, ['validity' => ['not_yet']])))->toBe(['Mua sắm vật tư'])
+            ->and(ldlTitles(ldlList($user, ['validity' => ['in_force', 'expired']])))->toBe(['Trực sản xuất', 'Đào tạo an toàn', 'Bản nháp chưa có ngày'])
+            ->and(ldlTitles(ldlList($user, ['issuer' => ['Cơ quan không có']])))->toBe([]);
+
+        $test = ldlList($user, ['year' => ['20x6', '99999'], 'validity' => ['gone']]);
+        expect($test->get('yearF'))->toBe([])->and($test->get('validityF'))->toBe([])->and(ldlTitles($test))->toHaveCount(5);
+
+        $test->call('toggleFilterValue', 'year', '2025')->assertSee('Năm ban hành: 2025');
+        expect(ldlTitles($test))->toBe(['Đào tạo an toàn'])
+            ->and(ldlTitles($test->call('clearAllFilters')))->toHaveCount(5);
+    });
+});
+
+it('offers only the years and issuers that list something here', function (): void {
+    app(Tenancy::class)->enter(2, function (): void {
+        ldlDoc(ldlEditor(), 'Của website khác', 'Quyết định', '1/QĐ', '2019-01-01', 'Cơ quan website khác');
+    });
+    app(Tenancy::class)->enter(1, function (): void {
+        ldlSeed($user = ldlEditor());
+        ldlDoc($user, 'Đã bỏ', 'Quyết định', '3/QĐ', '2011-01-01', 'Cơ quan cũ')->delete();
+        $values = static fn (mixed $test, string $group): array => array_column($test->viewData('documents')[$group], 'value');
+
+        $live = ldlList($user);
+        $trash = ldlList($user, ['tab' => 'trash']);
+        expect($values($live, 'years'))->toBe(['2026', '2025'])
+            ->and($values($live, 'issuers'))->toBe(['Chính phủ', 'Công ty Mẫu', 'UBND Thành phố'])
+            ->and($values($trash, 'years'))->toBe(['2011'])
+            ->and($values($trash, 'issuers'))->toBe(['Cơ quan cũ'])
+            ->and(ldlTitles(ldlList($user, ['year' => ['2019']])))->toBe([]);
+    });
+});
+
+it('finds a document by its number, in part, without accents and after its kind', function (string $typed, array $titles): void {
+    app(Tenancy::class)->enter(1, function () use ($typed, $titles): void {
+        ldlSeed($user = ldlEditor());
+
+        expect(ldlTitles(ldlList($user, ['q' => $typed])))->toBe($titles);
+    });
+})->with([
+    'part of the number' => ['15/2026', ['Mua sắm vật tư']],
+    'letters of the number, no accents' => ['qd tp', ['Mua sắm vật tư']],
+    'letters with Đ' => ['QĐ-CT', ['Trực sản xuất']],
+    'words in any order' => ['nd cp 20', ['Bản nháp chưa có ngày']],
+    'a kind, then a number' => ['quyet dinh so 8', ['Trực sản xuất']],
+    'a kind alone' => ['Quyết định', ['Mua sắm vật tư', 'Trực sản xuất']],
+    'the title' => ['dao tao', ['Đào tạo an toàn']],
+    'nothing' => ['99/1999', []],
+    'signs only' => ['%_', []],
+]);
+
+it('marks what the search found in the number', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        ldlSeed($user = ldlEditor());
+
+        expect(ldlList($user, ['q' => '15/2026'])->html())->toMatch('~<mark[^>]*>15/2026</mark>/QĐ-TP~u');
+    });
+});
+
+it('reads as many statements for many documents as for few', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        ldlSeed($user = ldlEditor());
+        $count = function () use ($user): int {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            ldlList($user);
+            DB::disableQueryLog();
+
+            return count(DB::getQueryLog());
+        };
+        $count(); // the first draw also fills what a request keeps
+        $few = $count();
+        for ($i = 1; $i <= 14; $i++) {
+            ldlDoc($user, "Thêm {$i}", 'Thông báo', "{$i}/TB", '2024-01-05', "Cơ quan {$i}");
+        }
+
+        expect($count())->toBeLessThanOrEqual($few);
+    });
+});
+
+it('keeps the document filters and order out of every other list', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        ContentSection::query()->firstOrCreate(['key' => 'posts'], ['label' => 'Tin tức', 'entry_type' => 'post', 'permission_prefix' => 'entries', 'sort_order' => 1]);
+        $test = Livewire::actingAs(ldlEditor())->withQueryParams(['year' => ['2026'], 'sort' => 'issued'])->test(EntriesIndex::class, ['section' => 'posts']);
+
+        expect($test->get('yearF'))->toBe([])->and($test->get('sortKey'))->toBe('')
+            ->and($test->viewData('documents'))->toBeNull()
+            ->and($test->viewData('sorts'))->not->toContain('issued')
+            ->and($test->viewData('sortOn'))->toBe('updated');
+    });
+});
+
+it('refuses the open list once the section is switched off', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        ldlSeed($user = ldlEditor());
+        $test = ldlList($user);
+        ldlSwitch(1, false);
+        app()->forgetInstance(Entitlement::class);
+
+        $test->call('setTab', 'draft')->assertNotFound();
+    });
+});

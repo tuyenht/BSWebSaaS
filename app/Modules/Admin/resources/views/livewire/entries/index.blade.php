@@ -6,7 +6,9 @@
     // the list is named as its section in the menu ("Tin tức", "Trang"), with no "Quản lý" before it
     $pageTitle = $sectionLabel;
     $isPost = $type === 'post';
-    $noun = __('entries.noun_'.$type);
+    // a section with words of its own («Loại văn bản» for «Chuyên mục») reads them, every other the general ones
+    $words = static fn (string $key, array $replace = []): string => \App\Modules\Admin\Support\SectionWords::text($sectionKey, $key, $replace);
+    $noun = $words('entries.noun_'.$type);
     // A locked item's click: its reason in a toast with the lock mark, kept until the member closes it.
     $lockMark = \Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon name="ri-lock" class="size-4" />');
     $lockToast = fn (string $why): Js => Js::from(['text' => $why, 'icon' => $lockMark, 'stay' => true, 'close' => __('admin.close')]);
@@ -61,10 +63,13 @@
     // "Cột" in the design's order: Đường dẫn · Mô tả · Bản dịch · Chuyên mục (Mẫu trang) · Bước duyệt (only
     // while the section runs an approval workflow) · Lượt xem · Người tạo.
     $colOptions = ['path' => __('entries.col_path'), 'desc' => __('entries.col_desc')];
+    if ($documents !== null) {
+        unset($colOptions['desc']); // a document's row shows its facts there, never the description
+    }
     if ($multilingual) {
         $colOptions['langs'] = __('entries.col_translations');
     }
-    $colOptions[$isPost ? 'cat' : 'tpl'] = $isPost ? __('entries.col_category') : __('entries.filter_template');
+    $colOptions[$isPost ? 'cat' : 'tpl'] = $isPost ? $words('entries.col_category') : __('entries.filter_template');
     if ($isPost && $governed) {
         $colOptions['step'] = __('entries.col_step');
     }
@@ -94,7 +99,13 @@
     ];
     // a post list's categories lead its filters, as in the design (offered while the section has any)
     if ($isPost && ($catOptions !== [] || $catF !== [])) {
-        $sections[] = ['key' => 'cat', 'rank' => 1, 'label' => __('entries.col_category'), 'icon' => 'ri-price-tag-3', 'model' => 'catF', 'multiple' => true, 'value' => $catF, 'options' => $catOptions];
+        $sections[] = ['key' => 'cat', 'rank' => 1, 'label' => $words('entries.col_category'), 'icon' => 'ri-price-tag-3', 'model' => 'catF', 'multiple' => true, 'value' => $catF, 'options' => $catOptions];
+    }
+    // the document filters, after the kind as the board ranks them; no numbers beside their choices
+    foreach ($documents === null ? [] : ['years' => ['yearF', 'ri-calendar', $yearF], 'issuers' => ['issuerF', 'ri-government', $issuerF], 'validity' => ['validityF', 'ri-shield-check', $validityF]] as $key => [$model, $icon, $chosen]) {
+        if ($documents[$key] !== [] || $chosen !== []) {
+            $sections[] = ['key' => $key, 'rank' => 1, 'label' => __('legal_documents.list.f_'.$key), 'icon' => $icon, 'model' => $model, 'multiple' => true, 'value' => $chosen, 'options' => $documents[$key]];
+        }
     }
     if (! $isPost) {
         $sections[] = ['key' => 'template', 'rank' => 1, 'label' => __('entries.filter_template'), 'icon' => 'ri-layout-2', 'model' => 'templateF', 'multiple' => true, 'value' => $templateF, 'options' => $facets['template']];
@@ -120,7 +131,7 @@
         'options' => array_map(fn (string $k, string $l): array => ['value' => $k, 'label' => $l], array_keys($cardOptions), $cardOptions)];
 
     $sortOptions = [];
-    $sortIcons = ['order' => 'ri-node-tree', 'name' => 'ri-sort-alphabet-asc', 'updated' => 'ri-history', 'pub' => 'ri-calendar', 'status' => 'ri-flag', 'views' => 'ri-eye', 'creator' => 'ri-user-3'];
+    $sortIcons = ['order' => 'ri-node-tree', 'issued' => 'ri-calendar-2', 'name' => 'ri-sort-alphabet-asc', 'updated' => 'ri-history', 'pub' => 'ri-calendar', 'status' => 'ri-flag', 'views' => 'ri-eye', 'creator' => 'ri-user-3'];
     foreach ($sorts as $key) {
         $sortOptions[] = ['key' => $key, 'label' => __('entries.sort_'.$key), 'icon' => $sortIcons[$key]];
     }
@@ -206,8 +217,8 @@
          the section's glyph, «Chưa có bài nào», a line, and the add button for whoever may add here. --}}
     @if ($nothingYet)
         <div class="min-w-0 rounded-md border border-border bg-surface shadow-card" data-guide="list-empty">
-            <x-bs-admin::list.state :icon="\App\Modules\Admin\Navigation\AdminNav::sectionIcon($sectionModel)" kind="empty" :title="__('entries.state_empty_title_'.$type)">
-                {{ __($createOk ? 'entries.state_empty_create_'.$type : 'entries.state_empty_view_'.$type) }}
+            <x-bs-admin::list.state :icon="\App\Modules\Admin\Navigation\AdminNav::sectionIcon($sectionModel)" kind="empty" :title="$words('entries.state_empty_title_'.$type)">
+                {{ $words($createOk ? 'entries.state_empty_create_'.$type : 'entries.state_empty_view_'.$type) }}
                 @if ($createOk)
                     <x-slot:action>
                         <x-bs-admin::button color="primary" :href="route('admin.entries.create', $sectionKey ? ['section' => $sectionKey] : [])">
@@ -317,7 +328,7 @@
                 {{-- The search and the tools share one line as soon as the list is wide enough: the search keeps its set
                      width and may shrink to fit its short hint; the filters that do not fit go into «Lọc thêm». --}}
                 <div data-guide="search" class="min-w-0 text-body @min-[40rem]/lt:min-w-45 @min-[40rem]/lt:flex-[0_1_16.25rem]">
-                    <x-bs-admin::search id="entries-search" :label="__('entries.search_placeholder')" :placeholder="__('entries.search_hint_'.$type)" wire:model.live.debounce.300ms="search" />
+                    <x-bs-admin::search id="entries-search" :label="$words('entries.search_placeholder')" :placeholder="$words('entries.search_hint_'.$type)" wire:model.live.debounce.300ms="search" />
                 </div>
                 <x-bs-admin::tool-row class="@min-[40rem]/lt:min-w-min @min-[40rem]/lt:flex-1">
                     @if ($pageUlids !== [])
@@ -417,7 +428,7 @@
                         <x-bs-admin::list.sort :active="$sortOn === 'name'" :dir="$sortWay" wire:click="sortBy('name')">{{ __('entries.title_label') }}</x-bs-admin::list.sort>
                     </x-bs-admin::list.cell>
                     @if ($isPost)
-                        <x-bs-admin::list.cell head col="cat">{{ __('entries.col_category') }}</x-bs-admin::list.cell>
+                        <x-bs-admin::list.cell head col="cat">{{ $words('entries.col_category') }}</x-bs-admin::list.cell>
                     @endif
                     @if ($isPost && $governed)
                         <x-bs-admin::list.cell head col="step">{{ __('entries.col_step') }}</x-bs-admin::list.cell>
@@ -505,7 +516,7 @@
                         </x-bs-admin::list.cell>
 
                         <x-bs-admin::list.cell col="main">
-                            @if ($isPost)
+                            @if ($isPost && $documents === null)
                                 <div class="list-pw">
                                 @if ($rowCover[$entry->ulid] ?? null)
                                     <span class="list-th" title="{{ __('entries.cover') }}"><img src="{{ $rowCover[$entry->ulid] }}" alt="" loading="lazy" decoding="async" width="64" height="36"></span>
@@ -525,6 +536,16 @@
                                     // a flat row leads with the pages above it, muted (no @if inside the slot: Livewire would mark it)
                                     $chain = $treeMode ? [] : ($parentPaths[$entry->ulid] ?? []);
                                     $nameHtml = $chain === [] ? e($title) : '<span><span class="list-anc">'.e(implode(' › ', $chain)).' › </span>'.e($title).'</span>';
+                                    // a document leads with its kind and number, and marks what the search found
+                                    $doc = $documents['rows'][$entry->ulid] ?? null;
+                                    if ($doc !== null) {
+                                        $found = static fn (string $text): string => implode('', array_map(static fn (array $p): string => $p['hit']
+                                            ? '<mark class="rounded-xs bg-[color-mix(in_srgb,var(--color-warning-base)_35%,var(--color-surface))] px-px text-inherit">'.e($p['s']).'</mark>'
+                                            : e($p['s']), \App\Modules\Admin\Support\Search\SearchHighlight::parts($text, $documents['marks'])));
+                                        $nameHtml = '<span class="min-w-0">'.(filled($doc['number'])
+                                            ? '<span class="list-doc">'.e($doc['kind'] === null ? __('legal_documents.list.number') : __('legal_documents.list.kind_number', ['kind' => $doc['kind']])).' <b>'.$found($doc['number']).'</b></span>'
+                                            : '').$found($title).'</span>';
+                                    }
                                 @endphp
                                 <div x-show="! editing">
                                     <x-bs-admin::list.name :data-guide="$quickEdit ? 'row-title-qe' : 'row-title'" :href="$quickEdit ? route('admin.entries.edit', ['ulid' => $entry->ulid]) : ($trashed ? null : $path)" :external="! $quickEdit"
@@ -538,7 +559,15 @@
                                         @keydown.escape="cancel = true; value = orig; $el.blur()"
                                         @blur="if (! editing) { return } editing = false; if (! cancel) { const v = value; if (v.trim() === '') { value = orig } $wire.saveTitle(@js($entry->ulid), v) }">
                                 @endif
-                                @if (in_array('desc', $cols, true) && filled($t?->excerpt))
+                                @if ($doc !== null && ($doc['line'] !== '' || $doc['state'] !== null))
+                                    <p class="list-doc-meta">
+                                        <span>{{ $doc['line'] }}</span>
+                                        @if ($doc['state'] !== null)
+                                            <x-bs-admin::badge soft pill :color="['expired' => 'danger', 'partial' => 'warning', 'not_yet' => 'secondary'][$doc['state']]">{{ __('legal_documents.validity.'.$doc['state']) }}</x-bs-admin::badge>
+                                        @endif
+                                    </p>
+                                @endif
+                                @if ($documents === null && in_array('desc', $cols, true) && filled($t?->excerpt))
                                     <p class="list-desc" x-show="vDesc" data-guide="row-desc">{{ $t->excerpt }}</p>
                                 @endif
 
@@ -572,7 +601,7 @@
                                         @endif
                                     </span>
                                     @if ($isPost)
-                                        <span class="list-m [overflow-wrap:anywhere]" data-for="cat" x-show="vCat">{{ $rowCategory[$entry->ulid] ?? __('entries.cat_none') }}</span>
+                                        <span class="list-m [overflow-wrap:anywhere]" data-for="cat" x-show="vCat">{{ $rowCategory[$entry->ulid] ?? $words('entries.cat_none') }}</span>
                                     @endif
                                     @if (isset($rowStep[$entry->ulid]))
                                         <span class="list-m" data-for="step" x-show="vStep">{{ $rowStep[$entry->ulid]['text'] }}</span>
@@ -602,13 +631,13 @@
                                     @endif
                                 </x-bs-admin::list.meta>
                             </div>
-                            @if ($isPost)
+                            @if ($isPost && $documents === null)
                                 </div>
                             @endif
                         </x-bs-admin::list.cell>
 
                         @if ($isPost)
-                            <x-bs-admin::list.cell col="cat"><span class="list-ell" title="{{ $rowCategory[$entry->ulid] ?? '' }}">{{ $rowCategory[$entry->ulid] ?? __('entries.cat_none') }}</span></x-bs-admin::list.cell>
+                            <x-bs-admin::list.cell col="cat"><span class="list-ell" title="{{ $rowCategory[$entry->ulid] ?? '' }}">{{ $rowCategory[$entry->ulid] ?? $words('entries.cat_none') }}</span></x-bs-admin::list.cell>
                         @endif
                         @if ($isPost && $governed)
                             <x-bs-admin::list.cell col="step">
@@ -885,7 +914,7 @@
                     <x-bs-admin::list.row>
                         <x-bs-admin::list.cell col="full" aria-colspan="{{ ($isPost ? 6 : 5) + ($isPost && $governed ? 1 : 0) }}">
                             <x-bs-admin::list.state icon="ri-search-eye" :kind="$narrowing ? 'nomatch' : 'none'" data-guide="list-none">
-                                {{ $tab === 'trash' ? __('entries.state_trash_empty') : __($narrowing ? 'entries.state_no_match_'.$type : 'entries.state_group_empty_'.$type) }}
+                                {{ $tab === 'trash' ? __('entries.state_trash_empty') : $words($narrowing ? 'entries.state_no_match_'.$type : 'entries.state_group_empty_'.$type) }}
                                 @if ($narrowing)
                                     <x-slot:action>
                                         <x-bs-admin::button variant="outline" color="neutral" wire:click="clearAllFilters">

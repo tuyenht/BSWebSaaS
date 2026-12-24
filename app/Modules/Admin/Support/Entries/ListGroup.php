@@ -26,6 +26,7 @@ final readonly class ListGroup
      * @param  bool  $rare  a run that is usually empty and costs a walk of the whole list to find so
      *                      (no title in the default language, a page whose parent is in the Trash): it
      *                      always comes last and is read on its own, only once the runs before it end
+     * @param  bool  $tieTurned  the tie runs against $dir (newest first, then the lower id), where the index is built so
      */
     public function __construct(
         public string $key,
@@ -38,5 +39,12 @@ final readonly class ListGroup
         public bool $joinTitle = false,
         public string $tie = 'entries.id',
         public bool $rare = false,
+        public bool $tieTurned = false,
     ) {}
+
+    /** @return 'asc'|'desc' the direction the tie column runs in */
+    public function tieDir(): string
+    {
+        return $this->tieTurned ? ($this->dir === 'desc' ? 'asc' : 'desc') : $this->dir;
+    }
 }
