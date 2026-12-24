@@ -13,6 +13,7 @@ use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryDraftApplier;
 use App\Modules\Cms\Support\EntryNotifier;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -116,6 +117,7 @@ final readonly class SaveEntryDraft
             if (! Gate::forUser($actor)->allows('update', $entry)) {
                 throw new AuthorizationException(__('entries.err_update_forbidden'));
             }
+            app(SectionWrites::class)->guard($entry);
 
             if ($entry->status !== 'published' || $entry->trashed()) {
                 throw new EntryDraftRejectedException('not_live');
@@ -238,6 +240,7 @@ final readonly class SaveEntryDraft
 
         if ($entry->primaryCategory()?->id !== $categoryId) {
             $this->applier->assertCategory($entry, $categoryId);
+            app(SectionWrites::class)->guardFiling($entry, [$categoryId]);
         }
 
         // Checked on every save, not only a new pick: a change that someone else re-filed outside

@@ -38,15 +38,6 @@ final class SearchResults extends Component
         WebsiteSource::KEY => ['ri-window', 'ri-window'],
     ];
 
-    /** The word of each website status; the board names the first four, `paused` reads as on the websites screen. */
-    private const array SITE_STATUS = [
-        'active' => 'admin.search_page.site_active',
-        'provisioning' => 'admin.search_page.site_provisioning',
-        'suspended' => 'admin.search_page.site_suspended',
-        'archived' => 'admin.search_page.site_archived',
-        'paused' => 'admin.psites.status_paused',
-    ];
-
     /** Every later request (the shared Livewire endpoint skips the console's middleware), a plain refresh included. */
     public function hydrate(): void
     {
@@ -91,7 +82,7 @@ final class SearchResults extends Component
     /** A website shows its status; a customer or a screen none, as on the board. */
     private function statusText(string $key, string $status): ?string
     {
-        return $key === WebsiteSource::KEY && isset(self::SITE_STATUS[$status]) ? Cast::string(__(self::SITE_STATUS[$status])) : null;
+        return $key === WebsiteSource::KEY && isset(WebsiteSource::STATUS_WORDS[$status]) ? Cast::string(__(WebsiteSource::STATUS_WORDS[$status])) : null;
     }
 
     private function words(): array

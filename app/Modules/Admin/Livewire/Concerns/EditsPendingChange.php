@@ -14,6 +14,7 @@ use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryTranslation;
@@ -448,8 +449,8 @@ trait EditsPendingChange
                 $this->addError('workflow', $full->getMessage());
 
                 return;
-            } catch (AuthorizationException) {
-                $this->addError('workflow', Cast::string(__('admin.wfb.err_forbidden')));
+            } catch (AuthorizationException $refused) {
+                $this->addError('workflow', SectionReadOnlyException::said($refused) ?? Cast::string(__('admin.wfb.err_forbidden')));
 
                 return;
             }
@@ -595,8 +596,8 @@ trait EditsPendingChange
             $this->addError('workflow', $full->getMessage());
 
             return false;
-        } catch (AuthorizationException) {
-            $this->addError('workflow', Cast::string(__('admin.wfb.err_forbidden')));
+        } catch (AuthorizationException $refused) {
+            $this->addError('workflow', SectionReadOnlyException::said($refused) ?? Cast::string(__('admin.wfb.err_forbidden')));
 
             return false;
         } catch (EntryNotGovernedException) {
