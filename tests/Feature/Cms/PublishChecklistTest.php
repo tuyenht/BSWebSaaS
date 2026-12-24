@@ -621,7 +621,7 @@ it('passes over in a bulk publish the posts that still hold an error, saying how
     app(Tenancy::class)->enter($siteId, function () use ($bad, $good, $member): void {
         Livewire::actingAs($member)->test(Index::class)
             ->set('selected', [$bad->ulid, $good->ulid])->call('bulkPublish')
-            ->assertSet('toastMsg', fn (string $said): bool => str_contains($said, Cast::string(__('entries.bulk_blocked', ['count' => 1]))));
+            ->assertDispatched('bs-toast', text: __('entries.bulk_published', ['count' => 1]).' '.__('entries.bulk_blocked', ['count' => 1]));
         expect($bad->fresh()->status)->toBe('draft')->and($good->fresh()->status)->toBe('published');
     });
 });
