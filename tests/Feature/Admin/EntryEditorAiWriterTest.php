@@ -1,11 +1,13 @@
 <?php
 
+use App\Modules\Admin\Livewire\Entries\AiPostWriter;
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Models\AiPostDraft;
 use App\Modules\Admin\Support\Ai\AiPostBody;
 use App\Modules\Admin\Support\Ai\AiPostDrafts;
 use App\Modules\Admin\Support\Ai\AiPostDraftStatus;
 use App\Modules\Admin\Support\UpgradeInvitation;
+use App\Modules\Cms\Actions\PublishEntry;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\LegalDocumentSection;
@@ -24,16 +26,21 @@ use App\Modules\Shared\Ai\Writing\WrittenFinish;
 use App\Modules\Shared\Ai\Writing\WrittenSection;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
 /*
- * «Trợ lý viết bài» in the post editor: who sees its button and what that costs, a draft's texts put into the
- * form by the server, a field that changed meanwhile, the undo of each part, and the draft of a new post at
- * its first save. The panel itself has its own tests (AiPostWriterTest).
+ * «Trợ lý viết bài» in the post editor: who sees its button, when it is off and what that costs, a draft's texts
+ * put into the form by the server, a field that changed meanwhile, the undo of each part, and the draft of a new
+ * post at its first save. What is put in goes the whole way from the real panel's own press (eawPress) where the
+ * two have to agree; the panel itself has its own tests (AiPostWriterTest).
  */
 
 const EAW_BODY = '<h2>Vì sao &lt;b&gt;chọn&lt;/b&gt;</h2><p>Dòng một &lt;script&gt;a()&lt;/script&gt;</p>';
@@ -124,16 +131,92 @@ function eawEditor(User $user, array $with): Testable
     return eawOn(fn (): Testable => Livewire::actingAs($user)->test(Editor::class, $with)->call('openWriter')->assertSet('writer.on', true));
 }
 
-/** @param  array<string, mixed>  $parts */
+/** A hand-over made by hand, decided on what the form holds now. @param  array<string, mixed>  $parts */
 function eawInsert(Testable $editor, mixed $draft, array $parts, int $site = 1): Testable
 {
-    return eawOn(fn (): Testable => $editor->dispatch('ai-writer-insert', no: 7, draft: $draft, parts: $parts), $site);
+    return eawSend($editor, ['no' => 7, 'draft' => $draft, 'parts' => $parts, 'saw' => $editor->viewData('aiWriter')['marks']], $site);
 }
 
-/** @param  list<string>  $done @param  list<string>  $kept */
-function eawAnswered(Testable $editor, array $done, array $kept = []): Testable
+/** @param  array<string, mixed>  $sent */
+function eawSend(Testable $editor, array $sent, int $site = 1): Testable
 {
-    return $editor->assertDispatched('ai-writer-inserted', fn (string $name, array $sent): bool => $sent['no'] === 7 && $sent['done'] === $done && $sent['kept'] === $kept);
+    return eawOn(fn (): Testable => $editor->dispatch('ai-writer-insert', ...$sent), $site)
+        ->assertDispatched('ai-writer-inserted', fn (string $name, array $answer): bool => $answer['no'] === $sent['no']);
+}
+
+/**
+ * The real panel, mounted with what the editor hands it now, on the draft that waits there: what its press sends
+ * for the parts $pick, as it comes back from the browser.
+ *
+ * @param  list<string>  $pick
+ * @return array<string, mixed>
+ */
+function eawPanelSends(Testable $editor, User $user, array $pick, string $mode = 'replace'): array
+{
+    $card = $editor->viewData('aiWriter');
+    $panel = eawOn(fn (): Testable => Livewire::actingAs($user)->test(AiPostWriter::class, [
+        'ulid' => $editor->get('ulid'), 'locale' => $editor->get('locale'), 'title' => $editor->get('title'),
+        'category' => $card['category'], 'filled' => $card['filled'], 'marks' => $card['marks'],
+    ])->call('open')->call('resumeDraft')->assertSet('step', 'draft'));
+    eawOn(fn () => $panel->set('pick', $pick)->set('titleAt', '1')->call('insert'));
+    if ($panel->get('ask') === 'conflict') {
+        eawOn(fn () => $panel->call('resolve', $mode));
+    }
+    $sent = collect($panel->effects['dispatches'] ?? [])->firstWhere('name', 'ai-writer-insert');
+    expect($sent)->not->toBeNull();
+
+    return json_decode((string) json_encode($sent['params']), true);
+}
+
+/** The parts $pick from the real panel's press into the editor. @param  list<string>  $pick */
+function eawPress(Testable $editor, User $user, array $pick, string $mode = 'replace'): Testable
+{
+    return eawSend($editor, eawPanelSends($editor, $user, $pick, $mode));
+}
+
+/** @param  list<string>  $done @param  list<string>  $kept @param  list<string>  $same */
+function eawAnswered(Testable $editor, array $done, array $kept = [], array $same = []): Testable
+{
+    return $editor->assertDispatched('ai-writer-inserted', fn (string $name, array $sent): bool => [$sent['done'], $sent['kept'], $sent['same']] === [$done, $kept, $same]);
+}
+
+/** The editor as it opens, the writer's panel not mounted. @param  array<string, mixed>  $with */
+function eawOpened(User $user, array $with): Testable
+{
+    return eawOn(fn (): Testable => Livewire::actingAs($user)->test(Editor::class, $with));
+}
+
+/** The button is there and off, with $why beside it; a press says it and mounts no panel. */
+function eawOff(Testable $editor, string $why): void
+{
+    $html = $editor->html();
+    expect($html)->toContain('id="entry-ai-write"', 'aria-describedby="entry-ai-why"', 'id="entry-ai-why"')
+        ->and($html)->toMatch('~<button[^>]*id="entry-ai-write"[^>]*aria-disabled="true"|<button[^>]*aria-disabled="true"[^>]*id="entry-ai-write"~')
+        ->and($editor->viewData('aiWriter')['why'])->toBe($why);
+    eawOn(fn () => $editor->call('openWriter')->assertSet('writer.on', false)->assertDontSeeHtml('data-ai-writer')
+        ->assertDispatched('bs-toast', text: $why));
+}
+
+function eawEntryId(string $ulid): int
+{
+    return (int) DB::connection('pgsql_admin')->table('entries')->where('ulid', $ulid)->value('id');
+}
+
+/** A published post whose section has an approval, by a member who may only send. @return array{User, string} */
+function eawGoverned(): array
+{
+    $author = eawMember(['entries.view', 'entries.create', 'entries.edit.any', 'entries.submit'], 'author-eaw');
+    $chief = eawMember(['entries.view', 'entries.create', 'entries.edit.any', 'entries.submit', 'entries.review', 'entries.approve', 'entries.publish'], 'chief-eaw');
+    $category = eawSection('posts');
+    $post = eawPost();
+    eawOn(function () use ($post, $category, $chief): void {
+        $entry = Entry::query()->where('ulid', $post)->firstOrFail();
+        $entry->assignCategories([$category]);
+        app(PublishEntry::class)->handle($entry->fresh(), 'vi', $chief->fresh());
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
+    });
+
+    return [$author, $post];
 }
 
 const EAW_ALL = ['title' => ['mode' => 'replace', 'at' => 1], 'excerpt' => ['mode' => 'replace'], 'body' => ['mode' => 'replace']];
@@ -154,11 +237,8 @@ beforeEach(function (): void {
 
 it('shows the button on a post the writer can help with, and on nothing else', function (): void {
     $post = eawPost();
-    $shows = fn (array $with, ?User $who = null): bool => str_contains(eawOn(fn (): string => Livewire::actingAs($who ?? $this->user)->test(Editor::class, $with)->html()), 'id="entry-ai-write"');
+    $shows = fn (array $with): bool => str_contains(eawOpened($this->user, $with)->html(), 'id="entry-ai-write"');
     eawSection('news');
-    $legalCategory = eawSection(LegalDocumentSection::KEY);
-    $legal = eawPost();
-    eawOn(fn () => Entry::query()->where('ulid', $legal)->firstOrFail()->assignCategories([$legalCategory]));
     $page = eawOn(function (): string {
         $entry = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => []]);
         $entry->translations()->create(['locale' => 'vi', 'title' => 'Trang', 'slug' => 'trang', 'status' => 'draft', 'body' => ['blocks' => []]]);
@@ -169,9 +249,10 @@ it('shows the button on a post the writer can help with, and on nothing else', f
     expect($shows(['ulid' => $post]))->toBeTrue()
         ->and($shows(['section' => 'news']))->toBeTrue()
         ->and($shows(['ulid' => $page]))->toBeFalse()
-        ->and($shows(['ulid' => $legal]))->toBeFalse()
-        ->and($shows(['section' => LegalDocumentSection::KEY]))->toBeFalse();
+        ->and(eawOpened($this->user, ['ulid' => $post])->html())->not->toContain('entry-ai-why');
+    // AI buttons outside the plan are hidden while the website shows no invitation to upgrade
     eawFeature('ai.write_post', false);
+    eawOn(fn () => app(UpgradeInvitation::class)->set(false));
     expect($shows(['ulid' => $post]))->toBeFalse();
     eawFeature('ai.write_post', true);
     config(['bs-ai.write_post.enabled' => false]);
@@ -186,11 +267,80 @@ it('says that the plan has no writer only on an empty post of a website that sho
     expect($html($empty))->not->toContain('id="entry-ai-plan"');
     eawOn(fn () => app(UpgradeInvitation::class)->set(true));
 
-    expect($html($empty))->toContain('id="entry-ai-plan"')->not->toContain(e(__('entries.write_ai.plan_see')))->not->toContain('id="entry-ai-write"')
+    // the button is off, and says why: with the plan note, or in its own line where the post holds text
+    expect($html($empty))->toContain('id="entry-ai-plan"', 'aria-describedby="entry-ai-plan"')->not->toContain(e(__('entries.write_ai.plan_see')))->not->toContain('id="entry-ai-why"')
         ->and($html($full))->not->toContain('id="entry-ai-plan"');
-    // the button that is not drawn opens nothing either
+    eawOff(eawOpened($this->user, ['ulid' => $full]), __('entries.write_ai.err_plan'));
     eawOn(fn () => Livewire::actingAs($this->user)->test(Editor::class, ['ulid' => $empty])->call('openWriter')->assertSet('writer.on', false)->assertDontSeeHtml('data-ai-writer'));
 });
+
+it('is off with the reason where the form would refuse the text, and no draft may be started there', function (Closure $lock): void {
+    Queue::fake();
+    [$user, $post, $why] = $lock($this->user);
+    eawOff(eawOpened($user, ['ulid' => $post]), $why);
+
+    $brief = new PostBrief(kind: PostKind::Guide, audience: PostAudience::Retail, tone: PostTone::Professional, length: PostLength::Medium, topic: 'Chọn thép làm nhà xưởng', language: 'vi');
+    $started = eawOn(fn (): array => app(AiPostDrafts::class)->start($user, $brief, eawEntryId($post)));
+    expect($started['ok'])->toBeFalse()->and($started['message'])->toBe($why)
+        ->and(DB::connection('pgsql_admin')->table('ai_post_drafts')->count())->toBe(0)
+        ->and((int) DB::connection('pgsql_admin')->table('ai_usage_monthly')->sum('words_used'))->toBe(0);
+    Queue::assertNothingPushed();
+})->with([
+    'a change waiting for review' => [function (User $user): array {
+        [$author, $post] = eawGoverned();
+        eawOn(fn () => Livewire::actingAs($author)->test(Editor::class, ['ulid' => $post])->set('title', 'Bản sửa')->call('save')->call('submitChange')->assertHasNoErrors());
+
+        return [$author, $post, __('entries.change_err_change_locked')];
+    }],
+    'a schedule' => [function (User $user): array {
+        $post = eawPost();
+        DB::connection('pgsql_admin')->table('entries')->where('ulid', $post)->update(['status' => 'scheduled', 'published_at' => now()->addDay()]);
+
+        return [$user, $post, __('entries.err_scheduled_later')];
+    }],
+    'the documents section' => [function (User $user): array {
+        $post = eawPost();
+        $category = eawSection(LegalDocumentSection::KEY);
+        eawOn(fn () => Entry::query()->where('ulid', $post)->firstOrFail()->assignCategories([$category]));
+
+        return [$user, $post, __('entries.write_ai.err_legal')];
+    }],
+    'a section the plan lets be read only' => [function (User $user): array {
+        $post = eawPost();
+        $category = eawSection('news');
+        eawOn(fn () => Entry::query()->where('ulid', $post)->firstOrFail()->assignCategories([$category]));
+        eawFeature('sections.news', false);
+
+        return [$user, $post, __('entries.write_ai.err_section')];
+    }],
+]);
+
+it('helps with a post whose change is open, until that change is sent for review', function (): void {
+    [$author, $post] = eawGoverned();
+    eawOn(fn () => Livewire::actingAs($author)->test(Editor::class, ['ulid' => $post])->set('title', 'Bản sửa')->call('save')->assertHasNoErrors());
+    $draft = eawDraft($author, $post);
+    expect(eawOpened($author, ['ulid' => $post])->viewData('aiWriter')['why'])->toBeNull();
+    $editor = eawInsert(eawEditor($author, ['ulid' => $post]), $draft, EAW_ALL);
+    eawAnswered($editor, ['title', 'excerpt', 'body']);
+    // sent for review in this very page, it takes no more
+    eawOn(fn () => $editor->call('save')->call('submitChange')->assertHasNoErrors());
+    expect($editor->viewData('aiWriter')['why'])->toBe(__('entries.change_err_change_locked'));
+    eawAnswered(eawInsert($editor, $draft, EAW_ALL), []);
+});
+
+it('is off while the form files the post where it takes no text, and refuses an insert decided before', function (bool $saved): void {
+    eawSection('news');
+    $legal = eawSection(LegalDocumentSection::KEY);
+    $post = $saved ? eawPost() : null;
+    $draft = eawDraft($this->user, $post);
+    $editor = eawEditor($this->user, $saved ? ['ulid' => $post] : ['section' => 'news']);
+    $sent = eawPanelSends($editor, $this->user, ['excerpt']);
+    eawOn(fn () => $editor->set('categoryId', $legal));
+    expect($editor->viewData('aiWriter'))->toMatchArray(['why' => __('entries.write_ai.err_legal'), 'category' => eawOn(fn () => Taxonomy::query()->whereKey($legal)->value('ulid'))]);
+
+    eawAnswered(eawSend($editor, $sent), [])->assertSet('excerpt', '')->assertDispatched('bs-toast', text: __('entries.write_ai.err_legal'));
+    expect(eawRow($draft['ulid']))->not->toBeNull();
+})->with(['a saved post' => [true], 'a post not saved yet' => [false]]);
 
 it('mounts the panel at the first press only, and asks nothing of it before', function (): void {
     $post = eawPost();
@@ -213,7 +363,7 @@ it('asks who may use the writer once per opening of the editor', function (): vo
     config(['bs-ai.write_post.enabled' => false]);
     $without = $open();
     config(['bs-ai.write_post.enabled' => true]);
-    // the website's status and plan, the post, and its section
+    // the website's status and plan, the post, its section and its change
     expect($with - $without)->toBeLessThanOrEqual(8);
 
     [$c, $off] = [eawOn(fn () => Livewire::actingAs($this->user)->test(Editor::class, ['ulid' => $post])), null];
@@ -255,7 +405,7 @@ it('keeps a field somebody typed in since the panel was told of it, and says whi
     $draft = eawDraft($this->user, $post);
     $editor = eawEditor($this->user, ['ulid' => $post]);
     $c = eawOn(fn (): Testable => $editor->update(
-        calls: [['method' => '__dispatch', 'params' => ['ai-writer-insert', ['no' => 7, 'draft' => $draft, 'parts' => EAW_ALL]], 'path' => '']],
+        calls: [['method' => '__dispatch', 'params' => ['ai-writer-insert', ['no' => 7, 'draft' => $draft, 'parts' => EAW_ALL, 'saw' => $editor->viewData('aiWriter')['marks']]], 'path' => '']],
         updates: ['title' => 'Vừa gõ thêm', 'bodyHtml' => '<p>Vừa gõ</p>'],
     ));
     eawAnswered($c, ['excerpt'], ['title', 'body'])->assertSet('title', 'Vừa gõ thêm')->assertSet('bodyHtml', '<p>Vừa gõ</p>')->assertSet('excerpt', 'Mô tả của AI');
@@ -263,13 +413,73 @@ it('keeps a field somebody typed in since the panel was told of it, and says whi
     eawAnswered(eawInsert($c, $draft, EAW_ALL), ['title', 'excerpt', 'body'])->assertSet('title', 'Tựa <i>hai</i>')->assertSet('bodyHtml', EAW_BODY);
 });
 
+it('puts in what the real panel sends for its own draft, in whatever order the browser gives it back', function (): void {
+    $post = eawPost();
+    $draft = eawDraft($this->user, $post);
+    $editor = eawEditor($this->user, ['ulid' => $post]);
+    $sent = eawPanelSends($editor, $this->user, ['title', 'excerpt', 'body']);
+    expect($sent['draft'])->toEqualCanonicalizing($draft)->and(array_keys($sent['parts']))->toBe(['title', 'excerpt', 'body']);
+    $sent['draft'] = array_reverse($sent['draft'], true);
+    eawAnswered(eawSend($editor, $sent), ['title', 'excerpt', 'body'])->assertSet('title', 'Tựa <i>hai</i>')->assertSet('bodyHtml', EAW_BODY);
+});
+
+it('replaces nothing typed between the decision in the panel and the insert, however late it comes', function (): void {
+    $post = eawPost([['type' => 'richtext_html', 'props' => ['html' => '<p>Chữ của tôi</p>']]]);
+    eawDraft($this->user, $post);
+    $editor = eawEditor($this->user, ['ulid' => $post]);
+    $sent = eawPanelSends($editor, $this->user, ['title', 'excerpt', 'body']);
+    // typed, and drawn anew with it, before the insert arrives
+    eawOn(fn () => $editor->set('title', 'Vừa gõ')->set('excerpt', 'Vừa gõ')->set('bodyHtml', '<p>Vừa gõ</p>'));
+    eawAnswered(eawSend($editor, $sent), [], ['title', 'excerpt', 'body'])->assertNotDispatched('bs-toast')
+        ->assertSet('title', 'Vừa gõ')->assertSet('excerpt', 'Vừa gõ')->assertSet('bodyHtml', '<p>Vừa gõ</p>');
+    // marks that are missing or no marks replace nothing that is filled
+    foreach ([[], null, ['title' => ['x'], 'excerpt' => 1, 'body' => true]] as $saw) {
+        eawAnswered(eawSend($editor, ['saw' => $saw] + $sent), [], ['title', 'excerpt', 'body']);
+    }
+    // a field emptied since may be filled
+    eawOn(fn () => $editor->set('excerpt', ''));
+    eawAnswered(eawSend($editor, $sent), ['excerpt'], ['title', 'body'])->assertSet('excerpt', 'Mô tả của AI');
+});
+
+it('says that a part is there already instead of putting it in again', function (): void {
+    $post = eawPost();
+    eawDraft($this->user, $post);
+    $c = eawPress(eawEditor($this->user, ['ulid' => $post]), $this->user, ['title', 'excerpt', 'body']);
+    $all = __('entries.write_ai.insert_same', ['parts' => 'tiêu đề, mô tả ngắn, nội dung chi tiết']);
+    $c = eawPress($c, $this->user, ['title', 'excerpt', 'body']);
+    eawAnswered($c, [], [], ['title', 'excerpt', 'body'])->assertDispatched('bs-toast', text: $all)
+        ->assertNotDispatched('bs-toast', fn (string $name, array $toast): bool => str_contains($toast['text'], 'Đã chèn'))
+        ->assertSet('bodyHtml', EAW_BODY);
+    // the first undo still leads back to the person's own text
+    eawOn(fn () => $c->call('undoAiInsert', 'title')->assertSet('title', 'Tiêu đề cũ'));
+});
+
+it('puts the body in the place of all after it went under, and the undo leads back to the person\'s own', function (bool $layout): void {
+    $mine = ['type' => 'richtext_html', 'props' => ['html' => '<p>Chữ của tôi</p>']];
+    $post = eawPost($layout ? [['type' => 'hero', 'props' => ['heading' => 'Băng']], $mine] : [$mine]);
+    eawDraft($this->user, $post);
+    $c = eawEditor($this->user, ['ulid' => $post])->assertSet('prose', ! $layout);
+    [$body, $blocks] = [$c->get('bodyHtml'), $c->get('blocks')];
+    $c = eawPress($c, $this->user, ['body'], 'append');
+    eawAnswered($c, ['body']);
+    $c = eawPress($c, $this->user, ['body'], 'replace');
+    eawAnswered($c, ['body']);
+    if ($layout) {
+        expect($c->get('blocks'))->toHaveCount(1)->and($c->get('blocks')[0]['props']['html'])->toBe(EAW_BODY);
+    } else {
+        $c->assertSet('bodyHtml', EAW_BODY);
+    }
+    eawOn(fn () => $c->call('undoAiInsert', 'body'));
+    expect($c->get('bodyHtml'))->toBe($body)->and($c->get('blocks'))->toEqual($blocks);
+})->with(['a written body' => [false], 'a layout' => [true]]);
+
 it('puts the body under a written one, never twice, and takes back only that', function (): void {
     $post = eawPost([['type' => 'richtext_html', 'props' => ['html' => '<p>Chữ của tôi</p>']]]);
     $draft = eawDraft($this->user, $post);
     $under = ['body' => ['mode' => 'append']];
     $c = eawInsert(eawEditor($this->user, ['ulid' => $post]), $draft, $under);
     eawAnswered($c, ['body'])->assertSet('bodyHtml', '<p>Chữ của tôi</p>'.EAW_BODY);
-    eawAnswered(eawInsert($c, $draft, $under), ['body'])->assertSet('bodyHtml', '<p>Chữ của tôi</p>'.EAW_BODY);
+    eawAnswered(eawInsert($c, $draft, $under), [], [], ['body'])->assertSet('bodyHtml', '<p>Chữ của tôi</p>'.EAW_BODY);
     eawOn(fn () => $c->call('undoAiInsert', 'body')->assertSet('bodyHtml', '<p>Chữ của tôi</p>')->assertDontSeeHtml('data-ai-undo="body"')->assertDispatched('ai-writer-undone', part: 'body'));
 });
 
@@ -311,6 +521,8 @@ it('takes no draft that is another person\'s, another website\'s, of another pos
         $c = eawInsert(eawEditor($this->user, ['ulid' => $post]), $draft, EAW_ALL);
         eawAnswered($c, [])->assertSet('title', 'Tiêu đề cũ')->assertSet('bodyHtml', '')->assertDispatched('bs-toast', text: __('entries.write_ai.err_changed'));
     }
+    // the same hand-over with the person's own draft goes in
+    eawAnswered(eawInsert(eawEditor($this->user, ['ulid' => $post]), $mine, EAW_ALL), ['title', 'excerpt', 'body']);
     DB::connection('pgsql_admin')->table('ai_post_drafts')->where('ulid', $mine['ulid'])->update(['status' => AiPostDraftStatus::Writing->value, 'step_started_at' => now()]);
     eawAnswered(eawInsert(eawEditor($this->user, ['ulid' => $post]), array_replace($mine, ['status' => AiPostDraftStatus::Writing->value]), EAW_ALL), [])->assertSet('title', 'Tiêu đề cũ');
 });
@@ -318,6 +530,8 @@ it('takes no draft that is another person\'s, another website\'s, of another pos
 it('asks the right, the plan and the post\'s lock again at the insert, and keeps the draft', function (Closure $lose): void {
     $post = eawPost();
     $draft = eawDraft($this->user, $post);
+    // what is refused below goes in while nothing is lost
+    eawAnswered(eawInsert(eawEditor($this->user, ['ulid' => $post]), $draft, EAW_ALL), ['title', 'excerpt', 'body']);
     $editor = eawEditor($this->user, ['ulid' => $post]);
     $lose($this->user, $post);
     $c = eawInsert($editor, $draft, EAW_ALL);
@@ -363,6 +577,21 @@ it('gives a new post\'s draft to that post at its first save, once', function ()
     $second = eawEditor($this->user, ['section' => 'news']);
     eawOn(fn () => $second->set('writerDraft', $draft['ulid'])->set('title', 'Bài hai')->call('save')->assertHasNoErrors());
     expect(eawRow($draft['ulid'])->entry_id)->toBe($id);
+});
+
+it('saves the post when its draft cannot go with it, and reports that', function (): void {
+    eawSection('news');
+    $draft = eawDraft($this->user);
+    $c = eawInsert(eawEditor($this->user, ['section' => 'news']), $draft, EAW_ALL);
+    Exceptions::fake();
+    // a failed statement, which would leave the save's own transaction unusable
+    Event::listen('eloquent.updating: '.AiPostDraft::class, fn () => DB::statement('select 1 / 0'));
+    eawOn(fn () => $c->set('title', 'Bài vẫn còn')->call('save')->assertHasNoErrors()->assertSet('writerDraft', null));
+
+    $saved = DB::connection('pgsql_admin')->table('entry_translations')->where('title', 'Bài vẫn còn')->first();
+    expect($saved)->not->toBeNull()->and($c->get('ulid'))->not->toBeNull()
+        ->and(eawRow($draft['ulid'])->entry_id)->toBeNull();
+    Exceptions::assertReported(RuntimeException::class);
 });
 
 it('ties no draft the panel does not show, and none that is not the person\'s own of this language', function (): void {

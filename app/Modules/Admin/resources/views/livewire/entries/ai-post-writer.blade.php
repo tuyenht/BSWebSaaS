@@ -23,22 +23,30 @@
      sends it along. aim(): a press names the state shown as it goes down, and keeps it for every click it makes: a
      pointer and Space click as they come up, a held Enter goes on clicking. The copy lasts until that key or pointer
      goes down anew, or a while after it came up; nothing else ends it, as a held key may go on clicking after ⌘ went
-     down or the window lost the focus, and its coming up may never be told. by: what a click made now comes from.
+     down or the window lost the focus, and its coming up may never be told. from(): what a click made now comes
+     from, said by every sign of a key or pointer and only for a while after it, as its click follows at once: a click
+     with no press of its own (a screen reader's) names the state of the moment. claim(): the draft a new post takes
+     along at its first save; none once the person chose to start another one, until that one is there.
      toSuggestion(): the panel closes and the focus goes to the editor's own suggestion for Google. --}}
 <div x-data="{
          wide: false, rules: false, opening: false,
-         aimed: {}, by: '',
+         aimed: {}, by: '', since: null,
          state() { return JSON.parse(JSON.stringify($wire.seen ?? null)); },
+         from(by) {
+             this.by = by;
+             clearTimeout(this.since);
+             this.since = setTimeout(() => { this.by = ''; }, 400);
+         },
          aim(event) {
              const by = event.type === 'pointerdown' ? 'pointer' : event.key;
              if (event.button || ! ['pointer', ' ', 'Enter'].includes(by)) return;
-             this.by = by;
+             this.from(by);
              if (! event.repeat || ! this.aimed[by]) this.aimed[by] = { at: this.state() };
          },
          release(by) {
              const press = this.aimed[by];
              if (! press) return;
-             if (by !== 'Enter') this.by = by;
+             if (by !== 'Enter') this.from(by);
              setTimeout(() => { if (this.aimed[by] === press) delete this.aimed[by]; }, 400);
          },
          drawn() {
@@ -46,7 +54,7 @@
              return press ? press.at : this.state();
          },
          claim() {
-             if ($wire.$parent && ($wire.ulid ?? null) === null) $wire.$parent.writerDraft = $wire.asks ? null : ($wire.seen?.ulid ?? null);
+             if ($wire.$parent && ($wire.ulid ?? null) === null) $wire.$parent.writerDraft = $wire.asks || $wire.fresh ? null : ($wire.seen?.ulid ?? null);
          },
          toSuggestion() {
              $wire.shown = false;

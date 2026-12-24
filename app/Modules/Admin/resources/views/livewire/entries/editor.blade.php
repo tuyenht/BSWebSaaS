@@ -260,8 +260,10 @@
                             @if (in_array('body', $aiWriter['undo'], true))
                                 <x-bs-admin::ai-undo part="body" to="entry-ai-write" class="my-1" />
                             @endif
-                            @if ($aiWriter['may'])
-                                <x-bs-admin::button id="entry-ai-write" variant="outline" size="sm" class="my-1" wire:click="openWriter" aria-haspopup="dialog" :aria-label="__('entries.write_ai.open_label')" :title="__('entries.write_ai.open_label')">
+                            @if ($aiWriter['button'])
+                                {{-- off, it stays reachable: its reason stands under the bar, and a press asks anew --}}
+                                <x-bs-admin::button id="entry-ai-write" variant="outline" size="sm" class="my-1" wire:click="openWriter" aria-haspopup="dialog" :aria-label="__('entries.write_ai.open_label')" :title="$aiWriter['why'] ?? __('entries.write_ai.open_label')"
+                                                    :aria-disabled="$aiWriter['why'] !== null ? 'true' : null" :aria-describedby="$aiWriter['why'] === null ? null : ($aiWriter['plan'] !== null ? 'entry-ai-plan' : 'entry-ai-why')">
                                     <x-bs-admin::icon name="ri-quill-pen" class="size-(--icon-sm) shrink-0" />{{ __('entries.write_ai.open') }}
                                 </x-bs-admin::button>
                             @endif
@@ -275,6 +277,11 @@
                             @if ($aiWriter['plan']['url'] !== null)
                                 <x-bs-admin::button variant="outline" color="neutral" size="sm" :href="$aiWriter['plan']['url']">{{ __('entries.write_ai.plan_see') }}</x-bs-admin::button>
                             @endif
+                        </div>
+                    @elseif (($aiWriter['button'] ?? false) && $aiWriter['why'] !== null)
+                        <div id="entry-ai-why" class="flex items-center gap-3 border-b border-border bg-surface-muted px-5 py-2.5 text-caption text-text-muted">
+                            <x-bs-admin::icon name="ri-information" class="size-(--icon-sm) shrink-0" />
+                            <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">{{ $aiWriter['why'] }}</span>
                         </div>
                     @endif
 
@@ -1120,6 +1127,6 @@
     <x-bs-admin::toast :message="$coverToast" :seq="$coverToastSeq" dismiss="closeCoverToast" :undo="$coverUndo !== null ? 'undoCoverRemoval' : null" :raised="true" />
     @include('admin::partials.video-embed-modal')
     @if ($aiWriter['on'] ?? false)
-        <livewire:admin.entries.ai-post-writer :ulid="$ulid" :locale="$locale" :title="$title" :category="$aiWriter['category']" :filled="$aiWriter['filled']" :at-once="true" wire:key="ai-writer" />
+        <livewire:admin.entries.ai-post-writer :ulid="$ulid" :locale="$locale" :title="$title" :category="$aiWriter['category']" :filled="$aiWriter['filled']" :marks="$aiWriter['marks']" :at-once="true" wire:key="ai-writer" />
     @endif
 </div>

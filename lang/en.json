@@ -13280,6 +13280,7 @@
     "entries.write_ai.inserting": "Inserting into the page…",
     "entries.write_ai.insert_lost": "No answer came back, so it is not clear whether the text was inserted. The draft is still here: check the page, then press insert again.",
     "entries.write_ai.insert_kept": "The page has just changed in: :parts, so its text was kept. To replace it, press insert again.",
+    "entries.write_ai.insert_same": "The page already holds this very text in: :parts, so nothing changed.",
     "entries.write_ai.insert_failed": "Not inserted: :parts. The draft is still here.",
     "entries.write_ai.toast_in": "Inserted: :parts",
     "entries.write_ai.open": "Write new",

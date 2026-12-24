@@ -3585,7 +3585,7 @@ final class Editor extends Component
                 'undo' => $this->seoUndo !== null,
             ],
             // «Trợ lý viết bài» (PutsAiDraftIntoForm)
-            'aiWriter' => $this->writerCard($locked),
+            'aiWriter' => $this->writerCard($this->ulid !== null && $actions['secondary'] === null && $actions['primary'] === null),
             'blockImageUrls' => $this->resolveBlockImageUrls($schemas),
             'goneProducts' => $this->goneProductKeys(),
             'looks' => $this->looks(),

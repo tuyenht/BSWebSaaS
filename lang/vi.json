@@ -13280,6 +13280,7 @@
     "entries.write_ai.inserting": "Đang chèn vào trang…",
     "entries.write_ai.insert_lost": "Chưa nhận được trả lời nên chưa rõ đã chèn hay chưa. Bản nháp vẫn còn đây: xem lại trang rồi bấm chèn lần nữa.",
     "entries.write_ai.insert_kept": "Vừa có thay đổi trong trang ở phần :parts nên chữ trong trang được giữ nguyên. Muốn thay thì bấm chèn lần nữa.",
+    "entries.write_ai.insert_same": "Phần :parts trong trang đã đúng là bản này nên không có gì thay đổi.",
     "entries.write_ai.insert_failed": "Chưa chèn được :parts. Bản nháp vẫn còn đây.",
     "entries.write_ai.toast_in": "Đã chèn: :parts",
     "entries.write_ai.open": "Viết mới",

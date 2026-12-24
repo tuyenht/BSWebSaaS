@@ -22,6 +22,7 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
+use Throwable;
 
 /**
  * «Trợ lý viết bài» in the post editor: the button that opens its panel (AiPostWriter, mounted at the first
@@ -31,19 +32,27 @@ use Livewire\Attributes\On;
  *    read here again (AiPostDrafts::resting), so what passed through the browser can only name the person's own
  *    draft of this post and language.
  *  - Only the form changes; the person's save stores it. No AI word is spent here.
- *  - A part that replaces a field does so only while the field still holds what the panel was told of
- *    ($writer['saw'], what the form held at the last draw). One changed since stays, and the panel says so.
+ *  - One rule says whether this post takes a text of the writer (writerRefusal, writerFiling): the button is off
+ *    with its sentence, the panel starts nothing, and the insert puts nothing in. So no word is spent on a text
+ *    this form would refuse.
+ *  - A part that replaces a field does so only while the field holds what it held when the person decided (the
+ *    marks the panel sends back), or nothing. One typed in since stays, and the panel says so.
+ *  - The answer tells what went in from what the page holds already: nothing is called put in when nothing changed.
  *  - The undo of a part puts back what the field held, only while the text put there still stands as it was put.
  *  - A post not saved yet: its first save takes the draft its own panel shows along ($writerDraft), once.
+ *
+ * @phpstan-type Writer array{offer: string, at: string, lure: bool, filed: array{of: string|null, ulid: string|null, why: string}, on: bool, undo: array<string, array{was: mixed, put: string, of: string}>}
  */
 trait PutsAiDraftIntoForm
 {
     /**
-     * Null while AI writing is off, and on a page. offer: why there is no button (a code of AiPostDrafts::sentence,
-     * '' when there is one), asked once per opening of the editor, as the panel asks again; on: the panel is
-     * mounted; saw: a mark of each field at the last draw; undo: the parts put in, with what stood there.
+     * Null while AI writing is off, and on a page. offer: why the post takes no text of the writer (a code of
+     * AiPostDrafts::sentence, '' when it does), asked at the opening of the editor and again when at, the facts it
+     * turns on in this form, is another; lure: the plan has no writer and the website shows the invitation to
+     * upgrade; filed: the category the form files the post under anew, and why that one takes no text; on: the
+     * panel is mounted; undo: the parts put in, with what stood there.
      *
-     * @var array{offer: string, on: bool, saw: array<string, string>, undo: array<string, array{was: mixed, put: string, of: string}>}|null
+     * @var Writer|null
      */
     #[Locked]
     public ?array $writer = null;
@@ -51,25 +60,33 @@ trait PutsAiDraftIntoForm
     /** The draft the panel shows, as the browser says it: only ever used to name the person's own (AiPostDrafts::tie). */
     public mixed $writerDraft = null;
 
-    /** «Viết mới»: the panel is mounted at the first press, and asks everything again as it opens. */
+    /** «Viết mới»: the panel is mounted at the first press. Whether the post takes a text is asked as it is now, not as it was drawn. */
     public function openWriter(): void
     {
         $this->authorizeEditing();
-        if ($this->type !== 'post' || $this->writer === null || $this->writer['offer'] !== '') {
+        if ($this->type !== 'post' || $this->writer === null) {
             return;
         }
-        if ($this->writer['on']) {
+        $writer = $this->writer = $this->askWriter($this->writer);
+        $why = self::writerWhy($writer);
+        if ($why !== null) {
+            $this->dispatch('bs-toast', text: $why, icon: 'error', stay: true, close: Cast::string(__('admin.close')));
+
+            return;
+        }
+        if ($writer['on']) {
             $this->dispatch('ai-writer-open');
         }
-        $this->writer['on'] = true;
+        $this->writer = [...$writer, 'on' => true];
     }
 
     /**
      * The parts of a draft into the form, and the answer the panel waits for: which went in, which were kept
-     * because they changed meanwhile, or why nothing did.
+     * because they changed since the person decided ($saw: the marks of that moment), which the page holds
+     * already, or why nothing was done.
      */
     #[On('ai-writer-insert')]
-    public function insertAiDraft(mixed $no = null, mixed $draft = null, mixed $parts = null): void
+    public function insertAiDraft(mixed $no = null, mixed $draft = null, mixed $parts = null, mixed $saw = null): void
     {
         if ($this->type !== 'post' || $this->writer === null || ! $this->writer['on']) {
             return;
@@ -77,38 +94,39 @@ trait PutsAiDraftIntoForm
         $view = null;
         $why = $this->aiInsertRefusal();
         if ($why === null) {
-            $view = app(AiPostDrafts::class)->resting($this->user(), $this->ulid === null ? null : $this->aiStoredPost()->id, $this->locale, $draft);
+            $view = app(AiPostDrafts::class)->resting($this->user(), $this->ulid === null ? null : ($this->aiStoredPost()->id ?? 0), $this->locale, $draft);
             $why = $view === null ? AiPostDrafts::sentence('changed') : null;
         }
-        $done = [];
-        $kept = [];
-        $parts = is_array($parts) ? $parts : [];
+        $answer = ['done' => [], 'kept' => [], 'same' => []];
+        [$parts, $saw] = [Cast::arr($parts), Cast::arr($saw)];
         foreach (['title', 'excerpt', 'body'] as $part) {
-            $mode = is_array($parts[$part] ?? null) ? ($parts[$part]['mode'] ?? null) : null;
+            $mode = Cast::arr($parts[$part] ?? null)['mode'] ?? null;
             if ($view === null || ($mode !== 'replace' && ($mode !== 'append' || $part !== 'body'))) {
                 continue;
             }
+            $was = $saw[$part] ?? '';
             $put = match ($part) {
-                'title' => $this->putAiLine('title', PlainText::line($view['titles'][Cast::int(Cast::arr($parts['title'] ?? [])['at'] ?? 0)] ?? '')),
-                'excerpt' => $this->putAiLine('excerpt', PlainText::lines($view['excerpt'])),
-                'body' => $this->putAiBody(app(EntryProseBody::class)->forStorage(AiPostBody::html($view['rows']))['html'], $mode === 'append'),
+                'title' => $this->putAiLine('title', PlainText::line($view['titles'][Cast::int(Cast::arr($parts['title'] ?? [])['at'] ?? 0)] ?? ''), $was),
+                'excerpt' => $this->putAiLine('excerpt', PlainText::lines($view['excerpt']), $was),
+                'body' => $this->putAiBody(app(EntryProseBody::class)->forStorage(AiPostBody::html($view['rows']))['html'], $mode === 'append', $was),
             };
-            if ($put === true) {
-                $done[] = $part;
-            } elseif ($put === false) {
-                $kept[] = $part;
+            if ($put === 'done' || $put === 'kept' || $put === 'same') {
+                $answer[$put][] = $part;
             } elseif ($put !== null) {
                 $why = $put;
             }
         }
-        if ($done !== []) {
+        if ($answer['done'] !== [] || $answer['same'] !== []) {
             $this->writerDraft = $view['ulid'] ?? null;
-            $this->dispatch('bs-toast', text: Cast::string(__('entries.write_ai.toast_in', ['parts' => self::aiPartNames($done)])));
+            $this->dispatch('bs-toast', text: implode('. ', array_filter([
+                $answer['done'] === [] ? '' : Cast::string(__('entries.write_ai.toast_in', ['parts' => self::aiPartNames($answer['done'])])),
+                $answer['same'] === [] ? '' : Cast::string(__('entries.write_ai.insert_same', ['parts' => self::aiPartNames($answer['same'])])),
+            ])));
         }
         if ($why !== null) {
             $this->dispatch('bs-toast', text: $why, icon: 'error', stay: true, close: Cast::string(__('admin.close')));
         }
-        $this->dispatch('ai-writer-inserted', no: $no, done: $done, kept: $kept);
+        $this->dispatch('ai-writer-inserted', no: $no, done: $answer['done'], kept: $answer['kept'], same: $answer['same']);
     }
 
     /** «Hoàn tác bản AI» at one field. */
@@ -133,10 +151,10 @@ trait PutsAiDraftIntoForm
         } elseif ($part === 'excerpt') {
             $this->excerpt = Cast::string($was);
         } elseif ($this->prose) {
-            $this->showAiBody(is_int($was) ? substr($this->bodyHtml, 0, $was) : Cast::string($was));
+            $this->showAiBody(Cast::string($this->aiBodyBefore($was)));
         } else {
             /** @var list<array<string, mixed>> $blocks what stood there, kept by this trait */
-            $blocks = is_int($was) ? array_slice($this->blocks, 0, $was) : array_values(Cast::arr($was));
+            $blocks = array_values(Cast::arr($this->aiBodyBefore($was)));
             $this->blocks = $blocks;
             $this->lookSplit = [];
             $this->openBlock = null;
@@ -147,43 +165,105 @@ trait PutsAiDraftIntoForm
     }
 
     /**
-     * What the view draws, or null for nothing: may: the button; plan: the line about a plan without the writer,
-     * with the way to the plans for who may buy; undo: the fields whose AI text still stands. No query after
-     * the first draw, but the new post's category while the panel is mounted.
+     * What the view draws, or null for nothing: button: whether there is one (AI buttons outside the plan are
+     * hidden while the website shows no invitation to upgrade); why: the sentence it is off with; plan: the line
+     * about a plan without the writer on an empty post, with the way to the plans for who may buy; category: the
+     * one the form files the post under anew; marks and filled: what the fields hold; undo: the fields whose AI
+     * text still stands. $shut: the bar offers no save. No query while nothing the offer turns on has changed.
      *
-     * @return array{may: bool, plan: array{url: string|null}|null, on: bool, filled: list<string>, category: string|null, undo: list<string>}|null
+     * @return array{button: bool, why: string|null, plan: array{url: string|null}|null, on: bool, filled: list<string>, marks: array<string, string>, category: string|null, undo: list<string>}|null
      */
-    private function writerCard(bool $locked): ?array
+    private function writerCard(bool $shut): ?array
     {
         if ($this->type !== 'post' || ! AiGateway::enabled(AiTask::WritePost)) {
             return null;
         }
-        $this->writer ??= ['offer' => $this->writerRefusal(), 'on' => false, 'saw' => [], 'undo' => []];
-        $on = $this->writer['on'];
-        $this->writer['saw'] = $on ? $this->aiPartMarks() : [];
+        $writer = $this->writer ?? ['offer' => '', 'at' => '', 'lure' => false, 'filed' => ['of' => null, 'ulid' => null, 'why' => ''], 'on' => false, 'undo' => []];
+        $at = implode('|', [$this->ulid ?? 'new', $this->status ?? '', (int) $shut, (int) $this->sectionShut]);
+        if ($writer['at'] !== $at) {
+            if ($writer['at'] !== '') {
+                $this->aiEntry = null;   // read before this request changed it
+            }
+            $writer = [...$this->askOffer($writer), 'at' => $at];
+        }
+        if ($writer['offer'] === '' && $writer['filed']['of'] !== $this->filedAnew()) {
+            $writer['filed'] = $this->writerFiling();
+        }
+        $this->writer = $writer;
+        $marks = $this->aiPartMarks();
 
         return [
-            'may' => $this->writer['offer'] === '' && ! $locked && ! $this->sectionShut,
-            'plan' => $this->writer['offer'] === 'plan' && $this->aiPartMarks()['body'] === '' && app(UpgradeInvitation::class)->isOn()
+            'button' => $writer['offer'] !== 'plan' || $writer['lure'],
+            'why' => self::writerWhy($writer),
+            'plan' => $writer['lure'] && $marks['body'] === ''
                 ? ['url' => AiWordsShort::mayBuy() && Gate::allows('settings.manage') ? route('admin.settings.plan-usage') : null] : null,
-            'on' => $on,
-            'filled' => array_keys(array_filter($this->writer['saw'], static fn (string $mark): bool => $mark !== '')),
-            'category' => $on && $this->ulid === null && $this->categoryId !== null
-                ? Cast::string(Taxonomy::query()->where('vocabulary', 'post_cat')->whereKey($this->categoryId)->value('ulid')) : null,
-            'undo' => array_values(array_filter(array_keys($this->writer['undo']), $this->aiPartStands(...))),
+            'on' => $writer['on'],
+            'filled' => array_keys(array_filter($marks, static fn (string $mark): bool => $mark !== '')),
+            'marks' => $marks,
+            'category' => $writer['filed']['ulid'],
+            'undo' => array_values(array_filter(array_keys($writer['undo']), $this->aiPartStands(...))),
         ];
     }
 
-    /** The first save of a new post: its panel's draft goes with it (AiPostDrafts::tie). */
+    /**
+     * The first save of a new post: its panel's draft goes with it (AiPostDrafts::tie). In a savepoint of its own:
+     * whatever goes wrong there is reported, the post is saved, and the draft stays with no post.
+     */
     private function tieAiDraft(Entry $entry): void
     {
-        if ($this->writerDraft !== null) {
-            app(AiPostDrafts::class)->tie($this->user(), $this->writerDraft, $entry, $this->locale);
-            $this->writerDraft = null;
+        if ($this->writerDraft === null) {
+            return;
         }
+        $db = $entry->getConnection();
+        $level = $db->transactionLevel();
+        try {
+            $db->beginTransaction();
+            app(AiPostDrafts::class)->tie($this->user(), $this->writerDraft, $entry, $this->locale);
+            $db->commit();
+        } catch (Throwable $e) {
+            $db->rollBack($level);
+            report($e);
+        }
+        $this->writerDraft = null;
     }
 
-    /** Why this post has no button, '' when it has: the website first, then the post, read once. */
+    /**
+     * Whether the post, as stored and as the form files it, takes a text of the writer, asked anew.
+     *
+     * @param  Writer  $writer
+     * @return Writer
+     */
+    private function askWriter(array $writer): array
+    {
+        return [...$this->askOffer($writer), 'filed' => $this->writerFiling()];
+    }
+
+    /**
+     * @param  Writer  $writer
+     * @return Writer
+     */
+    private function askOffer(array $writer): array
+    {
+        $offer = $this->writerRefusal();
+
+        return [...$writer, 'offer' => $offer, 'lure' => $offer === 'plan' && app(UpgradeInvitation::class)->isOn()];
+    }
+
+    /**
+     * The sentence the post takes no text of the writer with; null when it takes one.
+     *
+     * @param  Writer  $writer
+     */
+    private static function writerWhy(array $writer): ?string
+    {
+        return match (true) {
+            $writer['offer'] !== '' => AiPostDrafts::sentence($writer['offer']),
+            $writer['filed']['why'] !== '' => $writer['filed']['why'],
+            default => null,
+        };
+    }
+
+    /** Why the post takes no text of the writer, '' when it does: the website first, then the post, read once. */
     private function writerRefusal(): string
     {
         $drafts = app(AiPostDrafts::class);
@@ -191,11 +271,37 @@ trait PutsAiDraftIntoForm
         if ($why === null && $this->ulid === null && $this->sectionKey === LegalDocumentSection::KEY) {
             $why = 'legal';
         }
+        if ($why !== null) {
+            return $why;
+        }
+        $entry = $this->ulid === null ? null : $this->aiStoredPost();
 
-        return $why ?? $drafts->postRefusal($this->user(), $this->ulid === null ? null : $this->aiStoredPost()) ?? '';
+        return $this->ulid !== null && $entry === null ? 'right' : ($drafts->postRefusal($this->user(), $entry, $this->locale) ?? '');
     }
 
-    /** Why nothing may be put into the form now, in plain words: the right to edit, the post's lock, the plan's section, a legal text. */
+    /** What the form files the post under and is not stored: a new post's main category, or another one than the saved post's; '' for none. */
+    private function filedAnew(): string
+    {
+        if ($this->ulid === null) {
+            return 'new:'.$this->categoryId;
+        }
+        $stored = json_decode($this->saved['categoryIds'] ?? '', true);
+
+        return $this->categoryId === null || $this->categoryId === (is_array($stored) ? ($stored[0] ?? null) : null) ? '' : 'moved:'.$this->categoryId;
+    }
+
+    /** @return array{of: string, ulid: string|null, why: string} the category of filedAnew(), and why it takes no text of the writer */
+    private function writerFiling(): array
+    {
+        $of = $this->filedAnew();
+        $ulid = $of === '' || $this->categoryId === null ? null
+            : Cast::string(Taxonomy::query()->where('vocabulary', 'post_cat')->whereKey($this->categoryId)->value('ulid'));
+
+        return ['of' => $of, 'ulid' => $ulid, 'why' => $of === '' ? ''
+            : (app(AiPostDrafts::class)->filingRefusal($this->user(), $this->ulid === null ? null : $this->aiStoredPost(), $ulid) ?? '')];
+    }
+
+    /** Why nothing may be put into the form now, in plain words: the right to edit, then the rule of the button. */
     private function aiInsertRefusal(): ?string
     {
         try {
@@ -203,32 +309,34 @@ trait PutsAiDraftIntoForm
         } catch (AuthorizationException|ModelNotFoundException) {
             return AiPostDrafts::sentence('right');
         }
-        if ($this->categoryId !== null && $this->sectionKeyOf($this->choices(), $this->categoryId) === LegalDocumentSection::KEY) {
-            return AiPostDrafts::sentence('legal');
+        if ($this->writer === null) {
+            return AiPostDrafts::sentence('off');
         }
+        $writer = $this->writer = $this->askWriter($this->writer);
 
-        $code = $this->writerRefusal();
-
-        return $code !== '' ? AiPostDrafts::sentence($code) : $this->seoLocked();
+        return self::writerWhy($writer);
     }
 
-    private function aiStoredPost(): Entry
+    private function aiStoredPost(): ?Entry
     {
-        return $this->aiEntry ??= $this->resolveOrFail(Cast::string($this->ulid));
+        return $this->aiEntry ??= Entry::query()->where('ulid', Cast::string($this->ulid))->first();
     }
 
-    /** True: put in; false: kept, as the field changed since the panel was told of it; null: the draft has no such text. */
-    private function putAiLine(string $field, string $text): ?bool
+    /**
+     * `done`: put in; `kept`: the field holds a text typed since the person decided ($saw: its mark then); `same`:
+     * it holds this very text already; null: the draft has no such text.
+     */
+    private function putAiLine(string $field, string $text, mixed $saw): ?string
     {
         if ($text === '' || $this->writer === null) {
             return null;
         }
         $now = $field === 'title' ? $this->title : $this->excerpt;
         if ($now === $text) {
-            return true;
+            return 'same';
         }
-        if ($this->aiPartMarks()[$field] !== ($this->writer['saw'][$field] ?? '')) {
-            return false;
+        if (! in_array($this->aiPartMarks()[$field], ['', $saw], true)) {
+            return 'kept';
         }
         $this->writer['undo'][$field] = ['was' => $now, 'put' => md5($text), 'of' => ''];
         if ($field === 'title') {
@@ -239,28 +347,31 @@ trait PutsAiDraftIntoForm
         }
         $this->resetErrorBag($field);
 
-        return true;
+        return 'done';
     }
 
     /**
      * The cleaned body into the kind of body the form holds now: a written one, or a layout, where it is one
-     * formatted-text block. True, false and null as in putAiLine(); a sentence: it does not fit. The text put
-     * there last, still standing, is not put there twice.
+     * formatted-text block. The answers of putAiLine(), or a sentence: it does not fit. The same text, put there
+     * last and still standing, is not put under itself; put in the place of all, it takes the place of what stood
+     * before it too, and the undo still leads back to that.
      */
-    private function putAiBody(string $html, bool $under): bool|string|null
+    private function putAiBody(string $html, bool $under, mixed $saw): ?string
     {
         $writer = $this->writer;
         if ($writer === null || EntryProseBody::isBlank($html)) {
             return null;
         }
-        $marks = $this->aiPartMarks();
-        $under = $under && $marks['body'] !== '';
-        $last = $writer['undo']['body'] ?? null;
-        if ($last !== null && $last['of'] === md5($html) && $this->aiPartStands('body')) {
-            return true;
+        $mark = $this->aiPartMarks()['body'];
+        $under = $under && $mark !== '';
+        $last = $this->aiPartStands('body') ? ($writer['undo']['body'] ?? null) : null;
+        $appended = is_int($last['was'] ?? null);
+        $there = $last !== null && $last['of'] === md5($html);
+        if (($there && ($under || ! $appended)) || (! $under && $this->prose && $this->bodyHtml === $html)) {
+            return 'same';
         }
-        if (! $under && $marks['body'] !== ($writer['saw']['body'] ?? '')) {
-            return false;
+        if (! $under && ! in_array($mark, ['', $saw], true)) {
+            return 'kept';
         }
         $next = $this->prose && $under ? $this->bodyHtml.$html : $html;
         $block = ['type' => EntryProseBody::TYPE, 'props' => ['html' => $html]];
@@ -271,11 +382,14 @@ trait PutsAiDraftIntoForm
         if (mb_strlen($next) > ValidPageJson::MAX_HTML_CHARS || ! $this->fitsSave($layout)) {
             return Cast::string(__('entries.pb.err_big', ['max' => intdiv(ValidPageJson::MAX_BYTES, 1024)]));
         }
+        $was = match (true) {
+            $under => $this->prose ? strlen($this->bodyHtml) : count($this->blocks),
+            $last !== null && $appended => $this->aiBodyBefore($last['was']),
+            default => $this->prose ? $this->bodyHtml : $this->blocks,
+        };
         if ($this->prose) {
-            $was = $under ? strlen($this->bodyHtml) : $this->bodyHtml;
             $this->showAiBody($next);
         } else {
-            $was = $under ? count($this->blocks) : $this->blocks;
             if (! $under) {
                 $this->blocks = [];
                 $this->lookSplit = [];
@@ -287,7 +401,17 @@ trait PutsAiDraftIntoForm
         $this->writer = $writer;
         $this->resetErrorBag(['bodyHtml', 'blocks']);
 
-        return true;
+        return 'done';
+    }
+
+    /** What stood in the body before the AI's text that stands there now: kept whole ($was), or the start of the body, up to $was. */
+    private function aiBodyBefore(mixed $was): mixed
+    {
+        if (! is_int($was)) {
+            return $was;
+        }
+
+        return $this->prose ? substr($this->bodyHtml, 0, $was) : array_slice($this->blocks, 0, $was);
     }
 
     /** The written body, in the form and in the writing area. */

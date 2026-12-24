@@ -164,7 +164,7 @@ final class WritePostStep implements ShouldQueue
             return null;
         }
         $user = User::query()->whereKey($draft->user_id)->first();
-        $why = $user === null ? 'right' : $drafts->refusal($user, $draft->entry_id);
+        $why = $user === null ? 'right' : $drafts->refusal($user, $draft->entry_id, $draft->locale);
         if ($why !== null) {
             return $why;
         }

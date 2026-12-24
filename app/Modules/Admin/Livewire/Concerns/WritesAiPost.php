@@ -18,6 +18,8 @@ use Livewire\Attributes\On;
  *  - No text goes through the browser: the event `ai-writer-insert` names the draft's state, the parts and the
  *    title chosen, and the editor reads the texts itself (PutsAiDraftIntoForm). Nothing here changes a post.
  *  - A part the post already holds is asked about first, and nothing is handed over before the answer.
+ *  - The marks of the fields as they were when the person decided ($marks, or $askedAt under the question) go
+ *    along, so a field somebody typed in since is told from one they saw.
  *  - A part counts as put in ($inserted) only once the editor says so, with `ai-writer-inserted`.
  *
  * @phpstan-import-type View from AiPostDrafts as DraftView
@@ -39,6 +41,10 @@ trait WritesAiPost
     /** @var list<string> the parts the question is about */
     #[Locked]
     public array $asked = [];
+
+    /** @var array<string, string> the fields' marks as the question was put */
+    #[Locked]
+    public array $askedAt = [];
 
     /** Whether the panel closes once the parts asked about were handed over. */
     #[Locked]
@@ -99,12 +105,13 @@ trait WritesAiPost
         }
         if (array_intersect($parts, $this->filled) !== []) {
             $this->asked = $parts;
+            $this->askedAt = $this->marks;
             $this->thenShut = $shut;
             $this->ask = 'conflict';
 
             return;
         }
-        $this->handOver($draft, array_fill_keys($parts, 'replace'), $shut);
+        $this->handOver($draft, array_fill_keys($parts, 'replace'), $this->marks, $shut);
     }
 
     /**
@@ -113,7 +120,7 @@ trait WritesAiPost
      */
     public function resolve(string $mode): void
     {
-        [$parts, $shut] = [$this->asked, $this->thenShut];
+        [$parts, $marks, $shut] = [$this->asked, $this->askedAt, $this->thenShut];
         $this->closeQuestion();
         $draft = $this->restingDraft();
         if ($draft === null || $parts === [] || ! in_array($mode, ['replace', 'append', 'skip'], true)) {
@@ -135,7 +142,7 @@ trait WritesAiPost
 
             return;
         }
-        $this->handOver($draft, $put, $shut);
+        $this->handOver($draft, $put, $marks, $shut);
     }
 
     /** «Đóng và bỏ bản nháp»: the draft the person was shown is cleared for good, and the panel closes. */
@@ -156,9 +163,12 @@ trait WritesAiPost
         $this->shown = false;
     }
 
-    /** The editor's answer: the parts it put in, and those it kept because they changed in the page meanwhile. */
+    /**
+     * The editor's answer: the parts it put in, those it kept because they changed in the page meanwhile, and those
+     * the page holds already, where nothing changed.
+     */
     #[On('ai-writer-inserted')]
-    public function wereInserted(mixed $no = null, mixed $done = null, mixed $kept = null): void
+    public function wereInserted(mixed $no = null, mixed $done = null, mixed $kept = null, mixed $same = null): void
     {
         $handed = $this->handed;
         if ($handed === null || $no !== $handed['no']) {
@@ -166,11 +176,12 @@ trait WritesAiPost
         }
         $this->handed = null;
         $among = static fn (mixed $parts): array => array_values(array_intersect($handed['parts'], array_filter(Cast::arr($parts), is_string(...))));
-        [$done, $kept] = [$among($done), $among($kept)];
+        [$done, $kept, $same] = [$among($done), $among($kept), $among($same)];
         $this->inserted = array_values(array_intersect(self::PARTS, [...$this->inserted, ...$done]));
-        $left = array_values(array_diff($handed['parts'], $done, $kept));
+        $left = array_values(array_diff($handed['parts'], $done, $kept, $same));
         $this->say(implode(' ', array_filter([
             $kept === [] ? '' : Cast::string(__('entries.write_ai.insert_kept', ['parts' => self::partNames($kept)])),
+            $same === [] ? '' : Cast::string(__('entries.write_ai.insert_same', ['parts' => self::partNames($same)])),
             $left === [] ? '' : Cast::string(__('entries.write_ai.insert_failed', ['parts' => self::partNames($left)])),
         ])));
         if ($handed['shut'] && $kept === [] && $left === []) {
@@ -188,8 +199,9 @@ trait WritesAiPost
     /**
      * @param  DraftView  $draft
      * @param  array<string, string>  $put  how each part goes in: replace · append
+     * @param  array<string, string>  $marks  what the fields held when the person decided
      */
-    private function handOver(array $draft, array $put, bool $shut): void
+    private function handOver(array $draft, array $put, array $marks, bool $shut): void
     {
         $parts = [];
         foreach ($put as $part => $mode) {
@@ -197,7 +209,7 @@ trait WritesAiPost
         }
         $this->say('');
         $this->handed = ['no' => ++$this->handNo, 'parts' => array_keys($parts), 'shut' => $shut];
-        $this->dispatch('ai-writer-insert', no: $this->handNo, draft: self::state($draft), parts: $parts);
+        $this->dispatch('ai-writer-insert', no: $this->handNo, draft: AiPostDrafts::state($draft), parts: $parts, saw: array_intersect_key($marks, $parts));
     }
 
     /** @param  list<string>  $parts */
@@ -227,6 +239,7 @@ trait WritesAiPost
     {
         $this->ask = '';
         $this->asked = [];
+        $this->askedAt = [];
         $this->thenShut = false;
     }
 

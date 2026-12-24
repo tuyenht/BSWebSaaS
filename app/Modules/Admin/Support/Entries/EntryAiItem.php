@@ -21,7 +21,6 @@ use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Support\BlankEntrySlug;
 use App\Modules\Cms\Support\BlockLayoutTranslation;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
-use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\ScheduledSubPages;
 use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Support\TranslationStatus;
@@ -166,15 +165,8 @@ final readonly class EntryAiItem implements AiTranslatable
         if ($closed !== null) {
             return $closed;   // the sentence itself: it names the section, and __() leaves words that are no key as they are
         }
-        if (app(SaveEntryDraft::class)->holdsBack($entry, $this->actor)) {
-            $change = EntryDraft::query()->where('entry_id', $entry->id)->first();
-            $workflows = app(EntryWorkflowResolver::class);
-            if ($change !== null && ! $workflows->changeIsOpen($workflows->forEntry($entry), $change)) {
-                return 'entries.change_err_change_locked';
-            }
-        }
 
-        return null;
+        return app(SaveEntryDraft::class)->changeLocked($entry, $this->actor) ? 'entries.change_err_change_locked' : null;
     }
 
     public function version(string $to): string

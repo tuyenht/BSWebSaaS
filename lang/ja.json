@@ -13280,6 +13280,7 @@
     "entries.write_ai.inserting": "ページに挿入しています…",
     "entries.write_ai.insert_lost": "応答がないため、挿入できたか確認できません。下書きは残っています。ページを確認してから、もう一度挿入してください。",
     "entries.write_ai.insert_kept": "ページの次の部分が変更されたため、そのままにしました：:parts。置き換えるには、もう一度挿入してください。",
+    "entries.write_ai.insert_same": "ページの次の部分はすでにこの内容のため、変更はありません：:parts。",
     "entries.write_ai.insert_failed": "挿入できませんでした：:parts。下書きは残っています。",
     "entries.write_ai.toast_in": "挿入しました：:parts",
     "entries.write_ai.open": "新しく書く",

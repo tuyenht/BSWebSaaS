@@ -13280,6 +13280,7 @@
     "entries.write_ai.inserting": "正在插入页面…",
     "entries.write_ai.insert_lost": "没有收到回应，无法确定是否已插入。草稿仍在这里：请查看页面，然后再次点插入。",
     "entries.write_ai.insert_kept": "页面中的以下部分刚有改动，因此保留原文：:parts。如需替换，请再次点插入。",
+    "entries.write_ai.insert_same": "页面中的以下部分已经是这个版本，因此没有任何改动：:parts。",
     "entries.write_ai.insert_failed": "未能插入：:parts。草稿仍在这里。",
     "entries.write_ai.toast_in": "已插入：:parts",
     "entries.write_ai.open": "撰写新内容",

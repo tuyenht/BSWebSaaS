@@ -6,8 +6,11 @@ namespace App\Modules\Admin\Support\Ai;
 
 use App\Modules\Admin\Jobs\WritePostStep;
 use App\Modules\Admin\Models\AiPostDraft;
+use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\SectionResolver;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryCap;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\SectionWrites;
@@ -43,8 +46,10 @@ use Illuminate\Support\Str;
  *  - Whose: a person's own drafts only, found by ulid with their id beside it; another person's, or another
  *    website's, is answered as one that is not there. Starting and continuing ask refusal(): the AI is on,
  *    the website is open, its plan has the feature, the person may edit that post (or create one), and the
- *    plan takes the text (its section, or one more post). It is asked again before every step. Stopping and
- *    clearing one's own draft are always allowed.
+ *    post takes a text now (its language, its plan's section or one more post, its schedule, its change waiting
+ *    for review). It is asked again before every step, and the post's form asks the same before it takes the
+ *    text in: words are never spent on a text the form would refuse. Stopping and clearing one's own draft are
+ *    always allowed.
  *  - One draft of a person is written at a time on a website.
  *  - Every change is made in one transaction under two locks, in this order: one per person and website, then
  *    the draft's row. It names the draft and the run the person was looking at; when another tab has changed
@@ -70,6 +75,14 @@ final readonly class AiPostDrafts
 {
     public const string FEATURE = 'ai.write_post';
 
+    /** The codes whose sentence is the one the editor's own save says. */
+    private const array SAID_BY_THE_SAVE = [
+        'approved_later' => 'entries.err_approved_later',
+        'scheduled_later' => 'entries.err_scheduled_later',
+        'change_locked' => 'entries.change_err_change_locked',
+        'language' => 'entries.change_err_locale_disabled',
+    ];
+
     public function __construct(
         private AiWordQuota $quota,
         private Entitlement $entitlement,
@@ -78,6 +91,8 @@ final readonly class AiPostDrafts
         private SectionWrites $writes,
         private EntryCap $cap,
         private TrialRules $trial,
+        private SaveEntryDraft $saves,
+        private CategoryScopes $scopes,
     ) {}
 
     /** AI words one written word costs. */
@@ -108,12 +123,18 @@ final readonly class AiPostDrafts
     }
 
     /**
-     * Why $user may not have AI write the post (null $entryId: a post not saved yet), as a code of
-     * sentence(); null when they may.
+     * Why $user may not have AI write the post (null $entryId: a post not saved yet) in $locale, as a code of
+     * sentence(); null when they may. The category a form holds is asked apart (filingRefusal).
      */
-    public function refusal(User $user, ?int $entryId): ?string
+    public function refusal(User $user, ?int $entryId, ?string $locale = null): ?string
     {
-        return $this->siteRefusal() ?? $this->entryRefusal($user, $entryId) ?? $this->planRefusal($entryId);
+        $why = $this->siteRefusal();
+        if ($why !== null) {
+            return $why;
+        }
+        $entry = $entryId === null ? null : Entry::query()->whereKey($entryId)->first();   // none in the Trash
+
+        return $entryId !== null && $entry === null ? 'right' : $this->postRefusal($user, $entry, $locale);
     }
 
     /** The part of refusal() that is the same for every post of the website; no post is read. */
@@ -128,24 +149,42 @@ final readonly class AiPostDrafts
     }
 
     /** The rest of refusal(), for the post a screen has read already (null: a post not saved yet). */
-    public function postRefusal(User $user, ?Entry $entry): ?string
+    public function postRefusal(User $user, ?Entry $entry, ?string $locale = null): ?string
     {
-        return $this->entryRefusalOf($user, $entry) ?? $this->planRefusalOf($entry);
+        return $this->entryRefusalOf($user, $entry)
+            ?? ($locale !== null && ! $this->locales->isEnabled($locale) ? 'language' : $this->textRefusal($user, $entry));
     }
 
     /**
-     * Why the website's plan would not take the text: the post's section is one it may only read, or a new
-     * post has no place left. Asked before words are spent, never to show or clear a draft. A new post's
-     * category is not in the brief: whoever starts one asks SectionWrites::filingRefusal() for it.
+     * Why the category (its ulid) a form holds now, not stored yet, takes no text of the writer, as a sentence:
+     * outside the person's categories, gone, the legal documents', or in a section the plan does not give. Null:
+     * it takes it, or $entry, saved already, is filed anew nowhere.
      */
-    private function planRefusal(?int $entryId): ?string
+    public function filingRefusal(User $user, ?Entry $entry, ?string $category): ?string
     {
-        $entry = $entryId === null ? null : Entry::query()->whereKey($entryId)->first();
+        if ($category === null) {
+            return $entry !== null || $this->scopes->coversId($user, null) ? null : $this->scopes->refusal($user);
+        }
+        $chosen = Taxonomy::query()->where('vocabulary', 'post_cat')->where('ulid', $category)->first();
+        if ($chosen === null) {
+            return self::sentence('category');
+        }
+        if (! $this->scopes->coversId($user, $chosen->id)) {
+            return $this->scopes->refusal($user);
+        }
+        if (($this->sections->forCategory($chosen)['key'] ?? null) === LegalDocumentSection::KEY) {
+            return self::sentence('legal');
+        }
 
-        return $entryId !== null && $entry === null ? null : $this->planRefusalOf($entry);
+        return $this->writes->filingRefusal($entry, [$chosen->id]);
     }
 
-    private function planRefusalOf(?Entry $entry): ?string
+    /**
+     * Why the post takes no text now: a new one has no place left in the plan; a saved one is locked by its
+     * schedule, is in a section the plan lets be read only, or its change waits for review. Asked before words
+     * are spent and before a text goes into the form, never to show or clear a draft.
+     */
+    private function textRefusal(User $user, ?Entry $entry): ?string
     {
         if ($entry === null) {
             $most = $this->trial->entriesMax();
@@ -154,7 +193,11 @@ final readonly class AiPostDrafts
             return $most < FeatureRegistry::LIMIT_MAX && $this->cap->held($most) >= $most ? 'room' : null;
         }
 
-        return $this->writes->refusal($entry) !== null ? 'section' : null;
+        return $this->saves->scheduleLock($entry, $user) ?? match (true) {
+            $this->writes->refusal($entry) !== null => 'section',
+            $this->saves->changeLocked($entry, $user) => 'change_locked',
+            default => null,
+        };
     }
 
     /**
@@ -176,14 +219,14 @@ final readonly class AiPostDrafts
      * The person's draft for the post and language, to be put into the post's form: only while it rests in the
      * state $saw, the one its texts were handed over at. Null: none, another one, or it went on since.
      *
-     * @param  mixed  $saw  the four values of state(), from the browser
+     * @param  mixed  $saw  a state(), as the browser sends it
      * @return View|null
      */
     public function resting(User $user, ?int $entryId, string $locale, mixed $saw): ?array
     {
         $view = $this->open($user, $entryId, $locale);
 
-        return $view !== null && AiPostDraftStatus::tryFrom($view['status'])?->isActive() === false && $saw === self::state($view) ? $view : null;
+        return $view !== null && AiPostDraftStatus::tryFrom($view['status'])?->isActive() === false && self::isAt($saw, $view) ? $view : null;
     }
 
     /**
@@ -226,7 +269,7 @@ final readonly class AiPostDrafts
 
         return $this->alone($user, function () use ($user, $brief, $entryId, $saw): array {
             $draft = $this->find($user, $entryId, $brief->language, lock: true);
-            if ($draft?->isBusy() !== true && self::state($draft === null ? null : $this->view($draft)) !== self::state($saw)) {
+            if ($draft?->isBusy() !== true && ! self::isAt($saw, $draft === null ? null : $this->view($draft))) {
                 return $this->changed($draft, $saw);
             }
             if ($draft?->isBusy() === true || $this->writesAnother($user, $draft)) {
@@ -256,7 +299,7 @@ final readonly class AiPostDrafts
     public function editOutline(User $user, string $ulid, int $run, array $rows): array
     {
         return $this->change($user, $ulid, $run, function (AiPostDraft $draft) use ($user, $rows): array {
-            $why = $this->refusal($user, $draft->entry_id);
+            $why = $this->refusal($user, $draft->entry_id, $draft->locale);
             if ($why !== null) {
                 return self::refuse(self::sentence($why), $this->view($draft));
             }
@@ -349,7 +392,7 @@ final readonly class AiPostDrafts
     /** The sentence of a code: of a refusal, or of what stopped a draft (`ai_post_drafts.error_code`). */
     public static function sentence(string $code): string
     {
-        return Cast::string(__('entries.write_ai.err_'.$code));
+        return Cast::string(__(self::SAID_BY_THE_SAVE[$code] ?? 'entries.write_ai.err_'.$code));
     }
 
     /**
@@ -440,7 +483,7 @@ final readonly class AiPostDrafts
      */
     private function go(User $user, AiPostDraft $draft, ?string $step): array
     {
-        $why = $this->refusal($user, $draft->entry_id)
+        $why = $this->refusal($user, $draft->entry_id, $draft->locale)
             ?? ($draft->isBusy() || $this->writesAnother($user, $draft) ? 'one' : null);
         if ($why !== null) {
             return self::refuse(self::sentence($why), $this->view($draft));
@@ -481,7 +524,7 @@ final readonly class AiPostDrafts
     {
         return $this->alone($user, function () use ($user, $ulid, $run, $do, $saw): array {
             $draft = AiPostDraft::query()->where('ulid', $ulid)->where('user_id', $user->id)->lockForUpdate()->first();
-            if ($draft?->run !== $run || ($saw !== null && self::state($this->view($draft)) !== self::state($saw))) {
+            if ($draft?->run !== $run || ($saw !== null && ! self::isAt($saw, $this->view($draft)))) {
                 return $this->changed($draft, ['ulid' => $ulid, 'run' => $run]);
             }
             try {
@@ -581,15 +624,30 @@ final readonly class AiPostDrafts
     }
 
     /**
-     * What tells one state of a draft from the next, by value and in this order: a step that comes back changes
-     * its status or its words.
+     * What tells one state of a draft from the next: a step that comes back changes its status or its words. The
+     * one form of it, for the panel, the browser and the editor alike; isAt() compares it.
+     *
+     * @param  array{ulid: string, run: int, status: string, words_charged: int, ...}  $view
+     * @return array{ulid: string, run: int, status: string, words_charged: int}
+     */
+    public static function state(array $view): array
+    {
+        return ['ulid' => $view['ulid'], 'run' => $view['run'], 'status' => $view['status'], 'words_charged' => $view['words_charged']];
+    }
+
+    /**
+     * Whether $saw, a state() that may have come through the browser, names $view as it stands, part by part and
+     * whatever their order; null names no draft.
      *
      * @param  array{ulid: string, run: int, status: string, words_charged: int, ...}|null  $view
-     * @return array{string, int, string, int}|null
      */
-    public static function state(?array $view): ?array
+    public static function isAt(mixed $saw, ?array $view): bool
     {
-        return $view === null ? null : [$view['ulid'], $view['run'], $view['status'], $view['words_charged']];
+        if ($view === null || ! is_array($saw)) {
+            return $view === null && $saw === null;
+        }
+
+        return array_all(self::state($view), static fn (int|string $value, string $part): bool => ($saw[$part] ?? null) === $value);
     }
 
     /**

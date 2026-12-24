@@ -960,6 +960,17 @@ it('has a sentence in every language for every code', function (): void {
     }
 });
 
+it('says what the editor\'s own save says about a locked post or a language that is off', function (): void {
+    foreach (['approved_later' => 'entries.err_approved_later', 'scheduled_later' => 'entries.err_scheduled_later', 'change_locked' => 'entries.change_err_change_locked', 'language' => 'entries.change_err_locale_disabled'] as $code => $key) {
+        expect(AiPostDrafts::sentence($code))->toBe(__($key))->not->toBe($key);
+    }
+});
+
+it('writes in no language the website has off', function (): void {
+    expect(apdOn(fn (AiPostDrafts $d): ?string => $d->refusal($this->user, null, 'fr')))->toBe('language')
+        ->and(apdOn(fn (AiPostDrafts $d): ?string => $d->refusal($this->user, null, 'vi')))->toBeNull();
+});
+
 it('fails closed on the table, keeps one draft per post and language, and goes away and comes back', function (): void {
     $insert = fn (array $with = []): int => DB::connection('pgsql_admin')->table('ai_post_drafts')->insertGetId([...['ulid' => (string) Str::ulid(), 'site_id' => 1, 'user_id' => $this->user->id, 'locale' => 'vi', 'status' => 'done', 'step' => 'finish', 'brief' => '{}', 'expires_at' => now()], ...$with]);
     $insert();

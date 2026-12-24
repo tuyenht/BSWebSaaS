@@ -35,8 +35,8 @@ for (const [name, press, by] of [['a pointer', down, 'pointer'], ['a pointer wit
         data.aim({ ...press, repeat: true, ...(by === 'pointer' ? { type: 'keydown', key: 'a' } : {}) });
         data.aim(key('Tab'));
         data.release('Tab');
-        t.mock.timers.tick(400);
-        assert.equal(data.drawn().run, 1);
+        t.mock.timers.tick(400); // held that long: its click comes with a repeat (Enter) or as it comes up
+        if (by === 'Enter') data.aim({ ...press, repeat: true });
         data.release(by);
         assert.equal(data.drawn().run, 1);
         t.mock.timers.tick(400);
@@ -53,6 +53,7 @@ test('a new press is not forgotten with the release of the one before', (t) => {
     data.aim(down);
     $wire.seen = { run: 3 };
     t.mock.timers.tick(400);
+    data.release('pointer'); // its click comes as it comes up
     assert.equal(data.drawn().run, 2);
 });
 
@@ -117,6 +118,32 @@ test('a key whose coming up was never told does not speak for the presses after 
     data.aim(key('Enter'));
     assert.equal(data.drawn().run, 3);
 });
+
+test('a click with no press of its own reads the state of the moment, though a key was never told to be up', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { $wire, data } = panel();
+    data.aim(key('Enter'));
+    $wire.seen = { run: 2 };
+    t.mock.timers.tick(400);
+    assert.equal(data.drawn().run, 2);
+    data.aim(key('Enter', { repeat: true })); // it was held after all
+    assert.equal(data.drawn().run, 1);
+});
+
+for (const [name, wire, draft] of [
+    ['takes the draft it shows', { seen: { ulid: 'a' } }, 'a'],
+    ['takes none while a draft of another time is asked about', { seen: { ulid: 'a' }, asks: true }, null],
+    ['takes none once a new one is to be started over it', { seen: { ulid: 'a' }, fresh: true }, null],
+    ['takes none where there is none', { seen: null }, null],
+]) {
+    test(`a post not saved yet ${name}`, () => {
+        const { $wire, data } = panel();
+        const parent = { writerDraft: 'before' };
+        Object.assign($wire, { ulid: null, asks: false, fresh: false, ...wire, $parent: parent });
+        data.claim();
+        assert.equal(parent.writerDraft, draft);
+    });
+}
 
 test('a click names its own press when a key is held beside the pointer', () => {
     const { $wire, data } = panel();
