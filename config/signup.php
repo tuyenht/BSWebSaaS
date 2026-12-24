@@ -32,7 +32,8 @@
 | report — the limits of the abuse reports about free-trial websites: how many reports one network address
 | may send in an hour; how many reports about one website are kept in a day (high on purpose, it only
 | stops a flood); and how many of them are mailed one by one in a day, to the support e-mail staff set on the
-| console (Cài đặt › Thông tin), else to support.mailbox (PlatformBrand::helpMailbox()): the others, and those
+| console (Cài đặt › Thông tin), else to support.mailbox, else to the platform's own sender address
+| (PlatformBrand::helpMailbox()): the others, and those
 | whose mail failed, are told in one mail the next morning (abuse-reports:digest).
 | A day is a calendar day in monitoring.timezone.
 |

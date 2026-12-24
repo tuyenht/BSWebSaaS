@@ -163,7 +163,7 @@ final readonly class AbuseReports
             }
             $report = (array) $row;
             unset($report['id']);
-            AbuseReport::query()->toBase()->insert(['is_mailed' => false] + $report);
+            DB::table('abuse_reports')->insert(['is_mailed' => false] + $report);
 
             $this->digest->putBack(CarbonImmutable::parse(Cast::string($row->created_at)));
         });
