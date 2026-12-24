@@ -117,6 +117,7 @@ it('gives everyone but the owner the card alone', function (): void {
         (clone $page)->call('askRemove', $member->ulid)->assertForbidden();
         (clone $page)->call('askRevoke', $invitation)->assertForbidden();
         (clone $page)->call('older', $member->ulid)->assertForbidden();
+        (clone $page)->call('showAllCleanUp')->assertForbidden();
     });
 });
 
@@ -195,22 +196,87 @@ it('says how to let someone back in as before while the plan has the screen', fu
     });
 });
 
-it('keeps to the holders of the role the roles screen asks about, until none is left', function (): void {
+it('keeps to the holders of the role the roles screen asks about, says so and counts them against everyone', function (): void {
     $owner = memberCleanUpUser('owner', ['name' => 'Trần Chủ']);
     memberCleanUpUser('viewer', ['name' => 'Đỗ Thu Hà']);
-    $editor = memberCleanUpUser('editor', ['name' => 'Lê Biên Tập']);
+    memberCleanUpUser('editor', ['name' => 'Lê Biên Tập']);
     $invitation = memberCleanUpInvite($owner, 'khach-moi@example.test');
 
-    app(Tenancy::class)->enter(1, function () use ($owner, $editor, $invitation): void {
+    app(Tenancy::class)->enter(1, function () use ($owner, $invitation): void {
         $names = fn ($page): array => array_column($page->viewData('cleanUp')['members'], 'name');
         $page = Livewire::withQueryParams(['nhom' => ['editor']])->actingAs($owner->fresh())->test(Index::class);
         expect($names($page))->toBe(['Lê Biên Tập'])->and($page->viewData('cleanUp')['total'])->toBe(1)->and($page->viewData('cleanUp')['invitations'])->toBe([]);
-        $page->assertDontSeeHtml('id="members-clean-i"')   // a part with nothing in it is not drawn
-            ->call('askRemove', $editor->ulid)->call('confirmRemove')->assertSet('groups', [])->assertDontSee(__('admin.members.clean_empty'));
-        expect($names($page))->toBe(['Trần Chủ', 'Đỗ Thu Hà'])->and($page->viewData('cleanUp')['invTotal'])->toBe(1);
+        $role = __('rbac.role.editor');
+        $page->assertSeeHtml('role="status"')->assertSee('Đang lọc theo nhóm “'.$role.'” — chỉ hiện người và lời mời của nhóm này.')
+            ->assertSeeHtml(['aria-label="'.__('admin.members.chip_role_aria', ['role' => $role]).'"', 'wire:click="showAllCleanUp"', '>1 / 3</span>'])
+            ->assertDontSeeHtml('id="members-clean-i"');   // a part with nothing in it is not drawn
 
         $viewers = Livewire::withQueryParams(['nhom' => ['viewer']])->actingAs($owner->fresh())->test(Index::class);
         expect($names($viewers))->toBe(['Đỗ Thu Hà'])->and(array_column($viewers->viewData('cleanUp')['invitations'], 'ulid'))->toBe([$invitation]);
+        $viewers->assertSeeHtmlInOrder(['id="members-clean-m"', '>1 / 3</span>', 'id="members-clean-i"', '>1 / 1</span>'])
+            ->call('showAllCleanUp')->assertOk()->assertSet('groups', [])
+            ->assertDontSee('Đang lọc theo nhóm')->assertDontSeeHtml(' / 3</span>');
+        expect($names($viewers))->toBe(['Trần Chủ', 'Đỗ Thu Hà', 'Lê Biên Tập']);
+    });
+});
+
+it('says that no one matches once the role has nobody left, and «Xem tất cả» brings the list back', function (): void {
+    $owner = memberCleanUpUser('owner', ['name' => 'Trần Chủ']);
+    memberCleanUpUser('viewer', ['name' => 'Đỗ Thu Hà']);
+    $editor = memberCleanUpUser('editor', ['name' => 'Lê Biên Tập']);
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $editor): void {
+        $page = Livewire::withQueryParams(['nhom' => ['editor']])->actingAs($owner->fresh())->test(Index::class)
+            ->assertDontSee(__('admin.members.nomatch'))
+            ->call('askRemove', $editor->ulid)->call('confirmRemove')
+            ->assertSet('groups', ['editor'])->assertSee('Đang lọc theo nhóm')->assertSee(__('admin.members.nomatch'))
+            ->assertDontSee(__('admin.members.clean_empty'))->assertDontSee('Đỗ Thu Hà')->assertDontSeeHtml('id="members-clean-m"')
+            ->call('showAllCleanUp')->assertSet('groups', [])->assertDontSee(__('admin.members.nomatch'));
+        expect(array_column($page->viewData('cleanUp')['members'], 'name'))->toBe(['Trần Chủ', 'Đỗ Thu Hà']);
+    });
+});
+
+it('draws the filter line alone when the reader is the only holder of the role', function (): void {
+    $owner = memberCleanUpUser('owner', ['name' => 'Trần Chủ']);
+    memberCleanUpUser('viewer', ['name' => 'Đỗ Thu Hà']);
+
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        Livewire::withQueryParams(['nhom' => ['owner']])->actingAs($owner->fresh())->test(Index::class)
+            ->assertSee('Đang lọc theo nhóm “'.__('rbac.role.owner').'”')
+            ->assertDontSeeHtml('id="members-clean-m"')->assertDontSee('Đây là bạn.')
+            ->assertDontSee(__('admin.members.nomatch'))->assertDontSee(__('admin.members.clean_empty'));
+    });
+});
+
+it('starts both parts from their first page when the filter comes off', function (): void {
+    $owner = memberCleanUpUser('owner');
+    $first = memberCleanUpUser('viewer', ['name' => 'Đỗ Thu An']);
+    memberCleanUpUser('viewer', ['name' => 'Đỗ Thu Bình']);
+    memberCleanUpInvite($owner, 'khach-mot@example.test');
+    $newest = memberCleanUpInvite($owner, 'khach-hai@example.test');
+    DB::connection('pgsql_admin')->table('invitations')->where('ulid', $newest)->update(['sent_at' => now()->addMinute()]);
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $first, $newest): void {
+        Livewire::withQueryParams(['nhom' => ['viewer']])->actingAs($owner->fresh())->test(Index::class)
+            ->call('older', $first->ulid)->call('olderInvitations', $newest)
+            ->assertSet('after', $first->ulid)->assertSet('invAfter', $newest)
+            ->call('showAllCleanUp')
+            ->assertSet('after', '')->assertSet('before', '')->assertSet('invAfter', '')->assertSet('invBefore', '');
+    });
+});
+
+it('leaves a role the website does not have out of the filter, and never names another website\'s role', function (): void {
+    $owner = memberCleanUpUser('owner', ['name' => 'Trần Chủ']);
+    memberCleanUpUser('viewer', ['name' => 'Đỗ Thu Hà']);
+    app(Tenancy::class)->enter(2, fn () => Role::findOrCreate('Nhóm Website Khác', PermissionRegistry::GUARD));
+
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        foreach (['Nhóm Website Khác', 'khong-co'] as $name) {
+            $page = Livewire::withQueryParams(['nhom' => [$name]])->actingAs($owner->fresh())->test(Index::class)
+                ->assertSet('groups', [])->assertSee('Đỗ Thu Hà')
+                ->assertDontSee('Đang lọc theo nhóm')->assertDontSee(__('admin.members.nomatch'));
+            expect($page->html())->not->toContain('Nhóm Website Khác');
+        }
     });
 });
 
@@ -238,7 +304,7 @@ it('refuses the owner everything else, and any other value', function (): void {
     $owner = memberCleanUpUser('owner');
     $member = memberCleanUpUser('viewer');
     $invitation = memberCleanUpInvite($owner, 'khach-moi@example.test');
-    $cleanUp = ['askRemove', 'confirmRemove', 'askRevoke', 'confirmRevoke', 'older', 'newer', 'olderInvitations', 'newerInvitations', 'reloadList'];
+    $cleanUp = ['askRemove', 'confirmRemove', 'askRevoke', 'confirmRevoke', 'older', 'newer', 'olderInvitations', 'newerInvitations', 'reloadList', 'showAllCleanUp'];
     // these only close or empty what the page itself holds
     $harmless = ['cancelRemove', 'cancelRevoke', 'closePanel', 'closeInvite', 'closeExplain', 'dismissToast', 'discardDraft'];
     $actions = array_filter((new ReflectionClass(Index::class))->getMethods(ReflectionMethod::IS_PUBLIC), fn (ReflectionMethod $m): bool => ! $m->isStatic()

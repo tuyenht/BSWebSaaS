@@ -2036,6 +2036,7 @@
     "admin.members.clean_remove": "移除",
     "admin.members.clean_remove_aria": "将 :name 从网站移除",
     "admin.members.clean_revoke_aria": "撤销发送给 :email 的邀请",
+    "admin.members.clean_filtered": "正在按权限组“:role”筛选——仅显示该权限组的成员和邀请。",
     "admin.members.perm.entries.view": "查看文章",
     "admin.members.perm.entries.create": "撰写文章",
     "admin.members.perm.entries.edit.own": "编辑自己的文章",

@@ -2036,6 +2036,7 @@
     "admin.members.clean_remove": "Gỡ",
     "admin.members.clean_remove_aria": "Gỡ :name khỏi website",
     "admin.members.clean_revoke_aria": "Hủy lời mời gửi tới :email",
+    "admin.members.clean_filtered": "Đang lọc theo nhóm “:role” — chỉ hiện người và lời mời của nhóm này.",
     "admin.members.perm.entries.view": "Xem bài",
     "admin.members.perm.entries.create": "Viết bài",
     "admin.members.perm.entries.edit.own": "Sửa bài của mình",

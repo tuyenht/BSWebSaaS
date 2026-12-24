@@ -2036,6 +2036,7 @@
     "admin.members.clean_remove": "Remove",
     "admin.members.clean_remove_aria": "Remove :name from the website",
     "admin.members.clean_revoke_aria": "Withdraw the invitation sent to :email",
+    "admin.members.clean_filtered": "Filtered by the “:role” role — only the people and invitations of this role are shown.",
     "admin.members.perm.entries.view": "View posts",
     "admin.members.perm.entries.create": "Write posts",
     "admin.members.perm.entries.edit.own": "Edit own posts",

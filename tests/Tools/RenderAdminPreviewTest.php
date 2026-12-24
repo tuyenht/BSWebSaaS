@@ -2065,6 +2065,10 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         ->and($remove)->toContain(e(__('admin.members.rm_l3_off')), 'wire:click="confirmRemove"');
     file_put_contents($dir.'/members-cleanup-long.html', $swap($cleanUp, $long, 'admin\\.users\\.index'));
     file_put_contents($dir.'/members-cleanup-remove.html', $swap($cleanUp, $remove, 'admin\\.users\\.index'));
+    // opened from the roles screen for one role: the filter line, and each count against all of its part
+    $filtered = $without('users', $open($owner, '/admin/users?nhom%5B0%5D=viewer'));
+    expect($filtered)->toContain('wire:click="showAllCleanUp"', e(__('admin.members.clean_filtered', ['role' => __('rbac.role.viewer')])));
+    file_put_contents($dir.'/members-cleanup-filtered.html', $filtered);
     // the same website with its owner alone, for this one page
     $alone = $without('users', fn (): string => app(Tenancy::class)->enter(1, function () use ($owner, $withSnapshot): string {
         DB::beginTransaction();

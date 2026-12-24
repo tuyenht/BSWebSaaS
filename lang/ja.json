@@ -2036,6 +2036,7 @@
     "admin.members.clean_remove": "外す",
     "admin.members.clean_remove_aria": ":name をサイトから外す",
     "admin.members.clean_revoke_aria": ":email への招待を取り消す",
+    "admin.members.clean_filtered": "権限グループ「:role」で絞り込み中です。この権限グループのメンバーと招待のみを表示しています。",
     "admin.members.perm.entries.view": "記事を閲覧",
     "admin.members.perm.entries.create": "記事を書く",
     "admin.members.perm.entries.edit.own": "自分の記事を編集",

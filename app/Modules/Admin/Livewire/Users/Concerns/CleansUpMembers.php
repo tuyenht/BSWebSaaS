@@ -21,8 +21,10 @@ use Illuminate\Database\Eloquent\Model;
  * askRemove()/confirmRemove() and askRevoke()/confirmRevoke(), with the same rules, questions and
  * audit lines; only the list is drawn here, under the locked card, in two parts: the members and the
  * waiting invitations, each read page by page from a cursor, as in the screen's two tables. The roles
- * screen leads here with one role chosen (?nhom=…): the list then keeps to its holders, and once none
- * of them is left it is the whole list again.
+ * screen leads here with one role chosen (?nhom=…): the list then keeps to its holders and their
+ * invitations, a line above it says so and «Xem tất cả» takes the filter off; each part's heading counts
+ * the matching against all of that part. A role nobody holds any more says that no one matches. A role
+ * name the website does not have is left out of the filter.
  *
  * GatesMembersPlan decides who gets it; everyone else sees the locked card and nothing is read.
  */
@@ -53,10 +55,19 @@ trait CleansUpMembers
         $this->invAfter = '';
     }
 
+    /** «Xem tất cả»: the role filter goes and both parts start from their first page. */
+    public function showAllCleanUp(): void
+    {
+        $this->ensureOpen(cleanUp: true);
+        $this->groups = [];
+        $this->after = $this->before = $this->invAfter = $this->invBefore = '';
+        $this->focusCleanUp();
+    }
+
     /**
      * The list and its open question.
      *
-     * @return array{members: list<array{ulid: string, name: string, sub: string, why: string|null}>, invitations: list<array{ulid: string, name: string, sub: string, why: string|null}>, older: string|null, newer: string|null, from: int, total: int, invOlder: string|null, invNewer: string|null, invFrom: int, invTotal: int, empty: bool, removeMember: User|null, revoking: Invitation|null}
+     * @return array{members: list<array{ulid: string, name: string, sub: string, why: string|null}>, invitations: list<array{ulid: string, name: string, sub: string, why: string|null}>, older: string|null, newer: string|null, from: int, total: int, invOlder: string|null, invNewer: string|null, invFrom: int, invTotal: int, filter: string|null, all: int|null, invAll: int|null, nobody: bool, empty: bool, listed: bool, removeMember: User|null, revoking: Invitation|null}
      */
     private function cleanUpView(): array
     {
@@ -68,15 +79,13 @@ trait CleansUpMembers
         $guard = app(RoleHierarchyGuard::class);
         $actor = $this->actor();
 
-        [$page, $waiting] = $this->cleanUpPages($directory, $invitations);
-        $alone = self::onlyThemselves($page, $actor) && $waiting['rows']->isEmpty();
-        if ($alone && $this->groups !== []) {
-            // nobody is left in the role the roles screen asked about: the whole list again
-            $this->groups = [];
-            $this->after = $this->before = $this->invAfter = $this->invBefore = '';
-            [$page, $waiting] = $this->cleanUpPages($directory, $invitations);
-            $alone = self::onlyThemselves($page, $actor) && $waiting['rows']->isEmpty();
+        // the filter keeps only roles this website has: the address may name anything
+        $filterRoles = $this->siteRoles($this->groups);
+        if ($this->groups !== []) {
+            $this->groups = array_values(array_intersect($this->groups, Cast::strings($filterRoles->pluck('name')->all())));
         }
+        $filtered = $this->groups !== [];
+        [$page, $waiting] = $this->cleanUpPages($directory, $invitations);
 
         $ceiling = $guard->levelCeiling($actor);
         $members = [];
@@ -106,6 +115,10 @@ trait CleansUpMembers
             }
         }
 
+        // under a filter the parts are drawn only when something in them can be acted on, or there is another page to read
+        $actionable = in_array(null, array_column([...$members, ...$rows], 'why'), true)
+            || array_filter([$page['older'], $page['newer'], $waiting['older'], $waiting['newer']]) !== [];
+
         return [
             'members' => $members,
             'invitations' => $rows,
@@ -117,7 +130,12 @@ trait CleansUpMembers
             'invNewer' => $waiting['newer'],
             'invFrom' => $waiting['newer'] === null ? 1 : $invitations->countBefore('pending', $waiting['newer'], $this->groups) + 1,
             'invTotal' => $invitations->matchCount('pending', '', $this->groups),
-            'empty' => $alone,
+            'filter' => $filtered ? self::roleNames($filterRoles) : null,
+            'all' => $filtered && $members !== [] ? $directory->matchCount('', []) : null,
+            'invAll' => $filtered && $rows !== [] ? $invitations->matchCount('pending', '', []) : null,
+            'nobody' => $filtered && $members === [] && $rows === [],
+            'empty' => ! $filtered && self::onlyThemselves($page, $actor) && $rows === [],
+            'listed' => $filtered ? $actionable : ! (self::onlyThemselves($page, $actor) && $rows === []),
             'removeMember' => $this->confirmOpen && ! $this->removeBulk ? $this->siteMember($this->removeFor) : null,
             'revoking' => $this->revokeOpen ? $this->siteInvitation($this->revokeFor) : null,
         ];
