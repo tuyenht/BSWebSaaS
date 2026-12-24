@@ -308,9 +308,10 @@ final readonly class SentInvitations
     }
 
     /**
-     * $work, or $otherwise when it fails (reported). A lock conflict inside the request's transaction has
-     * aborted that transaction, so it is thrown on. So is a query that would run for another website than
-     * the one entered: nothing may go on after it.
+     * $work, or $otherwise when it fails (reported). A lock conflict inside the request's transaction is
+     * thrown on, for whoever owns that transaction: it undid only the savepoint of visiting(), and nothing
+     * is said of invitations nobody could read or write just then. So is a query that would run for another
+     * website than the one entered: nothing may go on after it.
      *
      * @template T
      *
