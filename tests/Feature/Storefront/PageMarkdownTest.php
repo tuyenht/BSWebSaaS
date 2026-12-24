@@ -305,6 +305,7 @@ it('gives no reading of an entry a visitor cannot open', function (Closure $hide
     pmHidden('/tin-tuc/tin-so-3');
     // no redirect either: it would tell that the entry exists
     pmGet('/tin-tuc/tin-so-3.md')->assertNotFound();
+    pmGet('/vi/tin-tuc/tin-so-3.md')->assertNotFound();
     // a list drops it when the page does (the scheduler takes an ended post out within the minute)
     expect(str_contains((string) pmGet('/tin-tuc?format=llms')->getContent(), '/tin-so-3)'))->toBe(str_contains((string) pmGet('/tin-tuc')->getContent(), '/tin-so-3"'));
 })->with([
@@ -416,7 +417,7 @@ it('sends the short spellings to the one address', function (string $asked, stri
     pmGet($asked)->assertStatus(301)->assertRedirect(PM_HOST.$target);
 })->with([
     ['/bao-gia.md', '/bao-gia?format=markdown'], ['/tin-tuc/tin-so-3.md', '/tin-tuc/tin-so-3?format=markdown'], ['/index.md', '/?format=markdown'],
-    ['/tin-tuc.md?page=2&x=1', '/tin-tuc?page=2&format=markdown'], ['/vi/bao-gia.md', '/bao-gia?format=markdown'],
+    ['/tin-tuc.md?page=2&x=1', '/tin-tuc?page=2&format=markdown'], ['/vi/bao-gia.md', '/bao-gia?format=markdown'], ['/vi/vi/bao-gia.md', '/bao-gia?format=markdown'],
     ['/bao-gia?format=md', '/bao-gia?format=markdown'], ['/?format=md', '/?format=markdown'], ['/tin-tuc?page=2&format=md', '/tin-tuc?page=2&format=markdown'],
 ]);
 
@@ -455,7 +456,8 @@ it('answers a `.md` address of no page of the website with the plain 404, and on
     };
     $scanner = $queries('/wp-login.php');
 
-    foreach (['/readme.md', '/changelog.md', '/docs/readme.md'] as $path) {
+    // the default language's code in front of such an address changes nothing and costs nothing
+    foreach (['/readme.md', '/changelog.md', '/docs/readme.md', '/vi/readme.md'] as $path) {
         $asked = $queries($path);
         $more = array_values(array_filter($asked, static fn (string $query): bool => str_contains($query, 'from "routes"')));
 
@@ -463,8 +465,6 @@ it('answers a `.md` address of no page of the website with the plain 404, and on
             ->and(count(array_filter($asked, static fn (string $query): bool => ! str_contains($query, 'current_setting'))))
             ->toBe(count(array_filter($scanner, static fn (string $query): bool => ! str_contains($query, 'current_setting'))) + 1);
     }
-    // the prefix of the default language before such an address answers the same
-    pmGet('/vi/readme.md')->assertNotFound();
 });
 
 it('gives way to a redirect the website stored for that very address', function (): void {
