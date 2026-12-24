@@ -405,7 +405,7 @@ final readonly class SignupController
         // (PendingSignups::proved), so pressing «Xác minh» again finishes it; nothing has to be redone.
         try {
             $taken = User::query()->where('email', $result->email)->exists();
-            // when this code was proved, which a press after a failed read did some time ago
+            // when this code was mailed: before this press, and long before one that follows a failed read
             $provedAt = $this->signups->provedAt($token) ?? 0;
             $account = $taken ? $this->reopen->handle($result->email, ReopenSignup::BY_CODE, $provedAt, $result->password(), $result->google) : null;
             $trialUsed = ! $taken && $this->claims->isClaimed(TrialClaimKind::Email, $result->email);

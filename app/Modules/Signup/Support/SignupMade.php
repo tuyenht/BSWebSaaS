@@ -29,7 +29,7 @@ final readonly class SignupMade
      * The customer (ulid) and account (id), how the account was entered then (`stamp`), when the account was
      * made or, for a person who came back, when the session got the pair (`at`), and, for the latter
      * (`returned`), when the email of their new sign-up was proved (`proved`, which may be up to
-     * PendingSignups::PENDING_MINUTES earlier; left out when it was proved at that moment):
+     * PendingSignups::PENDING_MINUTES + CODE_MINUTES earlier: a code counts from its mail):
      * array{customer: string, user: int, stamp: string, at: int, returned?: true, proved?: int}.
      */
     public const string KEY = 'signup.made';

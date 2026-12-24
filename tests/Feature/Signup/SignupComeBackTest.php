@@ -1017,8 +1017,11 @@ it('dates the proof of a code by its mail: a reset between the mail and the typi
         ->call('resetPassword')->assertHasNoErrors()->assertSet('done', true);
     $this->travel(3)->minutes();
 
-    sbSend('POST', '/dang-ky/xac-minh', ['code' => str_split(sbCode($email)), SignupController::FORM_KEY => SignupController::formKey($token)]);
-    expect(sbMade())->toBeNull()
+    sbSend('POST', '/dang-ky/xac-minh', ['code' => str_split(sbCode($email)), SignupController::FORM_KEY => SignupController::formKey($token)])
+        ->assertSessionHasNoErrors();
+    // the code was right: the page says the email has an account, as it does for anyone who proved it
+    expect(sbText(sbSend('GET', '/dang-ky')))->toContain(sbTakenText())
+        ->and(sbMade())->toBeNull()
         ->and(Auth::validate(['email' => $email, 'password' => SB_NEW_PASSWORD]))->toBeTrue()
         ->and(DB::table('audit_logs')->where('action', ReopenSignup::AUDIT)->count())->toBe(0);
 });
