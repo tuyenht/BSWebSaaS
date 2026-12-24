@@ -406,7 +406,10 @@ final class Dashboard extends Component
         };
         if ($cards[$card]['ok'] !== true) {
             // the focus stays on "Thử lại", which is still there
-            $this->say(__('dash.retry_failed', ['card' => $label]), tone: 'error');
+            // the sentence that names the help card only while that card lists a way to reach support
+            $this->say(SupportChannels::any(SupportChannels::all())
+                ? __('dash.retry_failed', ['card' => $label])
+                : __('dash.card_error'), tone: 'error');
 
             return;
         }

@@ -13,6 +13,7 @@ use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Storefront\Tracking\AdPixels;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Storefront\Tracking\SiteIntegrations;
@@ -367,7 +368,7 @@ final class IntegrationsSettings extends Component
         }
 
         $member = auth()->user();
-        $mailbox = Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address'));
+        $mailbox = app(PlatformBrand::class)->helpMailbox();
         Notification::route('mail', $mailbox)->notify(new TrackingHelpRequestNotification(
             Cast::string(Site::query()->whereKey($siteId)->value('name')),
             app(SiteResolver::class)->primaryHostFor($siteId) ?? '',
@@ -376,7 +377,7 @@ final class IntegrationsSettings extends Component
         ));
         Audit::record('settings.integrations.help_requested');
 
-        $this->notify(__('admin.int.help_sent', ['platform' => Cast::string(config('admin.brand.name'))]));
+        $this->notify(__('admin.int.help_sent', ['platform' => app(PlatformBrand::class)->name()]));
     }
 
     /** A code was typed or pasted: reduce a pasted tag to its code, then check it. */

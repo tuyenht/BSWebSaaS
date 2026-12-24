@@ -11,6 +11,7 @@ use App\Modules\Billing\Support\TrialClaimKind;
 use App\Modules\Billing\Support\TrialClaims;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Signup\Http\Middleware\GuardSignupHost;
 use App\Modules\Signup\Support\DisposableEmail;
@@ -748,7 +749,7 @@ final readonly class SignupController
     private function page(string $step, array $values): Response
     {
         $page = response()->view('signup::'.$step, $values + [
-            'brand' => Cast::string(config('admin.brand.name')),
+            'brand' => app(PlatformBrand::class)->name(),
             'brandTokens' => AdminBrandColor::cssVariables(config('admin.brand.color')),
             'turnstileKey' => $this->turnstile->active() ? Cast::string(config('services.turnstile.site_key')) : null,
             'signInUrl' => self::url('signup.sign_in_url'),
