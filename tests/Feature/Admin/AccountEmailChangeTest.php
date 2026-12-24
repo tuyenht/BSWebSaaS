@@ -227,6 +227,18 @@ it('masks the new address in the notice to the old one and says how to reach sup
         ->and($notice->via(new AnonymousNotifiable))->toBe(['mail']);
 });
 
+it('never gives a sender\'s address as the way to reach support', function (string $phone, string $sentence): void {
+    // no support mailbox set, and the worker still holds the sender of another website's mail
+    config(['support.mailbox' => '', 'support.phone' => $phone, 'mail.from.address' => 'info@another-website.test']);
+    $notice = new EmailChangedNotification('15/11/2026 09:30', 'n***@congty.vn');
+    $lines = app(Tenancy::class)->enter(1, fn () => $notice->toMail(new AnonymousNotifiable))->introLines;
+
+    expect(implode("\n", $lines))->toContain($sentence)->not->toContain('@another-website.test');
+})->with([
+    'a support phone is set' => ['0912 345 678', 'liên hệ hỗ trợ ngay: 0912 345 678.'],
+    'nothing is set' => ['', 'hãy báo ngay cho quản trị website.'],
+]);
+
 it('puts the undo button in the notice, with its hours, and leaves both out without a link', function (): void {
     // the button goes only into a mail a stored outbox carries (UnsentMailLogTest has the other half)
     config(['admin.encryption_key' => 'base64:'.base64_encode('0123456789abcdef0123456789abcdef')]);
