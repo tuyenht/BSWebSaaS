@@ -77,7 +77,8 @@ it('keeps the post editor within its page weight', function (): void {
         // 323.8 KB with «Chưa mở được trang» (board 01) on every admin page: its title, line and two buttons
         // then the look panel's text sizes (board 01) on every admin page: the four sizes from one row, the button back
         // to the website's size and the «Theo máy» tile (5.3 KB)
-        ->and($weight['kb'])->toBeLessThanOrEqual(329.8)
+        // 329.8 KB before «… đang sửa bài này» (board 07) on a saved post: its strip and the sentences its script says (1.7 KB)
+        ->and($weight['kb'])->toBeLessThanOrEqual(332.0)
         // 1,367 elements before «Đang mở trang…» (board 01), on every admin page: the status line, the bar and
         // the layer with its ring, mark and three lines (9 elements, none per row); 1,396 since the repeated
         // icons are drawn once: each kept copy adds its own path to the hidden set, and the set's <svg> and <defs>;
@@ -88,5 +89,6 @@ it('keeps the post editor within its page weight', function (): void {
         // line when «Xoá và thoát» could not reach the server (template, line, icon and words: 5 elements)
         // 10 more with the card of a page that could not be opened (two groups, title, line, buttons and icon)
         // 19 more with the look panel's text sizes (10) and its «Theo máy» tile (9)
-        ->and($weight['elements'])->toBeLessThanOrEqual(1532);
+        // 8 more with «… đang sửa bài này» (two boxes, head, line, icon and its shared copy; none per person)
+        ->and($weight['elements'])->toBeLessThanOrEqual(1540);
 });

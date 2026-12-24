@@ -855,11 +855,12 @@ it('redraws a form in a closed section without reading the post or its categorie
 
 it('looks again whether the section is closed with a save that files the post anew', function (): void {
     $post = pscPost($this->news);
+    $under = pscCategory('noi-bo', $this->news);
     $form = pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $post->ulid])->assertSet('sectionShut', true));
 
     config(['tenancy.writes_by_plan' => false]);   // the plan gives the section again while the form is open
-    pscIn(function () use ($form): void {
-        $form->set('categoryId', $this->services->id)->call('save')->assertHasNoErrors()
+    pscIn(function () use ($form, $under): void {
+        $form->set('categoryId', $under->id)->call('save')->assertHasNoErrors()
             ->assertSet('sectionShut', false)->assertSeeHtml('data-edit-presence');
     });
 });
