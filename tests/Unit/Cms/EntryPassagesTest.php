@@ -164,6 +164,7 @@ it('refuses a change of a written body and leaves it as it is', function (Passag
     'loose words put in' => [fn () => PassageChange::append('a <b>b</b>', true), PassageRefusal::NotText],
     'broken markup' => [fn () => PassageChange::replace('0', writtenMark(ENTRY_BODY, 0), 'a <b>b', true), PassageRefusal::NotText],
     'a way out of the element' => [fn () => PassageChange::replace('0', writtenMark(ENTRY_BODY, 0), 'a</h2><h2>b', true), PassageRefusal::NotText],
+    'two lists for one' => [fn () => PassageChange::replace('2', writtenMark(ENTRY_BODY, 2), '<ul><li>y</li></ul><ul><li>z</li></ul>', true), PassageRefusal::NotText],
     'a list as plain lines, when it nests' => [fn () => PassageChange::replace('2', writtenMark(ENTRY_BODY, 2), "a\nb"), PassageRefusal::NotText],
     'a paragraph in a heading' => [fn () => PassageChange::replace('0', writtenMark(ENTRY_BODY, 0), '<ul><li>b</li></ul>', true), PassageRefusal::NotText],
     'too long' => [fn () => PassageChange::append(str_repeat('a', ValidPageJson::MAX_HTML_CHARS)), PassageRefusal::TooLarge],
@@ -401,14 +402,31 @@ it('reads the headings inside a formatted text of a layout, which stays one pass
         ->and(entryPassages()->layout($titled))->toHaveCount(1);
 });
 
-it('asks no answer of a block heading that only a button or questions follow', function (array $block): void {
+it('asks no answer of a block heading that no prose of its own follows', function (array $block): void {
     $found = TextChecks::findings(new CheckInput('vi', entryPassages()->layout([$block])));
 
     expect(array_column($found, 'code'))->not->toContain(CheckCode::SectionWithoutAnswer);
 })->with([
     'a button' => [['id' => 'hero-one', 'type' => 'hero', 'props' => ['heading' => 'Xưởng An Vinh', 'cta_label' => 'Gọi']]],
     'questions' => [['id' => 'faq-one', 'type' => 'faq', 'props' => ['heading' => 'Hỏi đáp', 'items' => [['q' => 'Giá?', 'a' => 'x']]]]],
+    'an address' => [['id' => 'contact-one', 'type' => 'contact', 'props' => ['heading' => 'Liên hệ', 'address' => 'Số 1 đường Mẫu, Hà Nội']]],
+    'what a customer said' => [['id' => 'said-one', 'type' => 'testimonial', 'props' => ['heading' => 'Khách nói', 'items' => [['quote' => 'Làm rất đúng hẹn.', 'name' => 'Lan']]]]],
+    'a note' => [['id' => 'partners-one', 'type' => 'partners', 'props' => ['heading' => 'Đối tác', 'note' => 'Và nhiều đơn vị khác.']]],
 ]);
+
+it('reads an address, a quote and a note as short texts', function (): void {
+    $passages = entryPassages()->layout([
+        ['id' => 'contact-one', 'type' => 'contact', 'props' => ['heading' => 'Liên hệ', 'address' => 'Số 1 đường Mẫu, Hà Nội']],
+        ['id' => 'said-one', 'type' => 'testimonial', 'props' => ['heading' => 'Khách nói', 'items' => [['quote' => 'Làm rất đúng hẹn.', 'name' => 'Lan']]]],
+        ['id' => 'partners-one', 'type' => 'partners', 'props' => ['heading' => 'Đối tác', 'note' => 'Và nhiều đơn vị khác.']],
+        ['id' => 'text-one', 'type' => 'richtext', 'props' => ['heading' => 'Xưởng', 'paragraphs' => ['Một.', 'Hai.']]],
+    ]);
+
+    expect(array_column($passages, 'kind', 'place'))->toMatchArray([
+        'contact-one.address' => PassageKind::Label, 'said-one.items.0.quote' => PassageKind::Label, 'partners-one.note' => PassageKind::Label,
+        'text-one.paragraphs.0' => PassageKind::Paragraph, 'text-one.paragraphs.1' => PassageKind::Paragraph,
+    ]);
+});
 
 it('asks an answer of a block heading that its own paragraph follows', function (): void {
     $blocks = [['id' => 'text-one', 'type' => 'richtext', 'props' => ['heading' => 'Xưởng', 'paragraphs' => ['Ngắn.']]]];

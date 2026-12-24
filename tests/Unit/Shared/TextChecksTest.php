@@ -338,11 +338,11 @@ it('reads figures that are written without a digit', function (string $text): vo
     'a website' => ['See example.com today.'],
 ]);
 
-it('stays quick on many short passages with a material to hold them against', function (): void {
-    $passages = array_fill(0, 32_768, checkPassage('a'));
+it('stays quick on many short passages with a material to hold them against', function (string $text, int $times): void {
+    $passages = array_fill(0, $times, checkPassage($text));
     $start = hrtime(true);
     TextChecks::findings(new CheckInput('vi', $passages, material: 'Bảo hành 24 tháng.'));
 
-    // reading each for figures takes about 17 s
+    // looking for every kind of figure in each, or putting the units together anew each time, takes three times as long
     expect((hrtime(true) - $start) / 1e9)->toBeLessThan(6.0);
-});
+})->with(['no figure in any' => ['a', 32_768], 'a figure in each' => ['1', 16_384], 'a number word in each' => ['Một xưởng nhỏ', 8_192]]);

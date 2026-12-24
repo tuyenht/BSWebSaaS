@@ -730,6 +730,11 @@ final class PostFigures
     /** A unit after a number, by its name in the pattern `unit`: letters end at a letter or digit, signs and Japanese or Chinese ones anywhere. */
     private static function unitPattern(): string
     {
+        // the same for every text and every site: built once, as a check reads thousands of passages
+        static $pattern = null;
+        if (is_string($pattern)) {
+            return $pattern;
+        }
         $spelled = array_merge(...array_values(self::UNITS));
         usort($spelled, static fn (string $a, string $b): int => mb_strlen($b) <=> mb_strlen($a));
         $quoted = static fn (array $units): string => implode('|', array_map(static fn (string $unit): string => match (true) {
@@ -740,7 +745,7 @@ final class PostFigures
         }, array_filter($units, is_string(...))));
         $letters = array_filter($spelled, static fn (string $unit): bool => preg_match('/[\p{Latin}\d]\z/u', $unit) === 1);
 
-        return '\s?(?<unit>(?:'.$quoted($letters).')(?![\p{L}\p{M}\d²³])|'.$quoted(array_diff($spelled, $letters)).')';
+        return $pattern = '\s?(?<unit>(?:'.$quoted($letters).')(?![\p{L}\p{M}\d²³])|'.$quoted(array_diff($spelled, $letters)).')';
     }
 
     /** The name a written unit is compared under, null for none. */

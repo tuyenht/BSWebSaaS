@@ -46,6 +46,12 @@ final readonly class EntryPassages
     /** What stands around a stored text in the body, with some room for the look of its block. */
     private const int AROUND = 1024;
 
+    /**
+     * The long texts of a layout block that are running prose, `a` being a question's answer. Any other one is an
+     * address, what a customer said, a note or a list of features: nobody may be asked to write it anew.
+     */
+    private const array PROSE = ['paragraphs', 'text', 'description', 'subheading', 'a'];
+
     public function __construct(
         private EntryProseBody $prose,
         private BlockLayoutTranslation $layouts,
@@ -154,9 +160,9 @@ final readonly class EntryPassages
                 continue;
             }
             if ($segment['type'] !== 'html') {
-                $name = substr((string) strrchr('.'.$prop, '.'), 1);
+                $name = substr((string) strrchr('.'.preg_replace('/\.\d+\z/', '', $prop), '.'), 1);
                 [$kind, $level] = match (true) {
-                    $segment['type'] === 'textarea' => [PassageKind::Paragraph, 0],
+                    $segment['type'] === 'textarea' && in_array($name, self::PROSE, true) => [PassageKind::Paragraph, 0],
                     $prop === 'heading' => [PassageKind::Heading, 2],
                     in_array($name, ['heading', 'title', 'q'], true) => [PassageKind::Heading, 3],
                     default => [PassageKind::Label, 0],
@@ -259,7 +265,9 @@ final readonly class EntryPassages
     private function replacement(string $html, HtmlPart $part, PassageChange $change): string|PassageRefusal
     {
         $inside = $change->isMarkup ? self::unwrapped($change->text, $part->tag) : self::inside($part, $change->text);
-        if ($inside === null) {
+        $isList = in_array($part->tag, ['ul', 'ol'], true);
+        // two lists sent for one would stand inside its first entry
+        if ($inside === null || ($isList && $change->isMarkup && array_any(HtmlParts::of($inside), static fn (HtmlPart $one): bool => in_array($one->tag, ['ul', 'ol'], true)))) {
             return PassageRefusal::NotText;
         }
         $new = $this->fragment("<{$part->tag}>{$inside}</{$part->tag}>", substr($html, $part->start, $part->end - $part->start));
