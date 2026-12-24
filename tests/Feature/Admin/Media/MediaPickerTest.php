@@ -1486,3 +1486,27 @@ it('draws the grid and the list as one listbox of options named by ulid, with on
     'list, several' => ['list', 'gallery', 'true'],
     'list, one' => ['list', 'editor', 'false'],
 ]);
+
+it('keeps size and dimensions under the name for a narrow list at a larger text size', function (): void {
+    $user = pickerManager(['media.upload']);
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        seedPickerMedia('photo', ['width' => 4032, 'height' => 3024, 'size' => 1_000_000]);
+        seedPickerMedia('no-size', ['width' => null, 'height' => null, 'size' => 1_000_000, 'storage_key' => 's/library/no-size.jpg']);
+
+        $html = Livewire::actingAs($user)->test(Editor::class)->call('openImagePicker', 'gallery')
+            ->call('setPickerView', 'list')->html();
+        $rows = HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelectorAll('.mp-rows [role="option"]');
+        $lines = [];
+        foreach ($rows as $row) {
+            // the two columns the narrow list hides, and the line that takes their place
+            expect($row->querySelectorAll('.mp-more-col')->length)->toBe(2);
+            $lines[] = trim((string) $row->querySelector('.mp-more-sub')?->textContent);
+        }
+
+        expect($lines)->toEqualCanonicalizing(['977 KB · 4032 × 3024', '977 KB']);
+    });
+
+    expect((string) file_get_contents(resource_path('css/admin-upload.css')))
+        ->toMatch('/@container \(width < 40rem\) \{[^@]*\.mp-more-col \{ display: none; \}[^@]*\.mp-more-sub \{ display: block; \}/');
+});

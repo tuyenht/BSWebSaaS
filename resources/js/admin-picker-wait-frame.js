@@ -37,10 +37,10 @@ export function build(frame) {
     const tiles = TILES.map((n) => `<div class="flex flex-col overflow-hidden rounded-[11px] border border-border bg-surface"><div class="mp-sk aspect-square"></div><div class="border-t border-border p-2"><div class="mp-sk h-3 rounded-md" style="width:${n}%"></div></div></div>`).join('');
     const ghost = 'min-h-control rounded-[7px] border border-border-strong bg-surface text-small text-text';
     frame.innerHTML = `<div class="flex h-[min(660px,calc(100dvh-2rem))] w-[min(1040px,calc(100vw-2rem))] flex-col overflow-hidden rounded-[14px] border border-border-strong bg-surface text-body text-text shadow-[0_24px_60px_-22px_rgba(56,65,74,0.4)] max-[599.98px]:h-dvh max-[599.98px]:w-full max-[599.98px]:rounded-none max-[599.98px]:border-0">`
-        + `<div class="flex shrink-0 items-center justify-between gap-4 px-5 pb-[9px] pt-[15px]"><div class="flex items-center gap-3">`
-        + `<div class="flex size-[34px] items-center justify-center rounded-[9px] bg-primary/8">${svg('add', 'size-[19px] text-primary-text')}</div>`
+        + `<div class="flex shrink-0 items-center justify-between gap-4 px-5 pb-[9px] pt-[15px]"><div class="flex min-w-0 items-center gap-3">`
+        + `<div class="flex size-[34px] shrink-0 items-center justify-center rounded-[9px] bg-primary/8">${svg('add', 'size-[19px] text-primary-text')}</div>`
         + `<div class="flex flex-col gap-px"><span class="text-lead font-semibold leading-tight text-text-strong">${w('title')}</span><span class="text-caption text-text-muted">${w('subtitle')}</span></div></div>`
-        + `<button type="button" data-wait-close title="${w('dismiss')}" class="hit-area flex size-control items-center justify-center rounded-lg bg-surface-hover text-text-muted transition-colors hover:text-text">${svg('close', 'size-[17px]')}</button></div>`
+        + `<button type="button" data-wait-close title="${w('dismiss')}" class="hit-area flex size-control shrink-0 items-center justify-center rounded-lg bg-surface-hover text-text-muted transition-colors hover:text-text">${svg('close', 'size-[17px]')}</button></div>`
         + tabs
         // while loading it holds grey blocks only, so it does not scroll (nothing in it to reach); the
         // slow and failed states scroll, their buttons in reach

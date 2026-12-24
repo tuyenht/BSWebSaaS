@@ -103,7 +103,7 @@
         <div class="flex shrink-0 flex-wrap items-center gap-[9px] border-b border-border px-4 py-3">
             @unless ($pickerTrash)
                 {{-- Folder picker on narrow screens (the sidebar rail is hidden <640px). --}}
-                <select wire:model.live="pickerFolderId" class="field cursor-pointer rounded-lg border border-border-strong bg-surface px-2.5 text-text min-[640px]:hidden" aria-label="{{ __('media.picker_folders') }}">
+                <select wire:model.live="pickerFolderId" class="field max-w-full cursor-pointer rounded-lg border border-border-strong bg-surface px-2.5 text-text min-[640px]:hidden" aria-label="{{ __('media.picker_folders') }}">
                     <option value="">{{ __('media.picker_all_images') }} ({{ $mp['total'] }})</option>
                     @foreach ($mp['folders'] as $folder)
                         <option value="{{ $folder->id }}">{{ $folder->parent_id !== null ? "\u{00A0}\u{00A0}\u{00A0}\u{00A0}" : '' }}{{ $folder->name }}{{ $folder->parent_id !== null ? __('media.lib.in_folder', ['name' => $folderNames[$folder->parent_id] ?? '']) : '' }} ({{ $folder->media_count }})</option>
@@ -298,12 +298,12 @@
                     @endunless
                 </div>
             @else
-                <div class="flex flex-col gap-0.5">
+                <div class="mp-rows flex flex-col gap-0.5">
                     <div class="flex items-center gap-3 px-2.5 py-[7px] text-caption font-semibold uppercase tracking-[.03em] text-body-muted">
                         <span class="w-[22px] shrink-0"></span><span class="w-[42px] shrink-0"></span>
                         <span class="min-w-0 flex-1">{{ __('media.picker_col_name') }}</span>
-                        <span class="w-[calc(100px+var(--user-text-boost)*6)] shrink-0 max-[599.98px]:hidden">{{ __('media.picker_col_dims') }}</span>
-                        <span class="w-[calc(70px+var(--user-text-boost)*2)] shrink-0">{{ __('media.picker_col_size') }}</span>
+                        <span class="mp-more-col w-[calc(100px+var(--user-text-boost)*6)] shrink-0 max-[599.98px]:hidden">{{ __('media.picker_col_dims') }}</span>
+                        <span class="mp-more-col w-[calc(70px+var(--user-text-boost)*2)] shrink-0">{{ __('media.picker_col_size') }}</span>
                         <span class="w-[calc(52px+var(--user-text-boost)*4)] shrink-0 max-[599.98px]:hidden">{{ __('media.picker_col_type') }}</span>
                         <span class="w-control-row shrink-0"></span>{{-- above the ⓘ's place, so each title stands over its column --}}
                     </div>
@@ -336,9 +336,10 @@
                                     </span>
                                 @endif
                             </span>
-                            <span class="min-w-0 flex-1 truncate text-small text-body-text">{{ $m->original_filename }}</span>
-                            <span class="w-[calc(100px+var(--user-text-boost)*6)] shrink-0 whitespace-nowrap text-small max-[599.98px]:hidden text-body-muted">{{ $m->width !== null ? $m->width.' × '.$m->height : '—' }}</span>
-                            <span class="w-[calc(70px+var(--user-text-boost)*2)] shrink-0 whitespace-nowrap text-small text-text-muted">{{ \App\Modules\Shared\Support\Bytes::size((int) $m->size) }}</span>
+                            {{-- in a narrow list at a larger text size, file size and dimensions move under the name (admin-upload.css) --}}
+                            <span class="min-w-0 flex-1 text-small text-body-text"><span class="block truncate">{{ $m->original_filename }}</span><span class="mp-more-sub truncate text-caption text-text-muted">{{ \App\Modules\Shared\Support\Bytes::size((int) $m->size) }}@if ($m->width !== null)<span class="max-[599.98px]:hidden"> · {{ $m->width }} × {{ $m->height }}</span>@endif</span></span>
+                            <span class="mp-more-col w-[calc(100px+var(--user-text-boost)*6)] shrink-0 whitespace-nowrap text-small max-[599.98px]:hidden text-body-muted">{{ $m->width !== null ? $m->width.' × '.$m->height : '—' }}</span>
+                            <span class="mp-more-col w-[calc(70px+var(--user-text-boost)*2)] shrink-0 whitespace-nowrap text-small text-text-muted">{{ \App\Modules\Shared\Support\Bytes::size((int) $m->size) }}</span>
                             <span class="w-[calc(52px+var(--user-text-boost)*4)] shrink-0 whitespace-nowrap max-[599.98px]:hidden"><span class="rounded-[5px] bg-admin-primary/8 px-[7px] py-0.5 text-caption font-semibold uppercase text-accent">{{ $m->extLabel() }}</span></span>
                             {{-- the ⓘ's place (none in the Trash): the button itself is in the layer beside the listbox --}}
                             <span class="size-control-row shrink-0"></span>

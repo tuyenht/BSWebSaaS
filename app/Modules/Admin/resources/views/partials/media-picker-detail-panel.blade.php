@@ -31,15 +31,15 @@
         <div class="break-words text-body font-semibold text-heading">{{ $d->original_filename }}</div>
 
         <div class="flex flex-col gap-[9px]">
-            <div class="flex justify-between text-small">
+            <div class="flex justify-between gap-3 text-small">
                 <span class="text-body-muted">{{ __('media.picker_detail_dims') }}</span>
                 <span class="text-body-text">{{ $d->width !== null ? $d->width.' × '.$d->height.' px' : '—' }}</span>
             </div>
-            <div class="flex justify-between text-small">
+            <div class="flex justify-between gap-3 text-small">
                 <span class="text-body-muted">{{ __('media.picker_detail_size') }}</span>
                 <span class="text-text">{{ \App\Modules\Shared\Support\Bytes::size((int) $d->size) }}</span>
             </div>
-            <div class="flex justify-between text-small">
+            <div class="flex justify-between gap-3 text-small">
                 <span class="text-body-muted">{{ __('media.picker_detail_format') }}</span>
                 <span class="uppercase text-body-text">{{ $d->extLabel() }}</span>
             </div>

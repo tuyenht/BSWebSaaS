@@ -65,8 +65,8 @@
 
             {{-- Header --}}
             <div class="flex shrink-0 items-center justify-between gap-4 px-5 pb-[9px] pt-[15px]">
-                <div class="flex items-center gap-3">
-                    <div class="flex size-[34px] items-center justify-center rounded-[9px] bg-admin-primary/8">
+                <div class="flex min-w-0 items-center gap-3">
+                    <div class="flex size-[34px] shrink-0 items-center justify-center rounded-[9px] bg-admin-primary/8">
                         <x-bs-admin::icon name="ri-image-add" class="size-[19px] text-accent" />
                     </div>
                     <div class="flex flex-col gap-px">
@@ -75,7 +75,7 @@
                     </div>
                 </div>
                 <button type="button" x-on:click="close()" title="{{ __('admin.dismiss') }}"
-                        class="hit-area flex size-control items-center justify-center rounded-lg bg-surface-hover text-text-muted transition-colors hover:text-text">
+                        class="hit-area flex size-control shrink-0 items-center justify-center rounded-lg bg-surface-hover text-text-muted transition-colors hover:text-text">
                     <x-bs-admin::icon name="ri-close" class="size-[17px]" />
                 </button>
             </div>
