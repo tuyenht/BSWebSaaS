@@ -154,7 +154,7 @@ it('shows what a promotion offers, what it used, and what of it orders not paid 
     pbdOrder('GIUCHO');                                                                          // open
     pbdSet('billing_checkouts', pbdOrder('GIUCHO'), ['status' => 'expired']);                    // a late transfer may still pay it
     $paid = pbdOrder('GIUCHO', paid: true);
-    app(TakeBackPromotion::class)->handle(pbdStaff(), $paid, 1, 4, 'Khách dừng giữa chừng');
+    app(TakeBackPromotion::class)->handle(pbdStaff(), $paid, [1 => ['refunded' => 1, 'parts' => 4]], 0, 'Khách dừng giữa chừng');
     app(CancelCheckout::class)->handle(pbdStaff(), pbdOrder('GIUCHO'));
     $rows = array_column(app(PromotionBoard::class)->page(pbdStaff())['rows'], null, 'code');
 
@@ -237,7 +237,7 @@ it('lists the uses of one promotion, newest first, each with its customer, order
     $open = pbdOrder('LUOTDUNG');
     $elsewhere = pbdOrder('KHAC');
     $paid = pbdOrder('LUOTDUNG', paid: true);
-    app(TakeBackPromotion::class)->handle(pbdStaff(), $paid, 1, 4, 'Khách dừng giữa chừng');
+    app(TakeBackPromotion::class)->handle(pbdStaff(), $paid, [1 => ['refunded' => 1, 'parts' => 4]], 0, 'Khách dừng giữa chừng');
     $gone = pbdOrder('LUOTDUNG');
     app(CancelCheckout::class)->handle(pbdStaff(), $gone);
     $board = app(PromotionBoard::class);
@@ -249,7 +249,7 @@ it('lists the uses of one promotion, newest first, each with its customer, order
     expect(array_map(fn (array $row): array => [$row['order'], $row['state'], $row['discount_vnd'], $row['taken_back_vnd']], $rows))
         ->toBe([[$gone, 'released', 10_000, 0], [$paid, 'used', 10_000, 2_500], [$open, 'held', 10_000, 0]])
         ->and($rest['next'])->toBeNull()
-        ->and($rows[0])->toMatchArray(['customer' => 'TENANT0000000000000000001', 'customer_name' => DB::table('tenants')->where('id', 1)->value('name')])
+        ->and($rows[0])->toMatchArray(['customer' => DB::table('tenants')->where('id', 1)->value('ulid'), 'customer_name' => DB::table('tenants')->where('id', 1)->value('name')])
         ->and($rows[0])->not->toHaveKey('id')
         ->and(pbdQueries(fn () => $board->uses($staff, $ulid)))->toHaveCount(1)
         // a use of another promotion is no cursor of this one

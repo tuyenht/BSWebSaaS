@@ -160,7 +160,7 @@ function pbrFix(): Closure
     return fn () => test()->artisan('billing:reconcile-promotions', ['--fix' => true])->assertSuccessful()->execute();
 }
 
-it('takes the discount back once when two people record the same refund, and the rest when the second one is of more', function (int $unused, ?string $refused, int $back): void {
+it('reads what is taken back once the other person is done: the same refund counts once, a larger one adds the rest, and one who saw nothing taken back is told', function (int $refunded, int $shown, ?string $refused, int $back): void {
     $promotion = pbrPromotion();
     $staff = pbrStaff();
     $opened = app(OpenCheckout::class)->services($staff, 'SITEA000000000000000000001', ['service.back' => 1], null, 'https://a.test/admin/thanh-toan', promotionCode: 'THULAI');
@@ -172,9 +172,9 @@ it('takes the discount back once when two people record the same refund, and the
         UPDATE billing_promotions SET used_vnd = used_vnd - 5000 WHERE id = {$promotion->id}
         SQL;
     $reason = null;
-    pbrDuring($half, function () use ($staff, $opened, $unused, &$reason): void {
+    pbrDuring($half, function () use ($staff, $opened, $refunded, $shown, &$reason): void {
         try {
-            app(TakeBackPromotion::class)->handle($staff, $opened->ulid, $unused, 4, 'Khách dừng giữa chừng');
+            app(TakeBackPromotion::class)->handle($staff, $opened->ulid, [1 => ['refunded' => $refunded, 'parts' => 4]], $shown, 'Khách dừng giữa chừng');
         } catch (PromotionRefused $e) {
             $reason = $e->reason;
         }
@@ -184,9 +184,11 @@ it('takes the discount back once when two people record the same refund, and the
         ->and((int) DB::table('billing_promotion_reversals')->sum('discount_vnd'))->toBe($back)
         ->and(pbrCounts($promotion))->toBe([1, 10_000 - $back, 1]);
 })->with([
-    'the same half' => [2, 'nothing_to_take_back', 5_000],
-    'three quarters' => [3, null, 7_500],
-    'the whole order' => [4, null, 10_000],
+    'the same half, both shown nothing taken back' => [2, 0, 'taken_back_since', 5_000],
+    'the whole order, shown nothing taken back' => [4, 0, 'taken_back_since', 5_000],
+    'the same half' => [2, 5_000, 'nothing_to_take_back', 5_000],
+    'three quarters' => [3, 5_000, null, 7_500],
+    'the whole order' => [4, 5_000, null, 10_000],
 ]);
 
 it('waits for an order being counted, then counts it with the rest', function (): void {

@@ -106,7 +106,7 @@ final class PromotionRefused extends RuntimeException
     /** A use of theirs stands: they stay on the list. */
     public const string CUSTOMER_HAS_USED = 'customer_has_used';
 
-    /** What was refunded is not some of the parts the order paid for. */
+    /** No line named as refunded, or what was refunded so far of one is not some of the parts it paid for. */
     public const string SHARE_INVALID = 'share_invalid';
 
     public const string TAKE_BACK_REASON_REQUIRED = 'take_back_reason_required';
@@ -118,8 +118,17 @@ final class PromotionRefused extends RuntimeException
 
     public const string ORDER_WITHOUT_PROMOTION = 'order_without_promotion';
 
-    /** The share refunded takes back no more than the refunds before did. */
+    /** A line named as refunded is not one of the order's. */
+    public const string LINE_NOT_FOUND = 'line_not_found';
+
+    /** What was taken back so far is not what the person was shown: a refund was recorded since. */
+    public const string TAKEN_BACK_SINCE = 'taken_back_since';
+
+    /** What was refunded so far takes back no more than the refunds before did. */
     public const string NOTHING_TO_TAKE_BACK = 'nothing_to_take_back';
+
+    /** The money counted on the promotion is less than what is taken back: it is corrected first (`billing:reconcile-promotions --fix`). */
+    public const string COUNTER_TOO_LOW = 'counter_too_low';
 
     /** The database refused the write, or it was rolled back: nothing changed. */
     public const string NOT_RECORDED = 'not_recorded';

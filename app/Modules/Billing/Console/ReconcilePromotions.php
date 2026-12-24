@@ -16,7 +16,8 @@ use stdClass;
  *  - used_count: the uses recorded less those released (their order was cancelled);
  *  - used_vnd: the discounts of those uses less everything given back, released or taken back from a refund.
  * Scheduled nightly, reporting only: these numbers hold a promotion's limits, so a person sees a difference
- * before --fix writes the counted ones. Safe to re-run: a second --fix finds nothing.
+ * before --fix writes the counted ones. Safe to re-run: a second --fix finds nothing. With the ulid of a
+ * promotion, only that one is counted, and corrected.
  *
  * One statement finds the promotions that differ, locking nothing (an order writes its use and its count in
  * one transaction, so a statement sees both or neither). Each of these is then counted again, in a new
@@ -25,8 +26,10 @@ use stdClass;
  * this leaves. The mode does not wait on the FOR KEY SHARE an order holds from its use to its count, which
  * would make a circle with it. Nothing else is locked, and one promotion at a time.
  *
- * A promotion whose uses are more than its limits (its counters stood too low and orders were taken over
- * them) is reported and cannot be corrected: the database refuses such counters. The command then fails.
+ * A promotion that gave more than its limits (its counters stood too low and orders were taken over them)
+ * cannot have what was counted: the database refuses such counters. Each of the two is judged on its own, and
+ * one above its limit is written at that limit, so the promotion takes no order more and what it gave can still
+ * be taken back. It is reported every time, and --fix then fails.
  */
 final class ReconcilePromotions extends Command
 {
@@ -43,7 +46,9 @@ final class ReconcilePromotions extends Command
         SQL;
 
     #[\Override]
-    protected $signature = 'billing:reconcile-promotions {--fix : Write the counted numbers where they differ (without it: report only)}';
+    protected $signature = 'billing:reconcile-promotions
+        {promotion? : The ulid of the only promotion to count (without it: every one)}
+        {--fix : Write the counted numbers where they differ, at most a promotion\'s limits (without it: report only)}';
 
     #[\Override]
     protected $description = 'Re-count the uses and the money given by every platform promotion, report the ones that differ and, with --fix, correct them (safe to re-run)';
@@ -51,10 +56,16 @@ final class ReconcilePromotions extends Command
     public function handle(): int
     {
         $fix = (bool) $this->option('fix');
-        $ids = array_map(static fn (mixed $row): int => $row instanceof stdClass ? Cast::int($row->id) : 0, DB::select(
-            'select p.id from billing_promotions p left join ('.sprintf(self::COUNTED, '').') c on c.promotion_id = p.id
-            where (p.used_count, p.used_vnd) is distinct from (coalesce(c.n, 0), coalesce(c.vnd, 0)) order by p.id',
-        ));
+        $only = $this->argument('promotion');
+        $ids = array_map(static fn (mixed $row): int => $row instanceof stdClass ? Cast::int($row->id) : 0, is_string($only)
+            ? DB::select('select id from billing_promotions where ulid = ?', [$only])
+            : DB::select('select p.id from billing_promotions p left join ('.sprintf(self::COUNTED, '').') c on c.promotion_id = p.id
+                where (p.used_count, p.used_vnd) is distinct from (coalesce(c.n, 0), coalesce(c.vnd, 0)) order by p.id'));
+        if (is_string($only) && $ids === []) {
+            $this->error("There is no promotion {$only}.");
+
+            return self::FAILURE;
+        }
 
         $drifted = 0;
         $corrected = 0;
@@ -67,7 +78,7 @@ final class ReconcilePromotions extends Command
             $corrected += $found['corrected'] ? 1 : 0;
             Log::warning('Promotion counters drifted', $found);
             $this->line("{$found['promotion']}: {$found['stored_uses']} → {$found['counted_uses']} use(s), {$found['stored_vnd']} → {$found['counted_vnd']} VND"
-                .($found['over_limit'] ? ' (more than the promotion allows: it cannot be corrected)' : ''));
+                .($found['over_limit'] ? ' (more than the promotion allows: --fix writes at most its limit)' : ''));
         }
 
         if (! $fix) {
@@ -81,7 +92,8 @@ final class ReconcilePromotions extends Command
     }
 
     /**
-     * Counts one promotion with its row held, and writes the counted numbers when asked to; null when it agrees.
+     * Counts one promotion with its row held, and writes the counted numbers when asked to, each at most its
+     * limit; null when it agrees.
      *
      * @return array{promotion: string, stored_uses: int, counted_uses: int, stored_vnd: int, counted_vnd: int, over_limit: bool, corrected: bool}|null
      */
@@ -98,10 +110,12 @@ final class ReconcilePromotions extends Command
         if ($uses === $storedUses && $vnd === $storedVnd) {
             return null;
         }
-        $over = ($row->max_uses !== null && $uses > Cast::int($row->max_uses)) || ($row->budget_vnd !== null && $vnd > Cast::int($row->budget_vnd));
-        if ($fix && ! $over) {
+        $mayUses = $row->max_uses === null ? $uses : min($uses, Cast::int($row->max_uses));
+        $mayVnd = $row->budget_vnd === null ? $vnd : min($vnd, Cast::int($row->budget_vnd));
+        $over = $mayUses !== $uses || $mayVnd !== $vnd;
+        if ($fix && ($mayUses !== $storedUses || $mayVnd !== $storedVnd)) {
             // updated_at stays: it says when the terms or the list of customers last changed
-            DB::update('update billing_promotions set used_count = ?, used_vnd = ? where id = ?', [$uses, $vnd, $id]);
+            DB::update('update billing_promotions set used_count = ?, used_vnd = ? where id = ?', [$mayUses, $mayVnd, $id]);
         }
 
         return [

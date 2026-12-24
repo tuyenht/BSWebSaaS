@@ -62,20 +62,42 @@ final class PromotionUses
      * The use of a paid checkout, with what of its discount was taken back so far; null when it used no
      * promotion. The caller holds the checkout, so nothing is taken back between this and what it writes.
      *
-     * @return stdClass|null id, promotion_id, promotion (its ulid), name, discount_vnd, net_vnd (the checkout's), taken_back_vnd
+     * @return stdClass|null id, promotion_id, promotion (its ulid), name, discount_vnd, taken_back_vnd
      */
     public static function ofPaid(int $checkoutId): ?stdClass
     {
         $row = DB::selectOne(<<<'SQL'
-            select r.id, r.promotion_id, p.ulid as promotion, p.name, r.discount_vnd, c.net_vnd,
+            select r.id, r.promotion_id, p.ulid as promotion, p.name, r.discount_vnd,
                 (select coalesce(sum(v.discount_vnd), 0)::bigint from billing_promotion_reversals v where v.redemption_id = r.id) as taken_back_vnd
             from billing_promotion_redemptions r
             join billing_promotions p on p.id = r.promotion_id
-            join billing_checkouts c on c.id = r.checkout_id
             where r.checkout_id = ?
             SQL, [$checkoutId]);
 
         return $row instanceof stdClass ? $row : null;
+    }
+
+    /**
+     * The lines of a checkout by their number on the bill, from 1: the item's code, what the line came to before
+     * tax and what the promotion took off it. The numbers never move: a checkout's lines are written with it and
+     * never changed. An item's code would not do for a line, as one item may be billed on several.
+     *
+     * @return array<int, array{item: string, net_vnd: int, discount_vnd: int}>
+     */
+    public static function lines(int $checkoutId): array
+    {
+        $lines = [];
+        foreach (DB::select(<<<'SQL'
+            select i.code::text as item, l.net_vnd, l.promotion_discount_vnd
+            from billing_checkout_lines l join billing_items i on i.id = l.item_id
+            where l.checkout_id = ? order by l.id
+            SQL, [$checkoutId]) as $row) {
+            if ($row instanceof stdClass) {
+                $lines[count($lines) + 1] = ['item' => Cast::string($row->item), 'net_vnd' => Cast::int($row->net_vnd), 'discount_vnd' => Cast::int($row->promotion_discount_vnd)];
+            }
+        }
+
+        return $lines;
     }
 
     /**
