@@ -8,9 +8,12 @@ use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\HiddenSections;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Storefront\Support\ListPage;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -185,6 +188,9 @@ final readonly class SearchPage
      */
     public function exampleSku(string $locale): ?string
     {
+        if (! app(PlanWrites::class)->productsShown()) {
+            return null;   // the website's plan has no products
+        }
         $visible = fn (): Builder => app(CatalogMode::class)->listed(Product::query())->where('status', 'published')->whereNotNull('sku')->where('sku', '<>', '')
             ->whereHas('translations', fn (Builder $query) => $query->where('locale', $locale));
         // in the order of the products index (site, status, newest first), so each read stops at its first
@@ -228,9 +234,11 @@ final readonly class SearchPage
             ->join('taxonomies as t', fn (JoinClause $join) => $join->on('t.id', '=', 'tt.taxonomy_id')->where('t.site_id', '=', $site))
             ->where('tt.site_id', $site)->where('tt.locale', $locale)->where('tt.slug', $group)
             ->where('t.vocabulary', 'post_cat')->whereNull('t.parent_id')
+            ->whereRaw(...app(LegalDocumentSection::class)->openCategory('t.id'))
             ->value('t.id');
 
-        return is_numeric($id) ? 'c'.$id : null;
+        // one the website's plan hides, or of a documents section that is off, is no group either
+        return is_numeric($id) && ! app(HiddenSections::class)->hidesCategory((int) $id) ? 'c'.$id : null;
     }
 
     /**

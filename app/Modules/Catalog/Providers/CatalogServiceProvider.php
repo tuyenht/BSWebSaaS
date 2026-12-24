@@ -28,6 +28,7 @@ use App\Modules\Cms\Routing\CategoryDependents;
 use App\Modules\Cms\Routing\PermalinkKinds;
 use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Contracts\CounterReconciler;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Theme\Components\ComponentRegistry;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -83,10 +84,9 @@ final class CatalogServiceProvider extends ServiceProvider
         $this->app->make(MenuTargets::class)->register(
             'product',
             'product_id',
-            static fn (Builder $routes): Builder => $routes->whereIn(
-                'product_id',
-                Product::query()->select('products.id')->where('status', 'published'),
-            ),
+            static fn (Builder $routes): Builder => app(PlanWrites::class)->productsShown()
+                ? $routes->whereIn('product_id', Product::query()->select('products.id')->where('status', 'published'))
+                : $routes->whereRaw('false'),   // the website's plan has no products
             static function (array $ids, string $locale): array {
                 $titles = [];
                 foreach (ProductTranslation::query()->whereIn('product_id', $ids)->where('locale', $locale)->get(['product_id', 'name']) as $row) {

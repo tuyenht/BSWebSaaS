@@ -42,9 +42,12 @@ test('a part that downloads starts once, without its x-ignore', async () => {
 test('a lost download marks the root, so the error and "Thử lại" show without Alpine', async () => {
     const { doc, root } = page();
     const { lazy, seen } = loader([false]);
+    const told = [];
+    doc.body.addEventListener('bs-lazy-failed', (e) => told.push(e.target));
     lazy.scan(doc);
     await tick();
     assert.equal(root.hasAttribute('data-bs-lazy-failed'), true);
+    assert.deepEqual(told, [root], 'what stands around the part hears that it cannot come');
     assert.equal(root.hasAttribute('x-ignore'), true);
     assert.deepEqual(seen.started, []);
 });

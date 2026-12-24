@@ -10,6 +10,7 @@ use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Contracts\Component;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SectionProps;
 use Illuminate\Database\Eloquent\Builder;
@@ -196,6 +197,9 @@ final readonly class ProductGridComponent implements Component
     private function products(array $props, string $source, array $keys): Builder
     {
         $query = app(CatalogMode::class)->listed(Product::query())->where('status', 'published');
+        if (! app(PlanWrites::class)->productsShown()) {
+            return $query->whereRaw('false');   // the website's plan has no products: as with none published
+        }
 
         if ($source === 'picked') {
             return $query->whereIn('ulid', $keys);

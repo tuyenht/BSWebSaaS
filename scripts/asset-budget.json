@@ -286,6 +286,10 @@
       "js": 735,
       "css": 0
     },
+    "resources/js/admin-passkey-first.js": {
+      "js": 3389,
+      "css": 0
+    },
     "_worker_assets/pbkdf2.js": {
       "js": 1521,
       "css": 0
