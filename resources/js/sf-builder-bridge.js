@@ -481,6 +481,8 @@ if (nonce && window.parent !== window && error) {
             blocks().forEach((el) => ro.observe(el));
         }
         window.addEventListener('resize', later);
+        // a block that rises into place as it is scrolled to (sf-in-rise) changes no size: its end is told here
+        document.addEventListener('animationend', later);
         const follow = (e) => {
             mouse = e.type === 'pointermove' && e.pointerType === 'mouse' ? e : null;
             near();

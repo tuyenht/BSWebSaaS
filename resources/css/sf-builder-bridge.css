@@ -510,7 +510,16 @@ html :is(.site-header, .sf-header--sticky) {
 
 .pbx-room--btn {
     display: inline-block;
+    margin: 0.5rem 0.375rem;
     vertical-align: middle;
+
+    .hero__content > & {
+        margin-inline: 0;
+    }
+
+    .sf-slide__ctas > & {
+        margin: 0;
+    }
 }
 
 .pbx-nopic.pbx-nopic {

@@ -57,7 +57,8 @@ export function adding({ layer, send, field, inv }) {
             const at = room('pbx-room--btn');
             row?.append(at);
 
-            return row && { at, made: true, ink: row };
+            // the banner's own words say which ink reads on it: the row around them may keep the page's
+            return row && { at, made: true, ink: one('h1, h2, h3', slide ?? row) ?? row };
         }
         if (kind === 'line') {
             const plan = itemOf(`plans.${n}.name`);

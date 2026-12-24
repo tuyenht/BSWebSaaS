@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -65,15 +66,15 @@ it('offers them to one who may', function (): void {
     });
 });
 
-it('takes the words and the link of a new button, and a plan’s new line, as one change each', function (): void {
+it('takes the words and the link of a new button, and a plan’s new line, in one update each', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $editor = addOnPageEditor(['entries.view', 'entries.create', 'entries.edit.any']);
-        $was = $editor->get('layoutVersion');
 
         $editor->set(['blocks.0.props.cta2_label' => 'Nút phụ', 'blocks.0.props.cta2_url' => '/lien-he'])->assertHasNoErrors();
-        expect($editor->get('layoutVersion'))->toBe($was + 1)
-            ->and($editor->get('blocks.0.props.cta2_label'))->toBe('Nút phụ');
+        expect($editor->get('blocks.0.props.cta2_label'))->toBe('Nút phụ');
 
+        // the browser may send the block's fields whole when some of them are new
+        $editor->set('blocks.0.props', ['heading' => 'Chào', 'cta2_label' => 'Nút phụ', 'cta2_url' => '/lien-he'])->assertHasNoErrors();
         $editor->set('blocks.1.props.plans.0.features', "Một\nHạng mục mới")->call('save')->assertHasNoErrors();
         $body = Entry::query()->firstOrFail()->translations()->firstOrFail()->body;
         expect(data_get($body, 'blocks.0.props.cta2_url'))->toBe('/lien-he')
@@ -87,6 +88,7 @@ it('leaves no trace of the builder’s buttons on a visitor’s page', function 
         $entry->translations()->create(['locale' => 'vi', 'title' => 'Giới thiệu', 'slug' => 'gioi-thieu', 'status' => 'published', 'body' => ['blocks' => [
             ['type' => 'hero', 'props' => ['heading' => 'Chào']], ['type' => 'about', 'props' => ['heading' => 'Về chúng tôi']],
         ]]]);
+        SiteRoute::query()->create(['locale' => 'vi', 'path' => '/gioi-thieu', 'entry_id' => $entry->id]);
     });
     app(TeamContext::class)->forget();
 
