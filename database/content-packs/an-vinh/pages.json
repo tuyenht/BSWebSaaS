@@ -1289,7 +1289,8 @@
       "props": {
        "heading": "Cookie và bản đồ",
        "paragraphs": [
-        "Website không dùng cookie quảng cáo và không dùng công cụ theo dõi hay phân tích hành vi người xem.",
+        "Website có thể dùng công cụ đếm lượt xem và công cụ quảng cáo của bên khác, như Google, Facebook hoặc TikTok. Các công cụ này có thể đặt cookie trên trình duyệt của bạn.",
+        "Khi cuối trang có mục «Cài đặt cookie», bạn chọn ở đó loại cookie cho phép và đổi lại bất cứ lúc nào.",
         "Cỡ chữ bạn chọn trên website được lưu ngay trên trình duyệt của bạn để lần sau hiển thị đúng; thông tin này không được gửi về cho chúng tôi.",
         "Trang Liên hệ có bản đồ do Google Maps cung cấp. Khi bản đồ hiển thị, Google có thể ghi nhận địa chỉ IP và đặt cookie theo chính sách riêng của Google. Cloudflare cũng có thể dùng cookie kỹ thuật để bảo vệ website và kiểm tra chống thư rác.",
         "Bạn có thể chặn hoặc xóa cookie trong phần cài đặt của trình duyệt."

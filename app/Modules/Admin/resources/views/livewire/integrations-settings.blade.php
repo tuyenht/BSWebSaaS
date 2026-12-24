@@ -40,7 +40,7 @@
     ];
     $events = ['page_view' => 'ri-eye', 'view_product' => 'ri-shopping-bag', 'search' => 'ri-search', 'add_to_cart' => 'ri-add-circle',
         'contact' => 'ri-phone', 'form' => 'ri-send-plane', 'purchase' => 'ri-shopping-cart-2'];
-    $platform = (string) config('admin.brand.name');
+    $platform = app(\App\Modules\Shared\Support\PlatformBrand::class)->name();
     $tools = $board['tools'];
 
     $badge = 'inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-caption font-bold break-words';
@@ -307,6 +307,22 @@
                             <x-bs-admin::icon name="ri-information" class="{{ $glyph }}" />
                         </button>
                     </div>
+                    @if ($policyNote !== null)
+                        <x-bs-admin::alert color="warning" role="status" class="mb-2.5 border border-warning-text/25 !px-3 !py-2 !text-caption !leading-normal" data-int-policy-note><div class="flex flex-wrap items-start gap-x-2.5 gap-y-2">
+                            <span class="flex min-w-0 flex-[1_1_14rem] items-start gap-2.5">
+                                <x-bs-admin::icon name="ri-file-warning" class="mt-px size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0" />
+                                <span class="min-w-0 flex-1 wrap-anywhere">{{ __($policyNote['url'] === null ? 'admin.int.policy_ask' : 'admin.int.policy_fix', [
+                                    'page' => $policyNote['title'],
+                                    'tools' => \Illuminate\Support\Arr::join(array_map(IntegrationsSettings::toolName(...), $liveTools), __('guide.list.sep'), __('admin.int.list_and')),
+                                ]) }}</span>
+                            </span>
+                            @if ($policyNote['url'] !== null)
+                                <x-bs-admin::button size="sm" variant="outline" color="secondary" :href="$policyNote['url']">
+                                    <x-bs-admin::icon name="ri-edit" class="{{ $chipIcon }}" />{{ __('admin.int.policy_button') }}
+                                </x-bs-admin::button>
+                            @endif
+                        </div></x-bs-admin::alert>
+                    @endif
                     <div x-show="info === me" x-cloak class="{{ $callout }} mb-2.5">{{ __('admin.int.consent_about') }}</div>
                     <fieldset class="flex flex-col gap-2">
                         <legend class="sr-only">{{ __('admin.int.consent_group') }}</legend>
@@ -324,10 +340,20 @@
                             </label>
                         @endforeach
                     </fieldset>
-                    @if ($board['marketingOn'] && $consentMode === 'off')
-                        <div class="{{ $dangerBox }} mt-2.5">
+                    @php
+                        // Google Analytics is the one tool that runs for visitors who were never asked (GoogleTag)
+                        $gaUnasked = $consentMode === 'off' && $board['tools']['ga4']['connected'];
+                    @endphp
+                    @if ($gaUnasked)
+                        <div class="{{ $dangerBox }} mt-2.5" data-int-consent-warn>
                             <x-bs-admin::icon name="ri-error-warning" class="{{ $chipIcon }} mt-0.5" />
-                            <span>{!! __('admin.int.consent_warn', ['b' => '<b>'.e(__('admin.int.consent_warn_b')).'</b>']) !!}</span>
+                            <span>{{ __('admin.int.consent_ga_unasked') }}</span>
+                        </div>
+                    @endif
+                    @if ($board['pixelsOff'] !== [])
+                        <div class="mt-2.5 flex items-start gap-1.5 rounded-md bg-info-soft px-2.5 py-2 text-caption leading-normal text-text" data-int-pixels-off>
+                            <x-bs-admin::icon name="ri-information" class="{{ $chipIcon }} mt-0.5 text-info-text" />
+                            <span class="min-w-0 flex-1">{{ __('admin.int.consent_off_pixels', ['tools' => \Illuminate\Support\Arr::join($board['pixelsOff'], __('guide.list.sep'), __('admin.int.list_and'))]) }}</span>
                         </div>
                     @endif
                     <p class="mt-3 border-t border-border-soft pt-2.5 text-caption text-text-muted">
@@ -357,7 +383,12 @@
                         <div class="h-full rounded-full transition-[width] {{ $barTone }}" style="width: {{ min(100, (int) round($kb / 30 * 100)) }}%"></div>
                     </div>
                     <div x-show="info === me" x-cloak class="{{ $callout }} mt-2.5">{{ __('admin.int.cwv_about') }}</div>
-                    <p class="mt-2 text-caption leading-normal text-text-muted">{{ __('admin.int.'.($paused ? 'cwv_note_paused' : ($serverSide ? 'cwv_note_server' : 'cwv_note_browser'))) }}</p>
+                    <p class="mt-2 text-caption leading-normal text-text-muted">{{ __('admin.int.'.match (true) {
+                        $paused => 'cwv_note_paused',
+                        ! $serverSide => 'cwv_note_browser',
+                        $board['pixelsSent'] !== [] => 'cwv_note_server_pixel',
+                        default => 'cwv_note_server',
+                    }, ['tools' => \Illuminate\Support\Arr::join($board['pixelsSent'], __('guide.list.sep'), __('admin.int.list_and'))]) }}</p>
                     @if ($board['hint'] !== null)
                         <div class="{{ $dangerBox }} mt-2">
                             <x-bs-admin::icon name="ri-alert" class="{{ $chipIcon }} mt-0.5" /><span>{{ $board['hint'] }}</span>
@@ -453,12 +484,17 @@
 
                 {{-- security checklist --}}
                 @php
-                    // paused tools count as none in $board, so on such a plan the consent mode alone decides (as the board draws it)
-                    $consentOk = $consentMode !== 'off' || (! $paused && ! $board['marketingOn']);
+                    // with asking off, Google Ads and the pixels run for nobody; tools a plan pauses are not connected
+                    $consentCheck = match (true) {
+                        $consentMode !== 'off' => ['ri-checkbox-circle-fill', 'text-success-text', __('admin.int.sec_consent_on')],
+                        $gaUnasked => ['ri-error-warning-fill', 'text-danger-text', __('admin.int.consent_ga_unasked')],
+                        $board['adsSaved'] => ['ri-information-fill', 'text-info-text', __('admin.int.sec_consent_idle')],
+                        default => ['ri-checkbox-circle-fill', 'text-success-text', __('admin.int.sec_consent_none')],
+                    };
                     $checks = [
                         ['ri-checkbox-circle-fill', 'text-success-text', __('admin.int.sec_signed')],
                         ['ri-checkbox-circle-fill', 'text-success-text', __('admin.int.sec_only_on')],
-                        $consentOk ? ['ri-checkbox-circle-fill', 'text-success-text', __('admin.int.sec_consent_on')] : ['ri-error-warning-fill', 'text-danger-text', __('admin.int.sec_consent_off')],
+                        $consentCheck,
                         ['ri-checkbox-circle-fill', 'text-success-text', __('admin.int.sec_keys')],
                     ];
                 @endphp

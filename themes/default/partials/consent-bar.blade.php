@@ -17,6 +17,7 @@
     <div class="sf-cookie__text">
         <p class="sf-cookie__title">{{ $sfBar['text']['title'] }}</p>
         <p class="sf-cookie__body">{{ $sfBar['text']['body'] }}@if ($sfBar['policy'] !== null){{ rtrim(' '.$sfBar['text']['policy_before']) }} <a href="{{ $sfBar['policy'] }}">{{ $sfBar['text']['policy'] }}</a>{{ $sfBar['text']['policy_after'] }}@endif</p>
+        @include('theme::partials.consent-failed', ['locale' => $sfBar['locale']])
     </div>
     <div class="sf-cookie__actions">
         <button type="button" class="sf-cookie__btn sf-cookie__btn--link" data-sf-consent-do="options" aria-haspopup="dialog">{{ $sfBar['text']['options'] }}</button>

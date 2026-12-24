@@ -31,12 +31,13 @@ use Laravel\Passport\Token;
  * The storage of MCP connections. oauth_clients, oauth_auth_codes, oauth_access_tokens and
  * oauth_refresh_tokens are Laravel Passport's tables: platform-wide, no row security, the app role given
  * only what Passport does at runtime. mcp_grants says which website an application may work in, for whom and
- * how far: a website table, row security forced, one application for one website. Nothing serves them yet:
- * Passport's provider is not loaded and no OAuth or MCP address of either package exists.
+ * how far: a website table, row security forced, one application for one website. The MCP module serves them;
+ * Passport's provider is not loaded and no address of Passport or of the MCP package is open.
  */
 
 const MCP_OAUTH_MIGRATION = 'migrations/2153_01_01_000000_create_oauth_tables.php';
 const MCP_GRANTS_MIGRATION = 'migrations/2154_01_01_000000_create_mcp_grants_table.php';
+const MCP_TRADED_MIGRATION = 'migrations/2156_01_01_000000_add_code_traded_at_to_mcp_grants.php';
 const MCP_TABLES = ['oauth_clients', 'oauth_auth_codes', 'oauth_access_tokens', 'oauth_refresh_tokens', 'mcp_grants'];
 
 beforeEach(function (): void {
@@ -150,7 +151,7 @@ it('builds Passport\'s tables platform-wide with real keys, ends that cannot be 
 
     // every time column of all five tables is timestamptz (D11); a code or token always has an end
     $times = collect($shape)->flatMap(fn (array $t): array => array_values($t['columns']))->filter(fn (array $c): bool => str_ends_with($c['column_name'], '_at'));
-    expect($times)->toHaveCount(10)
+    expect($times)->toHaveCount(11)
         ->and($times->pluck('udt_name')->unique()->values()->all())->toBe(['timestamptz'])
         ->and($times->where('column_name', 'expires_at')->pluck('is_nullable')->all())->toBe(['NO', 'NO', 'NO']);
 });
@@ -193,7 +194,8 @@ it('builds mcp_grants as a website table whose rows the app can neither delete n
             ['policyname' => 'mcp_grants_stop_is_final', 'permissive' => 'RESTRICTIVE', 'cmd' => 'UPDATE', 'qual' => '(revoked_at IS NULL)', 'with_check' => 'true'],
         ])
         ->and($grants['grants'])->toBe(['INSERT', 'SELECT'])
-        ->and($grants['updatable'])->toBe(['last_used_at', 'revoked_at', 'revoked_by_id', 'scopes'])
+        ->and($grants['updatable'])->toBe(['code_traded_at', 'last_used_at', 'revoked_at', 'revoked_by_id', 'scopes'])
+        ->and($grants['columns']['code_traded_at']['is_nullable'])->toBe('YES')
         ->and($grants['constraints'])->toMatchArray([
             'mcp_grants_ulid_unique' => 'UNIQUE (ulid)',
             'mcp_grants_oauth_client_id_unique' => 'UNIQUE (oauth_client_id)',
@@ -206,9 +208,10 @@ it('builds mcp_grants as a website table whose rows the app can neither delete n
         ->toBe('CREATE INDEX mcp_grants_site_id_created_at_id_index ON public.mcp_grants USING btree (site_id, created_at DESC, id DESC)');
 });
 
-it('rolls both migrations back and forward on a real database, the website table first', function (): void {
+it('rolls the migrations back and forward on a real database, the website table first', function (): void {
     $oauth = require database_path(MCP_OAUTH_MIGRATION);
     $grants = require database_path(MCP_GRANTS_MIGRATION);
+    $traded = require database_path(MCP_TRADED_MIGRATION);
     $shape = mcpShape();
     $previous = DB::getDefaultConnection();
     DB::setDefaultConnection('pgsql_admin');
@@ -217,7 +220,12 @@ it('rolls both migrations back and forward on a real database, the website table
         // the applications cannot go while the website table still names them
         expect(fn () => DB::transaction(fn () => $oauth->down()))->toThrow(QueryException::class, 'mcp_grants_oauth_client_id_foreign');
 
+        DB::transaction(fn () => $traded->down());
+        expect(mcpShape()['mcp_grants']['columns'])->not->toHaveKey('code_traded_at')
+            ->and(mcpShape()['mcp_grants']['updatable'])->toBe(['last_used_at', 'revoked_at', 'revoked_by_id', 'scopes']);
+
         foreach ([1, 2] as $_) {    // twice is harmless
+            DB::transaction(fn () => $traded->down());
             DB::transaction(fn () => $grants->down());
             DB::transaction(fn () => $oauth->down());
         }
@@ -226,11 +234,13 @@ it('rolls both migrations back and forward on a real database, the website table
         foreach ([1, 2] as $_) {
             DB::transaction(fn () => $oauth->up());
             DB::transaction(fn () => $grants->up());
+            DB::transaction(fn () => $traded->up());
         }
         expect(mcpShape())->toEqual($shape);
     } finally {
         DB::transaction(fn () => $oauth->up());
         DB::transaction(fn () => $grants->up());
+        DB::transaction(fn () => $traded->up());
         DB::setDefaultConnection($previous);
     }
 });
@@ -565,6 +575,10 @@ it('opens no address of Passport or of the MCP package', function (): void {
         $address = ltrim($route->uri(), '/');
         $name = (string) $route->getName();
         $ours = str_starts_with(ltrim($route->getActionName(), '\\'), 'App\\');
+        // the addresses of App\Modules\Mcp: their names, actions, host and middleware are read in RoutesTest
+        if (($ours && str_starts_with($name, 'mcp.')) || $address === 'mcp/sites/{ulid}') {
+            continue;
+        }
         // /oauth/… and oauth.… are the website's own sign-in with Google, Facebook… (App controllers only)
         if (preg_match('~^(passport|mcp|\.well-known/(oauth|openid))~', $address) === 1
             || preg_match('~^(passport|mcp)\b~', $name) === 1

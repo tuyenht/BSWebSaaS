@@ -19,6 +19,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Mail\Transport\ArrayTransport;
+use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Notifications\ChannelManager;
 use Illuminate\Notifications\Notification;
 use Illuminate\Notifications\SendQueuedNotifications;
@@ -121,6 +122,26 @@ it('logs only the kind and the reason of a mail no outbox could carry', function
     'website owner restored' => [fn () => new OwnerRecoveredNotification('Shop A', 'chu-moi@example.test', 'Lý do riêng', '10:31 17/12/2026'), 'owner_recovered', ['chu-moi@example.test', 'Lý do riêng']],
     'support staff signed in' => [fn () => new SupportSignInNotification('Nhân viên Hoa', 'Lan', 'Lý do riêng', '10:31 17/12/2026'), 'support_sign_in', ['Nhân viên Hoa', 'Lý do riêng']],
 ]);
+
+it('gives the notice of a changed email no «Không phải tôi» link while no platform outbox is stored', function (): void {
+    umOwnOutbox();
+    $notice = new EmailChangedNotification('10:30 17/12/2026', 'l***@moi.test');
+    $notice->notMeUrl = 'https://a.test/admin/email/not-me?token=ma-bi-mat';
+    $mail = fn () => app(Tenancy::class)->enter(1, fn () => $notice->toMail(new AnonymousNotifiable));
+
+    expect($mail()->actionUrl)->toBeNull()
+        ->and((string) $mail()->render())->not->toContain('ma-bi-mat');
+    // a developer's machine writes the whole mail to the log
+    app()->detectEnvironment(fn (): string => 'local');
+    Mail::purge('log');
+    app(Tenancy::class)->enter(1, fn () => Notifications::route('mail', 'nguoi-nhan@example.test')->notifyNow($notice));
+    app()->detectEnvironment(fn (): string => 'testing');
+    Mail::purge('log');
+    expect(umLogText($this->umLogged))->toContain('10:30 17/12/2026')->not->toContain('ma-bi-mat');
+
+    umPlatformOutbox();
+    expect($mail()->actionUrl)->toBe($notice->notMeUrl);
+});
 
 it('logs the same on the platform console, where no website keeps a mail log', function (): void {
     Notifications::route('mail', 'nguoi-nhan@example.test')->notifyNow(new EmailOtpNotification('739154', 10));

@@ -62,6 +62,27 @@ final class ConsentNoticeWords
     }
 
     /**
+     * The words the website still shows for parts it left blank that are no longer the platform's
+     * default: what the newest published $text of $locale holds where that is an earlier default.
+     *
+     * @param  array<mixed>  $text
+     * @return array<string, string> by part
+     */
+    public static function outdated(string $locale, array $text): array
+    {
+        $today = ConsentNotices::defaultText($locale);
+        $ever = ConsentNotices::defaultsEver($locale);
+        $old = [];
+        foreach (self::fields($text) as $part => $value) {
+            if ($value !== ($today[$part] ?? '') && in_array($value, $ever[$part] ?? [], true)) {
+                $old[$part] = $value;
+            }
+        }
+
+        return $old;
+    }
+
+    /**
      * Stands the words $typed over $base on $newest, the newest published words. Part by part:
      *  - not changed by the member: the newest words, typed and base;
      *  - changed, nothing published since: kept as they are;

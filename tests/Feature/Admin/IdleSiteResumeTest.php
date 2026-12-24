@@ -375,7 +375,8 @@ it('lets a paused website through only to the sign-in pages and to the signed-in
     expect($signedIn)->not->toBeEmpty()
         ->and($unguarded)->toBe([]);
 
-    // without `auth`: the sign-in pages, an exact list (a page added to the group is added here on purpose)
+    // without `auth`: the sign-in pages, an exact list (a page added to the group is added here on purpose);
+    // the account recovery pages ask nothing of the website's state (AccountRecoveryPagesTest)
     $open = $routes->reject(fn (Route $route): bool => in_array('auth', $route->gatherMiddleware(), true))
         ->reject(fn (Route $route): bool => in_array('site.active', $route->gatherMiddleware(), true))
         ->map(fn (Route $route): string => (string) $route->getName())->sort()->values()->all();
@@ -387,7 +388,6 @@ it('lets a paused website through only to the sign-in pages and to the signed-in
         'admin.oauth.start',
         'admin.otp.challenge',
         'admin.password.request',
-        'admin.password.reset',
         'admin.session.expired',
         'admin.session.state',
         'admin.two-factor.challenge',

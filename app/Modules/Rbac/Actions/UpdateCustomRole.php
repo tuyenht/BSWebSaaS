@@ -29,6 +29,9 @@ use Illuminate\Support\Facades\Gate;
  * meanwhile is refused (`gone`), and an editor that passes the fingerprint it was opened with
  * ({@see CustomRoleRules::fingerprint()}) is refused when another manager saved the role since
  * (`changed_elsewhere`) rather than overwriting that save.
+ *
+ * takeAway() is the same write for a website whose plan no longer has the roles screen: the role
+ * keeps its name and level, and its permissions can only become fewer.
  */
 final readonly class UpdateCustomRole
 {
@@ -42,14 +45,46 @@ final readonly class UpdateCustomRole
      */
     public function handle(User $actor, Role $role, string $name, int $level, array $permissions, ?string $openedAs = null): Role
     {
-        app(MembershipLock::class)->authorize($actor, Cast::int($role->site_id), 'roles.manage');   // never on someone's behalf, from outside the site, or without roles.manage there
-        Gate::forUser($actor)->authorize('update', $role);
-        $this->rules->assertManageable($actor, $role);
+        $this->authorize($actor, $role);
 
         $name = $this->rules->name($name, current: Cast::string($role->getAttribute('name')));
         $this->rules->assertLevel($actor, $level);
 
-        return DB::transaction(function () use ($actor, $role, $name, $level, $permissions, $openedAs): Role {
+        return $this->write($actor, $role, ['name' => $name, 'level' => $level], $permissions, $openedAs);
+    }
+
+    /**
+     * Leave the role with $keep out of the permissions it holds now; its name and level stay as they
+     * are stored. A permission in $keep that the role does not hold is refused (`only_removes`), and
+     * nothing is written.
+     *
+     * @param  list<string>  $keep
+     *
+     * @throws AuthorizationException
+     * @throws RoleChangeRejectedException
+     */
+    public function takeAway(User $actor, Role $role, array $keep, ?string $openedAs = null): Role
+    {
+        $this->authorize($actor, $role);
+
+        return $this->write($actor, $role, null, $keep, $openedAs);
+    }
+
+    /** @throws AuthorizationException */
+    private function authorize(User $actor, Role $role): void
+    {
+        app(MembershipLock::class)->authorize($actor, Cast::int($role->site_id), 'roles.manage');   // never on someone's behalf, from outside the site, or without roles.manage there
+        Gate::forUser($actor)->authorize('update', $role);
+        $this->rules->assertManageable($actor, $role);
+    }
+
+    /**
+     * @param  array{name: string, level: int}|null  $as  the new name and level; null = both stay, and permissions are only taken away
+     * @param  list<string>  $permissions
+     */
+    private function write(User $actor, Role $role, ?array $as, array $permissions, ?string $openedAs): Role
+    {
+        return DB::transaction(function () use ($actor, $role, $as, $permissions, $openedAs): Role {
             $this->rules->lockSite();
             $fresh = Role::query()->whereKey($role->getKey())->lockForUpdate()->first();
             if (! $fresh instanceof Role) {
@@ -59,13 +94,24 @@ final readonly class UpdateCustomRole
             if ($openedAs !== null && ! hash_equals(CustomRoleRules::fingerprint($fresh), $openedAs)) {
                 throw new RoleChangeRejectedException('changed_elsewhere');
             }
-            $this->rules->assertNameFree($name, except: $fresh);
+            if ($as !== null) {
+                $this->rules->assertNameFree($as['name'], except: $fresh);
+            }
 
             /** @var list<string> $before */
             $before = $fresh->permissions->pluck('name')->filter(fn (mixed $permission): bool => is_string($permission))->values()->all();
+            if ($as === null && array_diff($permissions, $before) !== []) {
+                throw new RoleChangeRejectedException('only_removes');
+            }
             $granted = $this->rules->permissions($actor, $permissions, $before);
+            if ($as === null) {
+                // what a kept permission implies is not added either when the role never held it
+                $granted = array_values(array_intersect($granted, $before));
+            }
             $previousName = $fresh->getAttribute('name');
             $previousLevel = $fresh->level;
+            $name = $as === null ? Cast::string($previousName) : $as['name'];
+            $level = $as === null ? $previousLevel : $as['level'];
 
             if (array_diff($granted, $before) !== []) {
                 // e.g. an actor limited to some categories never makes the role work in every one

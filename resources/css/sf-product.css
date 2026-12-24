@@ -188,6 +188,23 @@
     background: var(--color-surface-tint, color-mix(in srgb, var(--color-surface) 94%, var(--color-dark)));
 }
 
+.product__offer {
+    margin-top: 1.5rem;
+}
+
+.product__offer-price {
+    color: var(--color-text-strong);
+    font-size: 1.75rem;
+    font-weight: 800;
+}
+
+.product__offer-was,
+.product__offer-stock {
+    color: var(--color-text);
+    font-size: 0.875rem;
+    font-weight: 400;
+}
+
 .product__price {
     margin-bottom: 1rem;
     color: var(--color-text);

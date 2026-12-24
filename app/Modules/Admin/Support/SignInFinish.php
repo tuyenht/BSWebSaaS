@@ -11,16 +11,21 @@ use Illuminate\Support\Facades\RateLimiter;
 
 /**
  * What a passkey sign-in ends with once every check passed, at step two and instead of the password
- * alike: the second-step count is cleared, nobody waits at step two any more, the member is signed in
- * (no «remember me»), the session id is renewed and `auth.login.succeeded` is recorded with the factor,
- * and with the Google/Facebook provider when that was step one.
+ * alike: nobody waits at step two any more, the member is signed in (no «remember me»), the session id is
+ * renewed and `auth.login.succeeded` is recorded with the factor, and with the Google/Facebook provider
+ * when that was step one.
+ *
+ * Only step two clears the count of wrong codes. A passkey used instead of the password leaves it, so
+ * signing in that way never gives new guesses to somebody else who knows the password.
  */
 final class SignInFinish
 {
     /** @param  'passkey'|'passkey_primary'  $factor */
     public static function complete(User $user, string $factor): void
     {
-        RateLimiter::clear(SecondFactorGuesses::key($user));
+        if ($factor === 'passkey') {
+            RateLimiter::clear(SecondFactorGuesses::key($user));
+        }
         $via = PassedFirstStep::finish();
         Auth::login($user);
         session()->regenerate();

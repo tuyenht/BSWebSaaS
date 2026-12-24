@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\Leads\LeadCsvExport;
 use App\Modules\Admin\Support\Leads\LeadExportTicket;
 use App\Modules\Admin\Support\Leads\LeadFileRows;
 use App\Modules\Admin\Support\Leads\LeadListQuery;
+use App\Modules\Admin\Support\Leads\LeadSource;
 use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Cms\Routing\FormPagePaths;
@@ -29,6 +30,7 @@ use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -807,6 +809,8 @@ final class Inbox extends Component
                 $open?->setRelation('files', $open->getAttribute('files_count') === 0
                     ? new Collection
                     : $open->files()->select(['id', 'ulid', 'form_submission_id', 'field_key', 'original_name', 'size_bytes', 'status', 'keep_months', 'delete_after'])->get());
+                // «Khách đến từ đâu» of the lead shown: one statement, none when no lead is
+                $source = $open !== null ? (LeadSource::of([Cast::int($open->getKey())])[Cast::int($open->getKey())] ?? null) : null;
                 $formIds = array_values($forms->pluck('id')->map(fn (mixed $id): int => Cast::int($id))->all());
                 $any = $counts['all'] + $counts['spam'] + $counts[LeadListQuery::TRASH] > 0 || $this->filtering() || $this->leadsExist($hidden);
 
@@ -815,6 +819,7 @@ final class Inbox extends Component
                     'counts' => $counts,
                     'rows' => $rows,
                     'open' => $open,
+                    'source' => $source,
                     'formCounts' => $list->formCounts($this->tab, $formIds, $counts[$this->tab] ?? 0),
                     'whenCounts' => $list->whenCounts($this->tab),
                     'total' => $this->filtering() ? $list->total($this->tab) : null,
@@ -832,7 +837,7 @@ final class Inbox extends Component
             });
         } catch (QueryException $e) {
             report($e);
-            $read = ['forms' => new Collection, 'counts' => array_fill_keys([...LeadListQuery::TABS, LeadListQuery::TRASH], 0), 'rows' => new Collection, 'open' => null,
+            $read = ['forms' => new Collection, 'counts' => array_fill_keys([...LeadListQuery::TABS, LeadListQuery::TRASH], 0), 'rows' => new Collection, 'open' => null, 'source' => null,
                 'formCounts' => null, 'whenCounts' => [], 'total' => null, 'picked' => [], 'any' => true, 'contactPage' => null, 'spamUnread' => 0, 'spamUnreadHeld' => 0, 'heldHour' => 0, 'trialMail' => null, 'failed' => true];
         }
 
@@ -847,6 +852,7 @@ final class Inbox extends Component
             'rows' => $read['rows'],
             'open' => $read['open'],
             'openForm' => $openForm,
+            'source' => $read['source'],
             'opened' => $this->lead !== '' && $read['open'] !== null,
             'formCounts' => $read['formCounts'],
             'whenCounts' => $read['whenCounts'],
@@ -1182,7 +1188,7 @@ final class Inbox extends Component
     /** Where a website writes for a higher plan: the support mailbox, else the platform's sender address. */
     private function supportMail(): string
     {
-        return Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address'));
+        return app(PlatformBrand::class)->supportEmail();
     }
 
     private function actingUser(): User

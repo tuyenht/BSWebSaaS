@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Support;
 
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Contracts\PageLinks;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Theme\Chrome\StorefrontChrome;
 use App\Modules\Theme\Components\ButtonLink;
 use Illuminate\Database\Eloquent\Collection;
@@ -121,12 +123,15 @@ final readonly class ProductDetail
      */
     public function related(Product $product, Taxonomy $category, string $locale): array
     {
+        if (! app(PlanWrites::class)->productsShown()) {
+            return [];   // a preview on a website whose plan has no products
+        }
         // The ltree path holds the ids from the root down; a category whose path was never written is its own root.
         $first = explode('.', (string) $category->path)[0];
         $rootId = ctype_digit($first) ? (int) $first : $category->id;
 
-        $rows = Product::query()
-            ->select(['products.id', 'products.site_id', 'products.published_at', 'product_taxonomies.taxonomy_id as related_taxonomy_id'])
+        $rows = app(CatalogMode::class)->listed(Product::query())
+            ->select(['products.id', 'products.site_id', 'products.published_at', 'products.price', 'products.sale_price', 'products.sale_starts_at', 'products.sale_ends_at', 'products.stock', 'product_taxonomies.taxonomy_id as related_taxonomy_id'])
             ->join('product_taxonomies', fn (JoinClause $join) => $join->on('product_taxonomies.product_id', '=', 'products.id')
                 ->where('product_taxonomies.position', 0))
             ->whereIn('product_taxonomies.taxonomy_id', Taxonomy::query()

@@ -106,6 +106,36 @@ final class PromotionRefused extends RuntimeException
     /** A use of theirs stands: they stay on the list. */
     public const string CUSTOMER_HAS_USED = 'customer_has_used';
 
+    /** What was refunded so far of a line is not a whole number from 0 to all the parts it paid for. */
+    public const string SHARE_INVALID = 'share_invalid';
+
+    public const string TAKE_BACK_REASON_REQUIRED = 'take_back_reason_required';
+
+    public const string ORDER_NOT_FOUND = 'order_not_found';
+
+    /** Only a paid order is refunded: one not paid yet gives its use back when it is cancelled. */
+    public const string ORDER_NOT_PAID = 'order_not_paid';
+
+    public const string ORDER_WITHOUT_PROMOTION = 'order_without_promotion';
+
+    /** A line named as refunded is not one of the order's. */
+    public const string LINE_NOT_FOUND = 'line_not_found';
+
+    /** A line of the order is left out: each is named, with 0 when nothing of it was refunded. */
+    public const string LINE_MISSING = 'line_missing';
+
+    /** What was taken back so far is not what the person was shown: a refund was recorded since. */
+    public const string TAKEN_BACK_SINCE = 'taken_back_since';
+
+    /** What was refunded so far takes back no more than the refunds before did. */
+    public const string NOTHING_TO_TAKE_BACK = 'nothing_to_take_back';
+
+    /** The money counted on the promotion is less than what is taken back: it is corrected first (`billing:reconcile-promotions --fix`). */
+    public const string COUNTER_TOO_LOW = 'counter_too_low';
+
+    /** The database refused the write, or it was rolled back: nothing changed. */
+    public const string NOT_RECORDED = 'not_recorded';
+
     public function __construct(public readonly string $reason, ?Throwable $previous = null, public readonly ?string $item = null)
     {
         parent::__construct($reason, 0, $previous);

@@ -11,8 +11,8 @@ use Throwable;
 
 /**
  * Staff sign in on the platform's own host only. An account that joins may still be signed in on a
- * website's host from before: every session but the one that accepts the invitation ends. The joining
- * is committed by then, so a store that does not answer is reported, never thrown.
+ * website's host from before: every session but the one that accepts the invitation ends, and every one
+ * of an administrator made on the server itself. The joining is committed by then, so a store that does not answer is reported, never thrown.
  */
 final class EndOlderSessionsOfNewStaff
 {

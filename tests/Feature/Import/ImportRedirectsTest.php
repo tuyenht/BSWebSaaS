@@ -18,6 +18,7 @@ use App\Modules\Import\Enums\ImportChannel;
 use App\Modules\Import\Enums\ImportSource;
 use App\Modules\Import\Exceptions\ImportFault;
 use App\Modules\Import\Exceptions\ImportTeamMismatch;
+use App\Modules\Import\Models\ImportRun;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Exceptions\SiteNotActive;
@@ -28,6 +29,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /*
@@ -83,11 +85,17 @@ function imrTag(string $path, ?Entry $post = null): void
 }
 
 /** @param  list<array{0: string, 1: string, 2: string, 3?: string}>  $rows */
-function imrImport(array $rows, User $actor, int $site = 1, bool $trial = false): ImportReport
+function imrImport(array $rows, User $actor, int $site = 1, bool $trial = false, mixed ...$more): ImportReport
 {
     $items = array_map(static fn (array $row): ImportedRedirect => new ImportedRedirect(...$row), $rows);
 
-    return app(ImportRedirects::class)->handle($site, new ImportBatch(ImportSource::Manual, ImportChannel::Cli, 'old.example', $items, $trial), $actor);
+    return app(ImportRedirects::class)->handle($site, new ImportBatch(ImportSource::Manual, ImportChannel::Cli, 'old.example', $items, $trial, ...$more), $actor);
+}
+
+/** @return list<string|null> each row's code; null for one added */
+function imrCodes(ImportReport $report): array
+{
+    return array_map(static fn (ImportItemResult $item): ?string => $item->code?->value, $report->items);
 }
 
 /** @return list<array{0: string, 1: string|null}> */
@@ -394,4 +402,59 @@ it('calls a redirect taken away by a page at its old address not needed, not del
     imrPage('/cu');
 
     expect(imrSaid(imrImport($rows, $admin)))->toBe([['skipped', __('import.redirect_not_needed')], ['skipped', __('import.redirect_not_needed')]]);
+});
+
+it('gives every row that is not added one code beside its sentence', function (): void {
+    $admin = imrMember();
+    imrPage('/dang-chay');
+    imrImport([['vi', '/co', '/moi', '302'], ['vi', '/xoa', '/moi', '302']], $admin);
+    app(Tenancy::class)->enter(1, fn () => Redirect::query()->where('from_path', '/xoa')->sole()->forceDelete());
+    $rows = [
+        ['vi', '/co', '/moi', '302'], ['vi', '/co', '/khac', '302'], ['vi', '/xoa', '/moi', '302'], ['vi', '/xoa', '/moi', '302'], ['vi', '/dang-chay', '/moi', '302'],
+        ['vi', '', '/moi'], ['vi', "/a\0b", '/moi'], ['vi', '/k', '/moi', '307'], ['vi', '/?p=1', '/moi', '302'], ['vi', '/n', '/chua-co'], ['vi', '/n', '/chua-co'],
+        ['vi', '/ngoai', 'https://evil.example/x', '302'], ['not a language', '/l', '/moi', '302'], ['fr', '/f', '/moi', '302'], ['vi', '/them', '/moi', '302'],
+    ];
+    $codes = [
+        'already_here', 'source_changed', 'draft_deleted', 'draft_deleted', 'already_here', ...array_fill(0, 7, 'fields_invalid'), 'language_off', 'language_off', null,
+    ];
+
+    foreach ([true, false] as $trial) {
+        $report = imrImport($rows, $admin, trial: $trial);
+        expect(imrCodes($report))->toBe($codes)
+            ->and(array_filter($report->items, static fn (ImportItemResult $item): bool => ($item->problem === null) !== ($item->code === null)))->toBe([]);
+    }
+});
+
+it('tells a fault, a member whose right was taken away and a website closed meanwhile apart', function (): void {
+    Exceptions::fake();
+    $admin = imrMember();
+    $then = null;
+    // once the run has its row, before the list is begun
+    Event::listen('eloquent.created: '.ImportRun::class, function () use (&$then): void {
+        $then !== null && $then();
+    });
+    Event::listen('eloquent.retrieved: '.Redirect::class, fn () => DB::select('select 1/0'));
+
+    app(Tenancy::class)->enter(1, fn () => Redirect::query()->create(['locale' => 'vi', 'from_path' => '/a', 'to_path' => '/b', 'status_code' => 301, 'source' => Redirect::SOURCE_MANUAL]));
+    expect(imrCodes(imrImport([['vi', '/a', '/moi', '302'], ['vi', '/c', '/moi', '302']], $admin)))->toBe(['fault', 'fault']);
+
+    $then = fn () => DB::connection('pgsql')->table('model_has_roles')->where('model_id', $admin->id)->where('site_id', 1)->delete();
+    expect(imrCodes(imrImport([['vi', '/c', '/moi', '302']], $admin)))->toBe(['forbidden']);
+
+    $then = fn () => DB::connection('pgsql')->table('sites')->where('id', 1)->update(['status' => 'suspended']);
+    $closed = imrImport([['vi', '/c', '/moi', '302']], imrMember());
+    expect(imrCodes($closed))->toBe(['website_closed'])
+        ->and(imrSaid($closed))->toBe([['not_reached', __('import.website_closed')]]);
+});
+
+it('does not begin a list once the time to stop has passed, and keeps the connection in the audit', function (): void {
+    $admin = imrMember();
+    $connection = (string) Str::ulid();
+    $late = imrImport([['vi', '/a', '/moi', '302']], $admin, stopAt: now()->subSecond(), connection: $connection);
+
+    expect(imrSaid($late))->toBe([['not_reached', __('import.not_reached')]])
+        ->and(imrCodes($late))->toBe(['not_reached'])
+        ->and(imrRows('import_items'))->toBe([])
+        ->and(json_decode((string) DB::connection('pgsql_admin')->table('audit_logs')->value('meta'), true))->toMatchArray(['connection' => $connection, 'not_reached' => 1])
+        ->and(imrSaid(imrImport([['vi', '/a', '/moi', '302']], $admin, stopAt: now()->addMinute())))->toBe([['created', null]]);
 });

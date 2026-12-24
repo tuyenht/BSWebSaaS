@@ -31,7 +31,8 @@ use Throwable;
  *    printer the storefront itself uses (GoogleTag::visitorStatus(), AdPixels::visitorStatus()) — printed,
  *    held until the visitor allows ads, or absent. A tool the storefront does not print yet says so. One
  *    held on a website that switched asking for consent off runs for nobody, and Meta Pixel and TikTok
- *    Pixel run only on the website's own domain: each says what to change. The page is not rendered:
+ *    Pixel run only on the website's own domain: each says what to change, also when the server check
+ *    passes (a refused key is said first). The page is not rendered:
  *    a second request through the kernel inside this admin request would share its scoped state
  *    (current site, preview flag, the page's tag and policy collectors) under Octane, and a fetch of
  *    the website's own address would read the edge's cached copy.
@@ -125,10 +126,12 @@ final readonly class TestEvent
 
         return match (true) {
             $tag === 'absent' => self::result(TestEventOutcome::TagMissing),
+            // a key the platform takes does not make a tag run that no visitor gets: what to change comes first
+            $tag === AdPixels::NEEDS_OWN_DOMAIN => self::result(TestEventOutcome::NeedsOwnDomain),
+            $tag === 'held' && ! $this->asksConsent() => self::result(TestEventOutcome::ConsentOff),
             $server !== null => $server,
             $tag === 'printed' => self::result(TestEventOutcome::TagPrinted),
-            $tag === 'held' => self::result($this->asksConsent() ? TestEventOutcome::WaitingConsent : TestEventOutcome::ConsentOff),
-            $tag === AdPixels::NEEDS_OWN_DOMAIN => self::result(TestEventOutcome::NeedsOwnDomain),
+            $tag === 'held' => self::result(TestEventOutcome::WaitingConsent),
             default => self::result(TestEventOutcome::NotPrinted),
         };
     }

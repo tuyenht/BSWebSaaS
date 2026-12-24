@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Livewire\Concerns;
 
 use App\Modules\Admin\Support\Entries\SharedBlockPicker;
+use App\Modules\Admin\Support\LangName;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Validation\ValidPageJson;
@@ -145,7 +146,7 @@ trait PlacesSharedBlocks
                 'name' => $row['name'],
                 'key' => $row['key'],
                 'draft' => $row['draft'],
-                'langs' => implode(', ', array_map(strtoupper(...), $row['locales'])),
+                'langs' => implode(', ', array_map(LangName::short(...), $row['locales'])),
                 'uses' => Cast::string(__('entries.ref.uses', ['places' => trans_choice('blocks.n_places', $row['places'], ['n' => $row['places']])])),
                 'href' => $canOpen ? route('admin.blocks.edit', ['ulid' => $ulid] + ($this->locale !== $default ? ['locale' => $this->locale] : [])) : null,
                 'loc' => $this->sharedFallbackLine($picker, $row['locales'], 'card'),
@@ -156,7 +157,7 @@ trait PlacesSharedBlocks
     }
 
     /**
-     * "Mã: lien-he · VI, EN · Dùng ở 3 nơi" under a row's name.
+     * "Mã: lien-he · Việt, Anh · Dùng ở 3 nơi" under a row's name.
      *
      * @param  list<string>  $locales
      */
@@ -164,7 +165,7 @@ trait PlacesSharedBlocks
     {
         $parts = [Cast::string(__('entries.ref.meta_key', ['key' => $key]))];
         if ($locales !== []) {
-            $parts[] = implode(', ', array_map(strtoupper(...), $locales));
+            $parts[] = implode(', ', array_map(LangName::short(...), $locales));
         }
         $parts[] = Cast::string(__('entries.ref.uses', ['places' => trans_choice('blocks.n_places', $places, ['n' => $places])]));
 

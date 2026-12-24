@@ -421,7 +421,7 @@ it('sends Enter in a settings form through the bar, never straight to the save',
         expect($html)->not->toMatch('/<form(?![^>]*\\bhidden\\b)[^>]*wire:submit/')
             ->toMatch('/<form x-data x-on:submit.prevent[\s>]/')
             ->toContain('x-on:keydown.enter.document="if (! $event.isComposing')
-            ->toContain('{ $event.preventDefault(); go() }"');
+            ->toContain('{ $event.preventDefault(); if (dirty) go() }"');
     });
 })->with([
     'admin panel appearance' => [AdminUiSettings::class],

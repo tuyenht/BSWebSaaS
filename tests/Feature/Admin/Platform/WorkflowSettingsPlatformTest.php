@@ -373,7 +373,7 @@ it('reads the website page tab in a fixed number of queries, however many sectio
         // 16 measured: the console page (operator, website, tabs) plus the switchboard's flat read in the
         // website's context (sections, flows, the two tallies, customer and plan, language). The website
         // itself is read once, by its public key, without its addresses (the console links to none of them)
-        ->and($one)->toBeLessThanOrEqual(17); // +1: the account menu's security reminder (one passkey lookup on this address)
+        ->and($one)->toBeLessThanOrEqual(18); // +1 each: the account menu's security reminder (one passkey lookup on this address) and the bell's unread count
 });
 
 it('sends the operator from the old website address to the console tab of that website, and keeps members out', function (): void {

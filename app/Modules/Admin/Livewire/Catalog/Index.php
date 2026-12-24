@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Livewire\Catalog;
 
+use App\Modules\Admin\Support\Catalog\ProductHolds;
 use App\Modules\Admin\Support\Catalog\ProductListFilter;
 use App\Modules\Admin\Support\Catalog\ProductListQuery;
 use App\Modules\Admin\Support\CategoryTree;
@@ -37,6 +38,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ConcurrencyError;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -77,10 +79,10 @@ use Throwable;
  * permanently deleted. The Trash is a status group (?tab=trash); the old ?trash=1 link opens it too.
  *
  * Filters: Chuyên mục (a category and everything under it, by the product's main category), Bản dịch
- * (only on a site with two or more languages), Nhãn, and — where products are sold — Tồn kho and
- * Khuyến mãi. Values inside one filter are alternatives, the filters together all have to hold. The
+ * (only on a site with two or more languages), Nhãn, Tồn kho where products are sold and Khuyến mãi
+ * where visitors see prices. Values inside one filter are alternatives, the filters together all have to hold. The
  * numbers beside the values are the general ones (not changed by the other filters); a brochure site
- * has no stock or sale filter and refuses their values. Filter values travel in the URL (`cat`, `tr`,
+ * has no stock filter, one that shows no price no sale filter, and each refuses the values it lacks. Filter values travel in the URL (`cat`, `tr`,
  * `tag`, `stock`, `sale`); a visit with none of them applies the member's last choice.
  *
  * What each member chooses to show on the list (Cột on a wide list, Hiện trên thẻ on phone cards) and
@@ -93,10 +95,12 @@ final class Index extends Component
     /** Every status group a member may pick. */
     private const array TABS = ['all', ...ProductListQuery::STATUS_TABS, 'trash'];
 
-    /** Sorts every mode has; the others (price, stock) exist only where products are sold. */
+    /** Sorts every website has; price exists where visitors see prices, stock where products are sold. */
     private const array SORTS_ALWAYS = ['updated', 'name'];
 
-    private const array SORTS_SELLING = ['price_asc', 'price_desc', 'stock_asc'];
+    private const array SORTS_PRICE = ['price_asc', 'price_desc'];
+
+    private const array SORTS_STOCK = ['stock_asc'];
 
     /** Optional columns of a wide list ("Cột"), and the ones on until the member says otherwise. */
     private const array COLS = ['cat', 'price', 'stock', 'badge'];
@@ -187,6 +191,14 @@ final class Index extends Component
     #[Locked]
     public array $catTargets = [];
 
+    /** Ticked products the dialog left out because somebody else had them open. */
+    #[Locked]
+    public int $catHeld = 0;
+
+    /** The row whose typed name or address was refused as held: it keeps its field and what is in it. */
+    #[Locked]
+    public string $typedUlid = '';
+
     /** The message at the bottom of the screen (empty: none). Only the server writes it. */
     #[Locked]
     public string $toastMsg = '';
@@ -209,6 +221,8 @@ final class Index extends Component
     public ?array $undoOp = null;
 
     private ?bool $brochure = null;
+
+    private ?bool $priced = null;
 
     private ?CategoryTree $tree = null;
 
@@ -452,6 +466,9 @@ final class Index extends Component
             return;
         }
         $this->guardRow('delete', $product);
+        if ($this->refusedAsHeld($product)) {
+            return;
+        }
         $product->delete();
         $this->say(__('catalog.toast_trashed', ['name' => $this->nameOf($product)]), 'success', ['kind' => 'untrash', 'ulid' => $ulid]);
     }
@@ -485,7 +502,7 @@ final class Index extends Component
         $this->guardWrite('update');
         abort_unless(in_array($status, ChangeProductStatus::STATUSES, true), 422);
         $product = $this->live($ulid);
-        if ($product === null) {
+        if ($product === null || $this->refusedAsHeld($product)) {
             return;
         }
         if ($product->status === $status) {
@@ -514,7 +531,7 @@ final class Index extends Component
      * shows the answer: `ok`, the stored `name`, and on a refusal its plain `error` and whether the
      * field `keep`s open with what was typed (an empty name only says so and puts the old name back).
      *
-     * @return array{ok: bool, keep: bool, name: string, error: string}
+     * @return array{ok: bool, keep: bool, held?: bool, name: string, error: string} held: somebody else has it open, so the focus is not called back
      */
     public function saveName(string $ulid, string $value): array
     {
@@ -522,6 +539,12 @@ final class Index extends Component
         $product = $this->live($ulid);
         if ($product === null) {
             return ['ok' => false, 'keep' => false, 'name' => '', 'error' => ''];
+        }
+        $this->typedUlid = '';
+        if ($this->refusedAsHeld($product, 'unsaved')) {
+            $this->typedUlid = $ulid;
+
+            return ['ok' => false, 'keep' => true, 'held' => true, 'name' => $this->nameOf($product), 'error' => $this->toastMsg];
         }
         $locale = app(SiteLocale::class)->default();
         $before = $this->nameOf($product);
@@ -553,7 +576,7 @@ final class Index extends Component
      * is `ok`, the stored `slug`, and on a refusal its plain `error` (the field stays open with what
      * was typed).
      *
-     * @return array{ok: bool, keep: bool, slug: string, error: string}
+     * @return array{ok: bool, keep: bool, held?: bool, slug: string, error: string} held: as in saveName()
      */
     public function saveSlug(string $ulid, string $value): array
     {
@@ -561,6 +584,13 @@ final class Index extends Component
         $product = $this->live($ulid);
         if ($product === null) {
             return ['ok' => false, 'keep' => false, 'slug' => '', 'error' => ''];
+        }
+        $this->typedUlid = '';
+        if ($this->refusedAsHeld($product, 'unsaved')) {
+            $this->typedUlid = $ulid;
+
+            // no address in the answer: the field keeps what was typed
+            return ['ok' => false, 'keep' => true, 'held' => true, 'slug' => '', 'error' => $this->toastMsg];
         }
         $locale = app(SiteLocale::class)->default();
         $value = mb_substr($value, 0, 5000);
@@ -602,6 +632,9 @@ final class Index extends Component
             return;
         }
         $this->guardRow('update', $product);
+        if ($this->refusedAsHeld($product)) {
+            return;
+        }
         // the editor's switches write through the same action
         $was = app(FlagProduct::class)->handle($product, [$flag => $on])[$flag];
         $message = __($on ? 'catalog.toast_flag_on' : 'catalog.toast_flag_off', ['label' => __('catalog.tag_'.$flag), 'name' => $this->nameOf($product)]);
@@ -638,9 +671,14 @@ final class Index extends Component
                 $product = $this->live($ulid, quiet: true);
                 if ($product !== null) {
                     $this->guardRow('delete', $product);
+                    if ($this->refusedAsHeld($product)) {
+                        return;
+                    }
                     $status = Cast::string($op['status'] ?? '');
                     abort_unless(in_array($status, ChangeProductStatus::STATUSES, true), 422);
-                    $product->forceFill(['status' => $status])->save();
+                    if (app(PlanWrites::class)->productsWritable()) {   // no plan refuses a move to the Trash; a status is a write
+                        $product->forceFill(['status' => $status])->save();
+                    }
                     $product->delete();
                 }
                 break;
@@ -649,6 +687,9 @@ final class Index extends Component
                 $status = Cast::string($op['status'] ?? '');
                 abort_unless(in_array($status, ChangeProductStatus::STATUSES, true), 422);
                 $product = $this->live($ulid, quiet: true);
+                if ($product !== null && $this->refusedAsHeld($product)) {
+                    return;
+                }
                 try {
                     if ($product !== null) {
                         app(ChangeProductStatus::class)->handle($product, $status);
@@ -667,6 +708,9 @@ final class Index extends Component
             case 'name':
                 $this->guardWrite('update');
                 $product = $this->live($ulid, quiet: true);
+                if ($product !== null && $this->refusedAsHeld($product)) {
+                    return;
+                }
                 try {
                     if ($product !== null) {
                         app(RenameProduct::class)->handle($product, Cast::string($op['name'] ?? ''), app(SiteLocale::class)->default());
@@ -680,6 +724,9 @@ final class Index extends Component
             case 'slug':
                 $this->guardWrite('update');
                 $product = $this->live($ulid, quiet: true);
+                if ($product !== null && $this->refusedAsHeld($product)) {
+                    return;
+                }
                 try {
                     if ($product !== null && Cast::string($op['slug'] ?? '') === '') {
                         throw new ProductEditRefused(__('catalog.undo_slug_taken'));
@@ -700,6 +747,9 @@ final class Index extends Component
                 $product = $this->live($ulid, quiet: true);
                 if ($product !== null) {
                     $this->guardRow('update', $product);
+                    if ($this->refusedAsHeld($product)) {
+                        return;
+                    }
                     app(FlagProduct::class)->handle($product, [$flag => (bool) ($op['was'] ?? false)]);
                 }
                 break;
@@ -800,12 +850,19 @@ final class Index extends Component
     public function bulkTrash(): void
     {
         $this->guardWrite('delete');
-        $done = 0;
+        $done = $busy = 0;
         $undo = [];
         $last = null;
-        if (! $this->atomic(function () use (&$done, &$undo, &$last): void {
-            foreach ($this->pickRows($this->selected, false) as $product) {
+        if (! $this->atomic(function () use (&$done, &$busy, &$undo, &$last): void {
+            $rows = $this->pickRows($this->selected, false);
+            $held = $this->holds($rows);
+            foreach ($rows as $product) {
                 $this->guardRow('delete', $product);
+                if (isset($held[$product->id])) {
+                    $busy++;
+
+                    continue;
+                }
                 $product->delete();
                 $undo[] = $product->ulid;
                 $last = $product;
@@ -815,13 +872,14 @@ final class Index extends Component
             return;
         }
         if ($done === 0) {
-            $this->staleSelection();
+            $busy > 0 ? $this->sayAllHeld('catalog.bulk_trash', $busy) : $this->staleSelection();
 
             return;
         }
         $this->selected = [];
         $this->say(
-            $done === 1 && $last !== null ? __('catalog.toast_trashed', ['name' => $this->loadedName($last)]) : __('catalog.bulk_trashed', ['count' => $done]),
+            ($done === 1 && $last !== null ? __('catalog.toast_trashed', ['name' => $this->loadedName($last)]) : __('catalog.bulk_trashed', ['count' => $done]))
+                .($busy > 0 ? ' '.__('catalog.bulk_held', ['count' => $busy]) : ''),
             'success',
             ['kind' => 'bulk_untrash', 'items' => $undo],
         );
@@ -893,15 +951,23 @@ final class Index extends Component
     {
         $this->guardWrite('update');
         $wanted = $ulid !== null ? [$ulid] : $this->selected;
-        $found = $this->pickRows($wanted, false, 'none')->pluck('ulid')->all();
+        $rows = $this->pickRows($wanted, false, 'none');
+        $held = $this->holds($rows);
+        $found = $rows->reject(fn (Product $product): bool => isset($held[$product->id]))->pluck('ulid')->all();
         if ($found === []) {
             $this->catOpen = false;
             $this->catTargets = [];
-            $this->staleSelection();
+            $this->catHeld = 0;
+            match (true) {
+                $held === [] => $this->staleSelection(),
+                $ulid !== null => $this->say(reset($held)['said'], 'info'),
+                default => $this->sayAllHeld('catalog.bulk_category', count($held)),
+            };
 
             return;
         }
         $this->catTargets = Cast::strings($found);
+        $this->catHeld = count($held);
         $this->catOpen = true;
     }
 
@@ -910,6 +976,7 @@ final class Index extends Component
     {
         if (! $this->catOpen) {
             $this->catTargets = [];
+            $this->catHeld = 0;
         }
     }
 
@@ -918,8 +985,10 @@ final class Index extends Component
     {
         $this->guardWrite('update');
         $targets = $this->catTargets;
+        $leftOut = $this->catHeld;
         $this->catOpen = false;
         $this->catTargets = [];
+        $this->catHeld = 0;
         $category = Taxonomy::query()->where('vocabulary', 'product_cat')->where('ulid', $categoryUlid)->with('translations')->first();
         if ($category === null) {
             $this->say(__('catalog.bulk_cat_gone'), 'error');
@@ -935,21 +1004,26 @@ final class Index extends Component
         }
 
         $result = null;
-        if (! $this->atomic(function () use ($targets, $category, &$result): void {
+        $busy = $leftOut;
+        if (! $this->atomic(function () use ($targets, $category, &$result, &$busy): void {
             $rows = $this->pickRows($targets, false, 'all');
+            // somebody may have opened one since the dialog did
+            $held = $this->holds($rows);
+            $busy += count($held);
+            $rows = $rows->reject(fn (Product $product): bool => isset($held[$product->id]))->values();
             $result = app(ChangeProductMainCategory::class)->handle($rows, $category);
         })) {
             return;
         }
         if ($result === null || $result['moved'] + $result['same'] + $result['failed'] === 0) {
-            $this->staleSelection();
+            $busy > 0 ? $this->sayAllHeld('catalog.bulk_category', $busy) : $this->staleSelection();
 
             return;
         }
 
         $name = Cast::string($category->translations->where('locale', app(SiteLocale::class)->default())->pluck('name')->first(), __('catalog.unnamed'));
         if ($result['moved'] === 0 && $result['failed'] === 0) {
-            $this->say(__('catalog.bulk_cat_same', ['category' => $name]), 'info');
+            $this->say(__('catalog.bulk_cat_same', ['category' => $name]).($busy > 0 ? ' '.__('catalog.bulk_held', ['count' => $busy]) : ''), 'info');
 
             return;
         }
@@ -963,6 +1037,9 @@ final class Index extends Component
         if ($result['failed'] > 0) {
             $parts[] = __('catalog.bulk_cat_failed', ['count' => $result['failed']]);
         }
+        if ($busy > 0) {
+            $parts[] = __('catalog.bulk_held', ['count' => $busy]);
+        }
         $this->say(implode(' ', $parts), $result['moved'] > 0 ? 'success' : 'error', $result['moved'] > 0 ? ['kind' => 'bulk_category', 'items' => $result['before']] : null);
     }
 
@@ -971,14 +1048,21 @@ final class Index extends Component
     {
         $this->guardWrite('update');
         $label = __($to === 'published' ? 'catalog.bulk_publish' : 'catalog.bulk_archive');
-        $done = $skipped = $failed = $expired = 0;
+        $done = $skipped = $failed = $expired = $busy = 0;
         $undo = [];
         $last = null;
-        if (! $this->atomic(function () use ($to, &$done, &$skipped, &$failed, &$expired, &$undo, &$last): void {
-            foreach ($this->pickRows($this->selected, false) as $product) {
+        if (! $this->atomic(function () use ($to, &$done, &$skipped, &$failed, &$expired, &$busy, &$undo, &$last): void {
+            $rows = $this->pickRows($this->selected, false);
+            $held = $this->holds($rows);
+            foreach ($rows as $product) {
                 // "Đăng" is for what is not live yet; "Gỡ khỏi website" only for what is live
                 if (($to === 'published') === ($product->status === 'published')) {
                     $skipped++;
+
+                    continue;
+                }
+                if (isset($held[$product->id])) {
+                    $busy++;
 
                     continue;
                 }
@@ -1016,11 +1100,15 @@ final class Index extends Component
         if ($expired > 0) {
             $refused[] = __('catalog.bulk_failed_expired', ['count' => $expired]);
         }
+        if ($busy > 0 && ($done > 0 || $refused !== [])) {
+            $refused[] = __('catalog.bulk_held', ['count' => $busy]);
+        }
         if ($done === 0) {
             if ($refused !== []) {
                 $this->say(implode(' ', $refused), 'error');
-            } elseif ($skipped > 0) {
-                $this->say(__('catalog.bulk_none_can', ['label' => $label, 'why' => $why]), 'info');
+            } elseif ($skipped + $busy > 0) {
+                $whys = array_filter([$skipped > 0 ? Cast::string($why) : null, $busy > 0 ? Cast::string(__('catalog.bulk_why_held', ['count' => $busy])) : null]);
+                $this->say(__('catalog.bulk_none_can', ['label' => $label, 'why' => implode(' · ', $whys)]), 'info');
             } else {
                 $this->staleSelection();
             }
@@ -1035,7 +1123,8 @@ final class Index extends Component
 
     /**
      * Put the bulk undo back: the same Actions as the change itself, each product looked up again and
-     * the member's right asked again. A product that is gone, or whose address is now taken, stays as it is.
+     * the member's right asked again. A product that is gone, whose address is now taken, or that somebody
+     * else has open, stays as it is. Undoing a move to the Trash asks no hold: the Trash locks nothing.
      *
      * @param  array<string, mixed>  $op
      */
@@ -1045,13 +1134,21 @@ final class Index extends Component
         $kind = Cast::string($op['kind'] ?? '');
         $back = 0;
         $blocked = 0;
+        $busy = 0;
         $ulids = array_values(array_map(static fn (mixed $ulid): string => Cast::string($ulid), $kind === 'bulk_untrash' ? $items : array_keys($items)));
 
-        if (! $this->atomic(function () use ($kind, $items, $ulids, &$back, &$blocked): void {
+        if (! $this->atomic(function () use ($kind, $items, $ulids, &$back, &$blocked, &$busy): void {
             switch ($kind) {
                 case 'bulk_status':
                     $this->guardWrite('update');
-                    foreach ($this->pickRows($ulids, false, inView: false) as $product) {
+                    $rows = $this->pickRows($ulids, false, inView: false);
+                    $held = $this->holds($rows);
+                    foreach ($rows as $product) {
+                        if (isset($held[$product->id])) {
+                            $busy++;
+
+                            continue;
+                        }
                         $status = Cast::string($items[$product->ulid] ?? '');
                         abort_unless(in_array($status, ChangeProductStatus::STATUSES, true), 422);
                         try {
@@ -1076,38 +1173,53 @@ final class Index extends Component
                     break;
                 case 'bulk_retrash':
                     $this->guardWrite('delete');
-                    foreach ($this->pickRows($ulids, false, inView: false) as $product) {
+                    $rows = $this->pickRows($ulids, false, inView: false);
+                    $held = $this->holds($rows);
+                    foreach ($rows as $product) {
                         $this->guardRow('delete', $product);
+                        if (isset($held[$product->id])) {
+                            $busy++;
+
+                            continue;
+                        }
                         $status = Cast::string($items[$product->ulid] ?? '');
                         abort_unless(in_array($status, ChangeProductStatus::STATUSES, true), 422);
-                        $product->forceFill(['status' => $status])->save();
+                        if (app(PlanWrites::class)->productsWritable()) {   // as undoing one: the Trash yes, a status no
+                            $product->forceFill(['status' => $status])->save();
+                        }
                         $product->delete();
                         $back++;
                     }
                     break;
                 case 'bulk_category':
                     $this->guardWrite('update');
-                    $this->undoCategories($items, $ulids, $back, $blocked);
+                    $this->undoCategories($items, $ulids, $back, $blocked, $busy);
                     break;
             }
         })) {
             return;
         }
 
+        $skipped = $busy > 0 ? Cast::string(__('catalog.bulk_held', ['count' => $busy])) : '';
         if ($back === 0) {
-            $this->say(__($blocked > 0 ? 'catalog.undo_conflict' : 'catalog.undo_gone'), 'error');
+            if ($busy > 0 && $blocked === 0) {
+                $this->say($skipped, 'info');
+
+                return;
+            }
+            $this->say(trim(__($blocked > 0 ? 'catalog.undo_conflict' : 'catalog.undo_gone').' '.$skipped), 'error');
 
             return;
         }
-        $left = count($ulids) - $back;
-        $this->say($left > 0 ? __('catalog.undo_partial', ['count' => $back, 'left' => $left]) : __('catalog.toast_undone'), 'success');
+        $left = count($ulids) - $back - $busy;
+        $this->say(trim(($left > 0 ? __('catalog.undo_partial', ['count' => $back, 'left' => $left]) : __('catalog.toast_undone')).' '.$skipped), 'success');
     }
 
     /**
      * @param  array<string, mixed>  $items  product ulid → its category ulids, main first
      * @param  list<string>  $ulids
      */
-    private function undoCategories(array $items, array $ulids, int &$back, int &$blocked): void
+    private function undoCategories(array $items, array $ulids, int &$back, int &$blocked, int &$busy): void
     {
         $wanted = [];
         foreach ($items as $list) {
@@ -1116,6 +1228,12 @@ final class Index extends Component
         $taxonomies = $wanted === [] ? collect() : Taxonomy::query()->where('vocabulary', 'product_cat')->whereIn('ulid', array_values(array_unique($wanted)))
             ->with('translations')->get()->keyBy('ulid');
         $rows = $this->pickRows($ulids, false, 'all', inView: false);
+        $held = $this->holds($rows);
+        $busy = count($held);
+        $rows = $rows->reject(fn (Product $product): bool => isset($held[$product->id]))->values();
+        if ($rows->isEmpty()) {
+            return;
+        }
         $action = app(ChangeProductMainCategory::class);
         $routes = $action->routePaths(array_values($rows->modelKeys()));
         $counts = app(CategoryItemCounts::class);
@@ -1151,9 +1269,8 @@ final class Index extends Component
 
     /**
      * Run a bulk change as one unit inside the request's transaction, with the category totals it moves
-     * written once per category at the end. A deadlock or serialization failure rolls the whole unit back
-     * (the transaction is aborted, nothing more could run in it), keeps the selection and asks the member
-     * to try again; any other failure goes on up. Returns whether the unit ran.
+     * written once per category at the end. A deadlock or serialization failure rolls the whole unit back,
+     * keeps the selection and asks the member to try again; any other failure goes on up. Returns whether the unit ran.
      *
      * @param  Closure(): void  $work
      */
@@ -1219,6 +1336,33 @@ final class Index extends Component
             ->with($relations)->get();
     }
 
+    /**
+     * The products among $rows somebody else has open in the editor.
+     *
+     * @param  EloquentCollection<int, Product>  $rows
+     * @return array<int, array{label: string, why: string, said: string, unsaved: string, tip: string}> by product id
+     */
+    private function holds(EloquentCollection $rows): array
+    {
+        return app(ProductHolds::class)->on(array_values(array_map(static fn (mixed $id): int => Cast::int($id), $rows->modelKeys())), $this->actingUser());
+    }
+
+    /** What a locked row does not offer is refused here too, with the same reason. Ask after the right to do it. */
+    private function refusedAsHeld(Product $product, string $line = 'said'): bool
+    {
+        $hold = $this->holds(new EloquentCollection([$product]))[$product->id] ?? null;
+        if ($hold !== null) {
+            $this->say($line === 'unsaved' ? $hold['unsaved'] : $hold['said'], 'info');
+        }
+
+        return $hold !== null;
+    }
+
+    private function sayAllHeld(string $labelKey, int $count): void
+    {
+        $this->say(__('catalog.bulk_none_can', ['label' => __($labelKey), 'why' => __('catalog.bulk_why_held', ['count' => $count])]), 'info');
+    }
+
     /** The ticked products are gone or were changed by someone else: say so (the selection is dropped). */
     private function staleSelection(): void
     {
@@ -1248,7 +1392,7 @@ final class Index extends Component
         // The plan first, then the permission (as the design orders them): either card, and nothing below is read.
         if (! $this->entitled()) {
             return view('admin::livewire.catalog.plan', [
-                'supportMail' => Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address')),
+                'supportMail' => app(PlatformBrand::class)->supportEmail(),
                 'offer' => app(PlanOffer::class)->for('catalog', __('catalog.title')),
             ]);
         }
@@ -1268,13 +1412,14 @@ final class Index extends Component
         $locale = $siteLocale->default();
         $locales = $siteLocale->enabled();
         $selling = ! $this->brochure();
+        $priced = $this->priced();
         $cap = max(1, Cast::int(config('admin.catalog_list_cap', ProductListQuery::CAP)));
         $sortOn = $this->sorting();
         $canManage = Gate::allows('create', Product::class);
 
         try {
             // a savepoint inside the request's tenancy transaction: a failed read leaves it usable for the page
-            $read = DB::transaction(function () use ($locales, $selling, $cap, $sortOn): array {
+            $read = DB::transaction(function () use ($locales, $selling, $priced, $cap, $sortOn, $canManage): array {
                 $tree = $this->categoryTree();
                 $this->catF = $tree->known($this->catF);
                 $filter = $this->listFilter($tree);
@@ -1285,12 +1430,16 @@ final class Index extends Component
                     $counts[$tab] = $tally[$tab] ?? 0;
                 }
                 // a website past the cap shows its values with no number: a count per value of a list that large would walk it again and again
-                $facets = $this->facets($tree, ($tally['all'] ?? 0) <= $cap ? $list->valueCounts($locales, $selling) : null, count($locales) >= 2, $selling, $cap);
+                $facets = $this->facets($tree, ($tally['all'] ?? 0) <= $cap ? $list->valueCounts($locales, $selling, $priced) : null, count($locales) >= 2, $selling, $priced, $cap);
                 $page = $this->readPage($list, $sortOn, trim($this->search) === '' && ! $filter->any() ? $counts[$this->tab] : null, $cap);
                 $this->loadRows($page['rows']);
                 $picked = $this->pruneSelection($list);
+                // one read for the page and the ticked rows of other pages; the Trash locks nothing
+                $holds = $canManage && $this->tab !== 'trash'
+                    ? app(ProductHolds::class)->on(array_values(array_unique([...array_map(static fn (mixed $id): int => Cast::int($id), $page['rows']->modelKeys()), ...array_column($picked, 'id')])), $this->actingUser())
+                    : [];
 
-                return $page + ['picked' => $picked, 'tree' => $tree, 'counts' => $counts, 'facets' => $facets, 'chips' => $this->filterChips($tree, $facets), 'filterCount' => $this->filterCount($tree)];
+                return $page + ['holds' => $holds, 'picked' => $picked, 'tree' => $tree, 'counts' => $counts, 'facets' => $facets, 'chips' => $this->filterChips($tree, $facets), 'filterCount' => $this->filterCount($tree)];
             });
         } catch (QueryException $e) {
             report($e);
@@ -1303,7 +1452,9 @@ final class Index extends Component
         return view('admin::livewire.catalog.index', [
             'rows' => $read['rows'],
             'selected' => array_keys($read['picked'] ?? []),
-            'selectedStatus' => $read['picked'] ?? [],
+            'selectedStatus' => array_map(static fn (array $row): string => $row['status'], $read['picked'] ?? []),
+            'selectedHeld' => array_keys(array_filter($read['picked'] ?? [], static fn (array $row): bool => isset($read['holds'][$row['id']]))),
+            'holds' => $read['holds'] ?? [],
             'may' => $canManage ? ['update' => Gate::allows('update', Product::class), 'delete' => Gate::allows('delete', Product::class),
                 'restore' => Gate::allows('restore', Product::class), 'forceDelete' => Gate::allows('forceDelete', Product::class)] : [],
             'catDialog' => $dialog,
@@ -1327,9 +1478,11 @@ final class Index extends Component
             'canManage' => $canManage,
             'sortOn' => $sortOn,
             'sortIsDefault' => $sortOn === 'updated',
-            'colOptions' => $selling ? self::COL_OPTIONS : array_values(array_diff(self::COL_OPTIONS, ['price', 'stock'])),
+            'colOptions' => array_values(array_diff(self::COL_OPTIONS, $priced ? [] : ['price'], $selling ? [] : ['stock'])),
             'cardOptions' => count($locales) >= 2 ? self::CARD_OPTIONS : array_values(array_diff(self::CARD_OPTIONS, ['tr'])),
             'selling' => $selling,
+            'priced' => $priced,
+            'button' => app(CatalogMode::class)->buttonWords($locale),
             'locales' => $locales,
             'paths' => app(PathBuilder::class),
             // the website's address with the scheme this screen was opened on: a link without one opens under /admin
@@ -1368,19 +1521,25 @@ final class Index extends Component
     }
 
     /**
-     * The sorts this site offers: price and stock only where products are sold (a brochure site shows neither).
+     * The sorts this site offers: price where visitors see prices, stock where products are sold.
      *
      * @return list<string>
      */
     private function sortKeys(): array
     {
-        return $this->brochure() ? self::SORTS_ALWAYS : [...self::SORTS_ALWAYS, ...self::SORTS_SELLING];
+        return [...self::SORTS_ALWAYS, ...($this->priced() ? self::SORTS_PRICE : []), ...($this->brochure() ? [] : self::SORTS_STOCK)];
     }
 
-    /** Whether this site shows no price (read once per request: the sort checks ask for it again and again). */
+    /** Whether this site only presents its products (read once per request: the sort checks ask for it again and again). */
     private function brochure(): bool
     {
         return $this->brochure ??= app(CatalogMode::class)->isBrochure();
+    }
+
+    /** Whether visitors see prices on this site (read once per request, like the mode). */
+    private function priced(): bool
+    {
+        return $this->priced ??= app(CatalogMode::class)->showsPrice();
     }
 
     /** The sort in force. */
@@ -1402,13 +1561,14 @@ final class Index extends Component
         }
 
         // filters: only values this screen knows, once each; the categories are checked against the tree when it is read.
-        // A site with one language has no translation filter, a brochure site no stock or sale filter.
+        // A site with one language has no translation filter, a brochure site no stock filter, a site that
+        // shows no price no sale filter.
         $this->catF = array_values(array_unique(array_filter($this->catF, 'is_string')));
         $this->transF = count(app(SiteLocale::class)->enabled()) >= 2 ? self::known($this->transF, ProductListFilter::TRANS) : [];
         $this->tagF = self::known($this->tagF, ProductListFilter::TAGS);
         $selling = ! $this->brochure();
         $this->stockF = $selling ? self::known($this->stockF, ProductListFilter::STOCK) : [];
-        $this->saleF = $selling && in_array('on', $this->saleF, true) ? ['on'] : [];
+        $this->saleF = $this->priced() && in_array('on', $this->saleF, true) ? ['on'] : [];
         $this->moreF = array_filter(array_intersect_key($this->moreF, self::FILTERS), fn (mixed $open): bool => $open === true);
         $this->qF = array_map(fn (mixed $words): string => mb_substr(Cast::string($words), 0, 100), array_intersect_key($this->qF, self::FILTERS));
     }
@@ -1427,21 +1587,22 @@ final class Index extends Component
 
     /**
      * The ticked products that are still in what the screen shows (status group, filters and search):
-     * the selection is cut down to them, and their status is returned (ulid => status, in ticked order).
+     * the selection is cut down to them, and their id and status are returned (by ulid, in ticked order).
      * The bar's counts and every bulk action read this same set.
      *
-     * @return array<string, string>
+     * @return array<string, array{id: int, status: string}>
      */
     private function pruneSelection(ProductListQuery $list): array
     {
         if ($this->selected === []) {
             return [];
         }
-        $found = $list->filtered()->whereIn('products.ulid', $this->selected)->pluck('products.status', 'products.ulid')->all();
+        $found = $list->filtered()->whereIn('products.ulid', $this->selected)->get(['products.id', 'products.ulid', 'products.status'])->keyBy('ulid');
         $kept = [];
         foreach ($this->selected as $ulid) {
-            if (isset($found[$ulid])) {
-                $kept[$ulid] = Cast::string($found[$ulid]);
+            $row = $found->get($ulid);
+            if ($row instanceof Product) {
+                $kept[$ulid] = ['id' => Cast::int($row->id), 'status' => Cast::string($row->status)];
             }
         }
         $this->selected = array_keys($kept);
@@ -1499,7 +1660,7 @@ final class Index extends Component
      * @param  array{tags: array<string, int>, stock: array<string, int>, trans: array<string, int>, sale: int}|null  $values  null: the website is past the cap, the values carry no number
      * @return array<string, list<array{value: string, label: string, count?: int|string, depth?: int, active: bool}>>
      */
-    private function facets(CategoryTree $tree, ?array $values, bool $multilingual, bool $selling, int $cap): array
+    private function facets(CategoryTree $tree, ?array $values, bool $multilingual, bool $selling, bool $priced, int $cap): array
     {
         $count = fn (int $n): int|string => $n > $cap ? Cast::string(__('catalog.count_over')) : $n;
         $number = fn (int $n): array => $values === null ? [] : ['count' => $count($n)];
@@ -1520,6 +1681,8 @@ final class Index extends Component
             foreach (ProductListFilter::STOCK as $kind) {
                 $facets['stock'][] = ['value' => $kind, 'label' => __('catalog.stock_'.$kind), ...$number($values['stock'][$kind] ?? 0), 'active' => in_array($kind, $this->stockF, true)];
             }
+        }
+        if ($priced) {
             // offered only while some product is on sale, or the filter is on already; past the cap there are no numbers
             // to tell (finding out would walk the list), so it is always offered
             if ($values === null || $values['sale'] > 0 || $this->saleF !== []) {

@@ -95,24 +95,21 @@ function pprError(Connection $conn): ?string
     return $error;
 }
 
-/** An open order of customer 1, 110 000 ₫ for a service; its id. */
-function pprOrder(): int
+/** SQL that writes an open order of customer 1 for a service, 10 000 ₫ off it by promotion $promotion, and records the use. */
+function pprOrderSql(int $promotion, int $code): string
 {
     $item = (int) DB::table('billing_items')->insertGetId(['code' => 'ppr.'.Str::lower(Str::random(8)), 'kind' => 'service', 'recurrence' => 'monthly', 'scope' => 'site']);
-    $price = (int) DB::table('billing_item_prices')->insertGetId(['item_id' => $item, 'effective_from' => now(), 'price_vnd' => 100_000]);
+    $price = (int) DB::table('billing_item_prices')->insertGetId(['item_id' => $item, 'effective_from' => now(), 'price_vnd' => 110_000]);
+    [$ulid, $use, $order] = [(string) Str::ulid(), (string) Str::ulid(), Str::upper(Str::random(10))];
 
-    return DB::transaction(function () use ($item, $price): int {
-        $id = (int) DB::table('billing_checkouts')->insertGetId([
-            'ulid' => (string) Str::ulid(), 'code' => Str::upper(Str::random(10)), 'tenant_id' => 1, 'site_id' => 1, 'purpose' => 'service',
-            'net_vnd' => 100_000, 'vat_vnd' => 10_000, 'amount_vnd' => 110_000, 'pricing_version' => 1, 'status' => 'open', 'gateway' => 'self', 'expires_at' => now()->addDays(3),
-        ]);
-        DB::table('billing_checkout_lines')->insert([
-            'checkout_id' => $id, 'item_id' => $item, 'price_id' => $price, 'label' => 'Dịch vụ', 'quantity' => 1,
-            'unit_price_vnd' => 100_000, 'discount_vnd' => 0, 'net_vnd' => 100_000, 'tax_code' => 'vat', 'vat_rate_bp' => 1000,
-        ]);
-
-        return $id;
-    });
+    return <<<SQL
+        INSERT INTO billing_checkouts (ulid, code, tenant_id, site_id, purpose, net_vnd, vat_vnd, amount_vnd, pricing_version, status, gateway, expires_at)
+        VALUES ('{$ulid}', '{$order}', 1, 1, 'service', 100000, 10000, 110000, 1, 'open', 'self', now() + interval '3 days');
+        INSERT INTO billing_checkout_lines (checkout_id, item_id, price_id, label, quantity, unit_price_vnd, discount_vnd, promotion_discount_vnd, net_vnd, tax_code, vat_rate_bp)
+        SELECT c.id, {$item}, {$price}, 'Dịch vụ', 1, 110000, 10000, 10000, 100000, 'vat', 1000 FROM billing_checkouts c WHERE c.ulid = '{$ulid}';
+        INSERT INTO billing_promotion_redemptions (ulid, promotion_id, code_id, tenant_id, checkout_id, discount_vnd, offer)
+        SELECT '{$use}', {$promotion}, {$code}, 1, c.id, 10000, '{}' FROM billing_checkouts c WHERE c.ulid = '{$ulid}'
+        SQL;
 }
 
 it('makes a submission wait for a save under way, then refuses it: the terms are not the ones that were read', function (): void {
@@ -149,20 +146,16 @@ it('lets two orders record a use of one promotion and count it at the same momen
     $row = Promotion::query()->where('ulid', $ulid)->firstOrFail();
     app(SubmitPromotion::class)->handle($staff, $ulid, $row->updated_at);
     $code = (int) DB::table('billing_promotion_codes')->where('promotion_id', $row->id)->value('id');
-    $use = fn (int $order): string => sprintf(
-        "INSERT INTO billing_promotion_redemptions (ulid, promotion_id, code_id, tenant_id, checkout_id, discount_vnd, offer) VALUES ('%s', %d, %d, 1, %d, 10000, '{}')",
-        (string) Str::ulid(), $row->id, $code, $order,
-    );
     $count = "UPDATE billing_promotions SET used_count = used_count + 1, used_vnd = used_vnd + 10000 WHERE id = {$row->id} AND status = 'approved'";
-    [$first, $second] = [pprOrder(), pprOrder()];
+    [$first, $second] = [pprOrderSql($row->id, $code), pprOrderSql($row->id, $code)];
     $other = pprSession();
 
     DB::beginTransaction();
     try {
         DB::statement("set local lock_timeout = '10s'");
-        DB::statement($use($first));
+        DB::unprepared($first);
         // both hold the promotion for their use before either counts it
-        expect(pg_query($other, "BEGIN; SET LOCAL lock_timeout = '10s'; ".$use($second)))->toBeInstanceOf(Result::class)
+        expect(pg_query($other, "BEGIN; SET LOCAL lock_timeout = '10s'; ".$second))->toBeInstanceOf(Result::class)
             ->and(DB::update($count))->toBe(1)
             ->and(pg_send_query($other, "{$count}; COMMIT"))->toBeTrue();
         DB::statement(pprUntilWaitedFor());

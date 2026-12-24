@@ -1,7 +1,9 @@
 <?php
 
+use App\Modules\Admin\Support\Builder\ProductPicker;
 use App\Modules\Catalog\Components\ProductGridComponent;
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
@@ -11,6 +13,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Components\SectionProps;
 use App\Modules\Theme\Rendering\BlockRenderer;
+use App\Modules\Theme\Theming\StorefrontSettings;
 use Illuminate\Foundation\Vite;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -319,6 +322,18 @@ function sourceTitles(array $props): array
     return array_column($data['items'], 'title');
 }
 
+/**
+ * The keys the page builder marks as gone in a hand-picked grid.
+ *
+ * @return list<string>
+ */
+function sourceGone(array $keys): array
+{
+    $chosen = app(ProductPicker::class)->chosen([['type' => 'product_grid', 'props' => ['source' => 'picked', 'product_keys' => $keys]]], 'vi');
+
+    return array_keys(array_filter($chosen, fn (array $product): bool => $product['gone']));
+}
+
 describe('product source', function (): void {
     it('keeps the newest products as the default and when the source is unknown', function (): void {
         app(Tenancy::class)->enter(1, function (): void {
@@ -372,7 +387,7 @@ describe('product source', function (): void {
                 ->and(sourceTitles(['source' => 'picked']))->toBe([])
                 ->and(sourceTitles(['source' => 'picked', 'product_keys' => [(string) $a->id, 7, null, ['x']]]))->toBe([])
                 // the editor marks the same keys as gone
-                ->and(ProductGridComponent::goneKeys($keys))->toBe([(string) $draft->ulid, (string) $trashed->ulid, '01ARZ3NDEKTSV4RRFFQ69G5FAV']);
+                ->and(sourceGone($keys))->toEqualCanonicalizing([(string) $draft->ulid, (string) $trashed->ulid, '01ARZ3NDEKTSV4RRFFQ69G5FAV']);
         });
     });
 
@@ -401,7 +416,7 @@ describe('product source', function (): void {
                 ->and(sourceTitles(['source' => 'picked', 'product_keys' => [$b->ulid]]))->toBe([])
                 ->and(sourceTitles(['source' => 'category', 'taxonomy_key' => $categoryB->ulid]))->toBe([])
                 ->and(sourceTitles(['source' => 'latest']))->toBe(['Ấ rieng-a Ế'])
-                ->and(ProductGridComponent::goneKeys([$b->ulid]))->toBe([(string) $b->ulid]);
+                ->and(sourceGone([$b->ulid]))->toBe([(string) $b->ulid]);
         });
         app(Tenancy::class)->enter(2, fn () => expect(sourceTitles(['source' => 'picked', 'product_keys' => [$b->ulid]]))->toBe(['Ấ rieng-b Ế']));
     });
@@ -432,6 +447,8 @@ describe('product source', function (): void {
             $keys = array_map(fn (Product $product): string => $product->ulid, $made);
             $count = fn (array $props): int => countQueries(fn () => sourceTitles($props));
 
+            // The site's settings (does it hide what is sold out?) are read once per page, by its header already.
+            app(StorefrontSettings::class)->get(CatalogMode::GROUP, 'mode');
             // Products, translations, images, then the routes: no query per product, whatever the source.
             expect($count([]))->toBe(4)
                 ->and($count(['source' => 'category', 'taxonomy_key' => $cat->ulid]))->toBe(4)

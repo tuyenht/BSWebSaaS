@@ -7,6 +7,7 @@ namespace App\Modules\Rbac\Support;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Rbac\Events\PlatformStaffJoined;
 use App\Modules\Rbac\Exceptions\PlatformStaffRejectedException;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Shared\Support\Cast;
@@ -138,13 +139,13 @@ final readonly class PlatformStaffRoster
     /**
      * One person belongs to the platform's staff or to websites, never to both. Whoever is about to
      * give $person a role of either kind takes this lock first, then reads the other kind again: the
-     * second of two grants made at the same moment waits for the first and sees it. Held to the end
-     * of the open transaction.
+     * second of two grants made at the same moment waits for the first and sees it. Whoever takes a
+     * website's role away takes it too, before the role row. Held to the end of the open transaction.
      *
      * So that two roads never wait on each other in a circle, each takes the person after its wider
      * locks (the staff lock; or a website's: its first owner, its category tree, its invitations) and
-     * before that person's category limits, which their new roles may clear. A change to several members
-     * takes them by name then id, the same order on every website.
+     * before that person's role rows, then their category limits, which the change of roles may clear.
+     * A change to several members takes them by id, as the locks on several members' category limits are.
      */
     public function lockPerson(User $person): void
     {
@@ -202,6 +203,9 @@ final readonly class PlatformStaffRoster
             'auditable_id' => $person->getKey(),
             'meta' => ['email' => $person->email, 'from' => $from, 'role' => 'super_admin', 'via' => 'console'],
         ]);
+        if ($from === null) {
+            event(new PlatformStaffJoined($person));   // delivered after the commit
+        }
 
         return true;
     }

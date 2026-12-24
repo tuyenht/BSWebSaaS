@@ -10,6 +10,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Support\DisplayDate;
 use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
@@ -100,6 +101,9 @@ final readonly class PostDetail
      */
     public function siblings(Entry $post, Taxonomy $category, string $locale, bool $withDates, bool $withRecent = false): array
     {
+        if (app(HiddenSections::class)->hidesPostsOf($category->id)) {
+            return ['previous' => null, 'next' => null, 'related' => [], 'recent' => []];   // the preview of a hidden post
+        }
         // One read for all three: the related posts, then (when the post has a publish time) the
         // one just older and the one just newer, each part ordered and limited on its own, in the order
         // of the posts list index walked backward (forward for the newer one).

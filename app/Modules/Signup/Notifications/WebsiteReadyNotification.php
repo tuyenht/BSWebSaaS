@@ -6,7 +6,8 @@ namespace App\Modules\Signup\Notifications;
 
 use App\Modules\Admin\Notifications\Concerns\PlatformOutboxMail;
 use App\Modules\Shared\Support\Cast;
-use App\Modules\Signup\Support\MailSafeText;
+use App\Modules\Shared\Support\MailSafeText;
+use App\Modules\Shared\Support\PlatformBrand;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -57,7 +58,7 @@ final class WebsiteReadyNotification extends Notification implements ShouldBeEnc
 
         $name = MailSafeText::of($this->name);
         $site = MailSafeText::of($this->siteName, 120);
-        $brand = Cast::string(config('admin.brand.name'));
+        $brand = app(PlatformBrand::class)->name();
 
         return (new MailMessage)
             ->subject(__('signup.ready_mail.subject', ['brand' => $brand]))

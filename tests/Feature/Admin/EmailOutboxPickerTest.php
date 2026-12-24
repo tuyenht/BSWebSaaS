@@ -168,12 +168,12 @@ it('explains under each outbox which mails leave from it, and that account mails
         ->and($text('microsoft'))->toContain($accounts)
         ->and($text('other'))->toContain($accounts)
         ->and($text('platform'))->toContain('Khách bấm Trả lời thư của website sẽ về lienhe@an-vinh.test.')
-        ->toContain('gửi tiếp hôm sau')
+        ->toContain('gửi tiếp hôm sau')->toContain('Riêng thư xác nhận gửi cho khách vừa gửi biểu mẫu thì bỏ qua, không gửi lại sau.')
         ->not->toContain($accounts)->not->toContain('Lời mời thành viên vẫn được gửi.');
 
     DB::connection('pgsql_admin')->table('site_features')->insert(['site_id' => 1, 'feature_key' => 'mail.platform_daily', 'value' => '0', 'created_at' => now(), 'updated_at' => now()]);
     app()->forgetScopedInstances();
-    expect($text('platform'))->toContain('Hạn mức đang là 0: thư thường được giữ lại, chưa gửi.')->toContain('Lời mời thành viên vẫn được gửi.')
+    expect($text('platform'))->toContain('Hạn mức đang là 0: thư thường được giữ lại, chưa gửi.')->toContain('Lời mời thành viên vẫn được gửi. Riêng thư xác nhận gửi cho khách vừa gửi biểu mẫu thì bỏ qua, không gửi lại sau.')
         ->not->toContain('gửi tiếp hôm sau');
     app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($admin)->test(EmailSettings::class)
         ->assertSee('Hạn mức 0 thư/ngày')->assertDontSee('Còn 0 thư hôm nay'));

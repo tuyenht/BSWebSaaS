@@ -7,6 +7,7 @@ namespace App\Modules\Cms\Console;
 use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Cms\Navigation\MenuRules;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\SitesFailed;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Console\Command;
 
@@ -21,7 +22,7 @@ use Illuminate\Console\Command;
  * touched, and none sits under a trashed one: a delete takes the whole branch, adding or moving an
  * item under a trashed one is refused, and a restore whose parent is in the trash goes to the top
  * level. Should one be there anyway, it moves to the top level through the parent foreign key
- * (SET NULL); it does not disappear.
+ * (SET NULL); it does not disappear. A website whose purge failed keeps its trash for the next run.
  */
 final class PurgeTrashedMenuItems extends Command
 {
@@ -38,21 +39,39 @@ final class PurgeTrashedMenuItems extends Command
         $cutoff = now()->subDays(MenuRules::TRASH_DAYS);
         $purged = 0;
 
-        $tenancy->eachSite(function (int $siteId) use ($cutoff, &$purged): void {
+        $failure = null;
+
+        $purge = function (int $siteId) use ($cutoff): int {
             $stale = MenuItem::onlyTrashed()->where('deleted_at', '<', $cutoff)->pluck('menu_id', 'id')->all();
             if ($stale === []) {
-                return;
+                return 0;
             }
 
             $menuIds = array_values(array_unique(array_map(static fn (mixed $id): int => Cast::int($id), $stale)));
             $ids = $this->withTrashedBranches(array_map(static fn (mixed $id): int => Cast::int($id), array_keys($stale)), $menuIds);
+            $gone = 0;
             foreach (array_chunk($ids, self::CHUNK) as $chunk) {
                 // forceDelete() skips the model's scopes, hence the explicit site and trash conditions.
-                $purged += Cast::int(MenuItem::query()->where('site_id', $siteId)->whereNotNull('deleted_at')->whereKey($chunk)->forceDelete());
+                $gone += Cast::int(MenuItem::query()->where('site_id', $siteId)->whereNotNull('deleted_at')->whereKey($chunk)->forceDelete());
             }
-        });
+
+            return $gone;
+        };
+
+        try {
+            $tenancy->eachSite($purge, kept: static function (int $gone) use (&$purged): void {
+                $purged += $gone;
+            });
+        } catch (SitesFailed $failure) {
+            // told below, after what was purged
+        }
 
         $this->info("Purged {$purged} menu item(s) left in the trash over ".MenuRules::TRASH_DAYS.' day(s).');
+        if ($failure !== null) {
+            $this->error($failure->getMessage());
+
+            return self::FAILURE;
+        }
 
         return self::SUCCESS;
     }

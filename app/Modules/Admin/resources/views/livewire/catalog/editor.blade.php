@@ -3,7 +3,7 @@
      narrow editor, the phone's one bar), then the cards in the board's order. Main column: Thông tin sản
      phẩm (name; slug and summary in the "Thêm tùy chọn" group), Ảnh sản phẩm, Giá & tồn kho (the
      price; in the group the stock and the sale with its start and end; folded behind a note while the
-     website only presents its products), Mô tả, the shared "Hiện thế nào trên Google" card, the "Thêm
+     website shows visitors no price), Mô tả, the shared "Hiện thế nào trên Google" card, the "Thêm
      tùy chọn" button. Side column: Đăng (status, first publication, last save, what visitors see),
      then in the group Chuyên mục and Mã & nhãn (SKU, «Nổi bật», «Bán chạy»). The group stays open or
      closed per browser (localStorage 'bs-editor'), and opens (with the price card) when a field in it
@@ -44,7 +44,6 @@
     $moneyBox = 'flex min-w-0 items-center rounded-md border border-border-input bg-surface-muted focus-within:border-primary-text has-aria-invalid:border-danger-text';
     $fold = 'flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-border bg-surface-muted px-3 py-2.5 text-small text-text';
     $subLabel = 'mb-1.5 block text-small font-medium text-text-strong';
-    $stockWords = ['none' => __('catalog.ed.stock_hint_none'), 'out' => __('catalog.ed.stock_hint_out'), 'in' => __('catalog.ed.stock_hint_in')];
     $stockKind = static fn (?string $typed): string => ($digits = preg_replace('/\D/', '', (string) $typed)) === '' ? 'none' : ((int) $digits === 0 ? 'out' : 'in');
     // the product's own fields: changed by who may manage it, in the website's default language only
     $editShared = $canEdit && ! $sharedLock;
@@ -66,6 +65,9 @@
                 <x-bs-admin::list.menu-item icon="ri-draft" wire:click="toDraft" wire:loading.attr="disabled" wire:target="save,publish,publishDraft,unpublish,toDraft">{{ __('catalog.ed.menu_to_draft') }}</x-bs-admin::list.menu-item>
                 <span class="list-mwhy">{{ __($status === 'published' ? 'catalog.ed.menu_to_draft_hint_live' : 'catalog.ed.menu_to_draft_hint_archived') }}</span>
             </x-slot:menu>
+        @endif
+        @if ($presence !== null)
+            @include('admin::partials.edit-presence-strip')
         @endif
         @unless ($canEdit)
             <div class="flex items-start gap-2.5 rounded-md border border-[color-mix(in_srgb,var(--color-primary-text)_26%,var(--color-surface))] bg-[color-mix(in_srgb,var(--color-primary-text)_7%,var(--color-surface))] px-3.5 py-3 text-body text-text-strong" role="note" data-state="readonly">
@@ -358,7 +360,7 @@
                 </section>
 
                 {{-- Giá & tồn kho (board 09): the price; in the group the stock and the sale. A website that only
-                     presents its products folds the card behind a note (the amounts are kept); a field to fix
+                     shows visitors no price folds the card behind a note (the amounts are kept); a field to fix
                      inside it opens it. Two columns while the card is wide enough. --}}
                 <section class="@container rounded-md border border-border bg-surface shadow-card" aria-labelledby="ped-h-price" x-data="{ priceOpen: false }">
                     <div class="{{ $cardHead }}">
@@ -368,7 +370,7 @@
                         @endif
                     </div>
                     <div class="flex flex-col gap-4 p-4">
-                        @unless ($selling)
+                        @unless ($priced)
                             <div class="{{ $fold }}" x-show="! priceOpen">
                                 <x-bs-admin::icon name="ri-presentation" class="size-[min(24px,calc(1.125rem+var(--user-text-boost)))] shrink-0 text-primary-text" />
                                 <span class="min-w-0 flex-[1_1_16rem]">{{ __('catalog.ed.fold_note') }} {{ $priceCard['keep'] }}</span>
@@ -382,8 +384,8 @@
                                 </x-bs-admin::button>
                             </div>
                         @endunless
-                        <div id="catalog-price-fields" class="flex flex-col gap-4" @unless ($selling) x-show="priceOpen" x-cloak @endunless>
-                            @unless ($selling)
+                        <div id="catalog-price-fields" class="flex flex-col gap-4" @unless ($priced) x-show="priceOpen" x-cloak @endunless>
+                            @unless ($priced)
                                 <div class="{{ $fold }}">
                                     <x-bs-admin::icon name="ri-presentation" class="size-[min(24px,calc(1.125rem+var(--user-text-boost)))] shrink-0 text-primary-text" />
                                     <span class="min-w-0 flex-[1_1_16rem]">{{ __('catalog.ed.fold_intro') }}</span>

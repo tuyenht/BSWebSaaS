@@ -161,6 +161,8 @@ final class TextTranslationAgent implements Agent, HasProviderOptions, HasStruct
         $page = match ($context->kind) {
             'post' => 'post',
             'product' => 'product',
+            'picture' => 'picture',
+            'category' => 'category',
             default => 'page',
         };
         $lines = [];

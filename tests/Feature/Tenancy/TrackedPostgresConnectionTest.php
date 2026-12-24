@@ -78,3 +78,32 @@ it('does not count savepoints, their rollback, or commits', function (): void {
     $connection->transaction(fn () => null);
     expect($connection->failedStatements())->toBe($before);
 });
+
+it('ends a transaction the database still holds though Laravel counts none, and no other', function (): void {
+    $connection = trackedConnection();
+    expect($connection->endUncounted())->toBeNull();
+
+    // one Laravel counts is Laravel's to end
+    $connection->transaction(fn () => expect($connection->endUncounted())->toBeNull()
+        ->and($connection->getPdo()->inTransaction())->toBeTrue());
+
+    $connection->getPdo()->beginTransaction();
+    $connection->select('select 1');
+    expect($connection->endUncounted())->toBeTrue()
+        ->and($connection->getPdo()->inTransaction())->toBeFalse()
+        ->and($connection->endUncounted())->toBeNull();
+});
+
+it('says so when the database refuses to end the transaction left open', function (): void {
+    $connection = trackedConnection();
+    $connection->getPdo()->beginTransaction();
+    try {
+        // the server goes away before the ROLLBACK
+        $pid = $connection->scalar('select pg_backend_pid()');
+        DB::connection('pgsql_admin')->select('select pg_terminate_backend(?, 5000)', [$pid]);
+
+        expect($connection->endUncounted())->toBeFalse();
+    } finally {
+        $connection->reconnect();
+    }
+});

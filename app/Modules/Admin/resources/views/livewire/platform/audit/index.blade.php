@@ -64,6 +64,9 @@
 
     $site = fn ($row): string => $row->site_id === null ? __('admin.audit.no_site') : ($siteNames[$row->site_id] ?? '—');
     $cell = 'min-w-0 shrink-0 [overflow-wrap:anywhere]';
+    // the card's facts, a dot between two of them: it hangs in the gap before its piece, so one that would
+    // open a line falls outside the line and is clipped away (as .list-line does)
+    $dot = "@max-[47.9375rem]:relative @max-[47.9375rem]:before:absolute @max-[47.9375rem]:before:content-['·'] @max-[47.9375rem]:before:-start-[calc(0.5em+0.5rem)] @max-[47.9375rem]:before:w-[0.5em] @max-[47.9375rem]:before:text-center";
     $exportWhy = match ($exportLock) {
         'support' => __('admin.support.locked'),
         'empty' => __('admin.audit.export_empty'),
@@ -164,8 +167,8 @@
                                     <span class="block text-small text-text-muted [overflow-wrap:anywhere] @max-[47.9375rem]:hidden">{{ $target }}</span>
                                 @endif
                             </span>
-                            <span class="contents @max-[47.9375rem]:order-3 @max-[47.9375rem]:flex @max-[47.9375rem]:basis-full @max-[47.9375rem]:flex-wrap @max-[47.9375rem]:items-center @max-[47.9375rem]:gap-x-1.5 @max-[47.9375rem]:text-small @max-[47.9375rem]:text-text-muted">
-                                <span class="{{ $cell }} w-57.5 @max-[73.75rem]:w-50 @max-[47.9375rem]:w-auto @max-[47.9375rem]:max-w-full @max-[47.9375rem]:shrink">
+                            <span class="contents @max-[47.9375rem]:order-3 @max-[47.9375rem]:flex @max-[47.9375rem]:basis-full @max-[47.9375rem]:flex-wrap @max-[47.9375rem]:items-center @max-[47.9375rem]:gap-x-[calc(0.5em+1rem)] @max-[47.9375rem]:text-small @max-[47.9375rem]:text-text-muted @max-[47.9375rem]:[clip-path:inset(-100vh_-100vw_-100vh_-0.5rem)]">
+                                <span class="{{ $cell }} {{ $dot }} w-57.5 @max-[73.75rem]:w-50 @max-[47.9375rem]:w-auto @max-[47.9375rem]:max-w-full @max-[47.9375rem]:shrink">
                                     <span class="inline-flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-1">
                                         @if ($entries->isSupport($row))
                                             <x-bs-admin::badge color="warning" soft pill><x-bs-admin::icon name="ri-user-shared" class="size-3.5" />{{ __('admin.audit.support_badge') }}</x-bs-admin::badge>
@@ -174,11 +177,9 @@
                                     </span>
                                 </span>
                                 @unless ($onSite)
-                                    <span aria-hidden="true" class="hidden @max-[47.9375rem]:inline">·</span>
-                                    <span class="{{ $cell }} w-42.5 @max-[47.9375rem]:w-auto @max-[47.9375rem]:max-w-full @max-[47.9375rem]:shrink">{{ $site($row) }}</span>
+                                    <span class="{{ $cell }} {{ $dot }} w-42.5 @max-[47.9375rem]:w-auto @max-[47.9375rem]:max-w-full @max-[47.9375rem]:shrink">{{ $site($row) }}</span>
                                 @endunless
-                                <span aria-hidden="true" class="hidden @max-[47.9375rem]:inline">·</span>
-                                <span class="{{ $cell }} hidden w-37.5 @min-[73.8125rem]:block @max-[47.9375rem]:block @max-[47.9375rem]:w-auto @max-[47.9375rem]:max-w-full @max-[47.9375rem]:shrink">{{ $entries->ip($row) ?? '—' }} · {{ $entries->device($row) }}</span>
+                                <span class="{{ $cell }} {{ $dot }} hidden w-37.5 @min-[73.8125rem]:block @max-[47.9375rem]:block @max-[47.9375rem]:w-auto @max-[47.9375rem]:max-w-full @max-[47.9375rem]:shrink">{{ str_replace(' ·', "\u{A0}·", ($entries->ip($row) ?? '—').' · '.$entries->device($row)) }}</span>
                             </span>
                             <span class="sr-only">{{ __('admin.audit.open_row') }}</span>
                             <x-bs-admin::icon name="chevron-right" class="size-5 shrink-0 text-text-muted @max-[47.9375rem]:hidden" />
@@ -225,7 +226,7 @@
             @if ($staff !== null)
                 <div role="note" class="flex items-start gap-2 rounded bg-warning-soft px-3.5 py-3 text-warning-text">
                     <x-bs-admin::icon name="ri-user-shared" class="mt-0.5 size-5 shrink-0" />
-                    <span class="min-w-0 [overflow-wrap:anywhere]">{{ __('admin.audit.support_note', ['staff' => $staff, 'brand' => (string) config('admin.brand.name'), 'member' => $entries->member($openRow)]) }}@if ($reason !== null) {{ __('admin.audit.support_reason', ['reason' => $reason]) }}@endif</span>
+                    <span class="min-w-0 [overflow-wrap:anywhere]">{{ __('admin.audit.support_note', ['staff' => $staff, 'brand' => app(\App\Modules\Shared\Support\PlatformBrand::class)->name(), 'member' => $entries->member($openRow)]) }}@if ($reason !== null) {{ __('admin.audit.support_reason', ['reason' => $reason]) }}@endif</span>
                 </div>
             @endif
             <dl class="m-0 grid grid-cols-[minmax(0,8.125rem)_minmax(0,1fr)] gap-x-4 gap-y-2 @max-[25rem]:grid-cols-1 @max-[25rem]:gap-y-0.5">

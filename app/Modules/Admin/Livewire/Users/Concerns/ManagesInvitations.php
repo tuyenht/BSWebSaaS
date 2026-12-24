@@ -110,7 +110,7 @@ trait ManagesInvitations
     /** "Hủy lời mời…": ask first — the link stops working at once and cannot be brought back. */
     public function askRevoke(string $ulid): void
     {
-        $this->ensureInviter();
+        $this->ensureInviter(cleanUp: true);
         if ($this->refusedLocked()) {
             return;
         }
@@ -130,7 +130,7 @@ trait ManagesInvitations
 
     public function confirmRevoke(): void
     {
-        $this->ensureInviter();
+        $this->ensureInviter(cleanUp: true);
         $ulid = $this->revokeFor;
         $this->cancelRevoke();
         if ($this->refusedLocked()) {
@@ -152,6 +152,7 @@ trait ManagesInvitations
             return;
         }
         $this->say(__('admin.members.inv_revoked', ['email' => $invitation->email]));
+        $this->focusCleanUp();
     }
 
     /** "Mời lại" on a withdrawn invitation: the invite dialog, filled with its address, the roles you may grant, its message and its category limits. */
@@ -227,9 +228,9 @@ trait ManagesInvitations
     }
 
     /** The invitation write methods: the member may manage members AND send invitations. */
-    private function ensureInviter(): void
+    private function ensureInviter(bool $cleanUp = false): void
     {
-        $this->ensureOpen();
+        $this->ensureOpen($cleanUp);
         abort_unless($this->mayInvite(), 403);
     }
 

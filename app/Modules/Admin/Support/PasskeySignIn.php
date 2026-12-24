@@ -23,6 +23,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
  *   lock is on record;
  * - on success (SignInFinish): the count is cleared, the session id renewed, and `auth.login.succeeded` is
  *   recorded with factor `passkey` (and the Google/Facebook provider when that was step one);
+ * - the passkey may replace the password from then on (PasskeyService::verify());
  * - every refusal reads the same, except a passkey no member holds on this host (Unknown), which
  *   the browser may be told to forget; that try is counted like any other.
  *

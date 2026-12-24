@@ -9,6 +9,7 @@ use App\Modules\Catalog\Models\Product;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ConcurrencyError;
 use App\Modules\Tenancy\Context\DueSites;
+use App\Modules\Tenancy\Context\SitesFailed;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Console\Command;
 use Throwable;
@@ -16,9 +17,10 @@ use Throwable;
 /**
  * Takes off the website the live products whose end time («Gỡ khỏi website lúc», expires_at) has
  * come, through UnpublishExpiredProduct. The same shape as entries:unpublish-due: only
- * the websites that have one (DueSites), per site inside Tenancy::enter, every minute (the product page already answers 404 from that moment, ProductPage),
+ * the websites that have one (DueSites), per site through Tenancy::eachSite, every minute (the product page already answers 404 from that moment, ProductPage),
  * due rows found by a partial index on (site_id, expires_at). One product that fails is reported and
- * stays due; a lock conflict leaves that site for the next run.
+ * stays due; a lock conflict leaves that site for the next run; any other fault of a site is reported with
+ * its id and ends the run with a failure code, after the sites that follow.
  */
 final class UnpublishDueProducts extends Command
 {
@@ -35,30 +37,47 @@ final class UnpublishDueProducts extends Command
         $done = 0;
         $failed = 0;
         $deferred = 0;
+        $failure = null;
 
-        foreach ($dueSites->ids(DueSites::PRODUCTS_UNPUBLISH, now()) as $siteId) {
-            $after = 0;
-            do {
-                try {
-                    // one short transaction per batch, counted once it commits (see the entries sweep)
-                    [$batchDone, $batchFailed, $after, $more] = $tenancy->enter($siteId, fn (): array => $this->sweepBatch($unpublisher, $after, $size));
-                } catch (Throwable $e) {
-                    if (! ConcurrencyError::is($e)) {
-                        throw $e;
-                    }
+        /** @var array<int, int> $after site id => the last due row its batches have read */
+        $after = [];
 
-                    report($e);
-                    $deferred++;
+        $sweep = function (int $siteId) use ($unpublisher, $size, &$after): array {
+            return $this->sweepBatch($unpublisher, $after[$siteId] ?? 0, $size);
+        };
 
-                    continue 2;
-                }
+        // a lock conflict is momentary: told, and the site stays due for the next run
+        $putOff = static function (Throwable $e) use (&$deferred): bool {
+            if (! ConcurrencyError::is($e)) {
+                return false;
+            }
 
+            report($e);
+            $deferred++;
+
+            return true;
+        };
+
+        try {
+            // one short transaction per batch, counted once it commits (see the entries sweep)
+            $tenancy->eachSite($sweep, kept: static function (array $batch, int $siteId) use (&$done, &$failed, &$after): bool {
+                [$batchDone, $batchFailed, $after[$siteId], $more] = $batch;
                 $done += $batchDone;
                 $failed += $batchFailed;
-            } while ($more);
+
+                return $more;
+            }, siteIds: $dueSites->ids(DueSites::PRODUCTS_UNPUBLISH, now()), putOff: $putOff);
+        } catch (SitesFailed $failure) {
+            // told below, after what was taken down
         }
 
         $this->info("Took {$done} product(s) off the website at their end time, {$failed} failed, {$deferred} site(s) left for the next run after a lock conflict.");
+
+        if ($failure !== null) {
+            $this->error($failure->getMessage());
+
+            return self::FAILURE;
+        }
 
         return self::SUCCESS;
     }

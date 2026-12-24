@@ -17,7 +17,7 @@
     {{-- a Trash row: Xóa vĩnh viễn, asked first --}}
     @case('destroy')
         <x-bs-admin::list.menu-item icon="ri-delete-bin" danger
-            x-on:click="$bsConfirm({ icon: 'trash-danger', text: {{ $Js::from(__('entries.force_delete_confirm', ['noun' => __('entries.noun_'.$type)])) }}, confirm: {{ $Js::from(__('entries.action_destroy')) }}, cancel: {{ $Js::from(__('admin.cancel')) }} }).then(ok => ok && $wire.forceDelete({{ $Js::from($v['u']) }}))">{{ __('entries.action_destroy') }}</x-bs-admin::list.menu-item>
+            x-on:click="$bsConfirm({ icon: 'trash-danger', text: {{ $Js::from(__('entries.force_delete_confirm', ['noun' => $noun])) }}, confirm: {{ $Js::from(__('entries.action_destroy')) }}, cancel: {{ $Js::from(__('admin.cancel')) }} }).then(ok => ok && $wire.forceDelete({{ $Js::from($v['u']) }}))">{{ __('entries.action_destroy') }}</x-bs-admin::list.menu-item>
         @break
     {{-- outside the member's limits: every item locked, with the reason --}}
     @case('oQuick')
@@ -109,7 +109,7 @@
         @break
     {{-- «Hủy hẹn giờ», asked first: back to a draft, never published at that time --}}
     @case('unsched')
-        <button type="button" role="menuitem" data-unsched x-on:click="$bsConfirm({ icon: 'warning', title: {{ $Js::from(__('entries.unsched_title')) }}, text: {{ $Js::from(__('entries.unsched_text', ['noun' => __('entries.noun_'.$type), 'time' => $v['wt'], 'date' => $v['wd'], 'step' => __('entries.status_draft')])) }}, confirm: {{ $Js::from(__('entries.unsched')) }}, cancel: {{ $Js::from(__('entries.unsched_keep')) }} }).then(ok => { window.bsListFocus?.expect({{ $Js::from($v['u']) }}, 'st', ! ok); ok && $wire.unschedule({{ $Js::from($v['u']) }}) })" class="list-mi rounded">
+        <button type="button" role="menuitem" data-unsched x-on:click="$bsConfirm({ icon: 'warning', title: {{ $Js::from(__('entries.unsched_title')) }}, text: {{ $Js::from(__('entries.unsched_text', ['noun' => $noun, 'time' => $v['wt'], 'date' => $v['wd'], 'step' => __('entries.status_draft')])) }}, confirm: {{ $Js::from(__('entries.unsched')) }}, cancel: {{ $Js::from(__('entries.unsched_keep')) }} }).then(ok => { window.bsListFocus?.expect({{ $Js::from($v['u']) }}, 'st', ! ok); ok && $wire.unschedule({{ $Js::from($v['u']) }}) })" class="list-mi rounded">
             <x-bs-admin::status-pill dot status="scheduled" /><span class="min-w-0 [overflow-wrap:anywhere]">{{ __('entries.unsched') }}</span>
         </button>
         @break
@@ -125,7 +125,7 @@
         @break
     {{-- «Hẹn giờ đăng»: the dialog (one for the list) opens on tomorrow 08:00 of the website's clock --}}
     @case('sched')
-        <button type="button" role="menuitem" data-sched x-on:click="$dispatch('entries-sched', {{ $Js::from(['ulid' => $v['u'], 'for' => __('entries.sched_for', ['title' => $v['t']]), 'hint' => __('entries.sched_hint', ['noun' => __('entries.noun_'.$type)]), 'value' => $schedDefault]) }})" class="list-mi rounded">
+        <button type="button" role="menuitem" data-sched x-on:click="$dispatch('entries-sched', {{ $Js::from(['ulid' => $v['u'], 'for' => __('entries.sched_for', ['title' => $v['t']]), 'hint' => __('entries.sched_hint', ['noun' => $noun]), 'value' => $schedDefault]) }})" class="list-mi rounded">
             <x-bs-admin::status-pill dot status="scheduled" /><span class="min-w-0 [overflow-wrap:anywhere]">{{ __('entries.sched_title') }}</span>
         </button>
         @break

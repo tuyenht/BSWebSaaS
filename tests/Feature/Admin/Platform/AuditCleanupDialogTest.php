@@ -283,7 +283,7 @@ it('tells an account without a password to set one', function (): void {
 
     acdConfirming($actor->fresh() ?? $actor, acdMonth(-13))
         ->call('purge', 'anything')
-        ->assertSee('Tài khoản của bạn chưa có mật khẩu. Hãy đặt mật khẩu trong phần Cài đặt rồi thử lại.');
+        ->assertSee('Tài khoản của bạn chưa có mật khẩu nên chưa xóa được nhật ký.')->assertSee('Quên mật khẩu');
     expect(acdExists(acdMonth(-13)))->toBeTrue();
 });
 

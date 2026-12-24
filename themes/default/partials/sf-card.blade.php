@@ -13,8 +13,8 @@
     (photo left, title right; the excerpt of news, the tag and the footers are hidden there).
     A card without a photo keeps its frame: the soft brand tint with a picture glyph in it.
     `featured` (news only): the wide first card of a news list, with its "featured" mark.
-    `short` (news only, a block with the display group): the short card, its date, the title and "read more", with
-    no category chip and no excerpt, as the design draws it; the chip and the excerpt are a list page's.
+    `showCategory` / `showExcerpt` (a block's news card only, ListDisplay::newsCard): false leaves out the category
+    chip or the excerpt. Without both it is the short card of the design: its date, the title and "read more".
 --}}
 @php
     $sfKind = in_array($kind ?? 'news', ['icon', 'product', 'product-overlay', 'project', 'news', 'job'], true) ? $kind : 'news';
@@ -27,7 +27,9 @@
     $sfFrame = in_array($sfKind, ['product', 'product-overlay'], true) ? '4x3' : '8x5';
     $sfList = (bool) ($list ?? false);
     $sfFeatured = (bool) ($featured ?? false) && $sfKind === 'news';
-    $sfShort = (bool) ($short ?? false) && $sfKind === 'news' && ! $sfList && ! $sfFeatured;
+    $sfInBlock = $sfKind === 'news' && ! $sfList && ! $sfFeatured;
+    $sfNoChip = $sfInBlock && ! ($showCategory ?? true);
+    $sfNoExcerpt = $sfInBlock && ! ($showExcerpt ?? true);
     $sfClass = 'sf-card sf-card--'.$sfKind
         .($sfList ? ' sf-card--list' : '')
         .($sfFeatured ? ' sf-card--featured' : ($sfList && in_array($sfKind, ['news', 'project'], true) ? ' sf-card--row' : ''));
@@ -88,6 +90,9 @@
             <p class="sf-card__label">{{ $sfLabel }}</p>
 @endif
             <{{ $sfLevel }} class="sf-card__title">@if ($sfUrl !== null)<a class="sf-card__link" href="{{ $sfUrl }}">{{ $sfTitle }}</a>@else{{ $sfTitle }}@endif</{{ $sfLevel }}>
+@if (! empty($card['offer']))
+@include('theme::partials.sf-offer', ['offer' => $card['offer'], 'base' => 'sf-card__'])
+@endif
         </div>
     </div>
 @else
@@ -104,9 +109,9 @@
 @endif
     </div>
     <div class="sf-card__body">
-@if ($sfKind === 'news' && (($sfLabel !== '' && ! $sfShort) || ($card['date'] ?? '') !== ''))
-        <div class="sf-card__meta{{ $sfShort ? ' sf-card__meta--plain' : '' }}">
-@if ($sfLabel !== '' && ! $sfShort)
+@if ($sfKind === 'news' && (($sfLabel !== '' && ! $sfNoChip) || ($card['date'] ?? '') !== ''))
+        <div class="sf-card__meta{{ $sfNoChip ? ' sf-card__meta--plain' : '' }}">
+@if ($sfLabel !== '' && ! $sfNoChip)
             <span class="sf-card__chip">{{ $sfLabel }}</span>
 @endif
 @if (($card['date'] ?? '') !== '')
@@ -120,7 +125,10 @@
         <p class="sf-card__label">{{ $sfLabel }}</p>
 @endif
         <{{ $sfLevel }} class="sf-card__title">@if ($sfUrl !== null)<a class="sf-card__link" href="{{ $sfUrl }}">{{ $sfTitle }}</a>@else{{ $sfTitle }}@endif</{{ $sfLevel }}>
-@if ($sfKind !== 'product' && $sfExcerpt !== '' && ! $sfShort)
+@if ($sfKind === 'product' && ! empty($card['offer']))
+@include('theme::partials.sf-offer', ['offer' => $card['offer'], 'base' => 'sf-card__'])
+@endif
+@if ($sfKind !== 'product' && $sfExcerpt !== '' && ! $sfNoExcerpt)
         <p class="sf-card__text{{ $sfList && $sfKind === 'news' ? ' sf-card__row-hide' : '' }}">{{ $sfExcerpt }}</p>
 @endif
 @if ($sfKind === 'news' && $sfUrl !== null)

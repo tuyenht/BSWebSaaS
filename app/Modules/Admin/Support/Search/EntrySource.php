@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support\Search;
 
 use App\Modules\Admin\Support\Entries\SectionBranch;
+use App\Modules\Admin\Support\LangName;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\WordRange;
@@ -429,7 +430,7 @@ final readonly class EntrySource implements SearchSource
                 'editable' => ($row['editable'] ?? false) === true,
                 'status' => Cast::string($row['status'] ?? ''),
                 'langs' => $langs,
-                'meta' => [$slug, implode(' ', array_map(strtoupper(...), $langs)), Cast::string($row['author'] ?? '')],
+                'meta' => [$slug, implode(', ', array_map(LangName::short(...), $langs)), Cast::string($row['author'] ?? '')],
                 'cursor' => (new SearchCursor($walk ? 0 : Cast::int($row['weight'] ?? 0), Cast::int($row['us'] ?? 0), $ulid))->encode(),
             ];
         }
