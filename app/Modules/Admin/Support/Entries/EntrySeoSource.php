@@ -9,6 +9,7 @@ use App\Modules\Cms\Support\BlockLayoutTranslation;
 use App\Modules\Shared\Ai\SeoSource;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlainText;
+use App\Modules\Theme\Components\HiddenBlocks;
 
 /**
  * The text of a post or page as the AI reads it to suggest its Google title and description: title,
@@ -16,7 +17,8 @@ use App\Modules\Shared\Support\PlainText;
  * (AiWordQuota::words, so text without spaces is bounded too), all plain text. It reads the blocks it is
  * given — the editor's form as it stands, saved or not — and nothing from the database: the text props of
  * each block (BlockLayoutTranslation::segments), formatted text line by line (EntryBodyLines::htmlLines).
- * A shared block's own text is not in the form, so it is not sent. Holds no state.
+ * A shared block's own text is not in the form, so it is not sent; nor is a block hidden from visitors
+ * (HiddenBlocks): what the AI writes is read by everyone. Holds no state.
  */
 final readonly class EntrySeoSource
 {
@@ -35,7 +37,7 @@ final readonly class EntrySeoSource
         $room = max(1, Cast::int(config('bs-ai.seo_pair.source_words'), 400));
         $headings = [];
         $body = [];
-        foreach ($this->layout->segments(['blocks' => $blocks]) as $segment) {
+        foreach ($this->layout->segments(['blocks' => HiddenBlocks::visible($blocks)]) as $segment) {
             foreach ($this->segmentLines($segment) as [$isHeading, $line]) {
                 if ($isHeading) {
                     $headings[] = mb_substr($line, 0, self::HEADING_CHARS);
