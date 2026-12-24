@@ -27,8 +27,9 @@ use Throwable;
  *
  * Limits (config signup.report). Per network address and hour (the same network rule as sign-up), counted
  * in the sign-up store before anything is stored or mailed. Per website and day, counted from the stored
- * rows: so many reports are kept, far more than a website in trouble gets, and so many of them are mailed
- * one by one. A day is a calendar day of the platform's staff (monitoring.timezone).
+ * rows: so many reports are kept, far more than a website in trouble gets, and the first so many of them are
+ * mailed one by one; a mail that is lost gives its place to no other. A day is a calendar day of the
+ * platform's staff (monitoring.timezone).
  *
  * is_mailed on the row: a mail of its own was queued. False when the day had its share of mails, when there is
  * no address or no outbox to send from, when the queue took no mail, and again once a queued mail failed all
@@ -49,6 +50,9 @@ final readonly class AbuseReports
 
     /** The same report sent again by the same browser within this many minutes is the one already stored. */
     private const int SAME_MINUTES = 10;
+
+    /** Held for a day once it was logged that there is nowhere to mail a report to. */
+    private const string NO_MAILBOX_WARNED = 'signup:report:no-mailbox';
 
     public function __construct(
         private SiteResolver $sites,
@@ -119,11 +123,11 @@ final readonly class AbuseReports
         if ($kept === $this->keptPerDay()) {
             Log::warning('A website got as many abuse reports in one day as are kept; no more are taken today.', ['website' => $website->host, 'limit' => $kept]);
         }
+        if ($mailbox === null && rescue(fn (): bool => SignupStore::repository()->add(self::NO_MAILBOX_WARNED, true, 86400), true)) {
+            Log::warning('An abuse report was stored but not mailed: the platform has no support address or no outbox set up.', ['website' => $website->host, 'report' => $report->ulid]);
+        }
         if ($mailsEnded) {
-            Log::warning($mailbox === null
-                ? 'An abuse report was stored but not mailed: the platform has no support address or no outbox set up.'
-                : 'The abuse reports about a website are stored without a mail of their own for the rest of the day.',
-                ['website' => $website->host, 'report' => $report->ulid]);
+            Log::warning('The abuse reports about a website are stored without a mail of their own for the rest of the day.', ['website' => $website->host, 'report' => $report->ulid]);
         }
         if ($report->is_mailed && ! $this->mail($report, (string) $mailbox, $last)) {
             rescue(fn () => $this->keepAsUnmailed($report->ulid));
@@ -177,7 +181,7 @@ final readonly class AbuseReports
 
     /**
      * The stored report, with how many about the website are kept today, itself included; whether its mail is
-     * the last of the day's share; and whether it is the first one after the day's mails to have none. Or why
+     * the last of the day's share; and whether it is the first one past that share. Or why
      * nothing was stored: the same sender sent the same one a moment ago (a second press, Back and send
      * again), or the website has as many as are kept in a day.
      *
@@ -197,22 +201,15 @@ final readonly class AbuseReports
                 return AbuseReportResult::Kept;
             }
 
-            $today = AbuseReport::query()
+            $kept = AbuseReport::query()
                 ->where('site_id', $website->siteId)
                 ->where('created_at', '>=', self::startOfToday())
                 ->toBase()
-                ->selectRaw('count(*) as kept, count(*) filter (where is_mailed) as mailed, max(ulid) filter (where is_mailed) as last_mailed, max(ulid) filter (where not is_mailed) as last_unmailed')
-                ->first();
-            $kept = Cast::int($today->kept ?? 0);
-            $mailed = Cast::int($today->mailed ?? 0);
+                ->count();
             if ($kept >= $this->keptPerDay()) {
                 return AbuseReportResult::WebsiteLimit;
             }
-            $isMailed = $canMail && $mailed < $this->mailsPerDay();
-            // codes are in the order of the reports, and a report stored again as not mailed keeps its own: one
-            // that is older than the last mail does not hide that the mails end here
-            $lastUnmailed = Cast::string($today->last_unmailed ?? null);
-            $mailsEnded = ! $isMailed && ($lastUnmailed === '' || strcmp($lastUnmailed, Cast::string($today->last_mailed ?? null)) < 0);
+            $isMailed = $canMail && $kept < $this->mailsPerDay();
 
             $report = new AbuseReport;
             $report->forceFill([
@@ -228,7 +225,7 @@ final readonly class AbuseReports
 
             SignupStore::repository()->put($same, $report->ulid, self::SAME_MINUTES * 60);
 
-            return ['report' => $report, 'kept' => $kept + 1, 'last' => $isMailed && $mailed + 1 === $this->mailsPerDay(), 'mails_ended' => $mailsEnded];
+            return ['report' => $report, 'kept' => $kept + 1, 'last' => $isMailed && $kept + 1 === $this->mailsPerDay(), 'mails_ended' => $canMail && $kept === $this->mailsPerDay()];
         });
     }
 

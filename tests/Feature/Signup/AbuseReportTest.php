@@ -354,19 +354,19 @@ describe('limits', function (): void {
         Notification::assertSentOnDemand(AbuseReportNotification::class, fn (AbuseReportNotification $mail): bool => ! $mail->last && $mail->description === 'Lần 5');
     });
 
-    it('says that the day’s mails ended, though an earlier report of the day lost its own', function (): void {
+    it('gives the place of a lost mail to no other report, and says that the day’s mails ended', function (): void {
         config(['signup.report.mails_per_website_per_day' => 2]);
         Log::spy();
         arReport(['description' => 'Lần 1']);
         app(AbuseReports::class)->keepAsUnmailed((string) DB::table('abuse_reports')->value('ulid'));
-        foreach ([2, 3, 4, 5] as $n) {
+        foreach ([2, 3, 4] as $n) {
             arReport(['description' => 'Lần '.$n]);
         }
 
         expect(DB::table('abuse_reports')->orderBy('ulid')->pluck('is_mailed', 'description')->all())
-            ->toBe(['Lần 1' => false, 'Lần 2' => true, 'Lần 3' => true, 'Lần 4' => false, 'Lần 5' => false]);
+            ->toBe(['Lần 1' => false, 'Lần 2' => true, 'Lần 3' => false, 'Lần 4' => false]);
         Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context): bool => str_contains($message, 'without a mail of their own')
-            && $context['report'] === DB::table('abuse_reports')->where('description', 'Lần 4')->value('ulid'))->once();
+            && $context['report'] === DB::table('abuse_reports')->where('description', 'Lần 3')->value('ulid'))->once();
         Log::shouldHaveReceived('warning')->once();
     });
 

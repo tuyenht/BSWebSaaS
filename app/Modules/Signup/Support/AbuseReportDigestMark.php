@@ -31,23 +31,19 @@ final readonly class AbuseReportDigestMark
 
     /**
      * Runs $tell with the mark (null = nothing told yet) and moves the mark to the moment it returns, in one
-     * transaction; null leaves it. False when somebody else is moving it: $tell did not run.
+     * transaction; null leaves it. Waits for whoever is moving it, and then sees where they left it.
      *
      * @param  Closure(?CarbonImmutable): ?CarbonImmutable  $tell
      */
-    public function move(Closure $tell): bool
+    public function move(Closure $tell): void
     {
-        return DB::transaction(function () use ($tell): bool {
-            if (! Cast::bool(DB::scalar('select pg_try_advisory_xact_lock(hashtextextended(?, 0))', [self::LOCK]))) {
-                return false;
-            }
+        DB::transaction(function () use ($tell): void {
+            DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', [self::LOCK]);
             $this->settings->change(self::GROUP, self::KEY, function (?array $told) use ($tell): ?array {
                 $until = $tell(self::read($told));
 
                 return $until === null ? null : [self::UNTIL => $until->toIso8601String()];
             });
-
-            return true;
         });
     }
 

@@ -24,8 +24,8 @@ use Illuminate\Support\Facades\Notification;
  * It tells of what is stored up to the end of yesterday on the staff's calendar (AbuseReports::startOfToday()),
  * from where the last mail stopped (AbuseReportDigestMark). The mark moves in the same transaction that queues
  * the mail, so a run that is late or was missed leaves no day out and a second run on the same day tells
- * nothing again. The next run makes up for one that finds another at work, has no address or outbox to write
- * with, or cannot queue its mail, and for a mail that failed all its tries.
+ * nothing again. The next run makes up for one that has no address or outbox to write with or cannot queue its
+ * mail, and for a mail that failed all its tries.
  */
 final class SendAbuseReportDigest extends Command
 {
@@ -43,7 +43,7 @@ final class SendAbuseReportDigest extends Command
 
     public function handle(AbuseReports $reports, AbuseReportDigestMark $mark): int
     {
-        $ran = $mark->move(function (?CarbonImmutable $from) use ($reports): ?CarbonImmutable {
+        $mark->move(function (?CarbonImmutable $from) use ($reports): ?CarbonImmutable {
             $until = AbuseReports::startOfToday();
             if ($from !== null && $from->greaterThanOrEqualTo($until)) {
                 $this->info('Told already.');
@@ -65,9 +65,6 @@ final class SendAbuseReportDigest extends Command
 
             return $until;
         });
-        if (! $ran) {
-            $this->info('Another run is at work.');
-        }
 
         return self::SUCCESS;
     }

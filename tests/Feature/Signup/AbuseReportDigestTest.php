@@ -13,6 +13,7 @@ use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Database\QueryException;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -168,19 +169,23 @@ it('tells again of the reports of a morning mail that failed all its tries', fun
         ->and(ardRun())->toBe([]);
 });
 
-it('steps aside while another run is at work, the very first one included, and makes up for it next time', function (): void {
+it('waits while the mark is being moved, the very first time included, and a second run has nothing left to tell', function (): void {
     ardReport('2026-12-23 03:00:00+00:00');
     $other = DB::connection('pgsql_admin');
     $other->beginTransaction();
     try {
         $other->select('select pg_advisory_xact_lock(hashtextextended(?, 0))', [AbuseReportDigestMark::LOCK]);
-        $this->artisan('abuse-reports:digest')->expectsOutput('Another run is at work.')->assertSuccessful();
+        expect(fn () => DB::transaction(function (): void {
+            DB::statement("set local lock_timeout = '300ms'");
+            $this->artisan('abuse-reports:digest')->run();
+        }))->toThrow(QueryException::class, 'lock timeout');
         Notification::assertNothingSent();
     } finally {
         $other->rollBack();
     }
 
     expect(ardRun())->toHaveCount(1);
+    $this->artisan('abuse-reports:digest')->expectsOutput('Told already.')->assertSuccessful();
 });
 
 it('keeps them for the next run while there is no address or outbox, or while the queue takes no mail', function (): void {
