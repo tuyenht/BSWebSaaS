@@ -171,3 +171,65 @@ test('no draft yet is a state too', () => {
     $wire.seen = { run: 5 };
     assert.equal(data.drawn(), null);
 });
+
+/** The panel at the kind that writes only the title and description for Google; the editor answers with $answer. */
+function seoPanel(answer, seo = { at: null, saw: '' }) {
+    const asked = [];
+    const { $wire, data } = panel();
+    Object.assign($wire, { shown: true, seoOnly: true, seoBack: false, seo, $parent: {
+        suggestSeoInWriter: (at) => { asked.push(['ask', at]); return answer(); },
+        acceptSeoInWriter: (saw) => { asked.push(['use', saw]); return answer(); },
+    } });
+    const focused = [];
+    data.$root = { dataset: { close: 'x' }, pair: null, querySelector() { return this.pair; } };
+    data.show = (at) => { data.$root.pair = { dataset: { awSeoPair: at }, focus: () => focused.push(at) }; };
+
+    return { $wire, data, asked, focused };
+}
+const settle = () => new Promise((done) => { setTimeout(done, 5); });
+
+test('a second press while the suggestion is under way asks nothing', async () => {
+    let come;
+    const { data, asked } = seoPanel(() => new Promise((done) => { come = done; }), { at: 'one', saw: '' });
+    const first = data.askSeo();
+    await data.askSeo();
+    await data.useSeo();
+    assert.deepEqual(asked, [['ask', 'one']]);
+    come({ ok: true, said: '' });
+    await first;
+    assert.equal(data.seoBusy, false);
+});
+
+test('a suggestion takes the focus only once the new one is drawn', async () => {
+    const { data, focused } = seoPanel(async () => ({ ok: true, said: '' }), { at: 'one', saw: '' });
+    data.show('one');
+    await data.askSeo();
+    await settle();
+    assert.deepEqual(focused, []);
+    data.show('two');
+    data.landSeo();
+    data.landSeo();
+    assert.deepEqual(focused, ['two']);
+});
+
+test('a refusal is said in the panel, and a fault leaves the button to be pressed again', async () => {
+    const { data } = seoPanel(async () => ({ ok: false, said: 'no words' }));
+    await data.askSeo();
+    assert.equal(data.seoSaid, 'no words');
+    const broken = seoPanel(async () => { throw new Error('gone'); });
+    await broken.data.askSeo();
+    assert.equal(broken.data.seoBusy, false);
+});
+
+test('a refusal that comes after the panel closed is said on the page', async (t) => {
+    const said = [];
+    globalThis.window = { dispatchEvent: (event) => said.push(event.detail.text) };
+    t.after(() => { delete globalThis.window; });
+    const { $wire, data } = seoPanel(async () => { $wire.shown = false; return { ok: false, said: 'no words' }; });
+    await data.askSeo();
+    assert.deepEqual([said, data.seoSaid], [['no words'], '']);
+});
+
+test('the main key presses the button of this kind, never the step of a post', () => {
+    assert.match(root, /\$wire\.seoOnly \? \$root\.querySelector\('\[data-aw-seo-main\]'\)\?\.click\(\) : \$wire\.runStep\(drawn\(\)\)/);
+});
