@@ -29,9 +29,10 @@ use Illuminate\Support\Facades\DB;
  *
  * RLS + FORCE, fail closed, like every website table. app_user: SELECT, INSERT, and UPDATE of only scopes,
  * last_used_at, revoked_at and revoked_by_id; no DELETE. A RESTRICTIVE policy on top lets it change only a
- * connection that is not stopped, so a stop is final: a later write to that row changes 0 rows and raises
- * nothing (whoever stops a connection reads the row count). WITH CHECK (true) is what lets the stop itself
- * through: without it the USING condition would also be asked of the new row.
+ * connection that is not stopped, so a stop is final: a later UPDATE of that row changes 0 rows and raises
+ * nothing (whoever stops a connection reads the row count), an upsert that meets it is an error, and SELECT
+ * … FOR UPDATE does not return it. WITH CHECK (true) is what lets the stop itself through: without it the
+ * USING condition would also be asked of the new row.
  *
  * Locks: a new, empty table; its foreign keys take a brief SHARE ROW EXCLUSIVE lock on sites, users and
  * oauth_clients until this commits (reads go on, writes wait). lock_timeout keeps it from queueing behind a
