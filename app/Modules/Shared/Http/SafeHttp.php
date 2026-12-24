@@ -137,7 +137,8 @@ class SafeHttp
     /**
      * Every A/AAAA answer for the host from real DNS, the A ones first; none when the lookup fails.
      * The two are asked for one after the other: a name server that fails for one of them leaves the
-     * other's answers standing.
+     * other's answers standing. The host is asked for as a full name (its closing dot), so the
+     * machine's search list adds no further wait when a name server stays silent.
      *
      * @param  (Closure(string, int): (list<array<string, mixed>>|false))|null  $query  dns_get_record when null
      * @return list<string>
@@ -145,11 +146,12 @@ class SafeHttp
     public static function lookup(string $host, ?Closure $query = null): array
     {
         $query ??= dns_get_record(...);
+        $name = rtrim($host, '.').'.';
 
         $ips = [];
         foreach ([DNS_A, DNS_AAAA] as $type) {
             try {
-                $records = $query($host, $type) ?: [];
+                $records = $query($name, $type) ?: [];
             } catch (ErrorException) {
                 continue;    // a DNS fault arrives as a PHP warning
             }

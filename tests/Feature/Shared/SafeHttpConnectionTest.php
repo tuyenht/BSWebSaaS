@@ -226,6 +226,17 @@ it('keeps the addresses of one family when the name server fails for the other',
     'IPv4 fails' => [DNS_A, ['2606:4700::1111']],
 ]);
 
+it('asks for the host as a full name, once per family', function (string $host): void {
+    $asked = [];
+    SafeHttp::lookup($host, function (string $name, int $type) use (&$asked): array {
+        $asked[] = [$name, $type];
+
+        return [];
+    });
+
+    expect($asked)->toBe([['vi-du.test.', DNS_A], ['vi-du.test.', DNS_AAAA]]);
+})->with(['vi-du.test', 'vi-du.test.']);
+
 it('takes a failed name lookup for a name with no address', function (): void {
     // a label over 63 letters cannot be asked for: the lookup fails at once, on this machine
     $host = str_repeat('a', 64).'.test';
