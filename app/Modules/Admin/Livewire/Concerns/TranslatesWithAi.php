@@ -63,6 +63,9 @@ use Throwable;
  */
 trait TranslatesWithAi
 {
+    /** The sentence for no word left, asked once a request: who is offered to buy costs a permission read. */
+    private ?string $aiOutWords = null;
+
     /**
      * The AI button of the language bar (readAiBar), read with the bar; empty: no button.
      *
@@ -288,7 +291,7 @@ trait TranslatesWithAi
         } elseif ($state !== null) {
             ['quota' => $quota, 'quotaTip' => $quotaTip, 'low' => $low] = self::aiQuotaWords($state);
             if ($state['left'] <= 0) {
-                $why = AiWordsShort::out();
+                $why = $this->aiOutWords ??= AiWordsShort::out();
             }
         }
         if ($why === null && $targets === []) {
@@ -391,7 +394,7 @@ trait TranslatesWithAi
         }
         $this->aiBar = ['left' => $state['left'], ...self::aiQuotaWords($state)] + $this->aiBar;
         if ($state['left'] <= 0) {
-            $this->aiBar['why'] = AiWordsShort::out();
+            $this->aiBar['why'] = $this->aiOutWords ??= AiWordsShort::out();
         }
     }
 

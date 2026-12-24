@@ -536,6 +536,7 @@ it('tells the paid words that run out too soon from the words other parts hold',
     'only the ending ones are missing' => [30, 40, 0, 50, AiReserve::Expiring],
     'the ending ones alone' => [0, 40, 0, 40, AiReserve::Expiring],
     'too few with the ending ones too, another part holding some' => [30, 40, 30, 50, AiReserve::Full],
+    'enough lasting ones once another part lets go' => [60, 10, 20, 45, AiReserve::Full],
     'nothing ends, another part holds the rest' => [70, 0, 30, 50, AiReserve::Full],
 ]);
 

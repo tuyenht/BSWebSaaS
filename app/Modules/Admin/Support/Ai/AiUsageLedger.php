@@ -54,9 +54,10 @@ final readonly class AiUsageLedger
 
     /**
      * Whether $units do not fit now only because ai_usage_hold() leaves out the lots that run out within
-     * $seconds: with them they fit, without them they do not. Both sides come from ONE statement, so units
-     * another part let go since the refusal never pass for expiring ones. For the words of a refusal only:
-     * it takes no lock and decides no hold.
+     * $seconds: with them they fit, without them they do not, not even once every other part lets go of
+     * what it holds (then waiting helps, and the refusal says so). All of it comes from ONE statement, so
+     * units another part let go since the refusal never pass for expiring ones. For the words of a refusal
+     * only: it takes no lock and decides no hold.
      */
     public function refusedByExpiry(string $period, string $book, int $units, int $limit, int $seconds): bool
     {
@@ -69,10 +70,10 @@ final readonly class AiUsageLedger
             .'from public.ai_usage_pool(?::date, ?) as p',
             [app(CurrentSite::class)->id(), $book, $seconds, $period, $book],
         ));
-        $room = max(0, $limit - (Cast::int($row['used'] ?? null) - Cast::int($row['from_lots'] ?? null)))
-            + Cast::int($row['lots_left'] ?? null) - Cast::int($row['held'] ?? null);
+        $left = max(0, $limit - (Cast::int($row['used'] ?? null) - Cast::int($row['from_lots'] ?? null)))
+            + Cast::int($row['lots_left'] ?? null);
 
-        return $units <= $room && $units > $room - Cast::int($row['ending'] ?? null);
+        return $units <= $left - Cast::int($row['held'] ?? null) && $units > $left - Cast::int($row['ending'] ?? null);
     }
 
     /** $siteId: the hold's website when the tenant context is already gone (a release after rollback). */
