@@ -259,16 +259,18 @@ test('keeps the answer about the newest mark when an older one comes late', asyn
     assert.equal(strip.head, 'Trần Minh vừa lưu bài này lúc 10:47');
 });
 
-test('asks again after a lost connection, and not after a refusal', async () => {
+test('asks again after a lost connection or a fault of the server, and not after a refusal', async () => {
     const strip = await open();
     verdict = () => Promise.reject({ status: null });
     await beat({ mark: 'm1' });
-    await beat();
-    assert.equal(asks, 2);
-    verdict = () => Promise.reject({ status: 403 });
+    verdict = () => Promise.reject({ status: 503 });
     await beat();
     await beat();
     assert.equal(asks, 3);
+    verdict = () => Promise.reject({ status: 403 });
+    await beat();
+    await beat();
+    assert.equal(asks, 4);
     assert.equal(strip.head, '');
 });
 

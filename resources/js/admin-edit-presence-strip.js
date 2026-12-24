@@ -134,8 +134,9 @@ export function editPresenceStrip(cfg) {
                     this.say();
                 }
             } catch (error) {
-                // never reached the server: the next beat asks again. Refused or failed there: not again for this mark.
-                if (current() && (error?.status ?? null) === null) {
+                // never reached the server, or it failed there: the next beat asks again. Refused: not again for this mark.
+                const status = error?.status ?? null;
+                if (current() && (status === null || status >= 500)) {
                     asked = null;
                 }
             }

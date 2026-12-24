@@ -609,7 +609,8 @@ final class Editor extends Component
 
     /**
      * The plan does not give the section a saved post is filed in, as of the last open or save: this form takes
-     * no save, so it carries no strip (presence). What a save may do is always asked afresh (sectionClosed).
+     * no save, so it carries no strip (presence). A plan changed or a post filed elsewhere by somebody else while
+     * the form is open shows here when it is opened again; what a save may do is always asked afresh (sectionClosed).
      */
     #[Locked]
     public bool $sectionShut = false;
