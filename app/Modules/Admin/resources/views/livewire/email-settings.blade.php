@@ -241,6 +241,7 @@
                                     @if ($replyTo !== '') {{ __('admin.em_info_platform_reply', ['reply' => $replyTo]) }} @endif
                                     @if ($quota !== null && $quota['limit'] === 0) {{ __('admin.em_info_platform_quota_zero') }} @elseif ($quota !== null) {{ __('admin.em_info_platform_quota', ['limit' => \Illuminate\Support\Number::format($quota['limit'], locale: app()->getLocale())]) }} @endif
                                     @if ($quota !== null && $quota['limit'] === 0) {{ __('admin.em_info_platform_invites') }} @endif
+                                    @if ($quota !== null) {{ __('admin.em_info_platform_ack') }} @endif
                                 @else
                                     {{ __($k === 'other' ? 'admin.em_info_other' : 'admin.em_info_mailbox') }}
                                     {{ __('admin.em_info_accounts') }}

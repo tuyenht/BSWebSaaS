@@ -1,0 +1,402 @@
+// Typing on the page itself, in the page builder's preview frame (board 27, .pb3-ie): used only by
+// sf-builder-bridge.js, which loads it once a block is chosen, so a visitor's page never holds any of it.
+//
+// A click on words of the chosen block asks the editor (`about`: the words, the field the page drew them
+// from (its marks, sf-builder-bridge.js; none for words the theme says by itself), and how many of the
+// block's texts say the same). Only the editor knows its fields: it answers `edit` when exactly one
+// plain-text field holds them, and nothing here changes before that. The words then become a
+// text box in their own place: Enter ends (a new line in a field of several lines), Escape puts the old
+// words back, leaving ends. Every change goes up as `typed`, all of the text each time, so letters put
+// together by an input method (Vietnamese Telex, VNI) are never added twice; `done` says the last of it.
+// Text goes in and out as text only. When it ends the page is put back as it was: the same nodes, inert.
+
+import { CAP, clean } from './builder-words.js';
+
+const ASK = 5000; // the longest text asked about
+
+// the text nodes a visitor reads in `root` (the words only a screen reader hears are not typed in)
+function words(root) {
+    const out = [];
+    const walk = document.createTreeWalker(root, 4 /* text */);
+    while (walk.nextNode()) {
+        const n = walk.currentNode;
+        if (n.data.trim() !== '' && !n.parentElement?.closest('.sr-only, script, style, noscript, template')) {
+            out.push(n);
+        }
+    }
+
+    return out;
+}
+
+// what the text box holds, as text: a line break as the browser made it is one line end
+function read(el) {
+    let out = '';
+    const go = (box) => {
+        for (const n of box.childNodes) {
+            if (n.nodeType === 3) {
+                out += n.data;
+            } else if (n.nodeName === 'BR') {
+                out += '\n';
+            } else if (n.nodeType === 1) {
+                if (/^(DIV|P)$/.test(n.nodeName) && out !== '' && !out.endsWith('\n')) {
+                    out += '\n';
+                }
+                go(n);
+            }
+        }
+    };
+    go(el);
+
+    return out === '\n' ? '' : out.replace(/\r\n?/g, '\n');
+}
+
+/**
+ * `layer` is the bridge's layer of buttons, `send` its way up, `press(i, x, y)` what a click at that
+ * point of block i does (a click that ended the typing goes on to do what it was meant for), `field` the
+ * name of the field a text node was drawn from ('' for words the page says by itself).
+ */
+export function typing({ layer, send, press, field }) {
+    let asked = 0;
+    let want = null;
+    let on = null;
+    let list = { i: -1, texts: [] };
+    const pickOf = (i) => layer.querySelector(`.pbx-pick[data-i="${i}"]`);
+
+    // the one text node of `el` that can be typed in, or null: `el` holds it itself, or is the link or
+    // the question around it
+    const only = (el) => {
+        const nodes = words(el);
+        const box = nodes[0]?.parentElement;
+
+        return nodes.length === 1 && (box === el || el.matches('a, summary')) && !box.closest('button, select, textarea, svg') ? nodes[0] : null;
+    };
+
+    // how many texts of block i say exactly this
+    const times = (i, text) => Array.from(document.querySelectorAll(`[data-pb-i="${i}"]`)).flatMap(words).filter((n) => clean(n.data) === text).length;
+
+    // the words under a click at (x, y), `el` being the smallest element there
+    const about = (i, el, x, y) => {
+        want = null;
+        const node = el.tagName === 'IMG' ? null : only(el);
+        const text = node ? clean(node.data) : '';
+        const root = el.closest('[data-pb-i]');
+        const li = el.closest('li');
+        const out = { ask: ++asked, text: '', path: '', of: 0, card: !!li && !!root && root.contains(li), y: Math.round(el.getBoundingClientRect().top) };
+        if (node && text.length <= ASK) {
+            Object.assign(out, { text, path: field(node), of: times(i, text) });
+            want = { ask: asked, i, node, text, x, y };
+        }
+
+        return out;
+    };
+
+    // everything but the way down to `el` stays inert; what was changed, to be put back
+    const free = (el) => {
+        const undo = [];
+        const set = (n, v) => {
+            if (!!n.inert !== v) {
+                n.inert = v;
+                undo.push(() => {
+                    n.inert = !v;
+                });
+            }
+        };
+        for (let n = el; n && n !== document.body; n = n.parentElement) {
+            for (const s of n.parentElement?.children ?? []) {
+                if (s !== n && s !== layer) {
+                    set(s, true);
+                }
+            }
+            set(n, false);
+        }
+
+        return undo;
+    };
+
+    const attrs = (el, all) => {
+        const was = Object.keys(all).map((k) => [k, el.getAttribute(k)]);
+        Object.entries(all).forEach(([k, v]) => el.setAttribute(k, v));
+
+        return () => was.forEach(([k, v]) => (v === null ? el.removeAttribute(k) : el.setAttribute(k, v)));
+    };
+
+    // the caret where the click was, else after the last letter
+    const caret = (el, x, y) => {
+        const sel = document.getSelection();
+        const p = document.caretPositionFromPoint?.(x, y);
+        const r = p ? null : document.caretRangeFromPoint?.(x, y);
+        const [node, off] = p ? [p.offsetNode, p.offset] : r ? [r.startContainer, r.startOffset] : [null, 0];
+        if (node && el.contains(node)) {
+            sel?.collapse(node, off);
+        } else {
+            sel?.selectAllChildren(el);
+            sel?.collapseToEnd();
+        }
+    };
+
+    const full = () => {
+        let s = read(on.el);
+        // a space the browser typed as a non-breaking one is a space; the field's own are kept
+        s = on.nbsp ? s : s.replace(/\u00a0/g, ' ');
+
+        return on.multi ? s : s.replace(/\n+/g, ' ');
+    };
+    const value = () => full().slice(0, on.max);
+
+    // letters an input method put together past the field's length: the new ones go, just before the caret,
+    // never the end of what was there
+    const cut = () => {
+        const over = full().length - on.max;
+        const sel = document.getSelection();
+        const n = sel?.focusNode;
+        if (over > 0 && n?.nodeType === 3 && on.el.contains(n)) {
+            const to = sel.focusOffset;
+            const from = Math.max(0, to - over);
+            // half of a letter made of two (an emoji) goes with the other half
+            const pair = from > 0 && /[\udc00-\udfff]/.test(n.data[from] ?? '') ? 1 : 0;
+            n.deleteData(from - pair, to - from + pair);
+        }
+    };
+
+    const tell = (e) => {
+        if (e?.isComposing && full().length > on.max) {
+            return; // said once the word is whole and cut to fit
+        }
+        const text = value();
+        on.el.classList.toggle('pbx-type--empty', text.trim() === '');
+        if (text !== on.last) {
+            on.last = text;
+            send({ type: 'typed', ask: on.ask, text });
+        }
+    };
+
+    // the text box is over: the page's own nodes back, inert, with the new words when they changed
+    const finish = () => {
+        const t = on;
+        if (!t) {
+            return;
+        }
+        const back = t.back === true;
+        const text = back ? t.text : value();
+        on = null;
+        t.off.abort();
+        t.node.data = clean(text) === t.text ? t.data : text;
+        if (t.wrap) {
+            t.el.replaceWith(t.node);
+        } else {
+            t.el.replaceChildren(...t.kids);
+        }
+        t.undo.forEach((go) => go());
+        pickOf(t.i)?.classList.remove('pbx-pass');
+        send({ type: 'done', ask: t.ask, text, back });
+        if (t.focus) {
+            pickOf(t.i)?.focus({ preventScroll: true });
+        }
+    };
+
+    const end = (back, focus) => {
+        if (!on) {
+            return;
+        }
+        on.back = back;
+        on.focus = focus;
+        // leaving the box ends what an input method was putting together, with its letters in the text
+        if (document.activeElement === on.el) {
+            on.el.blur();
+        }
+        finish();
+    };
+
+    // how many letters still fit, the selected ones being replaced
+    const room = () => on.max - value().length + String(document.getSelection() ?? '').length;
+
+    const put = (text) => {
+        if (on.multi) {
+            text.split('\n').forEach((line, k) => {
+                if (k > 0) {
+                    document.execCommand('insertLineBreak');
+                }
+                if (line !== '') {
+                    document.execCommand('insertText', false, line);
+                }
+            });
+        } else if (text !== '') {
+            document.execCommand('insertText', false, text);
+        }
+    };
+
+    const keys = (e) => {
+        // the page and the builder take no key typed here (an arrow turns no slider)
+        e.stopPropagation();
+        if (e.isComposing || e.keyCode === 229) {
+            return;
+        }
+        if (e.key === 'Escape' || e.key === 'Tab' || (e.key === 'Enter' && !on.multi)) {
+            e.preventDefault();
+            end(e.key === 'Escape', true);
+        } else if (e.key === 'Enter') {
+            e.preventDefault();
+            put('\n');
+        }
+    };
+
+    const before = (e) => {
+        const kind = e.inputType ?? '';
+        if (!on.multi && (kind === 'insertParagraph' || kind === 'insertLineBreak')) {
+            // the Enter of an on-screen keyboard, which names no key
+            e.preventDefault();
+            if (!e.isComposing) {
+                end(false, true);
+            }
+        } else if (kind.startsWith('format') || kind === 'insertFromDrop' || (typeof e.data === 'string' && !e.isComposing && e.data.length > room())) {
+            e.preventDefault();
+        }
+    };
+
+    const paste = (e) => {
+        e.preventDefault();
+        const text = String(e.clipboardData?.getData('text/plain') ?? '').replace(/\r\n?/g, '\n');
+        put((on.multi ? text : text.replace(/\s*\n\s*/g, ' ')).slice(0, Math.max(0, room())));
+    };
+
+    // a press outside ends the typing; its click then does what a click there does (the box had taken the
+    // block's own button away from under the pointer)
+    const outside = (e) => {
+        if (on.el.contains(e.target)) {
+            return;
+        }
+        const i = on.i;
+        end(false, false);
+        if (layer.contains(e.target)) {
+            return;
+        }
+        const gone = new AbortController();
+        const opt = { capture: true, signal: gone.signal };
+        document.addEventListener('pointerdown', () => gone.abort(), opt);
+        document.addEventListener('click', (c) => {
+            gone.abort();
+            const r = pickOf(i)?.getBoundingClientRect();
+            if (!layer.contains(c.target) && c.detail > 0 && r && c.clientX >= r.left && c.clientX <= r.right && c.clientY >= r.top && c.clientY <= r.bottom) {
+                press(i, c.clientX, c.clientY);
+            }
+        }, opt);
+    };
+
+    // the editor's answer: these words may be typed in. Checked again here; what cannot be opened is said
+    // at once, so the editor never waits for a text box that is not there
+    const edit = (d) => {
+        const w = want?.ask === d.ask ? want : null;
+        // a newer click goes on waiting for its own answer
+        want = w ? null : want;
+        const right = w && !on && w.node.isConnected && clean(w.node.data) === w.text
+            && typeof d.value === 'string' && d.value.length <= CAP && clean(d.value) === w.text
+            && typeof d.multi === 'boolean' && typeof d.name === 'string' && typeof d.ph === 'string'
+            && (d.max === null || (Number.isInteger(d.max) && d.max > 0));
+        if (!right) {
+            if (Number.isInteger(d.ask)) {
+                send({ type: 'done', ask: d.ask, text: '', back: true });
+            }
+
+            return;
+        }
+        ring.hidden = true;
+        const box = w.node.parentElement;
+        // words beside other elements (a mark, an arrow) get a box of their own for the time
+        const wrap = Array.from(box.childNodes).some((n) => n !== w.node && !(n.nodeType === 8 || (n.nodeType === 3 && n.data.trim() === '')));
+        const el = wrap ? document.createElement('span') : box;
+        const kids = Array.from(box.childNodes);
+        const data = w.node.data;
+        if (wrap) {
+            w.node.replaceWith(el);
+        }
+        el.textContent = w.text;
+        const line = window.getComputedStyle(el).whiteSpace === 'nowrap' ? 'pbx-type pbx-type--line' : 'pbx-type';
+        const undo = [attrs(el, {
+            contenteditable: 'plaintext-only', role: 'textbox', 'aria-multiline': String(d.multi), 'aria-label': d.name.slice(0, 200),
+            'data-pbx-ph': d.ph.slice(0, 200), spellcheck: 'false',
+            style: `${el.getAttribute('style') ?? ''};--pbx-i:${layer.style.getPropertyValue('--pbx-i') || 1}`, class: `${el.getAttribute('class') ?? ''} ${line}`.trim(),
+        })];
+        if (el.contentEditable !== 'plaintext-only') {
+            // a browser without it: any text box, with formatting refused (before, paste)
+            el.setAttribute('contenteditable', 'true');
+        }
+        const link = el.closest('a');
+        if (link) {
+            undo.push(attrs(link, { draggable: 'false' }));
+        }
+        undo.push(...free(el));
+        const off = new AbortController();
+        on = {
+            ask: w.ask, i: w.i, el, node: w.node, data, kids, wrap, text: w.text, last: w.text, undo, off,
+            multi: d.multi, max: Math.min(Math.max(d.max ?? CAP, w.text.length), CAP), nbsp: d.value.includes('\u00a0'),
+        };
+        pickOf(w.i)?.classList.add('pbx-pass');
+        const opt = { signal: off.signal };
+        el.addEventListener('keydown', keys, opt);
+        el.addEventListener('beforeinput', before, opt);
+        el.addEventListener('input', tell, opt);
+        el.addEventListener('compositionend', () => {
+            cut();
+            tell();
+        }, opt);
+        el.addEventListener('paste', paste, opt);
+        el.addEventListener('drop', (e) => e.preventDefault(), opt);
+        el.addEventListener('blur', finish, opt);
+        document.addEventListener('pointerdown', outside, { ...opt, capture: true });
+        // a link or a question the words are in neither opens nor folds while they are typed
+        document.addEventListener('click', (e) => {
+            if (!layer.contains(e.target)) {
+                e.preventDefault();
+                e.stopPropagation();
+            }
+        }, { ...opt, capture: true });
+        el.focus({ preventScroll: true });
+        if (on) {
+            caret(el, w.x, w.y);
+        }
+    };
+
+    // the words of the chosen block that can be typed in, as the editor told: a ring around them under the
+    // mouse, and the pointer of a text (board 27, .pb3-ie:hover)
+    const ring = document.createElement('span');
+    ring.className = 'pbx-ring';
+    ring.hidden = true;
+    const hover = (pick, el) => {
+        const node = !on && el && el.tagName !== 'IMG' && Number(pick?.dataset.i) === list.i ? only(el) : null;
+        const text = node === null ? '' : clean(node.data);
+        const yes = node !== null && field(node) !== '' && list.texts.includes(text) && times(list.i, text) === 1;
+        ring.hidden = !yes;
+        layer.querySelectorAll('.pbx-text').forEach((b) => b.classList.remove('pbx-text'));
+        if (!yes) {
+            return;
+        }
+        pick.classList.add('pbx-text');
+        if (!ring.isConnected) {
+            layer.append(ring);
+        }
+        const r = el.getBoundingClientRect();
+        Object.assign(ring.style, { left: r.left + window.scrollX + 'px', top: r.top + window.scrollY + 'px', width: r.width + 'px', height: r.height + 'px' });
+    };
+
+    return {
+        about,
+        edit,
+        hover,
+        stop: (d) => {
+            if (on && d.ask === on.ask) {
+                end(false, false);
+            }
+        },
+        texts: (d) => {
+            if (Number.isInteger(d.i) && Array.isArray(d.list) && d.list.length <= 300) {
+                list = { i: d.i, texts: d.list.filter((s) => typeof s === 'string') };
+            }
+        },
+        // the buttons were built again (their words changed): the one over the text lets it through still
+        built: () => {
+            if (on) {
+                pickOf(on.i)?.classList.add('pbx-pass');
+            }
+        },
+    };
+}

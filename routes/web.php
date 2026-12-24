@@ -102,6 +102,7 @@ use App\Modules\Mcp\Http\Controllers\AuthorizeController;
 use App\Modules\Mcp\Http\Middleware\ConsentHeaders;
 use App\Modules\Mcp\Http\Middleware\RequireConnectionsOn;
 use App\Modules\Media\Http\Controllers\MediaUploadController;
+use App\Modules\Signup\Http\Controllers\AbuseReportController;
 use App\Modules\Signup\Http\Controllers\GoogleSignupController;
 use App\Modules\Signup\Http\Controllers\SignupController;
 use App\Modules\Signup\Http\Controllers\SignupHandoffController;
@@ -348,7 +349,8 @@ Route::domain((string) config('tenancy.platform_host'))
 
 // ── Customer sign-up — its own host (SIGNUP_HOST), NO tenant context, registered only when a host is
 //    set. GuardSignupHost (ahead of the web group's session) answers "not found" for every address on the host
-//    while sign-up is switched off (SIGNUP_ENABLED) and for any route not named signup.…, and gives
+//    while sign-up is switched off (SIGNUP_ENABLED; the page that reports a website stays open) and for
+//    any route not named signup.…, and gives
 //    the host __Host- session and XSRF cookies. Plain server-drawn pages and form posts (no Livewire:
 //    the host keeps the strict storefront CSP, and its guard serves no route but these). ──
 if (($signupHost = SignupHost::host()) !== null) {
@@ -370,7 +372,10 @@ if (($signupHost = SignupHost::host()) !== null) {
                 Route::post('/dang-ky/website', [SignupWebsiteController::class, 'complete'])->name('signup.website');
                 Route::post('/dang-ky/thu-lai', [SignupWebsiteController::class, 'retry'])->name('signup.retry');
                 Route::post('/dang-ky/vao-quan-tri', [SignupWebsiteController::class, 'handoff'])->name('signup.handoff');
+                Route::post('/bao-lam-dung', [AbuseReportController::class, 'send'])->name('signup.report.send');
             });
+            // «Báo lạm dụng» on a free-trial website's footer line (Theme's TrialNotices builds the link)
+            Route::get('/bao-lam-dung', [AbuseReportController::class, 'show'])->name('signup.report');
             // «Đăng xuất» and «Đăng nhập tài khoản khác» on step 4: never refused by the count of posts, it only forgets
             Route::post('/dang-ky/dang-xuat', [SignupWebsiteController::class, 'leave'])->name('signup.leave');
             // back from Google (oauth.callback sends the browser here, with a single-use token or nothing)

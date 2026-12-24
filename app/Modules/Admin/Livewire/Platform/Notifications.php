@@ -49,6 +49,7 @@ final class Notifications extends Component
 
         $view = view('admin::livewire.notifications', [
             'desc' => __('admin.ntf.desc_platform'),
+            'searchHint' => __('admin.ntf.search_ph_platform'),
             'tab' => $this->tab,
             'tabs' => $this->tabs($counts),
             'days' => $days,
