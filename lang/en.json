@@ -11841,7 +11841,7 @@
     "guide.payments.review_t": "Check what waits to be settled",
     "guide.payments.review": "Excess payments and money for cancelled orders stay in the “Needs review” tab until someone settles them.",
     "guide.payments.q1": "What if the customer sent too little?",
-    "guide.payments.a1": "The order is not marked as paid and keeps waiting. Contact the customer about the rest.",
+    "guide.payments.a1": "The order is not marked as paid and keeps waiting. Refund this transfer and ask the customer to transfer the full amount at once.",
     "guide.payments.q2": "What if two people record the same payment?",
     "guide.payments.a2": "One transaction reference pays one order only. The second person is told it was already recorded; nothing is counted twice.",
     "admin.mt_customer_fallback": "there",

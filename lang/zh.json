@@ -11841,7 +11841,7 @@
     "guide.payments.review_t": "查看待处理事项",
     "guide.payments.review": "多付款项和已取消订单的到账会留在“需要复核”标签页，直到有人处理。",
     "guide.payments.q1": "客户转账金额不足怎么办？",
-    "guide.payments.a1": "订单不会标记为已付款，仍在等待付款。请就差额联系客户。",
+    "guide.payments.a1": "订单不会标记为已付款，仍在等待付款。请退还这笔款项，并请客户一次性转账全额。",
     "guide.payments.q2": "两个人登记同一笔款项怎么办？",
     "guide.payments.a2": "一个交易号只能支付一个订单。后点击的人会看到已登记的提示，不会重复入账。",
     "admin.mt_customer_fallback": "尊敬的客户",

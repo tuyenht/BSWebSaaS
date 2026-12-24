@@ -11841,7 +11841,7 @@
     "guide.payments.review_t": "Xem lại các khoản chờ xử lý",
     "guide.payments.review": "Tiền thừa và tiền về đơn đã hủy nằm ở tab «Cần xem lại» cho đến khi có người xử lý.",
     "guide.payments.q1": "Khách chuyển thiếu tiền thì sao?",
-    "guide.payments.a1": "Đơn chưa được ghi là đã thanh toán và vẫn chờ tiền. Liên hệ khách để xử lý phần còn thiếu.",
+    "guide.payments.a1": "Đơn chưa được ghi là đã thanh toán và vẫn chờ tiền. Hoàn lại khoản này và nhờ khách chuyển một lần đủ số tiền.",
     "guide.payments.q2": "Hai người cùng ghi nhận một khoản thì sao?",
     "guide.payments.a2": "Một mã giao dịch chỉ trả được một đơn. Người bấm sau được báo là đã có người ghi nhận, không có gì bị cộng hai lần.",
     "admin.mt_customer_fallback": "bạn",
