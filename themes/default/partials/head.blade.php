@@ -12,8 +12,8 @@
     background-video script only on a page whose hero has a video, the photo switcher only on a
     product page with more than one photo. The robots line is the page's own where it asks for one (every such
     line keeps the page out of search: noindex); any other page allows large image previews in search and
-    Discover (max-image-preview:large). The 404 page prints no share tags or JSON-LD. A page or post ($viewBeacon)
-    names where its view is counted and loads sf-view.js, which sends that one view from the browser (so a copy served by
+    Discover (max-image-preview:large). The 404 page prints no share tags or JSON-LD. A page, post, list, tag or product
+    ($viewBeacon) names where its view is counted and loads sf-view.js, which sends that one view from the browser (so a copy served by
     the edge cache counts too). These lines sit in column 0 so a site without them renders the same bytes as before.
     The admin's preview of a page ($preview) prints no share tags and no JSON-LD (its caller sets no canonical
     or alternates either), and opens every link outside the preview frame (<base target="_blank">). The page

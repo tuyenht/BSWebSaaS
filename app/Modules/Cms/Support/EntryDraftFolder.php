@@ -41,11 +41,12 @@ use LogicException;
  *
  * A scheduled sub-page goes live by itself, at the address its parent's stored link gives then. So where
  * page addresses are nested, a page keeps its stored link in each language a scheduled page under it
- * holds, whoever takes it down and at its end time alike; the rest of the change is folded in. In a
- * language the page has no version in yet there is no link to keep, and leaving the version out would lose
- * its text: it is written with its own link, which the scheduled page's address in that language then
- * starts with. The audit line names both (`proposed_links`): by language, the link the change proposed and
- * the one `kept` instead of it, null where the proposed one was written.
+ * holds (one in the Trash too: it may come back), whoever takes it down and at its end time alike; the
+ * rest of the change is folded in. In a language the page has no version in yet there is no link to keep,
+ * and leaving the version out would lose its text: it is written with its own link, which the scheduled
+ * page's address in that language then starts with. The audit line names both (`proposed_links`): by
+ * language, the link the change proposed and the one `kept` instead of it, null where the proposed one was
+ * written.
  */
 final readonly class EntryDraftFolder
 {
