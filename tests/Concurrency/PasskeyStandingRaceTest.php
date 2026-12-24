@@ -132,7 +132,7 @@ it('makes a new password wait for a step two already past its check, then takes 
     try {
         DB::setDefaultConnection('pgsql_admin');
         // read here, not with fresh(): that keeps the connection the member was made on, and so its lock
-        $check = $passkeys->verify(User::query()->findOrFail($user->id), PSR_HOST, $answer);
+        $step = $passkeys->verify(User::query()->findOrFail($user->id), PSR_HOST, $answer);
         DB::setDefaultConnection($default);
         $waits = psrWaitsIn(fn () => psrNewPassword($user));
         $elsewhere->commit();
@@ -141,7 +141,7 @@ it('makes a new password wait for a step two already past its check, then takes 
         $elsewhere->transactionLevel() > 0 && $elsewhere->rollBack();
     }
 
-    expect($check)->toBe(PasskeyCheck::Passed)
+    expect($step->check)->toBe(PasskeyCheck::Passed)
         ->and($waits)->toMatch('/^select \* from "users" where .* for update$/')
         ->and(psrMark($user))->toBeTrue();
     psrNewPassword($user);

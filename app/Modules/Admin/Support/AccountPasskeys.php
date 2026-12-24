@@ -22,7 +22,8 @@ use Illuminate\Support\Facades\DB;
  * Adding, renaming and removing a passkey, on the host the page is open on, with the change on
  * record (`auth.passkey.added` / `.renamed` / `.removed`, the host as detail). Adding and removing
  * are also told to the member in the bell and by mail (the locked security notice the app's
- * changes use), so a new way to sign in is never added quietly.
+ * changes use), so a new way to sign in is never added quietly. So is the moment a passkey made without a
+ * fingerprint, face or PIN comes to sign in alone (tellSignsInAlone()).
  *
  * Adding starts in one of two ways, and add() accepts nothing without one of their challenges, so
  * a session left open is not enough to plant a passkey:
@@ -206,16 +207,30 @@ final readonly class AccountPasskeys
         });
     }
 
-    private function tell(User $user, bool $added, Passkey $passkey): void
+    /**
+     * Tells the member that $passkey, just raised at step two (PasskeyStepTwoProof::$raised), signs in without the
+     * password from now on. Says nothing where it does not: the switch is off, or it is a synced one on the console.
+     */
+    public function tellSignsInAlone(User $user, Passkey $passkey): void
+    {
+        $this->tell($user, null, $passkey);
+    }
+
+    /** $added: the passkey was added (true), removed (false), or is one the member had that now signs in alone (null). */
+    private function tell(User $user, ?bool $added, Passkey $passkey): void
     {
         $console = AdminPlane::isPlatform();
+        // where the switch is on, the mail says the passkey signs in without the password, if this one may
+        $alone = $added !== false && $passkey->mayReplacePassword($console) && app(PasskeyFirstSwitch::class)->on();
+        if ($added === null && ! $alone) {
+            return;
+        }
 
         (new TwoFactorDisabledNotification(
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
             passkeyAdded: $added,
             host: $passkey->rp_id,
-            // where the switch is on, the mail says the new passkey signs in without the password, if this one may
-            passkeyAlone: $added && $passkey->mayReplacePassword($console) && app(PasskeyFirstSwitch::class)->on(),
+            passkeyAlone: $alone,
             onConsole: $console,
             // after the commit: nobody is told of a passkey change that was rolled back
         ))->forCurrentSite()->locale(app()->getLocale())->tellAfterCommit($user);

@@ -793,7 +793,7 @@ it('learns nothing from a prompt that listed the member’s passkeys', function 
         $passkeys = app(PasskeyService::class);
         $options = (string) $passkeys->assertionOptions($user, PF_SITE);
         expect(json_decode($options, true)['allowCredentials'])->toHaveCount(1)
-            ->and($passkeys->verify($user, PF_SITE, $key->get($options)))->toBe(PasskeyCheck::Passed);
+            ->and($passkeys->verify($user, PF_SITE, $key->get($options))->check)->toBe(PasskeyCheck::Passed);
     });
 
     expect(Passkey::query()->where('user_id', $user->id)->sole())
