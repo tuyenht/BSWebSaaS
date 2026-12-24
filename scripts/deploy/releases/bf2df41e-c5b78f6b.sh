@@ -193,6 +193,7 @@ release_smoke() { # after the engine asked every address of PAGES again
         die "cookie phiên tên '$s', cần '$REL_COOKIE' (SESSION_COOKIE đặt riêng trên prod: $n). Website và đăng nhập vẫn chạy, chỉ thiếu lớp giữ phiên theo tên miền. Nhắn AI; bỏ SESSION_COOKIE khỏi .env của prod và tạo lại container rồi mới chạy tiếp"
     fi
     echo "OK   cấu hình đang chạy: cookie phiên tên $REL_COOKIE, prod không đặt riêng SESSION_COOKIE"
+    RESUME=7   # a worker that still holds the old configuration or the old build's list is cured by step 7's reload only
     for u in "${HOST}/admin/login" "${REL_CONSOLE}/login"; do
         s=$(rel_cookie "https://$u") || die "không đọc được cookie của trang đăng nhập $u"
         expect "cookie phiên của https://$u (chỉ HTTPS, cả website, không ghi tên miền)" "$s" "$REL_COOKIE secure=1 path=/=1 domain=0"
@@ -207,6 +208,7 @@ release_smoke() { # after the engine asked every address of PAGES again
     done
     s=$(rel_public "https://${HOST}/build/$css") || die "không đọc được tệp CSS mới"
     expect "tệp CSS đang phục vụ có phần mới của bản này ($REL_MARK)" "$([ "$(grep -cF -- "$REL_MARK" <<<"$s" || true)" -ge 1 ] && echo 1 || echo 0)" "1"
+    RESUME=
 
     # ---- new addresses: a guest is sent to that host's sign-in page and gets no data
     for l in "$HOST admin/activity admin/login" "$HOST admin/activity/export admin/login" "$REL_CONSOLE search login"; do
@@ -224,7 +226,10 @@ release_smoke() { # after the engine asked every address of PAGES again
     n=$(sed '/^[[:space:]]*$/d' <<<"$out" | tail -n 1)
     [[ "$n" =~ ^ok\ [01]\ 0\ 0\ *$ ]] || die "app chưa đọc đúng nhật ký hoạt động của website (cần 'ok 0 0 0' hoặc 'ok 1 0 0'): $(tail -n 3 <<<"$out")"
     echo "OK   app đọc được nhật ký hoạt động của website ${HOST} (có dòng: ${n:3:1}), không thấy dòng của website khác, không mở website nào thì không thấy gì"
-    rel_is "quyền activity.view: đã có | vai trò chủ, quản trị viên của website còn thiếu | super_admin có | vai trò có sẵn khác lại có" "$REL_GRANTS_SQL" "1|0|1|0"
+    n=$(q "$REL_GRANTS_SQL") || die "không đọc được quyền activity.view"
+    # step 7 leaves rbac:sync out while its mark is there: a grant that is missing needs the sync again
+    [ "$n" = "1|0|1|0" ] || { rm -f "$STATE/rbac-ok"; RESUME=7; }
+    expect "quyền activity.view: đã có | vai trò chủ, quản trị viên của website còn thiếu | super_admin có | vai trò có sẵn khác lại có" "$n" "1|0|1|0"
 
     # ---- background work
     out=$(docker exec "${PREFIX}scheduler" php artisan schedule:list 2>&1) || die "schedule:list lỗi: $(tail -2 <<<"$out")"
@@ -262,6 +267,7 @@ release_smoke() { # after the engine asked every address of PAGES again
     echo "       4. gửi biểu mẫu liên hệ có kèm tệp"
     echo "       5. một thư gửi tới người có tên tiếng Việt: tên hiện đúng dấu"
     echo "       6. thanh hỏi cookie trên điện thoại và máy tính"
+    echo "       7. mời thử một thành viên vào một website: thư mời tới nơi, người gửi là hộp thư của nền tảng"
     echo "     AI xem sau phút 45 của giờ tới (cần dòng DONE, không có FAIL):"
     echo "       docker logs --since 1h ${PREFIX}scheduler 2>&1 | grep -aF media:sweep-staged"
     n=$(grep -acF -- "$REL_GUARD_MSG" "$PROD/storage/logs/laravel.log" || true)
