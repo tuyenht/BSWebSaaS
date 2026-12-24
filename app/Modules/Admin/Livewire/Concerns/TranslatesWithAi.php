@@ -355,7 +355,7 @@ trait TranslatesWithAi
      */
     private static function aiNoWords(array $state): bool
     {
-        return $state['limit'] <= 0 && $state['left'] <= 0;
+        return AiWordQuota::none($state);
     }
 
     /**
