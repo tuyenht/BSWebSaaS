@@ -12022,5 +12022,6 @@
     "sections.legal_documents.entries.state_empty_create_post": "Bắt đầu bằng văn bản đầu tiên — lưu nháp lúc nào cũng được, chưa hiện ra website cho tới khi đăng.",
     "sections.legal_documents.entries.state_empty_view_post": "Khi có văn bản, danh sách hiện ở đây.",
     "sections.legal_documents.entries.state_no_match_post": "Không có văn bản nào khớp điều kiện lọc.",
-    "sections.legal_documents.entries.state_group_empty_post": "Chưa có văn bản nào ở trạng thái này."
+    "sections.legal_documents.entries.state_group_empty_post": "Chưa có văn bản nào ở trạng thái này.",
+    "sections.legal_documents.admin.categories": "Loại văn bản"
 }

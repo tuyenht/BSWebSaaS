@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Livewire\Entries\Index as EntriesIndex;
+use App\Modules\Admin\Support\SectionWords;
 use App\Modules\Cms\Actions\OpenLegalDocumentSection;
 use App\Modules\Cms\Actions\SaveLegalDocument;
 use App\Modules\Cms\Data\LegalDocumentData;
@@ -244,4 +245,11 @@ it('refuses the open list once the section is switched off', function (): void {
 
         $test->call('setTab', 'draft')->assertNotFound();
     });
+});
+
+it('names the kinds in this section only, and falls back to the general word', function (): void {
+    expect(SectionWords::text(LegalDocumentSection::KEY, 'admin.categories'))->toBe('Loại văn bản')
+        ->and(SectionWords::text('posts', 'admin.categories'))->toBe(__('admin.categories'))
+        ->and(SectionWords::text(LegalDocumentSection::KEY, 'entries.col_creator'))->toBe(__('entries.col_creator'))
+        ->and(SectionWords::text(null, 'admin.categories'))->toBe(__('admin.categories'));
 });

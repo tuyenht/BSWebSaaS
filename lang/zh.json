@@ -12022,5 +12022,6 @@
     "sections.legal_documents.entries.state_empty_create_post": "从第一份文件开始。可随时保存草稿，发布前不会显示在网站上。",
     "sections.legal_documents.entries.state_empty_view_post": "有文件后，列表会显示在这里。",
     "sections.legal_documents.entries.state_no_match_post": "没有符合筛选条件的文件。",
-    "sections.legal_documents.entries.state_group_empty_post": "还没有处于此状态的文件。"
+    "sections.legal_documents.entries.state_group_empty_post": "还没有处于此状态的文件。",
+    "sections.legal_documents.admin.categories": "文件类型"
 }

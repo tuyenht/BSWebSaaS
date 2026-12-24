@@ -12022,5 +12022,6 @@
     "sections.legal_documents.entries.state_empty_create_post": "Start with your first document. You can save a draft at any time; it stays off the website until you publish it.",
     "sections.legal_documents.entries.state_empty_view_post": "Documents will be listed here once there are any.",
     "sections.legal_documents.entries.state_no_match_post": "No documents match your filters.",
-    "sections.legal_documents.entries.state_group_empty_post": "No documents have this status yet."
+    "sections.legal_documents.entries.state_group_empty_post": "No documents have this status yet.",
+    "sections.legal_documents.admin.categories": "Document types"
 }

@@ -12022,5 +12022,6 @@
     "sections.legal_documents.entries.state_empty_create_post": "最初の文書を作成しましょう。いつでも下書き保存でき、公開するまでサイトには表示されません。",
     "sections.legal_documents.entries.state_empty_view_post": "文書が追加されると、ここに一覧が表示されます。",
     "sections.legal_documents.entries.state_no_match_post": "条件に一致する文書はありません。",
-    "sections.legal_documents.entries.state_group_empty_post": "この状態の文書はまだありません。"
+    "sections.legal_documents.entries.state_group_empty_post": "この状態の文書はまだありません。",
+    "sections.legal_documents.admin.categories": "文書の種類"
 }
