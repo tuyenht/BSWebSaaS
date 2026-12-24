@@ -881,6 +881,35 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $tplPage = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/email?tab=tpl')->assertOk()->getContent();
     expect($tplPage)->toContain(e(__('admin.mt_n_pwchanged')))->toContain(e(__('admin.mt_b_edited')));
     file_put_contents($dir.'/email-tpl.html', $tplPage);
+    // the same tab on a website in two languages with AI on, words left and used up: the chip and «Dịch N mẫu còn thiếu»
+    $tplDb = DB::connection('pgsql_admin');
+    $tplPlans = [$tplDb->table('tenants')->where('id', 1)->value('plan_id'), $tplDb->table('sites')->where('tenant_id', 1)->pluck('plan_id', 'id')->all()];
+    $tplKey = config('ai.providers.anthropic.key');
+    $tplEnglish = $tplDb->table('site_locales')->where('site_id', 1)->where('locale', 'en')->doesntExist();
+    try {
+        if ($tplEnglish) {
+            $tplDb->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
+        }
+        app(Tenancy::class)->enter(1, fn () => app(App\Modules\Tenancy\Context\SiteLocale::class)->forget());
+        config(['ai.providers.anthropic.key' => 'preview-not-a-key']);
+        foreach (['email-tpl-ai' => 20000, 'email-tpl-ai-out' => 0] as $shot => $words) {
+            aiWordsPlan($words);
+            $aiPage = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/email?tab=tpl')->assertOk()->getContent();
+            expect($aiPage)->toContain(e(__($words > 0 ? 'entries.ai.quota' : 'entries.ai.quota_out', ['left' => number_format($words, 0, ',', '.')])))->toContain('data-mt-ai');
+            file_put_contents($dir.'/'.$shot.'.html', $aiPage);
+        }
+    } finally {
+        config(['ai.providers.anthropic.key' => $tplKey]);
+        $tplDb->table('tenants')->where('id', 1)->update(['plan_id' => $tplPlans[0]]);
+        foreach ($tplPlans[1] as $siteId => $planId) {
+            $tplDb->table('sites')->where('id', $siteId)->update(['plan_id' => $planId]);
+        }
+        $tplDb->table('plans')->where('name', 'like', 'AI words %')->delete();
+        if ($tplEnglish) {
+            $tplDb->table('site_locales')->where('site_id', 1)->where('locale', 'en')->delete();
+        }
+        app(Tenancy::class)->enter(1, fn () => app(App\Modules\Tenancy\Context\SiteLocale::class)->forget());
+    }
     foreach (['email-tpl-edit' => 'pwchanged', 'email-tpl-system' => 'ntf_contact'] as $shot => $key) {
         $lw = app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(EmailTemplates::class, ['fromName' => 'Công ty Demo', 'fromAddress' => 'hop@congtydemo.vn'])
             ->call('open', $key)->assertSet('editing', $key));
