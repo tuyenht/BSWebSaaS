@@ -29,4 +29,4 @@ paths:
 - A new query, listener or job on a hot path: run the pinned query-count tests first and keep it to one batched statement.
 - A flow that gains a mail or a queued job: update the tests that count `mail_logs` or assert `Queue::assertNothingPushed`.
 - A test that reads shared settings state sets that state itself.
-- After merging main, recompute running counts (`RenderAdminPreviewTest` "+N", budgets) as main's value plus the branch's own raise, even on a clean merge.
+- After merging main, recompute running counts (budgets) as main's value plus the branch's own raise, even on a clean merge. A new `RenderAdminPreviewTest` screen needs no list or count: the axe scan reads the folder.

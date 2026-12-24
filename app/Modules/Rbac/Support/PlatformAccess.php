@@ -20,7 +20,7 @@ use Spatie\Permission\Exceptions\PermissionDoesNotExist;
  * isSuperAdmin() is memoized per user-id because Gate::before fires on EVERY
  * authorization check (including AdminNav per-section).  The memo is stored on this
  * singleton and is reset by FlushRbacTeamContext at RequestTerminated / TaskTerminated /
- * TickTerminated, so it never leaks a stale verdict across requests under Octane.
+ * TickTerminated / WorkerErrorOccurred, so it never leaks a stale verdict across requests under Octane.
  */
 final class PlatformAccess
 {
