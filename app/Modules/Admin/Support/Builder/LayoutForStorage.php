@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Cms\Support\GridCategoryKey;
 use App\Modules\Cms\Validation\ValidPageJson;
+use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\SlideButtons;
 use Illuminate\Validation\ValidationException;
 
@@ -16,10 +17,12 @@ use Illuminate\Validation\ValidationException;
  * id (EntryProseBody::allForStorage, one lookup for all of them). A picture that is not one of this
  * site's library pictures refuses: saving would drop it. One place for every path that turns the
  * editor's form into a body — saving (EditsBlockList) and the page builder's preview frame
- * (BuilderPreviewController) — so the frame shows exactly what a save would store. An article grid that names its category by key keeps no
- * old slug beside it (the key wins on the page; the slug would only mislead). Each block keeps its
+ * (BuilderPreviewController) — so the frame shows exactly what a save would store. An article grid
+ * that names its category by key keeps no old slug beside it (the key wins on the page; the slug would
+ * only mislead). Each block keeps its
  * block id and source id (BlockIds) when well-formed and loses a malformed one; with $ids, a block
- * with none (or one an earlier block holds) gets a new one. Holds no state.
+ * with none (or one an earlier block holds) gets a new one. The items of a block are always a list
+ * (BlockLists). Holds no state.
  */
 final readonly class LayoutForStorage
 {
@@ -39,6 +42,7 @@ final readonly class LayoutForStorage
             return $blocks;
         }
 
+        $blocks = BlockLists::blocks($blocks);
         $texts = app(EntryProseBody::class)->allForStorage(array_filter(array_map(self::html(...), $blocks), is_string(...)));
         $foreign = 0;
         foreach ($blocks as $index => $block) {

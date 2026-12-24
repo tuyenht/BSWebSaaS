@@ -62,6 +62,11 @@ class SiteNotification extends Model
         // facts stored as codes (a role, a screen) are worded now, in the reader's language
         $placeholders = [...$placeholders, ...app(NoticeWording::class)->words($this->data)];
 
+        // a storage notice stored without its figures still reads as a sentence: the first mark, no amount
+        if ($this->kind === 'system.storage_near_limit') {
+            $placeholders += ['mark' => '80', 'left' => '—', 'limit' => '—'];
+        }
+
         // A notice about a pending change to a subject (rather than the subject itself) reads its
         // own sentence: "a change to «…»", since the subject stays as it was until approved. A
         // kind with several sentences (a domain failing, lost, back…) names the one it reads.
