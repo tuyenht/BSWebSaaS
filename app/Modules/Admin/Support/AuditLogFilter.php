@@ -202,13 +202,18 @@ final readonly class AuditLogFilter
         $nobody = 'action IN ('.$marks(AuditCatalog::SITE_DONE_ELSEWHERE).') OR actor_label IN ('.$marks(AuditEntryView::SYSTEM_LABELS).')';
         $byStaff = "impersonator_id IS NULL AND action NOT LIKE 'support.%' AND meta->>'".AuditService::BY_PLATFORM."' = 'true'";
         $ofNobody = [...AuditCatalog::SITE_DONE_ELSEWHERE, ...AuditEntryView::SYSTEM_LABELS];
+        // a stored label is an email: the website reads a support staff member's name, and these words while
+        // the account has none. Without a member behind the row, staff wrote it, unless the member ended the session.
+        $staffWords = Cast::string(__('admin.support.staff'));
+        $byHelper = "impersonator_id IS NULL AND (action = '".AuditService::SUPPORT_SESSION_ISSUED."' OR (action = '".AuditService::SUPPORT_SESSION_ENDED."' AND meta->>'why' IN ('ended_by', 'replaced')))";
 
         // a plain subquery, which PostgreSQL folds into the query around it: the order, the website and the
         // time are still read from the indexes
         $settled = DB::table('site_activity')->select(['id', 'ulid', 'created_at', 'action', 'site_id', 'meta'])
             ->selectRaw("CASE WHEN {$nobody} OR ({$byStaff}) THEN NULL ELSE actor_id END AS actor_id", $ofNobody)
-            ->selectRaw("CASE WHEN {$nobody} THEN NULL WHEN {$byStaff} THEN ? ELSE actor_label END AS actor_label", [...$ofNobody, Cast::string(config('admin.brand.name'))]);
-        foreach (['impersonator_id', 'impersonator_label', 'support_session_ulid'] as $column) {
+            ->selectRaw("CASE WHEN {$nobody} THEN NULL WHEN {$byStaff} THEN ? WHEN {$byHelper} THEN ? ELSE actor_label END AS actor_label", [...$ofNobody, Cast::string(config('admin.brand.name')), $staffWords])
+            ->selectRaw("CASE WHEN {$nobody} OR impersonator_id IS NULL THEN NULL ELSE ? END AS impersonator_label", [...$ofNobody, $staffWords]);
+        foreach (['impersonator_id', 'support_session_ulid'] as $column) {
             $settled->selectRaw("CASE WHEN {$nobody} THEN NULL ELSE {$column} END AS {$column}", $ofNobody);
         }
         foreach (['ip_address', 'user_agent'] as $column) {

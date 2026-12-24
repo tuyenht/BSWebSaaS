@@ -734,6 +734,31 @@ it('refuses to mark rows from a time that is missing, unclear, long ago or still
     'still to come' => [fn () => now()->addMinutes(5)->toIso8601String()],
 ]);
 
+it('calls a support staff member with no name «Nhân viên hỗ trợ», never by their email', function (): void {
+    $reader = actMember(1, 'Ngọc Anh');
+    $staff = actStaff('');
+    $session = (string) Str::ulid();
+    $own = ['actor_id' => $staff->id, 'actor_label' => $staff->email, 'support_session_ulid' => $session];
+    $rows = [
+        actRow('support.session.issued', 1, $own + ['meta' => ['reason' => 'Sửa trình đơn', 'minutes' => 30]]),
+        actRow('cms.menu.saved', 1, ['actor_id' => $reader->id, 'actor_label' => $reader->email, 'impersonator_id' => $staff->id, 'impersonator_label' => $staff->email, 'support_session_ulid' => $session]),
+        actRow('support.session.ended', 1, $own + ['meta' => ['why' => 'ended_by']]),
+        actRow('support.session.ended', 1, $own + ['meta' => ['why' => 'replaced']]),
+    ];
+    $byMember = actRow('support.session.ended', 1, ['actor_id' => $reader->id, 'actor_label' => $reader->email, 'support_session_ulid' => $session, 'meta' => ['why' => 'member_ended']]);
+
+    actScreen($reader, function (Testable $page) use ($rows, $byMember, $staff): void {
+        $page->assertSee('Nhân viên hỗ trợ')->assertDontSee($staff->email);
+        foreach ($rows as $row) {
+            $page->call('openDetail', $row->ulid)->assertSee('Nhân viên hỗ trợ')->assertDontSee($staff->email)->call('closeDetail');
+        }
+        $entries = $page->viewData('entries');
+        expect($entries->who($page->viewData('rows')->firstWhere('ulid', $byMember->ulid)))->toBe('Ngọc Anh')
+            ->and($page->set('q', $staff->email)->viewData('rows')->count())->toBe(0);
+    });
+    expect(actText(actCsv($reader)))->toContain('Nhân viên hỗ trợ')->not->toContain($staff->email);
+});
+
 it('still says who from the platform worked on the website in a support session, on its own rows only', function (): void {
     $reader = actMember(1, 'Ngọc Anh');
     $staff = actStaff('Phan Hỗ Trợ');
