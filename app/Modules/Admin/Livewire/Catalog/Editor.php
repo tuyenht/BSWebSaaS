@@ -99,8 +99,8 @@ use Throwable;
  * The price card follows the board: the price, then (in the group) the stock and the sale with its
  * start and end, all whole đồng typed the Vietnamese way and read strictly (ProductPrice), checked
  * when a field is left and again on save; a message stays until the field is fixed. A website that
- * only presents its products (CatalogMode brochure) folds the card behind a note: the amounts are kept
- * and shown to visitors once the website sells. The labels «Nổi bật» / «Bán chạy» are form fields
+ * shows visitors no price (CatalogMode::showsPrice()) folds the card behind a note: the amounts are
+ * kept. The labels «Nổi bật» / «Bán chạy» are form fields
  * saved with the rest, written through the list's own action (FlagProduct). A save a field stops
  * says how many fields need fixing and puts the cursor in the first one.
  *
@@ -369,12 +369,24 @@ final class Editor extends Component
     #[Locked]
     public string $clock = '';
 
-    /**
-     * Whether the website sells (CatalogMode commerce), as the list and the storefront decide it: the
-     * price card is open, else folded behind a note. Read once, on opening.
-     */
+    /** Whether the website sells (CatalogMode commerce), as the list and the storefront decide it. Read once, on opening. */
     #[Locked]
     public bool $selling = false;
+
+    /**
+     * Whether visitors see prices (CatalogMode::showsPrice()): the price card is open, else folded
+     * behind a note. Read once, on opening.
+     */
+    #[Locked]
+    public bool $priced = false;
+
+    /** The words of the website's product button in its default language. */
+    #[Locked]
+    public string $button = '';
+
+    /** @var array<string, string> what the website does with the stock typed: none (empty) | out (0) | in */
+    #[Locked]
+    public array $stockWords = [];
 
     /** The address visitors open, as saved (host and path), while the product is published. */
     #[Locked]
@@ -420,7 +432,11 @@ final class Editor extends Component
         $this->locale = $ulid === null ? app(SiteLocale::class)->default() : $this->resolveLocale($locale ?? request()->query('locale'));
         $zone = app(SiteTime::class)->zone();
         $this->clock = $zone === SiteTime::DEFAULT_ZONE ? Cast::string(__('catalog.ed.zone_vn')) : $zone;
-        $this->selling = ! app(CatalogMode::class)->isBrochure();
+        $catalog = app(CatalogMode::class);
+        $this->selling = ! $catalog->isBrochure();
+        $this->priced = $catalog->showsPrice();
+        $this->button = $catalog->buttonWords($this->locale);
+        $this->stockWords = $this->stockHints($catalog);
         $this->multiLocale = count(app(SiteLocale::class)->enabled()) > 1;
         $this->open($ulid);
     }
@@ -1576,7 +1592,7 @@ final class Editor extends Component
             'actions' => $actions,
             'note' => $this->saveNote(),
             'leave' => $this->leaveWords(),
-            'publishCard' => $this->publishCard($selling),
+            'publishCard' => $this->publishCard(),
             'zoneName' => app(SiteTime::class)->offsetLabel(),
             'summaryWarning' => $this->summaryWarning(),
             'changes' => $this->changeCount(),
@@ -2143,7 +2159,7 @@ final class Editor extends Component
      *
      * @return array{status: string, chip: string, published: string, updated: string, seen: string}
      */
-    private function publishCard(bool $selling): array
+    private function publishCard(): array
     {
         $time = app(SiteTime::class);
         $when = fn (?string $iso): ?string => $iso === null ? null : $time->forDisplay(CarbonImmutable::parse($iso))?->format('d/m/Y H:i');
@@ -2159,7 +2175,7 @@ final class Editor extends Component
             $sale = ProductPrice::parse($this->saved['salePrice'] ?? null);
             $onSale = ProductPrice::saleApplies($price, $sale, $this->moment($this->saved['saleStartsAt'] ?? ''), $this->moment($this->saved['saleEndsAt'] ?? ''), CarbonImmutable::now());
             $seen = match (true) {
-                ! $selling || $price === null => __('catalog.ed.seen_ask'),
+                ! $this->priced || $price === null => __('catalog.ed.seen_ask', ['button' => $this->button]),
                 $onSale && $sale !== null => __('catalog.ed.seen_sale', ['price' => ProductPrice::format($sale)]),
                 default => __('catalog.ed.seen_price', ['price' => ProductPrice::format($price)]),
             };
@@ -2717,8 +2733,29 @@ final class Editor extends Component
     }
 
     /**
+     * The line under the stock field, by what the website does with each amount.
+     *
+     * @return array<string, string>
+     */
+    private function stockHints(CatalogMode $catalog): array
+    {
+        $keys = match (true) {
+            $catalog->isBrochure() => ['none' => 'stock_hint_plain', 'out' => 'stock_hint_unshown', 'in' => 'stock_hint_unshown'],
+            default => [
+                ...($catalog->hidesOutOfStock()
+                    ? ['none' => 'stock_hint_hide_none', 'out' => 'stock_hint_hide']
+                    : ['none' => 'stock_hint_none', 'out' => 'stock_hint_out']),
+                'in' => $catalog->display()['stock_count'] ? 'stock_hint_count' : 'stock_hint_in',
+            ],
+        };
+
+        return array_map(fn (string $key): string => Cast::string(__('catalog.ed.'.$key)), $keys);
+    }
+
+    /**
      * What the price card says beside its fields, from what is typed now: what visitors see for the
-     * price, and whether the sale applies at this moment.
+     * price, and whether the sale applies at this moment. Where visitors see no price, neither line
+     * says that they see one.
      *
      * @return array{shown: string|null, keep: string, sale: string}
      */
@@ -2726,7 +2763,7 @@ final class Editor extends Component
     {
         $price = ProductPrice::readable($this->price) ? ProductPrice::parse($this->price) : false;
         $shown = match (true) {
-            $price === null => Cast::string(__('catalog.price_ask')),
+            $price === null => $this->button,
             is_int($price) => Cast::string(__('catalog.ed.amount', ['amount' => ProductPrice::format($price)])),
             default => null,
         };
@@ -2735,13 +2772,13 @@ final class Editor extends Component
         $amount = is_int($price) ? $price : null;
         $now = CarbonImmutable::now();
         $words = match (true) {
-            $amount === null || $sale === null || $sale >= $amount => __('catalog.ed.sale_open_end'),
+            ! $this->priced || $amount === null || $sale === null || $sale >= $amount => __('catalog.ed.sale_open_end'),
             ProductPrice::saleApplies($amount, $sale, $this->moment($this->saleStartsAt), $this->moment($this->saleEndsAt), $now) => __('catalog.ed.sale_now', ['price' => ProductPrice::format($sale)]),
             default => __('catalog.ed.sale_off_window'),
         };
 
         return [
-            'shown' => $shown,
+            'shown' => $this->priced ? $shown : null,
             'keep' => is_int($price) ? Cast::string(__('catalog.ed.fold_keep_price', ['price' => $shown])) : Cast::string(__('catalog.ed.fold_keep')),
             'sale' => Cast::string(__('catalog.ed.sale_zone', ['zone' => $this->clock])).' '.Cast::string($words),
         ];

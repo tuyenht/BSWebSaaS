@@ -92,7 +92,7 @@ describe('buttons and title per status', function (): void {
                 ->assertViewHas('actions', ['secondary' => null, 'primary' => 'Cập nhật', 'primaryAction' => 'publish', 'primaryIcon' => 'ri-refresh'])
                 ->assertDontSee('Lưu nháp')
                 ->assertSee('(ghi lần đăng đầu)')
-                ->assertSee('Có — không kèm giá, nút “Liên hệ báo giá”')   // a brochure site, the default
+                ->assertSee('Có — không kèm giá, nút “Yêu cầu báo giá”')   // a brochure site, the default
                 ->assertSee('Rời trang này bây giờ thì phần vừa sửa sẽ mất.')
                 ->assertSee('Cập nhật và rời đi');
         });

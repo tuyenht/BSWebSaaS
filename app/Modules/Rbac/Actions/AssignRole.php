@@ -27,6 +27,9 @@ use Illuminate\Support\Facades\DB;
  *
  * Announces SiteMembershipChanged in the same transaction, so per-member settings of the site
  * follow the new role (e.g. a member promoted to a level never limited loses their limits).
+ *
+ * Locks in the order of PlatformStaffRoster::lockPerson: the person, the role given, their role row,
+ * then (a listener of the event) their category limits. RevokeRole takes the person first too.
  */
 final readonly class AssignRole
 {
