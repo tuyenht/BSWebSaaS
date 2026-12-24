@@ -3,13 +3,13 @@
 namespace Database\Seeders;
 
 use App\Modules\Identity\Models\User;
-use App\Modules\Rbac\Registry\PermissionRegistry;
+use App\Modules\Rbac\Support\PlatformStaffRoster;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
-use Spatie\Permission\PermissionRegistrar;
+use RuntimeException;
 
 class DatabaseSeeder extends Seeder
 {
@@ -48,8 +48,10 @@ class DatabaseSeeder extends Seeder
             ]);
         }
 
-        app(PermissionRegistrar::class)->setPermissionsTeamId(PermissionRegistry::PLATFORM_TEAM_ID);
-        $user->assignRole('super_admin');
+        $roster = app(PlatformStaffRoster::class);
+        if (! $roster->alone(static fn (): bool => $roster->makeAdministrator($user))) {
+            throw new RuntimeException("{$email} belongs to a website or a customer: set another email for the operator.");
+        }
 
         $this->call(AiPlatformDefaultsSeeder::class);
 

@@ -78,6 +78,18 @@ final readonly class ImportLedger
             ->where('status', 'created')->first(['id', 'entry_id']);
     }
 
+    /**
+     * The page or post imported from this address in any of $locales, one that is still here first; null
+     * when none was brought in. The languages are named so that the unique index finds the row.
+     *
+     * @param  list<string>  $locales
+     */
+    public function importedItem(string $kind, array $locales, SourceAddress $address): ?ImportItem
+    {
+        return ImportItem::query()->where('item_kind', $kind)->whereIn('locale', $locales)->where('source_key', self::bytes($address->key))
+            ->where('status', 'created')->orderByRaw('entry_id is null')->orderBy('locale')->first(['id', 'entry_id']);
+    }
+
     /** Whether the old text is still the one that was imported. */
     public static function sameText(ImportItem $row, string $hash): bool
     {
