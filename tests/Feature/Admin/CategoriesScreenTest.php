@@ -701,16 +701,10 @@ it('refuses to move a limit the dialog did not show, for a delete and a merge', 
 
 it('says a limit gets wider only where the place lies above what goes, at any height', function (): void {
     [$parent, $source] = cxEmptyLimited($this->root);
-    [$beside, $deep] = cxIn(1, function () use ($source): array {
-        $beside = cxCreate('Tin khác', $this->root);
-        $deep = cxCreate('Tin cũ hơn', $source);
-        MemberCategoryScope::query()->update(['taxonomy_id' => $deep->id]);
+    $beside = cxIn(1, fn (): Taxonomy => cxCreate('Tin khác', $this->root));
+    $widens = fn (Taxonomy $to): mixed => cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid, 'lift', $to->ulid)['limitsWiden'] ?? null;
 
-        return [$beside, $deep];
-    });
-    $widens = fn (Taxonomy $to): mixed => cxCall($this->editor, 'deletePreview', 'tin-tuc', $deep->ulid, 'lift', $to->ulid)['limitsWiden'] ?? null;
-
-    expect([$widens($source), $widens($parent), $widens($beside)])->toBe([true, true, false]);
+    expect([$widens($parent), $widens($this->root), $widens($beside)])->toBe([true, true, false]);
 });
 
 it('refuses when a limited member rises above the person while the delete runs', function (): void {
@@ -722,7 +716,7 @@ it('refuses when a limited member rises above the person while the delete runs',
     DB::listen(function (QueryExecuted $query) use (&$raised): void {
         if (! $raised && str_starts_with((string) ($query->bindings[0] ?? ''), 'category_scopes:')) {
             $raised = true;
-            Role::query()->where('name', 'cs-'.md5('entries.view,entries.create'))->update(['level' => 90]);
+            Role::query()->where('name', 'cs-'.md5('entries.view,entries.create'))->update(['level' => 65]);   // above the person's 60, below the levels whose limits do not count
         }
     });
 

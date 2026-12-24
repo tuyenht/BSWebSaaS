@@ -729,13 +729,17 @@ window.Alpine.data('bsCategories', (cfg) => {
                     : await this.$wire.delete(cfg.section, D.k, p.children ? (D.children === 'delete' ? 'delete' : 'lift') : null, items, target, confirm, p.limitedMembers);
             } catch {
                 D.busy = false;
-                this.lost(() => this.delGo(confirm));
+                this.lost(() => {
+                    this.del = D;   // its own dialog, whatever is open by then
+                    this.delGo(confirm);
+                });
                 return;
             }
             if (!r.ok) {
                 if (this.del === D) {
                     await this.delLoad();   // something is not as the dialog shows: draw it again under the reason
-                } else {
+                }
+                if (this.del !== D) {
                     this.say(r.message, 'error');   // closed meanwhile
                 }
                 D.err = r.message;
@@ -743,7 +747,7 @@ window.Alpine.data('bsCategories', (cfg) => {
                 return;
             }
             D.busy = false;
-            if (this.del === D) {
+            if (this.del?.k === D.k) {
                 this.del = null;
             }
             this.refreshed();

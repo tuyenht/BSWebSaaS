@@ -301,6 +301,46 @@ test('while the dialog is drawn again after a refusal a second press sends nothi
     }
 });
 
+test('«Thử lại» after a lost connection deletes the category it was pressed for, not the one open by then', async () => {
+    let lost = true;
+    const { c, calls } = dialogs(() => preview(), { delete: () => {
+        if (lost) {
+            lost = false;
+            throw new Error('offline');
+        }
+        return { ok: true, items: 0, categories: 1 };
+    } });
+    let retry;
+    c.say = (text, kind, action) => (retry = action?.run ?? retry);
+    await c.openDel('01K');
+    await c.delGo();
+    c.delClose();
+    await c.openDel('01B');
+    await retry();
+    await wait(5);
+    assert.deepEqual(removals(calls).map((x) => x[2] ?? x.args?.[1]), ['01K', '01K']);
+});
+
+test('a dialog closed while it is drawn again after a refusal still says why', async () => {
+    const gate = later();
+    let refused = false;
+    const { c } = dialogs(async () => {
+        if (refused) {
+            await gate.wait;
+        }
+        return preview();
+    }, { delete: () => ((refused = true), { ok: false, message: 'Chưa xóa được' }) });
+    const said = [];
+    c.say = (text, kind) => said.push([text, kind]);
+    await c.openDel('01K');
+    const press = c.delGo();
+    await wait(5);
+    c.delClose();
+    gate.done();
+    await press;
+    assert.deepEqual([said, c.del], [[['Chưa xóa được', 'error']], null]);
+});
+
 test('the legend counts what is filed, names the Trash, or says where a merge goes', async () => {
     let now = preview({ items: 4, limitedMembers: 1 });
     const { c } = dialogs(() => now);
