@@ -266,7 +266,7 @@ it('changes nothing on the sign-in page while the switch is off: the same parts,
     $snapshots = array_map(fn (string $json): array => json_decode(html_entity_decode($json), true), $found[1]);
     $login = collect($snapshots)->first(fn (array $snapshot): bool => $snapshot['memo']['name'] === 'admin.login');
 
-    expect(array_keys($login['data']))->toEqualCanonicalizing(['email', 'status', 'password', 'turnstileToken'])
+    expect(array_keys($login['data']))->toEqualCanonicalizing(['email', 'status', 'password', 'turnstileToken', 'botCheck'])
         ->and($html)->not->toMatch('/pk\.|asskey|webauthn|auth-note/')
         ->and(array_count_values(array_filter($bindings, is_string(...)))['passkey_first'])->toBe(1)
         ->and($queries)->toBe(PF_LOGIN_QUERIES);

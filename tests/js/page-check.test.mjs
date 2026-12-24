@@ -55,7 +55,8 @@ afterEach(() => { Date.now = now; });
 test('the worker of the npm package solves a challenge of this server', async () => {
     const known = JSON.parse(readFileSync(new URL('../Fixtures/botcheck-solved.json', import.meta.url)));
     const self = {};
-    new Function('self', readFileSync(new URL('../../node_modules/altcha/dist/workers/pbkdf2.js', import.meta.url), 'utf8'))(self);
+    // The solver rests on a timer every 200 ms: a real one, or a slow machine has nothing left to wait for and ends here.
+    new Function('self', 'setTimeout', readFileSync(new URL('../../node_modules/altcha/dist/workers/pbkdf2.js', import.meta.url), 'utf8'))(self, wait);
     const answer = await new Promise((done) => {
         self.postMessage = done;
         self.onmessage({ data: { type: 'work', challenge: known.challenge, timeout: 60000 } });
