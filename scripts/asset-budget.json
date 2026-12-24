@@ -10,7 +10,7 @@
     },
     "resources/css/admin-builder.css": {
       "js": 0,
-      "css": 5686
+      "css": 6277
     },
     "resources/css/storefront.css": {
       "js": 0,
@@ -251,7 +251,7 @@
       "css": 0
     },
     "resources/js/admin-builder.js": {
-      "js": 12066,
+      "js": 12596,
       "css": 0
     },
     "resources/js/admin-media-drawer.js": {
