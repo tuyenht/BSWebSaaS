@@ -67,6 +67,7 @@
         </div>
     </section>
 
+    @include('admin::livewire.entries.partials.builder.icon-picker')
     @can('media.view')
         @include('admin::livewire.entries.partials.block-pickers')
         @include('admin::partials.media-picker-modal', ['pickedIds' => []])

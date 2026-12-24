@@ -1082,6 +1082,7 @@
         @include('admin::livewire.entries.partials.shared-block-picker')
     @endif
 
+    @include('admin::livewire.entries.partials.builder.icon-picker')
     @can('media.view')
         @include('admin::livewire.entries.partials.block-pickers')
         {{-- The shared «Chọn ảnh» (WithMediaLibraryPicker): the body's «Chèn ảnh», the cover and a block's

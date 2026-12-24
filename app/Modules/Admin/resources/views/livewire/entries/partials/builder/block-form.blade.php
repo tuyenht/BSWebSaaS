@@ -59,7 +59,9 @@
     @endif
     @foreach ($fg['props'] as $prop)
         @php $spec = is_array($fgSchema[$prop] ?? null) ? $fgSchema[$prop] : []; @endphp
-        @if (($spec['type'] ?? 'text') === 'list')
+        @if (\App\Modules\Admin\Support\Builder\ProductPicker::picks($block['type'], $prop))
+            @include('admin::livewire.entries.partials.builder.product-picker')
+        @elseif (($spec['type'] ?? 'text') === 'list')
             @php
                 $listItems = is_array($block['props'][$prop] ?? null) ? $block['props'][$prop] : [];
                 $listMax = is_int($spec['max'] ?? null) ? $spec['max'] : null;
@@ -94,11 +96,15 @@
                             </button>
                         </div>
                         @if (isset($spec['of']['type']))
-                            @include('admin::livewire.entries.partials.prop-input', ['fieldType' => $spec['of']['type'], 'model' => "blocks.$i.props.$prop.$j", 'fieldLabel' => \App\Modules\Admin\Support\Builder\PropLabel::for($prop), 'fieldKey' => $prop, 'value' => $item, 'imageUrls' => $blockImageUrls, 'options' => $spec['of']['options'] ?? [], 'describedBy' => $prop === 'product_keys' && is_string($item) && in_array(strtoupper($item), $goneProducts, true) ? ($idp ?? '')."gone-$i-$j" : null])
+                            @include('admin::livewire.entries.partials.prop-input', ['fieldType' => $spec['of']['type'], 'model' => "blocks.$i.props.$prop.$j", 'fieldLabel' => \App\Modules\Admin\Support\Builder\PropLabel::for($prop), 'fieldKey' => $prop, 'value' => $item, 'imageUrls' => $blockImageUrls, 'options' => $spec['of']['options'] ?? []])
                         @else
                             @foreach (($spec['of'] ?? []) as $field => $fieldSpec)
                                 {{-- a year kind prints no unit: its unit field is hidden, its value kept --}}
                                 @continue($stat !== null && $field === 'suffix' && ! $stat['suffix'])
+                                @if ($field === 'icon' && ($iconSet = \App\Modules\Theme\Components\BlockIcons::setFor($block['type'], $prop)) !== null)
+                                    @include('admin::livewire.entries.partials.builder.icon-field')
+                                    @continue
+                                @endif
                                 @include('admin::livewire.entries.partials.prop-input', [
                                     'fieldType' => $fieldSpec['type'] ?? 'text',
                                     'model' => "blocks.$i.props.$prop.$j.$field",
@@ -117,9 +123,6 @@
                                 ])
                             @endforeach
                         @endif
-                        @if ($prop === 'product_keys' && is_string($item) && in_array(strtoupper($item), $goneProducts, true))
-                            <span class="error" id="{{ $idp ?? '' }}gone-{{ $i }}-{{ $j }}">{{ __('entries.product_pick_gone') }}</span>
-                        @endif
                     </div>
                 @endforeach
                 @if ($listFull)
@@ -134,6 +137,8 @@
             </fieldset>
         @elseif (\App\Modules\Admin\Support\Builder\CategoryPicker::picks($block['type'], $prop))
             @include('admin::livewire.entries.partials.builder.category-picker')
+        @elseif (\App\Modules\Admin\Support\Builder\FormPicker::picks($block['type'], $prop))
+            @include('admin::livewire.entries.partials.builder.form-picker')
         @elseif (($spec['type'] ?? 'text') === 'html' && ($grouped ?? false))
             {{-- formatted text is never shown as code in the builder's panel (board 27 f.isHtml): one button
                  opens «Soạn thảo» (builder/prose) at this block --}}

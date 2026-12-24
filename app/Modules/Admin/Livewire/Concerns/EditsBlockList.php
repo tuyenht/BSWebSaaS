@@ -44,6 +44,8 @@ use Livewire\Attributes\Locked;
  */
 trait EditsBlockList
 {
+    use PicksBlockContent;
+
     /** Block image picker: the target prop path inside $blocks (e.g. "0.props.image_url" or
      *  "0.props.logos.1.image_url"), held while the shared «Chọn ảnh» dialog is open for a block
      *  image field (the host uses WithMediaLibraryPicker; its single pick lands in placeBlockImage).
