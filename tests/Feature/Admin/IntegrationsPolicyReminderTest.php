@@ -29,6 +29,7 @@ beforeEach(function (): void {
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     app()->setLocale('vi');
+    enableTrackingIntegrations(1, 2); // both websites may use tracking tools, as a paid plan gives
     Cache::flush();
 });
 
@@ -222,7 +223,7 @@ it('counts the saved tools only, not a switch turned in the form', function (): 
 it('stays away when the plan does not give the tools', function (): void {
     pprPage();
     pprTool();
-    app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create(['feature_key' => SiteIntegrations::FEATURE_INTEGRATIONS, 'value' => false]));
+    app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->where('feature_key', SiteIntegrations::FEATURE_INTEGRATIONS)->firstOrFail()->update(['value' => false]));
     Cache::flush();
 
     expect(pprNote(pprMember(['entries.edit.any'])))->toBeNull();
