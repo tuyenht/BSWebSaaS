@@ -77,13 +77,14 @@ final class FormSubmission extends Model
 
     /**
      * The files the visitor sent with this lead, kept and refused, in the order they came
-     * (form_submission_files_submission_idx).
+     * (form_submission_files_submission_idx), less any whose keeping period has ended: such a file is
+     * neither listed nor counted, whether or not the sweeper has deleted it yet.
      *
      * @return HasMany<FormSubmissionFile, $this>
      */
     public function files(): HasMany
     {
-        return $this->hasMany(FormSubmissionFile::class, 'form_submission_id')->orderBy('id');
+        return $this->hasMany(FormSubmissionFile::class, 'form_submission_id')->unexpired()->orderBy('id');
     }
 
     private static function writeTerms(self $lead): void

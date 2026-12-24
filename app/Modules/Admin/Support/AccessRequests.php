@@ -27,7 +27,8 @@ use Throwable;
  * the bell (`member.access_requested`) — the roles holding `users.manage` at a higher level than
  * the member's own, else the site owner.
  *
- * The screen is named by its route; the permission is read again on the server from that route's own
+ * The screen is named by its route (the notice stores it, and each reader sees the screen's name in
+ * their own language); the permission is read again on the server from that route's own
  * `can:` gate (or, for a screen that draws its own no-permission card, from CARD_SCREENS), never taken
  * from the browser. At most PER_DAY requests per member and website in
  * 24 hours, and one per screen (so the page still reads "Đã gửi yêu cầu" after a reload). The
@@ -122,10 +123,10 @@ final readonly class AccessRequests
     }
 
     /**
-     * Ask once for $screen, titled $title on the page; returns the page's state afterwards. A
+     * Ask once for $screen (a route name); returns the page's state afterwards. A
      * second press (or one from another tab) sends nothing more.
      */
-    public function ask(User $user, string $screen, string $permission, string $title): string
+    public function ask(User $user, string $screen, string $permission): string
     {
         // the screen's key first, added atomically: two presses at once send one request
         if (RateLimiter::tooManyAttempts($this->dayKey($user), self::PER_DAY)) {
@@ -140,7 +141,7 @@ final readonly class AccessRequests
             return 'limited';
         }
 
-        $facts = ['actor' => $user->name, 'requester' => $user->ulid, 'screen' => $title, 'permission' => $permission];
+        $facts = ['actor' => $user->name, 'requester' => $user->ulid, 'screen_route' => $screen, 'permission' => $permission];
         try {
             $told = $this->tell($user, $this->managerRoles($user), $facts);
             if ($told === 0) {

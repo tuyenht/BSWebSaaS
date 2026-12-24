@@ -11,6 +11,7 @@ use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Models\Role;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Models\Site;
@@ -44,7 +45,7 @@ final readonly class SupportSignInController
         $link = is_string($token) && $token !== ''
             ? $this->signIn->redeem($token, $this->current->id(), (string) $request->userAgent())
             : null;
-        $staff = $link !== null ? User::query()->find($link['staff_id']) : null;
+        $staff = $link !== null ? $this->signIn->staffOf($link['staff_id'], $link['account']) : null;
         $member = $link !== null ? User::query()->find($link['member_id']) : null;
 
         if ($link === null || ! $staff instanceof User || ! $member instanceof User) {
@@ -165,7 +166,8 @@ final readonly class SupportSignInController
         $at = app(SiteTime::class)->now()->format('d/m/Y H:i');
         foreach ($owners as $owner) {
             $owner->notify((new SupportSignInNotification(
-                SupportSession::staffLabel($staff),
+                // '' when the account has no name: the notice then says «support staff» in the language it is read in
+                trim(Cast::string($staff->getAttribute('name'))),
                 SupportSession::labelOf($member),
                 $reason,
                 $at,
