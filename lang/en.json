@@ -12210,7 +12210,7 @@
     "admin.aic.fallback": "Fallback :n",
     "admin.aic.cannot_run": ":model (cannot run)",
     "admin.aic.no_eval": "Not compared yet",
-    "admin.aic.route_none": "No model of its own chosen for this job yet.",
+    "admin.aic.route_none": "No route entered for this job yet.",
     "admin.aic.quality": "Quality",
     "admin.aic.each_call": "Each call",
     "admin.aic.wait": "Wait",

@@ -12210,7 +12210,7 @@
     "admin.aic.fallback": "备用 :n",
     "admin.aic.cannot_run": ":model（无法运行）",
     "admin.aic.no_eval": "尚未对比评测",
-    "admin.aic.route_none": "尚未为此任务单独选择模型。",
+    "admin.aic.route_none": "尚未为此任务设置路由。",
     "admin.aic.quality": "质量",
     "admin.aic.each_call": "每次",
     "admin.aic.wait": "等待",
