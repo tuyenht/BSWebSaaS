@@ -394,22 +394,15 @@ it('says the website is open when only what follows the opening failed', functio
     Event::listen(PublicSiteChanged::class, fn () => DB::afterCommit(fn () => throw new RuntimeException('queue down')));
 
     $dialog->call('submit')->assertSet('isOpen', false)->assertSet('failure', '')
-        ->assertDispatched('bs-toast', text: 'Đã mở lại “Tiệm bánh An”.')->assertDispatched(ReopenDialog::CHANGED);
+        ->assertDispatched('bs-toast', text: '“Tiệm bánh An” không còn tạm dừng nữa.')->assertDispatched(ReopenDialog::CHANGED);
 
     expect(rpSite('status'))->toBe('active')->and(rpResumed())->toHaveCount(1);
 });
 
-it('does not claim an opening that its owner made while its own try failed', function (): void {
+it('says the same when somebody else opened it while its own try failed', function (): void {
     rpPause();
-    // this staff member had opened it once before
-    $staff = rpStaff();
-    expect(app(ResumeIdleSite::class)->reopenForStaff(1, $staff, 'Khách gọi'))->toBe(ResumeOutcome::Opened);
-    $this->travel(61)->days();
-    rpPause();
-    $dialog = Livewire::actingAs($staff)->test(ReopenDialog::class)->call('open', rpSite('ulid'))->set('reason', 'Khách gọi');
-    $this->actingAs(rpMember());
+    $dialog = Livewire::actingAs(rpStaff())->test(ReopenDialog::class)->call('open', rpSite('ulid'))->set('reason', 'Khách gọi');
     expect(app(ResumeIdleSite::class)->attempt(1))->toBe(ResumeOutcome::Opened);
-    $this->actingAs($staff);
     DB::listen(function ($query): void {
         if (str_starts_with($query->sql, "update sites set status = 'active'")) {
             throw new RuntimeException('connection lost');
@@ -417,9 +410,9 @@ it('does not claim an opening that its owner made while its own try failed', fun
     });
 
     $dialog->call('submit')->assertSet('isOpen', false)
-        ->assertDispatched('bs-toast', text: '“Tiệm bánh An” đã được mở lại trước đó.');
+        ->assertDispatched('bs-toast', text: '“Tiệm bánh An” không còn tạm dừng nữa.')->assertDispatched(ReopenDialog::CHANGED);
 
-    expect(rpResumed())->toHaveCount(2);
+    expect(rpResumed())->toHaveCount(1);
 });
 
 it('takes no reason without a word in it, and says so', function (string $spaces): void {
