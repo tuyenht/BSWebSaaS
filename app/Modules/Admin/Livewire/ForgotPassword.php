@@ -187,6 +187,7 @@ final class ForgotPassword extends Component
                     'email' => $user->getEmailForPasswordReset(),
                 ])))->validUntil(now()->addMinutes(app(ResetLinks::class)->minutes()))->forCurrentSite();
                 $notification->actorId = $user->id;
+                $notification->locale(app()->getLocale()); // the language of the screen that asked
 
                 $user->notify($notification);
             });
