@@ -10,6 +10,7 @@ use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Routing\RouteSync;
+use App\Modules\Tenancy\Context\SitesFailed;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Site;
 use Illuminate\Console\Command;
@@ -23,7 +24,8 @@ use Illuminate\Database\Eloquent\Collection;
  * For each published translation it compares the stored route with the composed path: a missing
  * route is created, one at a stale path is moved — RouteSync leaves a 301 from the old path — and a
  * path another page or category owns is reported for a person to settle. Without --apply nothing is
- * written. Sites are walked by id in keyset chunks, each inside its own tenant context.
+ * written. Sites are walked by id in keyset chunks, each inside its own tenant context; a site whose
+ * work failed is left as it was, is not in the table, and is named at the end.
  */
 final class SyncProductRoutesCommand extends Command
 {
@@ -37,12 +39,15 @@ final class SyncProductRoutesCommand extends Command
     {
         $apply = (bool) $this->option('apply');
         $lines = [];
+        $failure = null;
 
-        $tenancy->eachSite(function (int $siteId) use ($paths, $routes, $apply, &$lines): void {
+        $sync = static function (int $siteId) use ($paths, $routes, $apply): array {
+            /** @var list<array{int, string, string, string, string, string}> $found */
+            $found = [];
             Product::query()
                 ->where('status', 'published')
                 ->with(['translations', 'taxonomies'])
-                ->chunkById(200, function (Collection $products) use ($siteId, $paths, $routes, $apply, &$lines): void {
+                ->chunkById(200, function (Collection $products) use ($siteId, $paths, $routes, $apply, &$found): void {
                     $stored = SiteRoute::query()
                         ->whereIn('product_id', $products->modelKeys())
                         ->get(['product_id', 'locale', 'path'])
@@ -71,27 +76,45 @@ final class SyncProductRoutesCommand extends Command
                                 }
                             }
 
-                            $lines[] = [$siteId, $translation->name, $translation->locale, $current ?? '—', $path, $action];
+                            $found[] = [$siteId, $translation->name, $translation->locale, $current ?? '—', $path, $action];
                         }
                     }
                 });
-        });
 
-        if ($lines === []) {
+            return $found;
+        };
+
+        try {
+            $tenancy->eachSite($sync, kept: static function (array $found) use (&$lines): void {
+                array_push($lines, ...$found);
+            });
+        } catch (SitesFailed $failure) {
+            // told at the end, after the sites that were done
+        }
+
+        if ($lines === [] && $failure === null) {
             $this->info('Every published product already has its address — nothing to do.');
 
             return self::SUCCESS;
         }
 
-        $names = Site::query()->whereIn('id', array_unique(array_column($lines, 0)))->pluck('name', 'id');
-        foreach ($lines as $i => $line) {
-            $lines[$i][0] = $names[$line[0]] ?? (string) $line[0];
+        if ($lines !== []) {
+            $names = Site::query()->whereIn('id', array_unique(array_column($lines, 0)))->pluck('name', 'id');
+            foreach ($lines as $i => $line) {
+                $lines[$i][0] = $names[$line[0]] ?? (string) $line[0];
+            }
+
+            $this->table(['Site', 'Product', 'Locale', 'Stored path', 'Address', 'Action'], $lines);
+            $this->line($apply
+                ? 'Done. Conflicts were left as they are — rename the product or the other page, then run this again.'
+                : 'Report only (nothing written). Run with --apply to create and move these routes.');
         }
 
-        $this->table(['Site', 'Product', 'Locale', 'Stored path', 'Address', 'Action'], $lines);
-        $this->line($apply
-            ? 'Done. Conflicts were left as they are — rename the product or the other page, then run this again.'
-            : 'Report only (nothing written). Run with --apply to create and move these routes.');
+        if ($failure !== null) {
+            $this->error($failure->getMessage());
+
+            return self::FAILURE;
+        }
 
         return self::SUCCESS;
     }

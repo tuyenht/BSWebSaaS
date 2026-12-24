@@ -753,7 +753,7 @@ it('refuses a passkey without the password once five minutes after sign-in have 
     AccountPasskeys::grantAfterSignIn($user);
 
     $this->travel(AccountPasskeys::FRESH_SECONDS)->seconds();
-    expect(session(AccountPasskeys::FRESH_GRANT))->toBe(['user' => $user->id, 'host' => request()->getHost(), 'until' => now()->getTimestamp()])
+    expect(session(AccountPasskeys::FRESH_GRANT))->toBe(['user' => $user->id, 'account' => $user->fresh()->signInFingerprint(), 'host' => request()->getHost(), 'until' => now()->getTimestamp()])
         ->and(app(AccountPasskeys::class)->optionsAfterSignIn($user))->toBeString();
 
     session()->forget(PasskeyService::REGISTER);
