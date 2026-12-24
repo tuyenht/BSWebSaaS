@@ -15,6 +15,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Cache\RateLimiter as Limiter;
 use Illuminate\Database\Connection;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\UploadedFile;
@@ -496,6 +497,51 @@ it('says nothing about files on a form with no file field', function (): void {
     lsfSend(['drawing' => lsfDrawing()])->assertSessionHas('form_send_failed')->assertSessionMissing('form_files_lost');
 
     lsfExpectNothingAboutFiles(lsfPage());
+});
+
+it('says nothing about files when the field that carried one is no longer a file box on the page', function (Closure $change): void {
+    Exceptions::fake();
+    lsfBreak((object) ['on' => true]);
+
+    lsfSend(['drawing' => lsfDrawing()])->assertSessionHas('form_files_lost', ['drawing']);
+    app(Tenancy::class)->enter(1, fn () => $change(Form::query()->sole()->fields()->where('key', 'drawing')));
+
+    lsfExpectNothingAboutFiles(lsfPage());
+})->with([
+    'deleted' => [fn (HasMany $field) => $field->delete()],
+    'now a text box' => [fn (HasMany $field) => $field->update(['type' => 'text', 'options' => null, 'validation' => null])],
+]);
+
+it('says nothing about files when a second failed send carried none', function (): void {
+    Exceptions::fake();
+    $fault = (object) ['on' => true];
+    lsfBreak($fault);
+    lsfSend(['drawing' => lsfDrawing()])->assertSessionHas('form_files_lost', ['drawing']);
+
+    $fault->on = true;
+    lsfSend()->assertSessionHas('form_send_failed')->assertSessionMissing('form_files_lost');
+
+    lsfExpectNothingAboutFiles(lsfPage());
+});
+
+it('says nothing on another form of the page whose file box has the same key', function (): void {
+    Exceptions::fake();
+    app(Tenancy::class)->enter(1, function (): void {
+        Form::query()->create(['key' => 'quote', 'name' => ['vi' => 'Báo giá'], 'status' => 'active'])->fields()->create(['key' => 'drawing', 'type' => 'file',
+            'label' => ['vi' => 'Bản vẽ báo giá'], 'is_required' => false, 'sort_order' => 1, 'options' => ['accept' => 'cad'], 'validation' => ['max_files' => 1]]);
+        Entry::query()->sole()->translations()->sole()->update(['body' => ['blocks' => [
+            ['type' => 'form', 'props' => ['form_key' => 'quote']], ['type' => 'form', 'props' => ['form_key' => 'contact']],
+        ]]]);
+    });
+    lsfBreak((object) ['on' => true]);
+
+    lsfSend(['drawing' => lsfDrawing()])->assertSessionHas('form_send_failed');
+
+    expect(lsfPage())
+        ->toContain('id="lf-quote__drawing"')
+        ->toContain('id="lf-contact__drawing--lost"')
+        ->not->toContain('lf-quote__drawing--lost')
+        ->not->toContain('«Bản vẽ báo giá»');
 });
 
 it('names only the file boxes that carried a file, with their labels escaped', function (bool $both, string $named): void {
