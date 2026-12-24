@@ -478,6 +478,11 @@
                             $purgeText = $daysLeft > 0 ? __('entries.trash_days_left', ['n' => $num($daysLeft)]) : __('entries.trash_goes_today');
                             $whenText = null;
                         }
+                        // a scheduled publication that did not happen: the line says so where the date stands
+                        $heldText = $rowHeld[$entry->ulid] ?? null;
+                        if ($heldText !== null) {
+                            $whenText = null;
+                        }
                         // visitors see only a published record, so only its views are named
                         $isLive = $status === 'published' && ! $trashed;
                         $slugLeaf = $t?->slug;
@@ -625,7 +630,9 @@
                                     @if ($purgeText)
                                         <span class="list-m" data-for="when" data-guide="row-purge">{{ $purgeText }}</span>
                                     @endif
-                                    @if ($expiredText)
+                                    @if ($heldText)
+                                        <span class="list-m" data-for="when" data-held>{{ $heldText }}</span>
+                                    @elseif ($expiredText)
                                         <span class="list-m" data-for="when" data-expired>{{ $expiredText }}</span>
                                     @elseif ($whenText)
                                         <span class="list-m" data-for="when"><x-bs-admin::list.when :at="$when" :text="$whenText" :full="$whenFull" :exact="$isScheduled" /></span>
@@ -738,6 +745,13 @@
                                     <x-bs-admin::status-pill :status="$status">{{ __('entries.status_'.$status) }}</x-bs-admin::status-pill>
                                 @endif
                             </div>
+                            {{-- above the chain below: a locked row keeps its reason too --}}
+                            @if ($heldText)
+                                <div class="list-st-meta list-held" data-held>
+                                    <x-bs-admin::icon name="ri-error-warning" class="size-3 shrink-0 text-warning-text" />
+                                    <span>{{ $heldText }}</span>
+                                </div>
+                            @endif
                             @if ($purgeText)
                                 <div class="list-st-meta">
                                     <x-bs-admin::icon name="ri-delete-bin" class="size-3 shrink-0" />

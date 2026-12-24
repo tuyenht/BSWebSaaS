@@ -140,7 +140,7 @@ final readonly class RestoreEntryRevision
                 // the version's link, when it is another one, is part of the address of the pages under it
                 $below = $this->scheduledSubPages->heldBy($entry, $actor, [$revision->locale => $content['slug']]);
                 if ($below !== null) {
-                    throw new RevisionRestoreRejectedException('subpage_scheduled', title: $below);
+                    throw new RevisionRestoreRejectedException('subpage_scheduled', sentence: $below);
                 }
 
                 // written straight onto the website: a version still holding an error of «Kiểm tra trước khi
