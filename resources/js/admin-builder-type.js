@@ -221,7 +221,7 @@ export function typeParts({ mark }) {
         typeOff() {
             if (!this.offSaid && !this.toast?.undo && this.toast?.tone !== 'error') {
                 this.offSaid = true;
-                this.toast = { text: this.say('ie_off'), tone: 'info', seq: ++this.toastSeq };
+                this.toast = { text: this.say('ie_off'), tone: 'info', sticky: true, seq: ++this.toastSeq }; // until closed
             }
         },
 
@@ -246,7 +246,8 @@ export function typeParts({ mark }) {
         typeUnkept(t, key) {
             this.unkept.delete(fieldKey(t));
             this.unkept.set(fieldKey(t), this.say(key));
-            this.toast = { text: this.say(key), tone: 'info', seq: ++this.toastSeq };
+            // words that were not kept are said until closed
+            this.toast = { text: this.say(key), tone: key === 'ie_lost' ? 'error' : 'info', seq: ++this.toastSeq };
         },
 
         typeSay(d) {

@@ -613,6 +613,7 @@ test('the block moved or its field changed meanwhile: what is typed is written n
     e.from({ type: 'done', ask: edit.ask, text: 'Nhầm chỗ', back: false });
     assert.equal(e.props.heading, 'Cũ');
     assert.equal(e.b.toast.text, 'LOST', 'and the member is told');
+    assert.equal(e.b.toast.tone, 'error', 'until they close it');
     e.b.toast = null;
     e.b.ids = ['aaaaaa', 'bbbbbb'];
     edit = await e.click('Cũ');
@@ -648,6 +649,7 @@ test('a page that cannot be typed on is said once, and again only after one that
     e.from({ type: 'notype' });
     assert.equal(e.b.toast.text, 'FAILED', 'nor is what failed');
     assert.equal(off(), 'OFF');
+    assert.equal(e.b.toast.sticky, true, 'until they close it');
     assert.equal(off(), null, 'the next drawing says nothing new');
     // a click on words there keeps the block chosen, and their field is marked in the panel
     e.w.Element.prototype.getClientRects = () => [{}];
