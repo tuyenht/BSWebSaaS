@@ -106,7 +106,7 @@ final class PromotionRefused extends RuntimeException
     /** A use of theirs stands: they stay on the list. */
     public const string CUSTOMER_HAS_USED = 'customer_has_used';
 
-    /** No line named as refunded, or what was refunded so far of one is not some of the parts it paid for. */
+    /** What was refunded so far of a line is not a whole number from 0 to all the parts it paid for. */
     public const string SHARE_INVALID = 'share_invalid';
 
     public const string TAKE_BACK_REASON_REQUIRED = 'take_back_reason_required';
@@ -120,6 +120,9 @@ final class PromotionRefused extends RuntimeException
 
     /** A line named as refunded is not one of the order's. */
     public const string LINE_NOT_FOUND = 'line_not_found';
+
+    /** A line of the order is left out: each is named, with 0 when nothing of it was refunded. */
+    public const string LINE_MISSING = 'line_missing';
 
     /** What was taken back so far is not what the person was shown: a refund was recorded since. */
     public const string TAKEN_BACK_SINCE = 'taken_back_since';

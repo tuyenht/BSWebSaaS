@@ -26,6 +26,7 @@ use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -157,6 +158,17 @@ function ptbPlant(Promotion $promotion, int $uses, int $vnd): void
     DB::connection('pgsql_admin')->table('billing_promotions')->where('id', $promotion->id)->update(['used_count' => $uses, 'used_vnd' => $vnd]);
 }
 
+/** @return list<array<string, mixed>> what the trail says of each correction of a promotion's counters, oldest first */
+function ptbRecounts(): array
+{
+    return AuditLog::query()->where('action', 'billing.promotion.recounted')->orderBy('id')->get()
+        ->map(function (AuditLog $line): array {
+            expect($line->getAttribute('actor_id'))->toBeNull()->and($line->getAttribute('actor_label'))->toBe('system');
+
+            return (array) $line->meta;
+        })->all();
+}
+
 /** @return list<string> the queries $run makes */
 function ptbQueries(Closure $run): array
 {
@@ -211,7 +223,7 @@ it('takes back, of an order of several services, the discount of the lines refun
     $order = ptbOrder(items: ['service.plain' => 1, 'service.back' => 1]);                                      // 100 000 less 10 000, and 100 000
 
     // the service the promotion did not reach has no discount to give back
-    expect(ptbRefusal(fn () => ptbTakeLines($order, [2 => [1, 1]])))->toBe('nothing_to_take_back')
+    expect(ptbRefusal(fn () => ptbTakeLines($order, [1 => [0, 1], 2 => [1, 1]])))->toBe('nothing_to_take_back')
         ->and(ptbCounts($promotion))->toBe([1, 10_000, 0]);
 
     $half = ptbTakeLines($order, [1 => [1, 2], 2 => [1, 1]]);
@@ -223,10 +235,57 @@ it('takes back, of an order of several services, the discount of the lines refun
 
 it('takes back the whole discount with the one service it was given on, the others kept', function (): void {
     $promotion = ptbPromotion();
-    $refund = ptbTakeLines(ptbOrder(items: ['service.back' => 1, 'service.plain' => 1]), [1 => [1, 1]]);
+    $refund = ptbTakeLines(ptbOrder(items: ['service.back' => 1, 'service.plain' => 1]), [1 => [1, 1], 2 => [0, 1]]);
 
     expect([$refund->partVnd, $refund->refundedVnd])->toBe([10_000, 90_000])->and(ptbCounts($promotion))->toBe([1, 0, 1]);
 });
+
+it('refuses a refund that leaves out a line of the order, whichever it is, and says so', function (array $shares): void {
+    $promotion = ptbPromotion(benefits: [['item' => 'service.back', 'amount_vnd' => 10_000], ['item' => 'service.plain', 'amount_vnd' => 20_000]]);
+    $order = ptbOrder(items: ['service.back' => 1, 'service.plain' => 1]);
+    ptbTakeLines($order, [1 => [12, 12], 2 => [0, 12]]);
+    expect(ptbCounts($promotion))->toBe([1, 20_000, 1])
+        ->and(ptbRefusal(fn () => ptbTakeLines($order, $shares)))->toBe('line_missing')
+        ->and(ptbCounts($promotion))->toBe([1, 20_000, 1])
+        ->and(DB::table('audit_logs')->where('action', 'billing.promotion.taken_back')->count())->toBe(1);
+
+    // with every line named, the second one's whole discount comes back on top of the first's
+    $both = ptbTakeLines($order, [2 => [12, 12], 1 => [12, 12]]);
+    expect([$both->partVnd, $both->takenBackVnd, $both->refundedVnd])->toBe([20_000, 30_000, 170_000])->and(ptbCounts($promotion))->toBe([1, 0, 2]);
+})->with([
+    'the one refunded before, the other whole' => [[2 => [12, 12]]],
+    'the one refunded before, the other in part' => [[2 => [9, 12]]],
+    'the other' => [[1 => [12, 12]]],
+    'every one' => [[]],
+]);
+
+it('takes nothing back when nothing of any line was refunded, before a refund or after one', function (): void {
+    $promotion = ptbPromotion();
+    $order = ptbOrder(items: ['service.back' => 1, 'service.plain' => 1]);
+    expect(ptbRefusal(fn () => ptbTakeLines($order, [1 => [0, 12], 2 => [0, 1]])))->toBe('nothing_to_take_back')
+        ->and(ptbCounts($promotion))->toBe([1, 10_000, 0]);
+
+    ptbTakeLines($order, [1 => [6, 12], 2 => [0, 1]]);
+    expect(ptbRefusal(fn () => ptbTakeLines($order, [1 => [0, 12], 2 => [0, 1]])))->toBe('nothing_to_take_back')
+        ->and(ptbCounts($promotion))->toBe([1, 5_000, 1]);
+});
+
+it('refuses a share that is not two whole numbers, as any other wrong share', function (mixed $share): void {
+    $promotion = ptbPromotion();
+    $order = ptbOrder();
+    $staff = ptbStaff();
+
+    expect(ptbRefusal(fn () => app(TakeBackPromotion::class)->handle($staff, $order, [1 => $share], 0, 'Khách dừng giữa chừng')))->toBe('share_invalid')
+        ->and(ptbCounts($promotion))->toBe([1, 10_000, 0]);
+})->with([
+    'no refunded parts' => [['parts' => 12]],
+    'no parts' => [['refunded' => 1]],
+    'nothing' => [[]],
+    'text' => [['refunded' => '1', 'parts' => 12]],
+    'a fraction' => [['refunded' => 1, 'parts' => 12.5]],
+    'null' => [['refunded' => null, 'parts' => 12]],
+    'not a list' => ['1/12'],
+]);
 
 it('writes nothing for someone shown another amount than what is taken back by now', function (int $shown): void {
     $promotion = ptbPromotion();
@@ -293,10 +352,10 @@ it('refuses an order that is not there or used no promotion, a share that is non
 
     expect(ptbRefusal(fn () => ptbTake((string) Str::ulid(), 1, 1)))->toBe('order_not_found')
         ->and(ptbRefusal(fn () => ptbTake($plain, 1, 1)))->toBe('order_without_promotion')
-        ->and(ptbRefusal(fn () => ptbTake($order, 0, 12)))->toBe('share_invalid')
+        ->and(ptbRefusal(fn () => ptbTake($order, -1, 12)))->toBe('share_invalid')
+        ->and(ptbRefusal(fn () => ptbTake($order, 0, 0)))->toBe('share_invalid')
         ->and(ptbRefusal(fn () => ptbTake($order, 13, 12)))->toBe('share_invalid')
-        ->and(ptbRefusal(fn () => ptbTakeLines($order, [])))->toBe('share_invalid')
-        ->and(ptbRefusal(fn () => ptbTakeLines($order, [1 => [1, 1], 2 => [0, 1]])))->toBe('share_invalid')
+        ->and(ptbRefusal(fn () => ptbTakeLines($order, [1 => [1, 1], 2 => [0, 1]])))->toBe('line_not_found')
         ->and(ptbRefusal(fn () => ptbTakeLines($order, [1 => [1, 1], 2 => [1, 1]])))->toBe('line_not_found')
         ->and(ptbRefusal(fn () => ptbTakeLines($order, [0 => [1, 1]])))->toBe('line_not_found')
         ->and(ptbRefusal(fn () => ptbTake($order, 1, 1, null, " \n\u{200B}")))->toBe('take_back_reason_required')
@@ -420,14 +479,34 @@ it('reports a promotion whose counters drifted and corrects it only when asked, 
     Log::shouldHaveReceived('warning')->with('Promotion counters drifted', [
         'promotion' => $promotion->ulid, 'stored_uses' => 3, 'counted_uses' => 1, 'stored_vnd' => 20_000, 'counted_vnd' => 5_833, 'over_limit' => false, 'corrected' => false,
     ])->once();
-    expect(ptbCounts($promotion))->toBe([3, 20_000, 1]);
+    expect(ptbCounts($promotion))->toBe([3, 20_000, 1])->and(ptbRecounts())->toBe([]);
 
     $this->artisan('billing:reconcile-promotions', ['--fix' => true])->expectsOutputToContain('Corrected 2 promotion(s).')->assertSuccessful();
     expect(ptbCounts($promotion))->toBe([1, 5_833, 1])
         ->and(ptbRow($other->ulid)->used_vnd)->toBe(0)
         ->and(ptbRow($promotion->ulid)->updated_at)->toEqual($promotion->updated_at);
+    $trail = [
+        ['promotion' => $promotion->ulid, 'name' => 'Chào hè', 'from' => ['used_count' => 3, 'used_vnd' => 20_000], 'to' => ['used_count' => 1, 'used_vnd' => 5_833]],
+        ['promotion' => $other->ulid, 'name' => 'Chào hè', 'from' => ['used_count' => 0, 'used_vnd' => 1], 'to' => ['used_count' => 0, 'used_vnd' => 0]],
+    ];
+    expect(ptbRecounts())->toEqual($trail);
 
     $this->artisan('billing:reconcile-promotions', ['--fix' => true])->expectsOutputToContain('Corrected 0 promotion(s).')->assertSuccessful();
+    expect(ptbRecounts())->toEqual($trail);
+});
+
+it('corrects nothing when the correction cannot be put on the trail', function (): void {
+    $promotion = ptbPromotion();
+    ptbPlant($promotion, 3, 20_000);
+    DB::listen(function (QueryExecuted $q): void {
+        if (str_starts_with($q->sql, 'insert into "audit_logs"')) {
+            throw new RuntimeException('no trail');
+        }
+    });
+
+    expect(fn () => Artisan::call('billing:reconcile-promotions', ['--fix' => true]))->toThrow(RuntimeException::class, 'no trail')
+        ->and(ptbCounts($promotion))->toBe([3, 20_000, 0])
+        ->and(ptbRecounts())->toBe([]);
 });
 
 it('writes each counter at most at its limit when a promotion gave more than it allows, says so, corrects the others and fails', function (): void {
@@ -442,20 +521,43 @@ it('writes each counter at most at its limit when a promotion gave more than it 
     ptbPlant($other, 4, 0);
 
     $this->artisan('billing:reconcile-promotions', ['--fix' => true])
-        ->expectsOutputToContain("{$uses->ulid}: 1 → 2 use(s), 10000 → 20000 VND (more than the promotion allows: --fix writes at most its limit)")
-        ->expectsOutputToContain("{$money->ulid}: 1 → 2 use(s), 10000 → 20000 VND (more than the promotion allows: --fix writes at most its limit)")
+        ->expectsOutputToContain("{$uses->ulid}: 1 → 2 use(s), 10000 → 20000 VND (more than the promotion allows: --fix writes its limit, which a later take-back or cancellation opens again;")
+        ->expectsOutputToContain("{$money->ulid}: 1 → 2 use(s), 10000 → 20000 VND (more than the promotion allows: --fix writes its limit, which a later take-back or cancellation opens again;")
         ->expectsOutputToContain('Corrected 1 promotion(s).')
         ->assertFailed();
     expect(array_slice(ptbCounts($uses), 0, 2))->toBe([1, 20_000])
         ->and(array_slice(ptbCounts($money), 0, 2))->toBe([2, 10_000])
-        ->and(ptbRow($other->ulid)->used_count)->toBe(0);
+        ->and(ptbRow($other->ulid)->used_count)->toBe(0)
+        ->and(array_column(ptbRecounts(), 'to'))->toEqual([['used_count' => 1, 'used_vnd' => 20_000], ['used_count' => 2, 'used_vnd' => 10_000], ['used_count' => 0, 'used_vnd' => 0]]);
 
     // nothing more can be written, and it is still said
     $this->artisan('billing:reconcile-promotions', ['--fix' => true])
         ->expectsOutputToContain("{$uses->ulid}: 1 → 2 use(s), 20000 → 20000 VND")
         ->expectsOutputToContain('Corrected 0 promotion(s).')
         ->assertFailed();
-    expect(array_slice(ptbCounts($uses), 0, 2))->toBe([1, 20_000]);
+    expect(array_slice(ptbCounts($uses), 0, 2))->toBe([1, 20_000])->and(ptbRecounts())->toHaveCount(3);
+});
+
+it('opens again after a take-back a promotion corrected to its limit, until it is stopped; once corrected again, nothing is reported', function (): void {
+    $promotion = ptbPromotion(budgetVnd: 10_000);
+    $first = ptbOrder();
+    ptbPlant($promotion, 0, 0);
+    $second = ptbOrder();
+    $this->artisan('billing:reconcile-promotions', ['--fix' => true])->expectsOutputToContain('stop the promotion, and run --fix again')->assertFailed();
+    expect(ptbCounts($promotion))->toBe([2, 10_000, 0])->and(ptbRefusal(fn () => ptbOrder(paid: false)))->toBe('promotion_used_up');
+
+    // the first order's money is counted off the limit, while the second still has all of it
+    ptbTake($first, 1, 1);
+    expect(ptbCounts($promotion))->toBe([2, 0, 1]);
+    app(CancelCheckout::class)->handle(ptbStaff(), ptbOrder(paid: false));
+    app(StopPromotion::class)->handle(ptbStaff(), $promotion->ulid);
+    expect(ptbRefusal(fn () => ptbOrder(paid: false)))->toBe('promotion_ended')
+        ->and(ptbRefusal(fn () => ptbTake($second, 1, 1)))->toBe('counter_too_low');
+
+    $this->artisan('billing:reconcile-promotions', ['--fix' => true])->expectsOutputToContain('Corrected 1 promotion(s).')->assertSuccessful();
+    ptbTake($second, 1, 1);
+    expect(array_slice(ptbCounts($promotion), 0, 2))->toBe([2, 0]);
+    $this->artisan('billing:reconcile-promotions')->expectsOutputToContain('0 promotion(s) drifted')->assertSuccessful();
 });
 
 it('corrects the money of a promotion used more often than it allows, so every order can still be taken back', function (): void {

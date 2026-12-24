@@ -148,6 +148,23 @@ it('works out each promotion\'s state from its status, dates and counters, and p
         ->and(pbdStates('khong-co'))->toHaveCount(9);
 });
 
+it('gives a draft that holds two codes once, with the first of them', function (): void {
+    $draft = pbdPromotion('MATRUOC', submit: false);
+    $older = Promotion::query()->where('ulid', $draft)->firstOrFail();
+    pbdPromotion('KHAC', submit: false);
+    // no Action writes a second one, the table takes it: only a submission asks for exactly one
+    DB::table('billing_promotion_codes')->insert(['promotion_id' => $older->id, 'code' => 'MASAU']);
+    $board = app(PromotionBoard::class);
+    $staff = pbdStaff();
+    $first = $board->page($staff, limit: 1);
+    $second = $board->page($staff, after: $first['next'], limit: 1);
+
+    expect(array_column($board->page($staff)['rows'], 'code'))->toBe(['KHAC', 'MATRUOC'])
+        ->and(array_column([...$first['rows'], ...$second['rows']], 'code'))->toBe(['KHAC', 'MATRUOC'])
+        ->and($second['next'])->toBeNull()
+        ->and($board->one($staff, $draft)['code'] ?? null)->toBe('MATRUOC');
+});
+
 it('shows what a promotion offers, what it used, and what of it orders not paid yet hold', function (): void {
     $ulid = pbdPromotion('GIUCHO', maxUses: 9);
     pbdPromotion('CHUADUNG');

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Console;
 
+use App\Modules\Billing\Support\Catalog;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -28,8 +29,15 @@ use stdClass;
  *
  * A promotion that gave more than its limits (its counters stood too low and orders were taken over them)
  * cannot have what was counted: the database refuses such counters. Each of the two is judged on its own, and
- * one above its limit is written at that limit, so the promotion takes no order more and what it gave can still
- * be taken back. It is reported every time, and --fix then fails.
+ * one above its limit is written at that limit. That closes the promotion only for now: a later take-back
+ * lowers the money, and a cancellation both, from the limit and not from what was given, so new orders can take
+ * the promotion again, and a further one of either can find too little counted and be refused. So staff stop
+ * the promotion (its limits are fixed once it is approved) and --fix is run again after each such change, until
+ * it is no longer reported. Uses above the limit whose orders are paid never come back: that promotion stays
+ * reported. While a promotion is above a limit, --fix fails.
+ *
+ * Each promotion --fix changes gets one line of the audit trail, in the same transaction, with both counters
+ * before and after.
  */
 final class ReconcilePromotions extends Command
 {
@@ -44,6 +52,9 @@ final class ReconcilePromotions extends Command
             from billing_promotion_reversals v join billing_promotion_redemptions r on r.id = v.redemption_id %1$s group by r.promotion_id
         ) b on b.promotion_id = u.promotion_id
         SQL;
+
+    /** Said of a promotion that gave more than its limits. */
+    private const string OVER_LIMIT = ' (more than the promotion allows: --fix writes its limit, which a later take-back or cancellation opens again; stop the promotion, and run --fix again after each of these)';
 
     #[\Override]
     protected $signature = 'billing:reconcile-promotions
@@ -78,7 +89,7 @@ final class ReconcilePromotions extends Command
             $corrected += $found['corrected'] ? 1 : 0;
             Log::warning('Promotion counters drifted', $found);
             $this->line("{$found['promotion']}: {$found['stored_uses']} → {$found['counted_uses']} use(s), {$found['stored_vnd']} → {$found['counted_vnd']} VND"
-                .($found['over_limit'] ? ' (more than the promotion allows: --fix writes at most its limit)' : ''));
+                .($found['over_limit'] ? self::OVER_LIMIT : ''));
         }
 
         if (! $fix) {
@@ -99,7 +110,7 @@ final class ReconcilePromotions extends Command
      */
     private static function check(int $id, bool $fix): ?array
     {
-        $row = DB::selectOne('select ulid, used_count, used_vnd, max_uses, budget_vnd from billing_promotions where id = ? for no key update', [$id]);
+        $row = DB::selectOne('select ulid, name, used_count, used_vnd, max_uses, budget_vnd from billing_promotions where id = ? for no key update', [$id]);
         // a new statement: its snapshot is taken once the row is held
         $counted = DB::selectOne(sprintf(self::COUNTED, 'where r.promotion_id = ?'), [$id, $id]);
         if (! $row instanceof stdClass) {
@@ -116,6 +127,10 @@ final class ReconcilePromotions extends Command
         if ($fix && ($mayUses !== $storedUses || $mayVnd !== $storedVnd)) {
             // updated_at stays: it says when the terms or the list of customers last changed
             DB::update('update billing_promotions set used_count = ?, used_vnd = ? where id = ?', [$mayUses, $mayVnd, $id]);
+            Catalog::audit(null, 'billing.promotion.recounted', [
+                'promotion' => Cast::string($row->ulid), 'name' => Cast::string($row->name),
+                'from' => ['used_count' => $storedUses, 'used_vnd' => $storedVnd], 'to' => ['used_count' => $mayUses, 'used_vnd' => $mayVnd],
+            ]);
         }
 
         return [

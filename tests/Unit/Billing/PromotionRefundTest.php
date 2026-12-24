@@ -32,8 +32,9 @@ it('takes back the discount of the lines refunded only: a line the promotion did
 
     expect([$refund->refundedVnd, $refund->takenBackVnd])->toBe([$refunded, $takenBack]);
 })->with([
-    'only the one without discount' => [[2 => ['refunded' => 1, 'parts' => 1]], 100_000, 0],
-    'only the one with it' => [[1 => ['refunded' => 1, 'parts' => 1]], 90_000, 10_000],
+    'only the one without discount' => [[1 => ['refunded' => 0, 'parts' => 1], 2 => ['refunded' => 1, 'parts' => 1]], 100_000, 0],
+    'only the one with it' => [[1 => ['refunded' => 1, 'parts' => 1], 2 => ['refunded' => 0, 'parts' => 12]], 90_000, 10_000],
+    'neither' => [[1 => ['refunded' => 0, 'parts' => 1], 2 => ['refunded' => 0, 'parts' => 1]], 0, 0],
     'both' => [[1 => ['refunded' => 1, 'parts' => 1], 2 => ['refunded' => 1, 'parts' => 1]], 190_000, 10_000],
     'a share of each' => [[2 => ['refunded' => 3, 'parts' => 4], 1 => ['refunded' => 1, 'parts' => 2]], 120_000, 5_000],
 ]);
@@ -61,7 +62,7 @@ it('takes back exactly the discount once every line is refunded, and never more 
 
         $taken = 0;
         foreach (range(1, mt_rand(1, 6)) as $ignored) {
-            $shares = [];
+            $shares = array_map(static fn (): array => prfShare(0, 12), $lines);
             foreach ((array) array_rand($lines, mt_rand(1, count($lines))) as $number) {
                 $parts = [3, 7, 12, 30, 365][mt_rand(0, 4)];
                 $shares[$number] = prfShare(mt_rand(1, $parts), $parts);
@@ -85,15 +86,30 @@ it('takes nothing back for shares the refunds before already covered', function 
         ->and(PromotionRefund::of($lines, 4_167, [1 => prfShare(1, 12)])->takenBackVnd)->toBe(4_167);
 });
 
+it('adds a line refunded later to what the lines before took back', function (int $refunded, int $part, int $inAll): void {
+    // 100 000 off the first line, refunded whole and recorded; 300 000 off the second
+    $refund = PromotionRefund::of([1 => prfLine(900_000, 100_000), 2 => prfLine(2_700_000, 300_000)], 100_000, [1 => prfShare(12, 12), 2 => prfShare($refunded, 12)]);
+
+    expect([$refund->partVnd, $refund->takenBackVnd])->toBe([$part, $inAll]);
+})->with([[0, 0, 100_000], [6, 150_000, 250_000], [12, 300_000, 400_000]]);
+
+it('refuses a refund that leaves out a line of the order', function (array $shares): void {
+    expect(fn () => PromotionRefund::of([1 => prfLine(900_000, 100_000), 2 => prfLine(2_700_000, 300_000)], 100_000, $shares))->toThrow(InvalidArgumentException::class);
+})->with([
+    'the one refunded before' => [[2 => ['refunded' => 6, 'parts' => 12]]],
+    'the other' => [[1 => ['refunded' => 12, 'parts' => 12]]],
+    'both' => [[]],
+]);
+
 it('refuses a share that is not part of a line, a line the order has not, no line, and more taken back than was given', function (int $already, array $shares): void {
     expect(fn () => PromotionRefund::of([1 => prfLine(90_000, 10_000)], $already, $shares))->toThrow(InvalidArgumentException::class);
 })->with([
-    'no part' => [0, [1 => ['refunded' => 0, 'parts' => 12]]],
     'more than the parts' => [0, [1 => ['refunded' => 13, 'parts' => 12]]],
     'below zero' => [0, [1 => ['refunded' => -1, 'parts' => 12]]],
     'of no parts' => [0, [1 => ['refunded' => 1, 'parts' => 0]]],
+    'none of no parts' => [0, [1 => ['refunded' => 0, 'parts' => 0]]],
     'of too many parts' => [0, [1 => ['refunded' => 1, 'parts' => PromotionRefund::MAX_PARTS + 1]]],
-    'another line' => [0, [2 => ['refunded' => 1, 'parts' => 1]]],
+    'another line' => [0, [1 => ['refunded' => 1, 'parts' => 1], 2 => ['refunded' => 1, 'parts' => 1]]],
     'no line' => [0, []],
     'more taken back than given' => [10_001, [1 => ['refunded' => 1, 'parts' => 12]]],
     'less than nothing taken back' => [-1, [1 => ['refunded' => 1, 'parts' => 12]]],

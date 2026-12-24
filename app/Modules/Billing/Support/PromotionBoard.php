@@ -55,9 +55,9 @@ final readonly class PromotionBoard
         self::ENDED => [Promotion::STOPPED, 'over', 'used_up', 'budget_spent', Promotion::REJECTED],
     ];
 
-    /** Every promotion with its code and its state; the clock is read once for the whole statement. */
+    /** Every promotion, once, with its code (the first, as nothing but a submission asks for a single one) and its state; the clock is read once for the whole statement. */
     private const string PROMOTIONS = <<<'SQL'
-        select p.*, k.code::text as code,
+        select p.*, (select k.code::text from billing_promotion_codes k where k.promotion_id = p.id order by k.id limit 1) as code,
             case
                 when p.status <> 'approved' then p.status
                 when p.ends_at <= clock.at then 'over'
@@ -68,7 +68,6 @@ final readonly class PromotionBoard
             end as state
         from billing_promotions p
         cross join (select clock_timestamp() as at) clock
-        left join billing_promotion_codes k on k.promotion_id = p.id
         SQL;
 
     /** The columns of a row, read from `page` (rows of PROMOTIONS) and its uses held. */

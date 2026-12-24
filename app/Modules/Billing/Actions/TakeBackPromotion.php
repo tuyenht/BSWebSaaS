@@ -29,10 +29,10 @@ use stdClass;
  * it comes to before tax, a waived set-up fee not taken off (PromotionRefund). Nor does it change the order,
  * which stays paid.
  *
- * $shares names every line of the order refunded so far by its number on the bill (1 for the first), with the
- * parts of it refunded so far, earlier refunds included: 5 months of 12, then 7 of 12 once two more are
- * refunded. A line not named counts as not refunded. The same shares sent twice therefore take nothing back the
- * second time and are refused.
+ * $shares names every line of the order by its number on the bill (1 for the first), with the parts of it
+ * refunded so far, earlier refunds included: 5 months of 12, then 7 of 12 once two more are refunded, 0 of 12
+ * when nothing of it was. A line left out is refused, never read as not refunded: less than is due would be
+ * taken back and nobody told. The same shares sent twice take nothing back the second time and are refused.
  *
  * $shownVnd is what of the discount the person was shown as taken back already. When it is not what is on
  * record any more (a second click, somebody else's refund), nothing is written: what is recorded is never
@@ -46,21 +46,19 @@ final readonly class TakeBackPromotion
     public function __construct(private BillingAccess $access, private SupportSession $support) {}
 
     /**
-     * @param  array<int, array{refunded: int, parts: int}>  $shares  by line number
+     * @param  array<array-key, mixed>  $shares  by line number, each array{refunded: int, parts: int}; anything else is refused as share_invalid
      *
      * @throws AuthorizationException without platform.billing.manage, or in a support session
      * @throws PromotionRefused take_back_reason_required · text_too_long · share_invalid · order_not_found ·
-     *                          order_not_paid · order_without_promotion · line_not_found · taken_back_since ·
-     *                          nothing_to_take_back · counter_too_low · not_recorded
+     *                          order_not_paid · order_without_promotion · line_not_found · line_missing ·
+     *                          taken_back_since · nothing_to_take_back · counter_too_low · not_recorded
      */
     public function handle(User $actor, string $checkoutUlid, array $shares, int $shownVnd, string $reason): PromotionRefund
     {
         $this->support->forbid();
         $this->access->authorize($actor);
         $reason = Promotions::text($reason, 500) ?? throw new PromotionRefused(PromotionRefused::TAKE_BACK_REASON_REQUIRED);
-        if ($shares === [] || array_any($shares, static fn (array $share): bool => ! PromotionRefund::isShare($share['refunded'], $share['parts']))) {
-            throw new PromotionRefused(PromotionRefused::SHARE_INVALID);
-        }
+        $shares = self::shares($shares);
 
         try {
             return BillingLocks::run(static fn (BillingLocks $locks): PromotionRefund => self::work($locks, $actor, $checkoutUlid, $shares, $shownVnd, $reason));
@@ -71,6 +69,30 @@ final readonly class TakeBackPromotion
             throw new PromotionRefused(BillingRefusal::constraint($e) === 'billing_promotions_spent_check'
                 ? PromotionRefused::COUNTER_TOO_LOW : PromotionRefused::NOT_RECORDED, $e);
         }
+    }
+
+    /**
+     * The shares as whole numbers by line number, in the order of the lines.
+     *
+     * @param  array<array-key, mixed>  $given
+     * @return array<int, array{refunded: int, parts: int}>
+     *
+     * @throws PromotionRefused share_invalid
+     */
+    private static function shares(array $given): array
+    {
+        $shares = [];
+        foreach ($given as $line => $share) {
+            $refunded = is_array($share) ? $share['refunded'] ?? null : null;
+            $parts = is_array($share) ? $share['parts'] ?? null : null;
+            if (! is_int($line) || ! is_int($refunded) || ! is_int($parts) || ! PromotionRefund::isShare($refunded, $parts)) {
+                throw new PromotionRefused(PromotionRefused::SHARE_INVALID);
+            }
+            $shares[$line] = ['refunded' => $refunded, 'parts' => $parts];
+        }
+        ksort($shares);
+
+        return $shares;
     }
 
     /**
@@ -92,6 +114,9 @@ final readonly class TakeBackPromotion
         if (array_diff_key($shares, $lines) !== []) {
             throw new PromotionRefused(PromotionRefused::LINE_NOT_FOUND);
         }
+        if (array_diff_key($lines, $shares) !== []) {
+            throw new PromotionRefused(PromotionRefused::LINE_MISSING);
+        }
         $already = Cast::int($use->taken_back_vnd);
         if ($already !== $shownVnd) {
             throw new PromotionRefused(PromotionRefused::TAKEN_BACK_SINCE);
@@ -102,7 +127,6 @@ final readonly class TakeBackPromotion
         }
 
         PromotionUses::takeBack($locks, $actor, Cast::int($use->id), Cast::int($use->promotion_id), $refund->partVnd, $reason);
-        ksort($shares);
         Catalog::audit($actor, 'billing.promotion.taken_back', [
             'promotion' => Cast::string($use->promotion), 'name' => Cast::string($use->name), 'checkout' => Cast::string($checkout->ulid),
             'code' => Cast::string($checkout->code), 'reason' => $reason,
