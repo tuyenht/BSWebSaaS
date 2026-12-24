@@ -15,8 +15,10 @@ use App\Modules\Cms\Enums\CategoryChildrenOnDelete;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\InvitationCategoryScope;
 use App\Modules\Cms\Models\MemberCategoryScope;
+use App\Modules\Cms\Models\MenuAssignment;
 use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Navigation\MenuLoss;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Taxonomy\TaxonomyTree;
 use App\Modules\Identity\Models\User;
@@ -629,11 +631,94 @@ it('counts in the delete preview exactly the menu links the delete moves', funct
         return [$source, $target];
     });
 
-    expect(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid)['menuLinks'])->toBe(0)   // no target: the delete moves none
-        ->and(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid, 'lift', $target->ulid)['menuLinks'])->toBe(2);
+    // the same figures with and without a place; the link in the menu trash shows nothing already
+    cxIn(1, fn () => MenuAssignment::query()->create(['menu_id' => MenuItem::query()->firstOrFail()->menu_id, 'region_key' => 'primary', 'locale' => 'vi']));
+    $figures = ['menuLinks' => 2, 'menuLost' => 1, 'menuLostBelow' => 0];
+    expect(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid))->toMatchArray($figures)
+        ->and(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid, 'lift', $target->ulid))->toMatchArray($figures);
 
     $deleted = cxCall($this->editor, 'delete', 'tin-tuc', $source->ulid, null, 'reassign', $target->ulid);
     expect($deleted)->toMatchArray(['ok' => true, 'menu_links' => 2]);
+});
+
+/** A menu shown in $region (none when null), in the website context. */
+function cxMenu(?string $region = 'primary', string $locale = 'vi'): int
+{
+    $menu = app(SaveMenu::class)->handle(null, 'Menu '.($region ?? 'cất đi').' '.$locale);
+    if ($region !== null) {
+        MenuAssignment::query()->create(['menu_id' => $menu->id, 'region_key' => $region, 'locale' => $locale]);
+    }
+
+    return $menu->id;
+}
+
+/** A menu item leading to $category, or to a page address when null. */
+function cxItem(int $menu, ?Taxonomy $category, ?MenuItem $parent = null, array $meta = []): MenuItem
+{
+    $target = $category === null
+        ? ['link_type' => 'url', 'url' => '/lien-he']
+        : ['link_type' => 'taxonomy', 'routable_type' => 'taxonomy', 'routable_id' => $category->id];
+
+    return MenuItem::query()->create(['menu_id' => $menu, 'parent_id' => $parent?->id, 'position' => 0, 'meta' => $meta, ...$target]);
+}
+
+it('counts every menu item that stops showing: the ones that lead to what goes and all under them', function (): void {
+    [$source, $child] = cxIn(1, function (): array {
+        $source = cxCreate('Tin cũ', $this->root);
+        $child = cxCreate('Tin cũ hơn', $source);
+        $menu = cxMenu();
+        $top = cxItem($menu, $source);
+        $a = cxItem($menu, null, $top);
+        $b = cxItem($menu, null, $a);
+        cxItem($menu, $source, $b);   // under a lost one: counted once, as one that leads there
+        cxItem($menu, null, $top);
+        cxItem($menu, null, $top);
+        cxItem($menu, null, $top);
+        cxItem($menu, null, $top, ['hidden' => true]);   // a hidden child shows nothing already
+        $hidden = cxItem($menu, null, meta: ['hidden' => true]);
+        cxItem($menu, $source, $hidden);
+        cxItem(cxMenu(null), $source);   // a menu shown nowhere
+        cxItem(cxMenu('footer', 'en'), $source);
+        cxItem($menu, $child);
+
+        return [$source, $child];
+    });
+
+    // children lifted: the sub-category stays, and so does the item leading to it
+    expect(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid))->toMatchArray(['menuLinks' => 5, 'menuLost' => 3, 'menuLostBelow' => 5])
+        ->and(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid, 'delete'))->toMatchArray(['menuLinks' => 6, 'menuLost' => 4, 'menuLostBelow' => 5]);
+});
+
+it('counts nothing of another website\'s menus', function (): void {
+    $source = cxIn(1, fn () => cxCreate('Tin cũ', $this->root));
+    cxIn(2, function () use ($source): void {
+        cxItem(cxMenu(), $source);
+    });
+
+    expect(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid))->toMatchArray(['menuLinks' => 0, 'menuLost' => 0, 'menuLostBelow' => 0]);
+});
+
+it('reads the menus with as many queries for forty items as for one', function (): void {
+    cxIn(1, function (): void {
+        $source = cxCreate('Tin cũ', $this->root);
+        $menu = cxMenu();
+        $top = cxItem($menu, $source);
+        $queries = function () use ($source): int {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            app(MenuLoss::class)->of([$source->id]);
+            DB::disableQueryLog();
+
+            return count(DB::getQueryLog());
+        };
+
+        expect($queries())->toBeLessThanOrEqual(2);
+        $one = $queries();
+        foreach (range(1, 40) as $ignored) {
+            cxItem($menu, null, $top);
+        }
+        expect($queries())->toBe($one)->and(app(MenuLoss::class)->of([$source->id]))->toBe(['items' => 1, 'below' => 40]);
+    });
 });
 
 /**
@@ -745,7 +830,10 @@ it('draws the dialog\'s list, its legend and its notes from the rules of the scr
         ->assertSeeHtml('<template x-if="delAsksPlace">')
         ->assertSeeHtml('x-text="delLegend"')
         ->assertSeeHtml('x-text="delScopeLine"')
-        ->assertSeeHtml('x-show="delGovNote"');
+        ->assertSeeHtml('x-show="delGovNote"')
+        ->assertSeeHtml('id="cm-del-fx" tabindex="-1"')
+        ->assertSeeHtml('<template x-if="delMenuChecking">')
+        ->assertSee(__('categories.ui_fx_menu_changed'));
 });
 
 it('keeps the templates a save leaves out, as it keeps the other fields', function (): void {
@@ -783,7 +871,7 @@ it('previews "Bỏ gắn" as the delete does it: no target, so no menu link foll
     });
 
     expect(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid, 'lift', $target->ulid, false, 'reassign')['menuLinks'])->toBe(1)
-        ->and(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid, 'lift', $target->ulid, false, 'detach')['menuLinks'])->toBe(0)
+        ->and(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid, 'lift', $target->ulid, false, 'detach'))->toMatchArray(['menuLinks' => 1])
         ->and(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid, 'lift', null, false, 'nowhere'))->toMatchArray(['ok' => false, 'reason' => 'input_invalid'])
         ->and(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid, 'lift', $target->ulid, true, 'detach'))->toMatchArray(['ok' => false, 'reason' => 'input_invalid']);
 
