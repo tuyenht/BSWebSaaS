@@ -30,12 +30,13 @@ it('offers the settings of a row that scrolls wherever the page draws one', func
     'auto, one quote more' => ['testimonial', ['layout' => 'auto', 'mobile' => 'one', 'items' => ldsCards(4)], LDS_SCROLL],
     'auto, a fourth quote still empty' => ['testimonial', ['layout' => 'auto', 'mobile' => 'one', 'items' => [...ldsCards(3), ['quote' => '']]], []],
     'auto, seven logos' => ['partners', ['layout' => 'auto', 'mobile' => 'two', 'logos' => ldsCards(7)], LDS_SCROLL],
-    'auto, six logos are a grid' => ['partners', ['layout' => 'auto', 'logos' => ldsCards(6)], []],
+    'auto, six logos are a grid that slides on a phone' => ['partners', ['layout' => 'auto', 'logos' => ldsCards(6)], LDS_SCROLL],
     'auto, two rows of products' => ['product_grid', ['layout' => 'auto', 'mobile' => 'two', 'limit' => 8], []],
     'auto, more than two rows' => ['product_grid', ['layout' => 'auto', 'mobile' => 'two', 'limit' => 9], LDS_SCROLL],
     'auto, products picked by hand' => ['product_grid', ['layout' => 'auto', 'mobile' => 'two', 'limit' => 9, 'source' => 'picked', 'product_keys' => ['A']], []],
     'auto, five projects' => ['entry_grid', ['variant' => 'project-cards', 'layout' => 'auto', 'mobile' => 'one', 'limit' => 5], LDS_SCROLL],
-    'a grid of logos never scrolls' => ['partners', ['layout' => 'grid', 'logos' => ldsCards(9)], []],
+    'a grid of logos slides on a phone' => ['partners', ['layout' => 'grid', 'logos' => ldsCards(9)], LDS_SCROLL],
+    'a grid of logos in two columns on a phone never scrolls' => ['partners', ['layout' => 'grid', 'mobile' => 'two', 'logos' => ldsCards(9)], []],
     'a slider of logos all in view on every screen' => ['partners', ['layout' => 'slider', 'logos' => ldsCards(2)], []],
     'a slider of as many cards as columns moves only on narrow screens' => ['team', ['layout' => 'slider', 'columns' => '4', 'members' => ldsCards(4)], ['arrows', 'advance', 'loop']],
     'a slider with one card more runs' => ['team', ['layout' => 'slider', 'columns' => '4', 'members' => ldsCards(5)], LDS_SCROLL],
@@ -50,12 +51,12 @@ it('offers partner logos only what changes the way they are drawn', function (ar
     expect(ListDisplay::settings('partners', $props + ['logos' => ldsCards(9)]))->toBe($settings);
 })->with([
     'saved before the group' => [[], ['layout']],
-    'the grid has its own columns' => [['layout' => 'grid', 'columns' => '3', 'mobile' => 'two'], ['layout']],
+    'a grid follows the columns and the phone choice' => [['layout' => 'grid', 'columns' => '3', 'mobile' => 'two'], ['layout', 'columns', 'mobile']],
     'auto, a slider from seven on' => [['layout' => 'auto'], ['layout', 'columns', 'mobile', ...LDS_SCROLL]],
-    'auto, a grid under seven' => [['layout' => 'auto', 'logos' => ldsCards(6)], ['layout']],
+    'auto, a grid under seven, slid on a phone' => [['layout' => 'auto', 'logos' => ldsCards(6)], ['layout', 'columns', 'mobile', ...LDS_SCROLL]],
     'a slider' => [['layout' => 'slider'], ['layout', 'columns', 'mobile', ...LDS_SCROLL]],
-    'a grid on a wide screen only' => [['layout' => 'slider_small'], ['layout', 'mobile', ...LDS_SCROLL]],
-    'the same, swiped on a phone' => [['layout' => 'slider_small', 'mobile' => 'swipe'], ['layout', 'mobile', 'arrows', 'advance', 'loop']],
+    'a grid on a wide screen only' => [['layout' => 'slider_small'], ['layout', 'columns', 'mobile', ...LDS_SCROLL]],
+    'the same, swiped on a phone' => [['layout' => 'slider_small', 'mobile' => 'swipe'], ['layout', 'columns', 'mobile', 'arrows', 'advance', 'loop']],
 ]);
 
 it('offers «Xem tất cả» once the button has its words and an address', function (string $label, string $url, bool $offered): void {

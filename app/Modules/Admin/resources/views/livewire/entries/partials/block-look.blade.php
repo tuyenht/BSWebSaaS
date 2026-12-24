@@ -30,7 +30,9 @@
     $kindRows = $inPanel ? \App\Modules\Admin\Support\Builder\LookRows::choices($block['type'], $ownSchema, $props) : [];
     // the list's settings follow the tabs only where the page draws them (two sub-categories with posts)
     $tabsDrawn = $inPanel && $block['type'] === 'entry_grid' && app(\App\Modules\Cms\Components\EntryGridComponent::class)->drawsTabs($props, $fgLocale);
-    $listRows = $inPanel ? \App\Modules\Admin\Support\Builder\LookRows::display($block['type'], $ownSchema, $props, $tabsDrawn) : [];
+    // what the list is now is asked only in the panel; the count is read only when a row needs it
+    $listRows = $inPanel ? \App\Modules\Admin\Support\Builder\LookRows::display($block['type'], $ownSchema, $props, $tabsDrawn,
+        fn (): int => \App\Modules\Admin\Support\Builder\ListCount::of($block['type'], $props, $fgLocale)) : [];
     $legendIcon = 'size-[calc(1rem+var(--user-text-boost)*0.5)] shrink-0 text-primary-text';
 @endphp
 <fieldset class="block-look" wire:key="look-{{ $i }}">
@@ -156,6 +158,10 @@
         @foreach ($listRows as $row)
             @include('admin::livewire.entries.partials.look-choice')
         @endforeach
+        {{-- board 27: how big a partner logo is drawn on each screen (sf-rail.css), on a list the page draws so --}}
+        @if ($inPanel && $block['type'] === 'partners' && \App\Modules\Theme\Components\ListDisplay::applies($props))
+            @include('admin::livewire.entries.partials.look-choice', ['row' => ['prop' => 'logo_size', 'label' => __('entries.disp_logo_size'), 'options' => [], 'now' => null, 'note' => __('entries.disp_logo_size_note')]])
+        @endif
         <div>
             <x-bs-admin::switch row wire:click="toggleLookSplit({{ $i }})" :checked="$look['split']">{{ __('entries.look_split') }}</x-bs-admin::switch>
             @foreach (['corner', 'shadow'] as $prop)

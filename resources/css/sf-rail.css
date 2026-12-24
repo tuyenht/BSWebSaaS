@@ -523,45 +523,19 @@
     }
 }
 
-/* Partners page: a grid of grey cards 7rem tall, two across on a phone up to five; hover is white with an amber edge. */
-.partners .sf-rail__list--grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 1.5rem;
-}
-
-@media (min-width: 640px) {
-    .partners .sf-rail__list--grid {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-}
-
+/* Partners page: grey cards 7rem tall in the block's columns (six by itself) from 1024px, three on a
+   tablet, the phone's choice under 640px (a slider of two by itself); a short last row is centred. A
+   `slider_small` list is the same grid from 1024px. */
 @media (min-width: 768px) {
     .partners .sf-rail__list--grid {
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 2rem;
+        --sf-gap: 2rem;
     }
 }
 
 @media (min-width: 1024px) {
-    .partners .sf-rail__list--grid {
-        grid-template-columns: repeat(5, minmax(0, 1fr));
-    }
-
-    /* slider_small: the partners-page grid on a wide screen, a row of the same cards below it. */
     .partners .sf-rail__list--slider_small {
-        display: grid;
-        grid-template-columns: repeat(5, minmax(0, 1fr));
-        gap: 2rem;
+        --sf-gap: 2rem;
     }
-
-    .partners .sf-rail__list--slider_small > li {
-        flex: none;
-    }
-}
-
-.partners .sf-rail__list--grid > li {
-    flex: none;
 }
 
 .partners :is(.sf-rail__list--grid, .sf-rail__list--slider_small) .partners__item {

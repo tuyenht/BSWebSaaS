@@ -129,12 +129,7 @@ final readonly class EntryGridComponent implements Component
             return ['props' => $props, 'items' => [], 'variant' => $variant, 'display' => null, 'tabs' => $tabs, 'cardParts' => ListDisplay::cardParts('entry_grid', $props)];
         }
 
-        $items = $closed ? new EloquentCollection : Entry::query()
-            ->where('type', 'post')
-            ->where('status', 'published')
-            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))
-            ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'))
-            ->whereHas('taxonomies', fn (Builder $query) => $query->whereKey($taxonomyId))
+        $items = $closed ? new EloquentCollection : $this->posts($taxonomyId)
             ->with(['translations', 'routes', 'sectors.translations'])
             // nulls last: a backward walk of the posts list index
             ->orderByRaw('entries.published_at DESC NULLS LAST, entries.id DESC')
@@ -183,6 +178,40 @@ final readonly class EntryGridComponent implements Component
             ->all();
 
         return ['props' => $props, 'items' => $items, 'variant' => $variant, 'display' => null, 'cardParts' => ListDisplay::cardParts('entry_grid', $props)];
+    }
+
+    /**
+     * How many posts the block's one list draws with these props (its limit at most), for the builder's
+     * panel to say what the list is. The ids only, of the same posts as data().
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public function listCount(array $props, string $locale): int
+    {
+        $category = $this->category($props, $locale);
+        if ($category === null || app(HiddenSections::class)->hidesCategory($category->taxonomy_id)) {
+            return 0;
+        }
+
+        return $this->posts($category->taxonomy_id)
+            ->limit(SectionProps::clampInt($props, 'limit', ListDisplay::LIMIT_MIN, ListDisplay::LIMIT_MAX, 6))
+            ->pluck('entries.id')
+            ->count();
+    }
+
+    /**
+     * The published posts of a category that visitors may read.
+     *
+     * @return Builder<Entry>
+     */
+    private function posts(int $taxonomyId): Builder
+    {
+        return Entry::query()
+            ->where('type', 'post')
+            ->where('status', 'published')
+            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))
+            ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'))
+            ->whereHas('taxonomies', fn (Builder $query) => $query->whereKey($taxonomyId));
     }
 
     /**

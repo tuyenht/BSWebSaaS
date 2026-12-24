@@ -179,6 +179,22 @@ final readonly class ProductGridComponent implements Component
     }
 
     /**
+     * How many products the block draws with these props (its limit at most), for the builder's panel
+     * to say what the list is. The ids only, of the same products as data().
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public function listCount(array $props): int
+    {
+        $source = SectionProps::choice($props, 'source', SectionProps::PRODUCT_SOURCES);
+        $keys = $source === 'picked' ? self::keys($props['product_keys'] ?? null) : [];
+        $limit = $source === 'picked' ? max(1, count($keys)) : SectionProps::clampInt($props, 'limit', ListDisplay::LIMIT_MIN, ListDisplay::LIMIT_MAX, 6);
+        $query = $this->products($props, $source, $keys);
+
+        return $query->limit($limit)->pluck($query->getModel()->getQualifiedKeyName())->count();
+    }
+
+    /**
      * The picked keys that name a product of this site, published or not and not in the trash, upper case,
      * in the list's order: what a block copied from elsewhere keeps when it is pasted. One query.
      *

@@ -204,14 +204,9 @@ final class ListDisplay
         $count = self::most($type, $props);
         $own = match (true) {
             $tabs => ['columns', 'mobile'],
-            $kind !== 'partners' => ['layout', 'columns', 'mobile'],
-            // the logos' grid has its own columns on every width (sf-rail.css), and a list saved before the
-            // group wraps freely: what is chosen there is another way to lay them out
-            default => match (self::plan($kind, $props, $count, $count)['layout'] ?? null) {
-                'slider' => ['layout', 'columns', 'mobile'],
-                'slider_small' => ['layout', 'mobile'],
-                default => ['layout'],
-            },
+            // a list of logos saved before the group wraps freely: only another layout changes it
+            $kind === 'partners' && ! self::applies($props) => ['layout'],
+            default => ['layout', 'columns', 'mobile'],
         };
 
         return [...$own, ...self::scrolling($kind, $props, $count), ...$button];
@@ -277,9 +272,8 @@ final class ListDisplay
             $count = self::SLIDER_MAX;
         }
         $plan = self::plan($kind, ['autoplay' => '5'] + $props, $count, $count);
-        // nothing runs past the edge: the logos' grid on any width, or no more cards than the narrowest screen holds
-        if ($plan === null || ($kind === 'partners' && $plan['layout'] === 'grid')
-            || $plan['shown'] <= (in_array($plan['mobile'], ['two', 'slider'], true) ? 2 : 1)) {
+        // nothing runs past the edge: no more cards than the narrowest screen holds
+        if ($plan === null || $plan['shown'] <= (in_array($plan['mobile'], ['two', 'slider'], true) ? 2 : 1)) {
             return [];
         }
 
@@ -298,7 +292,7 @@ final class ListDisplay
      *
      * @param  array<array-key, mixed>  $props
      */
-    private static function most(string $type, array $props): int
+    public static function most(string $type, array $props): int
     {
         $picked = $type === 'product_grid' && SectionProps::choice($props, 'source', SectionProps::PRODUCT_SOURCES) === 'picked';
         // each list with the fields of which a card needs one (none: every item is a card)

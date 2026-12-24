@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Support\Builder;
 
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Theme\Components\ListDisplay;
+use App\Modules\Theme\Components\SectionProps;
 
 /**
  * The choices of a block's own schema that the page builder's panel draws on «Trình bày» (board 27),
@@ -15,7 +16,8 @@ use App\Modules\Theme\Components\ListDisplay;
  * that is no longer listed is never shown as another one: none is chosen, and a note says so (a save
  * refuses it, so its choice is offered even where it has no effect). FieldGroups leaves these props
  * out of the panel's «Nội dung», but for the ticks of what a card shows, which are a group there.
- * Presentation only, no query; Editor::setBlockChoice and setBlockTick write a choice.
+ * Presentation only, no query of its own (ListCount, when the host asks for the state of the list);
+ * Editor::setBlockChoice and setBlockTick write a choice.
  *
  * @phpstan-type Tick array{prop: string, label: string, on: bool}
  * @phpstan-type Row array{prop: string, label: string, options: list<array{value: string, label: string}>, now: string|null, note: string}
@@ -33,6 +35,9 @@ final class LookRows
         'faq' => ['style'],
         'video' => ['player_width'],
     ];
+
+    /** The settings of a row that scrolls. */
+    private const array SCROLLING = ['autoplay', 'arrows', 'advance', 'loop'];
 
     /** The order the panel shows the `display` group in. */
     private const array DISPLAY = ['layout', 'columns', 'mobile', 'autoplay', 'arrows', 'advance', 'loop', 'view_all'];
@@ -133,9 +138,12 @@ final class LookRows
      * @param  array<array-key, mixed>  $schema
      * @param  array<array-key, mixed>  $props
      * @param  bool  $tabs  whether the page draws the block's tabs (EntryGridComponent::drawsTabs)
+     * @param  (\Closure(): int)|null  $count  the items the page draws (ListCount): given, the rows also say
+     *                                         what the list is now, and offer the settings of a row that
+     *                                         scrolls only when it is one
      * @return list<Row>
      */
-    public static function display(string $type, array $schema, array $props, bool $tabs = false): array
+    public static function display(string $type, array $schema, array $props, bool $tabs = false, ?\Closure $count = null): array
     {
         $rows = [];
         $works = ListDisplay::settings($type, $props, $tabs);
@@ -155,6 +163,61 @@ final class LookRows
             }
             $rows[] = $row;
         }
+
+        return $count === null ? $rows : self::stated($type, $props, $rows, $count);
+    }
+
+    /**
+     * The rows with what the list is now, after the phone's choice: a slider chosen outright says
+     * nothing; `auto` that slides says so; partner logos that are a grid and slide only on a phone say
+     * so; every other grid says why it has no settings of a row that scrolls, which are then left out
+     * (one with a saved value the schema does not list stays, to be put right).
+     *
+     * @param  array<array-key, mixed>  $props
+     * @param  list<Row>  $rows
+     * @param  \Closure(): int  $count
+     * @return list<Row>
+     */
+    private static function stated(string $type, array $props, array $rows, \Closure $count): array
+    {
+        $kind = ListDisplay::kind($type, $props);
+        $choice = SectionProps::choice($props, 'layout', SectionProps::LIST_DISPLAY['layout']['options']);
+        // a block saved before the group, tabs (always grids) and a chosen slider have nothing to say
+        if ($kind === null || ! ListDisplay::applies($props) || in_array($choice, ['slider', 'slider_small'], true)
+            || ! in_array('layout', array_column($rows, 'prop'), true)) {
+            return $rows;
+        }
+
+        $found = $count();
+        $plan = ListDisplay::plan($kind, $props, $found, $found);
+        if ($plan === null) {
+            return $rows;
+        }
+
+        $slides = $plan['layout'] === 'slider';
+        $phoneOnly = ! $slides && $kind === 'partners' && $plan['mobile'] === 'slider' && $plan['shown'] > ListDisplay::PHONE_LOGOS;
+        $state = match (true) {
+            $slides => ['entries.disp_state_slides', Cast::string(__('entries.disp_state_slides_note', [
+                'count' => $found,
+                // the most items `auto` keeps as a grid
+                'fit' => ListDisplay::AUTO[$kind]['fit'] ?? 2 * $plan['columns'],
+            ]))],
+            $phoneOnly => ['entries.disp_state_phone', Cast::string(__('entries.disp_state_phone_note'))],
+            default => ['entries.disp_state_grid', Cast::string(__($plan['mobile'] === 'swipe' ? 'entries.disp_state_grid_swipe_note' : 'entries.disp_state_grid_note'))],
+        };
+
+        if (! $slides && ! $phoneOnly) {
+            $rows = array_values(array_filter($rows, static fn (array $row): bool => $row['note'] !== ''
+                || ! in_array($row['prop'], self::SCROLLING, true)));
+        }
+
+        $at = 0;
+        foreach ($rows as $k => $row) {
+            if (in_array($row['prop'], ['layout', 'columns', 'mobile'], true)) {
+                $at = $k + 1;
+            }
+        }
+        array_splice($rows, $at, 0, [['prop' => 'state', 'label' => Cast::string(__($state[0])), 'options' => [], 'now' => null, 'note' => $state[1]]]);
 
         return $rows;
     }
