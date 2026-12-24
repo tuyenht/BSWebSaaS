@@ -600,7 +600,7 @@ html.pb-lock body {
     }
 }
 
-/* the head of a group in the block list: chevron, name, how many (its own name: `.pb-grp` is the panel's
+/* the head of a group in the block list: name, how many, chevron at the right end (its own name: `.pb-grp` is the panel's
    field group) */
 .pb-libgrp {
     display: flex;
