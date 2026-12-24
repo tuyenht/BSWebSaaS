@@ -1087,15 +1087,16 @@ final class Index extends Component
     private function applyRolesAndScopes(User $target, Collection $roles, array $changes, array &$before): ?string
     {
         $actor = $this->actor();
+        $ceiling = app(RoleHierarchyGuard::class)->levelCeiling($actor);
         try {
-            DB::transaction(function () use ($actor, $target, $roles, $changes, &$before): void {
+            DB::transaction(function () use ($actor, $target, $roles, $changes, $ceiling, &$before): void {
                 if ($changes !== []) {
                     // the category tree before the member's lock (giveRoles), in the order the
                     // category actions and SetMemberCategoryScopes take them: no deadlock with a
                     // category being deleted
                     TaxonomyTree::lock(app(CurrentSite::class)->id());
                 }
-                $before = $this->giveRoles($target, $roles);
+                $before = $this->giveRoles($target, $roles, $ceiling);
                 foreach ($changes as $axis => $ids) {
                     app(SetMemberCategoryScopes::class)->handle($actor, $target, $ids, $axis);
                 }
@@ -1127,21 +1128,26 @@ final class Index extends Component
     /**
      * Grant $target the roles of $roles they lack, then revoke the others (the caller holds the transaction).
      * The roles held are read once the person is locked: a change someone else is saving is waited for, then seen.
-     * Someone removed from the website meanwhile stays removed: only an invitation brings a person in.
+     * Someone removed from the website meanwhile stays removed: only an invitation brings a person in. Someone
+     * raised to the actor's own level meanwhile is no longer theirs to change.
      *
      * @param  Collection<int, Role>  $roles
+     * @param  int  $ceiling  the level every role of $target must stay below (levelCeiling() of the actor)
      * @return list<string> the names of the roles they held until now
      *
-     * @throws AuthorizationException a step the actor may not take
+     * @throws AuthorizationException a person or a step out of the actor's reach
      * @throws CategoryScopeRejectedException not_member: they hold no role on the website any more
      */
-    private function giveRoles(User $target, Collection $roles): array
+    private function giveRoles(User $target, Collection $roles, int $ceiling): array
     {
         $actor = $this->actor();
         app(PlatformStaffRoster::class)->lockPerson($target);
         $held = $target->roles()->get();
         if ($held->isEmpty()) {
             throw new CategoryScopeRejectedException('not_member');
+        }
+        if (Cast::int($held->max('level')) >= $ceiling) {
+            throw new AuthorizationException;
         }
         $wanted = $roles->pluck('id')->all();
         $changed = false;

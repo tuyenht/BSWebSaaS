@@ -163,13 +163,14 @@ trait SelectsMembers
         // pays nothing per member
         $limits = app(SetMemberCategoryScopes::class);
         $axes = $limits->limitedAxes($actor);
+        $ceiling = app(RoleHierarchyGuard::class)->levelCeiling($actor);
         $open = [];
         $name = '';
         try {
-            DB::transaction(function () use ($actor, $targets, $roles, $limits, $axes, &$open, &$name): void {
+            DB::transaction(function () use ($actor, $targets, $roles, $limits, $axes, $ceiling, &$open, &$name): void {
                 foreach ($targets->sortBy('id') as $target) {
                     $name = $target->name;
-                    $this->giveRoles($target, $roles);
+                    $this->giveRoles($target, $roles, $ceiling);
                     if ($axes !== [] && $limits->axesLeftOpen($actor, $target, array_values($roles->all()), $axes) !== []) {
                         $open[] = $target->id;
                     }
@@ -179,14 +180,22 @@ trait SelectsMembers
                 }
             });
         } catch (AuthorizationException) {
-            $this->panelError = $this->lockReason() ?? __('admin.role_change_denied');
+            $locked = $this->lockReason();
+            if ($locked === null && $this->pickedTouchable()->isEmpty()) {
+                // raised above the actor's reach meanwhile: nobody ticked is left for the panel to change
+                $this->closePanel();
+                $this->say(__('admin.members.cannot_touch'), 'error');
+
+                return;
+            }
+            $this->panelError = $locked ?? __('admin.role_change_denied');
 
             return;
         } catch (CategoryScopeRejectedException $e) {
             if ($e->reason === 'not_member') {
-                // $name was removed from the website meanwhile: nobody was changed, the others stay ticked
+                // $name was removed from the website meanwhile: nobody was changed, those still on it stay ticked
                 $this->closePanel();
-                if ($targets->count() === 1) {
+                if ($this->pickedMembers()->isEmpty()) {
                     $this->say(__('admin.member_not_found'), 'error', reload: true);
                 } else {
                     $this->say(__('admin.members.bulk_gone', ['name' => $name]), 'error');

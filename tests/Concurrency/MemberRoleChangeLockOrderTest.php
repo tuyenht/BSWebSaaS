@@ -38,7 +38,7 @@ beforeEach(function (): void {
     [$this->first, $this->second, $this->member] = User::factory()->count(3)->create()->all();
     $this->roles = app(Tenancy::class)->enter(1, function (): array {
         $roles = [];
-        foreach (['owner', 'editor', 'author', 'viewer'] as $name) {
+        foreach (['owner', 'admin', 'editor', 'author', 'viewer'] as $name) {
             $template = PermissionRegistry::tenantRoleTemplates('corporate')[$name];
             $role = Role::findOrCreate($name, PermissionRegistry::GUARD);
             $role->forceFill(['level' => $template['level'], 'is_system' => true])->save();
@@ -230,16 +230,43 @@ it('says who was removed when several ticked members were to change, changes nob
     enableMembers();
     $other = User::factory()->create();
     app(Tenancy::class)->enter(1, fn () => $other->assignRole($this->roles['editor']));
-    $race = mrlRace([(string) $this->first->id, (string) $this->member->id, (string) $this->roles['editor']->id],
+    // the one removed is the later of the two: the first was already given the new role by then
+    $race = mrlRace([(string) $this->first->id, (string) $other->id, (string) $this->roles['editor']->id],
         fn () => app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($this->second->fresh())->test(Index::class)
             ->call('togglePick', [$this->member->ulid, $other->ulid])->call('openBulkPanel')->set('panelRoles', ['author'])->call('saveRoles')
-            ->assertSet('toast', __('admin.members.bulk_gone', ['name' => $this->member->name]))
-            ->assertSet('picked', [$other->ulid])));
+            ->assertSet('toast', __('admin.members.bulk_gone', ['name' => $other->name]))
+            ->assertSet('picked', [$this->member->ulid])));
 
     expect($race)->toBe(['ours' => null, 'removal' => ['stopped' => null, 'held' => true]])
-        ->and(mrlRoles($this->member))->toBe([])
-        ->and(mrlRoles($other))->toBe(['editor']);
+        ->and(mrlRoles($other))->toBe([])
+        ->and(mrlRoles($this->member))->toBe(['editor']);
 });
+
+it('changes nothing on a member raised to the actor\'s own level at that moment', function (string $road): void {
+    enableMembers();
+    app(Tenancy::class)->enter(1, fn () => $this->second->fresh()->syncRoles([$this->roles['admin']]));
+    $said = null;
+    // the request names the role given meanwhile, so nothing it asks for touches that role itself
+    $race = mrlRace([(string) $this->first->id, (string) $this->member->id, (string) $this->roles['editor']->id, (string) $this->roles['admin']->id],
+        function () use ($road, &$said): void {
+            app(Tenancy::class)->enter(1, function () use ($road, &$said): void {
+                $page = Livewire::actingAs($this->second->fresh())->test(Index::class);
+                $said = match ($road) {
+                    'one member' => $page->call('openPanel', $this->member->ulid)->set('panelRoles', ['admin', 'viewer'])->call('saveRoles')->get('panelError'),
+                    'ticked members' => $page->call('togglePick', [$this->member->ulid])->call('openBulkPanel')->set('panelRoles', ['admin', 'viewer'])->call('saveRoles')->get('toast'),
+                    'undo' => $page->set('undoRoles', ['ulid' => $this->member->ulid, 'roles' => ['admin', 'viewer']])->call('undo')->get('toast'),
+                };
+            });
+        });
+
+    expect($race)->toBe(['ours' => null, 'removal' => ['stopped' => null, 'held' => true]])
+        ->and(mrlRoles($this->member))->toBe(['admin'])
+        ->and($said)->toBe(match ($road) {
+            'one member' => __('admin.role_change_denied'),
+            'ticked members' => __('admin.members.cannot_touch'),
+            'undo' => __('admin.members.undo_failed'),
+        });
+})->with(['one member', 'ticked members', 'undo']);
 
 it('says the person is gone when «Hoàn tác» comes while they are being removed', function (): void {
     enableMembers();
@@ -262,7 +289,7 @@ it('gives back the roles the change really replaced, not those shown when it beg
     expect($race)->toBe(['ours' => null, 'removal' => ['stopped' => null, 'held' => true]]);
 });
 
-it('takes the person, then the role row, then the category limits, on every road that changes a member\'s role', function (string $road): void {
+it('takes the person, then the role row, then the category limits, whether a role is given, taken away or a site is given back', function (string $road): void {
     $steps = [];
     DB::listen(function (QueryExecuted $query) use (&$steps): void {
         $step = match (true) {
