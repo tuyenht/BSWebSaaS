@@ -2430,19 +2430,25 @@ final class Editor extends Component
 
     /**
      * «Gỡ khỏi website» in a section the plan does not give, where the form has no save to carry the status:
-     * it applies at once. Anywhere else the status goes with the save.
+     * it applies at once, to the post as stored. A form opened read only keeps this button until it is opened
+     * again, so it still does that alone when the plan gives the section by now: what the form read is never
+     * written, a colleague's text stays. Anywhere else the status goes with the save.
      */
     public function takeOffline(): void
     {
         $this->authorizeEditing();
-        // a form opened read only keeps its button until it is opened again, though the plan gives the section by now
-        if ($this->status !== EntryStatus::Published->value || ($this->sectionShut === null && $this->sectionClosed() === null)) {
+        $closed = $this->sectionClosed();
+        if ($this->status !== EntryStatus::Published->value || ($closed === null && $this->sectionShut === null)) {
             return;
         }
         $this->statusTo = EntryStatus::Archived->value;
-        $this->save();
-        if ($this->status === EntryStatus::Published->value) {
-            $this->forgetChoice();   // refused: this form has no save that would clear the pick
+        try {
+            // no choice of status: a workflow governs the post, switched on since the form was opened
+            $this->saveClosed($closed ?? Cast::string(__('entries.workflow_governed')), $this->statusChoice());
+        } finally {
+            if ($this->status === EntryStatus::Published->value) {
+                $this->forgetChoice();   // refused: this form has no save that would clear the pick
+            }
         }
     }
 

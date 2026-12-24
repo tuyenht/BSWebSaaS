@@ -1065,13 +1065,23 @@ describe('the posts screens over a section the plan does not give', function ():
         });
     });
 
-    it('still take it off when the plan gives the section again while the form is open', function (): void {
-        $live = pscPost($this->news, 'published');
-        $form = pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $live->ulid])->assertSeeHtml('takeOffline()'));
+    it('still take it off when the plan gives the section again while the form is open, and write nothing the form read', function (): void {
+        [$live, $flowed] = [pscPost($this->news, 'published'), pscPost($this->news, 'published')];
+        $form = fn (Entry $post) => pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $post->ulid])->assertSeeHtml('takeOffline()'));
+        [$first, $second] = [$form($live), $form($flowed)];
 
         config(['tenancy.writes_by_plan' => false]);
-        pscIn(fn () => $form->call('takeOffline')->assertHasNoErrors()->assertSet('status', 'archived')->assertSet('sectionShut', null));
-        expect(pscIn(fn (): string => $live->fresh()->status))->toBe('archived');
+        pscIn(function () use ($live, $first): void {
+            $live->translationFor('vi')->update(['title' => 'Tên đồng nghiệp vừa lưu']);
+            $first->call('takeOffline')->assertHasNoErrors()->assertSet('status', 'archived')->assertSet('statusTo', '')->assertSet('stale', null);
+            expect($live->fresh()->status)->toBe('archived')
+                ->and($live->translationFor('vi')->fresh()->title)->toBe('Tên đồng nghiệp vừa lưu');
+        });
+
+        // an approval workflow switched on meanwhile: said, and no pick left waiting
+        pscIn(fn () => app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true));
+        pscIn(fn () => $second->call('takeOffline')->assertHasErrors('workflow')->assertSet('statusTo', ''));
+        expect(pscIn(fn (): string => $flowed->fresh()->status))->toBe('published');
     });
 
     it('take nothing off the website by that way where the member or the section does not allow it', function (): void {
