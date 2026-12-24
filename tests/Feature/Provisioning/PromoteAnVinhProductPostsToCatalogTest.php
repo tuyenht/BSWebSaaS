@@ -387,9 +387,8 @@ it('leaves a member\'s redirect to another website on either address as it is', 
 });
 
 it('rolls the whole run back at a lock conflict instead of reporting it as one failed post', function (): void {
-    // A lock conflict in a post's savepoint leaves the caller's transaction aborted (Laravel
-    // rethrows it without rolling the savepoint back): the next posts could not run, and COMMIT
-    // would silently undo the ones listed as promoted. A trigger raises the real SQLSTATE.
+    // A lock conflict is momentary, so it is not one post's failure: the run is given up whole,
+    // to be run again. A trigger raises the real SQLSTATE.
     ['site' => $site, 'slugs' => $slugs] = seedAnVinhProductPosts('anvinh-promo-conflict.platform.test', 2);
 
     $admin = DB::connection('pgsql_admin');
