@@ -14,6 +14,7 @@ use App\Modules\Admin\Notifications\MemberInvitationNotification;
 use App\Modules\Admin\Notifications\OwnerRecoveredNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
 use App\Modules\Admin\Notifications\SiteOwnerInvitationNotification;
+use App\Modules\Admin\Notifications\SocialLinkedNotification;
 use App\Modules\Admin\Notifications\SupportSignInNotification;
 use App\Modules\Admin\Notifications\TrackingHelpRequestNotification;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
@@ -42,6 +43,8 @@ final class MailKinds
         SupportSignInNotification::class => 'support_sign_in',
         OwnerRecoveredNotification::class => 'owner_recovered',
         TwoFactorDisabledNotification::class => 'two_factor_disabled',
+        // a new way to sign in, under the kind of the other changes to how the account signs in
+        SocialLinkedNotification::class => 'two_factor_disabled',
         VerifyEmail::class => 'email_verification',
         NewLeadNotification::class => 'lead',
         // the hour's one digest once a website's lead ceilings are reached: a lead notice too
