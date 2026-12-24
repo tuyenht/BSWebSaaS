@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Support;
 
 use App\Modules\Admin\Errors\AdminErrorPages;
 use App\Modules\Admin\Errors\SupportChannels;
+use App\Modules\Shared\Support\Cast;
 use Illuminate\Support\Facades\Gate;
 
 /**
@@ -33,14 +34,14 @@ final readonly class PlanOffer
         $mailto = SupportChannels::all()['mailto'];
 
         return [
-            'title' => __('errors.lock.up_title', ['module' => $name]),
-            'benefit' => __(match ($module) {
+            'title' => Cast::string(__('errors.lock.up_title', ['module' => $name])),
+            'benefit' => Cast::string(__(match ($module) {
                 'catalog', 'media', 'contacts', 'menus' => 'errors.lock.benefit_'.$module,
                 'users' => 'admin.members.plan_up_text',
                 default => 'errors.lock.benefit_any',
-            }),
+            })),
             'href' => $maySee && $mailto !== '' ? $mailto : null,
-            'ask' => $maySee ? null : __('errors.lock.ask', ['groups' => implode(', ', AdminErrorPages::rolesHolding('settings.manage'))]),
+            'ask' => $maySee ? null : Cast::string(__('errors.lock.ask', ['groups' => implode(', ', AdminErrorPages::rolesHolding('settings.manage'))])),
         ];
     }
 }
