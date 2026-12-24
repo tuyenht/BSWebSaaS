@@ -120,6 +120,7 @@ export function typeParts({ mark }) {
         asking: false,
         // the member was told that typing on the page is not available
         offSaid: false,
+        unkept: 0, // how many times words typed on the page were not kept (each said in a message)
 
         typeProps(i) {
             const b = this.blocksNow()[i];
@@ -265,6 +266,7 @@ export function typeParts({ mark }) {
                 // board 27: a title is not left empty
                 out = t.was;
                 this.toast = { text: this.say('ie_kept'), tone: 'info', seq: ++this.toastSeq };
+                this.unkept++;
                 t.late = true;
                 t.redraw = true;
             }
@@ -273,6 +275,7 @@ export function typeParts({ mark }) {
             if (!el && out !== t.was) {
                 // the field is gone or holds something else now: what was typed is written nowhere, and said so
                 this.toast = { text: this.say('ie_lost'), tone: 'info', seq: ++this.toastSeq };
+                this.unkept++;
                 t.late = true;
                 t.redraw = true;
             }

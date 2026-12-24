@@ -1839,8 +1839,10 @@ export function builder(cfg) {
                 this.dirty = false;
                 // offline: the editor's own bar says so; the field stays unsent, so the next call sends
                 // it first again
-                const sent = this.$wire.$commit().catch(() => {
+                this.unsentFor = null;
+                const sent = this.$wire.$commit().catch((err) => {
                     this.dirty = true;
+                    this.unsentFor = err; // why, for whoever has to say so
                 });
                 this.flushing = sent;
                 sent.then(() => {

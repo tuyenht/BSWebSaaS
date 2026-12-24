@@ -77,16 +77,24 @@ export function mainParts() {
             this.busy = true;
             let sent = false;
             try {
+                const unkept = this.unkept;
                 // what is still being typed first, so the check before publishing is of the page as it is now
                 this.pv?.flush();
                 await this.flush();
+                if (this.unkept !== unkept) {
+                    // words typed on the page were not kept: the page is not published as if they were, and
+                    // the message that says so stays
+                    this.disarm();
+
+                    return;
+                }
                 if (this.dirty) {
                     // not sent, or typed on while it was: once more, and never a publication without it
                     await this.flush();
                 }
                 if (this.dirty) {
                     this.disarm();
-                    this.lost();
+                    this.lost(this.unsentFor);
 
                     return;
                 }

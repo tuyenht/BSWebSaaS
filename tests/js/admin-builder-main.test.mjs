@@ -10,7 +10,7 @@ import { ARM, ARM_REST } from '../../resources/js/admin-builder-main.js';
 const later = globalThis.setTimeout;
 const wait = (ms) => new Promise((done) => later(done, ms));
 
-const SAY = { arm_toast: 'Còn :parts', arm_off: 'trở lại «:button»', call_lost: 'mất kết nối', err_403: 'không có quyền' };
+const SAY = { arm_toast: 'Còn :parts', arm_off: 'trở lại «:button»', call_lost: 'mất kết nối', err_403: 'không có quyền', ie_kept: 'giữ tiêu đề cũ', ie_lost: 'chữ chưa được giữ' };
 
 function open(t, { ask = 0, main = 'publish', narrow = false } = {}) {
     const dom = new JSDOM(`<body><div id="r"><button id="main" data-pb-label="Cập nhật"></button><button data-pb-pick="1" id="row"></button>
@@ -138,6 +138,42 @@ test('what was typed did not reach the editor: said, and nothing is published', 
     await b.runMain();
     assert.deepEqual(calls, ['$commit', '$commit']);
     assert.deepEqual([b.toast.text, b.toast.tone, b.dirty, b.busy], ['mất kết nối', 'error', true, false]);
+});
+
+test('text the server refused is said with its own reason, not as a lost connection', async (t) => {
+    const { b, calls } = open(t);
+    b.dirty = true;
+    b.$wire.$commit = async () => {
+        throw { status: 403 };
+    };
+    await b.runMain();
+    assert.deepEqual([calls, b.toast.text], [[], 'không có quyền']);
+    b.$wire.$commit = async () => {};
+    await b.runMain();
+    assert.deepEqual(calls, ['publish']);
+});
+
+test('words typed on the page that were not kept: said, and the page is not published by that press', async (t) => {
+    const typed = (b, last, text) => {
+        b.typing = { ask: 1, i: 1, id: null, path: 'heading', was: 'Cũ', last, said: text, next: null, dirty: false, sent: false, late: false, held: null, go: null, timer: null };
+        b.tell = (type) => type === 'stop' && b.typeSay({ type: 'done', ask: 1, text, back: false });
+        b.load = () => {};
+    };
+    const { b, calls, doc } = open(t, { ask: 1 });
+    b.forms = { sync() {}, redrawn() {} };
+    b.$root.append(doc.getElementById('pb-right'));
+    doc.querySelector('[wire\\:model\\.live]').value = 'Cũ';
+
+    typed(b, 'Cũ', ''); // a title is not left empty: the old one stays
+    await b.runMain();
+    assert.deepEqual([calls, b.armed, b.toast.text], [[], false, 'giữ tiêu đề cũ']);
+
+    typed(b, 'chữ khác', 'Tiêu đề mới'); // the field holds something else than was typed
+    await b.runMain();
+    assert.deepEqual([calls, b.armed, b.toast.text], [[], false, 'chữ chưa được giữ']);
+
+    await b.runMain();
+    assert.equal(b.armed, true, 'the next press asks as usual');
 });
 
 test('a page not checked yet is checked first; with no answer it is not published', async (t) => {
