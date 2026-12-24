@@ -77,14 +77,15 @@ final readonly class WithdrawSentInvitation
     private function answered(User $sender, string $ulid, CarbonInterface $since): SentInvitationOutcome
     {
         $own = $this->sent($sender, $since)->where('ulid', $ulid)->whereNotNull('accepted_at');
-        if (! $own->clone()->exists()) {
-            return SentInvitationOutcome::Failed;
-        }
-        $member = $own->whereExists(fn (QueryBuilder $held): QueryBuilder => $this->roleHeld($held, $sender->getMorphClass())
-            ->whereColumn('model_has_roles.model_id', 'invitations.accepted_user_id'))
-            ->exists();
+        // The member first: a sender who loses their role between the two reads hears Failed, never that nobody got in.
+        $member = $own->clone()->whereExists(fn (QueryBuilder $held): QueryBuilder => $this->roleHeld($held, $sender->getMorphClass())
+            ->whereColumn('model_has_roles.model_id', 'invitations.accepted_user_id'));
 
-        return $member ? SentInvitationOutcome::Joined : SentInvitationOutcome::Withdrawn;
+        return match (true) {
+            $member->exists() => SentInvitationOutcome::Joined,
+            $own->exists() => SentInvitationOutcome::Withdrawn,
+            default => SentInvitationOutcome::Failed,
+        };
     }
 
     /**

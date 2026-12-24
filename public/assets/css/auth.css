@@ -1678,6 +1678,14 @@ label.text-base {
   line-height: 1.45;
 }
 
+/* A long address breaks instead of running out of the card. */
+.rp-inv-ok > span,
+.rp-inv-note > span,
+.rp-inv-err > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .rp-inv-ok {
   color: #166534;
 }
