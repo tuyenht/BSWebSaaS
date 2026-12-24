@@ -11,6 +11,7 @@ use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Models\TenantHistory;
+use App\Modules\Tenancy\Support\SitesMadeToBePaid;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -28,8 +29,9 @@ use Illuminate\Support\Facades\DB;
  * website as it is now (ulid and name), in the same transaction, and tells the storefront the website's
  * public pages may show something else (PublicSiteChanged, after the commit; never for a website in the
  * trash). Staying on the same plan changes nothing and records nothing. The row of a website put back on its
- * customer's plan, a paid one, says so (TenantHistory::BACK_ON_CUSTOMER_PLAN): made to be paid for by itself or
- * not, it follows that plan from then on.
+ * customer's plan, unless that is a free one, says so (TenantHistory::BACK_ON_CUSTOMER_PLAN): made to be paid for
+ * by itself or not, it follows that plan from then on. One made to be paid for by itself whose own plan was the
+ * customer's too gets that row as well, from the plan to the same plan: from then on it is the customer's.
  *
  * The free trial's idle pause follows the plan in the same write: a website that comes onto the free plan
  * starts its idle days then (sites.last_admin_seen_at = now), and a website paused as an idle trial that
@@ -94,7 +96,7 @@ final readonly class SetSitePlan
 
         $was = $site->plan_id;
         $to = $plan($customer);
-        if ($to === $was) {
+        if ($to === $was && ! ($toCustomer && $to !== null && $this->madeToBePaid($tenantId, $site->ulid))) {
             return $was;
         }
 
@@ -105,6 +107,14 @@ final readonly class SetSitePlan
         $isFree = static fn (?int $id): bool => $id !== null && (bool) $free->get($id, false);
         $onTrial = $isFree($to ?? $customer->plan_id);
         $wasOnTrial = $isFree($was ?? $customer->plan_id);
+        $back = $toCustomer && ! $onTrial;
+        if ($to === $was) {
+            if ($back) {
+                $this->record($tenantId, $site, $was, $to, $reason, $actorUserId, $back);
+            }
+
+            return $was;
+        }
 
         Site::query()->withTrashed()->whereKey($siteId)->toBase()
             ->update(['plan_id' => $to] + ($onTrial && ! $wasOnTrial ? ['last_admin_seen_at' => now()] : []));
@@ -113,6 +123,24 @@ final readonly class SetSitePlan
         if (! $onTrial && $site->status === 'paused' && app()->bound(PausedSiteReopener::class)) {
             app(PausedSiteReopener::class)->reopenSite($siteId);
         }
+        $this->record($tenantId, $site, $was, $to, $reason, $actorUserId, $back);
+
+        if ($site->deleted_at === null) {
+            event(new PublicSiteChanged($siteId));
+        }
+
+        return $was;
+    }
+
+    /** Whether the website is still one to be paid for by itself, by the one rule its readers use. */
+    private function madeToBePaid(int $tenantId, string $ulid): bool
+    {
+        return DB::selectOne('select 1 as made where ? in ('.SitesMadeToBePaid::ulids('?').')', [$ulid, $tenantId]) !== null;
+    }
+
+    /** The website's row in its customer's history. */
+    private function record(int $tenantId, Site $site, ?int $was, ?int $to, string $reason, ?int $actorUserId, bool $back): void
+    {
         TenantHistory::query()->create([
             'tenant_id' => $tenantId,
             'kind' => TenantHistory::KIND_PLAN_CHANGED,
@@ -120,14 +148,7 @@ final readonly class SetSitePlan
             'to_plan_id' => $to,
             'reason' => $reason,
             'actor_user_id' => $actorUserId,
-            'meta' => ['site' => $site->ulid, 'site_name' => $site->name,
-                ...($toCustomer && $to !== null && ! $onTrial ? [TenantHistory::BACK_ON_CUSTOMER_PLAN => true] : [])],
+            'meta' => ['site' => $site->ulid, 'site_name' => $site->name, ...($back ? [TenantHistory::BACK_ON_CUSTOMER_PLAN => true] : [])],
         ]);
-
-        if ($site->deleted_at === null) {
-            event(new PublicSiteChanged($siteId));
-        }
-
-        return $was;
     }
 }

@@ -42,13 +42,14 @@ final class TenantHistory extends Model
      * In the meta of a `site_created` row: the website was made to be paid for by itself. Read back
      * (Tenancy\Support\SitesMadeToBePaid): such a website, while on the free plan, does not follow its
      * customer's (Shared\Contracts\SitePlanHolder), and its customer's next press knows it again
-     * (Provisioning\Support\PaidWebsites), until a BACK_ON_CUSTOMER_PLAN row of it.
+     * (Provisioning\Support\PaidWebsites), while its latest plan row is no BACK_ON_CUSTOMER_PLAN one.
      */
     public const string AWAITS_PAYMENT = 'awaits_payment';
 
     /**
-     * In the meta of a website's `plan_changed` row: it was put back on its customer's plan, a paid one
-     * (Tenancy\Actions\SetSitePlan::backToCustomer()). From then on AWAITS_PAYMENT says nothing about it.
+     * In the meta of a website's `plan_changed` row: it was put back on its customer's plan, not a free one
+     * (Tenancy\Actions\SetSitePlan::backToCustomer()). Until it gets a plan of its own again, AWAITS_PAYMENT says
+     * nothing about it.
      */
     public const string BACK_ON_CUSTOMER_PLAN = 'back_on_customer_plan';
 

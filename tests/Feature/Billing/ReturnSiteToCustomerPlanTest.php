@@ -264,6 +264,46 @@ it('says a website is back on its customer\'s plan only when that is a paid one:
         ->and(srpMove($own))->toBe([SRP_B]);
 });
 
+it('follows its customer once its own plan ends on the very plan the customer has: the history says so, once', function (): void {
+    $same = (int) DB::table('tenants')->where('id', 1)->value('plan_id');
+    srpMadeToBePaid(SRP_B);
+    app(SetSitePlan::class)->handle(2, $same, 'Website B trả gói riêng');
+    foreach ([1, 2] as $time) {
+        app(SetSitePlan::class)->backToCustomer(2, 'Gói riêng dừng ở cuối kỳ');
+    }
+
+    $rows = TenantHistory::query()->where('meta->'.TenantHistory::BACK_ON_CUSTOMER_PLAN, true)->get();
+    expect($rows)->toHaveCount(1)
+        ->and([$rows->sole()->from_plan_id, $rows->sole()->to_plan_id])->toBe([$same, $same])
+        ->and(srpMove(srpFree()))->toBe([])
+        ->and(srpMove($same))->toBe([])
+        ->and(DB::table('sites')->where('id', 2)->value('plan_id'))->toBe($same);
+});
+
+it('follows its customer once its own plan ends while the customer has no plan', function (): void {
+    $own = srpPlan('srp-own', 1);
+    srpMadeToBePaid(SRP_B);
+    app(SetSitePlan::class)->handle(2, $own, 'Website B trả gói riêng');
+    srpCustomer(null);
+    app(SetSitePlan::class)->backToCustomer(2, 'Gói riêng dừng ở cuối kỳ');
+
+    expect(TenantHistory::query()->orderByDesc('id')->firstOrFail()->meta[TenantHistory::BACK_ON_CUSTOMER_PLAN] ?? null)->toBeTrue()
+        ->and(srpMove(srpFree()))->toBe([])
+        ->and(srpMove($own))->toBe([]);
+});
+
+it('is one to be paid for by itself again after it had a plan of its own since', function (): void {
+    $own = srpPlan('srp-own', 1);
+    srpMadeToBePaid(SRP_B);
+    srpBack(srpStaff());
+    app(SetSitePlan::class)->handle(2, $own, 'Website B trả gói riêng');
+    app(SetSitePlan::class)->toFreePlan(2, 'Gói riêng dừng ở cuối kỳ');
+
+    expect(srpMove(srpFree()))->toBe([SRP_B])
+        ->and(srpMove($own))->toBe([SRP_B])
+        ->and(DB::table('sites')->where('id', 2)->value('plan_id'))->toBe(srpFree());
+});
+
 it('refuses a website that has nothing to go back to, or something of its own, and writes nothing', function (Closure $given, string $reason): void {
     $given();
     $staff = srpStaff();
