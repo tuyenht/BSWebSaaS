@@ -354,9 +354,10 @@ if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches && 'Intersect
     document.querySelectorAll('img[loading="lazy"]').forEach((img) => firstLook.observe(img));
 }
 
-// Floating contact: the links work with no script. A click on one with click tracking on announces
-// `bs:contact-click` at once and counts the tap with a beacon (an app link can leave the page before
-// anything else loads). Only the
+// Floating contact: the links work with no script. A click on one counts the tap with a beacon, and
+// announces `bs:contact-click` at once where the website sends taps to its measuring tools (the link then
+// names its kind, data-fc-lt); sf-consent.js, or the Google tag's own script where the website does not ask
+// for consent, passes it on (an app link can leave the page before anything else loads). Only the
 // "Chép số" code is fetched, where the page has that button (data-fc-js): on the first touch of the
 // widget, or once the page has loaded and gone idle on a computer (a phone never shows the button).
 const fc = document.querySelector('[data-fc-root]');
@@ -388,14 +389,16 @@ if (fc) {
         if (!link || document.getElementById(link.getAttribute('popovertarget'))?.matches(':popover-open')) {
             return; // the dial counts its opening only
         }
-        document.dispatchEvent(new CustomEvent('bs:contact-click', { detail: {
-            channel: link.dataset.fc,
-            placement: link.dataset.fcAt,
-            device: matchMedia('(max-width: 767.98px)').matches ? 'phone' : 'computer',
-            page_path: location.pathname,
-            link_type: link.dataset.fcLt,
-        } }));
-        // The site's own tally (/_click: channel and place only, no cookie), "Mua hàng" included; the
+        if (link.dataset.fcLt) {
+            document.dispatchEvent(new CustomEvent('bs:contact-click', { detail: {
+                channel: link.dataset.fc,
+                placement: link.dataset.fcAt,
+                device: matchMedia('(max-width: 767.98px)').matches ? 'phone' : 'computer',
+                page_path: location.pathname,
+                link_type: link.dataset.fcLt,
+            } }));
+        }
+        // The site's own tally (/_click: channel and place only, no cookie), announced or not, "Mua hàng" included; the
         // button that opens the "Liên hệ" list counts nothing.
         if (link.dataset.fc !== 'dial') {
             navigator.sendBeacon?.('/_click', JSON.stringify({ channel: link.dataset.fc, placement: link.dataset.fcAt }));

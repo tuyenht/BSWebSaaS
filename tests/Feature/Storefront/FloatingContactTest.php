@@ -416,7 +416,7 @@ it('fills each disc with its colour darkened under the white mark, Messenger wit
     expect($own)->toContain('--fc-fill:'.ReadableColor::inkUnder('#7c3aed').';')->not->toContain('linear-gradient');
 });
 
-it('names each click’s channel, place and kind of link, never the number or the address, and nothing with tracking off', function (): void {
+it('names each click’s channel, place and kind of link, never the number or the address; with the sending of events off, no kind of link, and the tap is still counted', function (): void {
     $siteId = flcSite();
     flcSetting($siteId, flcFive(['layout' => 'combo']));
     $part = flcPart($this->get('http://mau.platform.test/gioi-thieu')->assertOk()->getContent());
@@ -430,7 +430,9 @@ it('names each click’s channel, place and kind of link, never the number or th
     flcSetting($siteId, flcFive(['layout' => 'combo', 'track' => false]));
     $off = flcPart($this->get('http://mau.platform.test/gioi-thieu')->assertOk()->getContent());
 
-    expect($off)->not->toContain('data-fc=')->toContain('data-fc-root');
+    // the kind of link is what the script announces a tap by; the channel and the place are what it counts
+    expect($off)->not->toContain('data-fc-lt')
+        ->and(str_replace(' data-fc-at', '', (string) preg_replace('~ data-fc-lt="[^"]*"~', '', $part)))->toBe(str_replace(' data-fc-at', '', $off));
 });
 
 it('points every popover button at one element of that id', function (array $extra): void {

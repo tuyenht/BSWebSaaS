@@ -723,7 +723,20 @@
                         @endif
                         @php
                             $code = 'rounded-[5px] border border-border bg-surface-muted px-[7px] py-0.5 font-mono text-[calc(0.75rem+var(--user-text-boost))] text-text-strong';
+                            $sending = $track && $sendsTo !== [];
                         @endphp
+                        {{-- where a tap goes besides this count (board: .fc-kpi-dst) --}}
+                        <div class="flex flex-wrap items-center gap-2 rounded-lg bg-surface-muted px-2.5 py-[9px] text-[calc(0.75rem+var(--user-text-boost))] leading-[1.45] text-text">
+                            <x-bs-admin::icon :name="$sending ? 'ri-checkbox-circle' : 'ri-information'" class="size-ic shrink-0 {{ $sending ? 'text-success-text' : 'text-text-muted' }}" />
+                            <span id="fc-integ" class="min-w-0 flex-1">{{ match (true) {
+                                ! $track => __('admin.fc.integ_off'),
+                                $sending => __('admin.fc.integ_on', ['tools' => implode(__('admin.fc.integ_sep'), $sendsTo)]),
+                                default => __('admin.fc.integ_none'),
+                            } }}</span>
+                            @can('settings.manage')
+                                <a href="{{ route('admin.settings.integrations') }}" wire:navigate aria-describedby="fc-integ" class="hit-area inline-flex min-h-8 shrink-0 items-center rounded-[7px] border border-border-strong bg-surface px-2.5 text-[calc(0.78125rem+var(--user-text-boost))] font-semibold text-accent">{{ $sendsTo === [] ? __('admin.fc.integ_connect') : __('admin.fc.integ_manage') }}</a>
+                            @endcan
+                        </div>
                         <details class="group border-t border-border-soft pt-2" wire:ignore.self>
                             <summary class="hit-area inline-flex min-h-8 cursor-pointer list-none items-center gap-1 text-[calc(0.78125rem+var(--user-text-boost))] font-semibold text-text [&::-webkit-details-marker]:hidden">
                                 <x-bs-admin::icon name="ri-arrow-right-s" class="size-ic shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none" />{{ __('admin.fc.tech_title') }} <span class="text-caption font-normal leading-normal text-text-muted">{{ __('admin.fc.tech_for') }}</span>
