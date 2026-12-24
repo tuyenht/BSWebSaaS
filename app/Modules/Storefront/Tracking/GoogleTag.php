@@ -28,6 +28,10 @@ use App\Modules\Theme\Theming\StorefrontSettings;
  *    exempts non-identifying measurement alone; the ad signals stay denied there too;
  *  - configures Google Analytics at once, and loads gtag.js with the page (`now`) or once the page
  *    has loaded and the browser is idle (`idle`, the recommended strategy);
+ *  - tells Google Analytics, and it alone (`send_to`), of a tap on a floating contact button
+ *    (`bs:contact-click`, storefront.js) where the website chose «Tắt hỏi», unless the browser asks not
+ *    to be tracked by then; where the website asks, resources/js/sf-consent.js does it, as it knows
+ *    what the visitor's newest choice allows;
  *  - keeps Google's cookies on this website's own host (`cookie_domain`, for Analytics and Ads alike):
  *    by default gtag.js writes them on the highest parent domain it may, where every website under
  *    the same platform domain would share — and the consent banner delete — one another's;
@@ -75,7 +79,8 @@ final class GoogleTag
         .'w.gtag=gtag;'
         ."gtag('consent','default',{ad_storage:'denied',ad_user_data:'denied',ad_personalization:'denied',analytics_storage:c.a&&!g?'granted':'denied',wait_for_update:500});"
         ."gtag('set','ads_data_redaction',true);gtag('js',new Date());"
-        ."if(c.ga4&&!g){gtag('config',c.ga4,o);if(c.now)load();else w.addEventListener('load',function(){'requestIdleCallback' in w?w.requestIdleCallback(load,{timeout:5000}):setTimeout(load,1)})}"
+        ."if(c.ga4&&!g){gtag('config',c.ga4,o);if(c.now)load();else w.addEventListener('load',function(){'requestIdleCallback' in w?w.requestIdleCallback(load,{timeout:5000}):setTimeout(load,1)});"
+        ."if(c.a)d.addEventListener('bs:contact-click',function(e){if(!p())try{gtag('event','contact_click',Object.assign({},e.detail,{send_to:c.ga4,transport_type:'beacon'}))}catch(x){}})}"
         .'})(window,document);';
 
     /**
