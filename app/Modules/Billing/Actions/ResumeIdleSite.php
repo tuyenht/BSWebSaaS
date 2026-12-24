@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Actions;
 
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Billing\Support\ResumeOutcome;
 use App\Modules\Billing\Support\TrialSiteGuard;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
 use Illuminate\Support\Facades\DB;
+use LogicException;
 
 /**
  * Opens again a website paused as an idle free trial (PauseIdleTrialSites): its status goes back from
@@ -25,7 +27,8 @@ use Illuminate\Support\Facades\DB;
  * left unpaid never reopens it. A paused website that is no trial (a plan it pays for, a customer plan
  * that is not free) opens as before.
  *
- * Returns whether the website is open now: true also when another request opened it first.
+ * attempt() says how it ended, a refusal with the guard's own reason; handle() only whether the website is
+ * open now: true also when another request opened it first.
  */
 final readonly class ResumeIdleSite
 {
@@ -35,10 +38,20 @@ final readonly class ResumeIdleSite
 
     public function handle(int $siteId): bool
     {
-        return DB::transaction(function () use ($siteId): bool {
+        return $this->attempt($siteId)->isOpen();
+    }
+
+    public function attempt(int $siteId): ResumeOutcome
+    {
+        return DB::transaction(function () use ($siteId): ResumeOutcome {
             $trial = $this->guard->judge($siteId, 'paused');
             if ($trial !== null && $trial['trial'] !== TrialSiteGuard::OPEN) {
-                return false;
+                return match ($trial['trial']) {
+                    TrialSiteGuard::OVER_LIMIT => ResumeOutcome::OverLimit,
+                    TrialSiteGuard::CLAIMED => ResumeOutcome::TrialUsed,
+                    TrialSiteGuard::UNCHECKED => ResumeOutcome::Unchecked,
+                    default => throw new LogicException("Unknown trial verdict {$trial['trial']}."),
+                };
             }
             $resumed = DB::update(
                 "update sites set status = 'active', last_admin_seen_at = now() where id = ? and status = 'paused' and deleted_at is null",
@@ -48,10 +61,12 @@ final readonly class ResumeIdleSite
                 Audit::recordOrFail(self::AUDIT, ['site_id' => $siteId, 'meta' => ['from' => 'paused']]);
                 event(new PublicSiteChanged($siteId));
 
-                return true;
+                return ResumeOutcome::Opened;
             }
 
-            return DB::table('sites')->where('id', $siteId)->value('status') === 'active';
+            return DB::table('sites')->where('id', $siteId)->value('status') === 'active'
+                ? ResumeOutcome::AlreadyOpen
+                : ResumeOutcome::NotPaused;
         });
     }
 }
