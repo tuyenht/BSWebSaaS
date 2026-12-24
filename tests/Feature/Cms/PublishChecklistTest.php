@@ -311,7 +311,7 @@ it('saves a draft with sample text in the editor, and answers «Đăng» with «
         $editor->call('publish')
             ->assertSet('refusal.title', __('entries.pf.dlg_title'))
             ->assertSee(__('entries.pf.dlg_where'));
-        expect(Cast::string($editor->get('refusal.text')))->toContain('VI · '.__('entries.block.cta'))
+        expect(Cast::string($editor->get('refusal.text')))->toContain(__('entries.lang_short_vi').' · '.__('entries.block.cta'))
             ->and($post->fresh()->status)->toBe('draft');
     });
 });
