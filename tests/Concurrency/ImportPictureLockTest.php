@@ -31,7 +31,8 @@ it('stores nothing while another call holds the picture', function (): void {
     Storage::fake('r2');
     Exceptions::fake();
     $address = 'https://93.184.216.34/anh.png';
-    Http::fake([$address => Http::response(base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', true))]);
+    // an answer of its own for each call: one that was read is empty for the next
+    Http::fake(fn () => Http::response(base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', true)));
     $writer = User::factory()->create();
     app(Tenancy::class)->enter(1, fn () => grantRole($writer, 'picture-racer', ['media.view', 'media.upload']));
     Event::listen(TransactionBeginning::class, function (TransactionBeginning $event): void {

@@ -107,9 +107,21 @@ it('fetches the original of a sized picture first, each candidate with its own k
 
     expect(array_keys($sized))->toBe([$folder.'may-bom.jpg', $folder.'may-bom-300x200.jpg'])
         ->and($sized[$folder.'may-bom.jpg'])->not->toBe($sized[$folder.'may-bom-300x200.jpg'])
-        ->and(array_values($plain))->toBe([$sized[$folder.'may-bom.jpg']])
+        ->and($plain)->toBe(array_fill_keys(['https://www.cu.example/wp-content/uploads/may-bom.jpg', 'https://www.cu.example/wp-content/uploads/may-bom.jpg?ver=2'], $sized[$folder.'may-bom.jpg']))
         ->and(array_keys(wpShapesCandidates($folder.'may-bom-scaled.jpg')))->toBe([$folder.'may-bom-scaled.jpg']);
 });
+
+it('fetches the original before a size that a parameter asks for', function (string $written, array $fetched): void {
+    $folder = 'https://cu.example/';
+
+    expect(array_keys(wpShapesCandidates($folder.$written)))->toBe(array_map(static fn (string $name): string => $folder.$name, $fetched));
+})->with([
+    'a parameter' => ['may.jpg?resize=300%2C200&ssl=1', ['may.jpg', 'may.jpg?resize=300%2C200&ssl=1']],
+    'a name and a parameter' => ['may-300x200.jpg?w=300', ['may.jpg', 'may-300x200.jpg', 'may-300x200.jpg?w=300']],
+    'beside one that says which picture' => ['may.jpg?id=7&w=300', ['may.jpg?id=7', 'may.jpg?id=7&w=300']],
+    'an anchor' => ['may.jpg#anh', ['may.jpg']],
+    'a script, whose parameters nobody knows' => ['anh.php?w=300', ['anh.php?w=300']],
+]);
 
 it('keeps two pictures whose names end like sizes apart', function (): void {
     $small = array_values(wpShapesCandidates('https://cu.example/plate-600x1200.jpg'));

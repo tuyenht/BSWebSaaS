@@ -10,6 +10,7 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use DateTimeImmutable;
 use DateTimeInterface;
 use DateTimeZone;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -109,6 +110,46 @@ final readonly class ImportLedger
         }
 
         return $found;
+    }
+
+    /**
+     * The addresses among these that the last import of them could not bring a picture in from, each with
+     * its place, from 1: the one tried longest ago first. Nothing is held.
+     *
+     * @param  list<string>  $keys  SourceAddress keys
+     * @return array<string, int>
+     */
+    public function failedPictures(array $keys): array
+    {
+        $places = [];
+        foreach ($this->failed($keys)->orderBy('updated_at')->orderBy('id')->selectRaw("encode(source_key, 'hex') as key_hex")->toBase()->get() as $row) {
+            $places[Cast::string($row->key_hex)] = count($places) + 1;
+        }
+
+        return $places;
+    }
+
+    /**
+     * The picture these addresses stand for came in from another one: a failure written down at them is no
+     * longer true, so their rows become `skipped`, without a reason. The next import may try them again.
+     *
+     * @param  list<string>  $keys  SourceAddress keys
+     */
+    public function passOver(int $runId, array $keys): void
+    {
+        if ($keys !== []) {
+            $this->failed($keys)->update(['status' => 'skipped', 'problem' => null, 'last_run_id' => $runId]);
+        }
+    }
+
+    /**
+     * @param  list<string>  $keys
+     * @return Builder<ImportItem>
+     */
+    private function failed(array $keys): Builder
+    {
+        return ImportItem::query()->where('item_kind', 'media')->where('locale', '')->whereIn('source_key', array_map(self::bytes(...), $keys))
+            ->where('status', 'failed');
     }
 
     /** Whether the old text is still the one that was imported. */

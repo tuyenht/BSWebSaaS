@@ -14,7 +14,7 @@ use App\Modules\Media\Exceptions\MediaRejectedException;
 final class PictureRefusal
 {
     /** Statuses by which a website says that it has no such file. */
-    public const array GONE = [404, 410];
+    private const array GONE = [404, 410];
 
     public static function of(MediaRejectedException $refused): DraftRefusal
     {

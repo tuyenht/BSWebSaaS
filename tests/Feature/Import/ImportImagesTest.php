@@ -10,6 +10,7 @@ use App\Modules\Import\Data\ImportReport;
 use App\Modules\Import\Enums\ImportChannel;
 use App\Modules\Import\Enums\ImportSource;
 use App\Modules\Import\Exceptions\ImportFault;
+use App\Modules\Import\Models\ImportRun;
 use App\Modules\Import\Support\LocalPictures;
 use App\Modules\Media\Jobs\DropFreedObjects;
 use App\Modules\Media\Models\Media;
@@ -19,10 +20,13 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Exceptions\SiteNotActive;
 use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -48,7 +52,7 @@ beforeEach(function (): void {
     Queue::fake([DropFreedObjects::class]);
     config(['media.storage_enforce' => false, 'media.driver' => 'cloudflare', 'media.cloudflare.base' => 'https://img.example.net']);
     app()->setLocale('vi');
-    $this->asked = [];
+    $this->asked = $this->seconds = [];
     $this->openWhileAsking = false;
     $this->temporary = glob(sys_get_temp_dir().'/import-*');
 });
@@ -67,14 +71,15 @@ function ipxPng(string $tail = ''): string
 
 /**
  * The old website: what each address answers (bytes, a status, or a closure giving either or an answer);
- * 404 for every other. Notes what was asked for, and whether anything was open then.
+ * 404 for every other. Notes what was asked for, the seconds it was given, and whether anything was open then.
  *
  * @param  array<string, string|int|Closure>  $files  by the path under IPX_OLD, or a full address
  */
 function ipxOld(array $files): void
 {
-    Http::fake(function (Request $request) use ($files): PromiseInterface {
+    Http::fake(function (Request $request, array $options) use ($files): PromiseInterface {
         $test = test();
+        $test->seconds = [...$test->seconds, $options['timeout']];
         $test->asked = [...$test->asked, str_replace(IPX_OLD, '', $request->url())];
         if (app(CurrentSite::class)->hasId() || DB::connection()->transactionLevel() > 0) {
             $test->openWhileAsking = true;
@@ -153,6 +158,56 @@ function ipxRoom(int $megabytes, Closure $then): void
     }
 }
 
+/** Do $then the first time the import runs a statement that holds $sql, inside the step that ran it. */
+function ipxWhenRun(string $sql, Closure $then): void
+{
+    $done = false;
+    DB::listen(function (QueryExecuted $query) use ($sql, $then, &$done): void {
+        if (! $done && str_contains($query->sql, $sql)) {
+            $done = true;
+            $then();
+        }
+    });
+}
+
+/** A fault while the first picture is written; $then once that step is undone, before anything else is done about it. */
+function ipxFaultThen(Closure $then): void
+{
+    ipxWhenRun('update import_items i set', function () use ($then): void {
+        $done = false;
+        Event::listen(TransactionRolledBack::class, function () use ($then, &$done): void {
+            if (! $done) {
+                $done = true;
+                $then();
+            }
+        });
+
+        throw new RuntimeException('hỏng khi ghi');
+    });
+}
+
+function ipxDropConnection(): void
+{
+    DB::select('select pg_terminate_backend(pg_backend_pid())');
+}
+
+function ipxTakeRights(User $from): void
+{
+    DB::connection('pgsql_admin')->table('model_has_roles')->where('model_id', $from->id)->delete();
+}
+
+/** The one run of the call was ended, and one audit row says the same: created, skipped, failed, not reached. */
+function ipxEnded(int ...$counts): void
+{
+    $run = ipxRows('import_runs')[0];
+    $audits = DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'import.run.finished')->get()->all();
+    $meta = json_decode((string) ($audits[0]->meta ?? '[]'), true);
+    expect($run->finished_at)->not->toBeNull()
+        ->and([$run->created_count, $run->skipped_count, $run->failed_count])->toBe(array_slice($counts, 0, 3))
+        ->and($audits)->toHaveCount(1)
+        ->and([$meta['run'], $meta['created'], $meta['skipped'], $meta['failed'], $meta['not_reached']])->toBe([$run->ulid, ...$counts]);
+}
+
 /** What became of the library's file number $index of website 1. */
 function ipxLose(string $how, User $by, int $index = 0): void
 {
@@ -215,9 +270,45 @@ describe('which file', function (): void {
         ipxOld(['bang.png' => $gone, 'bang-600x1200.png' => ipxPng('1'), 'bang-1200x2400.png' => ipxPng('2')]);
 
         expect(ipxSaid(ipxImport(['bang-600x1200.png', 'bang-1200x2400.png'], ipxMember())))->toBe(['created', 'created'])
-            ->and($this->asked)->toBe(['bang.png', 'bang-600x1200.png', 'bang.png', 'bang-1200x2400.png'])
+            // that there is no original is asked once
+            ->and($this->asked)->toBe(['bang.png', 'bang-600x1200.png', 'bang-1200x2400.png'])
             ->and(array_column(ipxRows('import_items'), 'source_url'))->toBe([IPX_OLD.'bang-600x1200.png', IPX_OLD.'bang-1200x2400.png']);
     })->with([404, 410]);
+
+    it('brings in the original when the first address seen is that of a smaller copy', function (string $small): void {
+        ipxOld(['may.png' => ipxPng(), $small => ipxPng('small')]);
+        $writer = ipxMember();
+
+        expect(ipxSaid(ipxImport([$small, 'may.png'], $writer)))->toBe(['created', 'skipped already_here'])
+            ->and(ipxSaid(ipxImport(['may.png?w=1200', 'may-1024x683.png?ssl=1'], $writer)))->toBe(['skipped already_here', 'skipped already_here'])
+            ->and($this->asked)->toBe(['may.png'])
+            ->and(ipxRows('media')[0]->hash)->toBe(hash('sha256', ipxPng()))
+            ->and(array_column(ipxRows('import_items'), 'source_url'))->toBe([IPX_OLD.'may.png']);
+    })->with(['may.png?w=300', 'may.png?resize=300,200&ssl=1', 'may-300x200.png', 'may-300x200.png?w=300']);
+
+    it('takes a copy that only a parameter gives, and says on its row where it came from', function (): void {
+        ipxOld(['may.png?w=600' => ipxPng()]);
+        $writer = ipxMember();
+
+        expect(ipxSaid(ipxImport(['may.png?w=600'], $writer)))->toBe(['created'])
+            ->and(ipxSaid(ipxImport(['may.png?w=300'], $writer)))->toBe(['skipped already_here'])
+            ->and($this->asked)->toBe(['may.png', 'may.png?w=600'])
+            ->and(array_column(ipxRows('import_items'), 'source_url'))->toBe([IPX_OLD.'may.png?w=600']);
+    });
+
+    it('no longer calls the original failed once the smaller copy came in', function (): void {
+        ipxOld(['may.png' => 500, 'may-300x200.png' => ipxPng('small')]);
+        $writer = ipxMember();
+        expect(ipxSaid(ipxImport(['may-300x200.png'], $writer)))->toBe(['failed fetch_failed']);
+
+        Http::swap(new Factory);
+        ipxOld(['may-300x200.png' => ipxPng('small')]);
+        expect(ipxSaid(ipxImport(['may-300x200.png'], $writer)))->toBe(['created']);
+
+        [$original, $small] = ipxRows('import_items');
+        expect([$original->source_url, $original->status, $original->problem, $original->media_id])->toBe([IPX_OLD.'may.png', 'skipped', null, null])
+            ->and([$small->source_url, $small->status, $small->problem])->toBe([IPX_OLD.'may-300x200.png', 'created', null]);
+    });
 
     it('does not take a small copy because the original failed for now', function (): void {
         ipxOld(['may.png' => 500, 'may-300x200.png' => ipxPng('small')]);
@@ -303,7 +394,26 @@ describe('a picture no longer in the library', function (): void {
             ->and(ipxRows('import_items')[0]->media_id)->toBe(ipxRows('media')[0]->id);
     });
 
-    it('is told to a member who may not see that in the words of one still here', function (string $how, array $rights): void {
+    it('is told without the file\'s ulid to a member who may see it but not restore it', function (array $rights): void {
+        ipxOld(['a.png' => ipxPng(), 'b.png' => ipxPng()]);
+        $owner = ipxMember();
+        ipxImport(['a.png'], $owner);
+        ipxLose('trash', $owner);
+
+        // a.png is known by its address, b.png by its content
+        $report = ipxImport(['a.png', 'b.png'], ipxMember($rights));
+
+        expect(ipxSaid($report))->toBe(['failed file_in_trash', 'failed file_in_trash'])
+            ->and(array_unique(array_column($report->items, 'problem')))->toBe([__('media.err_in_trash')])
+            ->and(array_column($report->items, 'mediaUlid'))->toBe([null, null])
+            ->and($this->asked)->toBe(['a.png', 'b.png'])
+            ->and(ipxRows('media')[0]->deleted_at)->not->toBeNull();
+    })->with([
+        'a library reader' => [['media.view', 'media.upload']],
+        'one who may delete only their own' => [['media.view', 'media.upload', 'media.delete.own']],
+    ]);
+
+    it('is told to a member who may not see the library in the words of one still here', function (string $how, array $rights): void {
         ipxOld(['a.png' => ipxPng(), 'b.png' => ipxPng('b')]);
         $owner = ipxMember();
         ipxImport(['a.png', 'b.png'], $owner);
@@ -318,8 +428,8 @@ describe('a picture no longer in the library', function (): void {
             ->and($gone->mediaUlid)->toBeNull()
             ->and($this->asked)->toBe(['a.png', 'b.png']);
     })->with([
-        'in the Trash, a library reader' => ['trash', ['media.view', 'media.upload']],
         'in the Trash, an uploader only' => ['trash', ['media.upload']],
+        'in the Trash, an uploader who may delete' => ['trash', ['media.upload', 'media.delete.any']],
         'deleted, an uploader only' => ['purge', ['media.upload']],
     ]);
 
@@ -427,11 +537,140 @@ describe('what is refused', function (): void {
     });
 });
 
+describe('pictures that fail', function (): void {
+    it('come last in the next call, so that the others have their turn', function (): void {
+        $big = str_repeat('x', ImportImages::MAX_FILE_BYTES + 1);
+        ipxOld([...array_fill_keys(['1.png', '2.png', '3.png', '4.png', '5.png', '6.png'], $big), '7.png' => ipxPng('7'), '8.png' => ipxPng('8')]);
+        $all = ['1.png', '2.png', '3.png', '4.png', '5.png', '6.png', '7.png', '8.png'];
+        $writer = ipxMember();
+
+        expect(ipxSaid(ipxImport($all, $writer)))->toBe([...array_fill(0, 6, 'failed too_large'), 'not_reached not_reached', 'not_reached not_reached']);
+
+        $this->asked = [];
+        $second = ipxImport($all, $writer);
+        // the answers are in the caller's order
+        expect(ipxSaid($second))->toBe([...array_fill(0, 5, 'failed too_large'), 'not_reached not_reached', 'created', 'created'])
+            ->and(array_column($second->items, 'position'))->toBe(range(1, 8))
+            ->and(array_column($second->items, 'source'))->toBe(array_map(static fn (string $name): string => IPX_OLD.$name, $all))
+            ->and($this->asked)->toBe(['7.png', '8.png', '1.png', '2.png', '3.png', '4.png', '5.png']);
+
+        // and among themselves the one that waited longest is first
+        $this->asked = [];
+        ipxImport($all, $writer);
+        expect($this->asked)->toBe(['6.png', '1.png', '2.png', '3.png', '4.png', '5.png']);
+    });
+
+    it('are downloaded once in a call, however often they are named', function (): void {
+        ipxOld(['to.png' => str_repeat('x', ImportImages::MAX_FILE_BYTES + 1), 'loi.png' => 503, 'ok.png' => ipxPng()]);
+
+        $report = ipxImport(['to.png', 'to.png', 'to-300x200.png', 'loi.png', 'loi.png?w=300', 'mat.png', 'mat.png', 'ok.png'], ipxMember());
+
+        expect(ipxSaid($report))->toBe([
+            'failed too_large', 'failed too_large', 'failed too_large', 'failed fetch_failed', 'failed fetch_failed', 'failed not_found', 'failed not_found', 'created',
+        ])
+            ->and($this->asked)->toBe(['to.png', 'loi.png', 'mat.png', 'ok.png'])
+            ->and($report->items[2]->itemUlid)->toBe($report->items[0]->itemUlid)
+            ->and(ipxRows('import_items'))->toHaveCount(4);
+    });
+
+    it('have the time of one picture for every address together', function (): void {
+        ipxOld(['may.png' => function (): int {
+            usleep(1_200_000);
+
+            return 404;
+        }, 'may-300x200.png' => ipxPng()]);
+
+        expect(ipxSaid(ipxImport(['may-300x200.png'], ipxMember())))->toBe(['created'])
+            ->and($this->seconds)->toHaveCount(2)
+            ->and($this->seconds[0])->toBeGreaterThan(9)->toBeLessThanOrEqual(ImportImages::SECONDS)
+            ->and($this->seconds[1])->toBeGreaterThan(5)->toBeLessThanOrEqual(ImportImages::SECONDS - 1.2);
+    });
+
+    it('leave no file record when the storage did not keep the file', function (): void {
+        ipxOld(['a.png' => ipxPng(), 'b.png' => ipxPng('b')]);
+        $disk = Storage::disk('r2');
+        $kept = false;
+        $failing = Mockery::mock($disk);
+        $failing->shouldReceive('put')->andReturnUsing(function (mixed ...$file) use ($disk, &$kept): bool {
+            return $kept ? $disk->put(...$file) : ! ($kept = true);
+        });
+        Storage::set('r2', $failing);
+
+        $report = ipxImport(['a.png', 'a.png?ver=2', 'b.png'], ipxMember());
+
+        [$a, $b] = ipxRows('import_items');
+        expect(ipxSaid($report))->toBe(['failed fault', 'failed fault', 'created'])
+            ->and($this->asked)->toBe(['a.png', 'b.png'])
+            ->and([$a->status, $a->problem, $a->media_id, $b->status])->toBe(['failed', __('import.fault'), null, 'created'])
+            ->and(array_column(ipxRows('media'), 'id'))->toBe([$b->media_id])
+            ->and($disk->allFiles())->toBe([ipxRows('media')[0]->storage_key]);
+        ipxEnded(1, 0, 2, 0);
+    });
+});
+
 describe('what ends a call', function (): void {
+    it('downloads nothing when what is here could not be read', function (Closure $then): void {
+        Exceptions::fake();
+        ipxOld(['a.png' => ipxPng(), 'b.png' => ipxPng('b')]);
+        $writer = ipxMember();
+        ipxWhenRun('as key_hex', $then);
+
+        expect(ipxSaid(ipxImport(['a.png', 'b.png'], $writer)))->toBe(['not_reached not_reached', 'not_reached not_reached'])
+            ->and($this->asked)->toBe([])
+            ->and(ipxRows('import_items'))->toBe([]);
+        ipxEnded(0, 0, 0, 2);
+        Exceptions::assertReportedCount(1);
+        // the same call goes on
+        expect(ipxSaid(ipxImport(['a.png', 'b.png'], $writer)))->toBe(['created', 'created']);
+    })->with([
+        'a fault' => [fn () => throw new RuntimeException('hỏng khi đọc')],
+        'a lost connection' => [fn () => ipxDropConnection()],
+    ]);
+
+    it('tells and writes nothing for a member who lost the right before the pictures were looked up', function (): void {
+        ipxOld(['a.png' => ipxPng()]);
+        $writer = ipxMember();
+        $first = ipxImport(['a.png'], $writer);
+        Event::listen('eloquent.created: '.ImportRun::class, fn () => ipxTakeRights($writer));
+
+        $report = ipxImport(['a.png', 'b.png'], $writer);
+
+        expect(ipxSaid($first))->toBe(['created'])
+            ->and(ipxSaid($report))->toBe(['failed forbidden', 'not_reached not_reached'])
+            ->and($report->items[0]->problem)->toBe(__('import.pictures_forbidden'))
+            ->and([$report->items[0]->itemUlid, $report->items[0]->mediaUlid])->toBe([null, null])
+            ->and($this->asked)->toBe(['a.png'])
+            ->and(ipxRows('import_items'))->toHaveCount(1)
+            ->and(ipxRows('import_items')[0]->last_run_id)->toBe(ipxRows('import_runs')[0]->id);
+    });
+
+    it('ends when the right, the website or the connection is gone after a fault', function (Closure $gone, array $said, array $ended): void {
+        Exceptions::fake();
+        ipxOld(['a.png' => ipxPng(), 'b.png' => ipxPng('b')]);
+        $writer = ipxMember();
+        ipxFaultThen(fn () => $gone($writer));
+
+        expect(ipxSaid(ipxImport(['a.png', 'b.png'], $writer)))->toBe($said)
+            ->and($this->asked)->toBe(['a.png'])
+            ->and(ipxRows('import_items'))->toBe([])
+            ->and(ipxRows('media'))->toBe([])
+            ->and(ipxStored())->toBe([]);
+        ipxEnded(...$ended);
+    })->with([
+        'the right' => [fn (User $writer) => ipxTakeRights($writer), ['failed forbidden', 'not_reached not_reached'], [0, 0, 1, 1]],
+        'the website' => [
+            fn () => DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'suspended']),
+            ['not_reached website_closed', 'not_reached website_closed'], [0, 0, 0, 2],
+        ],
+        'the connection' => [
+            fn () => ipxWhenRun('insert into "import_items"', ipxDropConnection(...)), ['failed connection_lost', 'not_reached not_reached'], [0, 0, 1, 1],
+        ],
+    ]);
+
     it('stores nothing for a member who lost the right during the download', function (): void {
         $writer = ipxMember();
         ipxOld(['a.png' => ipxPng(), 'b.png' => function () use ($writer): string {
-            DB::connection('pgsql_admin')->table('model_has_roles')->where('model_id', $writer->id)->delete();
+            ipxTakeRights($writer);
 
             return ipxPng('b');
         }]);
@@ -573,6 +812,6 @@ it('asks the database a fixed number of things per picture, and none for one tha
     $againTwenty = $count('b', 20);
 
     expect(($twenty - $two) % 18)->toBe(0)
-        ->and(intdiv($twenty - $two, 18))->toBeLessThanOrEqual(30)
+        ->and(intdiv($twenty - $two, 18))->toBe(18)
         ->and($againTwenty)->toBe($againTwo);
 });
