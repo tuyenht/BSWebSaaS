@@ -136,7 +136,7 @@ function lpGet(string $uri, string $host = 'mau.platform.test'): TestResponse
  */
 function lpNumbers(string $html): array
 {
-    preg_match_all('#<td><span class="sf-legal__no">([^<]*)</span></td>#', $html, $found);
+    preg_match_all('#<td><span class="sf-legal__no[^"]*">([^<]*)</span></td>#', $html, $found);
 
     return array_map(html_entity_decode(...), $found[1]);
 }

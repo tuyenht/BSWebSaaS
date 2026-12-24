@@ -109,7 +109,7 @@
             <tbody>
 @foreach ($sfRows as $sfRow)
                 <tr>
-                    <td><span class="sf-legal__no">{{ $sfRow['number'] }}</span></td>
+                    <td><span @class(['sf-legal__no', 'sf-legal__no--short' => mb_strlen($sfRow['number']) <= 24])>{{ $sfRow['number'] }}</span></td>
                     <td>@if ($sfRow['kind'] !== '')<small class="sf-legal__kind">{{ $sfRow['kind'] }}</small>@endif<a class="sf-legal__link"@if ($sfRow['url'] !== null) href="{{ $sfRow['url'] }}"@endif>{{ $sfRow['title'] }}</a></td>
                     <td><time datetime="{{ $sfRow['issuedAt'] }}">{{ $sfRow['issued'] }}</time></td>
                     <td>{{ $sfRow['issuer'] }}</td>
