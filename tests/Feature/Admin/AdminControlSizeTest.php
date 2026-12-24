@@ -229,6 +229,8 @@ it('draws every on/off switch of the admin with the one shared switch', function
         // the shared switch draws one of the two looks itself (SwitchComponentTest), so a use of it
         // counts; its own file builds the class and is left out of the hand-written ones
         $found += preg_match_all('/<x-bs-admin::switch\b/', $source);
+        // no use of it may bring a size or a look of its own
+        expect($source)->not->toMatch('/<x-bs-admin::switch\b(?:(?!\/>)[^<])*\sclass="/', $file->getFilename());
         // any element with the switch role, its attributes in any order (no attribute holds a "<")
         preg_match_all('/<\w+\b[^<]*\brole="switch"[^<]*/s', $source, $switches);
         $own = str_ends_with(str_replace('\\', '/', $file->getPathname()), 'components/switch.blade.php');
