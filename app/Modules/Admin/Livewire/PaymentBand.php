@@ -40,7 +40,7 @@ final class PaymentBand extends Component
         }
         UserPreferences::set($user, Words::seenPath($site->id()), $told);
         UserPreferences::reload($user);
-        $this->dispatch('payment-put-away');   // its button is gone: the focus stays where the band was
+        $this->dispatch('payment-put-away');   // its button is gone: the focus goes to the page under it
     }
 
     public function render(FirstPayment $payment, CurrentSite $site): View

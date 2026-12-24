@@ -84,10 +84,14 @@ final class PaymentBand
         $parts[] = [self::t('stop'), false];
 
         if ($state === FirstPaymentState::DueToday) {
+            // a plan ordered again as late as it may be takes nothing after its hour: no «nothing more to do»
+            $last = $order['late_until']->lessThanOrEqualTo($order['expires_at']);
+            $time = ['time' => self::hour($order['expires_at'])];
+
             return self::band('today', 'warning', 'ri-alarm-warning', [
                 ...$parts,
                 [' ', false], [self::t('today', ['date' => $date]), true],
-                [' '.self::t('today_text', ['time' => self::hour($order['expires_at'])]), false],
+                [' '.($last ? Cast::string(__('admin.bl.today_text', $time)) : self::t('today_text', $time)), false],
             ], $order['code'], true);
         }
 
@@ -98,9 +102,7 @@ final class PaymentBand
         if ($state === FirstPaymentState::DueTomorrow) {
             $parts = [...$parts, [' ', false], [self::t('tomorrow', ['date' => $date]), true]];
         }
-        if ($order['on_trial']) {
-            $parts[] = [' '.($state === FirstPaymentState::DueTomorrow ? self::t('tomorrow_text') : self::t('wait_text', ['date' => $date])), false];
-        }
+        $parts[] = [' '.($state === FirstPaymentState::DueTomorrow ? self::t('tomorrow_text') : self::t('wait_text', ['date' => $date])), false];
 
         return $state === FirstPaymentState::DueTomorrow
             ? self::band('tomorrow', 'warning', 'ri-alarm-warning', $parts, $order['code'], true)

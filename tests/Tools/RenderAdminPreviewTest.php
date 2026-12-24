@@ -2885,9 +2885,15 @@ function renderCustomerBillingPreview(string $dir, User $owner, User $member): v
             $db->table('subscriptions')->delete();
             $id = $db->table('subscriptions')->insertGetId(['ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'site_id' => 1, 'item_id' => $plan, 'kind' => 'plan', 'quantity' => 1,
                 'cycle' => 'monthly', 'status' => 'pending', 'created_at' => $made, ...$subscription]);
-            $db->table('billing_checkouts')->insert(['ulid' => (string) Str::ulid(), 'code' => 'K7M2QX9A', 'tenant_id' => 1, 'site_id' => 1, 'subscription_id' => $id, 'purpose' => 'new', 'cycle' => 'monthly',
+            $checkout = $db->table('billing_checkouts')->insertGetId(['ulid' => (string) Str::ulid(), 'code' => 'K7M2QX9A', 'tenant_id' => 1, 'site_id' => 1, 'subscription_id' => $id, 'purpose' => 'new', 'cycle' => 'monthly',
                 'net_vnd' => 499_000, 'vat_vnd' => 49_900, 'amount_vnd' => 548_900, 'pricing_version' => 1, 'status' => 'open', 'gateway' => 'self',
                 'created_at' => $made, 'expires_at' => now()->addDays(4), 'opened_xact' => $db->raw("'1'::xid8"), ...$order]);
+            // no foreign key acts here: the invoice of the state before goes by hand
+            $db->table('einvoices')->whereNotIn('checkout_id', $db->table('billing_checkouts')->select('id'))->delete();
+            if (($order['status'] ?? '') === 'paid') {
+                $db->table('einvoices')->insert(['ulid' => (string) Str::ulid(), 'checkout_id' => $checkout, 'kind' => 'original', 'provider' => 'bkav', 'status' => 'requested',
+                    'buyer_snapshot' => json_encode(['buyer_kind' => 'person', 'buyer_name' => 'An', 'tax_code' => null, 'address' => null, 'invoice_email' => 'an@example.test'])]);
+            }
         });
         expect($page('payment-band-'.$state, '', $state === 'state' ? $member : null))->toContain('data-payment-state="'.$state.'"');
     }
@@ -2895,6 +2901,7 @@ function renderCustomerBillingPreview(string $dir, User $owner, User $member): v
     $db->transaction(function () use ($db, $free, $plan): void {
         $db->statement('set local session_replication_role = replica');
         $db->table('billing_checkouts')->where('purpose', 'new')->delete();
+        $db->table('einvoices')->whereNotIn('checkout_id', $db->table('billing_checkouts')->select('id'))->delete();
         $db->table('subscriptions')->delete();
         $db->table('billing_item_translations')->where('item_id', $plan)->delete();
         $db->table('billing_items')->where('id', $plan)->delete();

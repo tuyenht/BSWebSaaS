@@ -205,18 +205,19 @@ it('gives the hour on the last day of an order that takes nothing after it', fun
     $owner = blockLibraryUser(1, 'owner');
     $this->travelTo(CarbonImmutable::parse('2027-03-29 09:00:00+07'));
 
-    expect(pbdBand($owner)[1])->toEndWith('Hôm nay (29/03/2027) là hạn cuối. Chuyển khoản trước 15:00 để giữ đơn; đã chuyển thì không cần làm gì thêm.');
+    expect(pbdBand($owner)[1])->toEndWith('Hôm nay (29/03/2027) là hạn cuối. Chuyển khoản trước 15:00 để giữ đơn.');
     $this->travelTo(CarbonImmutable::parse('2027-03-29 15:00:00+07'));
     expect(pbdBand($owner))->toBeNull();
 });
 
 it('says nothing of the free plan to a website on another one, nor what to write while there is no account', function (): void {
-    pbdOrder();
+    pbdOrder(['created_at' => '2027-03-03 15:00:00+07', 'expires_at' => '2027-03-10 15:00:00+07']);
     $owner = blockLibraryUser(1, 'owner');
+    $this->travelTo(CarbonImmutable::parse('2027-03-05 09:00:00+07'));
     DB::table('platform_settings')->where('group_name', 'billing')->delete();
     DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['plan_id' => DB::table('plans')->where('is_free', false)->value('id')]);
 
-    expect(pbdBand($owner)[1])->toBe('Đang chờ thanh toán 548.900 ₫ (đã gồm VAT). Gói bắt đầu khi chúng tôi xác nhận đã nhận tiền, thường dưới 30 phút trong giờ làm việc.');
+    expect(pbdBand($owner)[1])->toBe('Đang chờ thanh toán 548.900 ₫ (đã gồm VAT). Gói bắt đầu khi chúng tôi xác nhận đã nhận tiền, thường dưới 30 phút trong giờ làm việc. Quá hạn 10/03/2027 mà chưa trả thì đơn hết hạn; dữ liệu giữ nguyên.');
 });
 
 it('says once per member and order that the money is received', function (): void {
