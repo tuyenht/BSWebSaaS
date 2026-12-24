@@ -142,7 +142,7 @@ final readonly class PasskeyService
      * again, or a code of step two passed minutes ago).
      *
      * $discoverable is what the browser said about the new passkey (null: it did not say), kept for the texts
-     * (Passkey::signsInAlone()). Nothing signed vouches for it, so nothing is allowed or refused by it.
+     * (Passkey::canSignInAlone()). Nothing signed vouches for it, so nothing is allowed or refused by it.
      *
      * @throws PasswordReplaced the account no longer has the password $user was loaded with
      */
@@ -322,6 +322,10 @@ final readonly class PasskeyService
      * sets the mark back before it commits, so it either is seen here or waits, and the member returned
      * then still has the old password. A session signed in as that member ends at its next request,
      * because it keeps a hash of the password it began with (TrackSignedInDevice).
+     *
+     * A passkey that signed options which listed none was found by the device itself, so it is discoverable
+     * whatever was said when it was made: kept with the counter, also when the caller then turns the member
+     * away. primaryOptions() lists none, an email typed first or not.
      */
     public function verifyPrimary(string $host, PublicKeyCredentialRequestOptions $options, string $response): PasskeyProof
     {
@@ -342,7 +346,7 @@ final readonly class PasskeyService
             }
             $user = User::query()->find($passkey->user_id);
             if (! $user instanceof User || ($assertion->userHandle ?? '') === ''
-                || ! $this->proved($passkey, $user, $host, $assertion, $options)) {
+                || ! $this->proved($passkey, $user, $host, $assertion, $options, $options->allowCredentials === [] ? ['is_discoverable' => true] : [])) {
                 return new PasskeyProof(PasskeyCheck::Refused);
             }
 
@@ -360,7 +364,7 @@ final readonly class PasskeyService
      * Whether $user's $passkey (its row locked by the caller) signed $options; the new sign counter, and
      * $marks with it, are kept then.
      *
-     * @param  array{is_first_factor?: true}  $marks
+     * @param  array{is_first_factor?: true, is_discoverable?: true}  $marks
      */
     private function proved(Passkey $passkey, User $user, string $host, AuthenticatorAssertionResponse $assertion, PublicKeyCredentialRequestOptions $options, array $marks = []): bool
     {

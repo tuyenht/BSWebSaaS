@@ -13,6 +13,7 @@ use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passkeys\PasskeyService;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -402,7 +403,7 @@ it('says a new passkey signs in alone only when the browser said it is discovera
     'a list' => [['rk' => true], null],
 ]);
 
-it('says on the account page that a passkey signs in alone when at least one of the member’s own does', function (string $host, array $rows, bool $alone): void {
+it('says on the account page that a passkey signs in alone when at least one of the member’s own can', function (string $host, array $rows, bool $alone): void {
     $member = $host === PFS_CONSOLE ? pfsSuperAdmin() : blockLibraryUser(1, 'owner');
     pfsStore(true, $host);
     foreach ($rows as $n => $row) {
@@ -419,8 +420,25 @@ it('says on the account page that a passkey signs in alone when at least one of 
 })->with([
     'one made before the browser was asked' => ['a.test', [['said' => null]], false],
     'one that is not discoverable, one that is' => ['a.test', [['said' => false], ['said' => true]], true],
-    'one that must pass step two first' => ['a.test', [['said' => true, 'first' => false]], false],
+    'one that must pass step two first' => ['a.test', [['said' => true, 'first' => false]], true], // the text says so
     'one that asks for no fingerprint, face or PIN' => ['a.test', [['said' => true, 'asked' => false]], false],
     'a synced one on a website' => ['a.test', [['said' => true, 'synced' => true]], true],
     'a synced one on the console' => [PFS_CONSOLE, [['said' => true, 'synced' => true]], false],
 ]);
+
+it('keeps telling on the account page how a passkey signs in alone after the account got another password', function (): void {
+    Notification::fake();
+    $member = blockLibraryUser(1, 'owner');
+    pfsStore(true);
+
+    pfsOn('a.test', function () use ($member): void {
+        $made = app(AccountPasskeys::class)->add($member, (new SoftPasskey('a.test'))->create((string) app(AccountPasskeys::class)->options($member, 'password')), discoverable: true);
+        expect($made?->signsInAlone(false))->toBeTrue();
+        app(PasskeyService::class)->requirePasswordFirst($member);
+
+        $kept = Passkey::query()->where('user_id', $member->id)->sole();
+        expect($kept->signsInAlone(false))->toBeFalse()->and($kept->canSignInAlone(false))->toBeTrue();
+        Livewire::actingAs($member)->test(Account::class)->set('tab', 'security')
+            ->assertSee(__('admin.account.pk_intro_first'))->assertDontSee(__('admin.account.pk_intro'));
+    });
+});

@@ -1809,7 +1809,7 @@ final class Account extends Component
      * password (a password sign-in always asks for an emailed code, Login), so only Google or
      * Facebook vouching for the mailbox lets it in; platform staff never skip the code. The card says a passkey
      * signs in alone (`passkeyAlone`) where the switch of this website, or of the console, is on, unless the member
-     * has passkeys here and none of them does (Passkey::signsInAlone()).
+     * has passkeys here and none of them can (Passkey::canSignInAlone()); its text tells when one passes step two first.
      *
      * @return array{passkeys: list<array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, alone: bool, meta: string}>, passkeyHost: string, passkeyLock: ?string, passkeyLeft: int, passkeyNoStep: bool, passkeyAlone: bool, passkeyTarget: ?array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, alone: bool, meta: string}}
      */
@@ -2038,7 +2038,7 @@ final class Account extends Component
                 // the provider's Remix line icon, drawn by the admin icon set under its short name
                 'icon' => (string) preg_replace('/-line$/', '', $passkey->providerIcon()),
                 'synced' => $passkey->synced(),
-                'alone' => $passkey->signsInAlone($console),
+                'alone' => $passkey->canSignInAlone($console),
                 'meta' => implode(' · ', array_filter([
                     $provider !== null && $provider !== $name ? $provider : null,
                     $added !== null ? __('admin.account.pk_added_on', ['date' => $added->format('d/m/Y')]) : null,

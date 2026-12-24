@@ -11,6 +11,7 @@ use App\Modules\Admin\Support\SecondFactorGuesses;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passkeys\PasskeyCheck;
 use App\Modules\Identity\Passkeys\PasskeyService;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
@@ -748,13 +749,53 @@ it('refuses an answer whose copy flag is not the one kept', function (bool $kept
     $this->assertGuest();
 })->with(['kept on one device' => false, 'synced' => true]);
 
-it('signs in with a passkey the browser offers, whatever was said of it when it was made', function (string $host, ?bool $said): void {
+it('signs in with a passkey the browser offers, whatever was said of it when it was made, and keeps that it is discoverable', function (string $host, ?bool $said, bool $typed): void {
     $user = $host === PF_CONSOLE ? pfStaff() : User::factory()->create();
     pfSwitchOn($host);
     $key = pfKey($user, $host);
     Passkey::query()->where('user_id', $user->id)->update(['is_discoverable' => $said]);
+    $writes = [];
+    DB::listen(function (QueryExecuted $query) use (&$writes): void {
+        if (str_starts_with($query->sql, 'update "user_passkeys"')) {
+            $writes[] = $query->sql;
+        }
+    });
 
-    expect(pfTry($key, host: $host))->toBe('signed_in')
-        ->and(Passkey::query()->where('user_id', $user->id)->sole()->is_discoverable)->toBe($said);
+    expect(pfTry($key, $typed ? $user->email : null, $host))->toBe('signed_in')
+        ->and(count($writes))->toBe(1) // with the counter, in one statement
+        ->and(Passkey::query()->where('user_id', $user->id)->sole()->is_discoverable)->toBeTrue();
     $this->assertAuthenticatedAs($user);
-})->with([PF_SITE, PF_CONSOLE])->with(['discoverable' => [true], 'not discoverable' => [false], 'it did not say' => [null]]);
+})->with([PF_SITE, PF_CONSOLE])
+    ->with(['discoverable' => [true], 'not discoverable' => [false], 'it did not say' => [null]])
+    ->with(['no email typed' => [false], 'an email typed first' => [true]]);
+
+it('learns nothing of a passkey from an answer that proves nothing', function (?bool $said): void {
+    $user = User::factory()->create();
+    pfSwitchOn();
+    $key = pfKey($user);
+    Passkey::query()->where('user_id', $user->id)->update(['is_discoverable' => $said]);
+
+    pfOn(PF_SITE, function () use ($key): void {
+        expect(pfReturned(pfVerify($key->get(pfOptions(), origin: 'https://b.test')))['result'])->toBe('refused')
+            ->and(pfReturned(pfVerify($key->get(pfOptions(), userVerified: false)))['result'])->toBe('not_user_verified');
+    });
+
+    expect(Passkey::query()->where('user_id', $user->id)->sole())
+        ->is_discoverable->toBe($said)->last_used_at->toBeNull();
+    $this->assertGuest();
+})->with(['not discoverable' => [false], 'it did not say' => [null]]);
+
+it('learns nothing from a prompt that listed the member’s passkeys', function (): void {
+    $user = User::factory()->create();
+    $key = pfKey($user);
+
+    pfOn(PF_SITE, function () use ($user, $key): void {
+        $passkeys = app(PasskeyService::class);
+        $options = (string) $passkeys->assertionOptions($user, PF_SITE);
+        expect(json_decode($options, true)['allowCredentials'])->toHaveCount(1)
+            ->and($passkeys->verify($user, PF_SITE, $key->get($options)))->toBe(PasskeyCheck::Passed);
+    });
+
+    expect(Passkey::query()->where('user_id', $user->id)->sole())
+        ->is_discoverable->toBeNull()->last_used_at->not->toBeNull();
+});

@@ -7,11 +7,12 @@ use Illuminate\Support\Facades\DB;
  * Whether a passkey keeps the account's name itself, so the sign-in page can offer it with no email typed.
  *
  *   is_discoverable — what the browser said when the passkey was made (WebAuthn credProps.rk): true, false,
- *       or null when the browser did not say. It only chooses words (the mail and the account page); no
- *       sign-in is allowed or refused by it.
+ *       or null when the browser did not say; true from then on once the passkey answered a sign-in prompt
+ *       that listed no passkeys, which only a discoverable one can. It only chooses words (the mail and the
+ *       account page); no sign-in is allowed or refused by it.
  *
  * Expand-only: nullable with no default, so Postgres changes the catalog and rewrites no row, and the code
- * running before this deploy keeps working (it never names the column). Passkeys made before it stay null.
+ * running before this deploy keeps working (it never names the column). Passkeys made before it start at null.
  * No index: the column is read on passkeys already found by their member. app_user's rights are on the
  * whole table, so nothing is granted here.
  *

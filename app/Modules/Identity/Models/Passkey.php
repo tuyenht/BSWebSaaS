@@ -20,9 +20,10 @@ use Illuminate\Support\Carbon;
  * `is_first_factor` says whether it may replace the password (PasskeyService::requirePasswordFirst()). It
  * is not mass assignable: only PasskeyService sets it.
  *
- * `is_discoverable` is what the browser said when the passkey was made: whether it keeps the account's name
- * itself, so the sign-in page can offer it alone; null when the browser did not say. It comes from the browser,
- * so it only chooses words (signsInAlone()) and never allows or refuses a sign-in. Not mass assignable either.
+ * `is_discoverable` says whether it keeps the account's name itself, so the sign-in page can offer it alone; null
+ * when that is not known. PasskeyService alone writes it: what the browser said when the passkey was made
+ * (register()), then true once the passkey answered a prompt that listed none (verifyPrimary()). It only chooses
+ * words (canSignInAlone(), signsInAlone()) and never allows or refuses a sign-in. Not mass assignable either.
  *
  * @property int $id
  * @property string $ulid
@@ -94,16 +95,22 @@ class Passkey extends Model
     }
 
     /**
-     * Whether a text may say this passkey signs in alone from the sign-in page, where the switch for that is on: it
-     * may replace the password, the browser said it is discoverable, it asked for a fingerprint, face or PIN, and
-     * $onConsole it is not one that may be copied to another device. For words only: no sign-in asks this.
+     * Whether this is a kind of passkey that can sign in alone from the sign-in page, where the switch for that is
+     * on: it is discoverable, it asked for a fingerprint, face or PIN, and $onConsole it is not one that may be
+     * copied to another device. It may have to pass step two once first (signsInAlone() knows), which the account
+     * page's text explains. For words only: no sign-in asks this.
      */
-    public function signsInAlone(bool $onConsole): bool
+    public function canSignInAlone(bool $onConsole): bool
     {
-        return $this->is_first_factor
-            && $this->is_discoverable === true
+        return $this->is_discoverable === true
             && $this->askedThePerson()
             && ! ($onConsole && $this->synced());
+    }
+
+    /** Whether it signs in alone as of now: canSignInAlone(), and it may replace the password. For words only too. */
+    public function signsInAlone(bool $onConsole): bool
+    {
+        return $this->is_first_factor && $this->canSignInAlone($onConsole);
     }
 
     /**
