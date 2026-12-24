@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Http\Middleware;
 
-use App\Http\Middleware\AddSecurityHeaders;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -20,11 +19,11 @@ use Symfony\Component\HttpFoundation\Response;
  * goes on to the sign-in check as well, not to the intro.
  *
  * The middleware that usually follow that check in the `web` group never run for the visitor, so the
- * intro is given its language and the security headers here.
+ * intro is given its language here. The security headers are set around the whole group, before this.
  */
 final readonly class ConsoleFrontPage
 {
-    public function __construct(private AddSecurityHeaders $headers, private SetLocale $locale) {}
+    public function __construct(private SetLocale $locale) {}
 
     /**
      * @param  Closure(Request): Response  $next
@@ -35,8 +34,6 @@ final readonly class ConsoleFrontPage
             return $next($request);
         }
 
-        return $this->headers->handle($request, fn (Request $request): Response => $this->locale->handle(
-            $request, fn (): Response => response()->view('admin::platform-intro'),
-        ));
+        return $this->locale->handle($request, fn (): Response => response()->view('admin::platform-intro'));
     }
 }
