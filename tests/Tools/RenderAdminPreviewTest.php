@@ -2748,6 +2748,47 @@ function renderCustomerBillingPreview(string $dir, User $owner, User $member): v
     test()->travelBack();
     expect($page('billing-locked', '', $member))->toContain('data-bl-locked');
 
+    // the payment band above the list of orders, in each of its states
+    $made = now()->subDays(3);
+    $before = $db->table('tenants')->where('id', 1)->value('plan_id');
+    $free = $db->table('plans')->insertGetId(['key' => 'preview-band-trial', 'name' => 'Dùng thử', 'is_active' => true, 'is_free' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
+    $db->table('tenants')->where('id', 1)->update(['plan_id' => $free]);
+    $plan = (int) $db->table('billing_items')->insertGetId(['code' => 'plan.preview', 'kind' => 'plan', 'plan_id' => $free, 'recurrence' => 'monthly', 'scope' => 'site']);
+    $db->table('billing_item_translations')->insert(['item_id' => $plan, 'locale' => 'vi', 'name' => 'Website doanh nghiệp + Sản phẩm', 'status' => 'source']);
+    $running = ['status' => 'active', 'current_period_start' => $made, 'current_period_end' => now()->addMonth()];
+    $received = ['status' => 'paid', 'received_vnd' => 548_900, 'paid_at' => now(), 'applied_at' => now(), 'gateway_ref' => 'FT26000003'];
+    foreach ([
+        'waiting' => [[], []],
+        'tomorrow' => [['expires_at' => now('Asia/Ho_Chi_Minh')->addDay()->setTime(12, 0)->utc()], []],
+        'today' => [['expires_at' => now('Asia/Ho_Chi_Minh')->endOfDay()->utc()], []],
+        'late' => [['status' => 'expired', 'expires_at' => now()->subHour()], []],
+        'paid' => [$received, $running],
+        'overpaid' => [[...$received, 'received_vnd' => 600_000, 'attention' => 'overpaid'], $running],
+        'over' => [['status' => 'cancelled'], ['status' => 'expired']],
+        'state' => [[], []],
+    ] as $state => [$order, $subscription]) {
+        $db->transaction(function () use ($db, $made, $plan, $order, $subscription): void {
+            $db->statement('set local session_replication_role = replica');
+            $db->table('billing_checkouts')->where('purpose', 'new')->delete();
+            $db->table('subscriptions')->delete();
+            $id = $db->table('subscriptions')->insertGetId(['ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'site_id' => 1, 'item_id' => $plan, 'kind' => 'plan', 'quantity' => 1,
+                'cycle' => 'monthly', 'status' => 'pending', 'created_at' => $made, ...$subscription]);
+            $db->table('billing_checkouts')->insert(['ulid' => (string) Str::ulid(), 'code' => 'K7M2QX9A', 'tenant_id' => 1, 'site_id' => 1, 'subscription_id' => $id, 'purpose' => 'new', 'cycle' => 'monthly',
+                'net_vnd' => 499_000, 'vat_vnd' => 49_900, 'amount_vnd' => 548_900, 'pricing_version' => 1, 'status' => 'open', 'gateway' => 'self',
+                'created_at' => $made, 'expires_at' => now()->addDays(4), 'opened_xact' => $db->raw("'1'::xid8"), ...$order]);
+        });
+        expect($page('payment-band-'.$state, '', $state === 'state' ? $member : null))->toContain('data-payment-state="'.$state.'"');
+    }
+    $db->table('tenants')->where('id', 1)->update(['plan_id' => $before]);
+    $db->transaction(function () use ($db, $free, $plan): void {
+        $db->statement('set local session_replication_role = replica');
+        $db->table('billing_checkouts')->where('purpose', 'new')->delete();
+        $db->table('subscriptions')->delete();
+        $db->table('billing_item_translations')->where('item_id', $plan)->delete();
+        $db->table('billing_items')->where('id', $plan)->delete();
+        $db->table('plans')->where('id', $free)->delete();
+    });
+
     // the form as it answers: every field refused, and while the save is under way
     Queue::fake();
     $form = (string) file_get_contents($dir.'/billing-buyer.html');

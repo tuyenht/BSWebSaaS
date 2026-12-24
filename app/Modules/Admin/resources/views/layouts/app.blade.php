@@ -260,6 +260,10 @@
                 @include('admin::partials.topbar-user')
             </div>
         </header>
+        {{-- How the payment of the website's plan stands; an error page keeps only the menu and the top bar. --}}
+        @if (empty($errorFrame))
+            <livewire:admin.payment-band />
+        @endif
 
         {{-- Page content --}}
         {{-- «Đang mở trang…» while a wire:navigate page is on its way: the bar here, the layer over <main> (admin-nav-loading.js). --}}

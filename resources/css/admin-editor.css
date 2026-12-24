@@ -131,11 +131,11 @@
 }
 
 /* A child screen (an add or edit screen, data-child-screen on the content column) on a phone — below 600px,
-   or a screen 500px high or less: no admin top bar and no header; the editor's bar is ONE bar 56px high:
+   or a screen 500px high or less: no admin top bar, no payment band under it and no header; the editor's bar is ONE bar 56px high:
    ← · the name (one line, «…» only when it truly lacks room, the full name in its title) over the short
    save state · (?) · ⋮. Xem trước moves into the ⋮. */
 @media (max-width: 599.98px), (max-height: 500px) {
-    [data-child-screen] > .admin-topbar {
+    [data-child-screen] > :is(.admin-topbar, [data-payment-band]) {
         display: none;
     }
 

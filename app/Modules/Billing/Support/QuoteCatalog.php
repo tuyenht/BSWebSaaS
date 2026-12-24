@@ -119,6 +119,14 @@ final class QuoteCatalog
     }
 
     /**
+     * labels() for the one item of a row `i` of billing_items, inside a query that reads other things too:
+     * its name in the locale bound to the placeholder (the source text or an approved translation), else the
+     * source text, else its code.
+     */
+    public const string LABEL_SQL = "coalesce((select n.name from billing_item_translations n where n.item_id = i.id and n.locale = ? and n.status in ('source', 'approved') and btrim(n.name) <> ''),"
+        ." (select n.name from billing_item_translations n where n.item_id = i.id and n.status = 'source' and btrim(n.name) <> ''), i.code::text)";
+
+    /**
      * The line text of each item in the buyer's $locale: its text in that language when it is the source
      * or approved (never an AI draft), else the source text, else the item code. Each run of control
      * characters becomes one space and the ends are trimmed, so a bill line never holds a line break or a

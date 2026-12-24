@@ -79,7 +79,12 @@ final readonly class TransferAccount
     /** The account set now, or null when none is set or the stored one cannot be read (logged). */
     public static function current(): ?self
     {
-        $stored = DB::table('platform_settings')->where('group_name', CatalogSettings::GROUP)->where('key', self::KEY)->value('value');
+        return self::read(DB::table('platform_settings')->where('group_name', CatalogSettings::GROUP)->where('key', self::KEY)->value('value'));
+    }
+
+    /** The account a stored value holds, for a reader that already has the row; null as current(). */
+    public static function read(mixed $stored): ?self
+    {
         if ($stored === null) {
             return null;
         }

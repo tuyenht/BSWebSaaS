@@ -207,8 +207,9 @@ it('lists forms on a flat query budget (lead counts in one statement)', function
     // website's own value and its plan's in one statement (measured on the dearest way above);
     // +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day)
     // +1: the account menu's security reminder (one passkey lookup on this address)
-    'the switch off' => [false, 23],
-    'the plans decide drawings and pictures' => [true, 23],
+    // +1: the payment band under the top bar looks for the website's newest order of a plan
+    'the switch off' => [false, 24],
+    'the plans decide drawings and pictures' => [true, 24],
 ]);
 
 it('creates a form from a starting point, with the consent box last and a key from its name', function (): void {
