@@ -906,6 +906,10 @@
         overflow-wrap: anywhere;
     }
 
+    .list-held > svg {
+        margin-top: 0.125rem;
+    }
+
     /* A row outside the member's limits: the lock and the reason under the status, in the warning ink
        (the design's lock note); it wraps rather than clip, and shows at every width. */
     .list-lk {
@@ -1447,6 +1451,16 @@
             row-gap: 0.5rem;
             align-items: start;
             padding: clamp(0.625rem, 2.5cqw, 0.75rem) 0.75rem;
+        }
+
+        /* The status column is as wide as its content here: a whole sentence in it would leave the name no room,
+           so it stands in the line under the name, as on a card. */
+        .list-held {
+            display: none;
+        }
+
+        .list-m[data-for='when'][data-held] {
+            display: inline;
         }
 
         .list-c-chk {

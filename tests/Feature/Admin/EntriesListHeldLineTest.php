@@ -2,12 +2,14 @@
 
 use App\Modules\Admin\Livewire\Entries\Index;
 use App\Modules\Admin\Support\Entries\HeldLine;
+use App\Modules\Cms\Actions\ApproveEntryForLater;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Support\EntryStatusAudit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Lang;
 use Livewire\Livewire;
 
 /*
@@ -67,11 +69,11 @@ it('says when a post was due, why it did not go up and what to do, for each reas
     'right lost' => ['pending', ['held' => 'right'], 'người duyệt không còn quyền đăng bài này', 'Cần duyệt lại.'],
     'flow changed' => ['pending', ['held' => 'flow'], 'quy trình duyệt của chuyên mục đã đổi sau khi bài được duyệt', 'Cần duyệt lại.'],
     'back to the flow start' => ['draft', ['held' => 'right'], 'giờ hẹn này không còn được duyệt theo quy trình duyệt hiện tại của chuyên mục', 'Hãy hẹn giờ lại.'],
-    'address taken' => ['draft', ['held' => 'address', 'path' => '/lien-he', 'locale' => null], 'đường dẫn /lien-he đã có nội dung khác dùng', 'Hãy hẹn giờ lại.'],
-    'address taken, another language' => ['draft', ['held' => 'address', 'path' => '/contact', 'locale' => 'en'], 'đường dẫn /en/contact đã có nội dung khác dùng', 'Hãy hẹn giờ lại.'],
+    'address taken' => ['draft', ['held' => 'address', 'path' => '/lien-he', 'locale' => null], 'đường dẫn /lien-he đã có nội dung khác dùng, cần đổi đường dẫn trước', 'Hãy hẹn giờ lại.'],
+    'address taken, another language' => ['draft', ['held' => 'address', 'path' => '/contact', 'locale' => 'en'], 'đường dẫn /en/contact đã có nội dung khác dùng, cần đổi đường dẫn trước', 'Hãy hẹn giờ lại.'],
     'document incomplete' => ['draft', ['held' => 'document'], 'còn thiếu thông tin bắt buộc của văn bản', 'Hãy hẹn giờ lại.'],
     'content errors' => ['draft', ['held' => 'blocked', 'errors' => 3], 'nội dung dựng còn 3 lỗi phải sửa', 'Hãy hẹn giờ lại.'],
-    'outside the plan' => ['draft', ['held' => 'plan'], 'gói hiện tại không có mục của bài', 'Hãy hẹn giờ lại.'],
+    'outside the plan' => ['draft', ['held' => 'plan'], 'gói hiện tại không có mục của bài, cần nâng gói trước', 'Hãy hẹn giờ lại.'],
 ]);
 
 it('asks for a new approval, not a new time, of a draft whose section runs an approval flow', function (): void {
@@ -80,6 +82,21 @@ it('asks for a new approval, not a new time, of a draft whose section runs an ap
         heldAudit($page, ['held' => 'plan', 'slot' => HELD_SLOT]);
 
         expect(HeldLine::forRows([$page], null, governed: true)[$page->ulid])->toEndWith('Cần duyệt lại.');
+    });
+});
+
+it('has words for every reason the scheduler writes, and says nothing for one it does not know', function (): void {
+    $reasons = array_filter((new ReflectionClass(ApproveEntryForLater::class))->getConstants(), static fn (mixed $value, string $name): bool => str_starts_with($name, 'HELD_'), ARRAY_FILTER_USE_BOTH);
+    expect($reasons)->not->toBeEmpty();
+    foreach ($reasons as $reason) {
+        expect(Lang::hasForLocale("entries.list.held_why_{$reason}", 'vi'))->toBeTrue("no words for {$reason}");
+    }
+
+    app(Tenancy::class)->enter(1, function (): void {
+        $page = heldPage();
+        heldAudit($page, ['held' => 'something-new', 'slot' => HELD_SLOT]);
+
+        expect(HeldLine::forRows([$page], null, governed: false))->toBe([]);
     });
 });
 

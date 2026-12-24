@@ -10,6 +10,7 @@ use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Support\HeldSchedules;
 use App\Modules\Tenancy\Context\SiteTime;
+use Illuminate\Support\Facades\Lang;
 
 /**
  * The sentence a list row shows, where its date stands, for a scheduled publication that did not
@@ -29,8 +30,8 @@ final class HeldLine
         $lines = [];
         foreach ($entries as $entry) {
             $hold = $held[$entry->id] ?? null;
-            if ($hold === null) {
-                continue;
+            if ($hold === null || ! Lang::has('entries.list.held_why_'.$hold['why'])) {
+                continue; // nothing held it, or for a reason this list has no words for
             }
             $slot = $time->forDisplay($hold['slot']);
             $key = ! $governed && $hold['status'] === EntryStatus::Draft->value ? 'entries.list.held_line_draft' : 'entries.list.held_line';
