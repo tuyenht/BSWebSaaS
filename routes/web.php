@@ -345,6 +345,8 @@ if (($signupHost = SignupHost::host()) !== null) {
             });
             // «Báo lạm dụng» on a free-trial website's footer line (Theme's TrialNotices builds the link)
             Route::get('/bao-lam-dung', [AbuseReportController::class, 'show'])->name('signup.report');
+            // «Đăng xuất» and «Đăng nhập tài khoản khác» on step 4: never refused by the count of posts, it only forgets
+            Route::post('/dang-ky/dang-xuat', [SignupWebsiteController::class, 'leave'])->name('signup.leave');
             // back from Google (oauth.callback sends the browser here, with a single-use token or nothing)
             Route::get('/dang-ky/google/tro-ve', [GoogleSignupController::class, 'back'])->name('signup.google.return');
             // step 4, the website being made (its page, or JSON for signup.js), for the account made in this browser only

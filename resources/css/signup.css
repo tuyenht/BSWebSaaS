@@ -79,7 +79,8 @@
     color: var(--muted);
 }
 
-.su-hd__r a {
+.su-hd__r a,
+.su-hd__r button {
     color: var(--p);
     font-weight: 600;
     display: inline-flex;
@@ -87,7 +88,25 @@
     min-height: 44px;
 }
 
-.su-hd__r.su-hd__t {
+.su-hd__r button {
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+/* the account's email and «Đăng xuất» */
+.su-hd__r--out {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.su-hd__r--out .su-hd__t {
     min-width: 0;
     overflow-wrap: anywhere;
 }

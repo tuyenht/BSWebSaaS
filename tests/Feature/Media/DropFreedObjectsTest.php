@@ -410,6 +410,7 @@ it('searches every column that can hold a file’s address, or says why not', fu
         'site_integrations' => 'tag ids, codes and sealed keys', 'consent_notices' => $derived, 'consent_records' => $sent, 'lead_attributions' => $sent,
         'subscriptions' => 'codes and states of what a website pays for',
         'billing_checkouts' => 'codes, states and the payment gateway\'s own pay link for one payment: never a file of the media library',
+        'ai_post_drafts' => 'texts AI drafted for one person, gone after seven days: no page shows them, and no picture stands in them',
         'trial_claims' => 'a kind word and a keyed hash of an email or a phone number: never a file of the media library',
         'abuse_reports' => 'what a visitor wrote to the platform about a website: no page shows it as a picture or a link',
         'legal_document_details' => 'a document\'s number, the name of the body that issued it and a state word: never a file of the media library',

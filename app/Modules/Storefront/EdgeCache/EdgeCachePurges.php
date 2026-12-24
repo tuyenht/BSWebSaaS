@@ -54,6 +54,8 @@ final class EdgeCachePurges
         'page_view_daily',
         // who has what open in an editor, renewed every half minute: read by the admin's editors
         'edit_sessions',
+        // posts AI is writing, before a person puts anything of them in a post: read by the admin's editor
+        'ai_post_drafts',
         // which pages show which form: written with the page that shows it, read by the admin
         'form_placements',
         // unpublished drafts and past versions: publishing one writes entries / entry_translations
