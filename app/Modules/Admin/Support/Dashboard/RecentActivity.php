@@ -10,6 +10,7 @@ use App\Modules\Admin\Support\AuditLogFilter;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\BoundedRead;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use Illuminate\Support\Carbon;
 
 /**
@@ -28,7 +29,7 @@ final readonly class RecentActivity
         'tenancy.domain.taken_over', 'tenancy.domain.failing', 'tenancy.domain.expiring', 'tenancy.domain.recovered', 'rbac.owner.recovered',
     ];
 
-    public function __construct(private AuditCatalog $catalog, private BoundedRead $bounded) {}
+    public function __construct(private AuditCatalog $catalog, private BoundedRead $bounded, private PlatformBrand $brand) {}
 
     /**
      * Newest first: one read of the log and one of the names, under the log screen's time limit. `by`
@@ -49,7 +50,7 @@ final readonly class RecentActivity
             foreach ($people === [] ? [] : User::query()->whereIn('id', $people)->get(['id', 'name']) as $user) {
                 $names[$user->id] = $user->name;
             }
-            $entries = new AuditEntryView($names, Cast::string(config('admin.brand.name')));
+            $entries = new AuditEntryView($names, $this->brand->name());
 
             $list = [];
             foreach ($rows as $row) {

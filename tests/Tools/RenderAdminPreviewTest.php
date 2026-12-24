@@ -431,6 +431,45 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
             file_put_contents($dir.'/editor-prose-empty.html', $empty);
         }
     }
+    // an «about us» page with the builder open, so the right panel's forms and the rows of «Bố cục» are drawn
+    // as a member has them: a page band without a photo, figures drawn over it, texts, two lists, a call; the
+    // website's contact buttons and phone bar are on, which the frame leaves out. builder-check measures both
+    // panels and the frame on it
+    $aboutBlocks = [
+        ['type' => 'page_header', 'props' => ['title' => 'Giới thiệu công ty', 'subtitle' => 'Thiết kế, chế tạo đồ gá, khuôn mẫu và gia công CNC tại Hà Nội từ năm 2019']],
+        ['type' => 'stats', 'props' => ['variant' => 'floating', 'items' => [
+            ['kind' => 'years', 'value' => 2019, 'suffix' => '+', 'label' => 'Năm kinh nghiệm'],
+            ['kind' => 'number', 'value' => 3, 'suffix' => '', 'label' => 'Nhà máy sản xuất'],
+            ['kind' => 'number', 'value' => 7300, 'suffix' => 'm²', 'label' => 'Diện tích nhà xưởng'],
+            ['kind' => 'number', 'value' => 120, 'suffix' => '+', 'label' => 'Kỹ sư & công nhân'],
+        ]]],
+        ['type' => 'about', 'props' => ['heading' => 'Về chúng tôi', 'paragraphs' => ['Xưởng cơ khí chính xác phục vụ các nhà máy phía Bắc.', 'Mỗi chi tiết được kiểm tra trước khi giao.']]],
+        ['type' => 'features', 'props' => ['heading' => 'Tầm nhìn và sứ mệnh', 'items' => [['title' => 'Tầm nhìn', 'text' => 'Đơn vị gia công chính xác hàng đầu.'], ['title' => 'Sứ mệnh', 'text' => 'Giao đúng hẹn, đúng bản vẽ.']]]],
+        ['type' => 'features', 'props' => ['heading' => 'Giá trị cốt lõi', 'variant' => 'icon-cards', 'items' => [['title' => 'Chính xác', 'text' => 'Dung sai nhỏ.', 'icon' => 'check'], ['title' => 'Tận tâm', 'text' => 'Đồng hành cùng khách.', 'icon' => 'check']]]],
+        ['type' => 'about', 'props' => ['heading' => 'Nhà máy', 'variant' => 'showcase', 'paragraphs' => ['Ba nhà xưởng với máy phay 5 trục.']]],
+        ['type' => 'about', 'props' => ['heading' => 'Thư ngỏ', 'variant' => 'letter', 'paragraphs' => ['Cảm ơn quý khách đã tin tưởng.']]],
+        ['type' => 'cta', 'props' => ['heading' => 'Cần báo giá?', 'text' => 'Gửi bản vẽ, nhận báo giá trong ngày.', 'button_label' => 'Gửi yêu cầu', 'button_url_do' => ['k' => 'url', 'url' => 'https://example.com/lien-he', 'blank' => true]]],
+    ];
+    $about = app(Tenancy::class)->enter(1, function () use ($owner, $aboutBlocks): Entry {
+        $entry = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $owner->id]);
+        $entry->translations()->create(['locale' => 'vi', 'title' => 'Giới thiệu', 'slug' => 'gioi-thieu-xuong', 'status' => 'draft', 'body' => ['blocks' => $aboutBlocks]]);
+
+        return $entry;
+    });
+    app('livewire')->flushState();
+    $aboutHtml = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$about->ulid.'/edit?builder=1')->assertOk()->getContent();
+    expect($aboutHtml)->toContain('data-pb-pick="7"', 'id="pb-sel-7"', 'block-look__schemes');
+    file_put_contents($dir.'/editor-builder-panel.html', $aboutHtml);
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'floating_contact'], ['value' => [
+        'theme' => 'horizontal', 'layout' => 'combo', 'enabled' => true, 'position' => 'right', 'offset_x' => 20, 'offset_y' => 24,
+        'channels' => [['key' => 'phone', 'on' => true, 'value' => '0912345678'], ['key' => 'zalo', 'on' => true, 'value' => '0912345678']],
+    ]]));
+    $aboutFrame = $this->actingAs($owner)->post('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$about->ulid.'/builder-preview', [
+        'locale' => 'vi', 'title' => 'Giới thiệu', 'blocks' => json_encode($aboutBlocks, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'nonce' => str_repeat('0', 32),
+    ])->assertOk()->getContent();
+    expect($aboutFrame)->toContain('data-pb-i="7"', 'sf-stats--floating', 'class="sf-preview"', 'data-fc-root', 'sf-fc-bar', 'class="site-header"');
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('group_name', 'storefront')->where('key', 'floating_contact')->first()?->delete());
+    file_put_contents($dir.'/editor-builder-frame-'.$about->ulid.'.html', $aboutFrame);
     // «Dán khối đã sao chép» (board 27): the same page while the member has a block copied (kept on the
     // server), drawn with the builder open so each block's «Sao chép khối» is there too; builder-check
     // presses them and drags rows on this screen
@@ -1018,6 +1057,11 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $html = $this->actingAs($top)->get($platform.'/settings/social')->assertOk()->getContent();
     expect($html)->toContain(e(__('admin.sl.providers_platform')))->not->toContain('GOCSPX-preview-only');
     file_put_contents($dir.'/system-social.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    // the platform's «Thông tin»
+    $this->flushSession();
+    $html = $this->actingAs($top)->get($platform.'/settings/general')->assertOk()->getContent();
+    expect($html)->toContain('id="platform-sidebar"', 'data-guide-support');
+    file_put_contents($dir.'/system-info.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
     // the console's «Email hệ thống»: the console frame, its own wording
     $this->flushSession();
     $html = $this->actingAs($top)->get($platform.'/settings/email')->assertOk()->getContent();
@@ -1669,6 +1713,25 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($html)->toContain('Tên pháp lý đầy đủ (theo giấy phép)', 'wire:model.live.blur="form.legalName"');   // the values ride in the Livewire snapshot
     file_put_contents($dir.'/general.html', $html);
 
+    // "Sản phẩm" as a site that presents its products and as one that sells them (the fields differ); the
+    // mode goes back afterwards, the screens below read it.
+    foreach (['brochure' => 'settings-catalog', 'commerce' => 'settings-catalog-selling'] as $mode => $screen) {
+        $before = app(Tenancy::class)->enter(1, function () use ($mode): ?array {
+            $row = SiteSetting::query()->where('group_name', 'catalog')->where('key', 'mode')->first();
+            SiteSetting::query()->updateOrCreate(['group_name' => 'catalog', 'key' => 'mode'], ['value' => ['value' => $mode]]);
+
+            return $row?->value;
+        });
+        $this->flushSession();
+        $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/catalog')->assertOk()->getContent();
+        expect($html)->toContain(__('catalog.contact_label_label'), __($mode === 'commerce' ? 'catalog.out_of_stock_label' : 'catalog.reference_price_label'));
+        file_put_contents($dir.'/'.$screen.'.html', $html);
+        app(Tenancy::class)->enter(1, function () use ($before): void {
+            $row = SiteSetting::query()->where('group_name', 'catalog')->where('key', 'mode')->firstOrFail();
+            $before === null ? $row->delete() : $row->update(['value' => $before]);
+        });
+    }
+
     // "Google & mạng xã hội" with long default texts and a custom robots.txt (the Google
     // preview shows where it cuts), and again with the "hide from Google" question open.
     app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'seo', 'key' => 'config'], ['value' => [
@@ -1872,6 +1935,19 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/taxonomies?section=posts')->assertOk()->getContent();
     expect($html)->toContain('data-bs-lazy="bsCategories"', 'Gia công CNC', 'data-cover-filled', e(__('categories.ui_drop_cover_title')));
     file_put_contents($dir.'/categories.html', $html);
+    // the same with «Dịch» in the drawer (the month's words and the button), and locked on a plan without AI words
+    [$aiKey, $aiWords, $upsellWas] = [config('ai.providers.anthropic.key'), config('bs-ai.words_monthly'), app(UpgradeInvitation::class)->isOn()];
+    config(['ai.providers.anthropic.key' => 'preview-only-not-a-key']);
+    $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/taxonomies?section=posts')->assertOk()->getContent();
+    expect($html)->toContain('data-ai-quota', 'data-ai-translate');
+    file_put_contents($dir.'/categories-ai.html', $html);
+    config(['bs-ai.words_monthly' => 0]);
+    app(UpgradeInvitation::class)->set(true);
+    $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/taxonomies?section=posts')->assertOk()->getContent();
+    expect($html)->toContain('data-ai-locked', 'data-plan-lock-cta');
+    file_put_contents($dir.'/categories-ai-lock.html', $html);
+    app(UpgradeInvitation::class)->set($upsellWas);
+    config(['ai.providers.anthropic.key' => $aiKey, 'bs-ai.words_monthly' => $aiWords]);
     // «Sửa trong Trình dựng trang» on its band above the list: the category's own blocks in the builder.
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/taxonomies/'.$company->ulid.'/bands/before_list')->assertOk()->getContent();
     expect($html)->toContain('Vì sao khách hàng chọn chúng tôi?', e(__('blocks.editor_save_back')));

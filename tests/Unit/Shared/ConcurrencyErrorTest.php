@@ -5,7 +5,7 @@ use Illuminate\Database\DeadlockException;
 use Illuminate\Database\QueryException;
 
 /*
- * ConcurrencyError::is — the one test of "the transaction can no longer be used" shared by the
+ * ConcurrencyError::is — the one test of "this is for whoever owns the transaction" shared by the
  * audit trail, the scheduler and the bulk actions: a deadlock, a serialization failure, or a
  * statement refused because the transaction is already aborted. Anything else stays an ordinary
  * failure that best-effort code may report and carry on from.

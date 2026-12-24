@@ -323,9 +323,8 @@ it('publishes a due entry and says so', function (): void {
 });
 
 it('stops a site at a lock conflict, leaves its batch for the next run, and still sweeps the sites after it', function (): void {
-    // A lock conflict inside the publisher's savepoint aborts the whole site transaction
-    // (Laravel rethrows it without rolling the savepoint back), so nothing more may run in it.
-    // A trigger raises the real SQLSTATE for one slug only.
+    // A lock conflict is momentary, so it is not one entry's failure: the site is given up as one
+    // and stays due. A trigger raises the real SQLSTATE for one slug only.
     $admin = DB::connection('pgsql_admin');
     $admin->unprepared(<<<'SQL'
         create or replace function test_publish_due_lock_conflict() returns trigger language plpgsql as $fn$
@@ -355,7 +354,7 @@ it('stops a site at a lock conflict, leaves its batch for the next run, and stil
 
         expect(Artisan::call('entries:publish-due'))->toBe(0);
 
-        // Reported once, and nothing ran on in the aborted transaction to fail a second time.
+        // Reported once: nothing more of that site ran after it to fail a second time.
         Exceptions::assertReported(DeadlockException::class);
         Exceptions::assertReportedCount(1);
 
@@ -425,10 +424,9 @@ it('rolls back the rows a site already published in its batch when a later row h
 });
 
 it('defers the site instead of claiming success when its audit line hits a lock conflict', function (): void {
-    // The audit trail is best-effort, but a lock conflict in its savepoint leaves the site's
-    // transaction aborted: swallowed there, the sweep counted the site as published while its
-    // COMMIT silently rolled everything back. A trigger raises the real SQLSTATE for site 1's
-    // audit lines only.
+    // The audit trail is best-effort, but a lock conflict on it is handed to the sweep: the site is
+    // rolled back and published by a later run, with its audit lines. A trigger raises the real
+    // SQLSTATE for site 1's audit lines only.
     $admin = DB::connection('pgsql_admin');
     $admin->unprepared(<<<'SQL'
         create or replace function test_publish_due_audit_conflict() returns trigger language plpgsql as $fn$

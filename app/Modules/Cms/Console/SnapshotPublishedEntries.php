@@ -26,8 +26,8 @@ use Throwable;
  * Site by site inside each site's tenant context (Tenancy::eachSite), published entries read by
  * keyset in batches. Each row is written in its own savepoint and a failure is reported and
  * counted, so one bad row never rolls back its site or stops the sites after it. A concurrency
- * error (Shared\Support\ConcurrencyError) is the exception: it leaves the site's transaction
- * aborted, so the whole site is rolled back and the run goes on to the next one; being idempotent, the
+ * error (Shared\Support\ConcurrencyError) is the exception: it is no fault of that row, so it is
+ * rethrown, the whole site is rolled back and the run goes on to the next one; being idempotent, the
  * command is simply run again.
  */
 final class SnapshotPublishedEntries extends Command
@@ -88,7 +88,7 @@ final class SnapshotPublishedEntries extends Command
                         $recorded += $new ? 1 : 0;
                     } catch (Throwable $e) {
                         if (ConcurrencyError::is($e)) {
-                            throw $e;   // the site's transaction is aborted: nothing more can run in it
+                            throw $e;   // a lock conflict: the site is given up as one, for a rerun
                         }
                         report($e);
                         $failed++;

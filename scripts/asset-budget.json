@@ -2,7 +2,7 @@
   "entries": {
     "resources/css/app.css": {
       "js": 0,
-      "css": 65184
+      "css": 67254
     },
     "resources/css/admin-account.css": {
       "js": 0,
@@ -10,7 +10,7 @@
     },
     "resources/css/admin-builder.css": {
       "js": 0,
-      "css": 6277
+      "css": 6479
     },
     "resources/css/storefront.css": {
       "js": 0,
@@ -38,7 +38,7 @@
     },
     "resources/css/sf-cards.css": {
       "js": 0,
-      "css": 2863
+      "css": 2992
     },
     "resources/css/sf-lists.css": {
       "js": 0,
@@ -98,7 +98,7 @@
     },
     "resources/css/sf-builder-bridge.css": {
       "js": 0,
-      "css": 1397
+      "css": 1519
     },
     "resources/js/app.js": {
       "js": 34410,
@@ -117,7 +117,7 @@
       "css": 0
     },
     "resources/js/sf-builder-bridge.js": {
-      "js": 3713,
+      "js": 4187,
       "css": 0
     },
     "resources/js/sf-footer-rot.js": {
@@ -207,11 +207,11 @@
   },
   "lazy": {
     "npm:sweetalert2/dist/sweetalert2.all.js": {
-      "js": 53869,
+      "js": 55514,
       "css": 0
     },
     "resources/js/admin-categories.js": {
-      "js": 42712,
+      "js": 46406,
       "css": 0
     },
     "resources/js/admin-picker-wait-frame.js": {
@@ -221,6 +221,10 @@
     "resources/js/admin-rich-editor.js": {
       "js": 226908,
       "css": 36159
+    },
+    "resources/js/admin-edit-presence-strip.js": {
+      "js": 1548,
+      "css": 0
     },
     "resources/js/admin-unsaved.js": {
       "js": 2992,
@@ -263,11 +267,11 @@
       "css": 0
     },
     "resources/js/admin-builder.js": {
-      "js": 12596,
+      "js": 12700,
       "css": 0
     },
     "resources/js/admin-media-drawer.js": {
-      "js": 4257,
+      "js": 4719,
       "css": 0
     },
     "resources/js/admin-media-folders.js": {
