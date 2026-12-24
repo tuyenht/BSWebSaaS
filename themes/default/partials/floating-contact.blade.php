@@ -14,8 +14,9 @@
     more cells of a bar that scrolls sideways.
     On a computer the call button's label shows the number and a "Chép số" button (sf-fc-copy.js, its
     address in data-fc-js only when that button is printed; fetched once the page has loaded on a
-    computer, or on the first touch of the widget). With click tracking on, each link names its channel,
-    place and kind of link (never the number or address) for the `bs:contact-click` event (storefront.js).
+    computer, or on the first touch of the widget). Each link names its channel and place (never the number
+    or address) for the website's own count of taps, and its kind of link (data-fc-lt) only while the website
+    sends taps to its measuring tools: storefront.js announces `bs:contact-click` for such a link alone.
     Invisible copies in the page flow after the footer keep the room the buttons and the bar take.
     A channel with its own icon picture (a PNG or WebP of the site's media library) prints it as an <img>
     covering the disc, in the round buttons, the bar, the sheet and the dial alike.
@@ -29,8 +30,8 @@
     $fcBar = $fc['layout'] !== 'vertical';
     $fcWord = static fn (array $b): string => $b['label']
         ?? (array_key_exists($b['key'], \App\Modules\Theme\Chrome\FloatingContact::CHANNELS) ? __('storefront.fc_'.$b['key']) : __('storefront.fc_contact'));
-    $fcEv = static fn (string $channel, string $at, string $link): string => $fc['track']
-        ? ' data-fc="'.e($channel).'" data-fc-at="'.e($at).'" data-fc-lt="'.e($link).'"' : '';
+    $fcEv = static fn (string $channel, string $at, string $link): string => ' data-fc="'.e($channel).'" data-fc-at="'.e($at).'"'
+        .($fc['track'] ? ' data-fc-lt="'.e($link).'"' : '');
     $fcRel = static fn (string $href): string => str_starts_with($href, 'http') ? ' rel="noopener"' : '';
     $fcVars = static fn (array $b): string => '--fc-fill:'.$b['fill'].';--fc-tint:'.$b['tint'];
     // A channel's own icon picture (ContactIconImages) fills the disc instead of the glyph; it says nothing

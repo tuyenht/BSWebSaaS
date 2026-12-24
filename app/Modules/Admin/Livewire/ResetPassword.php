@@ -4,7 +4,6 @@ namespace App\Modules\Admin\Livewire;
 
 use App\Modules\Admin\Livewire\Concerns\FocusesAuthField;
 use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
-use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\ClientAddress;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
@@ -12,8 +11,11 @@ use App\Modules\Identity\Passwords\OwnerInvites;
 use App\Modules\Identity\Passwords\ResetLinkGone;
 use App\Modules\Identity\Passwords\ResetLinks;
 use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SiteTime;
+use DateTimeInterface;
 use Illuminate\Auth\Passwords\PasswordBroker;
 use Illuminate\Contracts\Auth\CanResetPassword;
 use Illuminate\Database\Query\Builder;
@@ -65,6 +67,11 @@ use LogicException;
  * caps, after the same floor, with the same reply whether or not the address has an account. One
  * ask per address and source address per RESEND_EVERY_S; asking again sooner shows the wait. An
  * invitation is not resent here (staff make those): it points to «Quên mật khẩu» instead.
+ *
+ * A reset ends on this page: it is done, and which sign-in accounts (Google, Facebook…) stay linked,
+ * as a reset unlinks none. The list is read once, for the account whose token was just spent, and
+ * holds each provider's name and the month it was linked, no address and no id; it lives in this page alone, so opening the link again shows a
+ * dead link and no list.
  */
 #[Layout('admin::layouts.auth')]
 final class ResetPassword extends Component
@@ -108,6 +115,23 @@ final class ResetPassword extends Component
     /** A new link was asked for from this page («Kiểm tra hộp thư»). */
     #[Locked]
     public bool $sent = false;
+
+    /** The password was set from this page. */
+    #[Locked]
+    public bool $done = false;
+
+    /**
+     * After a reset: the providers still linked to the account (config key => the month it was linked,
+     * «02/2026»; nothing else of the links).
+     *
+     * @var array<string, string>
+     */
+    #[Locked]
+    public array $stillLinked = [];
+
+    /** After a reset: platform staff, who never sign in by a linked account, so the page does not say they can. */
+    #[Locked]
+    public bool $staff = false;
 
     /** Minutes before this page may ask for a new link again; 0 when it may now. */
     #[Locked]
@@ -206,8 +230,12 @@ final class ResetPassword extends Component
         return $broker;
     }
 
-    public function resetPassword(): mixed
+    public function resetPassword(): void
     {
+        if ($this->done) {
+            return;
+        }
+
         // The two are fixed on opening; cleaned again so nothing broken ever reaches the lookup.
         $this->token = self::clean($this->token);
         $this->email = self::clean($this->email);
@@ -216,7 +244,7 @@ final class ResetPassword extends Component
         if (ForgotPassword::tooFast('admin-reset-ip-minute:')) {
             $this->addError('email', __('auth.too_many_attempts', ['seconds' => RateLimiter::availableIn(ForgotPassword::fastKey('admin-reset-ip-minute:'))]));
 
-            return null;
+            return;
         }
 
         // The email shows as "Account" on this page too: name it the same way in its error message.
@@ -229,17 +257,18 @@ final class ResetPassword extends Component
         // Every way out below (an unknown address, not a member here, no link or an expired one, a
         // wrong token, a reset done) answers after the same floor, so the reply time tells nobody
         // whether an address has an account, a link waiting or a place on this website.
-        return app(Timebox::class)->call(fn (): mixed => $this->attempt(), ForgotPassword::REPLY_FLOOR_US);
+        app(Timebox::class)->call(fn () => $this->attempt(), ForgotPassword::REPLY_FLOOR_US);
     }
 
-    private function attempt(): mixed
+    private function attempt(): void
     {
         if (! $this->mayResetHere()) {
             $this->linkGoneOnSubmit('broken');
 
-            return null;
+            return;
         }
 
+        $member = null;
         // read before the broker checks the token: the same row still there afterwards is the one it checked
         $link = $this->storedLink();
         try {
@@ -250,7 +279,7 @@ final class ResetPassword extends Component
                     'password_confirmation' => $this->password_confirmation,
                     'token' => $this->token,
                 ],
-                function (CanResetPassword $user, string $password) use ($link): void {
+                function (CanResetPassword $user, string $password) use ($link, &$member): void {
                     if ($user instanceof User) {
                         $this->setPassword($user, $password, $link);
 
@@ -259,6 +288,7 @@ final class ResetPassword extends Component
                             'actor_id' => $user->getAuthIdentifier(),
                             'actor_label' => $user->email,
                         ]);
+                        $member = $user;
                     }
                 },
             );
@@ -267,16 +297,56 @@ final class ResetPassword extends Component
         }
 
         if ($status === Password::PASSWORD_RESET) {
-            session()->flash('status', __('auth.reset_done'));
+            $this->done = true;
+            $this->takenBack = false;
+            if ($member instanceof User) {
+                $this->noteStillLinked($member);
+            }
+            // the link is spent: neither it nor the password stays in the page
+            $this->reset('token', 'email', 'password', 'password_confirmation');
+            // the title first, then the confirmation under it
+            $this->focusField('rp-h');
 
-            return $this->redirectRoute(AdminPlane::prefix().'.login', navigate: false);
+            return;
         }
 
         // The link did not hold (used, run out or wrong since the page opened): no form to fill in again.
         $user = $this->broker()->getUser(['email' => $this->email]);
         $this->linkGoneOnSubmit($this->reasonFor($user instanceof CanResetPassword ? $user : null));
+    }
 
-        return null;
+    /**
+     * Which providers stay linked to the account whose token the broker just took: those the «Tài khoản
+     * liên kết» tab lists, each with its month in the time zone that tab uses. Called for no other account.
+     */
+    private function noteStillLinked(User $user): void
+    {
+        $links = $user->socialIdentities()->get(['provider', 'created_at'])->keyBy('provider');
+        $time = app(SiteTime::class);
+        $this->stillLinked = [];
+        foreach (array_keys(self::linkableProviders()) as $key) {
+            $link = $links->get($key);
+            if ($link !== null) {
+                $created = $link->getAttribute('created_at');
+                $this->stillLinked[$key] = $created instanceof DateTimeInterface ? (string) $time->forDisplay($created)?->format('m/Y') : '';
+            }
+        }
+        // by the account, not the host: the console's reset page serves every account
+        $this->staff = app(PlatformAccess::class)->isOperator($user);
+    }
+
+    /** @return array<string, string> each provider an account can be linked to => its name */
+    private static function linkableProviders(): array
+    {
+        $names = [];
+        foreach (Cast::arr(config('oauth.providers')) as $key => $cfg) {
+            $cfg = Cast::arr($cfg);
+            if (in_array('connect', Cast::strings($cfg['supports'] ?? null), true)) {
+                $names[Cast::string($key)] = Cast::string($cfg['label'] ?? null, Cast::string($key));
+            }
+        }
+
+        return $names;
     }
 
     /**
@@ -365,7 +435,7 @@ final class ResetPassword extends Component
 
     private function mayOfferResend(): bool
     {
-        return ! $this->linkValid && ! $this->invite && ! $this->sent && self::isAddress($this->email);
+        return ! $this->done && ! $this->linkValid && ! $this->invite && ! $this->sent && self::isAddress($this->email);
     }
 
     private static function isAddress(string $email): bool
@@ -416,8 +486,14 @@ final class ResetPassword extends Component
 
     public function render(): View
     {
-        $state = $this->linkValid ? 'form' : ($this->sent ? 'sent' : 'dead');
+        $state = match (true) {
+            $this->done => 'done',
+            $this->linkValid => 'form',
+            $this->sent => 'sent',
+            default => 'dead',
+        };
         $title = match ($state) {
+            'done' => __('auth.reset_done_title'),
             'form' => __('auth.reset_title'),
             'sent' => __('auth.reset_sent_title'),
             'dead' => __('auth.reset_dead_title'),
@@ -430,6 +506,7 @@ final class ResetPassword extends Component
             'minutes' => app(ResetLinks::class)->minutes(),
             'minLength' => Cast::int(PasswordRule::defaults()->appliedRules()['min'], 10),
             'offerResend' => $this->mayOfferResend(),
+            'providers' => array_intersect_key(self::linkableProviders(), $this->stillLinked),
         ]);
         $view->title($title);
 

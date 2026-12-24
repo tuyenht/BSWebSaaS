@@ -116,7 +116,7 @@ final class Account extends Component
 
     /**
      * Kinds shown in the notification table and who receives each (a permission, `owner` for the
-     * site owner role, null for everyone). Kinds the platform does not send yet stay out.
+     * site owner role, null for everyone; any of them, or all of those NEEDS_ALL names). Kinds the platform does not send yet stay out.
      */
     private const array NOTICE_AUDIENCE = [
         'workflow.pending_review' => ['entries.review', 'entries.approve'],
@@ -128,10 +128,14 @@ final class Account extends Component
         'security.two_factor_disabled' => null,
         'security.support_sign_in' => 'owner',
         'security.domain_taken_over' => ['domains.manage'],
+        'system.storage_near_limit' => ['settings.manage', 'media.view'],
         'system.domain_problem' => ['domains.manage'],
         'member.access_requested' => ['users.manage'],
         'member.role_changed' => null,
     ];
+
+    /** Kinds sent only to a member who holds every right of their audience. */
+    private const array NEEDS_ALL = ['system.storage_near_limit'];
 
     /** The icon of each kind of device (board 23). */
     private const array DEVICE_ICONS = [
@@ -146,7 +150,7 @@ final class Account extends Component
     ];
 
     /** Kinds whose sender also mails (the only ones with an e-mail switch). */
-    private const array MAILED = ['system.domain_problem'];
+    private const array MAILED = ['system.domain_problem', 'system.storage_near_limit'];
 
     #[Url(except: 'profile')]
     public string $tab = 'profile';
@@ -637,10 +641,10 @@ final class Account extends Component
         // A new sign-in factor is a security event too: the member hears of it in the bell and by
         // mail (the same locked notice as turning it off), so it cannot be added quietly.
         Audit::record('auth.2fa.enabled', ['actor_id' => $user->getKey(), 'actor_label' => $user->email]);
-        $user->notify((new TwoFactorDisabledNotification(
+        (new TwoFactorDisabledNotification(
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
             turnedOn: true,
-        ))->forCurrentSite()->locale(app()->getLocale()));
+        ))->forCurrentSite()->locale(app()->getLocale())->tellAfterCommit($user);
 
         // read from what enable() has just stored on $user: never read again, or this session would take over
         // the hash of a password replaced in between and stay signed in
@@ -866,10 +870,10 @@ final class Account extends Component
             'actor_label' => $user->email,
             'meta' => ['factor' => $move['recovery'] === null ? 'totp' : 'recovery'],
         ]);
-        $user->notify((new TwoFactorDisabledNotification(
+        (new TwoFactorDisabledNotification(
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
             moved: true,
-        ))->forCurrentSite()->locale(app()->getLocale()));
+        ))->forCurrentSite()->locale(app()->getLocale())->tellAfterCommit($user);
 
         $this->reset('mvPassword', 'mvOld', 'mvNew');
         $this->mvStep = 4;
@@ -915,7 +919,8 @@ final class Account extends Component
             'regen' => $twoFactorOn,
             // Platform staff cannot turn the authenticator app off, on the console or on a website.
             'disable' => $twoFactorOn && ! $this->keepsAuthenticator($user),
-            'link' => $this->linkable($user, $provider),
+            // the dialog asks for the password: nothing to open for a member who has none
+            'link' => ! $this->lacksPassword($user) && $this->linkable($user, $provider),
             'unlink' => $user->socialIdentities()->where('provider', $provider)->exists(),
             default => false,
         };
@@ -995,9 +1000,9 @@ final class Account extends Component
         // Weakening sign-in is a security event: on record, and the member is told in the bell
         // and by mail (a locked notice), so a hijacked session cannot do it quietly.
         Audit::record('auth.2fa.disabled', ['actor_id' => $user->getKey(), 'actor_label' => $user->email]);
-        $user->notify((new TwoFactorDisabledNotification(
+        (new TwoFactorDisabledNotification(
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
-        ))->forCurrentSite()->locale(app()->getLocale()));
+        ))->forCurrentSite()->locale(app()->getLocale())->tellAfterCommit($user);
 
         $this->closeDialog();
         $this->tfaStep = 0;
@@ -2450,13 +2455,9 @@ final class Account extends Component
             return $user->hasRole('owner');
         }
 
-        foreach ($audience as $permission) {
-            if ($user->can($permission)) {
-                return true;
-            }
-        }
-
-        return false;
+        return in_array($kind, self::NEEDS_ALL, true)
+            ? array_all($audience, fn (string $permission): bool => $user->can($permission))
+            : array_any($audience, fn (string $permission): bool => $user->can($permission));
     }
 
     /** Whether «Liên kết» shows for this provider: offered here and not linked yet. */
@@ -2475,7 +2476,7 @@ final class Account extends Component
      * The sign-in providers a member can link: those that support linking and are switched on
      * for this site, plus any the member already linked (so a link can always be removed).
      *
-     * @return list<array{key: string, label: string, linked: bool, email: ?string, since: ?string, lastWay: bool}>
+     * @return list<array{key: string, label: string, linked: bool, email: ?string, since: ?string, lastWay: bool, noPassword: bool}>
      */
     private function providerRows(User $user): array
     {
@@ -2505,6 +2506,8 @@ final class Account extends Component
                 'email' => $link !== null ? Cast::string($link->getAttribute('email')) : null,
                 'since' => $created instanceof DateTimeInterface ? $time->forDisplay($created)?->format('m/Y') : null,
                 'lastWay' => $link !== null && $noPassword && $links->count() === 1,
+                // linking asks for the password first: without one «Liên kết» is off (linkProvider refuses it too)
+                'noPassword' => $link === null && $noPassword,
             ];
         }
 

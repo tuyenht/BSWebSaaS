@@ -1425,7 +1425,7 @@ label.text-base {
   margin: 6px 0 0;
 }
 
-/* «Không phải tôi»: a plain box with a list of lines, each led by its icon, and a quiet second choice. */
+/* After a reset: the sign-in accounts still linked and where to unlink them. */
 .rp-box {
   margin-top: 14px;
   padding: 12px 14px;
@@ -1440,6 +1440,10 @@ label.text-base {
   color: #0f172a;
 }
 
+.rp-box .rp-hint {
+  margin-top: 10px;
+}
+
 .rp-list {
   margin: 10px 0 0;
   padding: 0;
@@ -1449,7 +1453,43 @@ label.text-base {
   gap: 8px;
 }
 
-.rp-list li {
+.rp-prov {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #f8fafc;
+  font-size: 14px;
+  line-height: 1.55;
+  color: #1e293b;
+}
+
+.rp-prov svg {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+
+.rp-prov small {
+  display: block;
+  color: #475569;
+  font-size: 13px;
+}
+
+.rp-path {
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.rp-save[aria-busy="true"] {
+  opacity: 0.85;
+  cursor: progress;
+}
+
+/* «Không phải tôi»: the lines in the box, each led by its icon, and a quiet second choice. */
+.rp-facts li {
   display: flex;
   gap: 10px;
   align-items: flex-start;
@@ -1458,12 +1498,12 @@ label.text-base {
   color: #1e293b;
 }
 
-.rp-list li > span {
+.rp-facts li > span {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.rp-list li > svg {
+.rp-facts li > svg {
   width: 18px;
   height: 18px;
   flex: none;
@@ -1472,7 +1512,7 @@ label.text-base {
 }
 
 /* a line's link: 44px to tap, with no change to the line's height */
-.rp-list a {
+.rp-facts a {
   display: inline-block;
   margin: -12px 0;
   padding: 12px 0;
@@ -1481,7 +1521,7 @@ label.text-base {
   text-underline-offset: 2px;
 }
 
-.rp-list a:focus-visible,
+.rp-facts a:focus-visible,
 .rp-alt:focus-visible {
   outline: 2px solid #1d4ed8;
   outline-offset: 2px;
@@ -1504,7 +1544,7 @@ label.text-base {
   cursor: pointer;
 }
 
-/* The title takes the cursor when the page reports a dead link (read first by a screen reader). */
+/* The title takes the cursor when the page reports a dead link or a password set (read first by a screen reader). */
 .auth-title[tabindex="-1"]:focus {
   outline: none;
 }
