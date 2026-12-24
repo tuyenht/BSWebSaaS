@@ -592,6 +592,7 @@ it('only lets support staff look: every change is refused during a support sessi
     'regenerate codes' => ['regenerateRecoveryCodes', []],
     'turn two-step off' => ['disableTwoFactor', []],
     'unlink' => ['unlinkProvider', []],
+    'link' => ['linkProvider', []],
     'language' => ['setLocale', ['en']],
     'scheme' => ['setScheme', ['dark']],
     'text size' => ['setTextSize', ['xl']],
