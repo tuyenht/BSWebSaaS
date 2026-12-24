@@ -198,8 +198,8 @@ final readonly class AccountPasskeys
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
             passkeyAdded: $added,
             host: $passkey->rp_id,
-            // where the switch is on, the mail says the new passkey signs in alone, if this one does
-            passkeyAlone: $added && $passkey->signsInAlone($console) && app(PasskeyFirstSwitch::class)->on(),
+            // where the switch is on, the mail says the new passkey signs in without the password, if this one may
+            passkeyAlone: $added && $passkey->mayReplacePassword($console) && app(PasskeyFirstSwitch::class)->on(),
             onConsole: $console,
             // after the commit: nobody is told of a passkey change that was rolled back
         ))->forCurrentSite()->locale(app()->getLocale())->tellAfterCommit($user);

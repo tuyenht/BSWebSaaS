@@ -23,7 +23,7 @@ use Illuminate\Support\Carbon;
  * `is_discoverable` says whether it keeps the account's name itself, so the sign-in page can offer it alone; null
  * when that is not known. PasskeyService alone writes it: what the browser said when the passkey was made
  * (register()), then true once the passkey answered a prompt that listed none (verifyPrimary()). It only chooses
- * words (canSignInAlone(), signsInAlone()) and never allows or refuses a sign-in. Not mass assignable either.
+ * the account page's words (canSignInAlone()) and never allows or refuses a sign-in. Not mass assignable either.
  *
  * @property int $id
  * @property string $ulid
@@ -95,28 +95,25 @@ class Passkey extends Model
     }
 
     /**
-     * Whether this may be a passkey that signs in alone from the sign-in page, where the switch for that is on:
-     * nothing says that it is not discoverable (Safari and passkeys made earlier say nothing, and theirs mostly
-     * are), it asked for a fingerprint, face or PIN, and $onConsole it is not one that may be copied to another
-     * device. A synced passkey is discoverable whatever the browser said: that flag is in the signed record. It may
-     * have to pass step two once first, which the account page's text explains. For words only: no sign-in asks this.
+     * Whether it may replace the password where the switch for that is on, offered by the browser or after the email
+     * was typed: it asked for a fingerprint, face or PIN, and $onConsole it is not one that may be copied to another
+     * device. The mail about a new passkey goes by this alone, never by what the browser said of it: a warning does
+     * not soften on a word nothing vouches for. For words only: no sign-in asks this.
      */
-    public function canSignInAlone(bool $onConsole): bool
+    public function mayReplacePassword(bool $onConsole): bool
     {
-        return ($this->synced() || $this->is_discoverable !== false)
-            && $this->askedThePerson()
-            && ! ($onConsole && $this->synced());
+        return $this->askedThePerson() && ! ($onConsole && $this->synced());
     }
 
     /**
-     * Whether it is known to sign in alone as of now: canSignInAlone(), known to be discoverable, and it may replace
-     * the password. For words only too.
+     * Whether the account page may tell the member to press the passkey button of the sign-in page with no email
+     * typed: mayReplacePassword(), and nothing says that it is not discoverable (Safari and passkeys made earlier say
+     * nothing, and theirs mostly are). A synced passkey is taken as discoverable whatever the browser said: in
+     * practice they are. It may have to pass step two once first, which the page's text explains. For words only too.
      */
-    public function signsInAlone(bool $onConsole): bool
+    public function canSignInAlone(bool $onConsole): bool
     {
-        return $this->is_first_factor
-            && ($this->synced() || $this->is_discoverable === true)
-            && $this->canSignInAlone($onConsole);
+        return ($this->synced() || $this->is_discoverable !== false) && $this->mayReplacePassword($onConsole);
     }
 
     /**

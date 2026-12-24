@@ -8,8 +8,8 @@ use Illuminate\Support\Facades\DB;
  *
  *   is_discoverable — what the browser said when the passkey was made (WebAuthn credProps.rk): true, false,
  *       or null when the browser did not say; true from then on once the passkey answered a sign-in prompt
- *       that listed no passkeys, which only a discoverable one can. It only chooses words (the mail and the
- *       account page); no sign-in is allowed or refused by it.
+ *       that listed no passkeys, which only a discoverable one can. It only chooses words on the account
+ *       page; no sign-in is allowed or refused by it.
  *
  * Expand-only: nullable with no default, so Postgres changes the catalog and rewrites no row, and the code
  * running before this deploy keeps working (it never names the column). Passkeys made before it start at null.
@@ -20,7 +20,8 @@ use Illuminate\Support\Facades\DB;
  * it. A new column leaves PgBouncer holding plans of `select *`: restart it after this runs
  * (docs/runbooks/prod-deploy.md).
  *
- * down() drops the column: no passkey is lost, and after another up() every passkey reads null.
+ * down() drops the column. Put the code of the release before back first: this one names the column when a
+ * passkey is added and when one signs in, and both would fail without it. No passkey is lost, and after another up() every passkey reads null.
  */
 return new class extends Migration
 {

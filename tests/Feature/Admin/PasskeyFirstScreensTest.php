@@ -368,7 +368,7 @@ it('tells platform staff what a passkey is for by the console’s switch and the
     });
 })->with(['on, kept on the device' => [true, false], 'on, synced' => [true, true], 'off, kept on the device' => [false, false]]);
 
-it('says by mail that a new passkey signs in alone only when that is known, and denies it on the account page only when the browser did', function (string $host, mixed $said, ?bool $kept): void {
+it('says by mail that a new passkey signs in without the password whatever the browser said of it, and denies it on the account page only when the browser did', function (string $host, mixed $said, ?bool $kept): void {
     Notification::fake();
     $member = $host === PFS_CONSOLE ? pfsSuperAdmin() : blockLibraryUser(1, 'owner');
     pfsStore(true, $host);
@@ -388,11 +388,9 @@ it('says by mail that a new passkey signs in alone only when that is known, and 
     expect(Passkey::query()->where('user_id', $member->id)->sole()->is_discoverable)->toBe($kept);
     Notification::assertSentTo($member, fn (TwoFactorDisabledNotification $notice): bool => str_ends_with(
         $notice->toMail($member)->introLines[0],
-        match (true) {
-            $kept !== true => 'Từ nay khóa này dùng được ở bước 2 khi đăng nhập trên '.$host.'.',
-            $host === PFS_CONSOLE => 'Từ nay khóa này đăng nhập thẳng bảng điều khiển, không cần mật khẩu.',
-            default => 'Từ nay khóa này đăng nhập thẳng trên '.$host.', không cần mật khẩu.',
-        },
+        $host === PFS_CONSOLE
+            ? 'Từ nay khóa này đăng nhập thẳng bảng điều khiển, không cần mật khẩu.'
+            : 'Từ nay khóa này đăng nhập thẳng trên '.$host.', không cần mật khẩu.',
     ) && $notice->toSiteDatabase($member)['data']['sentence'] === 'passkey_added');
 })->with(['a website' => ['a.test'], 'the console' => [PFS_CONSOLE]])->with([
     'yes' => [true, true],
@@ -452,11 +450,11 @@ it('keeps telling on the account page how a passkey signs in alone after the acc
 
     pfsOn('a.test', function () use ($member): void {
         $made = app(AccountPasskeys::class)->add($member, (new SoftPasskey('a.test'))->create((string) app(AccountPasskeys::class)->options($member, 'password')), discoverable: true);
-        expect($made?->signsInAlone(false))->toBeTrue();
+        expect($made?->is_first_factor)->toBeTrue();
         app(PasskeyService::class)->requirePasswordFirst($member);
 
         $kept = Passkey::query()->where('user_id', $member->id)->sole();
-        expect($kept->signsInAlone(false))->toBeFalse()->and($kept->canSignInAlone(false))->toBeTrue();
+        expect($kept->is_first_factor)->toBeFalse()->and($kept->canSignInAlone(false))->toBeTrue();
         Livewire::actingAs($member)->test(Account::class)->set('tab', 'security')
             ->assertSee(__('admin.account.pk_intro_first'))->assertDontSee(__('admin.account.pk_intro'));
     });

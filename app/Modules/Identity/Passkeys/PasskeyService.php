@@ -141,8 +141,8 @@ final readonly class PasskeyService
      * only to a member who just proved who they are (Admin\Support\AccountPasskeys: the password typed
      * again, or a code of step two passed minutes ago).
      *
-     * $discoverable is what the browser said about the new passkey (null: it did not say), kept for the texts
-     * (Passkey::canSignInAlone()). Nothing signed vouches for it, so nothing is allowed or refused by it.
+     * $discoverable is what the browser said about the new passkey (null: it did not say), kept for the account
+     * page's text (Passkey::canSignInAlone()). Nothing signed vouches for it, so nothing is allowed or refused by it.
      *
      * @throws PasswordReplaced the account no longer has the password $user was loaded with
      */
