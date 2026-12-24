@@ -371,7 +371,7 @@ it('goes on with the other websites when one website’s old rows cannot be remo
         ->and(pvdRows(2))->toBe([]);
 });
 
-it('is scheduled: the flush every five minutes in the background, the removal once a day', function (): void {
+it('is scheduled: the flush every five minutes, the removal once a day', function (): void {
     $of = fn (string $command) => collect(app(Schedule::class)->events())->filter(fn ($e): bool => str_contains((string) $e->command, $command))->values();
     $flush = $of('page-views:flush');
     $prune = $of('page-views:prune');
@@ -380,7 +380,7 @@ it('is scheduled: the flush every five minutes in the background, the removal on
         ->and($flush[0]->expression)->toBe('*/5 * * * *')
         ->and($flush[0]->withoutOverlapping)->toBeTrue()
         ->and($flush[0]->expiresAt)->toBe(30)
-        ->and($flush[0]->runInBackground)->toBeTrue()
+        ->and($flush[0]->runInBackground)->toBeFalse()
         ->and($prune)->toHaveCount(1)
         ->and($prune[0]->expression)->toBe('0 0 * * *')
         ->and($prune[0]->withoutOverlapping)->toBeTrue();
