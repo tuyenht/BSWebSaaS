@@ -253,6 +253,36 @@ it('lets «Lưu» confirm a version AI made with nothing changed: the mark goes 
     });
 });
 
+it('keeps the mark at «Lưu» when texts were added after the page opened, and says to read them', function (): void {
+    faiOn(fn (string $text): ?string => $text === 'Đồng đỏ' ? null : 'EN: '.$text);
+    $member = faiMember();
+    $form = app(Tenancy::class)->enter(1, function () use ($member): Form {
+        faiLanguages('en');
+        $form = faiForm();
+        faiOpen($member, $form, 'en')->call('aiTranslate', 'en');
+
+        return $form;
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($member, $form): void {
+        $c = faiOpen($member, $form, 'en');
+        faiOn();
+        faiOpen($member, $form, 'en')->call('aiTranslate', 'en');
+
+        $c->call('save')->assertHasNoErrors();
+        expect($c->get('toastMsg'))->toBe(__('form_builder.toast_read_new'))
+            ->and($c->get('toastTone'))->toBe('info')
+            ->and(array_keys($c->get('aiMarks')))->toBe(['en'])
+            ->and(faiKind($c, 'en'))->toBe('ai')
+            ->and($c->get('fields')[1]['choices'])->toContain('EN: Đồng đỏ');
+
+        $c->call('save')->assertHasNoErrors();
+        expect($c->get('toastMsg'))->toBe(__('form_builder.toast_saved'))
+            ->and($c->get('aiMarks'))->toBe([])
+            ->and(faiKind($c, 'en'))->toBe('saved');
+    });
+});
+
 it('keeps the mark when who confirms may no longer change the form', function (): void {
     faiOn();
     $member = faiMember();
@@ -454,7 +484,7 @@ it('says on the main language to press Dịch while AI can be used, and that a t
             ->toContain('Bản dịch có thể sai và áp dụng ngay trên website — đọc lại ngay sau khi dịch.')
             ->not->toContain(e(__('entries.ai.privacy')))
             ->and(substr_count($main, 'id="lb-note"'))->toBe(1)
-            ->and(faiOpen($member, $form, 'en')->html())->not->toContain('data-ai-source-line');
+            ->and(faiOpen($member, $form, 'en')->html())->not->toContain(e($line));
     });
 });
 
@@ -466,7 +496,7 @@ it('keeps the shared line on the main language while AI cannot be used', functio
         faiLanguages('en', 'ja');
         $off();
         expect(faiOpen($member, faiForm())->html())->toContain(e(__('admin.lb.n_source', ['code' => 'VI'])))
-            ->not->toContain('data-ai-source-line');
+            ->not->toContain(e(trans_choice('form_builder.ai.n_source', 2, ['code' => 'VI', 'count' => 2])));
     });
 })->with([
     'the plan gives no AI words' => [fn () => aiWordsPlan(0)],

@@ -140,7 +140,7 @@
     @endif
 {{-- The language bar (boards 07 and 09): the version open and the state of every other; another version
      opens in this editor with its own link, through the unsaved-changes question, its first field focused. --}}
-<x-bs-admin::lang-bar :langs="$langBar" :manage="$langManage" :focus="$focus" :ai-lines="$aiMarks[$locale]['lines'] ?? []" :busy="$aiRuns">
+<x-bs-admin::lang-bar :langs="$langBar" :manage="$langManage" :focus="$focus" :ai-lines="$aiMarks[$locale]['lines'] ?? []" :busy="$aiRuns" :source-note="$sourceLine">
     @if (($aiBar['locked'] ?? false) && $lockUnder)
         {{-- board 15 «Dịch — đang khóa»: the band under the bar says why; pressed, a message that stays until it is closed does --}}
         <x-slot:actions>
@@ -193,20 +193,6 @@
                 <span id="lb-ai-pv" class="sr-only">{{ $aiBar['privacy'] }}</span>
             </div>
         </x-slot:actions>
-    @endif
-    @if ($sourceLine !== null)
-        {{-- drawn as the bar draws its own line: a narrow bar shows the first part and «Xem thêm» --}}
-        <x-slot:note>
-            <div class="lb-note" id="lb-note" data-tone="plain" x-bind:data-open="noteOpen ? '' : null" data-ai-source-line>
-                <x-bs-admin::icon name="ri-star-fill" class="lb-g lb-note-i" />
-                <span class="lb-note-full">{{ $sourceLine }}</span>
-                <span class="lb-note-head">{{ \Illuminate\Support\Str::before($sourceLine, ' — ') }}</span>
-                <button type="button" class="lb-note-tg" aria-expanded="false" x-bind:aria-expanded="noteOpen ? 'true' : 'false'" aria-controls="lb-note" x-on:click="noteOpen = ! noteOpen">
-                    <span x-show="! noteOpen">{{ __('admin.lb.note_more') }}</span>
-                    <span x-show="noteOpen" x-cloak>{{ __('admin.lb.note_less') }}</span>
-                </button>
-            </div>
-        </x-slot:note>
     @endif
 </x-bs-admin::lang-bar>
 @if (($aiBar['locked'] ?? false) && $lockUnder)

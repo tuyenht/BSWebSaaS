@@ -492,7 +492,8 @@ final class FormEditor extends Component
 
     /**
      * «Lưu»: the draft is stored. With nothing changed nothing is written; only a version marked «AI vừa
-     * dịch — chưa kiểm» then loses its mark (unchecked()), by the same right.
+     * dịch — chưa kiểm» then loses its mark (unchecked()), by the same right, unless its stored texts
+     * are no longer those on the page: they are shown first.
      */
     public function save(): void
     {
@@ -550,6 +551,7 @@ final class FormEditor extends Component
         $this->touched = [];
         $this->removed = null;
         $form->load('fields');
+        $held = $this->saved;
         if ($this->translating()) {
             // this language as now stored: the main language's changes made since it opened come in,
             // so each line stays beside the choice it belongs to for the next save
@@ -560,6 +562,13 @@ final class FormEditor extends Component
         }
         $this->saved = $draft;
         $this->readSourceTexts($form);
+        // confirming: texts stored since the page opened have not been read, so the mark stays
+        if ($checked && $this->writtenTexts($held) !== $this->writtenTexts($draft)) {
+            $this->readLangBar($form);
+            $this->toast(__('form_builder.toast_read_new'), 'info');
+
+            return;
+        }
         // saved by a member: the version of this language is no longer «AI vừa dịch — chưa kiểm»
         FormAiItem::forget($form->ulid, $this->locale);
         $this->readLangBar($form);
@@ -577,6 +586,24 @@ final class FormEditor extends Component
     private function unchecked(): bool
     {
         return $this->ulid !== null && $this->translating() && isset($this->aiMarks[$this->locale]) && $this->changeCount() === 0;
+    }
+
+    /**
+     * The texts $draft holds, by box; empty boxes and lines do not count.
+     *
+     * @param  Draft  $draft
+     * @return array<string, string>
+     */
+    private function writtenTexts(array $draft): array
+    {
+        $texts = ['name' => $draft['name'], 'success' => $draft['success']];
+        foreach ($draft['fields'] as $field) {
+            $texts['label:'.$field['key']] = $field['label'];
+            $texts['choices:'.$field['key']] = implode("\n", array_filter(explode("\n", $field['choices']), static fn (string $line): bool => $line !== ''));
+        }
+        ksort($texts);
+
+        return array_filter($texts, static fn (string $text): bool => $text !== '');
     }
 
     /** «Bỏ thay đổi»: back to the form as last saved (a new form: its starting point). */
