@@ -518,7 +518,7 @@
                          Quick title edit: it opens on the title the row shows now (data-t, kept current by each render);
                          Esc or an empty title puts that title back in the field. --}}
                     <x-bs-admin::list.row :selected="$isSelected" wire:key="entry-{{ $entry->ulid }}{{ $lock !== null && ! $typed ? '-held' : '' }}" data-rk="{{ $entry->ulid }}"
-                        :x-init="$editor || $lock !== null ? '$nextTick(() => refocus($el))' : null"
+                        :x-init="$trashed ? null : '$nextTick(() => refocus($el))'"
                         :data-pk="$inTree ? $entry->ulid : null" :data-pp="$inTree ? ($rowParent[$entry->ulid] ?? '') : null" :data-lv="$inTree ? $depth + 1 : null"
                         :data-home="$inTree && $isHome ? '1' : null" :data-name="$inTree ? $title : null"
                         x-data="{ editing: false, value: '', orig: '', cancel: false, slugEd: false }"

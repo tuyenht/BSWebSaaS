@@ -1274,18 +1274,18 @@ final class Index extends Component
                 }
                 // a sub-page somebody else has open would leave with its parent: nothing moves, asked or confirmed
                 $holds = $kids === [] ? [] : $this->holds(array_map(static fn (Entry $row): int => $row->id, $kids));
-                foreach ($kids as $kid) {
-                    if (isset($holds[$kid->id])) {
-                        return ['kid_held', [$kid], $holds[$kid->id]['why']];
-                    }
-                }
-                if (! $confirmed && $kids !== []) {
+                if (! $confirmed && $kids !== [] && $holds === []) {
                     return ['ask', $kids];
                 }
                 // the sub-pages go with their parent or not at all: a parent gone with a child left behind breaks its address
                 foreach ($kids as $kid) {
                     if (! $user->can('delete', $kid)) {
-                        return ['kids_refused'];
+                        return ['kids_refused'];   // said before who has one open: waiting for them would not help
+                    }
+                }
+                foreach ($kids as $kid) {
+                    if (isset($holds[$kid->id])) {
+                        return ['kid_held', [$kid], $holds[$kid->id]['why']];
                     }
                 }
                 $rows = [$live, ...$kids];

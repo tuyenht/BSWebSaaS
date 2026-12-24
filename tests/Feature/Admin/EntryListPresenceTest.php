@@ -191,6 +191,21 @@ it('keeps a page and its sub-pages while somebody else has one of them open', fu
     expect(elpStored())->toBe($before);
 })->with(['asked' => [false], 'confirmed' => [true]]);
 
+it('says a sub-page is not the member\'s to delete before it says who has one open', function (bool $confirmed): void {
+    [$me, $nam] = [elpMember('Chị Hoa', ['entries.view', 'entries.edit.any', 'entries.delete.own']), elpMember('Anh Nam')];
+    $page = elpEntry();
+    $child = elpEntry('Đội ngũ', parent: $page->id);
+    DB::connection('pgsql_admin')->table('entries')->where('id', $page->id)->update(['author_id' => $me->id]);
+    elpHold($nam, $child);
+    $before = elpStored();
+
+    elpIn(fn () => elpList($me)->call('trash', $page->ulid, $confirmed)
+        ->assertNotDispatched('entries-ask-trash')
+        ->assertDispatched('bs-toast', text: __('entries.trash_kids_refused'), stay: true));
+
+    expect(elpStored())->toBe($before);
+})->with(['asked' => [false], 'confirmed' => [true]]);
+
 it('takes a sub-page along when only the member has it open, or the other session ended', function (bool $own): void {
     [$me, $nam] = [elpMember('Chị Hoa'), elpMember('Anh Nam')];
     $page = elpEntry();
