@@ -17,8 +17,9 @@ use Illuminate\Support\Facades\DB;
  *  - description, reporter_email: what the reporter chose to add, both optional. The email is personal
  *    data, kept to ask back when needed. No network address is kept;
  *  - locale: the language the form was read in;
- *  - is_mailed: whether a mail of its own told the platform's staff of it, decided when the row is written.
- *    The others are told in one mail the next morning (abuse-reports:digest);
+ *  - is_mailed: whether a mail of its own to the platform's staff was queued, decided when the row is written.
+ *    The others are told in one mail the next morning (abuse-reports:digest); so is one whose mail then failed
+ *    for good, which is stored again as not mailed, the same but for its id;
  *  - created_at: when it was sent. Reports are kept 12 months (abuse-reports:purge).
  *
  * Platform-wide (list D6 in docs/design.md §17), with NO row-level security although it has a site_id:
@@ -27,8 +28,8 @@ use Illuminate\Support\Facades\DB;
  * reported. Made up for by: only the Signup module names the table (tests/Arch/AbuseReportsTableTest.php),
  * nothing in the admin of a website reads it, and no endpoint takes its id.
  *
- * Indexes: (site_id, created_at) finds the same report sent again a moment ago, counts a website's reports
- * of the day and serves deleting a website (the SET NULL lookup by site_id alone). (created_at) serves the
+ * Indexes: (site_id, created_at) counts a website's reports of the day and serves deleting a website (the
+ * SET NULL lookup by site_id alone). (created_at) serves the
  * daily deletion by age and the morning mail, which reads the days not told yet and drops the mailed rows as it
  * goes. The table is new and empty, so there is nothing to measure yet; these queries run on every report
  * or every day.

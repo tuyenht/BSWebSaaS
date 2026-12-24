@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Signup\Http\Middleware;
 
 use App\Http\Middleware\AddSecurityHeaders;
+use App\Modules\Tenancy\Support\AbuseReportPage;
 use App\Modules\Tenancy\Support\SignupHost;
 use Closure;
 use Illuminate\Contracts\Debug\ExceptionHandler;
@@ -21,7 +22,9 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  *
  * - While sign-up is switched off (config signup.enabled), every address on the host answers "not
  *   found", with no session and no cookie, except the page that reports a free-trial website
- *   (WHILE_CLOSED): those websites go on running, so it stays open, sessions and cookies as ever.
+ *   (REPORT_PAGE): those websites go on running, so it stays open, sessions and cookies as ever.
+ *   That page has a condition of its own, sign-up open or closed (Tenancy\Support\AbuseReportPage):
+ *   while no report could be sent from it, it is "not found" in the same way.
  * - The host serves only the sign-up routes (named `signup.…`). Everything else answers "not
  *   found". No request here has a tenant context, as on the console host; the one place that
  *   resolves a website and reads its plan and state is the same report page, inside
@@ -47,10 +50,14 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  */
 final readonly class GuardSignupHost
 {
-    /** @var list<string> the routes served while sign-up is closed too: named one by one, never by a prefix */
-    private const array WHILE_CLOSED = ['signup.report', 'signup.report.send'];
+    /** @var list<string> the routes that do not depend on sign-up being open: named one by one, never by a prefix */
+    private const array REPORT_PAGE = ['signup.report', 'signup.report.send'];
 
-    public function __construct(private SessionManager $sessions, private AddSecurityHeaders $headers) {}
+    public function __construct(
+        private SessionManager $sessions,
+        private AddSecurityHeaders $headers,
+        private AbuseReportPage $reportPage,
+    ) {}
 
     /** @param  Closure(Request): Response  $next */
     public function handle(Request $request, Closure $next): Response
@@ -60,7 +67,9 @@ final readonly class GuardSignupHost
         }
 
         $route = (string) $request->route()?->getName();
-        $served = config('signup.enabled') === true ? str_starts_with($route, 'signup.') : in_array($route, self::WHILE_CLOSED, true);
+        $served = in_array($route, self::REPORT_PAGE, true)
+            ? $this->reportPage->host() !== null
+            : config('signup.enabled') === true && str_starts_with($route, 'signup.');
         if (! $served) {
             return $this->headers->handle($request, $this->notFound(...));
         }

@@ -11867,7 +11867,7 @@
     "signup.report_mail.code": "举报编号: :code",
     "signup.report_mail.description": "举报人的说明:",
     "signup.report_mail.no_description": "举报人没有填写说明。",
-    "signup.report_mail.last": "这是今天关于此网站的最后一封邮件。之后的举报仍会保存,并在明天早上合并为一封邮件发送。",
+    "signup.report_mail.last": "这是今天关于此网站的最后一封邮件。之后的举报在每日上限内仍会保存,并在明天早上合并为一封邮件发送。",
     "signup.report_digest.subject": "未单独发送邮件的滥用举报: :count 条 (截至 :date)",
     "signup.report_digest.intro": "以下举报已保存,但未单独发送邮件。截至 :date 结束,共 :count 条。",
     "signup.report_digest.website": ":website: 共 :count 条 (:kinds)",

@@ -11,6 +11,7 @@ use App\Modules\Tenancy\Context\ResolvedHost;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Entitlement\TrialRules;
+use App\Modules\Tenancy\Support\AbuseReportPage;
 use App\Modules\Tenancy\Support\SignupHost;
 use App\Modules\Theme\Theming\StorefrontSettings;
 use Carbon\CarbonImmutable;
@@ -29,11 +30,12 @@ final readonly class TrialNotices
         private Entitlement $entitlement,
         private CurrentSite $current,
         private SiteResolver $sites,
+        private AbuseReportPage $reportPage,
     ) {}
 
     /**
      * `line`: the footer line (the platform's name, its address when one is set, and the platform's page to
-     * report this website when it has a sign-up host), or null. `ad`: the ad
+     * report this website when that page is there), or null. `ad`: the ad
      * block's words and link, or null. `adFrom`: the moment the ad block starts showing on a page that does
      * not have it yet, which no kept copy of the page may outlive; null when none is coming.
      *
@@ -64,14 +66,14 @@ final readonly class TrialNotices
 
     /**
      * «Báo lạm dụng»: the page on the sign-up host that reports this website, in the page's language; null
-     * when no such host is set. It is served while sign-up is closed too (GuardSignupHost). The website is
+     * while that page is not there (AbuseReportPage decides, for the page too; sign-up need not be open). The website is
      * named by its primary address, the one its pages are served and kept under, so a kept page never names
      * another website. That address came with this very request (ServeOnPrimaryDomain); only a page drawn off
      * the website's own address asks for it.
      */
     private function reportAddress(): ?string
     {
-        $signup = SignupHost::host();
+        $signup = $this->reportPage->host();
         if ($signup === null) {
             return null;
         }

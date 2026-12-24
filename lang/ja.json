@@ -11867,7 +11867,7 @@
     "signup.report_mail.code": "報告コード: :code",
     "signup.report_mail.description": "報告者の説明:",
     "signup.report_mail.no_description": "報告者の説明はありません。",
-    "signup.report_mail.last": "このウェブサイトに関する本日最後のメールです。以降の報告も保存され、明日の朝に1通のメールでまとめてお知らせします。",
+    "signup.report_mail.last": "このウェブサイトに関する本日最後のメールです。以降の報告も1日の上限まで保存され、明日の朝に1通のメールでまとめてお知らせします。",
     "signup.report_digest.subject": "個別メールのない不正利用の報告: :count 件 (:date まで)",
     "signup.report_digest.intro": "以下の報告は保存されましたが、個別のメールは送信されていません。:date 終了時点の合計: :count 件。",
     "signup.report_digest.website": ":website: :count 件 (:kinds)",

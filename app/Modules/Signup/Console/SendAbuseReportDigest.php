@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Signup\Console;
 
-use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Signup\Models\AbuseReport;
 use App\Modules\Signup\Notifications\AbuseReportDigestNotification;
+use App\Modules\Signup\Support\AbuseReportDigestMark;
 use App\Modules\Signup\Support\AbuseReports;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
@@ -17,14 +17,15 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
 
 /**
- * One mail to the platform's staff about the abuse reports no mail told of (abuse_reports.is_mailed): per
- * website how many of each kind and its newest texts. Nothing to tell, no mail.
+ * One mail to the platform's staff about the abuse reports with no mail of their own (is_mailed false, see
+ * AbuseReports): per website how many of each kind and its newest texts; what does not fit is told as a
+ * number. Nothing to tell, no mail.
  *
- * It tells of whole calendar days of the staff (AbuseReports::startOfToday()), from where the last mail
- * stopped to the end of yesterday. Where it stopped is kept in platform_settings and moves in the same
- * transaction that queues the mail, so a run that is late or was missed leaves no day out, a second run on
- * the same day tells nothing again, and a run that fails (or has no address to write to) is made up for by
- * the next one.
+ * It tells of what is stored up to the end of yesterday on the staff's calendar (AbuseReports::startOfToday()),
+ * from where the last mail stopped (AbuseReportDigestMark). The mark moves in the same transaction that queues
+ * the mail, so a run that is late or was missed leaves no day out and a second run on the same day tells
+ * nothing again. The next run makes up for one that finds another at work, has no address or outbox to write
+ * with, or cannot queue its mail, and for a mail that failed all its tries.
  */
 final class SendAbuseReportDigest extends Command
 {
@@ -34,21 +35,16 @@ final class SendAbuseReportDigest extends Command
     /** The newest texts shown per website; the other reports are counted in one line. */
     public const int TEXTS = 3;
 
-    private const string SETTING = 'abuse_reports';
-
     #[\Override]
     protected $signature = 'abuse-reports:digest';
 
     #[\Override]
     protected $description = 'Mail the staff one summary of the abuse reports that had no mail of their own (only when there are any)';
 
-    public function handle(PlatformSettings $settings): int
+    public function handle(AbuseReports $reports, AbuseReportDigestMark $mark): int
     {
-        $until = AbuseReports::startOfToday();
-
-        $settings->change(self::SETTING, 'digest', function (?array $told) use ($until): ?array {
-            $stopped = Cast::string($told['told_until'] ?? null);
-            $from = $stopped === '' ? null : CarbonImmutable::parse($stopped)->utc();
+        $ran = $mark->move(function (?CarbonImmutable $from) use ($reports): ?CarbonImmutable {
+            $until = AbuseReports::startOfToday();
             if ($from !== null && $from->greaterThanOrEqualTo($until)) {
                 $this->info('Told already.');
 
@@ -57,9 +53,9 @@ final class SendAbuseReportDigest extends Command
 
             $digest = $this->digest($from, $until);
             if ($digest !== null) {
-                $to = AbuseReports::mailbox();
+                $to = $reports->mailbox();
                 if ($to === null) {
-                    Log::warning('The summary of the abuse reports was not mailed: no support address is set.', ['reports' => $digest->reports]);
+                    Log::warning('The summary of the abuse reports was not mailed: the platform has no support address or no outbox set up.', ['reports' => $digest->reports]);
 
                     return null;
                 }
@@ -67,8 +63,11 @@ final class SendAbuseReportDigest extends Command
             }
             $this->info('Told of '.($digest->reports ?? 0).' abuse report(s).');
 
-            return ['told_until' => $until->toIso8601String()];
+            return $until;
         });
+        if (! $ran) {
+            $this->info('Another run is at work.');
+        }
 
         return self::SUCCESS;
     }
@@ -101,7 +100,7 @@ final class SendAbuseReportDigest extends Command
             'texts' => $texts[$website] ?? [],
         ], $shown);
 
-        return new AbuseReportDigestNotification($websites, count($totals), array_sum($totals), $until);
+        return new AbuseReportDigestNotification($websites, count($totals), array_sum($totals), $until, $from);
     }
 
     /**

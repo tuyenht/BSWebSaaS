@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\MailText;
 use App\Modules\Signup\Support\AbuseReportKind;
+use App\Modules\Signup\Support\AbuseReports;
 use Carbon\CarbonImmutable;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
@@ -21,7 +22,8 @@ use Throwable;
 /**
  * One abuse report, whole, to the platform's support mailbox. Sent only through the platform's own
  * outbox and from its own address; with none set up it fails rather than pass as sent. Queued, with a few
- * retries; the queued job is encrypted (it may name the reporter). The report itself is stored already.
+ * retries; the queued job is encrypted (it may name the reporter). The report itself is stored already, and
+ * when every try fails it is kept as one with no mail of its own, for the next morning's mail.
  *
  * What the reporter typed is shown as typed: never a link, a picture or markup of the mail, and never in
  * the subject. Their address, when left, is the Reply-To (as on the other mails to this mailbox), never
@@ -53,6 +55,7 @@ final class AbuseReportNotification extends Notification implements ShouldBeEncr
     {
         // class only, never the message (it may carry SMTP detail); the code finds the stored report
         Log::error('An abuse report is stored but its mail could not be sent.', ['report' => $this->code, 'error' => $e::class]);
+        rescue(fn () => app(AbuseReports::class)->keepAsUnmailed($this->code));
     }
 
     /** @return list<string> */

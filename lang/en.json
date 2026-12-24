@@ -11867,7 +11867,7 @@
     "signup.report_mail.code": "Report code: :code",
     "signup.report_mail.description": "What the reporter wrote:",
     "signup.report_mail.no_description": "The reporter wrote no description.",
-    "signup.report_mail.last": "This is the last mail about this website for today. Later reports are still stored and come in one mail tomorrow morning.",
+    "signup.report_mail.last": "This is the last mail about this website for today. Later reports are still stored, up to the number kept in a day, and come in one mail tomorrow morning.",
     "signup.report_digest.subject": "Abuse reports without a mail of their own: :count (up to :date)",
     "signup.report_digest.intro": "The reports below were stored without a mail of their own. Total up to the end of :date: :count.",
     "signup.report_digest.website": ":website: :count in total (:kinds)",

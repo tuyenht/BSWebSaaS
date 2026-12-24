@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Signup\Support;
 
+use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Signup\Models\AbuseReport;
 use App\Modules\Signup\Notifications\AbuseReportNotification;
@@ -20,15 +21,21 @@ use Illuminate\Support\Str;
 use Throwable;
 
 /**
- * The reports visitors send about a free-trial website («Báo lạm dụng»). A report is stored first, then
- * mailed whole to the platform's support mailbox; whatever happens to the mail, the report is kept.
+ * The reports visitors send about a free-trial website («Báo lạm dụng»). A report is stored first, then a
+ * mail with the whole of it is queued to the platform's support mailbox; whatever happens to the mail, the
+ * report is kept.
  *
  * Limits (config signup.report). Per network address and hour (the same network rule as sign-up), counted
  * in the sign-up store before anything is stored or mailed. Per website and day, counted from the stored
  * rows: so many reports are kept, far more than a website in trouble gets, and so many of them are mailed
- * one by one. Every report kept past the mails says so on its row (is_mailed) and is told in the next
- * morning's one mail (Signup\Console\SendAbuseReportDigest), so none stays unseen. A day is a calendar day
- * of the platform's staff (monitoring.timezone).
+ * one by one. A day is a calendar day of the platform's staff (monitoring.timezone).
+ *
+ * is_mailed on the row: a mail of its own was queued. False when the day had its share of mails, when there is
+ * no address or no outbox to send from, when the queue took no mail, and again once a queued mail failed all
+ * its tries (keepAsUnmailed()). The next morning's one mail tells of all of these
+ * (Signup\Console\SendAbuseReportDigest). What nothing here sees is a mail that is lost without failing: the
+ * process dies between storing the report and queueing its mail, or the queue loses the job. The report is
+ * then found in the table alone.
  *
  * The website's owner never learns that or by whom it was reported: nothing here is written to a website's
  * activity log, notices or tables.
@@ -40,7 +47,7 @@ final readonly class AbuseReports
     /** How often one network may open the page of a report in a minute: each may look a website up. */
     public const int LOOKUPS_PER_MINUTE = 60;
 
-    /** The same report sent again within this many minutes is the one already stored. */
+    /** The same report sent again by the same browser within this many minutes is the one already stored. */
     private const int SAME_MINUTES = 10;
 
     public function __construct(
@@ -48,6 +55,8 @@ final readonly class AbuseReports
         private Tenancy $tenancy,
         private Entitlement $entitlement,
         private PendingSignups $signups,
+        private TenantMailer $mailer,
+        private AbuseReportDigestMark $digest,
     ) {}
 
     /**
@@ -88,46 +97,71 @@ final readonly class AbuseReports
     }
 
     /**
-     * Stores the report and mails it. Call it after the bot check.
+     * Stores the report and mails it. Call it after the bot check. $sender is the session it is sent in: the
+     * same report again from there is a second press, from another one it is another person's report. A
+     * browser that keeps no cookie has a new session on every send, so each of its sends counts.
      *
      * @throws Throwable when the report could not be stored
      */
-    public function send(ReportedWebsite $website, AbuseReportKind $kind, ?string $description, ?string $email, string $locale, string $ip): AbuseReportResult
+    public function send(ReportedWebsite $website, AbuseReportKind $kind, ?string $description, ?string $email, string $locale, string $ip, string $sender): AbuseReportResult
     {
         if ($this->limiter()->hit($this->networkKey($ip), 3600) > $this->limit('per_ip_per_hour', 5)) {
             return AbuseReportResult::NetworkLimit;
         }
 
-        $stored = $this->store($website, $kind, $description, $email, $locale);
+        $mailbox = $this->mailbox();
+        $stored = $this->store($website, $kind, $description, $email, $locale, $sender, $mailbox !== null);
         if ($stored instanceof AbuseReportResult) {
             return $stored;
         }
 
-        ['report' => $report, 'kept' => $kept, 'mailed' => $mailed] = $stored;
+        ['report' => $report, 'kept' => $kept, 'last' => $last, 'mails_ended' => $mailsEnded] = $stored;
         if ($kept === $this->keptPerDay()) {
             Log::warning('A website got as many abuse reports in one day as are kept; no more are taken today.', ['website' => $website->host, 'limit' => $kept]);
         }
-        if (! $report->is_mailed) {
-            // the first of the day without a mail of its own: the next morning's mail tells of them all
-            if ($kept === $mailed + 1) {
-                Log::warning(self::mailbox() === null
-                    ? 'An abuse report was stored but not mailed: no support address is set.'
-                    : 'The abuse reports about a website are stored without a mail of their own for the rest of the day.',
-                    ['website' => $website->host, 'report' => $report->ulid]);
-            }
-        } elseif (! $this->mail($report, $mailed === $this->mailsPerDay())) {
-            rescue(fn () => $this->keepAsUnmailed($report));
+        if ($mailsEnded) {
+            Log::warning($mailbox === null
+                ? 'An abuse report was stored but not mailed: the platform has no support address or no outbox set up.'
+                : 'The abuse reports about a website are stored without a mail of their own for the rest of the day.',
+                ['website' => $website->host, 'report' => $report->ulid]);
+        }
+        if ($report->is_mailed && ! $this->mail($report, (string) $mailbox, $last)) {
+            rescue(fn () => $this->keepAsUnmailed($report->ulid));
         }
 
         return AbuseReportResult::Kept;
     }
 
-    /** Where the staff read about reports: the support mailbox, else the platform's own address; null when neither is set. */
-    public static function mailbox(): ?string
+    /**
+     * Where the staff read about reports: the support mailbox, else the platform's own address. Null when
+     * neither is set, or when the platform has no outbox set up: a mail queued then could only fail.
+     */
+    public function mailbox(): ?string
     {
         $to = trim(Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address')));
 
-        return $to === '' ? null : $to;
+        return $to === '' || ! $this->mailer->canSendWith(null) ? null : $to;
+    }
+
+    /**
+     * No mail of its own told of this report: its mail could not be queued, or failed all its tries. The same
+     * report (code, time and all) is stored again as not mailed, since rows are never updated, and the
+     * morning mail tells of it, going back to its day when it told of that day already. Nothing happens for a
+     * report that is gone or says so already.
+     */
+    public function keepAsUnmailed(string $code): void
+    {
+        DB::transaction(function () use ($code): void {
+            $row = AbuseReport::query()->where('ulid', $code)->where('is_mailed', true)->toBase()->first();
+            if ($row === null || AbuseReport::query()->where('id', $row->id)->toBase()->delete() === 0) {
+                return;
+            }
+            $report = (array) $row;
+            unset($report['id']);
+            AbuseReport::query()->toBase()->insert(['is_mailed' => false] + $report);
+
+            $this->digest->putBack(CarbonImmutable::parse(Cast::string($row->created_at)));
+        });
     }
 
     /** The moment the staff's calendar day began, in UTC as the rows are stored. */
@@ -142,27 +176,24 @@ final readonly class AbuseReports
     }
 
     /**
-     * The stored report, with how many reports about the website today are kept and mailed, itself included;
-     * or why nothing was stored: the same one was, a moment ago (a second press, Back and send again), or the
-     * website has as many as are kept in a day.
+     * The stored report, with how many about the website are kept today, itself included; whether its mail is
+     * the last of the day's share; and whether it is the first one after the day's mails to have none. Or why
+     * nothing was stored: the same sender sent the same one a moment ago (a second press, Back and send
+     * again), or the website has as many as are kept in a day.
      *
-     * @return array{report: AbuseReport, kept: int, mailed: int}|AbuseReportResult
+     * @return array{report: AbuseReport, kept: int, last: bool, mails_ended: bool}|AbuseReportResult
      */
-    private function store(ReportedWebsite $website, AbuseReportKind $kind, ?string $description, ?string $email, string $locale): array|AbuseReportResult
+    private function store(ReportedWebsite $website, AbuseReportKind $kind, ?string $description, ?string $email, string $locale, string $sender, bool $canMail): array|AbuseReportResult
     {
-        return DB::transaction(function () use ($website, $kind, $description, $email, $locale): array|AbuseReportResult {
+        return DB::transaction(function () use ($website, $kind, $description, $email, $locale, $sender, $canMail): array|AbuseReportResult {
             // one website's reports go one at a time: a second press waits here, then finds the first one's
             // row, and the day's counts below are never read by two at once
             DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', [self::lockName($website->siteId)]);
 
-            $same = AbuseReport::query()
-                ->where('site_id', $website->siteId)
-                ->where('created_at', '>', now()->subMinutes(self::SAME_MINUTES))
-                ->where('kind', $kind->value)
-                ->where('description', $description)
-                ->where('reporter_email', $email)
-                ->exists();
-            if ($same) {
+            // the store remembers which row it was; a row that was never committed is no report
+            $same = self::sameKey($sender, $website->siteId, $kind, $description, $email);
+            $code = SignupStore::repository()->get($same);
+            if (is_string($code) && AbuseReport::query()->where('ulid', $code)->exists()) {
                 return AbuseReportResult::Kept;
             }
 
@@ -170,14 +201,18 @@ final readonly class AbuseReports
                 ->where('site_id', $website->siteId)
                 ->where('created_at', '>=', self::startOfToday())
                 ->toBase()
-                ->selectRaw('count(*) as kept, count(*) filter (where is_mailed) as mailed')
+                ->selectRaw('count(*) as kept, count(*) filter (where is_mailed) as mailed, max(ulid) filter (where is_mailed) as last_mailed, max(ulid) filter (where not is_mailed) as last_unmailed')
                 ->first();
             $kept = Cast::int($today->kept ?? 0);
             $mailed = Cast::int($today->mailed ?? 0);
             if ($kept >= $this->keptPerDay()) {
                 return AbuseReportResult::WebsiteLimit;
             }
-            $isMailed = $mailed < $this->mailsPerDay() && self::mailbox() !== null;
+            $isMailed = $canMail && $mailed < $this->mailsPerDay();
+            // codes are in the order of the reports, and a report stored again as not mailed keeps its own: one
+            // that is older than the last mail does not hide that the mails end here
+            $lastUnmailed = Cast::string($today->last_unmailed ?? null);
+            $mailsEnded = ! $isMailed && ($lastUnmailed === '' || strcmp($lastUnmailed, Cast::string($today->last_mailed ?? null)) < 0);
 
             $report = new AbuseReport;
             $report->forceFill([
@@ -191,16 +226,18 @@ final readonly class AbuseReports
                 'is_mailed' => $isMailed,
             ])->save();
 
-            return ['report' => $report, 'kept' => $kept + 1, 'mailed' => $mailed + ($isMailed ? 1 : 0)];
+            SignupStore::repository()->put($same, $report->ulid, self::SAME_MINUTES * 60);
+
+            return ['report' => $report, 'kept' => $kept + 1, 'last' => $isMailed && $mailed + 1 === $this->mailsPerDay(), 'mails_ended' => $mailsEnded];
         });
     }
 
     /** Whether the report's own mail was handed to the queue. Never fails the report: it is stored already. */
-    private function mail(AbuseReport $report, bool $last): bool
+    private function mail(AbuseReport $report, string $mailbox, bool $last): bool
     {
         try {
             // in the platform staff's language, whatever the reporter reads
-            Notification::route('mail', self::mailbox())->notify((new AbuseReportNotification(
+            Notification::route('mail', $mailbox)->notify((new AbuseReportNotification(
                 code: $report->ulid,
                 website: $report->website_host,
                 kind: $report->kind,
@@ -218,21 +255,16 @@ final readonly class AbuseReports
         }
     }
 
-    /** Its mail could not be queued: the same report again, as one no mail told of (rows are never updated). */
-    private function keepAsUnmailed(AbuseReport $report): void
-    {
-        DB::transaction(function () use ($report): void {
-            $row = $report->getAttributes();
-            unset($row['id']);
-            $report->delete();
-            (new AbuseReport)->forceFill(['is_mailed' => false] + $row)->save();
-        });
-    }
-
     /** The lock one website's reports are stored under. */
     public static function lockName(int $siteId): string
     {
         return 'abuse-report:'.$siteId;
+    }
+
+    /** What the sign-up store remembers one sender's report under: a digest, nothing typed is readable there. */
+    public static function sameKey(string $sender, int $siteId, AbuseReportKind $kind, ?string $description, ?string $email): string
+    {
+        return 'signup:report:same:'.hash('sha256', json_encode([$sender, $siteId, $kind->value, $description, $email], JSON_THROW_ON_ERROR));
     }
 
     private function keptPerDay(): int

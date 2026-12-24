@@ -5,6 +5,9 @@ declare(strict_types=1);
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Signup\Console\SendAbuseReportDigest;
 use App\Modules\Signup\Notifications\AbuseReportDigestNotification;
+use App\Modules\Signup\Notifications\AbuseReportNotification;
+use App\Modules\Signup\Support\AbuseReportDigestMark;
+use App\Modules\Signup\Support\AbuseReportKind;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
@@ -18,7 +21,8 @@ use Illuminate\Support\Str;
 
 /*
  * The morning mail about the abuse reports no mail told of: whole calendar days of the staff (Vietnam),
- * each report in exactly one such mail whether the run is on time, late, missed or repeated.
+ * each report in one such mail whether the run is on time, late, missed or repeated, and in the next one when
+ * its mail was given up on.
  */
 
 /** 08:35 on 24/12/2026 in Vietnam; the days told of end at its midnight, 17:00 UTC on the 23rd. */
@@ -29,6 +33,7 @@ beforeEach(function (): void {
     Notification::fake();
     config(['support.mailbox' => 'hotro@platform.test']);
     ardClear();
+    seedPlatformOutbox();
     $this->travelTo(CarbonImmutable::parse(ARD_MORNING));
 });
 
@@ -37,7 +42,7 @@ afterEach(fn () => ardClear());
 function ardClear(): void
 {
     DB::connection('pgsql_admin')->statement('truncate abuse_reports restart identity');
-    DB::connection('pgsql_admin')->table('platform_settings')->where('group_name', 'abuse_reports')->delete();
+    DB::connection('pgsql_admin')->table('platform_settings')->whereIn('group_name', ['abuse_reports', 'email'])->delete();
 }
 
 /** @param  array<string, mixed>  $overrides */
@@ -122,7 +127,63 @@ it('sends nothing when every report had its mail', function (): void {
     expect(ardRun())->toBe([]);
 });
 
-it('keeps them for the next run while there is no address, or while the queue takes no mail', function (): void {
+it('tells of a report whose own mail failed all its tries, also when its day was told already', function (bool $told): void {
+    ardReport('2026-12-23 03:00:00+00:00', ['ulid' => $code = (string) Str::ulid(), 'is_mailed' => true, 'description' => 'Trang giả', 'reporter_email' => 'lan@example.com']);
+    $before = (array) DB::table('abuse_reports')->first();
+    if ($told) {
+        expect(ardRun())->toBe([]);
+    }
+
+    $mail = new AbuseReportNotification($code, 'a.test', AbuseReportKind::Fraud, 'Trang giả', 'lan@example.com', CarbonImmutable::parse('2026-12-23 03:00:00+00:00'), false);
+    $mail->failed(new RuntimeException('outbox down'));
+    $mail->failed(new RuntimeException('outbox down')); // run again by hand, and failed again
+
+    // the same report, as one no mail told of
+    expect(DB::table('abuse_reports')->count())->toBe(1);
+    $after = (array) DB::table('abuse_reports')->first();
+    expect($after['is_mailed'])->toBeFalse()
+        ->and(array_diff_key($after, ['id' => 0, 'is_mailed' => 0]))->toBe(array_diff_key($before, ['id' => 0, 'is_mailed' => 0]));
+
+    $mails = ardRun();
+    expect($mails)->toHaveCount(1)->and($mails[0]->websites[0]['texts'][0]['code'])->toBe($code)
+        ->and(ardRun())->toBe([]);
+})->with(['before the morning mail' => [false], 'after it' => [true]]);
+
+it('tells again of the reports of a morning mail that failed all its tries', function (): void {
+    ardReport('2026-12-22 03:00:00+00:00');
+    $first = ardRun()[0];
+    expect(ardRun())->toBe([]);
+    $first->failed(new RuntimeException('outbox down'));
+    expect(ardRun()[0]->reports)->toBe(1);
+
+    $this->travelTo(CarbonImmutable::parse(ARD_MORNING)->addDay());
+    ardReport('2026-12-24 03:00:00+00:00', ['kind' => 'other']);
+    $second = ardRun()[0];
+    expect($second->reports)->toBe(1);
+    $second->failed(new RuntimeException('outbox down'));
+
+    // only what that mail was about, not what the one before it told
+    $again = ardRun();
+    expect($again)->toHaveCount(1)->and($again[0]->websites[0]['kinds'])->toBe(['other' => 1])
+        ->and(ardRun())->toBe([]);
+});
+
+it('steps aside while another run is at work, the very first one included, and makes up for it next time', function (): void {
+    ardReport('2026-12-23 03:00:00+00:00');
+    $other = DB::connection('pgsql_admin');
+    $other->beginTransaction();
+    try {
+        $other->select('select pg_advisory_xact_lock(hashtextextended(?, 0))', [AbuseReportDigestMark::LOCK]);
+        $this->artisan('abuse-reports:digest')->expectsOutput('Another run is at work.')->assertSuccessful();
+        Notification::assertNothingSent();
+    } finally {
+        $other->rollBack();
+    }
+
+    expect(ardRun())->toHaveCount(1);
+});
+
+it('keeps them for the next run while there is no address or outbox, or while the queue takes no mail', function (): void {
     ardReport('2026-12-23 03:00:00+00:00');
     Log::spy();
     config(['support.mailbox' => '', 'mail.from.address' => '']);
@@ -130,6 +191,10 @@ it('keeps them for the next run while there is no address, or while the queue ta
     Log::shouldHaveReceived('warning')->withArgs(fn (string $message): bool => str_contains($message, 'no support address'))->once();
 
     config(['support.mailbox' => 'hotro@platform.test']);
+    DB::connection('pgsql_admin')->table('platform_settings')->where('group_name', 'email')->delete();
+    expect(ardRun())->toBe([]);
+
+    seedPlatformOutbox();
     Notification::shouldReceive('send')->andThrow(new RuntimeException('queue down'));
     expect(fn () => $this->artisan('abuse-reports:digest')->run())->toThrow(RuntimeException::class, 'queue down');
 

@@ -6,6 +6,7 @@ namespace App\Modules\Signup\Notifications;
 
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Shared\Support\MailText;
+use App\Modules\Signup\Support\AbuseReportDigestMark;
 use App\Modules\Signup\Support\AbuseReportKind;
 use App\Modules\Signup\Support\AbuseReports;
 use Carbon\CarbonImmutable;
@@ -24,7 +25,7 @@ use Throwable;
  * (Signup\Console\SendAbuseReportDigest). The same outbox, queue and encryption as the mail of one report
  * (AbuseReportNotification), and the same care for what reporters typed: shown as typed, cut when long,
  * never a link, a picture or markup, never in the subject. No reporter's address is in it; a report's code
- * finds the stored row.
+ * finds the stored row. When every try fails, the next run tells of the same reports again.
  */
 final class AbuseReportDigestNotification extends Notification implements ShouldBeEncrypted, ShouldQueue
 {
@@ -40,12 +41,14 @@ final class AbuseReportDigestNotification extends Notification implements Should
      * @param  int  $websiteCount  all of them, named or not
      * @param  int  $reports  the reports about all of them
      * @param  CarbonImmutable  $until  the moment the last day told of ended
+     * @param  CarbonImmutable|null  $from  the moment the reports told of start; null = the first one ever
      */
     public function __construct(
         public readonly array $websites,
         public readonly int $websiteCount,
         public readonly int $reports,
         public readonly CarbonImmutable $until,
+        public readonly ?CarbonImmutable $from = null,
     ) {}
 
     /** @return list<int> */
@@ -56,8 +59,9 @@ final class AbuseReportDigestNotification extends Notification implements Should
 
     public function failed(Throwable $e): void
     {
-        // class only, never the message (it may carry SMTP detail); the job stays among the failed ones, to be run again
+        // class only, never the message (it may carry SMTP detail)
         Log::error('The summary of the abuse reports could not be sent.', ['reports' => $this->reports, 'error' => $e::class]);
+        rescue(fn () => app(AbuseReportDigestMark::class)->putBack($this->from));
     }
 
     /** @return list<string> */

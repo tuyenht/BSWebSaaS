@@ -166,6 +166,19 @@ describe('the footer line', function (): void {
         expect(tnGet($this)->getContent())->toContain('class="sf-trl"')->not->toContain('sf-trl__report');
     });
 
+    it('has the report link in production only when the bot check of its page has both keys', function (string $site, string $secret, bool $linked): void {
+        tnOn(tnPlan(true));
+        config(['services.turnstile.site_key' => $site, 'services.turnstile.secret_key' => $secret]);
+        app()->detectEnvironment(fn (): string => 'production');
+        try {
+            $line = app(Tenancy::class)->enter(1, fn (): ?array => app(TrialNotices::class)->forPage()['line']);
+        } finally {
+            app()->detectEnvironment(fn (): string => 'testing');
+        }
+
+        expect($line['name'] ?? null)->toBe('Nền Tảng Thử')->and(($line['report'] ?? null) !== null)->toBe($linked);
+    })->with([['site', 'secret', true], ['site', '', false], ['', 'secret', false], ['', '', false]]);
+
     it('is absent on a paid website', function (): void {
         tnOn(tnPlan(false));
 

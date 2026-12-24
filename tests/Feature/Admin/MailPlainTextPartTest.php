@@ -99,7 +99,7 @@ function mptCases(): array
         }, ['https://a.test/admin/leads/01ABC']],
         'abuse report' => [fn () => new AbuseReportNotification('01JABUSE', 'a.test', AbuseReportKind::Fraud, 'Trang giả mạo', 'lan@anvinh.test', CarbonImmutable::parse('2026-12-24 03:00:00+00:00'), true), ['a.test', 'lan@anvinh.test', '01JABUSE']],
         'abuse reports without a mail' => [fn () => new AbuseReportDigestNotification(
-            [['website' => 'a.test', 'kinds' => ['fraud' => 2], 'texts' => [['code' => '01JABUSE', 'kind' => 'fraud', 'sent_at' => '2026-12-24T03:00:00+00:00', 'text' => 'Trang **giả** mạo https://a.test/x']]]],
+            [['website' => 'a.test', 'kinds' => ['fraud' => 2], 'texts' => [['code' => '01JABUSE', 'kind' => 'fraud', 'sent_at' => '2026-12-24T03:00:00+00:00', 'text' => 'Trang giả mạo https://a.test/x']]]],
             3, 7, CarbonImmutable::parse('2026-12-24 17:00:00+00:00'),
         ), ['a.test', '01JABUSE', 'https://a.test/x']],
         'signup code' => [fn () => new SignupCodeNotification('Lan', '482913', 10), []],

@@ -11867,7 +11867,7 @@
     "signup.report_mail.code": "Mã báo cáo: :code",
     "signup.report_mail.description": "Mô tả của người báo:",
     "signup.report_mail.no_description": "Người báo không viết mô tả.",
-    "signup.report_mail.last": "Đây là thư cuối trong hôm nay về website này. Các báo cáo sau vẫn được lưu và gộp vào một thư sáng mai.",
+    "signup.report_mail.last": "Đây là thư cuối trong hôm nay về website này. Các báo cáo sau vẫn được lưu, đến mức tối đa của một ngày, và gộp vào một thư sáng mai.",
     "signup.report_digest.subject": "Báo lạm dụng chưa có thư riêng: :count (đến hết :date)",
     "signup.report_digest.intro": "Các báo cáo dưới đây đã được lưu nhưng chưa có thư riêng. Tổng cộng đến hết ngày :date: :count.",
     "signup.report_digest.website": ":website: :count báo cáo (:kinds)",

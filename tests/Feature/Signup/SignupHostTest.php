@@ -60,6 +60,22 @@ it('serves only the page that reports a website while sign-up is switched off, a
     expect($served)->toEqualCanonicalizing(['signup.report', 'signup.report.send'])->and($names)->toBeGreaterThan(8);
 });
 
+it('answers not found with no cookie on the page that reports a website while its bot check has no keys', function (bool $open): void {
+    config(['signup.enabled' => $open, 'services.turnstile.site_key' => '', 'services.turnstile.secret_key' => '']);
+    app()->detectEnvironment(fn (): string => 'production');
+    try {
+        $page = $this->get('https://signup.test/bao-lam-dung?website=a.test');
+        $post = $this->post('https://signup.test/bao-lam-dung?website=a.test');
+    } finally {
+        app()->detectEnvironment(fn (): string => 'testing');
+    }
+
+    foreach ([$page, $post] as $response) {
+        $response->assertNotFound();
+        expect(signupCookies($response->baseResponse))->toBe([]);
+    }
+})->with(['sign-up open' => [true], 'sign-up closed' => [false]]);
+
 it('serves the sign-up page once sign-up is switched on', function (): void {
     config(['signup.enabled' => true]);
 

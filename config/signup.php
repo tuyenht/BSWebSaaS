@@ -7,7 +7,8 @@
 |
 | enabled — the one switch that opens sign-up on the host set in tenancy.signup_host. Off by
 | default: every sign-up address answers "not found" until it is turned on. The page that reports a
-| free-trial website is not part of it: it is served whenever the host is set.
+| free-trial website is not part of it: it is served whenever the host is set and its bot check can be
+| passed (services.turnstile has its keys); without them no website links to it either.
 |
 | store — the cache store that holds a sign-up waiting for its email code and the sign-up
 | throttles. It must be shared by every worker and must not evict entries early; blank = the
@@ -31,8 +32,8 @@
 | report — the limits of the abuse reports about free-trial websites: how many reports one network address
 | may send in an hour; how many reports about one website are kept in a day (high on purpose, it only
 | stops a flood); and how many of them are mailed one by one to the support mailbox (support.mailbox) in a day:
-| the others are told in one mail the next morning (abuse-reports:digest). A day is a calendar day in
-| monitoring.timezone.
+| the others, and those whose mail failed, are told in one mail the next morning (abuse-reports:digest).
+| A day is a calendar day in monitoring.timezone.
 |
 | posts_per_ip_per_minute — how many sign-up form posts (any step) one network address may send in a
 | minute, counted before the bot check: what keeps a flood off Cloudflare and off the code checks.

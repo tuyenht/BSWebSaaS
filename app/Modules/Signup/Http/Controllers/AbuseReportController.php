@@ -23,7 +23,8 @@ use Throwable;
 
 /**
  * «Báo lạm dụng» on the sign-up host (sign-up board, section 6): the page a free-trial website's footer
- * line leads to, where anyone can report that website, while sign-up is open or closed. A plain form, post → redirect → get, that works
+ * line leads to, where anyone can report that website, while sign-up is open or closed (when the page and
+ * that link are there: Tenancy\Support\AbuseReportPage). A plain form, post → redirect → get, that works
  * with no script apart from the bot check. The website and the page's language are in the address
  * (?website=host&lang=code) and nowhere else; the host is looked up on every request, and any that has no
  * such link of its own is answered "not found".
@@ -122,6 +123,7 @@ final readonly class AbuseReportController
                 $typed['email'] === null ? null : EmailAddress::normalize($typed['email']),
                 app()->getLocale(),
                 $ip,
+                $request->session()->getId(),
             );
         } catch (Throwable $e) {
             report($e);

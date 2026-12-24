@@ -9,6 +9,7 @@ use App\Modules\Signup\Support\AbuseReportKind;
 use App\Modules\Signup\Support\AbuseReportResult;
 use App\Modules\Signup\Support\AbuseReports;
 use App\Modules\Signup\Support\ReportedWebsite;
+use App\Modules\Signup\Support\SignupStore;
 use App\Modules\Tenancy\Support\SignupHost;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Scheduling\Event;
@@ -49,6 +50,7 @@ beforeEach(function (): void {
     ]);
     $admin = DB::connection('pgsql_admin');
     $admin->statement('truncate abuse_reports restart identity');
+    seedPlatformOutbox();
     $plan = $admin->table('plans')->insertGetId([
         'key' => 'ar-trial', 'name' => 'Dùng thử', 'is_active' => true, 'is_free' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now(),
     ]);
@@ -60,7 +62,9 @@ beforeEach(function (): void {
 
 afterEach(function (): void {
     DB::connection('pgsql_admin')->statement('truncate abuse_reports, tenant_history restart identity cascade');
+    DB::connection('pgsql_admin')->table('platform_settings')->where('group_name', 'email')->delete();
     deleteAllPlans();
+    app()->detectEnvironment(fn (): string => 'testing');
 });
 
 /** A request on the sign-up host that keeps its session, as a browser does. */
@@ -238,6 +242,44 @@ describe('a report', function (): void {
         Notification::assertSentOnDemandTimes(AbuseReportNotification::class, 3);
     });
 
+    it('from another person is another report, however much alike the two are', function (): void {
+        $bare = ['description' => '', 'email' => ''];
+        arReport($bare);
+        $GLOBALS['arSession'] = null; // another browser, on the same network
+        arReport($bare);
+        arReport($bare); // pressed twice there
+        arPage()->assertSee('Đã nhận báo cáo');
+
+        expect(arCount())->toBe(2);
+        Notification::assertSentOnDemandTimes(AbuseReportNotification::class, 2);
+    });
+
+    it('is stored on every send of a browser that keeps no cookie', function (): void {
+        arReport()->assertSessionHasNoErrors();
+        $GLOBALS['arSession'] = null;
+        arReport()->assertSessionHasNoErrors();
+
+        expect(arCount())->toBe(2);
+    });
+
+    it('is about one website and one problem: the same words about another are not a repeat', function (): void {
+        $key = fn (string $sender, int $site, AbuseReportKind $kind, ?string $text, ?string $email): string => AbuseReports::sameKey($sender, $site, $kind, $text, $email);
+        $keys = [
+            $key('s1', 1, AbuseReportKind::Fraud, 'x', null), $key('s2', 1, AbuseReportKind::Fraud, 'x', null),
+            $key('s1', 2, AbuseReportKind::Fraud, 'x', null), $key('s1', 1, AbuseReportKind::Other, 'x', null),
+            $key('s1', 1, AbuseReportKind::Fraud, null, 'x'), $key('s1', 1, AbuseReportKind::Fraud, null, null),
+        ];
+
+        expect(array_unique($keys))->toHaveCount(6)->and($key('s1', 1, AbuseReportKind::Fraud, 'x', null))->toBe($keys[0]);
+    });
+
+    it('whose first send was never stored is taken when it is sent again', function (): void {
+        SignupStore::repository()->put(AbuseReports::sameKey('browser', 1, AbuseReportKind::Other, 'một', null), (string) Str::ulid(), 600);
+
+        app(AbuseReports::class)->send(new ReportedWebsite(1, 'a.test', 'https://a.test/'), AbuseReportKind::Other, 'một', null, 'vi', '203.0.113.7', 'browser');
+        expect(arCount())->toBe(1);
+    });
+
     it('tells the website nothing', function (): void {
         $notices = DB::connection('pgsql_admin')->table('site_notifications')->count();
         $log = DB::connection('pgsql_admin')->table('audit_logs')->count();
@@ -267,7 +309,7 @@ describe('limits', function (): void {
     it('counts the network’s share again when the report is stored, for posts sent at once', function (): void {
         config(['signup.report.per_ip_per_hour' => 2]);
         $send = fn (string $text): AbuseReportResult => app(AbuseReports::class)
-            ->send(new ReportedWebsite(1, 'a.test', 'https://a.test/'), AbuseReportKind::Other, $text, null, 'vi', '203.0.113.7');
+            ->send(new ReportedWebsite(1, 'a.test', 'https://a.test/'), AbuseReportKind::Other, $text, null, 'vi', '203.0.113.7', 'browser');
 
         // each of the three had been told it may send
         expect([$send('một'), $send('hai'), $send('ba')])->toBe([AbuseReportResult::Kept, AbuseReportResult::Kept, AbuseReportResult::NetworkLimit])
@@ -312,6 +354,22 @@ describe('limits', function (): void {
         Notification::assertSentOnDemand(AbuseReportNotification::class, fn (AbuseReportNotification $mail): bool => ! $mail->last && $mail->description === 'Lần 5');
     });
 
+    it('says that the day’s mails ended, though an earlier report of the day lost its own', function (): void {
+        config(['signup.report.mails_per_website_per_day' => 2]);
+        Log::spy();
+        arReport(['description' => 'Lần 1']);
+        app(AbuseReports::class)->keepAsUnmailed((string) DB::table('abuse_reports')->value('ulid'));
+        foreach ([2, 3, 4, 5] as $n) {
+            arReport(['description' => 'Lần '.$n]);
+        }
+
+        expect(DB::table('abuse_reports')->orderBy('ulid')->pluck('is_mailed', 'description')->all())
+            ->toBe(['Lần 1' => false, 'Lần 2' => true, 'Lần 3' => true, 'Lần 4' => false, 'Lần 5' => false]);
+        Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context): bool => str_contains($message, 'without a mail of their own')
+            && $context['report'] === DB::table('abuse_reports')->where('description', 'Lần 4')->value('ulid'))->once();
+        Log::shouldHaveReceived('warning')->once();
+    });
+
     it('counts the form posts of a network a minute with the sign-up ones, and keeps what was typed', function (): void {
         config(['signup.posts_per_ip_per_minute' => 1]);
         arReport();
@@ -351,6 +409,25 @@ describe('the bot check', function (): void {
         expect(arCount())->toBe(1);
     });
 
+    it('without its keys closes the page, stores nothing, and is logged once a day', function (string $missing): void {
+        config(['services.turnstile.'.$missing => '']);
+        app()->detectEnvironment(fn (): string => 'production');
+        Log::spy();
+        $logged = fn (int $times) => Log::shouldHaveReceived('warning')->withArgs(fn (string $message): bool => str_contains($message, 'the bot check has no keys'))->times($times);
+
+        arSend('GET', '?website=a.test')->assertNotFound()->assertCookieMissing(SignupHost::SESSION_COOKIE);
+        arReport()->assertNotFound();
+        expect(arCount())->toBe(0);
+        $logged(1);
+
+        $this->travel(25)->hours();
+        arSend('GET', '?website=a.test')->assertNotFound();
+        $logged(2);
+
+        config(['services.turnstile.'.$missing => 'set']);
+        arSend('GET', '?website=a.test')->assertOk();
+    })->with(['site_key', 'secret_key']);
+
     it('asks Cloudflare nothing for a network over its limit', function (): void {
         Http::fake(['*' => Http::response(['success' => true, 'hostname' => 'signup.test'])]);
         config(['signup.report.per_ip_per_hour' => 1]);
@@ -362,17 +439,19 @@ describe('the bot check', function (): void {
 });
 
 describe('the mail', function (): void {
-    it('is not needed for the report to be kept', function (): void {
+    it('is not needed for the report to be kept', function (bool $address): void {
         Log::spy();
-        config(['support.mailbox' => '', 'mail.from.address' => '']);
+        $address
+            ? DB::connection('pgsql_admin')->table('platform_settings')->where('group_name', 'email')->delete()
+            : config(['support.mailbox' => '', 'mail.from.address' => '']);
         arReport()->assertSessionHasNoErrors();
         arReport(['kind' => 'other']);
 
         expect(DB::table('abuse_reports')->pluck('is_mailed')->all())->toBe([false, false]);
         Notification::assertNothingSent();
-        Log::shouldHaveReceived('warning')->withArgs(fn (string $message): bool => str_contains($message, 'abuse report'))->once();
+        Log::shouldHaveReceived('warning')->withArgs(fn (string $message): bool => str_contains($message, 'no support address or no outbox'))->once();
         arPage()->assertSee('Đã nhận báo cáo');
-    });
+    })->with(['no address' => [false], 'an address but no outbox' => [true]]);
 
     it('failing to be queued loses nothing', function (): void {
         Exceptions::fake();
@@ -417,7 +496,7 @@ describe('the mail', function (): void {
             ->and($message->from)->toBe([])
             ->and($message->replyTo)->toBe([['lan@example.com', null]])
             ->and($html)->toContain('[bấm đây](https://evil.example)')->toContain('&lt;img src=x&gt; **đậm**')->toContain('# To')
-            ->toContain('lan@example.com')->toContain('01ABUSECODE')->toContain('10:00 24/12/2026')->toContain('Đây là thư cuối trong hôm nay về website này.')
+            ->toContain('lan@example.com')->toContain('01ABUSECODE')->toContain('10:00 24/12/2026')->toContain('Đây là thư cuối trong hôm nay về website này.')->toContain('đến mức tối đa của một ngày')
             ->not->toContain('href="https://evil.example"')->not->toContain('<img src=x')->not->toContain('<strong>đậm')
             ->and((new AbuseReportNotification('01X', 'a.test', AbuseReportKind::Other, null, null, CarbonImmutable::now(), false))->toMail(new AnonymousNotifiable)->replyTo)->toBe([]);
     });
