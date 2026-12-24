@@ -446,7 +446,8 @@ final readonly class EmailChangeReversals
 
     /**
      * $work in its own savepoint, so a failed statement or a lock conflict there does not undo the rest;
-     * null when it fails (reported).
+     * null when it fails (reported). Whatever fails: a number for the record is never worth leaving the
+     * account with whoever changed its email, and the way out of the savepoint puts the website back.
      *
      * @template T
      *
