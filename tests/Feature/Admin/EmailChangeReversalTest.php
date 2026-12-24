@@ -23,7 +23,6 @@ use Carbon\CarbonImmutable;
 use Illuminate\Auth\Passwords\PasswordBroker;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\DeadlockException;
-use Illuminate\Database\QueryException;
 use Illuminate\Encryption\Encrypter;
 use Illuminate\Hashing\HashManager;
 use Illuminate\Mail\Events\MessageSending;
@@ -591,7 +590,7 @@ it('takes nothing back when the connection is lost on the way', function (string
     $before = $user->fresh()->only(['email', 'password']);
     $met = connectionLostOnce('insert into "audit_logs"', [$lostAt]);
 
-    expect(fn () => erReversals()->use($token))->toThrow(QueryException::class)
+    expect(fn () => erReversals()->use($token))->toThrow(PDOException::class)
         ->and($met())->toBeTrue()
         ->and($user->fresh()->only(['email', 'password']))->toBe($before)
         // nor is the end of the other support session on record

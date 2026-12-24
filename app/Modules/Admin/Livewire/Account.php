@@ -35,6 +35,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ConcurrencyError;
+use App\Modules\Shared\Support\OpenTransaction;
 use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteDirectory;
@@ -532,9 +533,11 @@ final class Account extends Component
         $this->writable();
         $user = $this->member();
 
+        $open = OpenTransaction::now();
         try {
             $ended = app(SignedInDevices::class)->signOutOthers($user, session()->getId());
         } catch (Throwable $e) {
+            $open->goneThrows($e);
             // a lock conflict too: the support sessions that did end keep their end row
             report($e);
             $this->notify(__('admin.account.ses_failed'), 'error');
@@ -1562,10 +1565,12 @@ final class Account extends Component
 
         // Unlike a password change nothing else signs those devices out, so a failure is said out loud.
         // A failed statement or a lock conflict there undoes that device's own savepoint alone, and the
-        // request's transaction still commits the change.
+        // request's transaction still commits the change; without that transaction nothing was changed.
+        $open = OpenTransaction::now();
         try {
             $others = app(SignedInDevices::class)->signOutOthers($user, session()->getId())['members'];
         } catch (Throwable $e) {
+            $open->goneThrows($e);
             report($e);
             $others = null;
         }
@@ -1914,14 +1919,17 @@ final class Account extends Component
 
     /**
      * Sign the other devices out for a password change, in the transaction that makes it. A failure
-     * here only loses the count: rotating the hash still signs those sessions out.
+     * here only loses the count: rotating the hash still signs those sessions out. One that took the
+     * transaction with it is thrown on: the new password would be saved without the lock on the row.
      */
     private function signOutOthersQuietly(User $user): int
     {
+        $open = OpenTransaction::now();
         try {
             // a failed statement or a lock conflict there undoes its own savepoint alone, never the password change
             return app(SignedInDevices::class)->signOutOthers($user, session()->getId())['members'];
         } catch (Throwable $e) {
+            $open->goneThrows($e);
             report($e);
 
             return 0;

@@ -280,10 +280,10 @@ it('tells the owner of a transaction that it went with the connection, and nobod
 
     if ($inside) {
         // what came after would be saved on its own, though all before it is undone
-        expect(fn () => DB::transaction($write))->toThrow(QueryException::class);
+        expect(fn () => DB::transaction($write))->toThrow(PDOException::class);
     } else {
         $write();
-        Exceptions::assertReported(QueryException::class);
+        Exceptions::assertReportedCount(1);
     }
 
     expect($met())->toBeTrue()->and($came)->toBe(! $inside)

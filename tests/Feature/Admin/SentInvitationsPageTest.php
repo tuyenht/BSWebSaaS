@@ -21,7 +21,6 @@ use App\Modules\Tenancy\Context\TenantContextMismatch;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Carbon\CarbonInterface;
 use Illuminate\Database\DeadlockException;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
@@ -917,7 +916,7 @@ it('takes nothing back when the connection is lost while the accepted invitation
     $met = connectionLostOnce($count);
 
     // going on would save the rest statement by statement, and say the account is back
-    expect(fn () => app(EmailChangeReversals::class)->use($token))->toThrow(QueryException::class)
+    expect(fn () => app(EmailChangeReversals::class)->use($token))->toThrow(PDOException::class)
         ->and($met())->toBeTrue()
         ->and($user->fresh()->only(['email', 'password']))->toBe($before)
         ->and(AuditLog::query()->where('action', 'identity.email.reversed')->exists())->toBeFalse()

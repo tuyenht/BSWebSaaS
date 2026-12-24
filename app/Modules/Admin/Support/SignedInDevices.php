@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Support;
 
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\OpenTransaction;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
 use SessionHandlerInterface;
@@ -299,8 +300,9 @@ final readonly class SignedInDevices
      * never includes a support session).
      *
      * One that fails keeps none of the others: all are tried, those signed in under an older password too,
-     * and the first failure is thrown at the end. A caller that carries on after it must not put the whole
-     * call in a savepoint: that would undo the end rows of support sessions that are over.
+     * and the first failure is thrown at the end; at once when the caller's transaction went with it. A caller
+     * that carries on after it must not put the whole call in a savepoint: that would undo the end rows of
+     * support sessions that are over.
      *
      * @return array{members: int, support: int}
      */
@@ -308,7 +310,7 @@ final readonly class SignedInDevices
     {
         $currentKey = self::keyOf($currentSessionId);
         $ended = ['members' => 0, 'support' => 0];
-        $level = DB::transactionLevel();
+        $open = OpenTransaction::now();
         foreach ($this->entries($user, $currentKey, null, $failure) as $key => $entry) {
             if ($key === $currentKey) {
                 continue;
@@ -317,12 +319,9 @@ final readonly class SignedInDevices
                 $this->end($user, $key, $entry);
                 $ended[$entry['kind'] === self::KIND_SUPPORT ? 'support' : 'members']++;
             } catch (Throwable $e) {
+                // an end row written after that would be saved for a change that is undone
+                $open->goneThrows($e);
                 $failure ??= $e;
-                if (DB::transactionLevel() < $level) {
-                    // the caller's transaction went with the connection: an end row written now would be
-                    // saved for a change that is undone
-                    break;
-                }
             }
         }
         if ($failure !== null) {

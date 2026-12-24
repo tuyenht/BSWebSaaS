@@ -14,6 +14,7 @@ use App\Modules\Rbac\Actions\WithdrawSentPlatformInvitations;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\OpenTransaction;
 use Carbon\CarbonInterface;
 use Closure;
 use Illuminate\Auth\Passwords\PasswordBroker;
@@ -430,16 +431,16 @@ final readonly class EmailChangeReversals
     /**
      * End every session the device index knows, the asking browser's own included. How many of the
      * member's devices that was; null when the index could not be read, or when one of them failed and the
-     * rest ended (reported). Thrown on when the caller's own transaction went with it (unlessTransactionGone()).
+     * rest ended (reported). Thrown on when the caller's own transaction went with it (OpenTransaction).
      */
     private function endSessions(User $user): ?int
     {
-        $level = DB::transactionLevel();
+        $open = OpenTransaction::now();
         try {
             // a failed statement or a lock conflict there undoes its own savepoint alone
             return $this->devices->signOutOthers($user, '')['members'];
         } catch (Throwable $e) {
-            self::unlessTransactionGone($level, $e);
+            $open->goneThrows($e);
             report($e);
 
             return null;
@@ -460,25 +461,14 @@ final readonly class EmailChangeReversals
      */
     private function quietly(Closure $work): mixed
     {
-        $level = DB::transactionLevel();
+        $open = OpenTransaction::now();
         try {
             return DB::transaction($work);
         } catch (Throwable $e) {
-            self::unlessTransactionGone($level, $e);
+            $open->goneThrows($e);
             report($e);
 
             return null;
-        }
-    }
-
-    /**
-     * Throws $e on when the transaction that was open at $level went with it: the connection was lost, so
-     * all that was changed is undone, and each statement after it would be saved on its own.
-     */
-    private static function unlessTransactionGone(int $level, Throwable $e): void
-    {
-        if (DB::transactionLevel() < $level) {
-            throw $e;
         }
     }
 
