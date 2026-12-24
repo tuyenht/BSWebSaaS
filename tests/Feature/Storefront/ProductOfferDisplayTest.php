@@ -2,7 +2,10 @@
 
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\CatalogMode;
+use App\Modules\Catalog\Support\ContactPageSetting;
 use App\Modules\Catalog\Support\ProductIndexLink;
+use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Routing\RouteSync;
@@ -287,6 +290,11 @@ it('prints the second language\'s own button words on that language\'s page', fu
         $product = Product::query()->where('sku', 'KH-001')->firstOrFail();
         $product->translations()->create(['locale' => 'en', 'name' => 'Mould in stock', 'slug' => 'mould-in']);
         app(RouteSync::class)->syncProduct($product->id, null, 'en', 'mould-in');
+        // the button leads to the contact page, so that page has an address in the language too
+        $setting = SiteSetting::query()->where('group_name', ContactPageSetting::GROUP)->where('key', ContactPageSetting::KEY)->firstOrFail();
+        $contact = Entry::query()->where('ulid', ContactPageSetting::ulid($setting->value))->firstOrFail();
+        $contact->translations()->create(['locale' => 'en', 'title' => 'Contact', 'slug' => 'contact', 'status' => 'published', 'body' => ['blocks' => []]]);
+        SiteRoute::query()->create(['locale' => 'en', 'path' => '/contact', 'entry_id' => $contact->id]);
     });
     offerSettings($site, null, ['contact_label' => ['vi' => 'Hỏi giá', 'en' => 'Ask us']]);
 

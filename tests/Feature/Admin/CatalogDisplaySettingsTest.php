@@ -123,7 +123,7 @@ it('puts everything back with the section\'s reset, and undoes it', function ():
 it('keeps the button words of a language that is turned off when the page is saved', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         displayPage()->set('contactLabel.en', 'Ask us')->call('save')->assertHasNoErrors();
-        SiteLocale::query()->where('locale', 'en')->update(['enabled' => false]);
+        SiteLocale::query()->where('locale', 'en')->update(['enabled' => false, 'is_public' => false]);
     });
     app()->forgetScopedInstances();
 
