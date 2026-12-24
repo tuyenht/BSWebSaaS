@@ -14,6 +14,7 @@ use App\Modules\Cms\Support\EntryDraftApplier;
 use App\Modules\Cms\Support\EntryDraftAudit;
 use App\Modules\Cms\Support\EntryNotifier;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use App\Modules\Workflow\Models\Workflow;
@@ -83,6 +84,7 @@ final readonly class ApplyEntryDraftTransition
                 if ($entry->status !== 'published' || $entry->trashed()) {
                     throw new EntryDraftRejectedException('not_live');
                 }
+                app(SectionWrites::class)->guard($entry);
 
                 $change = EntryDraft::query()->where('entry_id', $entry->id)->first();
                 if ($change === null || ! hash_equals($change->version(), $seenVersion)) {

@@ -6,6 +6,7 @@ namespace App\Modules\Cms\Actions;
 
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -56,6 +57,7 @@ final readonly class SaveEntrySeo
             if (! Gate::forUser($actor)->allows('update', $locked)) {
                 throw new AuthorizationException(__('entries.err_update_forbidden'));
             }
+            app(SectionWrites::class)->guard($locked);
             if ($locked->approvedForLater()) {
                 return self::APPROVED_LATER;
             }

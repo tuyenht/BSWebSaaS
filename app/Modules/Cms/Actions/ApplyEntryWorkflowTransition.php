@@ -14,6 +14,7 @@ use App\Modules\Cms\Support\EntryNotifier;
 use App\Modules\Cms\Support\EntryStatusAudit;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\LegalDocumentPublication;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use App\Modules\Workflow\Services\WorkflowEngine;
@@ -87,6 +88,7 @@ final readonly class ApplyEntryWorkflowTransition
             Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->firstOrFail();
             $entry->refresh();
             $wasLive = $entry->status === 'published';
+            $wasDue = $wasLive || $entry->status === 'scheduled';
             $onTime = $entry->status === 'scheduled' && $entry->scheduled_by === $actor->id
                 && $entry->published_at instanceof DateTimeInterface && $entry->published_at <= now();
 
@@ -108,6 +110,10 @@ final readonly class ApplyEntryWorkflowTransition
             $destination = $this->engine->apply(
                 $workflow, $transitionKey, $fromState, $actor, $entry->id, $locale, $note, $assignTo,
             );
+            // a section the plan does not give: only a move that takes the post off the website, or off its schedule
+            if ($destination->is_published || ! $wasDue) {
+                app(SectionWrites::class)->guard($entry);
+            }
             // not live past its end time (the move and its trail row roll back with the refusal)
             if ($destination->is_published) {
                 ExpiredContentException::guard($entry->expires_at);

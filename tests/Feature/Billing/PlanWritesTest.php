@@ -89,6 +89,9 @@ afterEach(function (): void {
 
 const PLW_PAGES = 3;
 
+/** A plan with every content section, for a website whose sections are not what is asked. */
+const PLW_SECTIONS = ['sections.news' => true, 'sections.services' => true, 'sections.projects' => true, 'sections.jobs' => true, 'sections.documents' => true];
+
 /** @return mixed what $run answers inside website $site, as one new request reads its plan */
 function plwIn(int $site, Closure $run): mixed
 {
@@ -553,6 +556,42 @@ describe('the number of pages', function (): void {
         });
     });
 
+    it('sees a legal text past the free ones even when the number of pages is 0', function (): void {
+        app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create(['feature_key' => 'site.pages_max', 'value' => 0]));
+        plwIn(1, function (): void {
+            $legal = array_map(fn (): Entry => plwPage(PageKind::Legal), range(1, PageCap::LEGAL_FREE));
+            expect(app(PageCap::class)->refusalOfKind($legal[0], null))->toBe(plwPagesFull(0));
+            // eleven: one of them counts already, and keeps its place as another kind
+            plwPage(PageKind::Legal);
+            expect(app(PageCap::class)->refusalOfKind($legal[0], null))->toBeNull()
+                ->and(app(PageCap::class)->staysLegal($legal[0], null))->toBeFalse()
+                ->and(app(PageCap::class)->refusal())->toBe(plwPagesFull(0));
+        });
+    });
+
+    it('lets the Home page and the contact page take another label at the number, counted in one statement', function (): void {
+        plwIn(1, function (): void {
+            $home = plwPage(PageKind::Legal);
+            DB::table('routes')->insert(['site_id' => 1, 'locale' => 'vi', 'path' => '/', 'entry_id' => $home->id, 'created_at' => now(), 'updated_at' => now()]);
+            $contact = plwPage(PageKind::Legal);
+            SiteSetting::query()->create(['group_name' => 'catalog', 'key' => 'contact_page', 'value' => ['entry' => $contact->ulid]]);
+            $text = plwPage(PageKind::Legal);
+            foreach (range(1, PLW_PAGES) as $n) {
+                plwPage();
+            }
+            $cap = app(PageCap::class);
+            expect($cap->refusalOfKind($text, null))->toBe(plwPagesFull());
+            $asked = [];
+            DB::listen(function ($query) use (&$asked): void {
+                $asked[] = $query->sql;
+            });
+            expect($cap->refusalOfKind($home, PageKind::Home))->toBeNull()
+                ->and($cap->refusalOfKind($contact, PageKind::Contact))->toBeNull()
+                ->and($cap->staysLegal($home, null))->toBeFalse()
+                ->and(array_filter($asked, static fn (string $sql): bool => str_contains($sql, 'count(*)')))->toHaveCount(3);
+        });
+    });
+
     it('still takes a new post and a new legal text at the number, and saves the pages it has', function (): void {
         $member = plwMember();
         plwIn(1, function () use ($member): void {
@@ -661,8 +700,8 @@ describe('a content pack', function (): void {
 
     afterEach(fn () => ContentPacks::cleanup());
 
-    it('is refused whole, in the plan\'s words, when it adds a page or a product the plan does not take', function (array $grants, Closure $words): void {
-        plwPlan($this->packSite, $grants);
+    it('is refused whole, in the plan\'s words, when it adds a page, a product or a post the plan does not take', function (array $grants, Closure $words): void {
+        plwPlan($this->packSite, $grants + PLW_SECTIONS);
         $stored = static fn (): array => array_map(
             static fn (string $table): array => DB::connection('pgsql_admin')->table($table)->orderBy('id')->get()->map(static fn (object $row): array => (array) $row)->all(),
             ['entries', 'entry_translations', 'products', 'product_translations', 'taxonomies', 'routes', 'site_settings'],
@@ -681,10 +720,11 @@ describe('a content pack', function (): void {
     })->with([
         'a page past the number' => [['module.catalog' => true, 'site.pages_max' => 1], fn (): string => plwPagesFull(1)],
         'a product' => [['module.catalog' => false, 'site.pages_max' => FeatureRegistry::LIMIT_MAX], fn (): string => __('catalog.err_plan_read_only')],
+        'a post in a section' => [['module.catalog' => true, 'site.pages_max' => FeatureRegistry::LIMIT_MAX, 'sections.news' => false], fn (): string => __('entries.err_plan_section_read_only', ['section' => 'Tin tức'])],
     ]);
 
-    it('loads in a plan that takes both', function (): void {
-        plwPlan($this->packSite, ['module.catalog' => true, 'site.pages_max' => FeatureRegistry::LIMIT_MAX]);
+    it('loads in a plan that takes them all', function (): void {
+        plwPlan($this->packSite, ['module.catalog' => true, 'site.pages_max' => FeatureRegistry::LIMIT_MAX] + PLW_SECTIONS);
         app()->forgetScopedInstances();
 
         [$exit, $output] = ContentPacks::load();
