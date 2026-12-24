@@ -108,6 +108,7 @@ use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Exceptions\ModuleNotEnabled;
 use App\Modules\Tenancy\Http\Middleware\SetCurrentSite;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\Plan;
@@ -2056,6 +2057,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         ->prefix('admin/_preview-fault')->group(function (): void {
             Route::get('/boom', fn () => throw new RuntimeException('preview fault'));
             Route::get('/busy', fn () => throw new ThrottleRequestsException('Too Many Attempts.', null, ['Retry-After' => 30]));
+            Route::get('/locked', fn () => throw new ModuleNotEnabled('catalog'));
         });
     $viewer = User::factory()->create(['name' => 'Lê Văn Xem']);
     app(Tenancy::class)->enter(1, fn () => grantRole($viewer, 'media-viewer', ['media.view']));
@@ -2070,6 +2072,20 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $html = $this->actingAs($who)->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertStatus($status)->getContent();
         expect($html)->toContain('data-te-page=');
         file_put_contents($dir.'/'.$name.'.html', $html);
+    }
+    // A section outside the plan while the platform invites upgrades: the lock, its benefit and «Xem gói nâng cấp»
+    $invited = app(UpgradeInvitation::class)->isOn();
+    $mailbox = config('support.mailbox');
+    try {
+        app(UpgradeInvitation::class)->set(true);
+        config(['support.mailbox' => 'help@example.test']);
+        $this->flushSession();
+        $html = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/_preview-fault/locked')->assertForbidden()->getContent();
+        expect($html)->toContain('data-te-page="lock"', e(__('admin.plan_lock.cta')));
+        file_put_contents($dir.'/error-lock-offer.html', $html);
+    } finally {
+        app(UpgradeInvitation::class)->set($invited);
+        config(['support.mailbox' => $mailbox]);
     }
     // "Nhờ cấp quyền" pressed: the button reads "Đã gửi yêu cầu" and the green line says who was told
     $this->flushSession();
@@ -2479,5 +2495,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 243);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 244);
 });
