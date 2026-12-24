@@ -1,9 +1,13 @@
 <?php
 
+use App\Modules\Admin\Livewire\Blocks\Editor as BlockEditor;
+use App\Modules\Admin\Livewire\Categories\BandEditor;
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\Builder\BuilderClipboard;
 use App\Modules\Admin\Support\Entries\EntryBodyLines;
 use App\Modules\Admin\Support\Entries\PendingChangeDiff;
+use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
+use App\Modules\Cms\Data\TaxonomyData;
 use App\Modules\Cms\Models\BlockUsage;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\ContentBlockTranslation;
@@ -15,6 +19,7 @@ use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Theme\Components\BlockReference;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -312,6 +317,71 @@ it('raises no warning about a hidden block before publishing, and the same one o
 
         expect($of([ehbCta('Xưởng cơ khí'), $gone]))->not->toBe([])
             ->and($of([ehbCta('Xưởng cơ khí'), $gone + ['disabled' => true]]))->toBe([]);
+    });
+});
+
+it('says before publishing that a language whose blocks are all hidden shows an empty page, also the only one', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $of = static fn (array $bodies): array => array_map(
+            static fn (array $item): array => [$item['level'], $item['locale'], $item['index'], $item['text']],
+            app(PublishChecklist::class)->check($bodies),
+        );
+        $hidden = static fn (string $locale, string $lang): array => ['warn', $locale, null, __('entries.pf.all_hidden', ['lang' => $lang])];
+
+        expect(__('entries.pf.all_hidden', ['lang' => 'Tiếng Việt']))->toBe('Mọi khối của bản Tiếng Việt đang ẩn với khách — khách sẽ thấy trang trống.')
+            ->and($of(['vi' => [ehbCta('A', true), ehbCta('B', true)]]))->toBe([$hidden('vi', __('entries.language_vi'))])
+            // it is a thing to look at, never a stop
+            ->and(app(PublishChecklist::class)->errors(['vi' => [ehbCta('A', true)]]))->toBe([])
+            ->and($of(['vi' => [ehbCta('A', true), ehbCta('B')]]))->toBe([])
+            // a page with no block at all is still said nothing about; an empty language beside another still is
+            ->and($of(['vi' => []]))->toBe([])
+            ->and($of(['vi' => [ehbCta('A')], 'en' => [ehbCta('A', true)]]))->toBe([$hidden('en', __('entries.language_en'))])
+            ->and($of(['vi' => [ehbCta('A', true)], 'en' => []]))->toBe([
+                $hidden('vi', __('entries.language_vi')),
+                ['warn', 'en', null, __('entries.pf.empty_locale', ['lang' => __('entries.language_en')])],
+            ]);
+    });
+});
+
+it('names the content as missing while every block is hidden', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ehbMember();
+        $missing = fn (Testable $c): array => (fn (): array => $this->missingPublicFields())->call($c->instance());
+        $c = ehbOpen($member, ehbPage($member, [ehbCta('A', true), ehbCta('B')]));
+        expect($missing($c))->not->toContain(__('admin.wfb.missing_body'));
+
+        $c->call('hideBlock', 1, true);
+        expect($missing($c))->toContain(__('admin.wfb.missing_body'));
+    });
+});
+
+it('pastes a hidden block as a shown one where the screen can neither mark it nor show it again', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ehbMember(['entries.view', 'entries.create', 'entries.edit.any', 'blocks.manage', 'taxonomies.manage']);
+        ehbOpen($member, ehbPage($member, [ehbCta('A', true)]))->call('copyBlock', 0)->assertHasNoErrors();
+
+        $shared = ContentBlock::query()->create(['key' => 'chung', 'name' => 'Khối chung', 'region' => 'inline', 'status' => 'published']);
+        ContentBlockTranslation::query()->create(['content_block_id' => $shared->id, 'locale' => 'vi', 'body' => ['blocks' => [ehbCta('X')]]]);
+        $category = app(CreateTaxonomy::class)->handle('post_cat', null, new TaxonomyData(names: ['vi' => 'Tin tức']));
+        ContentSection::query()->create(['key' => 'tin-tuc', 'label' => 'Tin tức', 'entry_type' => 'post', 'taxonomy_id' => $category->id, 'permission_prefix' => 'entries', 'sort_order' => 1]);
+
+        foreach ([
+            Livewire::actingAs($member)->test(BlockEditor::class, ['ulid' => $shared->ulid]),
+            Livewire::actingAs($member)->test(BandEditor::class, ['ulid' => $category->ulid, 'slot' => 'after_list']),
+        ] as $screen) {
+            $screen->call('pasteBlock')->assertHasNoErrors();
+            expect(collect($screen->get('blocks'))->last()['props']['heading'])->toBe('A')
+                ->and(ehbHidden($screen))->toBe([]);
+        }
+    });
+});
+
+it('names the hide button by one action that is on or off, with the board’s words as its tip', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ehbMember();
+        $html = ehbOpen($member, ehbPage($member, [ehbCta('A')]))->call('openBuilder')->html();
+        expect(preg_match('~<button\b[^>]*data-pb-bar-hide[^>]*>~', $html, $button))->toBe(1)
+            ->and($button[0])->toContain('aria-label="Ẩn với khách"')->toContain('title="Ẩn / hiện với khách"')->toContain('aria-pressed="false"');
     });
 });
 

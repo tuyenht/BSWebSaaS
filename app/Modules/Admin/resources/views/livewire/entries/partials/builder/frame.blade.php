@@ -39,8 +39,9 @@
                     <x-bs-admin::icon name="ri-file-copy" class="size-[calc(1rem+var(--user-text-boost))]" />
                 </button>
                 {{-- «Ẩn / hiện với khách» (27:590): the eye struck through on a block visitors see, the open eye on
-                     a hidden one; a shared block's place is not offered it unless it is hidden --}}
-                <button type="button" class="pb-btbtn" x-show="canHide(sel)" x-on:click="hide(sel, ! isHidden(sel), true)" x-bind:disabled="busy" x-bind:aria-pressed="isHidden(sel) ? 'true' : 'false'" aria-pressed="false" title="{{ __('entries.pb.hide') }}" aria-label="{{ __('entries.pb.hide') }}" data-pb-bar-hide>
+                     a hidden one; a shared block's place is not offered it unless it is hidden. Its spoken name is one action, which
+                     aria-pressed says is on or off --}}
+                <button type="button" class="pb-btbtn" x-show="canHide(sel)" x-on:click="hide(sel, ! isHidden(sel), true)" x-bind:disabled="busy" x-bind:aria-pressed="isHidden(sel) ? 'true' : 'false'" aria-pressed="false" title="{{ __('entries.pb.hide') }}" aria-label="{{ __('entries.pb.hide_name') }}" data-pb-bar-hide>
                     <x-bs-admin::icon name="ri-eye-off" class="size-[calc(1rem+var(--user-text-boost))]" x-show="! isHidden(sel)" />
                     <x-bs-admin::icon name="ri-eye" class="size-[calc(1rem+var(--user-text-boost))]" x-show="isHidden(sel)" style="display: none" />
                 </button>
