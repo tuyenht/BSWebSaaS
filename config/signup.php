@@ -36,7 +36,9 @@
 |
 | support_phone, support_url — «Gọi hỗ trợ» and «Gửi yêu cầu hỗ trợ» on the page that says a new
 | website could not be made yet (step 4c). support_url must be a full http(s) address and the phone
-| must hold digits; blank or anything else = that link is not shown.
+| must hold digits; blank or anything else = that link is not shown there. The phone is also what
+| «gọi hỗ trợ» calls in the messages of steps 1 and 2 about the bot check and the network's hourly
+| limit; with none, those words stay, without a link.
 */
 
 return [

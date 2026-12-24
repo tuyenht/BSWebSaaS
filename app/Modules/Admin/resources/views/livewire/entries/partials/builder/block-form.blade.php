@@ -67,7 +67,7 @@
                 $isStat = is_array($spec['of'] ?? null) && ! isset($spec['of']['type']) && isset($spec['of']['kind'], $spec['of']['value']);
             @endphp
             <fieldset class="prop-list m-0 flex min-w-0 flex-col gap-2.5 border-0 p-0" wire:key="list-{{ $i }}-{{ $prop }}">
-                <legend class="mb-1 p-0 text-sm font-semibold text-text-strong">{{ \App\Modules\Admin\Support\Builder\PropLabel::for($prop) }}</legend>
+                <legend class="mb-1 p-0 text-body font-semibold text-text-strong">{{ \App\Modules\Admin\Support\Builder\PropLabel::for($prop) }}</legend>
                 @foreach ($listItems as $j => $item)
                     @php
                         $itemName = '';
@@ -82,8 +82,8 @@
                     @endphp
                     <div class="prop-list__item flex min-w-0 flex-col gap-3 rounded-md border border-border bg-surface p-3" wire:key="item-{{ $i }}-{{ $prop }}-{{ $j }}" data-pb-item="{{ $i }}.{{ $prop }}.{{ $j }}">
                         <div class="flex min-w-0 items-center gap-1">
-                            <span class="min-w-0 flex-1 truncate text-sm font-semibold text-text-strong" title="{{ $itemHead }}">{{ $itemHead }}</span>
-                            <button type="button" class="inline-flex size-11 items-center justify-center rounded text-text-muted hover:bg-surface-muted disabled:opacity-40" wire:click="moveItemUp({{ \Illuminate\Support\Js::from($i) }}, {{ \Illuminate\Support\Js::from($prop) }}, {{ \Illuminate\Support\Js::from($j) }})" aria-label="{{ __('entries.move_up') }}: {{ $itemHead }}" title="{{ __('entries.move_up') }}" @disabled($j === 0)>
+                            <span class="min-w-0 flex-1 truncate text-body font-semibold text-text-strong" title="{{ $itemHead }}">{{ $itemHead }}</span>
+                            <button type="button" class="inline-flex size-11 items-center justify-center rounded text-text-muted hover:bg-surface-muted disabled:opacity-40" wire:click="moveItemUp({{ $i }}, '{{ $prop }}', {{ $j }})" aria-label="{{ __('entries.move_up') }}: {{ $itemHead }}" title="{{ __('entries.move_up') }}" @disabled($j === 0)>
                                 <x-bs-admin::icon name="ri-arrow-up" class="size-4" />
                             </button>
                             <button type="button" class="inline-flex size-11 items-center justify-center rounded text-text-muted hover:bg-surface-muted disabled:opacity-40" wire:click="moveItemDown({{ \Illuminate\Support\Js::from($i) }}, {{ \Illuminate\Support\Js::from($prop) }}, {{ \Illuminate\Support\Js::from($j) }})" aria-label="{{ __('entries.move_down') }}: {{ $itemHead }}" title="{{ __('entries.move_down') }}" @disabled($j === count($listItems) - 1)>
@@ -138,7 +138,7 @@
             {{-- formatted text is never shown as code in the builder's panel (board 27 f.isHtml): one button
                  opens «Soạn thảo» (builder/prose) at this block --}}
             <div class="flex min-w-0 flex-col gap-1.5" wire:key="pv-open-{{ $i }}-{{ $prop }}">
-                <span class="text-sm font-medium text-text">{{ \App\Modules\Admin\Support\Builder\PropLabel::for($prop) }}</span>
+                <span class="text-body font-medium text-text">{{ \App\Modules\Admin\Support\Builder\PropLabel::for($prop) }}</span>
                 <div>
                     <button type="button" class="pb-pv-open" x-on:click="openProse({{ \Illuminate\Support\Js::from($i) }}, $el)" data-pv-open="{{ $i }}">
                         <x-bs-admin::icon name="ri-edit-2" class="size-[calc(0.875rem+var(--user-text-boost)*0.5)]" />{{ __('entries.pb.pv_open') }}

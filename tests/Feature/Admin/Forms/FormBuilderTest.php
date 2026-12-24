@@ -243,10 +243,19 @@ it('starts an application form with a one-file CV field when CVs are on, and lea
     config(['forms.file_kinds' => ['cad', 'cv', 'img']]);
 
     app(Tenancy::class)->enter(1, function () use ($manager): void {
-        Livewire::actingAs($manager)->test(FormEditor::class, ['purpose' => 'application'])->call('save');
+        $page = Livewire::actingAs($manager)->test(FormEditor::class, ['purpose' => 'application']);
+        $i = array_search('cv', array_column($page->get('fields'), 'key'), true);
+
+        // no period is chosen for the member: the form is not saved until they choose one
+        $page->call('save')->assertDispatched('bm-focus', id: 'bm-k-cv');
+        expect(Form::query()->count())->toBe(0);
+        $page->set("fields.{$i}.keep_months", 2)->assertForbidden();
+        $page = Livewire::actingAs($manager)->test(FormEditor::class, ['purpose' => 'application'])
+            ->set("fields.{$i}.keep_months", '6')->call('save')->assertSet('toastMsg', __('form_builder.toast_saved'));
+        expect($page->instance()->changeCount())->toBe(0);
         $form = Form::query()->latest('id')->firstOrFail();
         $cv = FormField::query()->where('form_id', $form->id)->where('key', 'cv')->firstOrFail();
-        expect([$cv->type, $cv->options['accept'] ?? null, $cv->validation['max_files'] ?? null])->toBe(['file', 'cv', 1]);
+        expect([$cv->type, $cv->options['accept'] ?? null, $cv->validation])->toBe(['file', 'cv', ['max_files' => 1, 'keep_months' => 6]]);
 
         config(['forms.file_kinds' => ['cad', 'img']]);
         $page = Livewire::actingAs($manager)->test(FormEditor::class, ['purpose' => 'application']);
