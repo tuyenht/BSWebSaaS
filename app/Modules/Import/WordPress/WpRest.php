@@ -23,8 +23,8 @@ use UnexpectedValueException;
  * Reads what a WordPress website shows everyone over its public REST. One object reads one website for one call:
  * `app()->makeWith(WpRest::class, ['host' => $host])`. It holds at most `$requests` requests (a redirect on the
  * same host is part of its request) and begins none after `$seconds`, counted from its making, whatever the
- * caller does in between. Only a slow name lookup can take it past that time (see SafeHttp): a lock around a
- * call has to outlive it.
+ * caller does in between. A slow name lookup (see SafeHttp) or an answer made to be slow to read can take it
+ * some seconds past that time: a lock around a call has to outlive both.
  *
  * The caller chooses a host, a type and ids, never an address: the paths and the queries are ours. No password is
  * sent, and authors, comments and members are not asked for.
@@ -56,8 +56,8 @@ final class WpRest
 
     private const int MAX_VALUES = 200_000;
 
-    /** Names of values. Many number-like names chosen to collide would make PHP slow, quadratically. */
-    private const int MAX_NAMES = 20_000;
+    /** Names of values. Names chosen to collide make PHP slow, quadratically: this many cost seconds at most. */
+    private const int MAX_NAMES = 10_000;
 
     private const int MAX_TYPES = 100;
 

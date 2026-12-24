@@ -433,11 +433,11 @@ it('does not build an answer of many names, which could be chosen to be slow', f
 ]);
 
 it('takes out characters that nobody sees and the database refuses', function (): void {
-    Http::fake(['*' => wpJson([wpEntry(1, ['slug' => "gi\0a", 'content' => ['rendered' => "<p>a\x02\n\tb</p>\0", 'protected' => false]])])]);
+    Http::fake(['*' => wpJson([wpEntry(1, ['slug' => "gi\0a", 'content' => ['rendered' => "<p\x0Cid=\"x\">a\x02\n\tb\x0Bc</p>\0", 'protected' => false]])])]);
 
     $item = wpRest()->items('page', [1])->items[0];
 
-    expect($item->slug)->toBe('gia')->and($item->html)->toBe("<p>a\n\tb</p>");
+    expect($item->slug)->toBe('gia')->and($item->html)->toBe("<p id=\"x\">a\n\tb c</p>");
 });
 
 it('is done at once with a large text that is never closed', function (string $end): void {
