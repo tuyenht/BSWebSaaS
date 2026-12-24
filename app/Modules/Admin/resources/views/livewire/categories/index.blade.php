@@ -73,8 +73,8 @@
         // «Dịch» in the drawer (partials/ai-form-fill, resources/js/admin-ai-fill.js); support staff see it off
         $aiOn = $ai !== null && $ai['on'] && ! $ai['locked'];
         $aiJs = $ai === null ? null : [
-            'main' => 'name', 'on' => $ai['on'] && ! $support, 'locked' => $ai['locked'], 'left' => $ai['left'], 'per' => 3,
-            'limitWhy' => __('categories.reason_outside_category_limits'),
+            'main' => 'name', 'on' => $ai['on'] && ! $support, 'locked' => $ai['locked'], 'left' => $ai['left'], 'lots' => $ai['lots'], 'per' => 3,
+            'limitWhy' => $words('reason_outside_category_limits'),
             'w' => [
                 'toMany' => __('entries.ai.to_many'),
                 'toOne' => __('entries.ai.to_one'),
@@ -83,7 +83,8 @@
                 'failed' => __('entries.ai.err_failed'),
                 'quota' => __('entries.ai.quota'),
                 'quotaOut' => __('entries.ai.quota_out'),
-                'quotaTip' => $u($ai['plan'] !== '' ? 'ai_quota_tip' : 'ai_quota_tip_no_plan', ['plan' => $ai['plan']]),
+                // bought words carry over, so with any left the sentence no longer says «trong tháng»
+                'quotaTip' => $u('ai_quota_tip'.($ai['lots'] > 0 ? '_lots' : '').($ai['plan'] !== '' ? '' : '_no_plan'), ['plan' => $ai['plan']]),
                 'need' => $u('ai_need', ['name' => $langNames[$main]]),
                 'full' => $u('ai_full'),
                 'short' => __('admin.ai_form.short'),

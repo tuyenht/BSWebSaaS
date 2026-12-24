@@ -488,7 +488,7 @@ final class Index extends Component
                 $this->ensure('update', $category);
                 app(CategoryLimitGuard::class)->change($category);
             }
-            $texts = new CategoryAiTexts($category, $this->actor()->id, app(SiteLocale::class)->default(), $names, $read);
+            $texts = new CategoryAiTexts(Cast::string($found['key']), $category, $this->actor()->id, app(SiteLocale::class)->default(), $names, $read);
 
             return ['ok' => true];
         });

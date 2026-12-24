@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Support\Categories;
 use App\Modules\Admin\Support\Ai\AiFormTexts;
 use App\Modules\Admin\Support\Ai\SiteTranslationBrief;
 use App\Modules\Admin\Support\LangBar;
+use App\Modules\Admin\Support\SectionWords;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Taxonomy\TaxonomyRules;
@@ -28,6 +29,7 @@ final readonly class CategoryAiTexts implements AiFormTexts
     public const string NAME = 'name';
 
     /**
+     * @param  string  $section  the section the category is in, for its own words («Loại văn bản»)
      * @param  Taxonomy|null  $category  read in the current site, or null for one not stored yet
      * @param  int  $userId  the person adding it: a new category has no key of its own to lock a part by
      * @param  string  $from  the source language
@@ -35,6 +37,7 @@ final readonly class CategoryAiTexts implements AiFormTexts
      * @param  array<string, string>  $read  the names stored when the panel was opened, by language
      */
     public function __construct(
+        private string $section,
         private ?Taxonomy $category,
         private int $userId,
         private string $from,
@@ -112,6 +115,6 @@ final readonly class CategoryAiTexts implements AiFormTexts
 
     public function tooLong(string $box): string
     {
-        return Cast::string(__('categories.reason_name_invalid'));
+        return SectionWords::text($this->section, 'categories.reason_name_invalid');
     }
 }

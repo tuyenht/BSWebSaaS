@@ -116,6 +116,14 @@ function caiCall(Testable $page, string $method, mixed ...$arguments): array
     return $page->call($method, ...$arguments)->effects['returns'][0] ?? [];
 }
 
+/** The chip's sentence as the page hands it to the drawer's script. */
+function caiTip(Testable $page): string
+{
+    preg_match('/quotaTip\\\\u0022:\\\\u0022(.*?)\\\\u0022/', $page->html(), $found);
+
+    return (string) json_decode('"'.str_replace('\\\\', '\\', $found[1] ?? '').'"');
+}
+
 /** What the ledger holds as used, read inside the test's own transaction. */
 function caiCharged(): int
 {
@@ -353,6 +361,26 @@ it('draws the month\'s words and the button on a website in several languages', 
     caiIn(['en', 'ja'], function (): void {
         caiPage($this->editor)->assertSeeHtml('data-ai-translate')->assertSeeHtml('data-ai-quota')->assertDontSeeHtml('data-ai-locked')
             ->assertSee('Dịch sang 2 ngôn ngữ')->assertSee('Còn 12.345 từ AI');
+    });
+});
+
+it('tells bought words apart in the chip\'s sentence, which then no longer says «trong tháng»', function (): void {
+    aiWordsPlan(1000);
+    $tip = fn (): string => caiTip(caiPage($this->editor));
+    caiIn(['en'], fn () => expect($tip())->toContain('từ AI trong tháng')->toContain('tên chuyên mục')->not->toContain(':lots'));
+    aiWordsBought(500);
+    caiIn(['en'], fn () => expect($tip())->toContain(':left từ AI, trong đó từ mua thêm còn :lots')->toContain('tên chuyên mục')->not->toContain('trong tháng'));
+});
+
+it('speaks of document types in the «Văn bản» section', function (): void {
+    aiWordsPlan(1000);
+    caiFake();
+    app(Tenancy::class)->enter(1, fn () => ContentSection::query()->where('key', 'tin-tuc')->update(['key' => 'legal_documents']));
+    caiIn(['en'], function (): void {
+        $page = Livewire::withQueryParams(['section' => 'legal_documents'])->actingAs($this->editor)->test(CategoriesIndex::class);
+        $long = caiItem($this->category->ulid, ['section' => 'legal_documents', 'names' => ['vi' => str_repeat('a ', 100)]]);
+        expect(caiTip($page))->toContain('tên loại văn bản')
+            ->and(caiCall($page, 'aiFill', $long, 'en')['message'])->toBe(__('sections.legal_documents.categories.reason_name_invalid'));
     });
 });
 
