@@ -14,9 +14,9 @@ use Illuminate\Validation\ValidationException;
 /**
  * The editor's block list as it is stored: each formatted-text block names its library pictures by
  * id (EntryProseBody::allForStorage, one lookup for all of them). A picture that is not one of this
- * site's library pictures refuses: saving would drop it. One place for every path that turns the editor's form into a body — saving
- * (EditsBlockList) and the page builder's preview frame (BuilderPreviewController) — so the frame
- * shows exactly what a save would store. An article grid that names its category by key keeps no
+ * site's library pictures refuses: saving would drop it. One place for every path that turns the
+ * editor's form into a body — saving (EditsBlockList) and the page builder's preview frame
+ * (BuilderPreviewController) — so the frame shows exactly what a save would store. An article grid that names its category by key keeps no
  * old slug beside it (the key wins on the page; the slug would only mislead). Each block keeps its
  * block id and source id (BlockIds) when well-formed and loses a malformed one; with $ids, a block
  * with none (or one an earlier block holds) gets a new one. Holds no state.

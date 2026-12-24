@@ -2002,7 +2002,7 @@ final class Editor extends Component
      * The body as a block list, whatever its blocks are (no written-text reading). A block saved
      * without a block id gets one here (BlockIds::assign, by its place in this version), so the next
      * save stores it; one put back by «Hoàn tác» keeps its own. `converted` is left as it is: it tells
-     * of the stored body, which only a load or a save changes.
+     * that the stored body still has to be kept as a version, which stays true until a save.
      *
      * @param  list<array{type: string, props: array<string, mixed>}>  $blocks
      */
