@@ -199,6 +199,16 @@ it('takes a product out of stock off every list, block, search and sitemap when 
     }
 });
 
+it('counts no products beside a category in the suggestions while the sold out ones are hidden', function (): void {
+    $site = offerSite();
+    $meta = fn (): mixed => $this->getJson('http://mau.platform.test'.PathBuilder::SUGGEST_PATH.'?q='.urlencode('sản phẩm'))->json('items.0.meta');
+    offerSettings($site, 'commerce', ['out_of_stock' => 'show']);
+    expect($meta())->toBe('Sản phẩm · 3 mục');
+
+    offerSettings($site, 'commerce', ['out_of_stock' => 'hide']);
+    expect($meta())->toBe('Sản phẩm');
+});
+
 it('fills a list page and its next page past the hidden products', function (): void {
     $site = offerSite();
     app(Tenancy::class)->enter($site, function (): void {

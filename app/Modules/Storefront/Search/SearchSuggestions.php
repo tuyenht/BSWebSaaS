@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\Search;
 
+use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Cms\Routing\CategoryDependents;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Support\DisplayDate;
@@ -288,7 +289,8 @@ final readonly class SearchSuggestions
      * read here by parent_id up to TaxonomyRules::MAX_DEPTH); the count is the one that layout lists:
      * the category's own items, or its whole branch on a card layout and on the catalog root (whose
      * page lists every product). A branch with a part the website's plan hides, or with the documents of a
-     * section that is off, has no count of its own
+     * section that is off, has no count of its own, nor
+     * has a product category while the website hides what is out of stock
      * (the stored total holds the hidden items too): it reads as none, and the row shows its kind alone.
      *
      * @param  list<int>  $ids
@@ -301,6 +303,7 @@ final readonly class SearchSuggestions
         }
         $site = $this->current->id();
         $hidden = app(HiddenSections::class)->categories();
+        $soldOutHidden = app(CatalogMode::class)->hidesOutOfStock();
         [$documents, $documentBindings] = app(LegalDocumentSection::class)->hiddenBelow('t.path');
         $rows = DB::table('taxonomies as t')
             ->join('taxonomy_translations as tt', fn (JoinClause $join) => $join->on('tt.taxonomy_id', '=', 't.id')->where('tt.site_id', '=', $site)->where('tt.locale', '=', $locale))
@@ -337,6 +340,7 @@ final readonly class SearchSuggestions
                 'template' => $template,
                 'path' => Cast::stringOrNull($row['path'] ?? null),
                 'count' => match (true) {
+                    $soldOutHidden && $vocabulary === 'product_cat' => 0,
                     ! $branch => Cast::int($row['public_own_count'] ?? 0),
                     (bool) ($row['hidden_below'] ?? false) || (bool) ($row['documents_below'] ?? false) => 0,
                     default => Cast::int($row['public_tree_count'] ?? 0),
