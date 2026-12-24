@@ -6,6 +6,7 @@ use App\Modules\Admin\Support\AccountPasskeys;
 use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Laravel\Passport\Passport;
@@ -176,7 +177,11 @@ function mcpPasskeyToRemove(User $user): Closure
 {
     $passkey = Passkey::query()->create(['user_id' => $user->id, 'rp_id' => request()->getHost(), 'credential_id' => Str::random(22), 'credential' => [], 'name' => 'Laptop văn phòng']);
 
-    return fn () => expect(app(AccountPasskeys::class)->remove($user, $passkey->ulid))->not->toBeNull();
+    return function () use ($user, $passkey): void {
+        // on the passkey's own address, whatever was asked for since
+        app()->instance('request', Request::create('https://'.$passkey->rp_id.'/account'));
+        expect(app(AccountPasskeys::class)->remove($user, $passkey->ulid))->not->toBeNull();
+    };
 }
 
 it('refuses a consent that meets a password change on its way', function (): void {

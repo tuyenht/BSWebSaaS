@@ -362,7 +362,6 @@ function mcpRemovalLines(): array
 
 it('says how many applications stop with a passkey, then ends the person\'s on every website and nobody else\'s', function (?string $website, string $locale, string $warning, string $toast): void {
     Notification::fake();
-    app()->setLocale($locale);
     $host = $website ?? config('tenancy.platform_host');
     $passkey = mcpPasskey($this->user, $host);
     // allowed but never traded its code: it ends too, and is not one of those that work
@@ -370,10 +369,12 @@ it('says how many applications stop with a passkey, then ends the person\'s on e
     $code = mcpCode($this->user, $waiting);
     $other = mcpHeld(mcpStaff(), MCP_SITE_A);
 
+    // after the requests above, which set the language themselves
+    app()->setLocale($locale);
     mcpSecurityTab($this->user->fresh(), $host, fn ($page) => $page
         ->assertDontSee($warning)
         ->call('openPasskeyRemove', $passkey->ulid)
-        ->assertSeeInOrder([__('admin.account.dlg_pk_del_body'), $warning])
+        ->assertSeeHtmlInOrder([e(__('admin.account.dlg_pk_del_body')), e($warning)])
         ->call('removePasskey')
         ->assertSet('dialogOpen', false)
         ->assertSet('toast', $toast));
@@ -399,7 +400,6 @@ it('says how many applications stop with a passkey, then ends the person\'s on e
 
 it('counts only the applications that could still work, and ends as many as it said', function (): void {
     Notification::fake();
-    app()->setLocale('en');
     $past = ['expires_at' => now()->subMinute()];
     $admin = DB::connection('pgsql_admin');
     $tokens = fn (string $client) => $admin->table('oauth_access_tokens')->where('client_id', $client);
@@ -416,6 +416,7 @@ it('counts only the applications that could still work, and ends as many as it s
 
     $host = config('tenancy.platform_host');
     $passkey = mcpPasskey($this->user, $host);
+    app()->setLocale('en');
     mcpSecurityTab($this->user->fresh(), $host, fn ($page) => $page
         ->call('openPasskeyRemove', $passkey->ulid)
         ->assertSee('1 application you let connect to a website will stop too. To keep using it, allow it again from that application.')
