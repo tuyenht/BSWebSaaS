@@ -27,12 +27,13 @@ use Throwable;
  * each chunk one short transaction in the website's context (Tenancy::enter: SET LOCAL + RLS). A row
  * another transaction holds at that moment (its lead being deleted) is skipped, not waited for.
  *
- * Then chunks of CHUNK rows in id order through form_submission_files_orphan_idx. Each chunk is read in
+ * Then chunks of CHUNK rows in id order through form_submission_files_orphan_idx, the first of them read
+ * in the transaction that took off the last ended files. Each chunk is read in
  * one short transaction, its objects are deleted outside any transaction (no database connection is
  * held while the bucket answers), and the rows whose objects are gone are deleted in a second short
  * transaction, still only where the file has left its lead (nothing ever sets it back); there they leave
  * what the website's leads take of its storage (LeadBytes). Re-running deletes nothing twice: deleting
- * an object that is already gone succeeds. A website with nothing to delete costs two indexed reads.
+ * an object that is already gone succeeds. A website with nothing to delete costs two indexed reads in one transaction.
  *
  * One audit row per website that lost anything: how many files, how many of them because their keeping
  * period had ended, and no file name or visitor data. A website that fails, or an object that could not
@@ -57,7 +58,6 @@ final class SweepLeadFiles extends Command
         foreach ($tenancy->siteIds() as $siteId) {
             $site = ['swept' => 0, 'expired' => 0, 'kept' => 0];
             try {
-                $this->takeOffExpired($tenancy, $siteId);
                 $this->sweepSite($tenancy, $siteId, $site);
             } catch (Throwable $e) {
                 $failedSites++;
@@ -93,31 +93,60 @@ final class SweepLeadFiles extends Command
 
     /**
      * Takes the files whose keeping period has ended off their lead, oldest first
-     * (form_submission_files_expiry_idx), so that no one reaches them and the walk finds them.
+     * (form_submission_files_expiry_idx), so that no one reaches them and the walk finds them: up to
+     * CHUNK of them, in the website's context and the caller's transaction.
+     *
+     * @return bool whether there may be more
      */
-    private function takeOffExpired(Tenancy $tenancy, int $siteId): void
+    private function takeOffExpired(int $siteId): bool
     {
-        do {
-            $taken = Cast::int($tenancy->enter($siteId, function () use ($siteId): int {
-                $ids = FormSubmissionFile::query()
-                    ->where('site_id', $siteId)
-                    ->whereNotNull('form_submission_id')
-                    ->where('delete_after', '<=', now())
-                    ->orderBy('delete_after')
-                    ->orderBy('id')
-                    ->limit(self::CHUNK)
-                    ->lock('for update skip locked')
-                    ->toBase()
-                    ->pluck('id')
-                    ->all();
+        $ids = FormSubmissionFile::query()
+            ->where('site_id', $siteId)
+            ->whereNotNull('form_submission_id')
+            ->where('delete_after', '<=', now())
+            ->orderBy('delete_after')
+            ->orderBy('id')
+            ->limit(self::CHUNK)
+            ->lock('for update skip locked')
+            ->toBase()
+            ->pluck('id')
+            ->all();
+        if ($ids !== []) {
+            FormSubmissionFile::query()
+                ->where('site_id', $siteId)
+                ->whereIn('id', $ids)
+                ->toBase()
+                ->update(['form_submission_id' => null, 'updated_at' => now()]);
+        }
 
-                return $ids === [] ? 0 : FormSubmissionFile::query()
-                    ->where('site_id', $siteId)
-                    ->whereIn('id', $ids)
-                    ->toBase()
-                    ->update(['form_submission_id' => null, 'updated_at' => now()]);
-            }));
-        } while ($taken === self::CHUNK);
+        return count($ids) === self::CHUNK;
+    }
+
+    /**
+     * The next CHUNK files that have left their lead, in id order after $after; on the first read
+     * ($after 0) the ended ones are taken off first, so that the walk starts with all of them in it.
+     *
+     * @return list<object{id: int|string, storage_key: string|null, expired: bool}>|null null while more are to be taken off
+     */
+    private function nextFiles(int $siteId, int $after): ?array
+    {
+        if ($after === 0 && $this->takeOffExpired($siteId)) {
+            return null;
+        }
+
+        /** @var list<object{id: int|string, storage_key: string|null, expired: bool}> $rows */
+        $rows = FormSubmissionFile::query()
+            ->where('site_id', $siteId)
+            ->whereNull('form_submission_id')
+            ->where('id', '>', $after)
+            ->orderBy('id')
+            ->limit(self::CHUNK)
+            ->toBase()
+            ->selectRaw('id, storage_key, delete_after is not null and delete_after <= ? as expired', [now()])
+            ->get()
+            ->all();
+
+        return $rows;
     }
 
     /**
@@ -128,17 +157,9 @@ final class SweepLeadFiles extends Command
         $disk = LeadFileStorage::disk();
         $after = 0;
         do {
-            /** @var list<object{id: int|string, storage_key: string|null, expired: bool}> $rows */
-            $rows = $tenancy->enter($siteId, fn (): array => FormSubmissionFile::query()
-                ->where('site_id', $siteId)
-                ->whereNull('form_submission_id')
-                ->where('id', '>', $after)
-                ->orderBy('id')
-                ->limit(self::CHUNK)
-                ->toBase()
-                ->selectRaw('id, storage_key, delete_after is not null and delete_after <= ? as expired', [now()])
-                ->get()
-                ->all());
+            do {
+                $rows = $tenancy->enter($siteId, fn (): ?array => $this->nextFiles($siteId, $after));
+            } while ($rows === null);
             if ($rows === []) {
                 return;
             }

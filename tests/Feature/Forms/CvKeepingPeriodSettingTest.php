@@ -98,7 +98,7 @@ it('still saves an old form with a CV field while the platform takes no CV', fun
 });
 
 it('ends a period on the same day of the website\'s calendar, or the month\'s last day', function (string $sent, int $months, string $ends): void {
-    $at = app(Tenancy::class)->enter(1, fn (): Carbon => CvKeepingPeriod::endsAt(Carbon::parse($sent, 'Asia/Ho_Chi_Minh'), $months));
+    $at = app(Tenancy::class)->enter(1, fn (): Carbon => CvKeepingPeriod::endsAt(Carbon::parse($sent, 'Asia/Ho_Chi_Minh')->utc(), $months));
 
     expect($at->copy()->setTimezone('Asia/Ho_Chi_Minh')->format('Y-m-d H:i'))->toBe($ends)->and($at->getTimezone()->getName())->toBe('UTC');
 })->with([

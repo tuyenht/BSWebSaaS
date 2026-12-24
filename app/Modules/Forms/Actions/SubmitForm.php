@@ -61,7 +61,7 @@ use Throwable;
  * the rest are recorded as refused unread. Each file runs in its own savepoint, so one that cannot
  * be written (the disk is down) is reported and left out while the lead and the other files stay:
  * a file never costs the visitor their lead. A CV is kept for the smaller of the period its sender was shown
- * and the field's own (CvKeepingPeriod::agreed); sent from a page that showed none, it is recorded as
+ * and the field's own (CvKeepingPeriod::agreed), the shortest when the form has several; sent from a page that showed none, it is recorded as
  * refused. A spam or held lead keeps no file at all. The lead comes back
  * with the rows written as its `files` relation, and the email says how many came.
  */
@@ -175,7 +175,8 @@ final readonly class SubmitForm
     /**
      * A ticked checkbox is kept as the sentence the visitor agreed to, in the language they read
      * it in — the evidence of consent; the submission's created_at says when. The consent box's own ends
-     * with how long a CV of this lead is kept, as it did on the form. Reads the form's
+     * with how long a CV of this lead is kept: the number read on the form, or a smaller one when the
+     * field's setting was shortened after the page was drawn. Reads the form's
      * fields as loaded (the lead request loads them with the form), so no second lookup.
      *
      * @param  array<string, mixed>  $data
@@ -187,7 +188,7 @@ final readonly class SubmitForm
         foreach ($form->fields as $field) {
             if ($field->type === 'checkbox' && ! empty($data[$field->key])) {
                 $data[$field->key] = trim(FormDraft::text($field->label, app()->getLocale())
-                    .($field->key === Form::CONSENT_KEY ? ' '.CvKeepingPeriod::sentence($cvMonths) : '')) ?: true;
+                    .($field->key === Form::CONSENT_KEY ? ' '.CvKeepingPeriod::sentence(CvKeepingPeriod::shortest($cvMonths)) : '')) ?: true;
             }
         }
 
@@ -195,8 +196,9 @@ final readonly class SubmitForm
     }
 
     /**
-     * How many months a CV of each CV field the form collects is kept, by field key: null when the page
-     * the lead came from showed none of the periods.
+     * How many months a CV of each CV field the form collects is kept, by field key: one number for the
+     * whole form, as its consent sentence says; null for a field the page the lead came from showed none
+     * of the periods for.
      *
      * @param  array<array-key, mixed>  $shown
      * @return array<string, int|null>
@@ -209,8 +211,9 @@ final readonly class SubmitForm
                 $months[$field->key] = CvKeepingPeriod::agreed($field, $shown[$field->key] ?? null);
             }
         }
+        $shortest = CvKeepingPeriod::shortest($months);
 
-        return $months;
+        return array_map(static fn (?int $own): ?int => $own === null ? null : $shortest, $months);
     }
 
     /**

@@ -67,7 +67,8 @@ final class FormComponent implements Component
         $preview = PreviewMode::on();
         // Only fields a visitor can answer: the lead request validates and keeps exactly these.
         $fields = $form?->fields->filter(FormFieldTypes::isCollectable(...))->values();
-        $cvKept = CvKeepingPeriod::sentence($fields?->map(CvKeepingPeriod::of(...))->all() ?? []);
+        $cvMonths = CvKeepingPeriod::shortest($fields?->map(CvKeepingPeriod::of(...))->all() ?? []);
+        $cvKept = CvKeepingPeriod::sentence($cvMonths);
 
         return [
             'props' => $props,
@@ -87,7 +88,7 @@ final class FormComponent implements Component
                 'max_files' => $field->type === FormFieldTypes::FILE ? FormFieldTypes::maxFiles($field) : 0,
                 'file_hint' => $field->type === FormFieldTypes::FILE ? $this->fileHint($field) : '',
                 // a CV field: the months just said, posted back with the lead (CvKeepingPeriod::POSTED)
-                'keep_months' => CvKeepingPeriod::of($field),
+                'keep_months' => CvKeepingPeriod::of($field) === null ? null : $cvMonths,
             ])->all() ?? [],
             'branchMap' => SectionProps::choice($props, 'map_source', SectionProps::MAP_SOURCES) === 'branches'
                 ? app(BranchMap::class)->places($locale)

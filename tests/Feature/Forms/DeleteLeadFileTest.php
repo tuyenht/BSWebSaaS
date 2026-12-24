@@ -6,10 +6,12 @@ use App\Modules\Forms\Actions\DeleteLeadFile;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Models\FormSubmissionFile;
+use App\Modules\Forms\Support\LeadBytes;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Services\SiteCounters;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -73,6 +75,19 @@ function dlfDelete(FormSubmissionFile $file, int $site = 1): bool
 {
     return app(Tenancy::class)->enter($site, fn (): bool => app(DeleteLeadFile::class)->handle($file->ulid));
 }
+
+it('leaves the file in what the website\'s leads take until the sweeper deletes it', function (): void {
+    $this->actingAs(dlfMember(['forms.view', 'forms.manage']));
+    $file = dlfFile();
+    $total = fn (): int => app(Tenancy::class)->enter(1, fn (): int => app(SiteCounters::class)->read([LeadBytes::METRIC])['values'][LeadBytes::METRIC]);
+    $before = $total();
+
+    expect(dlfDelete($file))->toBeTrue()->and($total())->toBe($before);
+    $this->artisan('forms:sweep-files')->assertSuccessful();
+    expect($total())->toBe($before - 8);
+    $this->artisan('forms:sweep-files')->assertSuccessful();
+    expect($total())->toBe($before - 8);
+});
 
 it('takes one CV off its lead at once, once, with one audit row that names no one, and the sweeper deletes it', function (bool $trashed): void {
     $member = dlfMember(['forms.view', 'forms.manage']);

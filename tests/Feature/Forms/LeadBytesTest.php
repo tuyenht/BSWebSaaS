@@ -127,6 +127,20 @@ it('counts a kept file at its size, a refused one at nothing, and takes it off w
         ->and(lbTrue())->toBe(0);
 });
 
+it('counts a CV past its keeping period until the sweep deletes it, and takes it off once', function (): void {
+    $lead = lbSubmit(lbForm());
+    $text = lbTotal();
+    $file = lbFile($lead);
+    lbFile($lead, 900); // still within its period
+    lbIn(fn (): bool => FormSubmissionFile::query()->findOrFail($file?->id)->update(['delete_after' => now()->subMinute()]));
+    expect(lbTotal())->toBe($text + 509 + 909)->toBe(lbTrue());
+
+    $this->artisan('forms:sweep-files')->assertSuccessful();
+    expect(lbTotal())->toBe($text + 909)->toBe(lbTrue());
+    $this->artisan('forms:sweep-files')->assertSuccessful();
+    expect(lbTotal())->toBe($text + 909);
+});
+
 it('takes off a deleted form\'s leads, in the request or in batches, one read each', function (): void {
     [$small, $large, $kept] = [lbForm('nho'), lbForm('lon'), lbForm('con-lai')];
     foreach ([$small, $small, $large, $large, $large, $kept] as $i => $form) {

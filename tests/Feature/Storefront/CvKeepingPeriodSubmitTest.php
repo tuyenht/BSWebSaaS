@@ -73,6 +73,17 @@ function ckpConsent(): mixed
     return app(Tenancy::class)->enter(1, fn (): mixed => FormSubmission::query()->firstOrFail()->data['consent'] ?? null);
 }
 
+/** The page /tuyen-dung of site 1, with the application form on it. */
+function ckpPage(): void
+{
+    app(Tenancy::class)->enter(1, function (): void {
+        $entry = Entry::query()->create(['type' => 'page', 'status' => 'published', 'published_at' => now()]);
+        $entry->translations()->create(['locale' => 'vi', 'title' => 'Tuyển dụng', 'slug' => 'tuyen-dung', 'status' => 'published',
+            'body' => ['blocks' => [['type' => 'form', 'props' => ['form_key' => 'ung-tuyen']]]]]);
+        SiteRoute::query()->create(['locale' => 'vi', 'path' => '/tuyen-dung', 'entry_id' => $entry->id]);
+    });
+}
+
 function ckpSays(int $months): string
 {
     return CKP_CONSENT." Hồ sơ (CV) được giữ {$months} tháng kể từ ngày gửi để xét tuyển, hết hạn tự xoá.";
@@ -133,24 +144,28 @@ it('leaves a CV already received as it is when the setting changes', function ()
     expect(ckpFiles())->toBe([$before[0], ['stored', 1, '2027-02-28 09:00']]);
 });
 
-it('gives each CV field its own period, and says the longest of them', function (): void {
+it('keeps every CV of a form for the shortest period of its CV fields, the one the page says', function (): void {
     $this->travelTo(Carbon::parse('2027-01-15 09:00', 'Asia/Ho_Chi_Minh'));
     ckpForm(['cv' => 3, 'thu' => 12]);
 
-    ckpSend(['cv' => '3', 'thu' => '12'], ['cv', 'thu']);
+    ckpSend(['cv' => '3', 'thu' => '12'], ['thu', 'cv']);
 
-    expect(ckpFiles())->toBe([['stored', 3, '2027-04-15 09:00'], ['stored', 12, '2028-01-15 09:00']])
-        ->and(ckpConsent())->toBe(ckpSays(12));
+    expect(ckpFiles())->toBe([['stored', 3, '2027-04-15 09:00'], ['stored', 3, '2027-04-15 09:00']])
+        ->and(ckpConsent())->toBe(ckpSays(3));
+});
+
+it('says one period on a form with several CV fields, and posts that one back for each', function (): void {
+    ckpForm(['cv' => 12, 'thu' => 3]);
+    ckpPage();
+
+    $this->get('http://a.test/tuyen-dung')->assertOk()
+        ->assertSee(ckpSays(3))->assertDontSee('12 tháng')
+        ->assertSee('name="_cv_months[cv]" value="3"', false)->assertSee('name="_cv_months[thu]" value="3"', false);
 });
 
 it('says the period beside the consent box and posts it back, on a form that takes CVs only', function (): void {
     ckpForm(['cv' => 6]);
-    app(Tenancy::class)->enter(1, function (): void {
-        $entry = Entry::query()->create(['type' => 'page', 'status' => 'published', 'published_at' => now()]);
-        $entry->translations()->create(['locale' => 'vi', 'title' => 'Tuyển dụng', 'slug' => 'tuyen-dung', 'status' => 'published',
-            'body' => ['blocks' => [['type' => 'form', 'props' => ['form_key' => 'ung-tuyen']]]]]);
-        SiteRoute::query()->create(['locale' => 'vi', 'path' => '/tuyen-dung', 'entry_id' => $entry->id]);
-    });
+    ckpPage();
 
     $this->get('http://a.test/tuyen-dung')->assertOk()
         ->assertSee(ckpSays(6))

@@ -20,7 +20,8 @@ use Illuminate\Support\Carbon;
  * A visitor is held to what they read: the form posts the months it showed them (POSTED), and a CV is kept
  * for the smaller of that and the field's setting when it arrives (agreed()). The page is kept at the edge,
  * so one older than the setting is the ordinary case. The sentence they read about it (sentence()) stands
- * after the consent box's own, on the form and in the consent kept with the lead.
+ * after the consent box's own, on the form and in the consent kept with the lead. It says one number, so
+ * a form with several CV fields keeps every CV for the shortest of their periods (shortest()).
  */
 final class CvKeepingPeriod
 {
@@ -66,16 +67,21 @@ final class CvKeepingPeriod
     }
 
     /**
-     * What a visitor reads about it, in the page's language; '' without a CV field. A form with several
-     * says the longest of their periods: no CV of the form is kept past it.
+     * The one period of a form: the shortest of its CV fields'; null when none has one.
      *
-     * @param  array<array-key, int|null>  $months  the period of each CV field
+     * @param  array<array-key, int|null>  $months  the period of each field, null for one without
      */
-    public static function sentence(array $months): string
+    public static function shortest(array $months): ?int
     {
         $months = array_filter($months);
 
-        return $months === [] ? '' : trans_choice('forms.cv_kept', max($months), ['count' => max($months)]);
+        return $months === [] ? null : min($months);
+    }
+
+    /** What a visitor reads about it, in the page's language; '' for a form that keeps no CV. */
+    public static function sentence(?int $months): string
+    {
+        return $months === null ? '' : trans_choice('forms.cv_kept', $months, ['count' => $months]);
     }
 
     /** Whether the platform takes CVs (config('forms.file_kinds')), so that a CV field must have a period. */

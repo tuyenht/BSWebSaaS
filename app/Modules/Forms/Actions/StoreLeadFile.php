@@ -128,8 +128,7 @@ final class StoreLeadFile
     }
 
     /**
-     * Records $file as refused without looking at it: a file over the field's «Số tệp tối đa», or a CV
-     * whose sender was not told how long it is kept.
+     * Records $file as refused without looking at it: a file over the field's «Số tệp tối đa».
      * Its bytes are never read or kept; a spam lead keeps nothing (null), as in handle().
      */
     public function refuse(FormSubmission $lead, string $fieldKey, UploadedFile $file): ?FormSubmissionFile
