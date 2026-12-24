@@ -6,10 +6,11 @@ use App\Modules\Admin\Errors\SupportChannels;
 use App\Modules\Admin\Livewire\Concerns\ManagesGoogleSteps;
 use App\Modules\Admin\Support\Dashboard\DashboardReader;
 use App\Modules\Admin\Support\Dashboard\StatCards;
-use App\Modules\Admin\Support\Dashboard\StorageCard;
 use App\Modules\Admin\Support\Dashboard\TrialRoom;
 use App\Modules\Admin\Support\GoogleSteps;
+use App\Modules\Admin\Support\SiteReopenedNotice;
 use App\Modules\Admin\Support\UpgradeInvitation;
+use App\Modules\Billing\Support\PauseReason;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\UserPreferences;
@@ -66,11 +67,36 @@ final class Dashboard extends Component
     /** 'success', or 'error' for a card that still does not read after "Thử lại" (it stays until closed). */
     public string $toastTone = 'success';
 
+    /** «Website đã mở lại»: the member's sign-in opened the website again, said on this visit until put away. */
+    #[Locked]
+    public bool $reopened = false;
+
+    /** After how many days without a visit it had been paused; null: for another reason, or not known. */
+    #[Locked]
+    public ?int $reopenedIdleDays = null;
+
     /** The card "Thử lại" was pressed on, for this request only (render() says how it went). */
     private ?string $retried = null;
 
     /** Whether the platform invites upgrades, read once per request for the locked cards (null: not read yet). */
     private ?bool $invites = null;
+
+    public function mount(): void
+    {
+        $siteId = app(CurrentSite::class)->id();
+        if (SiteReopenedNotice::take(request(), $siteId)) {
+            $this->reopened = true;
+            $this->reopenedIdleDays = app(PauseReason::class)->idleDays($siteId);
+        }
+    }
+
+    /** «Đã hiểu» on «Website đã mở lại»: the line goes, the focus moves to the page title. */
+    public function ackReopened(): void
+    {
+        $this->actor();
+        $this->reopened = false;
+        $this->dispatch('dash-focus', id: 'tq-h1');
+    }
 
     /**
      * "Thử lại" on a card: the next render reads it again (every card is read on each render).
@@ -260,11 +286,12 @@ final class Dashboard extends Component
     }
 
     /**
-     * The «Dung lượng thư viện» card: its figures (StorageCard) when the media module is on, read in
-     * a savepoint like every card; else locked, with the plans offered only while the platform
-     * invites upgrades (read in a savepoint too: when it cannot be read the lock offers nothing).
+     * The «Dung lượng thư viện» card: the library meter's own figures (MediaStorage::figures()) when the
+     * media module is on, read in a savepoint like every card; else locked, with the plans offered only
+     * while the platform invites upgrades (read in a savepoint too: when it cannot be read the lock
+     * offers nothing).
      *
-     * @return array{locked: bool, upsell: bool, link: bool, read: array{ok: bool, data: array{pct: int, warn: bool, used: string, limit: string}|null}|null}
+     * @return array{locked: bool, upsell: bool, link: bool, read: array{ok: bool, data: array{pct: int, over: bool, warn: bool, used: string, limit: string, left: string}|null}|null}
      */
     private function storage(bool $mediaOn, bool $link): array
     {
@@ -276,7 +303,7 @@ final class Dashboard extends Component
         return ['locked' => false, 'upsell' => false, 'link' => $link, 'read' => $this->read(function () use ($locale): array {
             $usage = app(MediaStorage::class)->usage();
 
-            return StorageCard::figures($usage['used'], $usage['limit'], $locale);
+            return MediaStorage::figures($usage['used'], $usage['limit'], $locale);
         })];
     }
 

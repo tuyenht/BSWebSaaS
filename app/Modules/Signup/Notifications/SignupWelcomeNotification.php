@@ -1,0 +1,65 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Signup\Notifications;
+
+use App\Modules\Admin\Notifications\Concerns\PlatformOutboxMail;
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\SafeLink;
+use App\Modules\Signup\Support\MailSafeText;
+use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Notifications\Messages\MailMessage;
+use Illuminate\Notifications\Notification;
+use RuntimeException;
+
+/**
+ * The welcome mail to a new customer (sign-up board, mail 2k), sent once, when the account is made. The
+ * website's own mail (WebsiteReadyNotification) follows when the website is ready. «Vào tài khoản» leads
+ * where «Đăng nhập» on the sign-up pages leads; with no such address set the mail has no button.
+ *
+ * Sent only through the platform's own outbox, like the other sign-up mails; with none set up it fails
+ * rather than pass as sent. Queued, with a few retries; the queued job is encrypted (it names the person).
+ * The name comes from the sign-up form: one that could carry a link or markup is left out.
+ */
+final class SignupWelcomeNotification extends Notification implements ShouldBeEncrypted, ShouldQueue
+{
+    use PlatformOutboxMail;
+    use Queueable;
+
+    public int $tries = 3;
+
+    public function __construct(private readonly string $name) {}
+
+    /** @return list<int> */
+    public function backoff(): array
+    {
+        return [30, 120];
+    }
+
+    /** @return list<string> */
+    public function via(object $notifiable): array
+    {
+        return ['mail'];
+    }
+
+    public function toMail(object $notifiable): MailMessage
+    {
+        if (! $this->setUpPlatformOutbox()) {
+            throw new RuntimeException('The platform has no outbox set up; the welcome mail was not sent.');
+        }
+
+        $name = MailSafeText::of($this->name);
+        $signInUrl = SafeLink::web(config('signup.sign_in_url'));
+
+        $mail = (new MailMessage)
+            ->subject(__('signup.welcome_mail.subject', ['brand' => Cast::string(config('admin.brand.name'))]))
+            ->greeting($name === null ? __('signup.code_mail.greeting_plain') : __('signup.code_mail.greeting', ['name' => $name]))
+            ->line(__('signup.welcome_mail.account'))
+            ->line(__('signup.welcome_mail.website_follows'));
+
+        return $signInUrl === null ? $mail : $mail->action(__('signup.welcome_mail.action'), $signInUrl);
+    }
+}

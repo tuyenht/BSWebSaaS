@@ -1425,7 +1425,70 @@ label.text-base {
   margin: 6px 0 0;
 }
 
-/* The title takes the cursor when the page reports a dead link (read first by a screen reader). */
+/* After a reset: the sign-in accounts still linked and where to unlink them. */
+.rp-box {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.rp-box > b {
+  display: block;
+  font-size: 14px;
+  color: #0f172a;
+}
+
+.rp-box .rp-hint {
+  margin-top: 10px;
+}
+
+.rp-list {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rp-prov {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #f8fafc;
+  font-size: 14px;
+  line-height: 1.55;
+  color: #1e293b;
+}
+
+.rp-prov svg {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+
+.rp-prov small {
+  display: block;
+  color: #475569;
+  font-size: 13px;
+}
+
+.rp-path {
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.rp-save[aria-busy="true"] {
+  opacity: 0.85;
+  cursor: progress;
+}
+
+/* The title takes the cursor when the page reports a dead link or a password set (read first by a screen reader). */
 .auth-title[tabindex="-1"]:focus {
   outline: none;
 }
@@ -1497,7 +1560,7 @@ label.text-base {
   }
 }
 
-/* The control sits in the language row (top right from 768px, above the logo on a phone) */
+/* The control sits in the language row (top right from 1024px, on a line of its own above the logo below that) */
 .auth-lang {
   flex-wrap: wrap;
   align-items: center;
@@ -1654,6 +1717,21 @@ label.text-base {
     width: 44px;
     height: 44px;
     font-size: calc(13px * var(--auth-zoom, 1));
+  }
+}
+
+/* 768-1023px: in the top right corner the row (about 316px wide with 44px buttons, more with the longer
+   Japanese label or larger text) can cover the end of the logo when the window is low, so it stands on a
+   line of its own, centred, above the logo, as on a phone. From 1024px the corner is clear of the logo in
+   every language at every text size. */
+@media (min-width: 768px) and (max-width: 1023.98px) {
+  .auth-lang {
+    position: relative;
+    top: auto;
+    right: auto;
+    width: 100%;
+    justify-content: center;
+    margin-bottom: 16px;
   }
 }
 

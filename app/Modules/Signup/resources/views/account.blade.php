@@ -1,5 +1,5 @@
 {{--
-    Step 1 «Tạo tài khoản» (board 1a/1c; errors 1b): each error under its field, one summary line at
+    Step 1 «Tạo tài khoản» (board 1a/1c; errors 1b, 1e, 1f): each error under its field, one summary line at
     the top of the card (role=alert), the cursor in the first field to fix. Both ticks start empty;
     the second is optional. «Email này đã có tài khoản» shows only after that address's code was
     proved (step 2 sends the person back here): the form itself answers a used and a new address alike.
@@ -31,8 +31,8 @@
 
     @if ($form !== '' || $toFix > 0)
         <div class="su-al su-al--bad" role="alert">
-            @include('signup::partials.icon', ['name' => 'alert'])
-            <span>{{ trim($form.' '.($toFix > 0 ? trans_choice('signup.page.account.to_fix', $toFix, ['count' => $toFix]) : '')) }}</span>
+            @include('signup::partials.icon', ['name' => $form === __('signup.page.error.ip_limit') ? 'clock' : 'alert'])
+            <span>{{ \App\Modules\Signup\Http\Controllers\SignupController::withSupport(trim($form.' '.($toFix > 0 ? trans_choice('signup.page.account.to_fix', $toFix, ['count' => $toFix]) : ''))) }}</span>
         </div>
     @endif
 
@@ -87,10 +87,9 @@
         <label for="su-marketing">{{ __('signup.page.field.marketing') }}</label>
     </div>
 
-    @if ($turnstileKey !== null)
-        <div class="cf-turnstile su-ts" data-sitekey="{{ $turnstileKey }}" data-appearance="interaction-only"></div>
-    @endif
+    @include('signup::partials.bot')
 
-    <div class="su-go"><button type="submit" class="su-btn su-btn--f">{{ __('signup.page.account.continue') }}</button></div>
+    {{-- the check above failed: the cursor on the button, so its message is in view --}}
+    <div class="su-go"><button type="submit" class="su-btn su-btn--f" @if ($errors->has('bot')) autofocus aria-describedby="su-bot-err" @endif>{{ __('signup.page.account.continue') }}</button></div>
 </form>
 @endsection
