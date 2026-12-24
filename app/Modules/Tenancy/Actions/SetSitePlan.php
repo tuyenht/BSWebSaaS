@@ -18,8 +18,9 @@ use Illuminate\Support\Facades\DB;
  * copy, `sites.plan_id`, which Entitlement reads its features from. The caller is the sales side (Billing,
  * when a website's paid plan starts or changes); a staff change of the customer's plan leaves such a
  * website where it is (ChangeCustomerPlan, through SitePlanHolder). backToCustomer() puts the website back
- * on its customer's plan when the plan it paid for ends; toFreePlan() puts it on the free plan then, when
- * its customer holds more websites than its limit.
+ * on its customer's plan when the plan it paid for ends, or when staff put back one left on the free plan;
+ * toFreePlan() puts it on the free plan when the plan it paid for ends and its customer holds more websites
+ * than its limit.
  *
  * The customer row is share-locked first, then the website row for update: a change of the customer's plan
  * holds the customer for update, so the two run one after the other and whichever commits last writes the
