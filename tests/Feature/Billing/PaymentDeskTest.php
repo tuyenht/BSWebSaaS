@@ -1,0 +1,191 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Billing\Actions\CancelCheckout;
+use App\Modules\Billing\Actions\ConfirmPayment;
+use App\Modules\Billing\Actions\ResolveAttention;
+use App\Modules\Billing\Actions\ResolveAttentionItem;
+use App\Modules\Billing\Support\ConfirmedPayment;
+use App\Modules\Billing\Support\PaymentDesk;
+use App\Modules\Billing\Support\TransferAccount;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Rbac\Support\TeamContext;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+/*
+ * The staff read of the orders paid by transfer (PaymentDesk): who may read, which order is in which list,
+ * search by code, transfer content or amount, pages that neither skip nor repeat, and what waits for staff.
+ */
+
+beforeEach(function (): void {
+    config(['tenancy.assert' => 'strict']);
+    pdkReset();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app(PlatformAccess::class)->forgetMemo();
+    TransferAccount::tidy('970436', '0123456789', 'Công ty TNHH Bảo Sơn', 'BSW')->save();
+});
+
+afterEach(function (): void {
+    pdkReset();
+});
+
+function pdkReset(): void
+{
+    truncateRbac();
+    seedTenancy();
+    $admin = DB::connection('pgsql_admin');
+    $admin->statement('truncate tenant_history restart identity cascade');
+    $admin->statement('truncate billing_items, billing_discount_groups, audit_logs restart identity cascade');
+    $admin->table('platform_settings')->where('group_name', 'billing')->delete();
+}
+
+function pdkStaff(?string $role = 'billing'): User
+{
+    $user = User::factory()->withAuthenticatorApp()->create();
+    if ($role !== null) {
+        app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole($role));
+    }
+    app(PlatformAccess::class)->forgetMemo();
+
+    return $user->fresh() ?? $user;
+}
+
+/** An order of services of customer 1 (website 1, 110.000 ₫) made $daysOld days ago, to be paid within 7 days of it. */
+function pdkOrder(string $code, int $daysOld = 0, int $net = 100_000): string
+{
+    $item = (int) DB::table('billing_items')->insertGetId(['code' => 'pd.'.Str::lower(Str::random(10)), 'kind' => 'service', 'recurrence' => 'once', 'scope' => 'site']);
+    $ulid = (string) Str::ulid();
+    DB::transaction(function () use ($item, $ulid, $code, $daysOld, $net): void {
+        $id = (int) DB::table('billing_checkouts')->insertGetId([
+            'ulid' => $ulid, 'code' => $code, 'tenant_id' => 1, 'site_id' => 1, 'purpose' => 'service',
+            'net_vnd' => $net, 'vat_vnd' => intdiv($net, 10), 'amount_vnd' => $net + intdiv($net, 10), 'pricing_version' => 1, 'status' => 'open', 'gateway' => 'self',
+            'created_at' => now()->subDays($daysOld), 'expires_at' => now()->subDays($daysOld)->addDays(7),
+        ]);
+        DB::table('billing_checkout_lines')->insert([
+            'checkout_id' => $id, 'item_id' => $item, 'label' => 'Dịch vụ', 'quantity' => 1, 'unit_price_vnd' => $net, 'net_vnd' => $net,
+            'tax_code' => 'vat', 'vat_rate_bp' => 1000,
+        ]);
+    });
+
+    return $ulid;
+}
+
+/** @return list<string> the codes of one list */
+function pdkCodes(User $staff, string $list, string $search = ''): array
+{
+    return array_column(app(PaymentDesk::class)->orders($staff, $list, $search)['rows'], 'code');
+}
+
+it('reads for staff who may view billing, and for nobody else', function (): void {
+    pdkOrder('K7M2QX9P');
+    $desk = app(PaymentDesk::class);
+    $nobody = pdkStaff(null);
+
+    expect(pdkCodes(pdkStaff('support'), PaymentDesk::WAITING))->toBe(['K7M2QX9P'])
+        ->and(fn () => $desk->orders($nobody, PaymentDesk::WAITING))->toThrow(AuthorizationException::class)
+        ->and(fn () => $desk->order($nobody, 'x'))->toThrow(AuthorizationException::class)
+        ->and(fn () => $desk->counts($nobody))->toThrow(AuthorizationException::class)
+        ->and(fn () => $desk->review($nobody))->toThrow(AuthorizationException::class)
+        ->and(fn () => $desk->waitingFor($nobody, 'x'))->toThrow(AuthorizationException::class)
+        ->and(fn () => $desk->targets($nobody, 'x'))->toThrow(AuthorizationException::class);
+});
+
+it('keeps an order waiting for 7 days past its time to pay, then lists it as closed', function (): void {
+    $staff = pdkStaff();
+    pdkOrder('AAAA2222');
+    pdkOrder('BBBB3333', 10);   // 3 days past its time
+    pdkOrder('CCCC4444', 15);   // 8 days past it
+    app(CancelCheckout::class)->handle($staff, pdkOrder('DDDD5555'));
+    $paid = pdkOrder('EEEE6666');
+    app(ConfirmPayment::class)->handle($staff, $paid, 110_000, 'FT1', now());
+
+    $row = app(PaymentDesk::class)->order($staff, $paid);
+    expect(pdkCodes($staff, PaymentDesk::WAITING))->toBe(['BBBB3333', 'AAAA2222'])
+        ->and(pdkCodes($staff, PaymentDesk::CLOSED))->toBe(['DDDD5555', 'CCCC4444'])
+        ->and(pdkCodes($staff, PaymentDesk::PAID))->toBe(['EEEE6666'])
+        ->and(app(PaymentDesk::class)->counts($staff))->toBe(['waiting' => 2, 'review' => 0])
+        ->and($row)->toMatchArray(['received_vnd' => 110_000, 'reference' => 'FT1', 'status' => 'paid', 'content' => 'BSW EEEE6666'])
+        ->and($row)->not->toHaveKey('id');
+});
+
+it('finds an order by its code, the transfer\'s content or the amount, however it is typed', function (string $typed, array $codes): void {
+    pdkOrder('K7M2QX9P');
+    pdkOrder('H4TR8WNA', net: 200_000);
+
+    expect(pdkCodes(pdkStaff(), PaymentDesk::WAITING, $typed))->toBe($codes);
+})->with([
+    ['k7m2', ['K7M2QX9P']], ['BSW K7M2QX9P', ['K7M2QX9P']], ['220.000 ₫', ['H4TR8WNA']], ['110000', ['K7M2QX9P']],
+    ['999', []], ['%', []], ["'; --", []], ['', ['H4TR8WNA', 'K7M2QX9P']],
+]);
+
+it('reads the next page without skipping or repeating, with as many queries as a short list', function (): void {
+    $staff = pdkStaff();
+    $desk = app(PaymentDesk::class);
+    pdkOrder('PAGE2222');
+    $queries = function (Closure $read): int {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $read();
+
+        return count(DB::getQueryLog());
+    };
+    $desk->orders($staff, PaymentDesk::WAITING);
+    $short = $queries(fn () => $desk->orders($staff, PaymentDesk::WAITING));
+    foreach (range(1, 21) as $i) {
+        pdkOrder('PAGE3'.str_pad((string) $i, 3, '0', STR_PAD_LEFT));
+    }
+
+    expect($queries(fn () => $desk->orders($staff, PaymentDesk::WAITING)))->toBe($short);
+    $first = $desk->orders($staff, PaymentDesk::WAITING);
+    $second = $desk->orders($staff, PaymentDesk::WAITING, '', $first['next']);
+    $codes = array_column([...$first['rows'], ...$second['rows']], 'code');
+    expect($first['rows'])->toHaveCount(20)->and($second['rows'])->toHaveCount(2)->and($second['next'])->toBeNull()
+        ->and(array_unique($codes))->toHaveCount(22)
+        ->and($desk->orders($staff, PaymentDesk::WAITING, '', 'not a cursor')['rows'])->toBe([]);
+});
+
+it('lists what waits for staff until it is settled: an excess, and money for a cancelled order with the orders it can pay', function (): void {
+    $staff = pdkStaff();
+    $desk = app(PaymentDesk::class);
+    $over = pdkOrder('OVER2222');
+    app(ConfirmPayment::class)->handle($staff, $over, 170_000, 'FTOVER', now());
+    $gone = pdkOrder('GQNE3333');
+    app(CancelCheckout::class)->handle($staff, $gone);
+    expect(app(ConfirmPayment::class)->handle($staff, $gone, 110_000, 'FTGONE', now())->result)->toBe(ConfirmedPayment::RECORDED);
+    pdkOrder('SAME4444');
+    pdkOrder('MORE5555', net: 200_000);
+
+    $rows = $desk->review($staff)['rows'];
+    expect(array_map(fn (array $r): array => [$r['kind'], $r['code'], $r['amount_vnd'], $r['reference']], $rows))
+        ->toBe([['transfer', 'GQNE3333', 110_000, 'FTGONE'], ['overpaid', 'OVER2222', 60_000, 'FTOVER']])
+        ->and($desk->counts($staff)['review'])->toBe(2)
+        ->and($desk->waitingFor($staff, $rows[0]['key']))->toEqual($rows[0])
+        ->and(array_column($desk->targets($staff, (string) $rows[0]['item']), 'code'))->toBe(['SAME4444']);
+
+    app(ResolveAttentionItem::class)->refund($staff, (string) $rows[0]['item']);
+    app(ResolveAttention::class)->handle($staff, $rows[1]['order']);
+    expect($desk->review($staff)['rows'])->toBe([])
+        ->and($desk->waitingFor($staff, $rows[0]['key']))->toBeNull()
+        ->and($desk->targets($staff, (string) $rows[0]['item']))->toBe([]);
+});
+
+it('goes on from where a page of waiting things ended, even when its last one was settled meanwhile', function (): void {
+    $staff = pdkStaff();
+    $desk = app(PaymentDesk::class);
+    $gone = pdkOrder('GQNE3333');
+    app(CancelCheckout::class)->handle($staff, $gone);
+    foreach (range(1, 22) as $i) {
+        app(ConfirmPayment::class)->handle($staff, $gone, 1_000 + $i, 'FT'.$i, now());
+    }
+
+    $first = $desk->review($staff);
+    app(ResolveAttentionItem::class)->refund($staff, (string) $first['rows'][19]['item']);
+    expect(array_column($first['rows'], 'reference'))->toBe(array_map(fn (int $i): string => 'FT'.$i, range(22, 3)))
+        ->and(array_column($desk->review($staff, $first['next'])['rows'], 'reference'))->toBe(['FT2', 'FT1'])
+        ->and($desk->review($staff, 'not|a cursor')['rows'])->toBe([]);
+});
