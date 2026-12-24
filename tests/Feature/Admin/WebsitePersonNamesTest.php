@@ -365,7 +365,8 @@ it('costs a flat number of queries, however many people the rows are by', functi
     // more than the first two rows were on the page counted (an overview shows a few)
     expect(substr_count($html, 'Dòng kiểm tên'))->toBeGreaterThan(2)
         ->and($html)->toContain($says('Nhân viên hỗ trợ'))
-        ->and($six)->toBe($two);
+        // the list of changes counts how many wait only once there are more than its first page of five
+        ->and($six)->toBe($two + ($screen === 'changes to review' ? 1 : 0));
 })->with(['list of pages', 'list of posts', 'review inbox', 'changes to review', 'overview, waiting', 'search']);
 
 it('sorts and filters the list by author as the names it shows, keeping each person\'s own rows apart', function (string $type, string $section): void {
@@ -404,7 +405,7 @@ it('finds a waiting post by the name the inbox shows, never by a name it does no
     $byGone = wpnWaiting(wpnPerson('nobody', 'Ánh Cũ', 'anh@khach.test'));
 
     wpnIn(function () use ($reader, $byMember, $byStaff, $byGone): void {
-        $inbox = Livewire::actingAs($reader)->test(ReviewInbox::class);
+        $inbox = Livewire::actingAs($reader)->test(ReviewInbox::class)->set('tab', 'queue');
         $found = fn (string $name): array => array_column($inbox->set('search', $name)->viewData('rows'), 'ulid');
 
         expect($found('an viết'))->toBe([$byMember->ulid])
