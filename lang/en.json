@@ -4795,7 +4795,7 @@
     "entries.rev.ask_status": "The status stays as it is: :status. This only replaces the content; nothing is published or taken down.",
     "entries.rev.ask_copy": "A new version is added to the history and none is deleted — to go back, restore that one.",
     "entries.rev.ask_one_loc": "Only the :lang version changes — other languages stay as they are.",
-    "entries.rev.ask_shared": "The featured image and layout are shared — every language changes with them.",
+    "entries.rev.ask_shared": "The featured image, share image and layout are shared — every language changes with them.",
     "entries.rev.ask_dirty": "You have unsaved changes in this version — restoring replaces them with the earlier content.",
     "entries.rev.ask_missing": ":count images in this version are no longer in the library — they will be left empty; the text around them stays.",
     "entries.rev.done_live": "The version of :at is restored — visitors see this content now.",

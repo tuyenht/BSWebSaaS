@@ -4795,7 +4795,7 @@
     "entries.rev.ask_status": "状态保持不变：:status。这只替换内容，不会发布或下线任何内容。",
     "entries.rev.ask_copy": "系统会在历史中新增一个版本，不删除任何版本——想回去时恢复那个版本即可。",
     "entries.rev.ask_one_loc": "只有 :lang 版会改变——其他语言保持不变。",
-    "entries.rev.ask_shared": "特色图片和显示模板是共用的——所有语言都会随之改变。",
+    "entries.rev.ask_shared": "特色图片、分享图片和显示模板是共用的——所有语言都会随之改变。",
     "entries.rev.ask_dirty": "此版本有未保存的修改——恢复会用旧版本的内容替换它们。",
     "entries.rev.ask_missing": "此版本中有 :count 张图片已不在媒体库中——将留空，图片周围的文字保持不变。",
     "entries.rev.done_live": "已恢复 :at 的版本——访客现在就能看到此内容。",

@@ -32,7 +32,8 @@ artisan() {
             if [ -e "$FAKE/log-emptied-on-reload" ]; then : > "$FAKE_PROD/storage/logs/laravel.log"; fi
             if [ -e "$FAKE/log-on-reload" ]; then cat "$FAKE/log-on-reload" >> "$FAKE_PROD/storage/logs/laravel.log"; fi
             echo "ok $1" ;;
-        view:clear|view:cache|optimize|rbac:sync|media:reconcile-content-usage|fake:oneoff|fake:pre) echo "ok $1" ;;
+        rbac:sync) if [ -e "$FAKE/fail-sync-once" ]; then rm -f "$FAKE/fail-sync-once"; echo "sync failed"; exit 1; fi; echo "ok $1" ;;
+        view:clear|view:cache|optimize|media:reconcile-content-usage|fake:oneoff|fake:pre) echo "ok $1" ;;
         list) # a long list with the command near the top, like the real one: a reader that stops at the match cuts the writer off
             [ -e "$FAKE/no-purge-command" ] || echo "storefront:purge-edge   Drop the pages kept at the edge"
             seq -f 'fake:command-%g   A command' 1 20000 ;;
