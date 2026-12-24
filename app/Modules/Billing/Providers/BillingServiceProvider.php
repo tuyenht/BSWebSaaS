@@ -24,7 +24,9 @@ use App\Modules\Billing\Gateways\SelfGateway;
 use App\Modules\Billing\Issuers\ManualBkavIssuer;
 use App\Modules\Billing\Listeners\IssueOriginalInvoice;
 use App\Modules\Billing\Listeners\KeepPlanItemInStep;
+use App\Modules\Billing\Models\Promotion;
 use App\Modules\Billing\Policies\CustomerBillingPolicy;
+use App\Modules\Billing\Policies\PromotionPolicy;
 use App\Modules\Billing\Support\CustomerBilling;
 use App\Modules\Billing\Support\PaidSitePlans;
 use App\Modules\Shared\Contracts\BillingGateway;
@@ -46,7 +48,8 @@ use Illuminate\Support\ServiceProvider;
  * answers Tenancy which websites pay for a plan of their own (SitePlanHolder) and opens again a paused website that left the free plan
  * (PausedSiteReopener); all hold no state. Registers the staff commands that set the account receiving the transfers and the AI
  * costing of custom plans, and the release one-off that fills the catalog values custom-plan quotes need.
- * A website's own read of what it pays (CustomerBilling) goes through CustomerBillingPolicy. Once a payment is applied
+ * A website's own read of what it pays (CustomerBilling) goes through CustomerBillingPolicy; the platform's promotions go
+ * through PromotionPolicy. Once a payment is applied
  * (CheckoutPaid) the issuer is asked for its original invoice; the `billing:issue-invoices` sweep asks again for every
  * original still requested.
  */
@@ -67,6 +70,7 @@ final class BillingServiceProvider extends ServiceProvider
         Event::listen(PlanGrantsSaved::class, [KeepPlanItemInStep::class, 'grantsSaved']);
         Event::listen(CheckoutPaid::class, IssueOriginalInvoice::class);
         Gate::policy(CustomerBilling::class, CustomerBillingPolicy::class);
+        Gate::policy(Promotion::class, PromotionPolicy::class);
 
         if ($this->app->runningInConsole()) {
             $this->commands([PauseIdleTrials::class]);

@@ -10,9 +10,11 @@ use App\Modules\Admin\Support\Entries\WorkflowStepLook;
 use App\Modules\Admin\Support\SeoFields;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
 use App\Modules\Cms\Actions\ApproveEntryForLater;
+use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Actions\SaveEntrySeo;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\SchedulePastException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
@@ -242,6 +244,7 @@ final class ReviewInbox extends Component
     public function mount(): void
     {
         $this->guideDue = true;
+        $this->tab = self::knownTab($this->tab);
         $ulid = request()->query('bai');
         if (! is_string($ulid) || $ulid === '') {
             return;
@@ -262,8 +265,19 @@ final class ReviewInbox extends Component
 
     public function setTab(string $tab): void
     {
-        $this->tab = in_array($tab, ['queue', 'mine'], true) ? $tab : 'mine';
+        $this->tab = self::knownTab($tab);
         $this->resetList();
+    }
+
+    public function updatedTab(): void
+    {
+        $this->tab = self::knownTab($this->tab);
+    }
+
+    /** One of the two tabs: anything else an address names opens «Giao cho tôi». */
+    private static function knownTab(string $tab): string
+    {
+        return in_array($tab, ['queue', 'mine'], true) ? $tab : 'mine';
     }
 
     public function updatedSearch(): void
@@ -377,7 +391,7 @@ final class ReviewInbox extends Component
     /**
      * Save the Google title and description of the open post (the boxes of «Khi đăng, khách và Google sẽ
      * thấy»), when a box is left. Only someone the edit policy lets in, and through SaveEntrySeo: under
-     * the entry's row lock, never on a live or approved-for-later post, never over a value saved
+     * the entry's row lock, never on a live post or one locked by its schedule, never over a value saved
      * elsewhere since the reader read it (the boxes are filled again with it and the reason shows).
      */
     public function saveSeo(): void
@@ -427,6 +441,7 @@ final class ReviewInbox extends Component
         if ($why !== null) {
             $this->addError('seo', __(match ($why) {
                 SaveEntrySeo::APPROVED_LATER => 'entries.err_approved_later',
+                SaveEntrySeo::SCHEDULED_LATER => 'entries.err_scheduled_later',
                 SaveEntrySeo::LIVE => 'admin.inbox.seo_live',
                 default => 'admin.inbox.seo_err_no_translation',
             }));
@@ -730,6 +745,10 @@ final class ReviewInbox extends Component
             $this->addError('inbox', __('admin.inbox.err_stale'));
 
             return null;
+        } catch (PublishBlockedException $blocked) {
+            $this->addError('inbox', $blocked->getMessage());
+
+            return null;
         } catch (AuthorizationException $refused) {
             $this->addError('inbox', SectionReadOnlyException::said($refused) ?? __('admin.wfb.err_forbidden'));
 
@@ -770,6 +789,8 @@ final class ReviewInbox extends Component
             app(ApplyEntryWorkflowTransition::class)->handle($entry, $locale, $this->actor(), $key, $note, $assignTo);
         } catch (InvalidTransitionException) {
             return Cast::string(__('admin.inbox.err_stale'));
+        } catch (PublishBlockedException $blocked) {
+            return $blocked->getMessage();
         } catch (AuthorizationException $refused) {
             return SectionReadOnlyException::said($refused) ?? Cast::string(__('admin.wfb.err_forbidden'));
         } catch (IncompleteLegalDocumentException $refused) {
@@ -1316,8 +1337,8 @@ final class ReviewInbox extends Component
             'path' => $this->publicPath($entry, $locale),
             // «Mở bài viết đầy đủ để sửa»: only for someone the edit policy lets in (an approve-only role has none)
             'edit_url' => $mayEdit ? route('admin.entries.edit', ['ulid' => $entry->ulid]) : null,
-            // the Google boxes: someone the edit policy lets in, on a post that is not live or approved for later
-            'seo_edit' => $mayEdit && $entry->status !== 'published' && ! $entry->approvedForLater() && $translation instanceof EntryTranslation,
+            // the Google boxes: someone the edit policy lets in, on a post that is not live or locked by its schedule
+            'seo_edit' => $mayEdit && $entry->status !== 'published' && app(SaveEntryDraft::class)->scheduleLock($entry, $actor) === null && $translation instanceof EntryTranslation,
             'fields' => $this->mainFields($entry, $locale),
             // «Bài này còn thiếu …» (board 17): what a reader of the card or of Google will miss
             'missing' => array_values(array_filter([

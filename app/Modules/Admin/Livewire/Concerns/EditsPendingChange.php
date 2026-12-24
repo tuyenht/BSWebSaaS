@@ -5,6 +5,7 @@ namespace App\Modules\Admin\Livewire\Concerns;
 use App\Modules\Admin\Support\Entries\PendingChangeDiff;
 use App\Modules\Admin\Support\Entries\SubPageTakenText;
 use App\Modules\Admin\Support\EntryProseBody;
+use App\Modules\Admin\Support\LangBar;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Cms\Actions\ApplyEntryDraft;
 use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
@@ -13,6 +14,7 @@ use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
@@ -30,6 +32,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlainText;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use App\Modules\Workflow\Models\Workflow;
@@ -348,7 +351,7 @@ trait EditsPendingChange
      */
     private function liveBodyAsSaved(EntryTranslation $live): array
     {
-        $blocks = array_values(Cast::arr($live->body['blocks'] ?? []));
+        $blocks = BlockLists::blocks(Cast::arr($live->body['blocks'] ?? []));
         if (! $this->prose) {
             return $blocks;
         }
@@ -442,11 +445,23 @@ trait EditsPendingChange
             try {
                 app(ApplyEntryDraft::class)->handle($entry, $this->user(), $this->changeSeen);
             } catch (EntryDraftRejectedException $refused) {
+                if ($refused->reason === 'subpage_scheduled') {
+                    // the link field shows this language only: another one's link is named, by the buttons
+                    $refused->locale === $this->locale
+                        ? $this->addError('slug', $refused->userMessage())
+                        : $this->addError('workflow', LangBar::name($refused->locale).': '.$refused->userMessage());
+
+                    return;
+                }
                 $this->changeRefused($refused->reason, $refused->path, $refused->locale);
 
                 return;
             } catch (EntryCapReachedException $full) {
                 $this->addError('workflow', $full->getMessage());
+
+                return;
+            } catch (PublishBlockedException $blocked) {
+                $this->blocked($blocked);   // the change still holds an error of «Kiểm tra trước khi đăng»
 
                 return;
             } catch (AuthorizationException $refused) {
@@ -594,6 +609,10 @@ trait EditsPendingChange
             return false;
         } catch (EntryCapReachedException $full) {
             $this->addError('workflow', $full->getMessage());
+
+            return false;
+        } catch (PublishBlockedException $blocked) {
+            $this->blocked($blocked);
 
             return false;
         } catch (AuthorizationException $refused) {

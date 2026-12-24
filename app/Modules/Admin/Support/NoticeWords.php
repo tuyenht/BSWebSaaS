@@ -7,13 +7,14 @@ namespace App\Modules\Admin\Support;
 use App\Modules\Admin\Errors\AdminErrorPages;
 use App\Modules\Notifications\Contracts\NoticeWording;
 use App\Modules\Rbac\Support\RoleLabel;
+use App\Modules\Shared\Support\Bytes;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Support\Traits\Localizable;
 
 /**
  * The admin's words for coded notice facts: `roles` (list of role name + whether built in),
- * `screen_route` (read as `:screen`, the name the menu gives it) and an empty `staff` (support staff
- * with no name). A built-in role reads its translated label, a site's own role its own name; a screen
+ * `screen_route` (read as `:screen`, the name the menu gives it), an empty `staff` (support staff
+ * with no name) and a plan's room in bytes (`limit_bytes`, `left_bytes`, read as `:limit` and `:left`). A built-in role reads its translated label, a site's own role its own name; a screen
  * that no longer has a name reads "this item".
  */
 final class NoticeWords implements NoticeWording
@@ -69,6 +70,13 @@ final class NoticeWords implements NoticeWording
         }
         if (($data['staff'] ?? null) === '') {
             $facts['staff'] = [Cast::string(__('admin.support.staff'))];
+        }
+        $limit = $data['limit_bytes'] ?? null;
+        if (is_int($limit)) {
+            $facts['limit'] = [Bytes::ofPlan($limit, $limit)];
+            if (is_int($data['left_bytes'] ?? null)) {
+                $facts['left'] = [Bytes::ofPlan($data['left_bytes'], $limit)];
+            }
         }
 
         return $facts;

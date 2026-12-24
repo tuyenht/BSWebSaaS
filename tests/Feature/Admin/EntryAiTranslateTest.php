@@ -564,7 +564,7 @@ it('charges nothing, writes nothing and frees the locks when an error escapes af
         aitLanguages('en');
         $page = aitPage($member);
         $c = aitOpen($member, $page);
-        // not a database error: Laravel would answer it with an error page and still commit the request
+        // not a database error, and the transaction around the component stays open: the run cleans up itself
         EntryTranslation::saving(fn (): never => throw new RuntimeException('disk full'));
 
         expect(fn () => $c->call('aiTranslate', 'en'))->toThrow(RuntimeException::class, 'disk full');
