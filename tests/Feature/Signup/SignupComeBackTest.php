@@ -968,6 +968,36 @@ it('changes nothing for a proof older than the account’s newest one', function
     Queue::assertPushed(ProvisionSignupWebsite::class, 1);
 });
 
+it('keeps a password reset by «Quên mật khẩu» from a sign-up proved before the reset', function (?string $verified): void {
+    fakePwnedVerifier();
+    $email = spEmail();
+    sbAccount($email);
+    $user = User::query()->sole();
+    $this->travel(PendingSignups::RESEND_SECONDS + 1)->seconds();
+    $left = spProved($email);
+    $this->travel(1)->minutes();
+    if ($verified === null) {
+        $user->forceFill(['email_verified_at' => null])->save();
+    }
+
+    $link = ['token' => Password::createToken($user), 'email' => $email];
+    $reset = now()->getTimestamp();
+    app(Tenancy::class)->enter((int) DB::connection('pgsql_admin')->table('sites')->min('id'), fn () => Livewire::withQueryParams($link)->test(ResetPassword::class)
+        ->set('password', SB_NEW_PASSWORD)->set('password_confirmation', SB_NEW_PASSWORD)
+        ->call('resetPassword')->assertHasNoErrors()->assertSet('done', true));
+    $dated = $user->refresh()->email_verified_at?->getTimestamp();
+    if ($verified === null) {
+        expect($dated)->toBeNull();   // a reset says nothing of an email nobody proved
+
+        return;
+    }
+
+    expect($dated)->toBeGreaterThanOrEqual($reset);
+    sbAtWebsite($left);
+    sbWebsite('ten-khac')->assertStatus(303)->assertRedirect(route('signup.start'));
+    expect(Auth::validate(['email' => $email, 'password' => SB_NEW_PASSWORD]))->toBeTrue();
+})->with(['a proved email' => 'yes', 'an email nobody proved' => null]);
+
 it('takes a proof of the same second as the newest one or a later one, and dates the account by it', function (): void {
     $email = spEmail();
     sbAccount($email);
