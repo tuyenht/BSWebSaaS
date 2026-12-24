@@ -49,7 +49,10 @@ final class LocaleSwitchController
             : $this->back($request);
     }
 
-    /** The consent screen of this host with $query as it was: printable characters only, or none of it. */
+    /**
+     * The consent screen of this host with $query as it was: printable characters only, or none of it.
+     * The name of that route is all this module knows of the outside connections.
+     */
     private function toConsent(mixed $query): RedirectResponse
     {
         $query = is_string($query) && preg_match('/\A[\x21-\x7E]+\z/', $query) === 1 ? '?'.$query : '';

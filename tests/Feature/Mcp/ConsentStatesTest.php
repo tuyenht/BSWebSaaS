@@ -159,6 +159,7 @@ it('says why again in another language when the choice itself was refused', func
     mcpAdminOnlyFrom(['203.0.113.0/24']);
     $refused = mcpDecide($key);
     mcpStopped($refused, 'outside_network', 403);
+    $refused->assertSee('button.focus(', false);
 
     $to = mcpPickLanguage($refused, 'en');
     app()->setLocale('en');
@@ -200,7 +201,9 @@ it('leads from the language switch to the consent screen and nowhere else', func
 it('takes the focus only after a choice', function (): void {
     $user = mcpStaff(1);
     $screen = $this->actingAs($user)->get(mcpConsentUrl(mcpRegistered()))->assertDontSee('autofocus')->assertDontSee('button.focus(', false);
-    mcpDecide(mcpKeyOn($screen))->assertSee('button.focus(', false);
+    $used = mcpKeyOn($screen);
+    mcpDecide($used)->assertSee('button.focus(', false);
+    mcpDecide($used)->assertStatus(400)->assertSee('button.focus(', false);
     $this->get(mcpUrl('/mcp/oauth/authorize'))->assertStatus(400)->assertDontSee('autofocus')->assertDontSee('button.focus(', false);
 
     mcpAppOn($user, false);

@@ -147,7 +147,9 @@ it('says the website takes no connection when it closed after the screen was dra
     $key = mcpKeyOn($this->actingAs(mcpStaff(1))->get(mcpConsentUrl($client)));
     DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'suspended']);
 
-    mcpStopped(mcpDecide($key), 'closed', 400);
+    $stop = mcpDecide($key);
+    mcpStopped($stop, 'closed', 400);
+    $stop->assertSee('auth-alert--info', false)->assertSee('button.focus(', false);
     expect(mcpGrant($client))->toBeNull();
 });
 

@@ -17,7 +17,8 @@ use Tests\TestCase;
  * signed-in operator reaches only the account page (where the app is turned on) and what that page
  * uses: its own Livewire updates, signing out, the session ping, the language switch, their own
  * theme and hint preferences and the start of a «Liên kết». Every other console page goes to the
- * account page's «Bảo mật» tab; any other request there is refused, and so is a console screen's
+ * account page's «Bảo mật» tab, but the one where an outside application asks for access, which says so
+ * itself and is refused all the same; any other request there is refused, and so is a console screen's
  * update sent under a website's host. Websites' admins and staff with the app are untouched.
  */
 
@@ -236,4 +237,12 @@ it('runs the gate on the console and on /livewire/update, and only there', funct
     expect($console)->toContain(RequireConsoleAuthenticator::class)
         ->and($update)->toContain(RequireConsoleAuthenticator::class)
         ->and($tenantAdmin)->not->toContain(RequireConsoleAuthenticator::class);
+});
+
+it('lets one console page only say itself that the app is needed first', function (): void {
+    $own = collect(app('router')->getRoutes()->getRoutes())
+        ->filter(fn ($route): bool => array_key_exists(RequireConsoleAuthenticator::NOTICE, $route->getAction()))
+        ->map(fn ($route): ?string => $route->getName())->values()->all();
+
+    expect($own)->toBe(['mcp.oauth.authorize']);
 });

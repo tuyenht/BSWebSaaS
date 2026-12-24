@@ -53,7 +53,7 @@ final readonly class AuthorizeController
         $decision = $request->string('decision')->toString();
         $claimed = in_array($decision, ['allow', 'deny'], true) ? $this->pending->claim($request->session(), $key, $user->id) : null;
         if ($claimed === null) {
-            return $this->stopped(StopScreen::Expired, '');
+            return $this->stopped(StopScreen::Expired, '', afterChoice: true);
         }
 
         $asked = $claimed['asked'];
@@ -71,7 +71,7 @@ final readonly class AuthorizeController
             $this->pending->release($key);
 
             return $site === null
-                ? $this->stopped(StopScreen::Closed, $asked->toQuery())
+                ? $this->stopped(StopScreen::Closed, $asked->toQuery(), afterChoice: true)
                 : $this->screen($asked, $asked->toQuery(), $site, $user, $key, failed: true);
         }
 
@@ -79,7 +79,7 @@ final readonly class AuthorizeController
 
         if ($answer instanceof StopScreen) {
             // a request that is used up is not carried on: another language would draw a fresh screen of it
-            return $this->stopped($answer, $answer === StopScreen::Expired ? '' : $asked->toQuery(), $site);
+            return $this->stopped($answer, $answer === StopScreen::Expired ? '' : $asked->toQuery(), $site, afterChoice: true);
         }
 
         return $this->done('allowed', $site, $answer);
@@ -120,12 +120,12 @@ final readonly class AuthorizeController
      * @param  string  $query  as for screen(); '' where there is no request to come back to
      * @param  array{id: int, name: string, status: string, host: string}|null  $site
      */
-    private function stopped(StopScreen $why, string $query, ?array $site = null): Response
+    private function stopped(StopScreen $why, string $query, ?array $site = null, bool $afterChoice = false): Response
     {
         // "expired" and "closed" name no website: theirs may not exist, or be one the person has no part in
         $named = in_array($why, [StopScreen::Expired, StopScreen::Closed], true) ? null : $site;
 
-        return response()->view('mcp::stopped', ['why' => $why, 'query' => $query, 'site' => $named], $why->status());
+        return response()->view('mcp::stopped', ['why' => $why, 'query' => $query, 'site' => $named, 'focus' => $afterChoice], $why->status());
     }
 
     /** @param  array{id: int, name: string, status: string, host: string}|null  $site */
