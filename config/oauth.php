@@ -9,6 +9,8 @@ return [
      * Two purposes share each provider:
      *   - 'login' : social sign-in (resolve a verified email → existing member).
      *   - 'email' : obtain a refresh token to SEND mail over XOAUTH2 (Gmail/MS/Yahoo).
+     * 'connect' links an account to the signed-in member and 'signup' begins a new customer on the
+     * sign-up host; both use the scopes of 'login'.
      *
      * Per-provider quirks are config flags so the flow stays generic:
      *   token_auth   : 'body' (id/secret in form) | 'basic' (HTTP Basic — Yahoo).
@@ -27,10 +29,13 @@ return [
             ],
             // access_type=offline + prompt=consent are required to receive a refresh_token.
             'authorize_params' => ['access_type' => 'offline', 'prompt' => 'consent'],
+            // a purpose named here takes these instead: sign-up reads the account once and keeps no token,
+            // and «Dùng email khác» must be able to reach another Google account.
+            'purpose_params' => ['signup' => ['prompt' => 'select_account']],
             'token_auth' => 'body',
             'token_method' => 'post',
             'smtp' => ['host' => 'smtp.gmail.com', 'port' => 587, 'encryption' => 'tls'],
-            'supports' => ['login', 'email', 'connect'],
+            'supports' => ['login', 'email', 'connect', 'signup'],
             'email_field' => 'email',
             'subject_field' => 'sub',
         ],

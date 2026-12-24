@@ -10,7 +10,7 @@
     },
     "resources/css/admin-builder.css": {
       "js": 0,
-      "css": 5299
+      "css": 5686
     },
     "resources/css/storefront.css": {
       "js": 0,
@@ -182,6 +182,10 @@
     },
     "resources/js/sf-view.js": {
       "js": 167,
+      "css": 0
+    },
+    "resources/js/sf-legal.js": {
+      "js": 522,
       "css": 0
     },
     "resources/js/sf-search-suggest.js": {
