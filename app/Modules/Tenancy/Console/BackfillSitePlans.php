@@ -31,8 +31,9 @@ use Illuminate\Support\Facades\DB;
  * `--resync` repairs drift instead: every website whose plan is not its customer's (a stale plan, a
  * plan its customer no longer has, or none) is put on its customer's, trashed ones included, in the
  * same batches. For a website left behind while plan changes did not write websites (a rollback to
- * code from before the column, then a redeploy). Each batch takes the same share lock as a fill. A
- * second run changes 0. With `--dry-run` it only counts, ending with that number.
+ * code from before the column, then a redeploy); one left behind on a free plan while its customer's is
+ * not reads as standing apart (below), so it is not repaired. Each batch takes the same share lock as a
+ * fill. A second run changes 0. With `--dry-run` it only counts, ending with that number.
  *
  * A website that stands apart from its customer's plan (Shared\Contracts\SitePlanHolder: it pays for its
  * own, or is on the free plan with nobody paying for it) is never drift, and --resync never moves it. A
