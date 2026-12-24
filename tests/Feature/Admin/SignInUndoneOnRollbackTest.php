@@ -167,9 +167,11 @@ it('keeps a person who came back through the remember-me cookie signed in when t
 it('undoes a sign-in made after a return through the remember-me cookie in the same request', function (): void {
     [$remembered, $member] = [suMember(), suMember('viewer')];
     $remembered->forceFill(['remember_token' => Str::random(60)])->save();
-    Route::middleware(['web', SetCurrentSite::class])->get('/_signin/switched', function () use ($member): never {
-        expect(Auth::id())->not->toBeNull()->not->toBe($member->id);
+    $signedIn = [];
+    Route::middleware(['web', SetCurrentSite::class])->get('/_signin/switched', function () use ($member, &$signedIn): never {
+        $signedIn[] = Auth::id();
         Auth::login($member);
+        $signedIn[] = Auth::id();
 
         throw new RuntimeException('broken');
     });
@@ -177,7 +179,7 @@ it('undoes a sign-in made after a return through the remember-me cookie in the s
 
     $this->withCookie(suGuard()->getRecallerName(), $cookie)->get('http://a.test/_signin/switched')->assertStatus(500);
 
-    expect(suSessionUser())->toBeNull();
+    expect($signedIn)->toBe([$remembered->id, $member->id])->and(suSessionUser())->toBeNull();
 });
 
 it('undoes a sign-in made inside a savepoint that rolls back alone', function (): void {
