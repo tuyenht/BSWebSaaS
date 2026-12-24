@@ -23,6 +23,7 @@
 
 import { mainParts } from './admin-builder-main.js';
 import { frame, panelParts } from './admin-builder-panel.js';
+import { addParts, addShape } from './admin-builder-add.js';
 import { typeParts, typeShape } from './admin-builder-type.js';
 
 export const WIDTHS = { desktop: 1080, tablet: 834, phone: 390 };
@@ -31,7 +32,7 @@ export const DEBOUNCE = 600;
 export const GAP = 2000;
 export const TIMEOUT = 8000;
 const SLOW = 300;
-const TYPES = ['ready', 'rects', 'select', 'insert', 'scroll', 'key', 'error', 'slide', 'text', 'typed', 'done', 'notype'];
+const TYPES = ['ready', 'rects', 'select', 'insert', 'scroll', 'key', 'error', 'slide', 'text', 'typed', 'done', 'notype', 'add'];
 const MAX_SLIDES = 100;
 const KEEP = 'bswebsaas:pb:device';
 const MAX_PX = 10_000_000;
@@ -119,6 +120,8 @@ export function trusted(event, { origin, frames, count }) {
             return typeShape(d, count) ? d : null;
         case 'notype':
             return d;
+        case 'add':
+            return addShape(d, count) ? d : null;
         case 'insert':
             return whole(d.at, 0, count) ? d : null;
         case 'slide':
@@ -588,6 +591,7 @@ export function builder(cfg) {
     return {
         // typing on the page itself (admin-builder-type.js)
         ...typeParts({ mark: { hint: markHint, item: markItem } }),
+        ...addParts({ on: cfg.adds?.on === true, pics: cfg.adds?.pics === true, max: cfg.adds?.max ?? 0 }),
         typeCfg: cfg.texts ?? {},
         open: false,
         drawer: null,
@@ -984,6 +988,7 @@ export function builder(cfg) {
             this.drawer = null;
             this.menu = false;
             this.refocus = null;
+            this.startOff();
             this.showNext = false;
             this.pvOff();
             this.pace.stop();
@@ -1188,6 +1193,7 @@ export function builder(cfg) {
                 return;
             }
             this.refocus = null;
+            this.startOff();
             if (!(typeof e?.target?.closest === 'function' && e.target.closest('input[type=search]'))) {
                 this.dirty = true;
             }
@@ -1271,6 +1277,7 @@ export function builder(cfg) {
 
         failed(code, retry) {
             this.refocus = null;
+            this.startOff();
             clearTimeout(this._timer);
             clearTimeout(this._slow);
             this.loading = null;
@@ -1331,6 +1338,7 @@ export function builder(cfg) {
                         }
                     });
                 }
+                this.addStart();
             } else if (d.type === 'error') {
                 this.failed(d.code, d.retry);
             } else if (d.type === 'scroll') {
@@ -1345,6 +1353,8 @@ export function builder(cfg) {
                 });
             } else if (d.type === 'typed' || d.type === 'done') {
                 this.typeSay(d);
+            } else if (d.type === 'add') {
+                this.addPress(d);
             } else if (d.type === 'notype') {
                 this.typeOff();
             } else if (d.type === 'key' && d.key === 'Escape') {
@@ -1610,6 +1620,7 @@ export function builder(cfg) {
         focusIn(e) {
             if (e && e.target && typeof e.target.closest === 'function' && e.target.closest('#pb-left, #pb-right')) {
                 this.refocus = null;
+                this.startOff();
             }
         },
 
@@ -1851,7 +1862,7 @@ export function builder(cfg) {
                 this.unsentFor = null;
                 const sent = this.$wire.$commit().catch((err) => {
                     this.dirty = true;
-                    this.unsentFor = err; // why, for whoever has to say so
+                    this.unsentFor = err ?? {}; // why, for whoever has to say so
                 });
                 this.flushing = sent;
                 sent.then(() => {
@@ -1886,6 +1897,7 @@ export function builder(cfg) {
                 return false;
             }
             this.busy = true;
+            this.startOff();
             const from = document.activeElement;
             let ok = false;
             try {
