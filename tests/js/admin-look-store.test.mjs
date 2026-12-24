@@ -1,6 +1,6 @@
 // The look panel's store (resources/js/app.js) with the head script of partials/theme-boot.blade.php:
-// a choice made while a reset is on its way, the contrast the device asked for, a device scheme switch
-// and an unsaved "follow the device". `node --test tests/js/admin-look-store.test.mjs`.
+// a choice made while a reset is on its way, the contrast the device asked for, a device scheme switch,
+// the next page of the menu and an unsaved "follow the device". `node --test tests/js/admin-look-store.test.mjs`.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
@@ -167,6 +167,18 @@ test('while following the device, its switch reaches the store', async () => {
 
     assert.equal(html.getAttribute('data-bs-theme'), 'dark');
     assert.equal(store.state.scheme, 'dark');
+});
+
+test('the next page of the menu keeps the scheme and the contrast of the device', () => {
+    const store = page({ own: { scheme: 'auto' }, deviceDark: true, deviceContrast: true });
+    // what wire:navigate does: the attributes the server printed for the new page
+    for (const [name, value] of Object.entries(answer())) html.setAttribute(name, value);
+    document.dispatchEvent(new window.Event('livewire:navigated'));
+
+    assert.equal(html.getAttribute('data-bs-theme'), 'dark');
+    assert.equal(html.getAttribute('data-contrast'), 'high');
+    assert.equal(store.state.scheme, 'dark');
+    assert.equal(store.state.contrast, 'high');
 });
 
 test('an unsaved "follow the device" applies before paint, and an unsaved light or dark ends it', async () => {

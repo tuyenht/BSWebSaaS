@@ -557,12 +557,16 @@ document.addEventListener('alpine:init', () => {
     window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener('change', () => window.Alpine.store('adminTheme')._read());
 });
 
-// Settings fold, kept in step with the page wire:navigate brings in (also fires on the first load).
+// The page wire:navigate brings in (also fires on the first load) writes the server's attributes on
+// <html>: the device decides its two again, the store reads what shows, and the settings fold follows.
 document.addEventListener('livewire:navigated', () => {
+    window.__adminSchemeAuto?.();
+    window.__adminContrastAuto?.();
     const theme = window.Alpine?.store('adminTheme');
     if (!theme) {
         return;
     }
+    theme._read();
     theme.onSettings = document.querySelector('[data-set-shell]') !== null;
     if (!theme.onSettings) {
         theme.unfolded = false;
