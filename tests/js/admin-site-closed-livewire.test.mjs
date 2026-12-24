@@ -1,6 +1,6 @@
-// The two dialogs of partials/session-guard over an open form dialog, with the real Livewire (its Alpine
+// The dialogs of partials/session-guard and partials/site-closed over an open form dialog, with the real Livewire (its Alpine
 // and its x-trap) and the real focus: `node --test tests/js/admin-site-closed-livewire.test.mjs`. The
-// markup is the partial's own, its Blade tags turned into plain ones, so what it says about the focus, the
+// markup is the partials' own, its Blade tags turned into plain ones, so what it says about the focus, the
 // keys and the live region is what is checked.
 // Needs the Composer packages (vendor/livewire): without them, as in the CI job for the front end, every test
 // here is skipped; the CI job for the admin screens has them and runs this file.
@@ -14,7 +14,8 @@ const options = existsSync(livewire) ? {} : { skip: 'vendor/livewire is not inst
 const ours = readFileSync(new URL('../../resources/js/admin-session.js', import.meta.url), 'utf8')
     .replace(/^import .*$/gm, '').replace(/^export (?=const|function|let|async)/gm, '');
 
-const partial = readFileSync(new URL('../../app/Modules/Admin/resources/views/partials/session-guard.blade.php', import.meta.url), 'utf8')
+const partial = ['session-guard', 'site-closed']
+    .map((name) => readFileSync(new URL(`../../app/Modules/Admin/resources/views/partials/${name}.blade.php`, import.meta.url), 'utf8')).join('')
     .replace(/\{\{--[\s\S]*?--\}\}/g, '')
     .replace(/^@php\(.*\)$/gm, '')
     .replace(/@php\b[\s\S]*?@endphp/g, '')

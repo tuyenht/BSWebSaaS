@@ -267,6 +267,7 @@
         <main data-nav-area @class(['flex-1 p-4 lg:p-6', 'max-[599.98px]:pt-3 [@media(max-height:500px)]:pt-3' => $topLevel]) @if ($topLevel) data-top-level @endif>
             <x-bs-admin::nav-loading part="veil" />
             @include('admin::partials.session-guard')
+            @include('admin::partials.site-closed')
             {{-- One trail per page: none on the dashboard, nor where the screen draws its own header or trail. --}}
             @if ($trail !== [])
                 <x-bs-admin::breadcrumb :items="$trail" :class="$trailTop ? 'mb-2 max-[599.98px]:hidden [@media(max-height:500px)]:hidden' : 'mb-2'" />

@@ -29,9 +29,10 @@
 //    - a notice the server left for this page (an unknown address sent here) shows once as a toast.
 // 2. Livewire: a 419 answer (the page's form token expired) opens "Phiên đã hết hạn" instead of
 //    the browser's own "This page has expired" box. "Tiếp tục làm việc" answered 419 does the same.
-//    A 403 of a website that stopped being open (header X-Bs-Site-Closed) opens Alpine.data('bsSiteClosed'):
-//    the box «Website đang tạm ngưng», and once it is closed a strip at the top of the page (along the
-//    bottom edge in the full-screen page builder). Both go once a later update goes through.
+//    A 403 of a website that stopped being open (header X-Bs-Site-Closed) opens Alpine.data('bsSiteClosed')
+//    (partials/site-closed.blade.php, on a website's pages): the box «Website đang tạm ngưng», and once it
+//    is closed a strip at the top of the page (along the bottom edge in the full-screen page builder). Both
+//    go once a later update goes through.
 //    Both dialogs hold the focus with their own x-trap, so a form dialog behind them gives it up.
 // 3. Error pages (errors/partials/view): "Tải lại trang", the 429 countdown that keeps "Thử lại" off
 //    until the wait is over, "Sao chép mã" for the fault's reference, and on "Phiên đã hết hạn" the

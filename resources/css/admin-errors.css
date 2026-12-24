@@ -5,7 +5,7 @@
  | (.te-in) or on a page of its own (.te-out, with the slim .te-top bar). Narrower than 600px
  | (37.5rem, so it moves with the reader's text size) the actions stack full width and the state
  | starts at the top. Also the "Mất kết nối" strip and the "Phiên sắp hết hạn" dialog of the frame
- | (partials/session-guard). Every colour is a shared token; text follows --user-text-boost.
+ | (partials/session-guard), and the box of a website that closed (partials/site-closed). Every colour is a shared token; text follows --user-text-boost.
  */
 @layer components {
     .te-out {

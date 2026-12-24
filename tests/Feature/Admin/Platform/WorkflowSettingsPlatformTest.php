@@ -300,7 +300,9 @@ it('draws the switchboard in the website page tab: no header of its own, the lan
         ->assertSee('data-wf-state', false)
         // the website page has the title; the embedded screen draws no head, «Tải lại» or guide
         ->assertDontSee(__('admin.wf.desc'))
-        ->assertDontSee(__('admin.wf.reload'));
+        ->assertDontSee(__('admin.wf.reload'))
+        // the platform's own pages have no website that could close under them
+        ->assertDontSee('bsSiteClosed', false);
 
     Livewire::actingAs($operator)->test(Detail::class, ['ulid' => wfpUlid(1)])
         ->set('tab', 'quy-trinh')->assertSet('tab', 'quy-trinh')->assertSee(__('admin.wf.list_title'));
