@@ -273,7 +273,7 @@
     @endif
 
     {{-- Thẻ số liệu (board 02's figure row): «Trang», «Bài viết», «Sản phẩm», «Khách liên hệ · 7 ngày»
-         for whoever may open their lists, then «Dung lượng thư viện» for whoever runs the website's
+         for whoever may open their lists, then «Dung lượng đã dùng» for whoever runs the website's
          settings. A card is locked while the website lacks its module; a failed read shows «Thử lại».
          The columns follow the number of cards, as the board's `tq-stats[data-n]` does. --}}
     @php

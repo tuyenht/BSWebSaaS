@@ -53,6 +53,9 @@ final readonly class MediaStorage
     /** The share of the plan from which the meters warn, in percent. */
     public const int WARN_AT = 80;
 
+    /** The second mark a website is told at (markReached()), in percent. */
+    public const int NEARLY_FULL_AT = 95;
+
     private const int MB = 1048576;
 
     public function __construct(
@@ -170,7 +173,7 @@ final readonly class MediaStorage
 
     /**
      * The share of the plan $usedBytes takes, the one way every meter reads it (the library's
-     * «Dung lượng đã dùng», the «Dung lượng thư viện» card of "Tổng quan"): both figures to a tenth
+     * «Dung lượng đã dùng» and the card of the same name on "Tổng quan"): both figures to a tenth
      * of a megabyte, so a meter never reads 80 while it does not warn, nor 100 before the room is used
      * up. `over` once the used figure reaches the plan's (a plan with no
      * room is always over); `pct` rounded down, at most 100; `warn` from WARN_AT percent, or over.
@@ -179,8 +182,8 @@ final readonly class MediaStorage
      */
     public static function share(int $usedBytes, int $limitBytes): array
     {
-        $usedTenths = (int) round(max(0, $usedBytes) * 10 / self::MB);
-        $limitTenths = (int) round(max(0, $limitBytes) * 10 / self::MB);
+        $usedTenths = self::tenths($usedBytes);
+        $limitTenths = self::tenths($limitBytes);
         $over = $usedTenths >= $limitTenths;
 
         return [
@@ -188,6 +191,22 @@ final readonly class MediaStorage
             'over' => $over,
             'warn' => $over || $usedTenths * 100 >= $limitTenths * self::WARN_AT,
         ];
+    }
+
+    /**
+     * The mark the used room has reached: NEARLY_FULL_AT (also once over), WARN_AT, or 0, read from
+     * the same figures as share(). The library's warning and the notice both say it.
+     */
+    public static function markReached(int $usedBytes, int $limitBytes): int
+    {
+        $usedTenths = self::tenths($usedBytes);
+        $limitTenths = self::tenths($limitBytes);
+
+        return match (true) {
+            $usedTenths * 100 >= $limitTenths * self::NEARLY_FULL_AT => self::NEARLY_FULL_AT,
+            $usedTenths * 100 >= $limitTenths * self::WARN_AT => self::WARN_AT,
+            default => 0,
+        };
     }
 
     /**
@@ -207,6 +226,12 @@ final readonly class MediaStorage
             'limit' => Bytes::ofPlan($limit, $limit, $locale),
             'left' => Bytes::ofPlan(max(0, $limit - $used), $limit, $locale),
         ];
+    }
+
+    /** Bytes in tenths of a megabyte. */
+    private static function tenths(int $bytes): int
+    {
+        return (int) round(max(0, $bytes) * 10 / self::MB);
     }
 
     /** The most the library may hold: the plan's ceiling less what the content takes, at least 0. One statement. */
