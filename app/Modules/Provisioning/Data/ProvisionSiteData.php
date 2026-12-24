@@ -33,6 +33,13 @@ final readonly class ProvisionSiteData
      *                                 website job, which judges its trial first): a NEW website is left at
      *                                 `provisioning`, and an existing one keeps whatever status it has, so a re-run
      *                                 never opens a website that was closed. Off for every other caller.
+     * @param  bool  $awaitsPayment  a NEW website its customer buys, which waits for its first payment: it starts on
+     *                               the free plan whatever plan the customer has, and may be the one website past
+     *                               the customer's limit (SiteLimit::roomForAwaiting), refused while another waits
+     *                               (SiteAwaitsPaymentException). Only with $deferActivation: the caller judges
+     *                               whether it may be open before it is paid for.
+     * @param  ?string  $newSiteUlid  the code (a ulid) a NEW website gets, chosen by the caller so a later run can
+     *                                tell the website it made from any other
      *
      * $tenantName alone (find-or-create by name) is kept for seeders and tests: names are not unique,
      * so operator-facing callers pass $tenantId or $newTenantName (see site:provision).
@@ -57,5 +64,7 @@ final readonly class ProvisionSiteData
         public ?string $newTenantUlid = null,
         public bool $allowOverLimit = false,
         public bool $deferActivation = false,
+        public bool $awaitsPayment = false,
+        public ?string $newSiteUlid = null,
     ) {}
 }

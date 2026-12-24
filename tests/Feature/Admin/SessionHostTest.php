@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Http\Middleware\AuthenticateUpdateSession;
 use App\Modules\Admin\Http\Middleware\HoldSessionToHost;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Cms\Models\Entry;
@@ -296,7 +297,7 @@ it('compares the host before a route\'s middleware asks who is signed in, on eve
             $before = array_slice($r[1], 0, $host === false ? 0 : $host);
 
             return $host === false || ! in_array(StartSession::class, $before, true)
-                || array_intersect([Authenticate::class, AuthenticateSession::class, ThrottleRequests::class], $before) !== [];
+                || array_intersect([Authenticate::class, AuthenticateSession::class, AuthenticateUpdateSession::class, ThrottleRequests::class], $before) !== [];
         })
         ->pluck(0)->all();
 

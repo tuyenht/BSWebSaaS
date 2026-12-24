@@ -18,7 +18,8 @@ use Illuminate\Support\Facades\DB;
  * copy, `sites.plan_id`, which Entitlement reads its features from. The caller is the sales side (Billing,
  * when a website's paid plan starts or changes); a staff change of the customer's plan leaves such a
  * website where it is (ChangeCustomerPlan, through SitePlanHolder). backToCustomer() puts the website back
- * on its customer's plan when the plan it paid for ends.
+ * on its customer's plan when the plan it paid for ends; toFreePlan() puts it on the free plan then, when
+ * its customer holds more websites than its limit.
  *
  * The customer row is share-locked first, then the website row for update: a change of the customer's plan
  * holds the customer for update, so the two run one after the other and whichever commits last writes the
@@ -56,6 +57,24 @@ final readonly class SetSitePlan
     public function backToCustomer(int $siteId, string $reason, ?int $actorUserId = null): ?int
     {
         return DB::transaction(fn (): ?int => $this->write($siteId, static fn (Tenant $customer): ?int => $customer->plan_id, $reason, $actorUserId));
+    }
+
+    /**
+     * Put the website on the free plan, whatever plan its customer has: one its customer has no room for, once
+     * nobody pays for it. The customer's plan when that is a free one, else the free plan on sale first; back
+     * on the customer's plan while the platform has no free plan at all.
+     *
+     * @return int|null the plan the website carried before
+     */
+    public function toFreePlan(int $siteId, string $reason, ?int $actorUserId = null): ?int
+    {
+        return DB::transaction(fn (): ?int => $this->write($siteId, static function (Tenant $customer): ?int {
+            $free = Plan::query()->where('is_free', true)
+                ->orderByRaw('id is not distinct from ? desc', [$customer->plan_id])
+                ->orderByDesc('is_active')->orderBy('sort_order')->orderBy('id')->value('id');
+
+            return $free === null ? $customer->plan_id : Cast::int($free);
+        }, $reason, $actorUserId));
     }
 
     /**

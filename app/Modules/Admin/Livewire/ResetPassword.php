@@ -109,6 +109,10 @@ final class ResetPassword extends Component
     #[Locked]
     public string $deadReason = 'broken';
 
+    /** This link was made as the account was taken back in this browser (NotMe): said above the form, never beside a dead link. */
+    #[Locked]
+    public bool $takenBack = false;
+
     /** A new link was asked for from this page («Kiểm tra hộp thư»). */
     #[Locked]
     public bool $sent = false;
@@ -142,7 +146,12 @@ final class ResetPassword extends Component
         $this->email = self::clean(Cast::string(request('email')));
         $this->invite = Cast::string(request('invite')) === '1';
         $this->linkValid = $this->linkHoldsOnOpen();
+        $takenBack = session()->pull(NotMe::TAKEN_BACK);
+        $this->takenBack = $this->linkValid && is_string($takenBack) && hash_equals($takenBack, hash('sha256', $this->token));
 
+        if ($this->takenBack) {
+            $this->focusField('rp-h');
+        }
         if (! $this->linkValid) {
             $this->resendWait = $this->mayOfferResend() ? self::waitMinutes(self::resendKey($this->email), 1) : 0;
             // A screen reader hears why before anything else.
@@ -290,6 +299,7 @@ final class ResetPassword extends Component
 
         if ($status === Password::PASSWORD_RESET) {
             $this->done = true;
+            $this->takenBack = false;
             if ($member instanceof User) {
                 $this->noteStillLinked($member);
             }
@@ -383,6 +393,7 @@ final class ResetPassword extends Component
     private function linkGoneOnSubmit(string $reason): void
     {
         $this->linkValid = false;
+        $this->takenBack = false;
         $this->deadReason = $reason;
         $this->addError('email', __('auth.reset_failed'));
         $this->resendWait = $this->mayOfferResend() ? self::waitMinutes(self::resendKey($this->email), 1) : 0;
@@ -447,7 +458,7 @@ final class ResetPassword extends Component
     }
 
     /** The address as the page shows it: the first letters of the name, then the whole domain. */
-    private static function masked(string $email): string
+    public static function masked(string $email): string
     {
         $at = mb_strrpos($email, '@');
         if ($at === false) {
@@ -467,7 +478,13 @@ final class ResetPassword extends Component
 
         $user = Password::broker()->getUser(['email' => $this->email]);
 
-        return ! $user instanceof User || app(EnsureTenantMember::class)->admits($user);
+        return ! $user instanceof User || self::serves($user);
+    }
+
+    /** Whether this host's reset page sets a password for $user: the console for anyone, a website for its members. */
+    public static function serves(User $user): bool
+    {
+        return ! app(CurrentSite::class)->hasId() || app(EnsureTenantMember::class)->admits($user);
     }
 
     public function render(): View
