@@ -10,6 +10,7 @@ use App\Modules\Cms\Actions\ApproveEntryForLater;
 use App\Modules\Cms\Actions\ContentBlocks\CreateContentBlock;
 use App\Modules\Cms\Actions\ContentBlocks\PublishContentBlock;
 use App\Modules\Cms\Actions\ContentBlocks\SaveContentBlockBody;
+use App\Modules\Cms\Actions\OpenLegalDocumentSection;
 use App\Modules\Cms\Actions\PublishEntry;
 use App\Modules\Cms\Actions\RestoreEntryRevision;
 use App\Modules\Cms\Actions\SaveEntryDraft;
@@ -21,9 +22,11 @@ use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Queries\PublishChecklist;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Support\EntryStatusAudit;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Identity\Models\User;
 use App\Modules\Notifications\Models\SiteNotification;
@@ -674,6 +677,36 @@ it('finds the category of «Danh sách bài» by its key as the block does: in t
         // the category has no English name, so the English block shows nothing
         expect(array_map(static fn (array $e): string => $e['locale'].':'.$e['index'], $errors))->toBe(['vi:1', 'vi:2', 'en:0']);
     });
+});
+
+it('reads a category of the documents section, and the addresses of it and its posts, as missing while the plan leaves the section out', function (): void {
+    $siteId = StorefrontCards::site();
+    $plan = static fn (bool $on) => DB::connection('pgsql_admin')->table('site_features')->upsert(
+        [['site_id' => $siteId, 'feature_key' => LegalDocumentSection::FEATURE, 'value' => $on ? 'true' : 'false', 'created_at' => now(), 'updated_at' => now()]],
+        ['site_id', 'feature_key'],
+        ['value', 'updated_at'],
+    );
+    $found = static fn (): array => app(Tenancy::class)->enter($siteId, function (): array {
+        $root = Taxonomy::query()->findOrFail(ContentSection::query()->where('key', LegalDocumentSection::KEY)->sole()->taxonomy_id);
+        $link = static fn (string $path): array => ['type' => 'cta', 'props' => ['heading' => 'Xem', 'button_label' => 'Xem', 'button_url' => $path]];
+
+        return array_map(
+            static fn (array $i): string => $i['level'].':'.$i['index'],
+            app(PublishChecklist::class)->check(['vi' => [pubCheckGrid($root->ulid), $link('/van-ban'), $link('/tin-tuc'), $link('/van-ban/quyet-dinh-15')]]),
+        );
+    });
+
+    $plan(true);
+    app(Tenancy::class)->enter($siteId, function (): void {
+        app(OpenLegalDocumentSection::class)->handle();
+        $root = Taxonomy::query()->findOrFail(ContentSection::query()->where('key', LegalDocumentSection::KEY)->sole()->taxonomy_id);
+        StorefrontCards::post($root, 'Quyết định số 15', 'quyet-dinh-15');
+    });
+    $open = $found();
+    $plan(false);
+
+    expect($open)->not->toContain('err:0')->not->toContain('warn:1')->not->toContain('warn:3')
+        ->and(array_values(array_diff($found(), $open)))->toBe(['err:0', 'warn:1', 'warn:3']);
 });
 
 /** A live page or post of $siteId in vi and en, both holding an error. */

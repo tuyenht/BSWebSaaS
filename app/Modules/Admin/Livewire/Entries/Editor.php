@@ -897,6 +897,9 @@ final class Editor extends Component
         if ($this->builderOpen && $this->prose && $this->proseHead !== null) {
             $this->switchEditor(toLayout: true);
         }
+        if ($this->builderOpen) {
+            $this->readClip();
+        }
 
         if ($this->governingWorkflow() !== null) {
             $this->loadTrail($entry->id);
@@ -1667,6 +1670,9 @@ final class Editor extends Component
         if ($this->builderOpen && $this->prose && $this->proseHead !== null) {
             $this->switchEditor(toLayout: true);
         }
+        if ($this->builderOpen) {
+            $this->readClip();
+        }
 
         return $this->ulid !== null ? route('admin.entries.builder-preview', ['ulid' => $this->ulid]) : null;
     }
@@ -1907,6 +1913,11 @@ final class Editor extends Component
         if (is_array($block['props'] ?? null)) {
             unset($block['props']['anchor_id']);
         }
+        if (! $this->fitsSave([...$this->blocks, $block])) {
+            $this->refuseTooBig();
+
+            return null;
+        }
         $at = $this->placeBlocks([$block], $index + 1);
         if ($this->lookSplit[$index] ?? false) {
             $this->lookSplit[$at] = true;
@@ -1914,6 +1925,50 @@ final class Editor extends Component
         $this->dispatch('bs-toast', text: Cast::string(__('entries.pb.duplicated')));
 
         return $at;
+    }
+
+    /** A page body is checked as its save checks it (shared blocks new to the page must be this website's). */
+    private function pasteRule(): ValidPageJson
+    {
+        return app(ValidPageJson::class);
+    }
+
+    /** «Thêm Khối» here: its kinds (formatted text too), and a shared block where shared blocks are placed. */
+    private function pasteKinds(): array
+    {
+        return $this->sharedBlocksOffered() ? [...$this->addableTypes(), BlockReference::TYPE] : $this->addableTypes();
+    }
+
+    /**
+     * A pasted block goes at the end of this language's layout, as a block of «Thêm Khối» does (a written
+     * body becomes the layout's first block); refused when the page holds the most blocks, the most shared
+     * blocks (for a shared block), or would be larger than a save takes.
+     *
+     * @param  array{type: string, props: array<string, mixed>}  $block
+     */
+    private function pastePlaced(array $block): ?int
+    {
+        $shared = BlockReference::is($block);
+        if ($this->blockCount() >= ValidPageJson::MAX_BLOCKS) {
+            $this->refuseBlocks(Cast::string(__('entries.pb.err_full', ['max' => ValidPageJson::MAX_BLOCKS])));
+
+            return null;
+        }
+        if ($shared && $this->sharedCapReached()) {
+            $this->refuseBlocks(Cast::string(__('entries.err_block_refs_too_many', ['max' => BlockReference::LIST_MAX])));
+
+            return null;
+        }
+        if (! $this->fitsSave([...($this->prose ? $this->proseLayout() : $this->blocks), $block])) {
+            $this->refuseTooBig();
+
+            return null;
+        }
+        if ($this->prose) {
+            $this->leaveProse();
+        }
+
+        return $this->placeBlocks([$block], null);
     }
 
     /** Why a change of the layout was refused, shown over the page in «Trình dựng» until closed or the next change goes through. */

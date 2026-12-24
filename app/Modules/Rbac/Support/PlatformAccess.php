@@ -7,7 +7,9 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Shared\Support\Cast;
 use Closure;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
+use Spatie\Permission\Exceptions\PermissionDoesNotExist;
 
 /**
  * Platform-scope authorization. Platform roles live at the sentinel team (site_id 0),
@@ -22,14 +24,14 @@ use Illuminate\Support\Facades\DB;
  */
 final class PlatformAccess
 {
+    /** The right only a super admin holds (holds(), holderIds()): the role itself, no permission stands for it. */
+    public const string SUPER_ADMIN = 'super_admin';
+
     /** @var array<int, bool> */
     private array $superAdminMemo = [];
 
     /** @var array<int, bool> */
     private array $operatorMemo = [];
-
-    /** @var list<int>|null */
-    private ?array $operatorIdsMemo = null;
 
     public function __construct(private readonly TeamContext $context) {}
 
@@ -58,7 +60,6 @@ final class PlatformAccess
     {
         $this->superAdminMemo = [];
         $this->operatorMemo = [];
-        $this->operatorIdsMemo = null;
     }
 
     /**
@@ -95,19 +96,70 @@ final class PlatformAccess
     }
 
     /**
-     * The ids of every operator, by isOperator()'s own rule: the platform's staff are few. Read once
-     * per request (the memo above).
+     * Does this member of staff hold $right now: a platform permission, or SUPER_ADMIN? A super admin
+     * holds every platform permission; a right that does not exist is held by nobody, a super admin
+     * included. holderIds() answers the same for everyone at once.
+     */
+    public function holds(User $user, string $right): bool
+    {
+        if (! self::isRight($right)) {
+            return false;
+        }
+        if ($this->isSuperAdmin($user)) {
+            return true;
+        }
+        if ($right === self::SUPER_ADMIN || ! $this->isOperator($user)) {
+            return false;
+        }
+
+        try {
+            return $this->can($user, $right);
+        } catch (PermissionDoesNotExist) {
+            return false;
+        }
+    }
+
+    /**
+     * The ids of every member of staff who holds $right (see holds()), read afresh.
      *
      * @return list<int>
      */
-    public function operatorIds(): array
+    public function holderIds(string $right): array
     {
-        return $this->operatorIdsMemo ??= array_values(array_map(Cast::int(...), DB::table('model_has_roles')
+        if (! self::isRight($right)) {
+            return [];
+        }
+
+        return $this->idsOf($this->staffRoles()->where(static function (Builder $role) use ($right): void {
+            $role->where('roles.name', self::SUPER_ADMIN);
+            if ($right !== self::SUPER_ADMIN) {
+                $role->orWhereExists(static fn (Builder $grant) => $grant->from('role_has_permissions')
+                    ->join('permissions', 'permissions.id', '=', 'role_has_permissions.permission_id')
+                    ->whereColumn('role_has_permissions.role_id', 'roles.id')
+                    ->where('permissions.name', $right)->selectRaw('1'));
+            }
+        }));
+    }
+
+    private static function isRight(string $right): bool
+    {
+        return $right === self::SUPER_ADMIN || in_array($right, PermissionRegistry::PLATFORM_PERMISSIONS, true);
+    }
+
+    /** Every platform role a member of staff holds: one row per person and role. */
+    private function staffRoles(): Builder
+    {
+        return DB::table('model_has_roles')
             ->join('roles', 'roles.id', '=', 'model_has_roles.role_id')->whereNull('roles.deleted_at')
             ->where('model_has_roles.site_id', PermissionRegistry::PLATFORM_TEAM_ID)
             ->where('model_has_roles.model_type', (new User)->getMorphClass())
-            ->whereIn('roles.name', PermissionRegistry::platformRoleNames())
-            ->distinct()->pluck('model_has_roles.model_id')->all()));
+            ->whereIn('roles.name', PermissionRegistry::platformRoleNames());
+    }
+
+    /** @return list<int> */
+    private function idsOf(Builder $roles): array
+    {
+        return array_values(array_map(Cast::int(...), $roles->distinct()->pluck('model_has_roles.model_id')->all()));
     }
 
     /**

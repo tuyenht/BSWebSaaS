@@ -73,6 +73,12 @@ final class MailTemplateCatalog
             'vars' => ['{customer_name}', '{customer_email}', '{customer_phone}', '{message}', '{form_name}', '{submitted_at}', '{admin_url}'],
             'required' => [],
         ],
+        // {site_name} is the platform's own name here
+        'staff_invite' => [
+            'group' => 'team', 'icon' => 'ri-user-add', 'kind' => self::SYSTEM, 'i18n' => true, 'wired' => true, 'module' => null,
+            'vars' => ['{inviter_name}', '{site_name}', '{roles}', '{accept_url}', '{expires_at}'],
+            'required' => ['{accept_url}'],
+        ],
     ];
 
     /**
@@ -83,6 +89,14 @@ final class MailTemplateCatalog
      * @var list<string>
      */
     public const array PLATFORM_SENT = ['verify', 'reset', 'team_invite'];
+
+    /**
+     * Mails of the platform to its own staff: no website lists one, and their kind is «Hệ thống», so
+     * none can word it or turn it off.
+     *
+     * @var list<string>
+     */
+    public const array PLATFORM_ONLY = ['staff_invite'];
 
     /** Switches an action needs on (see the class note). @var list<string> */
     public const array NEEDED = ['team_invite'];
@@ -170,7 +184,7 @@ final class MailTemplateCatalog
     {
         $keys = [];
         foreach (self::TEMPLATES as $key => $t) {
-            if ($t['module'] === null || in_array($t['module'], $modules, true)) {
+            if (! in_array($key, self::PLATFORM_ONLY, true) && ($t['module'] === null || in_array($t['module'], $modules, true))) {
                 $keys[] = $key;
             }
         }
