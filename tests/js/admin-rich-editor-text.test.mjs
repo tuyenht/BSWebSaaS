@@ -3,7 +3,7 @@
 // `node --test tests/js/admin-rich-editor-text.test.mjs`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { clearFormats, countWords, linkVerdict, moveInlineStyles, quoteOf, readMinutes, showBarOnAutoplay, unquote, pointInside } from '../../resources/js/admin-rich-editor-text.js';
+import { clearFormats, clearText, countWords, linkVerdict, moveInlineStyles, quoteOf, readMinutes, showBarOnAutoplay, unquote, pointInside } from '../../resources/js/admin-rich-editor-text.js';
 
 test('counts words across spaces, tabs and new lines, and nothing as zero', () => {
     assert.equal(countWords('Câu chuyện  An\tVinh\nhai mươi năm'), 7);
@@ -136,16 +136,74 @@ test('clearing a whole text takes colours, sizes and alignments, and leaves what
         '<div class="video-embed video-embed--4x3"><iframe src="https://www.youtube-nocookie.com/embed/x" style="width: 100%;"></iframe></div>',
         '<blockquote><p>q <em>i</em></p></blockquote><ul><li>l</li></ul>',
         '<p>a<span data-jodit-selection_marker="start" style="display: none;"></span>b</p>',
+        '<jodit data-jodit-temp="1" style="display: block; height: 154px;"><iframe src="https://player.vimeo.com/video/1"></iframe></jodit>',
+        '<table style="height: 90px;"><tbody><tr><td style="height: 30px;">x</td></tr></tbody></table>',
     ]) {
         assert.deepEqual(clear(same), [false, same]);
     }
 });
 
-test('a caret in cleared text still stands on the same letters', async () => {
+/** A writing area with an editor that keeps, as Jodit does, one undo step per value it is given. */
+const writing = async (html) => {
     const { JSDOM } = await import('jsdom');
-    const { body } = new JSDOM('<!doctype html><body><p>a <span style="color: red;">bcd</span> e</p></body>').window.document;
+    const doc = new JSDOM(`<!doctype html><body>${html}</body>`).window.document;
+    const steps = [];
+    const caret = [];
+    const marked = [];
+    const editor = {
+        getInstance: () => ({ getAllSelectedCells: () => marked }),
+        getNativeEditorValue: () => doc.body.innerHTML,
+        set value(text) { steps.push([text, caret.length]); },
+        s: { selectRange: (r) => caret.push([r.startContainer, r.startOffset]) },
+    };
+    const at = (node, offset) => ({ startContainer: node, startOffset: offset });
+
+    return { body: doc.body, editor, steps, caret, at, marked };
+};
+const RED = '<p>a <span style="color: red;">bcd<b>e</b></span> f</p>';
+const PLAIN = '<p>a bcd<b>e</b> f</p>';
+
+test('nothing marked: the whole text is cleared as one undo step, after the step of what was typed', async () => {
+    const { body, editor, steps, caret, at } = await writing(RED);
     const letters = body.querySelector('span').firstChild;
-    clearFormats(body);
-    assert.equal(body.contains(letters), true);
-    assert.equal(letters.data, 'bcd');
+    assert.equal(clearText(editor, body, at(letters, 2)), 'clearedAll');
+    assert.deepEqual(steps, [[RED, 0], [PLAIN, 1]], 'the caret is back before the step closes');
+    assert.deepEqual(caret, [[letters, 2]]);
+    // a caret told from an element that goes stands at the letter it was at
+    const other = await writing(RED);
+    const bold = other.body.querySelector('b').firstChild;
+    clearText(other.editor, other.body, other.at(other.body.querySelector('span'), 1));
+    assert.deepEqual(other.caret, [[bold, 0]]);
+    const end = await writing(RED);
+    const last = end.body.querySelector('b').firstChild;
+    clearText(end.editor, end.body, end.at(end.body.querySelector('span'), 2));
+    assert.deepEqual(end.caret, [[last, 1]]);
+    // no caret at all: cleared the same
+    const none = await writing(RED);
+    assert.equal(clearText(none.editor, none.body, null), 'clearedAll');
+    assert.deepEqual([none.body.innerHTML, none.caret], [PLAIN, []]);
+});
+
+test('a text with no formatting is said to have none, and no undo step is made of it', async () => {
+    const { body, editor, steps } = await writing(PLAIN);
+    assert.equal(clearText(editor, body, null), 'clearNone');
+    assert.equal(steps.length, 1);
+});
+
+test('marked cells of a table are cleared alone; one marked cell is only where the caret is', async () => {
+    const red = ' style="width: 50%; background-color: red;"';
+    const words = '<span style="color: red;">y</span>';
+    const table = `<p style="color: red;">x</p><table><tbody><tr>${`<td${red}>${words}</td>`.repeat(3)}</tr></tbody></table>`;
+    const two = await writing(table);
+    two.marked.push(...[...two.body.querySelectorAll('td')].slice(0, 2));
+    assert.equal(clearText(two.editor, two.body, null), 'cleared');
+    const cells = [...two.body.querySelectorAll('td')].map((td) => [td.getAttribute('style'), td.innerHTML]);
+    assert.deepEqual(cells, [['width: 50%;', 'y'], ['width: 50%;', 'y'], ['width: 50%; background-color: red;', words]]);
+    assert.equal(two.body.querySelector('p').getAttribute('style'), 'color: red;', 'the rest of the text is left alone');
+
+    const one = await writing(table);
+    // a mark left on a cell that is gone from the text counts for nothing
+    one.marked.push(one.body.querySelector('td'), two.body.querySelector('td'));
+    assert.equal(clearText(one.editor, one.body, null), 'clearedAll');
+    assert.equal(one.body.querySelector('[style*=color]'), null);
 });

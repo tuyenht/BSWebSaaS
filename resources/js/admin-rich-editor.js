@@ -27,7 +27,7 @@
 
 import { Jodit } from 'jodit';
 import 'jodit/es2021/jodit.min.css';
-import { clearFormats, countWords, linkVerdict, moveInlineStyles, quoteOf, readMinutes, showBarOnAutoplay, unquote, pointInside } from './admin-rich-editor-text.js';
+import { clearText, countWords, linkVerdict, moveInlineStyles, quoteOf, readMinutes, showBarOnAutoplay, unquote, pointInside } from './admin-rich-editor-text.js';
 import { applyImage, buildImageSheet, fileName, imageHtml, linkOk as imageLinkOk, readImage, removeImage } from './admin-rich-editor-image.js';
 // The bare `jodit` entry (esm/index.js → esm/plugins/index.js) ships only the "essential"
 // plugins. Every tool whose command lives outside that set must import its plugin here, or the
@@ -810,25 +810,6 @@ function mountFrame(wrap) {
         imgNode = null;
         img = null;
     };
-    // Nothing is marked: the whole text loses its formatting, one undo away from what it was.
-    const clearAll = () => {
-        const live = liveRange();
-        const at = live ? [live.startContainer, live.startOffset] : null;
-        const step = () => {
-            editor.value = editor.getNativeEditorValue(); // the same text: Jodit only closes its undo step
-        };
-        step(); // what was typed a moment ago is undone on its own
-        if (clearFormats(body)) {
-            if (at && body.contains(at[0])) {
-                const back = document.createRange();
-                back.setStart(at[0], Math.min(at[1], at[0].nodeType === 3 ? at[0].length : at[0].childNodes.length));
-                editor.s.selectRange(back);
-            }
-            frame.save();
-            step();
-        }
-        toast(words.clearedAll);
-    };
     // Tool name → what it does. Keys are FULL_BUTTONS (the contract test reads them).
     const TOOLS = {
         bold: () => run('bold'),
@@ -864,7 +845,9 @@ function mountFrame(wrap) {
                 run('removeFormat');
                 toast(words.cleared);
             } else {
-                clearAll();
+                const word = clearText(editor, body, liveRange());
+                frame.save();
+                toast(words[word]);
             }
         },
         table,

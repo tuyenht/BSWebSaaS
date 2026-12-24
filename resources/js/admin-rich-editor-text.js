@@ -141,14 +141,15 @@ const SHAPED = 'table,thead,tbody,tr,td,th,col,colgroup,img';
 const APART = '.video-embed,iframe,jodit,[data-jodit-temp],[data-jodit-selection_marker]';
 
 /**
- * Take the formatting off a whole text, in place: colours, sizes, fonts and alignments, and the
- * <span>/<font> that only carried them. What the text is made of stays: headings, bold, lists, links,
- * quotes, tables with their widths, pictures with their size, side and caption, videos.
+ * Take the formatting off everything in `root`, in place (`self`: off `root` as well, a table's cell):
+ * colours, sizes, fonts and alignments, and the <span>/<font> that only carried them. What the text is
+ * made of stays: headings, bold, lists, links, quotes, tables with their widths, pictures with their
+ * size, side and caption, videos.
  * Returns whether anything went.
  */
-export function clearFormats(body) {
+export function clearFormats(root, self = false) {
     let gone = false;
-    for (const el of [...body.querySelectorAll('[style],[class],[align],span,font')]) {
+    for (const el of [...(self ? [root] : []), ...root.querySelectorAll('[style],[class],[align],span,font')]) {
         if (el.closest(APART)) {
             continue;
         }
@@ -171,4 +172,40 @@ export function clearFormats(body) {
     }
 
     return gone;
+}
+
+// The letter a place stands at, so the place is still there when the element around it is gone.
+function letterAt(node, offset) {
+    while (node.firstChild) {
+        const child = node.childNodes[offset];
+        node = child || node.lastChild;
+        offset = child ? 0 : node.nodeType === 3 ? node.length : node.childNodes.length;
+    }
+
+    return [node, offset];
+}
+
+/**
+ * «Xóa định dạng» with no words marked: the cells marked in a table, or else the whole text. The change
+ * is one undo step of its own, and the caret stays at its letter. Returns the name of the message.
+ */
+export function clearText(editor, body, live) {
+    // the same text put back changes nothing: the editor only closes the undo step that is open
+    const step = () => (editor.value = editor.getNativeEditorValue());
+    const cells = editor.getInstance('Table', editor.o).getAllSelectedCells().filter((cell) => body.contains(cell));
+    const some = cells.length > 1; // one marked cell is just where the caret is
+    const at = live ? letterAt(live.startContainer, live.startOffset) : null;
+    step();
+    const gone = some ? cells.map((cell) => clearFormats(cell, true)).includes(true) : clearFormats(body);
+    if (!gone) {
+        return 'clearNone';
+    }
+    if (at && body.contains(at[0])) {
+        const caret = body.ownerDocument.createRange();
+        caret.setStart(...at);
+        editor.s.selectRange(caret);
+    }
+    step();
+
+    return some ? 'cleared' : 'clearedAll';
 }
