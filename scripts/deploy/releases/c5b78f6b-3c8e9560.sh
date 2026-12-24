@@ -14,20 +14,23 @@
 #     jobs. The new code needs it: it is there since step 4.
 #   2180 `subscriptions` gets two empty columns, one CHECK, and app_user's right to change the two. Every row there
 #     meets the CHECK, whatever its state: both columns start empty.
-#   PgBouncer restarts (about 3 s each) after 2153, 2154 and 2180, whose columns are new.
+#   PgBouncer restarts (about 3 s each) after 2153, 2154 and 2180, whose columns are new, and once more in step 7.
 # Packages (composer.lock): laravel/mcp and laravel/passport with those they need; nothing upgraded or removed. Passport
-#   is left out of package discovery (composer.json) and no code loads it: no address, key file, command or job of it.
+#   is left out of package discovery (composer.json): no address, key file, command or job of it. Only laravel/mcp
+#   touches its class, at start, to name one scope.
 #   laravel/mcp is loaded: it opens no address without routes/ai.php (there is none) and adds console commands (mcp:start,
 #   mcp:inspector, make:mcp-…) and two middleware that change only the answers of its own and Passport's addresses.
 # Schedule: the same jobs at the same times (routes/console.php changed in a comment). Three of them visit only the
 #   websites with something due. npm: development packages only.
 # Unpaid plans: one past due is told the day it ends (config/billing.php, past_due_days = 14 after its period, later when it
 #   is told late), is reminded, and ends only after that day has passed unpaid; two new
-#   mails. Nobody is told while no plan of a website is past due: step 3 prints how many there are.
+#   mails. Step 3 stops when a website's plan is past due or its period ends within the hour: in the first seconds of
+#   step 5 the new code still reads the old configuration, and a day promised then would come too early.
 # A plan's content sections decide what may be written only while config/tenancy.php, writes_by_plan, is on. It stays
 #   off, and `billing:keep-existing-features` is NOT run here: it belongs to the release that turns the switch on.
 # Sign-in accounts: linking Google or Facebook asks the password first, and the member is told in the bell and by mail. A
-#   Google or Facebook sign-in or link begun before step 7 and finished after it is refused once: begin it again.
+#   Google or Facebook sign-in, link or mailbox connection begun on a website before step 7 and finished after it is
+#   refused once: begin it again.
 # Two billing mails wait encrypted on the queue; the worker reads both forms, before and after this release.
 # Also: a paused trial website's own page (the pause itself keeps its switch, TRIAL_IDLE_PAUSE_ENABLED), the set-up step
 #   for the sitemap, and the certificate request through the platform's one client for outside addresses
@@ -39,7 +42,8 @@
 #   holds a day it can neither renew nor end it (the CHECK refuses, the plan stays past due, nothing is lost). The
 #   rollback counts those plans and says so. The way out is forward again, or 2180's down(), which drops the columns and
 #   the promised days with them: the owner's decision, never a step of this file.
-#   A mail of a new kind still queued at that moment fails on the old code. NEVER further back than da4a5c36: older code
+#   A mail of a new kind still queued at that moment fails on the old code, and a bell notice about a linked account
+#   shows its text's key there, until the release goes up again. NEVER further back than da4a5c36: older code
 #   loses the sliders' buttons.
 # Do not run 03:10–05:20, 06:55–07:15 or 09:35–10:55 VN (backups and the daily jobs).
 #
@@ -128,6 +132,8 @@ REL_FUNCTION_WANT="1|1s1|search_path=pg_catalog, pg_temp;row_security=off|1|0"
 REL_COLUMNS_SQL="select coalesce((select string_agg(a.attname || ' ' || format_type(a.atttypid, a.atttypmod) || ' ' || (not a.attnotnull)::int || (not a.atthasdef)::int || has_column_privilege('app_user', a.attrelid, a.attnum, 'UPDATE')::int, ', ' order by a.attnum) from pg_attribute a where a.attrelid = 'public.subscriptions'::regclass and a.attname in ('ends_unpaid_at', 'ending_reminded_at') and not a.attisdropped), 'none') || '|' || coalesce((select k.convalidated::int || ' ' || regexp_replace(pg_get_constraintdef(k.oid), '::[a-z]+( [a-z]+)*|[()]', '', 'g') from pg_constraint k where k.conrelid = 'public.subscriptions'::regclass and k.conname = 'subscriptions_unpaid_end_check'), 'none')"
 REL_COLUMNS_WANT="ends_unpaid_at timestamp with time zone 111, ending_reminded_at timestamp with time zone 111|1 CHECK ends_unpaid_at IS NULL AND ending_reminded_at IS NULL OR status = 'past_due' AND ends_unpaid_at IS NOT NULL"
 REL_PLANS_SQL="select count(*) || ' (quá hạn chưa thanh toán: ' || count(*) filter (where s.status = 'past_due') || ')' from public.subscriptions s"
+# plans the every-15-minutes billing job would tell about their end while the release runs
+REL_FALLING_SQL="select count(*) from public.subscriptions s where s.kind = 'plan' and (s.status = 'past_due' or (s.status = 'active' and s.current_period_end <= now() + interval '1 hour'))"
 # plans that hold a promised day; reads 0, not an error, where 2180 has not run
 REL_PROMISED_SQL="select count(*) from public.subscriptions s where to_jsonb(s) ->> 'ends_unpaid_at' is not null"
 
@@ -152,9 +158,8 @@ rel_config() { # rel_config <key>: one value of the running configuration (null,
 }
 rel_cookie() { # rel_cookie <url>: the session cookie a visitor gets, "<name> secure=. path=/=. domain=."; never its value
     local h s a
-    h=$(curl -s -m 15 -D - "$1") || die "không gọi được $1"
-    # the headers only: everything up to the first empty line
-    s=$(tr -d '\r' <<<"$h" | sed -nE '1,/^$/s/^set-cookie: *([^=;]*session[^=;]*)=[^;]*/\1/Ip')
+    h=$(curl -s -m 15 -D - -o /dev/null "$1") || die "không gọi được $1"
+    s=$(tr -d '\r' <<<"$h" | sed -nE 's/^set-cookie: *([^=;]*session[^=;]*)=[^;]*/\1/Ip')
     [ "$(grep -c . <<<"$s" || true)" = 1 ] || { echo "$(grep -c . <<<"$s" || true) cookie phiên"; return 0; }
     a=";$(tr -d ' ' <<<"${s#*;}" | tr '[:upper:]' '[:lower:]');"
     printf '%s secure=%s path=/=%s domain=%s\n' "${s%%;*}" \
@@ -210,7 +215,10 @@ release_check() { # step 3, after the dump, before migrate
     local n
     rel_nothing_there
     n=$(q "$REL_PLANS_SQL") || die "không đếm được gói website đã bán"
-    note "gói đã bán: $n. Số nào migration cũng chạy được; có gói website quá hạn thì sau bước 7 khách của gói đó có thể nhận thư báo ngày kết thúc."
+    note "gói đã bán: $n. Số nào migration cũng chạy được."
+    n=$(q "$REL_FALLING_SQL") || die "không đếm được gói website quá hạn hay sắp hết kỳ"
+    [ "$n" = 0 ] || die "có $n gói website đang quá hạn, hoặc hết kỳ trong một giờ tới: lên lúc này thì khách có thể nhận ngày kết thúc quá sớm. Production còn nguyên. Nhắn AI."
+    echo "OK   không gói website nào quá hạn hay hết kỳ trong một giờ tới"
 }
 
 release_schema() { # what the six migrations leave: step 4, right after them (old code serving), and again in the smoke
@@ -295,6 +303,7 @@ release_smoke() { # after the engine asked every address of PAGES again
     echo "       3. bấm «Liên kết»: được hỏi lại mật khẩu trước; liên kết xong thì có báo ở chuông và có thư"
     echo "       4. hẹn giờ đăng một bài thử sau vài phút: bài lên trong khoảng một phút kể từ giờ hẹn"
     echo "       5. trang quản trị của website: «Tổng quan» và phần cài đặt SEO mở bình thường"
+    echo "       6. website nào gửi thư qua Google: kết nối lại hộp thư trong cài đặt Email, xong thì về đúng trang đó"
     echo "     AI xem sau 20 phút (mỗi lệnh đều có dòng DONE, không có FAIL):"
     echo "       docker logs --since 20m ${PREFIX}scheduler 2>&1 | grep -aE 'entries:publish-due|entries:unpublish-due|products:unpublish-due'"
     # the whole file, not since the reload: lines of an earlier attempt that "7" cleared stay in it
@@ -312,7 +321,7 @@ release_rollback() { # after the engine has put c5b78f6b back
         0) echo "OK   không gói website nào đang giữ ngày kết thúc đã báo khách: bản cũ chạy đủ trên cơ sở dữ liệu hiện tại" ;;
         *) printf '!!!!! Gói website đang giữ ngày kết thúc đã báo khách: %s. Bản cũ không gia hạn và không kết thúc được các gói đó (gói giữ nguyên, không mất dữ liệu, nhưng khách trả tiền thì gói chưa sang kỳ mới). Nhắn AI ngay. Cách nên làm: lên lại bản này. Cách khác là gỡ hai cột mới (down() của migration 2180, mất các ngày đã báo): chỉ anh quyết định; đã gỡ thì không lên lại bằng dòng tmux này nữa, phải có tệp khai báo mới.\n' "${n:-không đếm được}" ;;
     esac
-    note "Thư báo liên kết tài khoản hay báo gói quá hạn còn trong hàng đợi lúc lùi sẽ không gửi được (nằm ở việc nền bị lỗi)."
+    note "Thư báo liên kết tài khoản hay báo gói quá hạn còn trong hàng đợi lúc lùi sẽ không gửi được (nằm ở việc nền bị lỗi); báo ở chuông về liên kết tài khoản hiện mã thay cho câu chữ tới khi lên lại."
     note "Dừng ở đây; KHÔNG lùi quá da4a5c36: băng chuyển ảnh sẽ mất nút."
     note "Lên lại: chạy dòng tmux với $forward."
 }
