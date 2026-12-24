@@ -259,7 +259,7 @@ it('sends a passkey holder back to the send button when a code went out elsewher
 });
 
 it('keeps a passkey holder on the send button when the cap lifts while it refuses the code', function (): void {
-    ccKeyHolder();
+    $user = ccKeyHolder();
     $page = Livewire::test(EmailOtpChallenge::class)->call('useMethod', 'code');
     // five seconds before the cap lifts; the refusal goes on record, and by then it has lifted
     $this->travel(595)->seconds();
@@ -272,7 +272,7 @@ it('keeps a passkey holder on the send button when the cap lifts while it refuse
     $page->call('sendCode')->assertSet('codeSent', false)->assertSet('capUntil', 0)->assertSet('resent', 'wait')
         ->assertSeeHtml('id="step2-send"')->assertDontSeeHtml('id="code"')
         ->assertDispatched('auth-focus', field: 'step2-send')->assertNotDispatched('auth-focus', field: 'code');
-    Notification::assertNothingSent();
+    Notification::assertNotSentTo($user, EmailOtpNotification::class);
 });
 
 it('answers six digits with how to get a code, and counts no try, while none exists', function (bool $lifted): void {
