@@ -66,6 +66,19 @@ export function mainParts() {
             }
         },
 
+        // words typed on the page were not kept: the page is not published as if they were. The typing often
+        // ends as the button is pressed down, before the click, so it is the message still shown that stops
+        // the press; it is said again, and the next press goes on
+        unkeptSaid() {
+            const shown = this.unkept > 0 && this.toast?.seq === this.unkept;
+            this.unkept = 0;
+            if (shown) {
+                this.toast = { ...this.toast, seq: ++this.toastSeq };
+            }
+
+            return shown;
+        },
+
         async runMain() {
             if (this.busy || (this.armed && Date.now() - this.armedAt < ARM_REST)) {
                 return;
@@ -77,13 +90,10 @@ export function mainParts() {
             this.busy = true;
             let sent = false;
             try {
-                const unkept = this.unkept;
                 // what is still being typed first, so the check before publishing is of the page as it is now
                 this.pv?.flush();
                 await this.flush();
-                if (this.unkept !== unkept) {
-                    // words typed on the page were not kept: the page is not published as if they were, and
-                    // the message that says so stays
+                if (this.unkeptSaid()) {
                     this.disarm();
 
                     return;

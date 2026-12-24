@@ -842,8 +842,9 @@ it('says a pasted form is gone and keeps its name, so it never sends to another 
 });
 
 it('names at most three of the things left out of a pasted block, those with a name first, then how many more', function (): void {
+    enableCatalog();
     app(Tenancy::class)->enter(1, function (): void {
-        $member = espMember();
+        $member = espMember(['entries.view', 'entries.create', 'entries.edit.any', 'catalog.view']);
         $keys = [];
         foreach (['a', 'b', 'c', 'd'] as $n) {
             $product = StorefrontCards::product('Máy '.strtoupper($n), 'may-'.$n);
@@ -860,6 +861,34 @@ it('names at most three of the things left out of a pasted block, those with a n
                 return preg_match('/^Đã dán khối: Khối\. Có 6 phần không dùng được ở đây: (sản phẩm «Máy [A-D]», ){2}sản phẩm «Máy [A-D]» và 3 phần khác — hãy kiểm tra và chọn lại\.$/u', $params['text']) === 1
                     && $params['stay'] === true && $params['close'] === __('admin.close');
             });
+    });
+});
+
+it('names no product a pasted block left out to a member who may not see it, only counts it', function (): void {
+    enableCatalog();
+    app(Tenancy::class)->enter(1, function (): void {
+        $moulds = app(CreateTaxonomy::class)->handle('product_cat', null, new TaxonomyData(names: ['vi' => 'Khuôn']));
+        $keys = [];
+        foreach (['Khuôn ép nhựa' => [$moulds->id], 'Đồ gá hàn' => []] as $name => $categories) {
+            $product = StorefrontCards::product($name, Str::slug($name));
+            if ($categories !== []) {
+                $product->assignCategories($categories);
+            }
+            $keys[] = $product->ulid;
+            $product->delete();
+        }
+        $pasted = function (User $member, string $gone) use ($keys): void {
+            espClip($member, ['type' => 'product_grid', 'props' => ['heading' => 'Máy bán chạy', 'source' => 'picked', 'product_keys' => $keys]]);
+            espEditor($member, espPage($member, [espCta('A')]))->call('pasteBlock')->assertHasNoErrors()
+                ->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.$gone);
+        };
+
+        $limited = espMember(['entries.view', 'entries.create', 'entries.edit.any', 'catalog.view']);
+        DB::table('member_category_scopes')->insert(['site_id' => 1, 'user_id' => $limited->id, 'taxonomy_id' => $moulds->id]);
+        app(CategoryScopes::class)->forget();
+        $pasted($limited, espGone(2, 'sản phẩm «Khuôn ép nhựa», 1 sản phẩm'));
+
+        $pasted(espMember(), espGone(2, '2 sản phẩm'));
     });
 });
 

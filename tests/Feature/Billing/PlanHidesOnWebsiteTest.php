@@ -661,6 +661,21 @@ it('draws a block built on a hidden category as one on an empty category, withou
     'jobs' => [['variant' => 'job', 'tabs' => 'filter']],
 ]);
 
+it('has tabs to set up for a block only while the plan shows its category', function (): void {
+    phwPlan(PHW_ALL);
+    $news = phwSite('news')['news'];
+    phwIn(function () use ($news): void {
+        foreach (['mot', 'hai'] as $n) {
+            phwPost('Bài '.$n, 'bai-'.$n, [phwCategory('Mục '.$n, 'muc-'.$n, parent: $news)]);
+        }
+    });
+    $tabs = fn (): bool => phwIn(fn (): bool => app(EntryGridComponent::class)->drawsTabs(['taxonomy_key' => $news->ulid, 'variant' => 'news-cards', 'tabs' => 'auto'], 'vi'));
+    expect($tabs())->toBeTrue();
+
+    phwPlan(PHW_NO_NEWS);
+    expect($tabs())->toBeFalse();
+});
+
 it('tells a search engine nothing of a hidden post that was moved or put in the trash', function (): void {
     phwPlan(PHW_ALL);
     $at = phwSite('news');

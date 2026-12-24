@@ -356,6 +356,10 @@ it('names the content as missing while every block is hidden', function (): void
 });
 
 it('pastes a hidden block as a shown one where the screen can neither mark it nor show it again', function (): void {
+    // the shared blocks' own screen opens on a website that has the module
+    DB::connection('pgsql_admin')->table('site_modules')->insert([
+        'site_id' => 1, 'module_key' => 'blocks', 'enabled' => true, 'created_at' => now(), 'updated_at' => now(),
+    ]);
     app(Tenancy::class)->enter(1, function (): void {
         $member = ehbMember(['entries.view', 'entries.create', 'entries.edit.any', 'blocks.manage', 'taxonomies.manage']);
         $shared = ContentBlock::query()->create(['key' => 'chung', 'name' => 'Khối chung', 'region' => 'inline', 'status' => 'published']);

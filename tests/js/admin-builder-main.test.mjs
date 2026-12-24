@@ -174,6 +174,24 @@ test('words typed on the page that were not kept: said, and the page is not publ
 
     await b.runMain();
     assert.equal(b.armed, true, 'the next press asks as usual');
+    b.disarm();
+
+    // a mouse or a finger: the typing ends as the button goes down, the click comes after
+    for (const [last, text, says] of [['Cũ', '', 'giữ tiêu đề cũ'], ['chữ khác', 'Tiêu đề mới', 'chữ chưa được giữ']]) {
+        typed(b, last, text);
+        await b.flush();
+        assert.equal(b.toast.text, says);
+        await new Promise((go) => setTimeout(go, 80));
+        await b.runMain();
+        assert.deepEqual([calls, b.armed, b.toast.text], [[], false, says]);
+    }
+
+    // the message was closed: the member has read it, the press goes on
+    typed(b, 'chữ khác', 'Tiêu đề mới');
+    await b.flush();
+    b.toast = null;
+    await b.runMain();
+    assert.equal(b.armed, true);
 });
 
 test('a page not checked yet is checked first; with no answer it is not published', async (t) => {

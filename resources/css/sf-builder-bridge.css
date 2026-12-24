@@ -126,12 +126,6 @@ html :is(.site-header, .sf-header--sticky) {
 
     /* the «+» at the block's top edge reaches 20px into it while it shows: under it, not over */
     @media (min-width: 641px) {
-        .pbx-pick[aria-pressed="true"] & {
-            top: calc(24px * var(--pbx-i, 1));
-        }
-    }
-
-    @media (min-width: 641px) and (any-pointer: coarse) and (hover: none) {
         top: calc(24px * var(--pbx-i, 1));
     }
 

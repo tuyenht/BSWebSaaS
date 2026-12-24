@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Builder;
 
+use App\Modules\Admin\Support\Catalog\ProductListQuery;
 use App\Modules\Catalog\Components\ProductGridComponent;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Models\ContentBlock;
@@ -51,7 +52,7 @@ final readonly class BuilderClipboard
     /** The most things the paste's message names; the rest are counted. */
     private const int NAMED = 3;
 
-    public function __construct(private CurrentSite $site, private ComponentRegistry $registry) {}
+    public function __construct(private CurrentSite $site, private ComponentRegistry $registry, private ProductPicker $products) {}
 
     /** The cache key for the member signed in on the current website, or null without either. */
     public function key(): ?string
@@ -248,8 +249,7 @@ final readonly class BuilderClipboard
         if ($picked !== []) {
             $kept = ProductGridComponent::ownKeys($picked);
             $missing = array_values(array_diff(self::keys($picked), self::keys($kept)));
-            // one in the Trash is still known by its name
-            $trashed = $missing === [] ? [] : Product::onlyTrashed()->whereIn('ulid', $missing)->with('translations')->get()->all();
+            $trashed = $missing === [] ? [] : $this->trashedSeen($missing);
             foreach ($trashed as $product) {
                 $this->gone('product', ($product->translationFor(app()->getLocale()) ?? $product->translations->first())->name ?? '', $count, $named);
             }
@@ -266,6 +266,27 @@ final readonly class BuilderClipboard
         }
 
         return $props;
+    }
+
+    /**
+     * The products of $keys now in the Trash that the member may see, to be named: none for a member who may
+     * not see products, and only those of their categories for one limited to some. The rest are counted.
+     *
+     * @param  list<string>  $keys
+     * @return array<array-key, Product>
+     */
+    private function trashedSeen(array $keys): array
+    {
+        if (! $this->products->allowed()) {
+            return [];
+        }
+        $query = Product::onlyTrashed()->whereIn('products.ulid', $keys)->with('translations');
+        $within = $this->products->within();
+        if ($within !== null) {
+            ProductListQuery::whereMainCategoryIn($query, $this->site->id(), $within);
+        }
+
+        return $query->get()->all();
     }
 
     /**
