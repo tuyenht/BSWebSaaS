@@ -74,6 +74,7 @@ use App\Modules\Admin\Livewire\Platform\Pricing\Index as PlatformPricingIndex;
 use App\Modules\Admin\Livewire\Platform\SearchResults as PlatformSearchResults;
 use App\Modules\Admin\Livewire\Platform\Sites\Detail as PlatformSitesDetail;
 use App\Modules\Admin\Livewire\Platform\Sites\Index as PlatformSitesIndex;
+use App\Modules\Admin\Livewire\Platform\Sites\ReopenDialog as PlatformSiteReopenDialog;
 use App\Modules\Admin\Livewire\Platform\Staff\Accept as PlatformStaffAccept;
 use App\Modules\Admin\Livewire\Platform\Staff\Index as PlatformStaffIndex;
 use App\Modules\Admin\Livewire\Platform\Support\Index as PlatformSupportIndex;
@@ -331,6 +332,7 @@ final class AdminServiceProvider extends ServiceProvider
         Livewire::component('admin.platform.tenants.change-plan-dialog', PlatformChangePlanDialog::class);
         Livewire::component('admin.platform.sites.index', PlatformSitesIndex::class);
         Livewire::component('admin.platform.sites.detail', PlatformSitesDetail::class);
+        Livewire::component('admin.platform.sites.reopen-dialog', PlatformSiteReopenDialog::class);
         Livewire::component('admin.platform.audit.index', PlatformAuditIndex::class);
         Livewire::component('admin.platform.audit.cleanup-dialog', PlatformAuditCleanupDialog::class);
         Livewire::component('admin.platform.staff.index', PlatformStaffIndex::class);

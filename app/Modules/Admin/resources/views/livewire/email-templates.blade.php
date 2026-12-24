@@ -131,10 +131,10 @@
                                     <span class="inline-flex min-w-0 items-start gap-1.5 text-[calc(0.75rem+var(--user-text-boost))] leading-[1.45] text-text-muted"><x-bs-admin::icon name="ri-error-warning" class="{{ $xs }} mt-px shrink-0" /><span>{{ $t['note'] }}</span></span>
                                 @endif
                             </div>
-                            <div @class(['flex items-center justify-center gap-[5px] @max-[35rem]:order-3 @max-[35rem]:ms-[34px] @max-[35rem]:justify-start', 'grayscale' => ! $t['on']])>
+                            <div @class(['flex flex-wrap items-center justify-center gap-[5px] @max-[35rem]:order-3 @max-[35rem]:ms-[34px] @max-[35rem]:justify-start', 'grayscale' => ! $t['on']])>
                                 @foreach ($t['langs'] as $l)
-                                    <span class="{{ $chip($l['done']) }}" title="{{ __($l['done'] ? 'admin.mt_lang_done' : 'admin.mt_lang_missing', ['code' => strtoupper($l['code'])]) }}">
-                                        {{ strtoupper($l['code']) }}<span class="sr-only"> — {{ __($l['done'] ? 'admin.mt_lang_done' : 'admin.mt_lang_missing', ['code' => strtoupper($l['code'])]) }}</span>
+                                    <span class="{{ $chip($l['done']) }}" title="{{ __($l['done'] ? 'admin.mt_lang_done' : 'admin.mt_lang_missing', ['lang' => \App\Modules\Admin\Support\LangName::short($l['code'])]) }}">
+                                        {{ \App\Modules\Admin\Support\LangName::short($l['code']) }}<span class="sr-only"> — {{ __($l['done'] ? 'admin.mt_lang_done' : 'admin.mt_lang_missing', ['lang' => \App\Modules\Admin\Support\LangName::short($l['code'])]) }}</span>
                                     </span>
                                 @endforeach
                             </div>
