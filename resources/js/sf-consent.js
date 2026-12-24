@@ -66,7 +66,8 @@
 //    Cookies alone never reload a page: another website's under the same parent may come back at any time.
 //    The page after that reload deletes them once more, for what a pixel wrote on its way out. A page
 //    brought back by the browser's Back with its pixels still in it, after ads were turned off on another
-//    page or the browser began to ask not to be tracked, stops them and reloads too;
+//    page or the browser began to ask not to be tracked, stops them and reloads too. A tab the visitor comes
+//    back to stops them as well, without a reload: a form half filled in there keeps what was typed;
 //  - a browser that asks not to be tracked (GPC / Do Not Track) gets the Advertising switch locked off and
 //    a line saying why; only groups the page names can be granted;
 //  - after a choice took effect the page says what was saved for 4 seconds (role=status, never the
@@ -94,7 +95,7 @@ const KEY = /^[A-Za-z0-9_-]{22,64}$/;
 const GOOGLE = { analytics: /^(?:_ga|_ga_.+|_gid|_gat.*)$/, ads: /^(?:_gcl_.+|_gac_.+)$/ };
 const PIXELS = /^(?:_fbp|_fbc|_ttp|_tt_enable_cookie|ttclid|ttcsid.*)$/;
 // what their scripts keep about the visitor in localStorage (Meta) and in sessionStorage (TikTok)
-const PIXEL_STORE = ['multiFbc', 'fbcEbpOrigin', 'tt_sessionId', 'tt_appInfo', 'tt_adInfo', 'tt_pixel_session_index', 'tt_hold_events', 'tt_auto_zip_code', 'ttoclid'];
+const PIXEL_STORE = ['multiFbc', 'fbcEbpOrigin', 'tt_sessionId', 'tt_appInfo', 'tt_adInfo', 'tt_pixel_session_index', 'tt_hold_events', 'tt_auto_zip_code', 'ttoclid', 'tt_pixel_is_enrich_ipv6_triggered_by_enrich_am'];
 // one notice a choice answers, `<locale>:<version>` (ConsentNotices::LOCALE, ::VERSION); at most ANSWERS kept
 const ANSWER = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?:[A-Za-z0-9._-]{1,64}$/;
 const ANSWERS = 8;
@@ -322,6 +323,8 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
             }
         }
     };
+    // whether this page runs a pixel the visitor no longer allows, by what another page or tab has saved since
+    const outdated = () => running.length > 0 && (gpc() || !valid()?.ads);
     // The visitor no longer allows ads: the running pixels are told, their cookies go, and a page that runs
     // one is to be reloaded.
     const stopAds = () => {
@@ -647,9 +650,15 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
         }
         // before a pixel's own listener: this page comes back from the browser's memory, pixels and all
         w.addEventListener('pageshow', (event) => {
-            if (event.persisted && running.length > 0 && (gpc() || !valid()?.ads)) {
+            if (event.persisted && outdated()) {
                 stopAds();
                 reload();
+            }
+        });
+        d.addEventListener('visibilitychange', () => {
+            // adsOn: once is enough
+            if (d.visibilityState === 'visible' && adsOn && outdated()) {
+                stopAds();
             }
         });
     }

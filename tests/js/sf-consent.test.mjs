@@ -1649,6 +1649,29 @@ test('ad pixels: a page brought back by Back once the browser asks not to be tra
     assert.deepEqual([p.reloads.length, cookieNames(p), told(p.win.ttq).at(-1)], [1, ['__Host-bs_consent'], ['revokeConsent']]);
 });
 
+test('ad pixels: a tab the visitor comes back to, after ads were turned off in another one, stops them without a reload', async () => {
+    const p = page({ pixels: both(true), cookie: V('010'), google: false, others: ['_fbp=1; Path=/'] });
+    await settle();
+    const back = (state) => {
+        Object.defineProperty(p.d, 'visibilityState', { configurable: true, value: state });
+        p.d.dispatchEvent(new p.win.Event('visibilitychange'));
+    };
+    const calls = told(p.win.ttq).length;
+    back('hidden');
+    back('visible');
+    assert.equal(told(p.win.ttq).length, calls, 'ads are still allowed');
+
+    p.d.cookie = `__Host-bs_consent=${V('000')}; Path=/; Secure`; // what the other tab saved
+    back('hidden');
+    assert.equal(told(p.win.ttq).length, calls, 'nothing while the tab is away');
+    p.win.sessionStorage.setItem('tt_pixel_is_enrich_ipv6_triggered_by_enrich_am', 'true');
+    back('visible');
+    assert.deepEqual([cookieNames(p), told(p.win.ttq).at(-1), p.reloads.length], [['__Host-bs_consent'], ['revokeConsent'], 0]);
+    assert.equal(p.win.sessionStorage.getItem('tt_pixel_is_enrich_ipv6_triggered_by_enrich_am'), null);
+    back('visible');
+    assert.equal(told(p.win.ttq).length, calls + 1, 'told once');
+});
+
 test('the pixels’ file hands itself over through the window: the build drops the exports of an entry', () => {
     const source = readFileSync(new URL('../../resources/js/sf-ad-pixels.js', import.meta.url), 'utf8');
     assert.match(source, /window\.sfAdPixels = adPixels;/);
