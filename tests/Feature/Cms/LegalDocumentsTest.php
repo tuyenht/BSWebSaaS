@@ -3,6 +3,10 @@
 use App\Modules\Admin\Livewire\Entries\Index;
 use App\Modules\Admin\Navigation\AdminNav;
 use App\Modules\Admin\Navigation\NavItem;
+use App\Modules\Admin\Support\MediaUsageLocator;
+use App\Modules\Admin\Support\Search\AdminSearch;
+use App\Modules\Admin\Support\Search\SearchHit as AdminHit;
+use App\Modules\Admin\Support\Search\SearchQuery;
 use App\Modules\Cms\Actions\SaveLegalDocument;
 use App\Modules\Cms\Data\LegalDocumentData;
 use App\Modules\Cms\Enums\LegalDocumentValidity;
@@ -13,12 +17,18 @@ use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\LegalDocumentDetail;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Queries\LegalDocumentList;
+use App\Modules\Cms\Support\BlockMediaUsage;
+use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Identity\Models\User;
+use App\Modules\Media\Models\Media;
+use App\Modules\Media\Models\Mediable;
+use App\Modules\Provisioning\ContentPack\Backup;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Storefront\Search\SearchHit;
 use App\Modules\Storefront\Search\SearchText;
 use App\Modules\Storefront\Search\SiteSearch;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use Carbon\CarbonImmutable;
@@ -26,14 +36,17 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 
 /*
  * The «Văn bản» section's documents (legal_document_details beside a post): number, day issued, day in
  * force, issuer and status, written through SaveLegalDocument only while the website's plan includes the
  * section (`sections.legal_documents`). Each website sees and writes only its own; a number is unique per
- * issuer and year, case ignored; the number is found by the website's search with or without accents;
- * the list pages newest first by keyset in a fixed number of queries; the section is hidden while off,
+ * issuer and year, case ignored; the number is found by the website's and the admin's search with or
+ * without accents; its files are library files of the website, in order, the first the main one; the list
+ * pages newest first (drafts with no day last) by keyset in a fixed number of queries, filtered by issuer,
+ * year, state and category; the section is hidden while off,
  * and everything stored stays.
  */
 
@@ -384,7 +397,8 @@ it('pages the list newest first by keyset in a fixed number of queries, filtered
                 expect($row->entry?->translations->first()?->title)->toStartWith('Văn bản');   // loaded, no query
             }
         });
-        expect($first)->toBeLessThanOrEqual(3)
+        // three for the page, seven for the section's categories (two levels of them)
+        expect($first)->toBeLessThanOrEqual(10)
             ->and($page['rows']->pluck('doc_number')->all())->toBe(array_slice($expected, 0, 2))
             ->and($page['cursor'])->toBe($posts['10/2026/NĐ-CP']->ulid);
 
@@ -394,15 +408,17 @@ it('pages the list newest first by keyset in a fixed number of queries, filtered
                 expect($row->entry?->translations->first()?->title)->toStartWith('Văn bản');
             }
         });
-        expect($second)->toBeLessThanOrEqual(4)
+        expect($second)->toBeLessThanOrEqual(11)
             ->and($page['rows']->pluck('doc_number')->all())->toBe(array_slice($expected, 2, 2));
 
         $last = $list->page('vi', after: $page['cursor'], limit: 2);
         expect($last['rows']->pluck('doc_number')->all())->toBe(array_slice($expected, 4))
             ->and($last['cursor'])->toBeNull();
 
-        // a whole page costs no more than two rows
-        expect(countQueries(fn () => $list->page('vi', limit: 5)['rows']->each(fn (LegalDocumentDetail $row) => $row->entry?->translations->first()?->title)))->toBeLessThanOrEqual(3);
+        // a whole page costs no more than two rows; one more query once the dated documents run out on it
+        $titles = fn (int $limit): Closure => fn () => $list->page('vi', limit: $limit)['rows']->each(fn (LegalDocumentDetail $row) => $row->entry?->translations->first()?->title);
+        expect(countQueries($titles(4)))->toBe($first)
+            ->and(countQueries($titles(5)))->toBe($first + 1);
 
         // filters: issuer as stored, year issued; an unknown cursor or year gives nothing
         expect($list->page('vi', issuer: 'Chính phủ')['rows']->pluck('doc_number')->all())->toBe(['10/2026/NĐ-CP', '11/2026/NĐ-CP', '90/2025/NĐ-CP'])
@@ -586,8 +602,8 @@ it('pages across the drafts with no day issued, each document once', function ()
         };
 
         foreach ([1, 2, 3, 4, 10] as $limit) {
-            expect($walk($limit))->toBe(['2', '4', '5', '3', '1', '6'])
-                ->and($walk($limit, 'chính phủ'))->toBe(['2', '4', '3', '1', '6']);
+            expect($walk($limit))->toBe(['3', '1', '6', '2', '4', '5'])
+                ->and($walk($limit, 'chính phủ'))->toBe(['3', '1', '6', '2', '4']);
         }
         expect($list->page('vi', year: 2026)['rows'])->toHaveCount(3)
             ->and($list->issuers())->toBe(['Chính phủ']);
@@ -610,5 +626,358 @@ it('finds a document by any part of its number, with or without the type word', 
         expect(ldFound('08/2026'))->toBe([$circular->id])
             ->and(ldFound('TT-BTC'))->toBe([$circular->id])
             ->and(ldFound('15/2027'))->toBe([]);
+    });
+});
+
+/** A library file of the current website. */
+function ldFile(string $slug, string $mime = 'application/pdf', int $size = 1024): Media
+{
+    return Media::query()->create([
+        'collection' => 'library', 'slug' => $slug, 'hash' => hash('sha256', app(CurrentSite::class)->id().$slug),
+        'storage_key' => 's'.app(CurrentSite::class)->id()."/library/{$slug}-abcdef123456.bin", 'disk' => 'r2',
+        'original_filename' => "{$slug}.pdf", 'mime' => $mime, 'size' => $size,
+    ]);
+}
+
+/** @param  list<Media>  $files */
+function ldAttach(Entry $entry, array $files, User $actor): void
+{
+    app(LegalDocumentFiles::class)->sync($entry, array_map(static fn (Media $media): string => $media->ulid, $files), $actor);
+}
+
+/** @return list<string> the names of the post's document files as read */
+function ldNames(Entry $entry): array
+{
+    return array_column(app(LegalDocumentFiles::class)->of([$entry->id])[$entry->id] ?? [], 'name');
+}
+
+/** @return list<array{media_id: int|null, sort_order: int}> the post's stored document rows */
+function ldRows(Entry $entry): array
+{
+    return Mediable::query()->where('mediable_type', 'entry')->where('mediable_id', $entry->id)
+        ->where('collection', LegalDocumentFiles::COLLECTION)->orderBy('sort_order')->get(['media_id', 'sort_order'])
+        ->map(static fn (Mediable $row): array => ['media_id' => $row->media_id, 'sort_order' => $row->sort_order])->all();
+}
+
+it('writes a document\'s whole ordered file list: add, reorder, remove, and nothing when unchanged', function (): void {
+    ldSwitch(1, true);
+    app(Tenancy::class)->enter(1, function (): void {
+        $editor = ldEditor();
+        $post = ldPost(ldSection(), 'Quyết định');
+        [$main, $annex, $scan] = [ldFile('chinh'), ldFile('phu-luc', 'image/png'), ldFile('ban-quet', 'image/webp', 10 * 1024 * 1024)];
+
+        ldAttach($post, [$main, $annex], $editor);
+        expect(app(LegalDocumentFiles::class)->of([$post->id])[$post->id])->toBe([
+            ['ulid' => $main->ulid, 'name' => 'chinh.pdf', 'mime' => 'application/pdf', 'size' => 1024, 'key' => $main->storage_key],
+            ['ulid' => $annex->ulid, 'name' => 'phu-luc.pdf', 'mime' => 'image/png', 'size' => 1024, 'key' => $annex->storage_key],
+        ])->and(Mediable::query()->where('collection', LegalDocumentFiles::COLLECTION)->pluck('site_id')->all())->toBe([1, 1]);
+
+        ldAttach($post, [$annex, $scan, $main], $editor);   // the annex made the main file, one added
+        expect(ldRows($post))->toBe([
+            ['media_id' => $annex->id, 'sort_order' => 0],
+            ['media_id' => $scan->id, 'sort_order' => 1],
+            ['media_id' => $main->id, 'sort_order' => 2],
+        ]);
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        ldAttach($post, [$annex, $scan, $main], $editor);
+        $writes = preg_grep('/^\s*(insert|update|delete)\b/i', array_column(DB::getQueryLog(), 'query'));
+        DB::disableQueryLog();
+        expect($writes)->toBe([]);
+
+        ldAttach($post, [$scan], $editor);
+        expect(ldRows($post))->toBe([['media_id' => $scan->id, 'sort_order' => 0]]);
+        ldAttach($post, [], $editor);
+        expect(ldRows($post))->toBe([])->and(ldNames($post))->toBe([]);
+    });
+});
+
+it('refuses the whole list for one file it does not take, and keeps what was there', function (): void {
+    ldSwitch(1, true);
+    ldSwitch(2, true);
+    $theirs = app(Tenancy::class)->enter(2, fn (): Media => ldFile('cua-ho'));
+    app(Tenancy::class)->enter(1, function () use ($theirs): void {
+        $editor = ldEditor();
+        $post = ldPost(ldSection(), 'Nghị định');
+        $good = ldFile('tot');
+        ldAttach($post, [$good], $editor);
+        $trashed = ldFile('da-xoa');
+        $trashed->delete();
+        $many = array_map(static fn (int $i): Media => ldFile("tep-{$i}"), range(1, 21));
+
+        foreach ([
+            'file_missing' => [[$good, $theirs], [$good, $trashed]],
+            'file_type' => [[$good, ldFile('anh-dong', 'image/gif')], [ldFile('hinh-ve', 'image/svg+xml')]],
+            'file_size' => [[$good, ldFile('qua-lon', size: 10 * 1024 * 1024 + 1)]],
+            'file_twice' => [[$good, $good]],
+            'too_many_files' => [$many],
+        ] as $reason => $lists) {
+            foreach ($lists as $list) {
+                expect(ldRejection(fn () => ldAttach($post, $list, $editor)))->toBe($reason);
+            }
+        }
+        expect(ldRows($post))->toBe([['media_id' => $good->id, 'sort_order' => 0]]);
+
+        ldAttach($post, array_slice($many, 0, 20), $editor);
+        expect(ldNames($post))->toHaveCount(20);
+    });
+});
+
+it('does not judge a file the document already has again, and holds the files it names until it is done', function (): void {
+    ldSwitch(1, true);
+    app(Tenancy::class)->enter(1, function (): void {
+        $editor = ldEditor();
+        $post = ldPost(ldSection(), 'Công văn');
+        [$scan, $annex] = [ldFile('ban-quet', 'image/jpeg'), ldFile('phu-luc')];
+        ldAttach($post, [$scan, $annex], $editor);
+
+        // the library put a picture of another type in the scan's place
+        $scan->update(['mime' => 'image/gif', 'size' => LegalDocumentFiles::MAX_BYTES + 1]);
+        ldAttach($post, [$scan, $annex], $editor);
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        ldAttach($post, [$annex, $scan], $editor);
+        $log = collect(DB::getQueryLog())->pluck('query');
+        DB::disableQueryLog();
+        expect(ldRows($post))->toBe([['media_id' => $annex->id, 'sort_order' => 0], ['media_id' => $scan->id, 'sort_order' => 1]])
+            ->and($log->filter(fn (string $sql): bool => str_contains($sql, 'from "media"') && str_ends_with($sql, 'for key share')))->toHaveCount(1);
+
+        // taken off, it is a new file like any other
+        ldAttach($post, [$annex], $editor);
+        expect(ldRejection(fn () => ldAttach($post, [$annex, $scan], $editor)))->toBe('file_type');
+    });
+});
+
+it('lists a document only while its post is filed under the section', function (): void {
+    ldSwitch(1, true);
+    app(Tenancy::class)->enter(1, function (): void {
+        $editor = ldEditor();
+        $type = ldSection();
+        [$stays, $moves] = [ldPost($type, 'Ở lại'), ldPost($type, 'Chuyển đi')];
+        ldSave($stays, ldData('01/2026/QĐ-UBND'), $editor);
+        ldSave($moves, ldData('02/2026/QĐ-UBND'), $editor);
+        $news = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 1]);
+        $news->translations()->create(['locale' => 'vi', 'name' => 'Tin tức', 'slug' => 'tin-tuc-ds']);
+        $numbers = static fn (?int $category = null): array => app(LegalDocumentList::class)->page('vi', category: $category)['rows']->pluck('doc_number')->all();
+
+        $moves->assignCategories([$news->id, $type->id]);   // the main category decides, not a further one
+        expect($numbers())->toBe(['01/2026/QĐ-UBND'])
+            ->and($numbers($news->id))->toBe([]);
+
+        $moves->assignCategories([$type->id]);
+        expect($numbers())->toBe(['01/2026/QĐ-UBND', '02/2026/QĐ-UBND']);
+    });
+});
+
+it('writes files only for a member who may change a post of the section, with the section on, on the post\'s own website', function (): void {
+    ldSwitch(1, true);
+    ldSwitch(2, true);
+    [$theirPost, $theirEditor] = app(Tenancy::class)->enter(2, function (): array {
+        $editor = ldEditor();
+        $post = ldPost(ldSection(), 'Của họ');
+        ldAttach($post, [ldFile('cua-ho')], $editor);
+
+        return [$post, $editor];
+    });
+    app(Tenancy::class)->enter(1, function () use ($theirPost, $theirEditor): void {
+        $editor = ldEditor();
+        $viewer = User::factory()->create();
+        grantRole($viewer, 'ld-viewer', ['entries.view']);
+        $post = ldPost(ldSection(), 'Của ta');
+        $file = ldFile('cua-ta');
+
+        expect(fn () => ldAttach($post, [$file], $viewer->fresh()))->toThrow(AuthorizationException::class)
+            ->and(fn () => ldAttach($theirPost, [$file], $theirEditor))->toThrow(ModelNotFoundException::class)
+            ->and(ldRejection(fn () => ldAttach(ldPost(null, 'Ngoài mục'), [$file], $editor)))->toBe('not_in_section')
+            ->and(app(LegalDocumentFiles::class)->of([$theirPost->id]))->toBe([])
+            ->and(ldRows($theirPost))->toBe([])
+            ->and(ldRows($post))->toBe([]);
+
+        ldSwitch(1, false);
+        app()->forgetScopedInstances();
+        expect(ldRejection(fn () => ldAttach($post, [$file], $editor)))->toBe('off');
+    });
+});
+
+it('leaves a file in the Trash out, drops it for good with the file, and keeps the rows through a move out of the section', function (): void {
+    Storage::fake('r2');
+    ldSwitch(1, true);
+    app(Tenancy::class)->enter(1, function (): void {
+        $editor = ldEditor();
+        $section = ldSection();
+        $post = ldPost($section, 'Thông tư');
+        [$main, $annex] = [ldFile('chinh'), ldFile('phu-luc')];
+        ldAttach($post, [$main, $annex], $editor);
+
+        $main->delete();
+        expect(ldNames($post))->toBe(['phu-luc.pdf']);
+        ldAttach($post, [$annex], $editor);   // what the screen shows, saved: nothing changes
+        expect(ldRows($post))->toHaveCount(2);
+        $main->restore();
+        expect(ldNames($post))->toBe(['chinh.pdf', 'phu-luc.pdf']);
+
+        $elsewhere = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 1]);
+        $elsewhere->translations()->create(['locale' => 'vi', 'name' => 'Tin tức', 'slug' => 'tin-tuc-ld']);
+        $post->assignCategories([$elsewhere->id]);
+        expect(ldRows($post))->toHaveCount(2)
+            ->and(app(MediaUsageLocator::class)->countsFor([$main]))->toBe([$main->id => 1]);   // still its file
+        $post->assignCategories([$section->id]);
+        expect(ldNames($post))->toBe(['chinh.pdf', 'phu-luc.pdf']);
+
+        // the content pack's copy of a post's rows, kept before a load writes it, holds them
+        $backup = new Backup(app(CurrentSite::class));
+        $saved = (new ReflectionMethod($backup, 'entryRows'))->invoke($backup, $post->id);
+        expect(array_column($saved['mediables'], 'collection'))->toBe([LegalDocumentFiles::COLLECTION, LegalDocumentFiles::COLLECTION]);
+
+        $main->delete();
+        $main->forceDelete();
+        expect(ldRows($post))->toBe([['media_id' => $annex->id, 'sort_order' => 1]])
+            ->and(ldNames($post))->toBe(['phu-luc.pdf']);
+
+        $post->delete();
+        expect(ldRows($post))->toHaveCount(1);
+        $post->forceDelete();
+        expect(DB::table('mediables')->count())->toBe(0);
+    });
+});
+
+it('reads the files of one document or a page of them in one query', function (): void {
+    ldSwitch(1, true);
+    app(Tenancy::class)->enter(1, function (): void {
+        $editor = ldEditor();
+        $category = ldSection();
+        $file = ldFile('chung');
+        $ids = [];
+        foreach (range(1, 20) as $i) {
+            $post = ldPost($category, "Văn bản {$i}");
+            ldAttach($post, [$file, ldFile("phu-luc-{$i}")], $editor);
+            $ids[] = $post->id;
+        }
+        $files = app(LegalDocumentFiles::class);
+
+        expect(countQueries(fn () => $files->of([$ids[0]])))->toBe(1)
+            ->and(countQueries(fn () => $files->of($ids)))->toBe(1)
+            ->and($files->of($ids))->toHaveCount(20)
+            ->and(array_column($files->of($ids)[$ids[19]], 'name'))->toBe(['chung.pdf', 'phu-luc-20.pdf']);
+    });
+});
+
+it('counts a document\'s file as used by its post: one place, the same on the tile, in the filter and in the drawer', function (): void {
+    ldSwitch(1, true);
+    app(Tenancy::class)->enter(1, function (): void {
+        $editor = ldEditor();
+        $post = ldPost(ldSection(), 'Nghị quyết');
+        [$only, $both, $unused] = [ldFile('chi-van-ban'), ldFile('ca-hai', 'image/png'), ldFile('khong-dung')];
+        ldAttach($post, [$only, $both], $editor);
+        Mediable::query()->create(['media_id' => $both->id, 'mediable_type' => 'entry', 'mediable_id' => $post->id, 'collection' => BlockMediaUsage::COLLECTION]);
+        $locator = app(MediaUsageLocator::class);
+        $ids = static function (bool $used, bool $live) use ($locator): array {
+            $query = Media::query()->orderBy('id');
+            $locator->constrain($query, $used, liveOwners: $live);
+
+            return $query->pluck('id')->all();
+        };
+
+        expect($locator->countsFor([$only, $both, $unused]))->toBe([$only->id => 1, $both->id => 1, $unused->id => 0]);
+        foreach ([$only, $both] as $file) {
+            $places = $locator->placesOf($file, 'vi');
+            expect($places['total'])->toBe(1)
+                ->and($locator->usagesFor($file, 'vi'))->toBe($places['listed'])
+                ->and(array_column($places['listed'], 'role'))->toBe(['content'])
+                ->and($places['listed'][0]['kind'])->toBe('post')
+                ->and($places['listed'][0]['label'])->toBe('Nghị quyết')
+                ->and($places['listed'][0]['url'])->toBe(route('admin.entries.edit', ['ulid' => $post->ulid]));
+        }
+        foreach ([true, false] as $live) {
+            expect($ids(true, $live))->toBe([$only->id, $both->id])->and($ids(false, $live))->toBe([$unused->id]);
+        }
+
+        // a post in the Trash no longer counts as a use, yet still keeps its file from an own-files delete
+        $post->delete();
+        expect($locator->countsFor([$only]))->toBe([$only->id => 0])
+            ->and($ids(true, true))->toBe([])
+            ->and($ids(true, false))->toBe([$only->id, $both->id]);
+    });
+});
+
+it('filters the list by state and by category, with the dated documents first and the drafts with no day last', function (): void {
+    ldSwitch(1, true);
+    // 18:00 UTC is already 2 March in Vietnam
+    $this->travelTo(CarbonImmutable::parse('2026-03-01 18:00:00', 'UTC'));
+    app(Tenancy::class)->enter(1, function (): void {
+        $editor = ldEditor();
+        $type = ldSection();
+        $child = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0, 'parent_id' => $type->id]);
+        $child->translations()->create(['locale' => 'vi', 'name' => 'Loại con', 'slug' => 'loai-con']);
+        $other = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 1, 'parent_id' => $type->parent_id]);
+        $other->translations()->create(['locale' => 'vi', 'name' => 'Loại khác', 'slug' => 'loai-khac']);
+
+        foreach ([
+            ['today', $type, ldData('today', '2026-02-01', effective: '2026-03-02')],
+            ['later', $child, ldData('later', '2026-02-02', effective: '2026-03-03')],
+            ['nothing', $other, ldData('nothing', null)],
+            ['draft-later', $child, ldData('draft-later', null, effective: '2026-04-01')],
+            ['partial', $type, ldData('partial', '2026-01-01', effective: '2026-05-01', validity: LegalDocumentValidity::Partial)],
+            ['expired', $other, ldData('expired', '2025-01-01', validity: LegalDocumentValidity::Expired)],
+        ] as [$title, $category, $data]) {
+            $post = ldPost($category, $title);
+            $post->update(['status' => 'draft']);
+            ldSave($post, $data, $editor);
+        }
+        $list = app(LegalDocumentList::class);
+        $walk = static function (?string $state = null, ?int $category = null) use ($list): array {
+            $seen = [];
+            $after = null;
+            do {
+                $page = $list->page('vi', after: $after, limit: 1, state: $state, category: $category);
+                $seen = [...$seen, ...$page['rows']->pluck('doc_number')->all()];
+                $after = $page['cursor'];
+            } while ($after !== null && count($seen) < 20);
+
+            return $seen;
+        };
+
+        expect($walk())->toBe(['later', 'today', 'partial', 'expired', 'nothing', 'draft-later'])
+            ->and($walk('in_force'))->toBe(['today', 'nothing'])
+            ->and($walk('not_yet'))->toBe(['later', 'draft-later'])
+            ->and($walk('partial'))->toBe(['partial'])
+            ->and($walk('expired'))->toBe(['expired'])
+            ->and($walk('unknown'))->toBe([])
+            ->and($walk(category: $type->id))->toBe(['later', 'today', 'partial', 'draft-later'])
+            ->and($walk(category: $child->id))->toBe(['later', 'draft-later'])
+            ->and($walk('not_yet', $other->id))->toBe([]);
+
+        foreach (LegalDocumentDetail::query()->get() as $row) {
+            expect($row->notYetInForce())->toBe(in_array($row->doc_number, ['later', 'draft-later'], true), (string) $row->doc_number);
+        }
+    });
+});
+
+it('has a sentence in every language for each reason a file list is refused', function (): void {
+    foreach (['vi', 'en', 'zh', 'ja'] as $locale) {
+        foreach (['file_missing', 'file_type', 'file_size', 'file_twice', 'too_many_files'] as $reason) {
+            expect(trans()->hasForLocale("legal_documents.{$reason}", $locale))->toBeTrue("{$locale} {$reason}");
+        }
+    }
+});
+
+it('finds a document numbered with the issuer\'s letters, on the website and in the admin search', function (): void {
+    ldSwitch(1, true);
+    app(Tenancy::class)->enter(1, function (): void {
+        $editor = ldEditor();
+        $post = ldPost(ldSection(), 'Quy chế phối hợp');
+        ldSave($post, ldData('15/2026/QĐ-TP'), $editor);
+        $this->actingAs($editor);
+
+        foreach (['15/2026', '15/2026/QĐ-TP', 'qd tp', 'QĐ-TP'] as $typed) {
+            $admin = [];
+            foreach (app(AdminSearch::class)->overview(SearchQuery::from($typed), $editor) as $group) {
+                $admin = [...$admin, ...array_map(static fn (AdminHit $hit): string => $hit->title, $group->hits)];
+            }
+            expect(ldFound($typed))->toBe([$post->id], $typed)
+                ->and($admin)->toContain('Quy chế phối hợp');
+        }
     });
 });
