@@ -13,6 +13,7 @@ use App\Modules\Monitoring\Support\ReportScope;
 use App\Modules\Shared\Events\MailQuotaReached;
 use Closure;
 use Illuminate\Console\Events\CommandStarting;
+use Illuminate\Console\Events\ScheduledBackgroundTaskFinished;
 use Illuminate\Console\Events\ScheduledTaskFailed;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobProcessed;
@@ -46,6 +47,11 @@ final class MonitoringServiceProvider extends ServiceProvider
 
         Event::listen(ScheduledTaskFailed::class, fn (ScheduledTaskFailed $event) => self::reporter(
             fn (ErrorReporter $reporter) => $reporter->scheduledTaskFailed($event),
+        ));
+
+        // The scheduler sends no failure event for a command it runs in the background.
+        Event::listen(ScheduledBackgroundTaskFinished::class, fn (ScheduledBackgroundTaskFinished $event) => self::reporter(
+            fn (ErrorReporter $reporter) => $reporter->backgroundTaskFinished($event),
         ));
 
         Event::listen(CommandStarting::class, fn (CommandStarting $event) => self::reporter(

@@ -239,7 +239,7 @@
                                 @if ($k === 'platform')
                                     {{ __('admin.em_info_platform', ['name' => $fromName !== '' ? $fromName : $siteName, 'address' => $platformFrom]) }}
                                     @if ($replyTo !== '') {{ __('admin.em_info_platform_reply', ['reply' => $replyTo]) }} @endif
-                                    @if ($quota !== null) {{ __('admin.em_info_platform_quota', ['limit' => \Illuminate\Support\Number::format($quota['limit'], locale: app()->getLocale())]) }} @endif
+                                    @if ($quota !== null && $quota['limit'] === 0) {{ __('admin.em_info_platform_quota_zero') }} @elseif ($quota !== null) {{ __('admin.em_info_platform_quota', ['limit' => \Illuminate\Support\Number::format($quota['limit'], locale: app()->getLocale())]) }} @endif
                                     @if ($quota !== null && $quota['limit'] === 0) {{ __('admin.em_info_platform_invites') }} @endif
                                 @else
                                     {{ __($k === 'other' ? 'admin.em_info_other' : 'admin.em_info_mailbox') }}
@@ -271,8 +271,8 @@
                     <x-bs-admin::input id="em-smtp-host" :label="__('admin.smtp_host')" wire:model.live.blur="smtpHost" placeholder="smtp.gmail.com" />
                     <x-bs-admin::input id="em-smtp-port" :label="__('admin.smtp_port')" type="number" wire:model.live.blur="smtpPort" placeholder="587" />
                     <div>
-                        <label class="mb-1.5 block text-body font-medium text-text">{{ __('admin.smtp_encryption') }}</label>
-                        <select wire:model.live="smtpEncryption" class="field block w-full rounded border border-border-strong bg-surface px-3 text-text focus:border-primary-text">
+                        <label for="smtp-encryption" class="mb-1.5 block text-body font-medium text-text">{{ __('admin.smtp_encryption') }}</label>
+                        <select id="smtp-encryption" wire:model.live="smtpEncryption" class="field block w-full rounded border border-border-strong bg-surface px-3 text-text focus:border-primary-text">
                             <option value="tls">{{ __('admin.encryption_tls') }}</option>
                             <option value="ssl">{{ __('admin.encryption_ssl') }}</option>
                             <option value="null">{{ __('admin.encryption_none') }}</option>

@@ -284,8 +284,7 @@ final class EmailChange
         $notice->actorId = Cast::int($user->getKey());
         $notice->locale(self::readerLocale($user));
         // after the commit: the old address never hears of a change that was rolled back
-        $notice->afterCommit();
-        Notification::route('mail', $old)->notify($notice);
+        $notice->tellAfterCommit(Notification::route('mail', $old));
 
         return self::CHANGED;
     }

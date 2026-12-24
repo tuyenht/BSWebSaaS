@@ -12,7 +12,7 @@
         @enderror
         <div class="rp-box">
             <b id="nm-what">{{ __('auth.not_me_will') }}</b>
-            <ul class="rp-list" aria-labelledby="nm-what">
+            <ul class="rp-list rp-facts" aria-labelledby="nm-what">
                 <li><x-bs-admin::icon name="ri-mail" /><span>{{ __('auth.not_me_will_email', ['email' => $oldAddress]) }}</span></li>
                 <li><x-bs-admin::icon name="ri-logout-box-r" /><span>{{ __('auth.not_me_will_sign_out') }}</span></li>
                 <li><x-bs-admin::icon name="ri-lock" /><span>{{ __('auth.not_me_will_password') }}</span></li>
@@ -45,7 +45,7 @@
             } }}</x-bs-admin::auth-alert>
         <div class="rp-box">
             <b id="nm-support">{{ __('auth.not_me_support') }}</b>
-            <ul class="rp-list" aria-labelledby="nm-support">
+            <ul class="rp-list rp-facts" aria-labelledby="nm-support">
                 @foreach ($support as $way)
                     <li><x-bs-admin::icon :name="$way['icon']" /><span><a href="{{ $way['href'] }}">{{ $way['label'] }}</a></span></li>
                 @endforeach

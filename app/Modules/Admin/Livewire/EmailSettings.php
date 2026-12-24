@@ -229,6 +229,14 @@ final class EmailSettings extends Component
     #[Locked]
     public string $pickerFor = '';
 
+    /**
+     * What this request's save found out about the server's name, for the test send of the same press.
+     * Private: it never travels to the browser, nor lives longer than the request.
+     *
+     * @var array{host: string, refusal: string|null, address: string|null}|null
+     */
+    private ?array $hostChecked = null;
+
     public function boot(): void
     {
         // Defense-in-depth: the livewire/update endpoint bypasses route middleware, so
@@ -299,7 +307,7 @@ final class EmailSettings extends Component
         $this->fromLocal = $this->scope === 'site' && str_contains($this->fromAddress, '@') ? Str::beforeLast($this->fromAddress, '@') : '';
 
         $smtp = Cast::arr($cfg['smtp'] ?? null);
-        $this->smtpHost = Cast::string($smtp['host'] ?? null);
+        $this->smtpHost = trim(Cast::string($smtp['host'] ?? null));
         $this->smtpPort = Cast::int($smtp['port'] ?? null, 587);
         $this->smtpEncryption = Cast::string($smtp['encryption'] ?? null, 'tls');
         $this->smtpUsername = Cast::string($smtp['username'] ?? null);
@@ -393,7 +401,7 @@ final class EmailSettings extends Component
             // back to the saved service: its saved fields again
             $cfg = Cast::arr($this->configRepo()->get('email'));
             $smtp = Cast::arr($cfg['smtp'] ?? null);
-            $this->smtpHost = Cast::string($smtp['host'] ?? null);
+            $this->smtpHost = trim(Cast::string($smtp['host'] ?? null));
             $this->smtpPort = Cast::int($smtp['port'] ?? null, 587);
             $this->smtpEncryption = Cast::string($smtp['encryption'] ?? null, 'tls');
             $this->smtpUsername = Cast::string($smtp['username'] ?? null);
@@ -516,6 +524,9 @@ final class EmailSettings extends Component
         } else {
             $this->syncMethod();
         }
+
+        // The server name checked is the one stored: blanks trimmed.
+        $this->smtpHost = trim($this->smtpHost);
 
         // Only what changed is checked and written: a signature or the notice addresses save
         // without the outbox, and back.
@@ -954,7 +965,7 @@ final class EmailSettings extends Component
         // each test opens a connection to a server the member typed in or picked: a few a minute at most
         RateLimiter::hit($this->testLimitKey(), 60);
 
-        if (! app(TenantMailer::class)->apply(fallback: false)) {
+        if (! app(TenantMailer::class)->apply(fallback: false, checked: $this->hostChecked)) {
             $this->testResult = 'error';
 
             return false;
@@ -1135,7 +1146,7 @@ final class EmailSettings extends Component
 
             // A site's server must be on the public internet (the platform's is the operator's).
             $publicHost = function (string $attribute, mixed $value, Closure $fail): void {
-                $refusal = $this->scope !== 'platform' && is_string($value) ? app(MailHostGuard::class)->refusal($value) : null;
+                $refusal = $this->scope !== 'platform' && is_string($value) ? $this->hostRefusal($value) : null;
                 if ($refusal !== null) {
                     $fail(__($refusal === MailHostGuard::UNRESOLVABLE ? 'admin.smtp_host_unresolvable' : 'admin.smtp_host_private'));
                 }
@@ -1453,7 +1464,7 @@ final class EmailSettings extends Component
         return [
             'relay' => ['required', 'string', Rule::in(MailRelay::KEYS), function (string $attribute, mixed $value, Closure $fail) use ($relay): void {
                 $server = MailRelay::server($relay, $this->relayRegion);
-                $refusal = $server !== null ? app(MailHostGuard::class)->refusal($server['host']) : null;
+                $refusal = $server !== null ? $this->hostRefusal($server['host']) : null;
                 // The table's own name not resolving right now is a passing DNS fault: the send path
                 // takes it the same way (TenantMailer); a private address still stops the save.
                 if ($refusal !== null && $refusal !== MailHostGuard::UNRESOLVABLE) {
@@ -1465,6 +1476,14 @@ final class EmailSettings extends Component
             ...($regions !== [] ? ['relayRegion' => ['required', 'string', Rule::in($regions)]] : []),
             ...(MailRelay::hasOwnLogin($relay) ? ['smtpUsername' => ['required', 'string', 'max:255']] : []),
         ];
+    }
+
+    /** Why the server is refused (null = it may be used); the answer is kept for the test send of the same press. */
+    private function hostRefusal(string $host): ?string
+    {
+        $this->hostChecked = ['host' => $host, ...app(MailHostGuard::class)->check($host)];
+
+        return $this->hostChecked['refusal'];
     }
 
     /** Whether the stored key (or password) belongs to the service picked now, so a blank field keeps it. */

@@ -96,7 +96,10 @@ it('takes the account back and goes on to the reset page, where the new password
         ->assertSet('linkValid', true)
         ->assertSee('Đã chặn xong')->assertSee('Đặt mật khẩu mới');
     $reset->set('password', 'Mot-mat-khau-moi-2468')->set('password_confirmation', 'Mot-mat-khau-moi-2468')
-        ->call('resetPassword')->assertHasNoErrors();
+        ->call('resetPassword')->assertHasNoErrors()->assertNoRedirect()
+        // the page ends as after any reset: one green box, the one for the password
+        ->assertSet('done', true)->assertSee('Đã đặt mật khẩu mới')->assertSee('Mật khẩu đã được đặt lại.')
+        ->assertDontSee('Đã chặn xong');
     expect(Hash::check('Mot-mat-khau-moi-2468', (string) $user->fresh()->password))->toBeTrue();
 
     // said once: an ordinary reset link opened later in this browser says nothing of it

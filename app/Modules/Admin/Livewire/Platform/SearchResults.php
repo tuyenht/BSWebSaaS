@@ -12,6 +12,8 @@ use App\Modules\Admin\Support\Search\Platform\PlatformSearch;
 use App\Modules\Admin\Support\Search\Platform\WebsiteSource;
 use App\Modules\Admin\Support\Search\SearchGroup;
 use App\Modules\Admin\Support\Search\SearchQuery;
+use App\Modules\Admin\Support\Sites\SiteDirectory;
+use App\Modules\Admin\Support\Sites\SitePermissions;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
@@ -92,5 +94,13 @@ final class SearchResults extends Component
             'placeholder' => Cast::string(__('admin.search_page.platform_placeholder')),
             'startText' => Cast::string(__('admin.search_page.platform_start_text')),
         ];
+    }
+
+    /** Websites are found by three letters or digits in a row (SiteDirectory::looksUp): an operator who may see them is told so. */
+    private function hint(): ?string
+    {
+        return ! SiteDirectory::looksUp(SearchQuery::from($this->q)->text) && app(SitePermissions::class)->canView($this->member())
+            ? Cast::string(__('admin.search_page.sites_short'))
+            : null;
     }
 }

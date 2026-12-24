@@ -150,3 +150,41 @@ test('a privacy signal switched on after the page loaded still stops the next gr
     win.gtag('consent', 'update', { ad_storage: 'granted' });
     assert.deepEqual(configs(), []);
 });
+
+const TAP = { channel: 'zalo', placement: 'bar', device: 'phone', page_path: '/gioi-thieu', link_type: 'web' };
+const tap = (p) => p.win.document.dispatchEvent(new p.win.CustomEvent('bs:contact-click', { detail: TAP }));
+const events = (p) => p.calls().filter((c) => c[0] === 'event');
+
+test('a tap on a contact button, where the website does not ask: one contact_click to the Analytics id alone', () => {
+    const p = page({ ga4: 'G-AAAA1111', ads: 'AW-123456789', a: true, now: true });
+    tap(p);
+    assert.deepEqual(events(p), [['event', 'contact_click', { ...TAP, send_to: 'G-AAAA1111', transport_type: 'beacon' }]]);
+});
+
+test('a tap is left to the consent banner where the website asks, and tells nobody without Analytics', () => {
+    for (const config of [{ ga4: 'G-AAAA1111', a: false, now: true }, { ads: 'AW-123456789', a: true, now: true }]) {
+        const p = page(config);
+        tap(p);
+        assert.deepEqual(events(p), []);
+    }
+});
+
+test('a browser that asks not to be tracked, from the start or by the moment of the tap: the tap tells nobody', () => {
+    const asked = page({ ga4: 'G-AAAA1111', a: true, now: true }, { gpc: true });
+    tap(asked);
+    assert.deepEqual(events(asked), []);
+
+    const later = page({ ga4: 'G-AAAA1111', a: true, now: true });
+    later.win.doNotTrack = '1';
+    tap(later);
+    assert.deepEqual(events(later), []);
+});
+
+test('a tap whose sending fails raises no error in the page', () => {
+    const p = page({ ga4: 'G-AAAA1111', a: true, now: true });
+    const errors = [];
+    p.win.addEventListener('error', (event) => { errors.push(event.message); event.preventDefault(); });
+    p.win.dataLayer.push = () => { throw new Error('gtag.js failed'); };
+    tap(p);
+    assert.deepEqual(errors, []);
+});

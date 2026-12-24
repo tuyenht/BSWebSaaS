@@ -177,6 +177,14 @@ function rpRedirect(TestResponse $update): string
     return (string) $update->assertOk()->json('components.0.effects.redirect');
 }
 
+/** Whether the reset page says the password is set, with the way to the website's sign-in page. */
+function rpPasswordSet(TestResponse $update): bool
+{
+    $html = (string) $update->assertOk()->json('components.0.effects.html');
+
+    return str_contains($html, 'Đã đặt mật khẩu mới') && str_contains($html, 'href="http://a.test/admin/login"');
+}
+
 /** The session the browser goes on with after $response. */
 function rpNextSid(TestResponse $response): string
 {
@@ -241,7 +249,7 @@ it('takes the account back and sets the password in a browser still signed in as
 
     $done = rpTakeBack($this, $sid, 'website', $token);
 
-    expect(rpRedirect($done))->toBe('http://a.test/admin/login')
+    expect(rpPasswordSet($done))->toBeTrue()
         ->and($member->fresh()->email)->toBe('quan@recovery.example.com')
         ->and(Hash::check(RP_PASSWORD, (string) $member->fresh()->password))->toBeTrue()
         // the sign-in this browser held is gone from the store, and the new session is a visitor's
@@ -372,7 +380,7 @@ it('sets the password of a mailed reset link in a browser signed in under the ol
 
     $done = rpPress($this, $sid, rpGet($this, $sid, $url), $url, 'resetPassword', ['password' => RP_PASSWORD, 'password_confirmation' => RP_PASSWORD]);
 
-    expect(rpRedirect($done))->toBe('http://a.test/admin/login')
+    expect(rpPasswordSet($done))->toBeTrue()
         ->and(Hash::check(RP_PASSWORD, (string) $member->fresh()->password))->toBeTrue();
     // the old sign-in is worth no more than before
     rpGet($this, $sid, 'http://a.test/admin/account')->assertRedirect('http://a.test/admin/login');

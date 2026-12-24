@@ -30,8 +30,8 @@
                 <a href="https://developers.google.com/tag-platform/tag-manager/server-side" target="_blank" rel="noopener" class="ml-1.5 inline-flex items-center gap-1 font-semibold text-primary-text">{{ __('admin.int.learn') }}<x-bs-admin::icon name="ri-external-link" class="{{ $small }}" /></a>
             </div>
         </div>
-        <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $serverSide ? 'true' : 'false' }}" wire:click="toggleServerSide"
-                aria-label="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}" title="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}"></button>
+        <x-bs-admin::switch :checked="$serverSide" wire:click="toggleServerSide"
+            aria-label="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}" title="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}" />
     </div>
     @if ($serverSide && $paused)
         <div class="mt-3 flex flex-col items-start gap-2.5 border-t border-dashed border-border pt-3">

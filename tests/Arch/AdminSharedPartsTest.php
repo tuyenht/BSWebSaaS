@@ -65,6 +65,8 @@ const ADMIN_HAND_BUILT_PARTS = [
     // covers the whole screen below the two-pane width (design 17 .sp-detail), which neither the modal
     // (a dimmed, centred dialog) nor the drawer (a side panel) draws
     'entries/review-inbox.blade.php' => [1, 0, 0],
+    // the line only a screen reader hears after a field moved: the place it stands at now
+    'forms/editor.blade.php' => [0, 1, 0],
     // The floating contact screen is being redesigned; its channel error box moves to the shared alert with that work.
     'floating-contact-settings.blade.php' => [0, 1, 0],
     'login.blade.php' => [0, 1, 0],
@@ -83,6 +85,10 @@ const ADMIN_HAND_BUILT_PARTS = [
     'platform/audit/index.blade.php' => [0, 2, 0],
     // the lists' error states
     'platform/plans/index.blade.php' => [0, 2, 0],
+    // the same sign-in surface: the closed link, a refusal, and «signed in with another address»
+    'platform/staff/accept.blade.php' => [0, 3, 0],
+    // the filter line, the list's loading line and its error state
+    'platform/staff/index.blade.php' => [0, 3, 0],
     // the list's loading line, read out while it loads, as board 20 draws it
     'platform/support/index.blade.php' => [0, 1, 0],
     // the list's loading line and its error state, as board 04 draws them

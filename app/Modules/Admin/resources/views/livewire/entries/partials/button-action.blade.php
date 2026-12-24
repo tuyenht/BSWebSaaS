@@ -105,7 +105,7 @@
                 @if ($err !== null)
                     <p class="btn-act__err" id="{{ $errId }}" role="alert"><x-bs-admin::icon name="ri-error-warning" class="btn-act__err-ic" /><span>{{ $err }}</span></p>
                 @endif
-                <div class="btn-act__tgt"><button type="button" class="switch-row" role="switch" aria-checked="{{ ($v['blank'] ?? true) !== false ? 'true' : 'false' }}" wire:click="toggleButtonBlank('{{ $p }}')">{{ __('entries.btn_url_new_tab') }}</button></div>
+                <div class="btn-act__tgt"><x-bs-admin::switch row :checked="($v['blank'] ?? true) !== false" wire:click="toggleButtonBlank('{{ $p }}')">{{ __('entries.btn_url_new_tab') }}</x-bs-admin::switch></div>
                 <p class="btn-act__hint" id="{{ $hintId }}">{{ __('entries.btn_url_hint') }}</p>
                 @break
 
@@ -113,7 +113,7 @@
                 @if ($b['anchors'] !== [])
                     <div class="btn-act__list" role="radiogroup" aria-label="{{ __('entries.btn_anchor_group') }}">
                         @foreach ($b['anchors'] as $anchor)
-                            <button type="button" class="btn-act__mi" role="radio" aria-checked="{{ ($v['anchor'] ?? null) === $anchor['id'] ? 'true' : 'false' }}" wire:click="pickButtonAnchor('{{ $p }}', '{{ $anchor['id'] }}')" wire:key="btn-act-{{ $b['fid'] }}-a-{{ $anchor['id'] }}">
+                            <button type="button" class="btn-act__mi" role="radio" aria-checked="{{ ($v['anchor'] ?? null) === $anchor['id'] ? 'true' : 'false' }}" wire:click="pickButtonAnchor({{ \Illuminate\Support\Js::from($p) }}, {{ \Illuminate\Support\Js::from($anchor['id']) }})" wire:key="btn-act-{{ $b['fid'] }}-a-{{ $anchor['id'] }}">
                                 <x-bs-admin::icon :name="$anchor['icon']" class="btn-act__glyph" />
                                 <span class="btn-act__kt"><span>{{ $anchor['label'] }}</span><span class="btn-act__meta">{{ $anchor['meta'] }}</span></span>
                                 @if (($v['anchor'] ?? null) === $anchor['id'])

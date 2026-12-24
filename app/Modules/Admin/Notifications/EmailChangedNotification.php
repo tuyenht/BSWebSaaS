@@ -8,6 +8,7 @@ use App\Modules\Admin\Errors\SupportChannels;
 use App\Modules\Admin\Notifications\Concerns\QueuesTenantMail;
 use App\Modules\Admin\Support\EmailChangeReversals;
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Shared\Support\Cast;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -83,7 +84,10 @@ final class EmailChangedNotification extends Notification implements ShouldBeEnc
         // with no outbox stored the mail reaches nobody and may end in a log, where no link belongs
         $notMeUrl = $this->applyPlatformMailer() ? $this->notMeUrl : null;
         $support = SupportChannels::all();
-        $contact = implode(' · ', array_filter([$support['email'], $support['phone']], static fn (string $way): bool => $way !== ''));
+        // the mailbox only when one is set for support: without it `email` is the sender's address, and a queue
+        // worker still holds there the sender of the mail before, another website's own included
+        $mailbox = trim(Cast::string(config('support.mailbox'))) !== '' ? $support['email'] : '';
+        $contact = implode(' · ', array_filter([$mailbox, $support['phone']], static fn (string $way): bool => $way !== ''));
 
         $mail = (new MailMessage)
             ->subject(__('notifications.mail.email_changed_subject'))
