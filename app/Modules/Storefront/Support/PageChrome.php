@@ -9,12 +9,14 @@ use App\Modules\Catalog\Support\ProductIndexLink;
 use App\Modules\Cms\Navigation\MenuResolver;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Shared\Support\PreviewMode;
+use App\Modules\Storefront\EdgeCache\PageEndTime;
 use App\Modules\Storefront\Markdown\PageFormat;
 use App\Modules\Tenancy\Context\SiteIdentity;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Chrome\FloatingContact;
 use App\Modules\Theme\Chrome\SiteVerification;
 use App\Modules\Theme\Chrome\StorefrontChrome;
+use App\Modules\Theme\Chrome\TrialNotices;
 use App\Modules\Theme\Chrome\WebAnalytics;
 use App\Modules\Theme\Theming\StorefrontSettings;
 
@@ -33,6 +35,7 @@ final readonly class PageChrome
         private StorefrontSettings $settings,
         private SiteLocale $siteLocale,
         private ContactIconImages $contactIcons,
+        private TrialNotices $trialNotices,
     ) {}
 
     /**
@@ -87,7 +90,12 @@ final readonly class PageChrome
             $mobileMenu = DrawerProducts::withoutProductGroups($mobileMenu, $drawerProducts);
         }
 
+        // The free trial's footer line and ad block. A page drawn before the ad day is kept no longer than that.
+        $trial = $this->trialNotices->forPage();
+        app(PageEndTime::class)->until($trial['adFrom']);
+
         return [
+            'trial' => $trial,
             'menu' => $menus['primary'] ?? [],
             'mobileMenu' => $mobileMenu,
             'footerMenu' => $footer === null ? [] : ($menus[$footer['region']] ?? []),

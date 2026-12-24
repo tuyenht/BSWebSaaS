@@ -270,7 +270,7 @@ it('shows a website\'s status in the board\'s words, and none on a customer or a
     $groups = collect($page->viewData('shown'))->keyBy('key');
 
     expect(array_column($groups['sites']['rows'], 'statusText', 'title'))->toEqualCanonicalizing([
-        'Web Lò Hơi 1' => 'Đang chạy', 'Lò Hơi tạm' => 'Tạm ngưng', 'Lò Hơi đang tạo' => 'Đang chuẩn bị', 'Lò Hơi cũ' => 'Đã đóng',
+        'Web Lò Hơi 1' => 'Đang chạy', 'Lò Hơi tạm' => 'Tạm ngưng', 'Lò Hơi đang tạo' => 'Đang chuẩn bị', 'Lò Hơi cũ' => 'Lưu trữ',
         'Lò Hơi nghỉ' => 'Tạm dừng',
     ])->and(array_column($groups['customers']['rows'], 'statusText'))->toBe([null]);
     $dom = HTMLDocument::createFromString((string) $page->html(), LIBXML_NOERROR);
@@ -281,6 +281,25 @@ it('shows a website\'s status in the board\'s words, and none on a customer or a
 it('says when nothing is found', function (): void {
     pspPage(pspOperator('super_admin'), ['q' => 'zzqxw'])->assertSeeHtml('data-ks-state="none"')
         ->assertSeeText('Không thấy kết quả cho “zzqxw”')->assertSeeText('Thử từ ngắn hơn, bỏ dấu, hoặc kiểm tra lỗi gõ.');
+});
+
+it('says that a website needs three letters or digits in a row, to who may see websites', function (): void {
+    $hint = 'Website chỉ tìm được khi từ khóa có ít nhất ba chữ hoặc số liền nhau';
+    pspData('VN', 1);
+    $operator = pspOperator('super_admin');
+
+    // the customers are found: the line stands above the groups
+    $found = pspPage($operator, ['q' => 'VN']);
+    expect(array_keys(pspShown($found)))->toBe(['customers']);
+    expect(HTMLDocument::createFromString((string) $found->html(), LIBXML_NOERROR)->querySelector('[data-ks-hint][role="note"]')?->textContent)->toContain($hint);
+    $found->call('pickType', 'customers')->assertSet('type', 'customers')->assertSeeHtml('data-ks-hint')->assertSeeText($hint);
+    // nothing is found: the line takes the place of «Thử từ ngắn hơn»
+    pspPage($operator, ['q' => 'zq'])->assertSeeHtml('data-ks-state="none"')->assertSeeText($hint)->assertDontSeeText('Thử từ ngắn hơn')->assertDontSeeHtml('data-ks-hint');
+    // enough letters, nothing typed, or no right to see websites: no such line
+    pspPage($operator, ['q' => 'VN 1 Web'])->assertDontSeeText($hint);
+    pspPage($operator)->assertDontSeeText($hint);
+    pspRevoke('support', 'platform.sites.view');
+    pspPage(pspOperator('support'), ['q' => 'zq'])->assertSeeHtml('data-ks-state="none"')->assertDontSeeText($hint)->assertSeeText('Thử từ ngắn hơn');
 });
 
 it('shares the drop-down\'s allowance: what one spends, the other no longer has', function (): void {
@@ -365,6 +384,18 @@ it('opens the page on a flat query budget whatever the number of matches', funct
 
     expect($queries)->toBeLessThanOrEqual(PSP_BUDGET_GET);
 })->with([3, 30]);
+
+it('asks for the right to see websites on a short text within the same budget', function (): void {
+    pspData('VN', 3);
+    $operator = pspOperator('support');
+    $this->actingAs($operator)->withSession(['locale' => 'vi'])->get(pspUrl('/search?q=VN'))->assertOk();
+    app(PlatformAccess::class)->forgetMemo();
+
+    $queries = countQueries(fn () => $this->actingAs($operator)->withSession(['locale' => 'vi'])->get(pspUrl('/search?q=VN'))->assertOk()
+        ->assertSee('data-ks-hint', false));
+
+    expect($queries)->toBeLessThanOrEqual(PSP_BUDGET_GET);
+});
 
 it('reads only the group\'s next rows on «Xem thêm», on a flat query budget', function (int $more): void {
     pspData('Lò Hơi', AdminSearch::PAGE_ROWS + $more);
