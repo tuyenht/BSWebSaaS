@@ -4,7 +4,7 @@
      compact meter at the foot of the folder column (level ok, wide screen), 'box' the upload panel's
      «Đã hết dung lượng» box. `full` renders only while the storage switch refuses uploads. The Trash
      buttons show to those who can open the Trash; the second button of the full state writes to
-     support (there is no plans page for a website yet). --}}
+     support (there is no plans page for a website yet) and is left out while no support address is set. --}}
 @php
     $lv = $storage['level'];
     $barTone = ['ok' => 'bg-primary', 'warn' => 'bg-warning-base', 'full' => 'bg-danger-base'][$lv];
@@ -12,7 +12,8 @@
     $aria = __('media.lib.st_aria', ['used' => $storage['used'], 'limit' => $storage['limit']]);
     $fullText = __($upsell ? 'media.lib.st_full_up' : 'media.lib.st_full_off', ['trash' => $storage['trash']]);
     $bar = '<div class="h-2 overflow-hidden rounded bg-surface-hover" role="progressbar" aria-label="'.e(__('media.lib.st_label')).'" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'.$storage['pct'].'" aria-valuetext="'.e($aria).'"><span class="block h-full rounded '.$barTone.'" style="width: '.$storage['pct'].'%"></span></div>';
-    $contactHref = 'mailto:'.$supportMail;
+    // no support address set: no button (never an empty mail link)
+    $contactHref = $supportMail !== '' ? 'mailto:'.$supportMail : '';
     // level ok: on a narrow screen the card goes to the page end; on a wide one the folder column's meter
     // stands for it (with the upload panel open, or no folder column yet, it stays here)
     $aside = $lv === 'ok' && ! $uploadOpen;
@@ -33,7 +34,9 @@
             @if ($canDelete)
                 <x-bs-admin::button color="primary" wire:click="openTrash"><x-bs-admin::icon name="ri-delete-bin" class="size-4" />{{ __('media.lib.st_clean_trash') }}</x-bs-admin::button>
             @endif
-            <x-bs-admin::button variant="outline" color="secondary" :href="$contactHref" :navigate="false"><x-bs-admin::icon :name="$upsell ? 'ri-vip-crown' : 'ri-customer-service-2'" class="size-4" />{{ __($upsell ? 'media.lib.st_see_plans' : 'media.lib.st_support') }}</x-bs-admin::button>
+            @if ($contactHref !== '')
+                <x-bs-admin::button variant="outline" color="secondary" :href="$contactHref" :navigate="false"><x-bs-admin::icon :name="$upsell ? 'ri-vip-crown' : 'ri-customer-service-2'" class="size-4" />{{ __($upsell ? 'media.lib.st_see_plans' : 'media.lib.st_support') }}</x-bs-admin::button>
+            @endif
         </div>
     </div>
 @else
@@ -66,7 +69,9 @@
                         @if ($canDelete)
                             <x-bs-admin::button size="sm" variant="outline" color="secondary" wire:click="openTrash"><x-bs-admin::icon name="ri-delete-bin" class="size-4" />{{ __('media.lib.st_clean_trash') }}</x-bs-admin::button>
                         @endif
-                        <x-bs-admin::button size="sm" variant="outline" color="secondary" :href="$contactHref" :navigate="false"><x-bs-admin::icon :name="$upsell ? 'ri-vip-crown' : 'ri-customer-service-2'" class="size-4" />{{ __($upsell ? 'media.lib.st_see_plans' : 'media.lib.st_support') }}</x-bs-admin::button>
+                        @if ($contactHref !== '')
+                            <x-bs-admin::button size="sm" variant="outline" color="secondary" :href="$contactHref" :navigate="false"><x-bs-admin::icon :name="$upsell ? 'ri-vip-crown' : 'ri-customer-service-2'" class="size-4" />{{ __($upsell ? 'media.lib.st_see_plans' : 'media.lib.st_support') }}</x-bs-admin::button>
+                        @endif
                     </div>
                 </div>
             </x-bs-admin::alert>

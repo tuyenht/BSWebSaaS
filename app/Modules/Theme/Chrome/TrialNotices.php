@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Theme\Chrome;
 
-use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Entitlement\Entitlement;
@@ -16,8 +16,8 @@ use Carbon\CarbonImmutable;
 /**
  * What a free-trial website's public pages say about the platform: the footer's «trial» line while the plan
  * grants `trial.footer_notice`, and the platform's ad block from the trial's ad day on. Neither is a setting
- * of the website. The plan's answers come from the storefront's one settings read, the platform's name,
- * address and ad from configuration; no query of its own.
+ * of the website. The plan's answers come from the storefront's one settings read, the platform's address
+ * and ad from configuration, its name from PlatformBrand (a shared copy, read only by a page that prints it).
  */
 final readonly class TrialNotices
 {
@@ -26,6 +26,7 @@ final readonly class TrialNotices
         private TrialRules $rules,
         private Entitlement $entitlement,
         private CurrentSite $current,
+        private PlatformBrand $brand,
     ) {}
 
     /**
@@ -38,24 +39,28 @@ final readonly class TrialNotices
     public function forPage(): array
     {
         $none = ['line' => null, 'ad' => null, 'adFrom' => null];
-        $name = trim(Cast::string(config('admin.brand.name')));
-        if (! $this->current->hasId() || $name === '') {
+        if (! $this->current->hasId()) {
             return $none;
         }
 
-        $line = (bool) $this->entitlement->valueFrom($this->settings->plan(TrialRules::FOOTER_NOTICE), TrialRules::FOOTER_NOTICE)
-            ? ['name' => $name, 'url' => SafeLink::web(config('admin.brand.company_url'))]
-            : null;
-
+        $line = (bool) $this->entitlement->valueFrom($this->settings->plan(TrialRules::FOOTER_NOTICE), TrialRules::FOOTER_NOTICE);
         $url = self::adAddress();
         $from = $url === null ? null : $this->rules->adsFromOf($this->settings->plan(TrialRules::ADS), $this->settings->plan(StorefrontSettings::CREATED));
-        if ($url === null || $from === null) {
-            return ['line' => $line] + $none;
+        // the platform's name is asked for only by a page that prints it
+        $name = $line || $from !== null ? trim($this->brand->name()) : '';
+        if ($name === '') {
+            return $none;
         }
 
-        return $from->isFuture()
-            ? ['line' => $line, 'ad' => null, 'adFrom' => $from]
-            : ['line' => $line, 'ad' => ['name' => $name, 'url' => $url], 'adFrom' => null];
+        $notices = $none;
+        if ($line) {
+            $notices['line'] = ['name' => $name, 'url' => SafeLink::web(config('admin.brand.company_url'))];
+        }
+        if ($url !== null && $from !== null) {
+            $from->isFuture() ? $notices['adFrom'] = $from : $notices['ad'] = ['name' => $name, 'url' => $url];
+        }
+
+        return $notices;
     }
 
     /** Where the ad's button leads: the configured address, else the open sign-up host's page; null = no ad. */

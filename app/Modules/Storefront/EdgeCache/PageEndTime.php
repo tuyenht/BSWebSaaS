@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\EdgeCache;
 
+use App\Modules\Catalog\Support\NextPriceChange;
 use Carbon\CarbonImmutable;
 use DateTimeInterface;
 
@@ -12,8 +13,9 @@ use DateTimeInterface;
  * EdgeCacheHeaders cuts the page's s-maxage to the seconds left and gives it no stale window. Such a
  * moment is the end time («Gỡ khỏi website lúc») of the item the page shows (the sweep that takes the item
  * down purges the edge anyway; this holds even when that purge fails, or for a host our purge cannot
- * name), or the day the trial's ad block starts showing (nothing purges then). Of several the earliest
- * wins. Scoped per request (Octane), so a page without one keeps the usual lifetime.
+ * name), the day the trial's ad block starts showing, or the time a sale changes a price the page prints
+ * (NextPriceChange): nothing purges at those two. Of several the earliest wins. Scoped per request
+ * (Octane), so a page without one keeps the usual lifetime.
  */
 final class PageEndTime
 {
@@ -34,10 +36,12 @@ final class PageEndTime
     /** Seconds until that moment (at least 1), or null when the page has none. */
     public function secondsLeft(): ?int
     {
-        if ($this->at === null) {
+        $price = app(NextPriceChange::class)->at();
+        $at = $this->at === null || ($price !== null && $price < $this->at) ? $price : $this->at;
+        if ($at === null) {
             return null;
         }
 
-        return max(1, $this->at->getTimestamp() - CarbonImmutable::now()->getTimestamp());
+        return max(1, $at->getTimestamp() - CarbonImmutable::now()->getTimestamp());
     }
 }

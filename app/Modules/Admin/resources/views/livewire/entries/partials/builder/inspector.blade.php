@@ -48,7 +48,8 @@
                         <x-bs-admin::icon :name="$isRef ? 'ri-stack' : $kind['icon']" class="size-[calc(1rem+var(--user-text-boost)*0.5)]" />
                     </span>
                     <span class="pb-sel__n" id="pb-sel-{{ $i }}">{{ $selName }}</span>
-                    {{-- «Sao chép khối» and «Bỏ chọn» together at the end, wrapping as one (board 27:694-696) --}}
+                    {{-- one line (board 27:734-738): the name wraps inside its own column, then «Sao chép khối» and
+                         «Bỏ chọn khối» as icons with a tip and a name --}}
                     <span class="pb-sel__acts">
                         {{-- «Sao chép khối»: kept on the server for this member on this website, pasted from «Dán khối
                              đã sao chép» on another page --}}
@@ -56,8 +57,8 @@
                                 title="{{ __('entries.pb.copy') }}" aria-label="{{ __('entries.pb.copy_label') }}">
                             <x-bs-admin::icon name="ri-file-copy" class="size-[calc(0.875rem+var(--user-text-boost)*0.5)]" />
                         </button>
-                        <button type="button" class="pb-ib" x-on:click="deselect()" title="{{ __('entries.pb.deselect_tip') }}" aria-label="{{ __('entries.pb.deselect_label') }}">
-                            <x-bs-admin::icon name="ri-close" class="size-4" />{{ __('entries.pb.deselect') }}
+                        <button type="button" class="pb-ib pb-ib--sq" x-on:click="deselect()" title="{{ __('entries.pb.deselect_tip') }}" aria-label="{{ __('entries.pb.deselect_label') }}">
+                            <x-bs-admin::icon name="ri-close" class="size-[calc(1.25rem+var(--user-text-boost)*0.5)]" />
                         </button>
                     </span>
                 </div>

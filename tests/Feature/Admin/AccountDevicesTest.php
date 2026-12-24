@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Http\Middleware\AuthenticateUpdateSession;
 use App\Modules\Admin\Livewire\Account;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SettingsRepository;
@@ -17,6 +18,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Cache\Events\KeyWritten;
 use Illuminate\Http\Request;
 use Illuminate\Redis\RedisManager;
+use Illuminate\Session\Middleware\AuthenticateSession;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -310,7 +312,8 @@ it('keeps a member signed in whose entry expired while the session lived on, and
 });
 
 it('checks the password on /livewire/update too, as the admin pages do', function (): void {
-    expect(Route::getRoutes()->getByName('livewire.update')->gatherMiddleware())->toContain('auth.session');
+    expect(Route::getRoutes()->getByName('livewire.update')->gatherMiddleware())->toContain(AuthenticateUpdateSession::class)
+        ->and(is_subclass_of(AuthenticateUpdateSession::class, AuthenticateSession::class))->toBeTrue();
 });
 
 it('drops the entry of a session that signs out', function (): void {

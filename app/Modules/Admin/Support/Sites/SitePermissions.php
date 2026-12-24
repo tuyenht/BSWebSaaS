@@ -30,6 +30,12 @@ final readonly class SitePermissions
         return $this->platform->isSuperAdmin($user) || $this->platform->can($user, 'platform.sites.manage');
     }
 
+    /** Why the controls that change a website are locked for this member (the board's manageWhy), or null when they are not. */
+    public function manageLock(User $user): ?string
+    {
+        return $this->canManage($user) ? null : Cast::string(__('admin.psites.wz_locked_why', ['role' => $this->customers->groupName($user)]));
+    }
+
     public function canOpenCustomers(User $user): bool
     {
         return $this->platform->isSuperAdmin($user) || $this->platform->can($user, 'platform.tenants.view');

@@ -106,7 +106,7 @@ final readonly class PlatformNav
                     ['staff', $may('platform.users.manage'), 'platform.staff.index', 'platform.staff.*', 'staff.title', 'ri-user-star'],
                     ['audit', $may('platform.audit.view'), 'platform.audit.index', 'platform.audit.*', 'admin.platform_audit', 'ri-file-shield-2'],
                     ['support', $may('platform.sites.impersonate'), 'platform.support.index', 'platform.support.*', 'admin.platform_support', 'ri-login-circle'],
-                    ['settings', $isSuper, 'platform.settings.email', 'platform.settings.*', 'admin.platform_settings', 'ri-settings-3'],
+                    ['settings', $isSuper, 'platform.settings.general', 'platform.settings.*', 'admin.platform_settings', 'ri-settings-3'],
                 ]],
             ];
 
