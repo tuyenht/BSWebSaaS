@@ -156,12 +156,12 @@ it('says what a member is to a promotion, and that only another super admin deci
 });
 
 it('reads nothing for a member who does not manage billing', function (?string $role): void {
-    $ulid = pdkSave(pdkStaff(), 'KIN');
+    $ulid = pdkSave(pdkStaff(), 'KINH');
     $user = pdkStaff($role);
     $desk = app(PromotionDesk::class);
 
     foreach ([
-        fn () => $desk->items($user), fn () => $desk->codeTaken($user, 'KIN'), fn () => $desk->customers($user, $ulid),
+        fn () => $desk->items($user), fn () => $desk->codeTaken($user, 'KINH'), fn () => $desk->customers($user, $ulid),
         fn () => $desk->listed($user, $ulid, []), fn () => $desk->standing($user, $ulid), fn () => app(PromotionBoard::class)->counts($user),
     ] as $read) {
         expect($read)->toThrow(AuthorizationException::class);

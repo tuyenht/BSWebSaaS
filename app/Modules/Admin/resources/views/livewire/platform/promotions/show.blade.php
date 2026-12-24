@@ -1,7 +1,7 @@
 @php
     use App\Modules\Admin\Livewire\Platform\Promotions\Show;
     use App\Modules\Admin\Support\Promotions\PromotionText;
-    use App\Modules\Billing\Models\Promotion;
+    use App\Modules\Billing\Support\PromotionDesk;
     use App\Modules\Billing\Support\PromotionNeed;
 
     // board «Chương trình và mã khuyến mại» 3a, 3b, 5a, 5b, 6a, 6b
@@ -9,18 +9,20 @@
     $label = 'text-body font-semibold text-text';
     $area = 'field w-full min-w-0 rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder aria-invalid:border-danger-text';
 @endphp
-<div class="flex flex-col gap-4">
+<div class="flex flex-col gap-4" x-data x-on:promo-focus.window="$nextTick(() => requestAnimationFrame(() => document.getElementById($event.detail.id)?.focus()))">
     @if (! $may)
         <x-bs-admin::alert color="warning" icon="ri-lock" role="note">{{ __('admin.promo_noperm') }}</x-bs-admin::alert>
     @else
         @php
-            $pending = $row['state'] === Promotion::PENDING;
+            $pending = $row['state'] === PromotionDesk::PENDING;
             $title = $pending ? __('admin.promo_pending_title', ['name' => $row['name']]) : $row['name'];
             $limits = implode(' · ', [
                 $row['max_uses'] === null ? __('admin.promo_limit_no_uses') : __('admin.promo_limit_uses', ['n' => PromotionText::number($row['max_uses'])]),
                 $row['budget_vnd'] === null ? __('admin.promo_limit_no_budget') : __('admin.promo_limit_budget', ['budget' => PromotionText::money($row['budget_vnd'])]),
             ]);
-            $why = $need === null ? '' : implode(' · ', array_filter([PromotionText::reasons($need), $row['over_ceiling'] ? __('admin.promo_why_basis') : '']));
+            // the limits may have changed since it was sent: what no longer holds is said without today's numbers
+            $why = $need === null ? '' : implode(' · ', array_filter([$need->approval ? PromotionText::reasons($need) : __('admin.promo_why_then'), $row['over_ceiling'] ? __('admin.promo_why_basis') : '']));
+            $off = PromotionText::percent((int) max([0, ...array_map(fn (array $b): int => $b['percent_bp'] ?? 0, $row['benefits'])]));
         @endphp
         <x-bs-admin::screen-head :title="$title" :guide="false"
             :crumb="[['label' => __('admin.platform_promotions'), 'url' => route('platform.promotions.index')], ['label' => $row['name']]]">
@@ -40,7 +42,7 @@
                 <dt>{{ __('admin.promo_limit') }}</dt><dd>{{ $limits }}</dd>
                 <dt>{{ __('admin.promo_f_audience') }}</dt><dd>{{ $forList ? __('admin.promo_accounts') : __('admin.promo_everyone') }}</dd>
                 <dt>{{ __('admin.promo_f_per') }}</dt><dd>{{ PromotionText::number($row['per_account_limit']) }} {{ __('admin.promo_unit_times') }}</dd>
-                <dt>{{ __('admin.promo_col_period') }}</dt><dd>{{ PromotionText::period($row) }}</dd>
+                <dt>{{ __('admin.promo_col_period') }}</dt><dd>{{ PromotionText::fullPeriod($row) }}</dd>
                 @unless ($pending)
                     <dt>{{ __('admin.promo_col_uses') }}</dt><dd>{{ PromotionText::uses($row) }}</dd>
                     <dt>{{ __('admin.promo_col_budget') }}</dt><dd>{{ PromotionText::budget($row) }}</dd>
@@ -53,7 +55,7 @@
 
             @if ($decides)
                 @if ($row['over_ceiling'])
-                    <x-bs-admin::alert color="warning" icon="ri-scales-3" role="note">{{ __('admin.promo_over_ceiling', ['off' => PromotionText::percent((int) max([0, ...array_map(fn (array $b): int => $b['percent_bp'] ?? 0, $row['benefits'])])), 'limit' => PromotionText::percent(PromotionNeed::ceilingBp())]) }}</x-bs-admin::alert>
+                    <x-bs-admin::alert color="warning" icon="ri-scales-3" role="note">{{ $need->legalBasis ? __('admin.promo_over_ceiling', ['off' => $off, 'limit' => PromotionText::percent(PromotionNeed::ceilingBp())]) : __('admin.promo_over_ceiling_then', ['off' => $off]) }}</x-bs-admin::alert>
                     <div class="flex flex-col gap-1.5">
                         <label for="km-basis" class="{{ $label }}">{{ __('admin.promo_basis') }} <span class="text-danger-text" aria-hidden="true">*</span><span class="sr-only">({{ __('admin.plans_required') }})</span></label>
                         <textarea id="km-basis" rows="3" maxlength="{{ Show::BASIS_MAX }}" class="{{ $area }}" wire:model.blur="basis" aria-invalid="{{ isset($refused['basis']) ? 'true' : 'false' }}" @isset($refused['basis']) aria-describedby="km-basis-e" @endisset></textarea>
@@ -62,7 +64,7 @@
                         @endisset
                     </div>
                 @endif
-                <x-bs-admin::alert color="info" role="note">{{ __('admin.promo_decide_note') }}</x-bs-admin::alert>
+                <x-bs-admin::alert :color="$ended ? 'warning' : 'info'" role="note">{{ $ended ? __('admin.promo_decide_note_over') : __('admin.promo_decide_note') }}</x-bs-admin::alert>
                 <div class="flex flex-col gap-1.5">
                     <label for="km-reason" class="{{ $label }}">{{ __('admin.promo_reason') }}</label>
                     <textarea id="km-reason" rows="2" maxlength="{{ Show::REASON_MAX }}" class="{{ $area }}" placeholder="{{ __('admin.promo_reason_ph') }}" wire:model.blur="reason" aria-invalid="{{ isset($refused['reason']) ? 'true' : 'false' }}" @isset($refused['reason']) aria-describedby="km-reason-e" @endisset></textarea>
@@ -82,7 +84,7 @@
                     <x-bs-admin::button color="primary" wire:click="approve" wire:loading.attr="disabled" wire:target="approve,reject">
                         <x-bs-admin::icon name="ri-check-double" :class="$glyph" /><span>{{ __('admin.promo_approve') }}</span>
                     </x-bs-admin::button>
-                @elseif (in_array($row['state'], [Promotion::DRAFT, Promotion::PENDING, Promotion::REJECTED], true))
+                @elseif (in_array($row['state'], [PromotionDesk::DRAFT, PromotionDesk::PENDING, PromotionDesk::REJECTED], true))
                     <x-bs-admin::button variant="outline" color="secondary" :href="route('platform.promotions.edit', ['promotion' => $row['ulid']])">
                         <x-bs-admin::icon name="ri-edit" :class="$glyph" /><span>{{ __('admin.plans_edit') }}</span>
                     </x-bs-admin::button>

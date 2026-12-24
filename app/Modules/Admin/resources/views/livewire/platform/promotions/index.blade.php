@@ -1,21 +1,21 @@
 @php
     use App\Modules\Admin\Livewire\Platform\Promotions\Index;
     use App\Modules\Admin\Support\Promotions\PromotionText;
-    use App\Modules\Billing\Models\Promotion;
+    use App\Modules\Billing\Support\PromotionDesk;
     use App\Modules\Billing\Support\PromotionNeed;
 
     // board «Chương trình và mã khuyến mại» 1a–1d
     $card = 'min-w-0 rounded-md border border-border bg-surface shadow-card';
     $limits = ['percent' => PromotionText::percent(PromotionNeed::approvalOverBp()), 'budget' => PromotionText::money(PromotionNeed::approvalOverBudgetVnd())];
     $tabs = array_map(fn (string $t): array => ['key' => $t, 'label' => PromotionText::say('tab_'.$t), 'count' => $counts[$t]], Index::TABS);
-    $href = fn (array $row): string => route($row['state'] === Promotion::DRAFT ? 'platform.promotions.edit' : 'platform.promotions.show', ['promotion' => $row['ulid']]);
+    $href = fn (array $row): string => route($row['state'] === PromotionDesk::DRAFT ? 'platform.promotions.edit' : 'platform.promotions.show', ['promotion' => $row['ulid']]);
     $offers = function (array $row) use ($items): string {
         $lines = PromotionText::benefits(array_slice($row['benefits'], 0, 2), $items);
         $more = count($row['benefits']) - count($lines);
 
         return implode('; ', $more > 0 ? [...$lines, PromotionText::say('more_benefits', ['n' => $more])] : $lines);
     };
-    $busy = 'setTab,search,nextPage,previousPage,clearSearch';
+    $busy = 'setTab,search,nextPage,previousPage,clearSearch,$refresh';
 @endphp
 <div class="flex flex-col gap-4">
     @if (! $may)

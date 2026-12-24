@@ -1,7 +1,7 @@
 @php
     use App\Modules\Admin\Livewire\Platform\Promotions\Edit;
     use App\Modules\Admin\Support\Promotions\PromotionText;
-    use App\Modules\Billing\Models\Promotion;
+    use App\Modules\Billing\Support\PromotionDesk;
 
     // board «Chương trình và mã khuyến mại» 2a–2c, 4a, 4b
     $glyph = 'size-[1.15em] shrink-0';
@@ -20,7 +20,7 @@
         ['budget', 'budget', 'budget', false, 'text', 30, '', __('admin.promo_budget_hint'), '₫'],
     ];
 @endphp
-<div class="flex flex-col gap-4">
+<div class="flex flex-col gap-4" x-data x-on:promo-focus.window="$nextTick(() => requestAnimationFrame(() => document.getElementById($event.detail.id)?.focus()))">
     @if (! $may)
         <x-bs-admin::alert color="warning" icon="ri-lock" role="note">{{ __('admin.promo_noperm') }}</x-bs-admin::alert>
     @else
@@ -52,8 +52,8 @@
                 <div class="flex min-w-0 flex-col items-start gap-1.5">
                     <span class="{{ $label }}">{{ __('admin.promo_f_audience') }}</span>
                     @include('admin::livewire.platform.promotions.partials.segment', ['name' => 'km-audience', 'model' => 'audience', 'label' => __('admin.promo_f_audience'),
-                        'options' => [Promotion::EVERYONE => __('admin.promo_everyone'), Promotion::ACCOUNTS => __('admin.promo_accounts')]])
-                    @if ($audience === Promotion::ACCOUNTS)<p class="{{ $hint }}">{{ __('admin.promo_accounts_hint') }}</p>@endif
+                        'options' => [PromotionDesk::EVERYONE => __('admin.promo_everyone'), PromotionDesk::ACCOUNTS => __('admin.promo_accounts')]])
+                    @if ($audience === PromotionDesk::ACCOUNTS)<p class="{{ $hint }}">{{ __('admin.promo_accounts_hint') }}</p>@endif
                 </div>
                 <div class="flex min-w-0 flex-col gap-1.5">
                     <label for="km-per" class="{{ $label }}">{{ __('admin.promo_f_per') }}</label>
@@ -76,7 +76,7 @@
                 </div>
                 @foreach ($benefits as $at => $benefit)
                     @php $bad = $refused['benefit.'.$at] ?? null; @endphp
-                    <div wire:key="km-b-{{ $at }}-{{ count($benefits) }}" role="group" aria-label="{{ __('admin.promo_offer_n', ['n' => $at + 1]) }}"
+                    <div wire:key="km-b-{{ $at }}" role="group" aria-label="{{ __('admin.promo_offer_n', ['n' => $at + 1]) }}"
                          class="grid gap-2 rounded-md border border-border p-3.5 @min-[44rem]/of:grid-cols-[minmax(0,1fr)_13rem_12rem_3rem] @min-[44rem]/of:gap-3 @min-[44rem]/of:rounded-none @min-[44rem]/of:border-x-0 @min-[44rem]/of:border-t-0 @min-[44rem]/of:px-0 @min-[44rem]/of:py-3">
                         <div class="flex min-w-0 flex-col gap-1.5">
                             <label for="km-b{{ $at }}-i" class="{{ $label }} @min-[44rem]/of:sr-only">{{ __('admin.promo_col_item') }}</label>
@@ -95,7 +95,7 @@
                         </div>
                         <span class="flex items-center gap-2 self-start">
                             <input type="text" inputmode="decimal" maxlength="30" autocomplete="off" class="field {{ $input }}" aria-label="{{ __('admin.promo_col_off') }}"
-                                wire:model.live.debounce.400ms="benefits.{{ $at }}.value" aria-invalid="{{ $bad !== null ? 'true' : 'false' }}">
+                                wire:model.live.debounce.400ms="benefits.{{ $at }}.value" aria-invalid="{{ $bad !== null ? 'true' : 'false' }}" @if ($bad !== null) aria-describedby="km-b{{ $at }}-e" @endif>
                             <span class="shrink-0 text-body text-text-muted">{{ $benefit['kind'] === 'amount' ? '₫' : '%' }}</span>
                         </span>
                         <div>
@@ -106,7 +106,7 @@
                     </div>
                 @endforeach
                 <div>
-                    <x-bs-admin::button variant="outline" color="secondary" wire:click="addBenefit"><x-bs-admin::icon name="ri-add" :class="$glyph" /><span>{{ __('admin.promo_add_offer') }}</span></x-bs-admin::button>
+                    <x-bs-admin::button variant="outline" color="secondary" id="km-add-offer" wire:click="addBenefit"><x-bs-admin::icon name="ri-add" :class="$glyph" /><span>{{ __('admin.promo_add_offer') }}</span></x-bs-admin::button>
                 </div>
                 @isset($refused['benefits'])
                     <x-bs-admin::field-error>{{ $refused['benefits'] }}</x-bs-admin::field-error>
@@ -115,7 +115,7 @@
                 <p class="{{ $hint }}">{{ __('admin.promo_first_period') }}</p>
             </div>
 
-            @if ($audience === Promotion::ACCOUNTS)
+            @if ($audience === PromotionDesk::ACCOUNTS)
                 @include('admin::livewire.platform.promotions.partials.customers', ['rows' => $list, 'adds' => true, 'removes' => true, 'limit' => \App\Modules\Admin\Support\Pricing\MoneyInput::parse($perAccount) ?? 1])
             @endif
 

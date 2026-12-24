@@ -13,7 +13,6 @@ use App\Modules\Billing\Actions\DecidePromotion;
 use App\Modules\Billing\Actions\RemovePromotionAccount;
 use App\Modules\Billing\Actions\StopPromotion;
 use App\Modules\Billing\Exceptions\PromotionRefused;
-use App\Modules\Billing\Models\Promotion;
 use App\Modules\Billing\Support\BillingAccess;
 use App\Modules\Billing\Support\Catalog;
 use App\Modules\Billing\Support\PromotionBoard;
@@ -114,7 +113,7 @@ final class Show extends Component
         $this->act(function (User $actor): void {
             app(DecidePromotion::class)->approve($actor, $this->ulid, $this->shown(), $this->basis, $this->reason);
             $row = app(PromotionBoard::class)->one($actor, $this->ulid);
-            $this->say(PromotionText::say('toast_approved', [
+            $this->say(PromotionText::say(($row['state'] ?? '') === 'over' ? 'toast_approved_over' : 'toast_approved', [
                 'name' => $row['name'] ?? '', 'date' => ($row['starts_at'] ?? null) === null ? '' : PromotionText::day($row['starts_at']),
             ]));
         });
@@ -142,6 +141,7 @@ final class Show extends Component
         $this->act(function (User $actor) use ($customer): void {
             app(AddPromotionAccounts::class)->handle($actor, $this->ulid, [$customer]);
             $this->customerSearch = '';
+            $this->dispatch('promo-focus', id: 'km-customer-search');
         });
     }
 
@@ -149,6 +149,7 @@ final class Show extends Component
     {
         $this->act(function (User $actor) use ($customer): void {
             app(RemovePromotionAccount::class)->handle($actor, $this->ulid, $customer);
+            $this->dispatch('promo-focus', id: 'km-customers-h');
         });
     }
 
@@ -169,13 +170,14 @@ final class Show extends Component
         $row = app(PromotionBoard::class)->one($user, $this->ulid);
         abort_if($row === null, 404);
 
-        $pending = $row['state'] === Promotion::PENDING;
+        $pending = $row['state'] === PromotionDesk::PENDING;
         $standing = $desk->standing($user, $this->ulid);
-        $forList = $row['audience'] === Promotion::ACCOUNTS;
+        $forList = $row['audience'] === PromotionDesk::ACCOUNTS;
         $open = in_array($row['state'], [...self::STOPPABLE, 'over'], true);
         $limited = $row['max_uses'] !== null || $row['budget_vnd'] !== null;
         $list = $forList ? $desk->customers($user, $this->ulid, $this->listTrail === [] ? null : $this->listTrail[array_key_last($this->listTrail)]) : ['rows' => [], 'next' => null, 'total' => 0];
         $this->listNext = $list['next'];
+        $found = $forList && $open && $limited ? $this->foundCustomers($user, $this->ulid) : ['rows' => [], 'more' => false];
 
         return $this->titled(view('admin::livewire.platform.promotions.show', [
             'may' => true,
@@ -183,6 +185,7 @@ final class Show extends Component
             'items' => $desk->items($user),
             'need' => $pending ? PromotionNeed::of($row['benefits'], $row['budget_vnd']) : null,
             'decides' => $pending && ($standing['may'] ?? false),
+            'ended' => $row['ends_at']?->isPast() ?? false,
             'mine' => $pending && $standing !== null ? $this->mine($standing) : '',
             'creatorGroup' => ($standing['creator'] ?? null) === null ? '' : app(PlanAccess::class)->groupName($standing['creator']),
             'stoppable' => in_array($row['state'], self::STOPPABLE, true),
@@ -191,7 +194,8 @@ final class Show extends Component
             'total' => $list['total'],
             'changesList' => $open,
             'addsToList' => $open && $limited,
-            'found' => $forList && $open && $limited ? $this->foundCustomers($user, $this->ulid) : [],
+            'found' => $found['rows'],
+            'foundMore' => $found['more'],
         ]), $row['name']);
     }
 

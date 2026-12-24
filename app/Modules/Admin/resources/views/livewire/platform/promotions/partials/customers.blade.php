@@ -7,10 +7,10 @@
 @endphp
 <div class="flex flex-col gap-3">
     <div class="flex flex-wrap items-start justify-between gap-3">
-        <h3 class="m-0 text-body font-semibold text-text">{{ __('admin.promo_list_of', ['n' => PromotionText::number($total)]) }}</h3>
+        <h2 id="km-customers-h" tabindex="-1" class="m-0 text-body font-semibold text-text">{{ __('admin.promo_list_of', ['n' => PromotionText::number($total)]) }}</h2>
         @if ($adds)
             <div class="w-full min-[600px]:max-w-90">
-                <x-bs-admin::search :label="__('admin.promo_customer_search_aria')" :placeholder="__('admin.promo_customer_search')" maxlength="100" wire:model.live.debounce.300ms="customerSearch" />
+                <x-bs-admin::search id="km-customer-search" :label="__('admin.promo_customer_search_aria')" :placeholder="__('admin.promo_customer_search')" maxlength="100" wire:model.live.debounce.300ms="customerSearch" />
                 @if (trim($customerSearch) !== '')
                     <ul class="m-0 mt-1 flex list-none flex-col rounded border border-border bg-surface p-0">
                         @forelse ($found as $ulid => $customer)
@@ -21,8 +21,9 @@
                                 </x-bs-admin::button>
                             </li>
                         @empty
-                            <li class="px-3 py-2 text-text-muted">{{ __('admin.promo_customer_none') }}</li>
+                            @unless ($foundMore)<li class="px-3 py-2 text-text-muted">{{ __('admin.promo_customer_none') }}</li>@endunless
                         @endforelse
+                        @if ($foundMore)<li class="px-3 py-2 text-text-muted">{{ __('admin.promo_customer_more') }}</li>@endif
                     </ul>
                 @endif
             </div>

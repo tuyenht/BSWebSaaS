@@ -14,7 +14,6 @@ use App\Modules\Billing\Actions\RemovePromotionAccount;
 use App\Modules\Billing\Actions\SavePromotion;
 use App\Modules\Billing\Actions\SubmitPromotion;
 use App\Modules\Billing\Exceptions\PromotionRefused;
-use App\Modules\Billing\Models\Promotion;
 use App\Modules\Billing\Support\BillingAccess;
 use App\Modules\Billing\Support\Catalog;
 use App\Modules\Billing\Support\PromotionBoard;
@@ -22,6 +21,7 @@ use App\Modules\Billing\Support\PromotionDesk;
 use App\Modules\Billing\Support\PromotionNeed;
 use App\Modules\Billing\Support\PromotionTerms;
 use App\Modules\Identity\Models\User;
+use App\Modules\Tenancy\Models\Tenant;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -35,11 +35,15 @@ use Livewire\Component;
  * off included, waits in the page; «Lưu nháp» and the submit button write all of it in one transaction or
  * nothing: the terms, the list, then the submission. The save passes the updated_at the page read, so a
  * promotion someone else changed meanwhile is refused. A refusal shows at its field and keeps what was typed.
+ * Once saved, the page holds the promotion it made: pressing again before the next page opens saves nothing
+ * twice, and anything changed after that is saved on the same promotion.
  *
  * Money is a whole number of đồng and a percent is basis points, both read from the text exactly. Days are
  * days of Vietnam: the start is the first instant of its day, the end the first instant after its day.
  *
  * What the page says about a decision being needed comes from PromotionNeed; SubmitPromotion decides.
+ *
+ * @phpstan-import-type PromotionRecord from PromotionBoard
  *
  * @phpstan-type Row array{item: string, kind: string, value: string}
  */
@@ -60,7 +64,7 @@ final class Edit extends Component
     public string $readAt = '';
 
     #[Locked]
-    public string $state = Promotion::DRAFT;
+    public string $state = PromotionDesk::DRAFT;
 
     #[Locked]
     public string $savedName = '';
@@ -69,7 +73,7 @@ final class Edit extends Component
 
     public string $code = '';
 
-    public string $audience = Promotion::EVERYONE;
+    public string $audience = PromotionDesk::EVERYONE;
 
     public string $startsOn = '';
 
@@ -96,6 +100,10 @@ final class Edit extends Component
     #[Locked]
     public array $refused = [];
 
+    /** @var array{submit: bool, toast: string}|null the last save, while nothing was changed after it */
+    #[Locked]
+    public ?array $done = null;
+
     public function boot(): void
     {
         abort_unless(auth()->user() instanceof User, 403);
@@ -110,7 +118,7 @@ final class Edit extends Component
         }
         $row = app(PromotionBoard::class)->one($user, $promotion);
         abort_if($row === null || $row['updated_at'] === null, 404);
-        if (! in_array($row['state'], [Promotion::DRAFT, Promotion::PENDING, Promotion::REJECTED], true)) {
+        if (! in_array($row['state'], [PromotionDesk::DRAFT, PromotionDesk::PENDING, PromotionDesk::REJECTED], true)) {
             // approved or stopped: its terms are fixed, so there is nothing to edit
             $this->redirectRoute('platform.promotions.show', ['promotion' => $row['ulid']], navigate: true);
 
@@ -145,7 +153,7 @@ final class Edit extends Component
     {
         $this->operator();
         $ok = is_string($value) && mb_strlen($value) <= 200 && match (true) {
-            $property === 'audience' => in_array($value, [Promotion::EVERYONE, Promotion::ACCOUNTS], true),
+            $property === 'audience' => in_array($value, [PromotionDesk::EVERYONE, PromotionDesk::ACCOUNTS], true),
             preg_match('/\Abenefits\.(\d{1,2})\.(item|kind|value)\z/', $property, $m) === 1 => isset($this->benefits[(int) $m[1]])
                 && ($m[2] !== 'kind' || in_array($value, ['percent', 'amount'], true)),
             default => in_array($property, ['name', 'code', 'startsOn', 'endsOn', 'maxUses', 'perAccount', 'budget', 'customerSearch'], true),
@@ -157,6 +165,9 @@ final class Edit extends Component
 
     public function updated(string $property): void
     {
+        if ($property !== 'customerSearch') {
+            $this->done = null;
+        }
         // a changed field is no longer the one refused; the code is looked up at once
         unset($this->refused[match ($property) {
             'startsOn' => 'starts', 'endsOn' => 'ends', 'maxUses' => 'max', 'perAccount' => 'per', 'audience' => 'customers', default => $property,
@@ -182,14 +193,22 @@ final class Edit extends Component
 
             return;
         }
+        $this->done = null;
         $this->benefits[] = ['item' => self::EVERY_PLAN, 'kind' => 'percent', 'value' => ''];
+        $this->dispatch('promo-focus', id: 'km-b'.(count($this->benefits) - 1).'-i');
     }
 
     public function removeBenefit(int $at): void
     {
         $this->operator();
+        if (! isset($this->benefits[$at])) {
+            return;
+        }
+        $this->done = null;
         $this->forgetBenefits();
         $this->benefits = array_values(array_filter($this->benefits, static fn (int $i): bool => $i !== $at, ARRAY_FILTER_USE_KEY));
+        // the row now in its place, the last one, or the button that adds one
+        $this->dispatch('promo-focus', id: $this->benefits === [] ? 'km-add-offer' : 'km-b'.min($at, count($this->benefits) - 1).'-i');
     }
 
     /** A customer the search shows, put on the list at the next save. */
@@ -200,11 +219,11 @@ final class Edit extends Component
         if (in_array($customer, $this->dropped, true)) {
             // on the saved list and marked to be taken off: it stays there
             $this->dropped = array_values(array_diff($this->dropped, [$customer]));
-            $this->customerSearch = '';
+            $this->listed();
 
             return;
         }
-        $found = $this->foundCustomers($actor, $this->ulid, array_keys($this->picked))[$customer] ?? null;
+        $found = $this->foundCustomers($actor, $this->ulid, array_keys($this->picked))['rows'][$customer] ?? null;
         if ($found === null) {
             return;
         }
@@ -214,7 +233,7 @@ final class Edit extends Component
             return;
         }
         $this->picked[$customer] = $found;
-        $this->customerSearch = '';
+        $this->listed();
     }
 
     /** A customer taken off: one not saved yet leaves the page, one of the saved list leaves it at the next save. */
@@ -227,7 +246,11 @@ final class Edit extends Component
         } elseif ($this->ulid !== null && ! in_array($customer, $this->dropped, true)
             && app(PromotionDesk::class)->listed($actor, $this->ulid, [$customer]) !== []) {
             $this->dropped[] = $customer;
+        } else {
+            return;
         }
+        $this->done = null;
+        $this->dispatch('promo-focus', id: 'km-customers-h');
     }
 
     /** «Lưu nháp». */
@@ -246,10 +269,10 @@ final class Edit extends Component
     {
         $user = auth()->user();
         $may = $user instanceof User && app(BillingAccess::class)->allows($user);
-        $forList = $this->audience === Promotion::ACCOUNTS;
+        $forList = $this->audience === PromotionDesk::ACCOUNTS;
         $list = ['rows' => [], 'next' => null, 'total' => 0];
         $items = [];
-        $found = [];
+        $found = ['rows' => [], 'more' => false];
         if ($may) {
             $items = app(PromotionDesk::class)->items($user);
             if ($forList) {
@@ -268,7 +291,8 @@ final class Edit extends Component
             'choices' => array_filter($items, static fn (array $i): bool => $i['offered'] || in_array($i['code'], $used, true)),
             'list' => array_values(array_filter($list['rows'], fn (array $c): bool => ! in_array($c['ulid'], $this->dropped, true))),
             'total' => $list['total'] - count($this->dropped) + count($this->picked),
-            'found' => $found,
+            'found' => $found['rows'],
+            'foundMore' => $found['more'],
         ]);
         $view->title($this->ulid === null ? __('admin.promo_create') : __('admin.promo_edit_title', ['name' => $this->savedName]));
 
@@ -278,15 +302,21 @@ final class Edit extends Component
     private function store(bool $submit): void
     {
         $actor = $this->operator();
+        if ($this->done !== null && ($this->done['submit'] || ! $submit)) {
+            // pressed again before the next page opened: it is saved already
+            $this->leave($this->done['submit'], $this->done['toast']);
+
+            return;
+        }
         $terms = $this->terms($actor);
         if ($terms === null) {
             return;
         }
 
         try {
-            [$ulid, $status] = DB::transaction(function () use ($actor, $terms, $submit): array {
+            [$row, $readAt] = DB::transaction(function () use ($actor, $terms, $submit): array {
                 $ulid = app(SavePromotion::class)->handle($actor, $this->ulid, $terms, $this->ulid === null ? null : CarbonImmutable::parse($this->readAt));
-                if ($terms->audience === Promotion::ACCOUNTS) {
+                if ($terms->audience === PromotionDesk::ACCOUNTS) {
                     foreach ($this->dropped as $customer) {
                         app(RemovePromotionAccount::class)->handle($actor, $ulid, $customer);
                     }
@@ -294,13 +324,12 @@ final class Edit extends Component
                         app(AddPromotionAccounts::class)->handle($actor, $ulid, array_map(strval(...), array_keys($this->picked)));
                     }
                 }
-                if (! $submit) {
-                    return [$ulid, Promotion::DRAFT];
+                // the row is this transaction's since the save, so what is submitted, and read again, is what was just written
+                if ($submit) {
+                    app(SubmitPromotion::class)->handle($actor, $ulid, $this->stored($actor, $ulid)[1]);
                 }
-                // the row is this transaction's since the save, so what is submitted is what was just written
-                $saved = app(PromotionBoard::class)->one($actor, $ulid)['updated_at'] ?? throw new PromotionRefused(PromotionRefused::NOT_FOUND);
 
-                return [$ulid, app(SubmitPromotion::class)->handle($actor, $ulid, $saved)];
+                return $this->stored($actor, $ulid);
             });
         } catch (PromotionRefused $e) {
             $this->refuse($e);
@@ -308,11 +337,40 @@ final class Edit extends Component
             return;
         }
 
-        session()->flash('promotions.toast', PromotionText::say(match ($status) {
-            Promotion::DRAFT => 'toast_draft', Promotion::PENDING => 'toast_sent', default => 'toast_runs',
-        }, ['name' => $terms->name, 'date' => $terms->startsAt === null ? '' : PromotionText::day(CarbonImmutable::parse($terms->startsAt))]));
+        $this->ulid = $row['ulid'];
+        $this->readAt = Catalog::at($readAt);
+        $this->state = $row['state'];
+        $this->savedName = $row['name'];
+        if ($terms->audience === PromotionDesk::ACCOUNTS) {
+            $this->picked = $this->dropped = [];
+        }
+        $toast = PromotionText::say(match (true) {
+            ! $submit => 'toast_draft', $row['state'] === PromotionDesk::PENDING => 'toast_sent', default => 'toast_runs',
+        }, ['name' => $row['name'], 'date' => $row['starts_at'] === null ? '' : PromotionText::day($row['starts_at'])]);
+        $this->done = ['submit' => $submit, 'toast' => $toast];
+        $this->leave($submit, $toast);
+    }
+
+    /**
+     * The promotion as it is stored now, and its updated_at.
+     *
+     * @return array{PromotionRecord, CarbonImmutable}
+     *
+     * @throws PromotionRefused not_found
+     */
+    private function stored(User $actor, string $ulid): array
+    {
+        $row = app(PromotionBoard::class)->one($actor, $ulid);
+
+        return $row === null || $row['updated_at'] === null ? throw new PromotionRefused(PromotionRefused::NOT_FOUND) : [$row, $row['updated_at']];
+    }
+
+    /** To the promotion's page once submitted, to the list with a draft, the message going along. */
+    private function leave(bool $submit, string $toast): void
+    {
+        session()->flash('promotions.toast', $toast);
         $submit
-            ? $this->redirectRoute('platform.promotions.show', ['promotion' => $ulid], navigate: true)
+            ? $this->redirectRoute('platform.promotions.show', ['promotion' => $this->ulid], navigate: true)
             : $this->redirectRoute('platform.promotions.index', navigate: true);
     }
 
@@ -444,7 +502,24 @@ final class Edit extends Component
             PromotionRefused::LIST_EMPTY, PromotionRefused::CUSTOMERS_INVALID, PromotionRefused::CUSTOMER_NOT_FOUND, PromotionRefused::CUSTOMER_HAS_USED => 'customers',
             default => 'page',
         };
-        $this->refused[$field] = $e->text();
+        $gone = $e->reason === PromotionRefused::CUSTOMER_NOT_FOUND ? $this->gone() : '';
+        $this->refused[$field] = $gone === '' ? $e->text() : PromotionText::say('customers_gone', ['names' => $gone]);
+    }
+
+    /** The names of the customers put on the list here who are no longer on the platform. */
+    private function gone(): string
+    {
+        $there = Tenant::query()->whereIn('ulid', array_map(strval(...), array_keys($this->picked)))->pluck('ulid', 'ulid')->all();
+
+        return implode(', ', array_column(array_diff_key($this->picked, $there), 'name'));
+    }
+
+    /** After a customer was put on the list: the search is over, and its box is ready for the next one. */
+    private function listed(): void
+    {
+        $this->done = null;
+        $this->customerSearch = '';
+        $this->dispatch('promo-focus', id: 'km-customer-search');
     }
 
     private function rowOf(?string $item): string

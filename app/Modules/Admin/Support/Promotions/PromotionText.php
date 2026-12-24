@@ -86,6 +86,18 @@ final class PromotionText
         return $row['starts_at']->setTimezone(self::TIMEZONE)->format($sameYear ? 'd/m' : 'd/m/Y').' – '.self::day($end);
     }
 
+    /**
+     * period(), with the day it starts also when it has no end: who decides on it must see when it starts.
+     *
+     * @param  PromotionRow|PromotionRecord  $row
+     */
+    public static function fullPeriod(array $row): string
+    {
+        return $row['ends_at'] === null && $row['starts_at'] !== null
+            ? self::say('from_until_stopped', ['date' => self::day($row['starts_at'])])
+            : self::period($row);
+    }
+
     /** @param PromotionItem|null $item null: every plan */
     public static function item(?array $item): string
     {

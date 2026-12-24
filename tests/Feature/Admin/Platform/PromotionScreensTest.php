@@ -3,6 +3,7 @@
 use App\Modules\Admin\Livewire\Platform\Promotions\Edit;
 use App\Modules\Admin\Livewire\Platform\Promotions\Index;
 use App\Modules\Admin\Livewire\Platform\Promotions\Show;
+use App\Modules\Admin\Support\Promotions\PromotionText;
 use App\Modules\Billing\Actions\AddPromotionAccounts;
 use App\Modules\Billing\Actions\DecidePromotion;
 use App\Modules\Billing\Actions\OpenCheckout;
@@ -12,12 +13,14 @@ use App\Modules\Billing\Actions\SubmitPromotion;
 use App\Modules\Billing\Exceptions\PromotionRefused;
 use App\Modules\Billing\Models\Promotion;
 use App\Modules\Billing\Support\PromotionBoard;
+use App\Modules\Billing\Support\PromotionDesk;
 use App\Modules\Billing\Support\PromotionTerms;
 use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Shared\Support\BoundedRead;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
@@ -49,7 +52,7 @@ beforeEach(function (): void {
     foreach (['service.board' => 'Thiết kế logo', 'service.moving' => 'Chuyển dữ liệu'] as $code => $name) {
         $item = (int) DB::table('billing_items')->insertGetId(['code' => $code, 'kind' => 'service', 'recurrence' => 'once', 'scope' => 'site', 'is_sold' => true]);
         DB::table('billing_item_prices')->insert(['item_id' => $item, 'effective_from' => now(), 'price_vnd' => 100_000]);
-        DB::table('billing_item_translations')->insert(['item_id' => $item, 'locale' => 'vi', 'name' => $name]);
+        DB::table('billing_item_translations')->insert(['item_id' => $item, 'locale' => 'vi', 'name' => $name, 'status' => 'source']);
     }
 });
 
@@ -64,6 +67,8 @@ function psnReset(): void
     $admin = DB::connection('pgsql_admin');
     $admin->statement('truncate billing_promotions, billing_checkouts, subscriptions, billing_items, audit_logs restart identity cascade');
     $admin->table('platform_settings')->where('group_name', 'billing')->delete();
+    // the reset of the websites keeps their owners
+    $admin->table('users')->whereIn('email', ['giamdoc@minhphat.test', 'lan@tiemhoa.test'])->delete();
 }
 
 function psnStaff(?string $role = 'billing'): User
@@ -107,11 +112,61 @@ function psnCustomer(string $name, string $email): string
     return $ulid;
 }
 
+/** A day of next year, as the form's date fields hold it. */
+function psnDay(string $monthAndDay): string
+{
+    static $year = (int) date('Y') + 1;
+
+    return $year.'-'.$monthAndDay;
+}
+
+/**
+ * $n customers named «$name 1», «$name 2»…, the last one the newest, by that number.
+ *
+ * @return array<int, string> their ulids
+ */
+function psnCustomers(string $name, int $n, string $prefix): array
+{
+    DB::connection('pgsql_admin')->insert(
+        "insert into tenants (ulid, name, settings, created_at, updated_at) select ?::text || lpad(g::text, 25, '0'), ?::text || ' ' || g::text, '{}', now(), now() from generate_series(1, ?::int) g",
+        [$prefix, $name, $n],
+    );
+    $ulids = [];
+    foreach (range(1, $n) as $i) {
+        $ulids[$i] = $prefix.str_pad((string) $i, 25, '0', STR_PAD_LEFT);
+    }
+
+    return $ulids;
+}
+
+/** Writes columns of a promotion that time or its uses would have changed. */
+function psnForce(string $ulid, mixed ...$columns): void
+{
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($ulid, $columns): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->table('billing_promotions')->where('ulid', $ulid)->update($columns);
+    });
+}
+
+/** How many queries on the billing tables $do makes. */
+function psnQueries(Closure $do): int
+{
+    $n = 0;
+    $on = true;
+    DB::listen(function (QueryExecuted $q) use (&$n, &$on): void {
+        $n += $on && str_contains($q->sql, 'billing_') ? 1 : 0;
+    });
+    $do();
+    $on = false;
+
+    return $n;
+}
+
 /** The form with every field a promotion of a tenth needs. */
 function psnForm(User $staff, string $code = 'CHAOHE'): Testable
 {
     return Livewire::actingAs($staff)->test(Edit::class)
-        ->set('name', 'Chào hè')->set('code', $code)->set('startsOn', '2027-06-01')->set('endsOn', '2027-06-30')
+        ->set('name', 'Chào hè')->set('code', $code)->set('startsOn', psnDay('06-01'))->set('endsOn', psnDay('06-30'))
         ->set('budget', '1.000.000')->set('benefits.0.item', 'service.board')->set('benefits.0.value', '10');
 }
 
@@ -146,7 +201,7 @@ it('finds no promotion under an unknown address, nor under its number', function
 });
 
 it('refuses every action of a member who does not manage billing', function (): void {
-    $ulid = psnPromotion('CHO', budgetVnd: null);
+    $ulid = psnPromotion('CHODUYET', budgetVnd: null);
     $user = psnStaff('support');
     $calls = [
         [Index::class, [], [['setTab', 'running'], ['nextPage'], ['previousPage'], ['clearSearch']]],
@@ -165,7 +220,7 @@ it('refuses every action of a member who does not manage billing', function (): 
 
 it('changes nothing while staff are signed in as a customer', function (): void {
     $super = psnStaff('super_admin');
-    $ulid = psnPromotion('CHO', budgetVnd: null);
+    $ulid = psnPromotion('CHODUYET', budgetVnd: null);
     $running = psnPromotion('CHAY');
     $session = app('session')->driver();
     request()->setLaravelSession($session);
@@ -210,10 +265,7 @@ it('lists promotions by tab and by search, with the uses, the budget and the sta
     $running = psnPromotion('CHAOHE', maxUses: 200, budgetVnd: 30_000_000);
     $draft = psnPromotion('NHAPTHU', submit: false);
     psnPromotion('CHODUYET', budgetVnd: null);
-    DB::connection('pgsql_admin')->transaction(function ($admin) use ($running): void {
-        $admin->statement('set local session_replication_role = replica');
-        $admin->table('billing_promotions')->where('ulid', $running)->update(['used_count' => 37, 'used_vnd' => 11_026_000]);
-    });
+    psnForce($running, used_count: 37, used_vnd: 11_026_000);
     $list = Livewire::actingAs(psnStaff())->test(Index::class);
 
     $list->assertSee('CHAOHE')->assertSee('37 / 200 lượt')->assertSee('11.026.000 / 30.000.000 ₫')->assertSee('width: 18%', false)
@@ -239,24 +291,43 @@ it('goes forward and back by pages, and starts over with another tab', function 
 
 it('reads a page of the list with the same number of queries however many promotions it shows', function (): void {
     $staff = psnStaff();
-    $count = function () use ($staff): int {
-        $n = 0;
-        $on = true;
-        DB::listen(function (QueryExecuted $q) use (&$n, &$on): void {
-            $n += $on && str_contains($q->sql, 'billing_') ? 1 : 0;
-        });
-        Livewire::actingAs($staff)->test(Index::class)->assertOk();
-        $on = false;
-
-        return $n;
-    };
-    psnPromotion('MOT', by: $staff);
+    $count = fn (): int => psnQueries(fn () => Livewire::actingAs($staff)->test(Index::class)->assertOk());
+    psnPromotion('MOTCAI', by: $staff);
     $one = $count();
     foreach (range(1, 12) as $i) {
         psnPromotion('NHIEU'.$i, by: $staff, benefits: [['item' => 'service.board', 'percent_bp' => 100], ['item' => 'service.moving', 'percent_bp' => 200]]);
     }
 
     expect($one)->toBeLessThanOrEqual(5)->and($count())->toBe($one);
+});
+
+it('says the list could not be read, and shows it once it can, with the loading lines meanwhile', function (): void {
+    $slow = new class extends BoundedRead
+    {
+        public bool $slow = true;
+
+        #[Override]
+        public function run(Closure $read, int $milliseconds = 3000): mixed
+        {
+            return parent::run(function () use ($read): mixed {
+                if ($this->slow) {
+                    DB::select('select pg_sleep(0.2)');
+                }
+
+                return $read();
+            }, $this->slow ? 50 : $milliseconds);
+        }
+    };
+    psnPromotion('CHAOHE');
+    app()->instance(BoundedRead::class, $slow);
+
+    $list = Livewire::actingAs(psnStaff())->test(Index::class)
+        ->assertSee(__('admin.promo_failed'))->assertSee(__('admin.promo_retry'))->assertDontSee('CHAOHE')->assertDontSee(__('admin.promo_empty'));
+    // the loading lines, and the list they stand in for
+    preg_match_all('/wire:loading[^>]*wire:target="([^"]*clearSearch[^"]*)"/', $list->html(), $targets);
+    expect($targets[1])->toHaveCount(2)->each->toContain(',$refresh');
+    $slow->slow = false;
+    $list->call('$refresh')->assertDontSee(__('admin.promo_failed'))->assertSee('CHAOHE');
 });
 
 // ---- the form ----
@@ -270,14 +341,48 @@ it('saves a draft with the typed money, percent and Vietnam days as they are', f
 
     expect($row['name'])->toBe('Chào hè')->and($row['state'])->toBe('draft')->and($row['code'])->toBe('CHAOHE')
         ->and([$row['max_uses'], $row['per_account_limit'], $row['budget_vnd']])->toBe([2_000, 3, 1_000_000])
-        ->and($row['starts_at']?->eq(CarbonImmutable::parse('2027-05-31 17:00:00 UTC')))->toBeTrue()
-        ->and($row['ends_at']?->eq(CarbonImmutable::parse('2027-06-30 17:00:00 UTC')))->toBeTrue()
+        ->and($row['starts_at']?->eq(CarbonImmutable::parse(psnDay('05-31').' 17:00:00 UTC')))->toBeTrue()
+        ->and($row['ends_at']?->eq(CarbonImmutable::parse(psnDay('06-30').' 17:00:00 UTC')))->toBeTrue()
         ->and($row['benefits'])->toEqualCanonicalizing([['item' => null, 'percent_bp' => null, 'amount_vnd' => 100_000], ['item' => 'service.board', 'percent_bp' => 1_250, 'amount_vnd' => null]]);
 
     // and opens it again as it was typed
     $form = Livewire::actingAs($staff)->test(Edit::class, ['promotion' => $row['ulid']])
-        ->assertSet('startsOn', '2027-06-01')->assertSet('endsOn', '2027-06-30')->assertSet('maxUses', '2.000')->assertSet('budget', '1.000.000');
+        ->assertSet('startsOn', psnDay('06-01'))->assertSet('endsOn', psnDay('06-30'))->assertSet('maxUses', '2.000')->assertSet('budget', '1.000.000');
     expect(array_column($form->get('benefits'), 'value'))->toEqualCanonicalizing(['12,5', '100.000']);
+});
+
+it('keeps one promotion however often a save is pressed before the next page opens', function (): void {
+    $list = route('platform.promotions.index');
+    $form = Livewire::actingAs(psnStaff())->test(Edit::class)->set('name', 'Ý tưởng')->call('saveDraft')->assertRedirect($list);
+    $row = Promotion::query()->sole();
+    $form->call('saveDraft')->assertRedirect($list)->assertSet('ulid', $row->ulid);
+    expect(Promotion::query()->sole()->updated_at?->eq($row->updated_at))->toBeTrue();
+
+    // what is changed after the save is saved on the same promotion
+    $form->set('name', 'Ý tưởng khác')->set('code', 'YTUONG')->call('saveDraft')->assertSet('refused', []);
+    $form->call('saveDraft')->assertSet('refused', []);
+    expect(Promotion::query()->sole()->name)->toBe('Ý tưởng khác');
+});
+
+it('submits once however often it is pressed', function (string $budget, string $status): void {
+    $form = psnForm(psnStaff())->set('budget', $budget)->call('submit');
+    $row = Promotion::query()->sole();
+    foreach (['submit', 'saveDraft'] as $again) {
+        $form->call($again)->assertSet('refused', [])->assertRedirect(route('platform.promotions.show', ['promotion' => $row->ulid]));
+    }
+    $now = Promotion::query()->sole();
+
+    expect($now->status)->toBe($status)->and($now->submitted_at?->eq($row->submitted_at))->toBeTrue()
+        ->and(DB::table('audit_logs')->where('action', 'billing.promotion.submitted')->count())->toBe(1);
+})->with([['1.000.000', Promotion::APPROVED], ['', Promotion::PENDING]]);
+
+it('ties the reason an offer is refused to each of its fields, and moves the focus with the rows', function (): void {
+    $form = psnForm(psnStaff())->call('addBenefit')->assertDispatched('promo-focus', id: 'km-b1-i')
+        ->assertSeeHtml('wire:key="km-b-0"')->set('benefits.0.value', 'x')->call('submit');
+    expect(substr_count($form->html(), 'aria-describedby="km-b0-e"'))->toBe(2)->and(substr_count($form->html(), 'id="km-b0-e"'))->toBe(1);
+
+    $form->call('removeBenefit', 1)->assertDispatched('promo-focus', id: 'km-b0-i')->assertSeeHtml('wire:key="km-b-0"')
+        ->call('removeBenefit', 0)->assertDispatched('promo-focus', id: 'km-add-offer')->assertSeeHtml('id="km-add-offer"');
 });
 
 it('saves a draft of a name alone', function (): void {
@@ -313,8 +418,8 @@ it('marks a wrong field, keeps everything typed and saves nothing', function (st
 })->with([
     'no name' => ['name', ' ', 'name', PromotionRefused::NAME_REQUIRED],
     'no start' => ['startsOn', '', 'starts', PromotionRefused::START_REQUIRED],
-    'a start that is no day' => ['startsOn', '2027-02-30', 'starts', PromotionRefused::START_REQUIRED],
-    'an end before the start' => ['endsOn', '2027-05-01', 'ends', PromotionRefused::DATES_INVALID],
+    'a start that is no day' => ['startsOn', psnDay('02-30'), 'starts', PromotionRefused::START_REQUIRED],
+    'an end before the start' => ['endsOn', psnDay('05-01'), 'ends', PromotionRefused::DATES_INVALID],
     'no code' => ['code', '', 'code', PromotionRefused::CODE_REQUIRED],
     'uses in words' => ['maxUses', 'mười', 'max', PromotionRefused::LIMIT_INVALID],
     'no use at all' => ['maxUses', '0', 'max', PromotionRefused::LIMIT_INVALID],
@@ -389,11 +494,108 @@ it('takes a customer off a saved draft at the next save, unless put back before'
     expect(DB::table('billing_promotion_accounts')->count())->toBe(0);
 });
 
+it('leaves a saved draft and its list as they were when the submission is refused', function (): void {
+    $staff = psnStaff();
+    $minh = psnCustomer('Công ty Minh Phát', 'giamdoc@minhphat.test');
+    $lan = psnCustomer('Tiệm hoa Lan', 'lan@tiemhoa.test');
+    $ulid = psnPromotion('NHAP', submit: false, by: $staff, audience: Promotion::ACCOUNTS);
+    app(AddPromotionAccounts::class)->handle($staff, $ulid, [$minh]);
+    $before = psnRow($ulid)->getAttributes();
+
+    // the terms can be saved, but an end already past cannot be submitted
+    $form = Livewire::actingAs($staff)->test(Edit::class, ['promotion' => $ulid])->set('name', 'Tên mới')
+        ->set('startsOn', now()->subDays(20)->format('Y-m-d'))->set('endsOn', now()->subDays(10)->format('Y-m-d'))
+        ->call('removeCustomer', $minh)->set('customerSearch', 'tiemhoa')->call('addCustomer', $lan)
+        ->call('submit')->assertNoRedirect()->assertSet('refused', ['ends' => psnWords(PromotionRefused::END_PASSED)])
+        ->assertSet('name', 'Tên mới')->assertSet('dropped', [$minh])->assertSee('Tiệm hoa Lan');
+    expect(psnRow($ulid)->getAttributes())->toBe($before)
+        ->and(app(PromotionDesk::class)->listed($staff, $ulid, [$minh, $lan]))->toBe([$minh]);
+
+    // and the same page then saves all of it
+    $form->call('saveDraft')->assertSet('refused', [])->assertRedirect();
+    expect(psnRow($ulid)->name)->toBe('Tên mới')->and(app(PromotionDesk::class)->listed($staff, $ulid, [$minh, $lan]))->toBe([$lan]);
+});
+
+it('names the customer who is gone when the list cannot be saved', function (): void {
+    $minh = psnCustomer('Công ty Minh Phát', 'giamdoc@minhphat.test');
+    $lan = psnCustomer('Tiệm hoa Lan', 'lan@tiemhoa.test');
+    $form = psnForm(psnStaff())->set('audience', Promotion::ACCOUNTS)
+        ->set('customerSearch', 'minhphat')->call('addCustomer', $minh)->set('customerSearch', 'tiemhoa')->call('addCustomer', $lan);
+    DB::connection('pgsql_admin')->table('tenants')->where('ulid', $lan)->update(['deleted_at' => now()]);
+
+    $form->call('saveDraft')->assertNoRedirect()->assertSet('refused', ['customers' => PromotionText::say('customers_gone', ['names' => 'Tiệm hoa Lan'])]);
+    expect(Promotion::query()->count())->toBe(0);
+    $form->call('removeCustomer', $lan)->assertDispatched('promo-focus', id: 'km-customers-h')->call('saveDraft')->assertRedirect();
+    expect(DB::table('billing_promotion_accounts')->count())->toBe(1);
+});
+
+it('takes at most 200 customers to put on the list at once', function (): void {
+    $minh = psnCustomer('Công ty Minh Phát', 'giamdoc@minhphat.test');
+    $picked = array_fill_keys(array_slice(psnCustomers('Khách', AddPromotionAccounts::MAX, 'K'), 1), ['name' => 'Khách', 'email' => '']);
+    $form = Livewire::actingAs(psnStaff())->test(Edit::class, ['picked' => $picked])->set('audience', Promotion::ACCOUNTS)
+        ->set('customerSearch', 'minhphat')->call('addCustomer', $minh)->assertSet('refused', []);
+    expect($form->get('picked'))->toHaveCount(AddPromotionAccounts::MAX);
+
+    $form->set('customerSearch', 'Khách 1')->call('addCustomer', 'K'.str_pad('1', 25, '0', STR_PAD_LEFT))
+        ->assertSet('refused', ['customers' => psnWords(PromotionRefused::CUSTOMERS_INVALID)]);
+    expect($form->get('picked'))->toHaveCount(AddPromotionAccounts::MAX);
+});
+
+it('shows eight customers who can be added, past those chosen already, and says when there are more', function (): void {
+    $ulids = psnCustomers('Công ty Hoa', 10, 'H');
+    $more = __('admin.promo_customer_more');
+    $form = Livewire::actingAs(psnStaff())->test(Edit::class)->set('audience', Promotion::ACCOUNTS)->set('customerSearch', 'cong ty hoa');
+    expect(array_keys($form->viewData('found')))->toBe(array_reverse(array_slice($ulids, 2)));
+    $form->assertSee($more);
+
+    foreach (array_slice($ulids, 2) as $ulid) {
+        $form->set('customerSearch', 'cong ty hoa')->call('addCustomer', $ulid)->assertDispatched('promo-focus', id: 'km-customer-search');
+    }
+    $form->set('customerSearch', 'cong ty hoa')->assertDontSee($more)->assertDontSee(__('admin.promo_customer_none'));
+    expect(array_keys($form->viewData('found')))->toBe([$ulids[2], $ulids[1]]);
+    $form->call('addCustomer', $ulids[2])->set('customerSearch', 'cong ty hoa')->call('addCustomer', $ulids[1])
+        ->set('customerSearch', 'cong ty hoa')->assertSee(__('admin.promo_customer_none'));
+});
+
+it('finds the customers behind a long list already saved, and never says there is none when it stopped looking', function (): void {
+    $staff = psnStaff();
+    $ulids = psnCustomers('Công ty Hoa', 260, 'H');
+    $ulid = psnPromotion('RIENG', submit: false, by: $staff, audience: Promotion::ACCOUNTS);
+    app(AddPromotionAccounts::class)->handle($staff, $ulid, array_slice($ulids, 200)); // the 60 newest
+    app(SubmitPromotion::class)->handle($staff, $ulid, psnRow($ulid)->updated_at);
+
+    $page = Livewire::actingAs($staff)->test(Show::class, ['promotion' => $ulid])->set('customerSearch', 'cong ty hoa');
+    expect(array_keys($page->viewData('found')))->toBe(array_reverse(array_slice($ulids, 192, 8)));
+
+    app(AddPromotionAccounts::class)->handle($staff, $ulid, array_slice($ulids, 5, 195));
+    $page->set('customerSearch', 'cong ty hoa ')->assertSee(__('admin.promo_customer_more'))->assertDontSee(__('admin.promo_customer_none'));
+    $page->set('customerSearch', 'cong ty hoa 5');
+    expect(array_keys($page->viewData('found')))->toBe([$ulids[5]]);
+});
+
+it('reads the form and the page of a promotion with the same number of queries however much they show', function (): void {
+    $staff = psnStaff('super_admin');
+    $make = function (string $code, array $customers, array $benefits) use ($staff): string {
+        $ulid = psnPromotion($code, submit: false, by: $staff, audience: Promotion::ACCOUNTS, benefits: $benefits);
+        app(AddPromotionAccounts::class)->handle($staff, $ulid, $customers);
+
+        return $ulid;
+    };
+    $customers = psnCustomers('Công ty Hoa', 15, 'H');
+    $few = $make('ITTHOI', [$customers[1]], [['item' => 'service.board', 'percent_bp' => 100]]);
+    $many = $make('NHIEU', array_values($customers), [['item' => null, 'percent_bp' => 100], ['item' => 'service.board', 'percent_bp' => 100], ['item' => 'service.moving', 'percent_bp' => 200]]);
+
+    foreach ([Edit::class => 5, Show::class => 6] as $screen => $most) {
+        $count = fn (string $ulid): int => psnQueries(fn () => Livewire::actingAs($staff)->test($screen, ['promotion' => $ulid])->assertOk());
+        expect($count($few))->toBeLessThanOrEqual($most)->and($count($many))->toBe($count($few));
+    }
+});
+
 // ---- one promotion ----
 
 it('lets another super admin decide, and shows the creator why they cannot', function (): void {
     $creator = psnStaff('super_admin');
-    $ulid = psnPromotion('CHO', by: $creator, budgetVnd: null);
+    $ulid = psnPromotion('CHODUYET', by: $creator, budgetVnd: null);
 
     Livewire::actingAs($creator)->test(Show::class, ['promotion' => $ulid])
         ->assertSee(psnWords(PromotionRefused::OWN_PROMOTION))->assertSee(__('admin.promo_why_no_budget'))->assertSee(__('admin.promo_you_are'))
@@ -408,7 +610,7 @@ it('lets another super admin decide, and shows the creator why they cannot', fun
 });
 
 it('asks for the legal basis above the ceiling', function (): void {
-    $ulid = psnPromotion('CAO', benefits: [['item' => null, 'percent_bp' => 6_000]]);
+    $ulid = psnPromotion('GIAMCAO', benefits: [['item' => null, 'percent_bp' => 6_000]]);
     $page = Livewire::actingAs(psnStaff('super_admin'))->test(Show::class, ['promotion' => $ulid])
         ->assertSee('Mức giảm 60% vượt mức trần 50%')->call('approve')
         ->assertSet('refused', ['basis' => psnWords(PromotionRefused::LEGAL_BASIS_REQUIRED)]);
@@ -419,8 +621,34 @@ it('asks for the legal basis above the ceiling', function (): void {
     expect(psnRow($ulid)->status)->toBe(Promotion::APPROVED)->and(psnRow($ulid)->legal_basis)->toBe('Công văn 12, phòng pháp chế xác nhận');
 });
 
+it('shows who decides when a promotion without an end starts', function (): void {
+    $ulid = psnPromotion('CHODUYET', budgetVnd: null);
+    $start = PromotionText::day(CarbonImmutable::now()->subDay());
+
+    Livewire::actingAs(psnStaff('super_admin'))->test(Show::class, ['promotion' => $ulid])->assertSee('từ '.$start.' đến khi dừng');
+});
+
+it('warns before and says after an approval that the promotion is over already', function (): void {
+    $ulid = psnPromotion('CHODUYET', budgetVnd: null, endsAt: now()->addDay());
+    $admin = psnStaff('super_admin');
+    Livewire::actingAs($admin)->test(Show::class, ['promotion' => $ulid])->assertSee(__('admin.promo_decide_note'))->assertDontSee(__('admin.promo_decide_note_over'));
+    psnForce($ulid, ends_at: now()->subHour());
+
+    Livewire::actingAs($admin)->test(Show::class, ['promotion' => $ulid])->assertSee(__('admin.promo_decide_note_over'))->assertDontSee(__('admin.promo_decide_note'))
+        ->call('approve')->assertSet('toast', PromotionText::say('toast_approved_over', ['name' => 'Chương trình CHODUYET']))->assertSee(__('admin.promo_state_over'));
+});
+
+it('does not set the discount against limits that changed after it was sent', function (): void {
+    $ulid = psnPromotion('GIAMCAO', benefits: [['item' => null, 'percent_bp' => 6_000]]);
+    config(['billing.promotions.ceiling_bp' => 7_000, 'billing.promotions.approval_over_bp' => 7_000]);
+
+    Livewire::actingAs(psnStaff('super_admin'))->test(Show::class, ['promotion' => $ulid])
+        ->assertDontSee('mức trần 70%')->assertSee(__('admin.promo_over_ceiling_then', ['off' => '60%']))->assertSee(__('admin.promo_why_then'))
+        ->call('approve')->assertSet('refused', ['basis' => psnWords(PromotionRefused::LEGAL_BASIS_REQUIRED)]);
+});
+
 it('rejects only with a reason, which the page then shows', function (): void {
-    $ulid = psnPromotion('CHO', budgetVnd: null);
+    $ulid = psnPromotion('CHODUYET', budgetVnd: null);
     Livewire::actingAs(psnStaff('super_admin'))->test(Show::class, ['promotion' => $ulid])
         ->call('reject')->assertSet('refused', ['reason' => psnWords(PromotionRefused::REASON_REQUIRED)])
         ->set('reason', 'Ngân sách chưa rõ')->call('reject')->assertSee('Lý do: «Ngân sách chưa rõ»')->assertSee(__('admin.plans_edit'));
@@ -430,9 +658,9 @@ it('rejects only with a reason, which the page then shows', function (): void {
 
 it('refuses a decision on a submission the page did not show', function (): void {
     $staff = psnStaff();
-    $ulid = psnPromotion('CHO', by: $staff, budgetVnd: null);
+    $ulid = psnPromotion('CHODUYET', by: $staff, budgetVnd: null);
     $page = Livewire::actingAs(psnStaff('super_admin'))->test(Show::class, ['promotion' => $ulid]);
-    app(SavePromotion::class)->handle($staff, $ulid, PromotionTerms::from('Đã đổi', startsAt: now()->subDay(), code: 'CHO', benefits: [['item' => null, 'percent_bp' => 100]]), psnRow($ulid)->updated_at);
+    app(SavePromotion::class)->handle($staff, $ulid, PromotionTerms::from('Đã đổi', startsAt: now()->subDay(), code: 'CHODUYET', benefits: [['item' => null, 'percent_bp' => 100]]), psnRow($ulid)->updated_at);
     app(SubmitPromotion::class)->handle($staff, $ulid, psnRow($ulid)->updated_at);
 
     $page->call('approve')->assertSee(psnWords(PromotionRefused::SUBMITTED_AGAIN));
@@ -460,7 +688,8 @@ it('adds and removes customers of a running promotion, but keeps one who used it
         ->assertSee('1 / 1')->assertSee(__('admin.promo_used_kept'))
         ->call('removeCustomer', 'TENANT0000000000000000001')->assertSet('refused', ['customers' => psnWords(PromotionRefused::CUSTOMER_HAS_USED)])
         ->set('customerSearch', 'Minh')->call('addCustomer', $minh)->assertSee('Danh sách khách · 2 khách');
-    $page->call('removeCustomer', $minh)->assertSee('Danh sách khách · 1 khách');
+    $page->assertDispatched('promo-focus', id: 'km-customer-search')->assertSeeHtml('<h2 id="km-customers-h" tabindex="-1"')
+        ->call('removeCustomer', $minh)->assertSee('Danh sách khách · 1 khách')->assertDispatched('promo-focus', id: 'km-customers-h');
     expect(DB::table('billing_promotion_accounts')->count())->toBe(1);
 });
 
@@ -480,7 +709,7 @@ it('adds nobody to a running list that is its only limit', function (): void {
 
 it('has its words in each language of the console', function (string $locale): void {
     $creator = psnStaff('super_admin');
-    $pending = psnPromotion('CHO', by: $creator, budgetVnd: null, benefits: [['item' => null, 'percent_bp' => 6_000], ['item' => 'service.board', 'amount_vnd' => 5_000]]);
+    $pending = psnPromotion('CHODUYET', by: $creator, budgetVnd: null, benefits: [['item' => null, 'percent_bp' => 6_000], ['item' => 'service.board', 'amount_vnd' => 5_000]]);
     $stopped = psnPromotion('DUNG', by: $creator);
     app(StopPromotion::class)->handle($creator, $stopped);
     $running = psnPromotion('CHAY', by: $creator);
@@ -495,6 +724,6 @@ it('has its words in each language of the console', function (string $locale): v
         $words = strip_tags(Livewire::actingAs($user)->test($component, $params)->html());
         expect(trim($words))->not->toBe('')
             ->and($words)->not->toMatch('/\b(admin|billing)\.[a-z_]+/')
-            ->and($words)->not->toMatch('/:(name|off|limit|budget|percent|why|date|by|at|n|max|code)\b/');
+            ->and($words)->not->toMatch('/:(names?|off|limit|budget|percent|why|date|by|at|n|max|code)\b/');
     }
 })->with(['vi', 'en', 'ja', 'zh']);

@@ -17,6 +17,14 @@ use Livewire\Attributes\Locked;
  */
 trait PicksPromotionCustomers
 {
+    /** How many customers the search shows at most. */
+    private const int SHOWN = 8;
+
+    /** Matches are read this many at a time, past those that cannot be added, in this many reads at most. */
+    private const int BATCH = 50;
+
+    private const int READS = 5;
+
     public string $customerSearch = '';
 
     /** @var list<string> the cursor of each page of the list passed so far */
@@ -43,21 +51,32 @@ trait PicksPromotionCustomers
 
     /**
      * The customers the search finds, without those of $ulid's list (but with those in $back, about to be taken off
-     * it) and those in $but: at most eight, their name and email only.
+     * it) and those in $but: at most eight, their name and email only. `more`: others match, or may, past the ones
+     * shown, so a longer search is needed to see them.
      *
      * @param  list<string>  $but
      * @param  list<string>  $back
-     * @return array<string, array{name: string, email: string}> by ulid
+     * @return array{rows: array<string, array{name: string, email: string}>, more: bool} the rows by ulid
      */
     protected function foundCustomers(User $actor, ?string $ulid, array $but = [], array $back = []): array
     {
-        $found = [];
-        foreach (app(CustomerDirectory::class)->matches(mb_substr($this->customerSearch, 0, 100), 8)['rows'] as $tenant) {
-            $found[$tenant->ulid] = ['name' => $tenant->name, 'email' => Cast::string($tenant->getAttribute('owner_email'))];
+        $rows = [];
+        $after = '';
+        for ($read = 0; $read < self::READS; $read++) {
+            $page = app(CustomerDirectory::class)->matches(mb_substr($this->customerSearch, 0, 100), self::BATCH, $after);
+            $found = [];
+            foreach ($page['rows'] as $tenant) {
+                $found[$tenant->ulid] = ['name' => $tenant->name, 'email' => Cast::string($tenant->getAttribute('owner_email'))];
+            }
+            $listed = $ulid === null ? [] : app(PromotionDesk::class)->listed($actor, $ulid, array_keys($found));
+            $rows += array_diff_key($found, array_flip([...array_diff($listed, $back), ...$but]));
+            $after = $page['older'] ?? '';
+            if ($after === '' || count($rows) > self::SHOWN) {
+                break;
+            }
         }
-        $listed = $ulid === null ? [] : app(PromotionDesk::class)->listed($actor, $ulid, array_keys($found));
 
-        return array_diff_key($found, array_flip([...array_diff($listed, $back), ...$but]));
+        return ['rows' => array_slice($rows, 0, self::SHOWN, true), 'more' => $after !== '' || count($rows) > self::SHOWN];
     }
 
     /** The signed-in member, when they manage billing; anyone else is refused. */

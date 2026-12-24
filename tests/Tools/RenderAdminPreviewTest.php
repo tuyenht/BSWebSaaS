@@ -36,6 +36,7 @@ use App\Modules\Admin\Livewire\Media\Library;
 use App\Modules\Admin\Livewire\NotificationBell;
 use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PricingIndex;
+use App\Modules\Admin\Livewire\Platform\Promotions\Edit as PromotionForm;
 use App\Modules\Admin\Livewire\Platform\Sites\Create as SiteCreate;
 use App\Modules\Admin\Livewire\Platform\Sites\Features as SiteFeaturesTab;
 use App\Modules\Admin\Livewire\Platform\Support\StartDialog;
@@ -54,6 +55,11 @@ use App\Modules\Admin\Support\Settings\SetBrandImages;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Billing\Actions\AddPromotionAccounts;
+use App\Modules\Billing\Actions\SavePromotion;
+use App\Modules\Billing\Actions\SubmitPromotion;
+use App\Modules\Billing\Models\Promotion;
+use App\Modules\Billing\Support\PromotionTerms;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\ProductIndexLink;
 use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
@@ -642,6 +648,42 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $was?->replaceWith($page->importNode($now, true));
         file_put_contents($dir.'/'.$name.'.html', $page->saveHtml());
     }
+
+    // «Khuyến mại»: the list, one waiting for this super admin above the ceiling, one running (its «Dừng» dialog is in
+    // the page), and the form for chosen customers with a search open and its fields refused, swapped into its page
+    $seller = User::factory()->withAuthenticatorApp()->create(['name' => 'Phạm Quốc Bảo']);
+    app(PlatformAccess::class)->onPlatform(fn () => $seller->assignRole('super_admin'));
+    app(PlatformAccess::class)->forgetMemo();
+    $promotions = [];
+    foreach (['pending' => ['TET60', 6_000, Promotion::EVERYONE], 'running' => ['CHAOHE', 1_000, Promotion::ACCOUNTS], 'form' => ['NHAPTHU', 1_000, Promotion::ACCOUNTS]] as $state => [$code, $percent, $audience]) {
+        $promotions[$state] = app(SavePromotion::class)->handle($seller, null, PromotionTerms::from('Chương trình '.$code, $audience, now()->subDay(),
+            maxUses: 200, budgetVnd: 30_000_000, code: $code, benefits: [['item' => null, 'percent_bp' => $percent]]));
+        if ($audience === Promotion::ACCOUNTS) {
+            app(AddPromotionAccounts::class)->handle($seller, $promotions[$state], [trim((string) DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->value('ulid'))]);
+        }
+        if ($state !== 'form') {
+            app(SubmitPromotion::class)->handle($seller, $promotions[$state], Promotion::query()->where('ulid', $promotions[$state])->firstOrFail()->updated_at);
+        }
+    }
+    foreach (['promotions' => '', 'promotions-pending' => '/'.$promotions['pending'], 'promotions-running' => '/'.$promotions['running'], 'promotions-form' => '/'.$promotions['form'].'/edit'] as $name => $path) {
+        $this->flushSession();
+        $html = $this->actingAs($top)->get($platform.'/promotions'.$path)->assertOk()->getContent();
+        expect($html)->toContain(...match ($name) {
+            'promotions' => ['TET60', 'CHAOHE', 'NHAPTHU'], 'promotions-pending' => ['id="km-basis"', e(__('admin.promo_approve'))],
+            'promotions-running' => ['aria-modal="true"', 'id="km-customers-h"'], default => ['id="km-b0-i"', 'id="km-customer-search"'],
+        });
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    }
+    $form = Livewire::actingAs($top)->test(PromotionForm::class, ['promotion' => $promotions['form']])
+        ->set('name', '')->set('benefits.0.value', '')->call('addBenefit')->set('customerSearch', 'khong-co-ai')->call('submit');
+    $page = HTMLDocument::createFromString((string) file_get_contents($dir.'/promotions-form.html'), LIBXML_NOERROR);
+    $was = $page->getElementById('km-name')?->closest('[wire\\:snapshot]');
+    $now = HTMLDocument::createFromString('<!doctype html><body>'.$form->html(), LIBXML_NOERROR)->body?->firstElementChild;
+    expect($was)->not->toBeNull()->and($now)->not->toBeNull();
+    $was?->replaceWith($page->importNode($now, true));
+    $html = (string) $page->saveHtml();
+    expect($html)->toContain('id="km-name-e"', 'aria-describedby="km-b1-e"', e(__('admin.promo_customer_none')));
+    file_put_contents($dir.'/promotions-form-errors.html', $html);
 
     // «Website nền tảng»: the list, one website's overview, its «Tên miền» tab (the console's domain screen inside it)
     // and its «Tính năng» tab
@@ -2427,5 +2469,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 238);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 243);
 });

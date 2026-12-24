@@ -21,6 +21,17 @@ use Illuminate\Support\Facades\DB;
  */
 final readonly class PromotionDesk
 {
+    /** The states of a promotion that is not decided yet, and who one is for: the screens' words for the model's. */
+    public const string DRAFT = Promotion::DRAFT;
+
+    public const string PENDING = Promotion::PENDING;
+
+    public const string REJECTED = Promotion::REJECTED;
+
+    public const string EVERYONE = Promotion::EVERYONE;
+
+    public const string ACCOUNTS = Promotion::ACCOUNTS;
+
     public const int PAGE = 20;
 
     /** The catalog holds a few dozen items; the cap keeps a runaway table from loading whole. */
