@@ -243,6 +243,7 @@ final class ReviewInbox extends Component
     public function mount(): void
     {
         $this->guideDue = true;
+        $this->tab = self::knownTab($this->tab);
         $ulid = request()->query('bai');
         if (! is_string($ulid) || $ulid === '') {
             return;
@@ -263,8 +264,19 @@ final class ReviewInbox extends Component
 
     public function setTab(string $tab): void
     {
-        $this->tab = in_array($tab, ['queue', 'mine'], true) ? $tab : 'mine';
+        $this->tab = self::knownTab($tab);
         $this->resetList();
+    }
+
+    public function updatedTab(): void
+    {
+        $this->tab = self::knownTab($this->tab);
+    }
+
+    /** One of the two tabs: anything else an address names opens «Giao cho tôi». */
+    private static function knownTab(string $tab): string
+    {
+        return in_array($tab, ['queue', 'mine'], true) ? $tab : 'mine';
     }
 
     public function updatedSearch(): void
