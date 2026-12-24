@@ -14,6 +14,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\PlatformStaffRoster;
+use Carbon\CarbonImmutable;
 use Database\Seeders\AiCatalogSeeder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
@@ -289,6 +290,30 @@ it('shows the list without its counts when they take too long, and says when the
     expect(aclgRows($screen))->toBe([$call]);
 });
 
+it('lets the reader go on after a search that takes too long', function (string $way): void {
+    $call = aclgCall('2026-12-20 10:00+07');
+    $steel = aclgCall('2026-12-20 10:01+07', ['site_id' => 2]);
+    DB::connection()->beforeExecuting(function (string $sql): void {
+        // only the search by a name is slow
+        if (str_contains($sql, 'ai_usage_log_page') && str_contains($sql, 'array_agg')) {
+            throw new QueryException('pgsql', $sql, [], new class extends PDOException
+            {
+                public function __construct()
+                {
+                    parent::__construct('stopped');
+                    $this->code = '57014';
+                    $this->errorInfo = ['57014', 7, 'stopped'];
+                }
+            });
+        }
+    });
+    $screen = aclgScreen(aclgPerson('support'), ['q' => 'nha', 'res' => 'ok'])->assertSee(__('admin.aic.error_title'))->assertDontSee(__('admin.aic.log_search'));
+
+    $screen->call(...($way === 'retry' ? ['retry'] : ['openTab', 'logs']))->assertDontSee(__('admin.aic.error_title'))->assertSee(__('admin.aic.log_search'))
+        ->assertSet('q', '')->assertSet('res', '')->assertDispatched('aic-focus');
+    expect(aclgRows($screen))->toBe([$steel, $call]);
+})->with(['«Thử lại»' => ['retry'], 'the tab again' => ['tab']]);
+
 it('reads the log in a fixed number of queries, however many calls and websites it holds', function (): void {
     $this->seed(AiCatalogSeeder::class);
     $user = aclgPerson('super_admin');
@@ -338,6 +363,26 @@ it('puts in the file what the list is narrowed to, and never the search words in
 
     expect($lines)->toHaveCount(2)->and($lines[1][0])->toBe('20/12/2026 10:01:00')
         ->and(AuditLog::query()->where('action', AiCallExportController::EXPORTED)->sole()->meta)->toMatchArray(['result' => 'failed', 'search' => true]);
+});
+
+it('puts every call in the file once, in order, when there are more than one read of the log takes', function (): void {
+    // the units tell the calls apart; ten at a time share their moment, also where one read ends
+    $rows = [];
+    foreach (range(1, AiCallCsvExport::CHUNK * 2 + 3) as $i) {
+        $ulid = (string) Str::ulid();
+        $rows[] = [
+            'ulid' => $ulid, 'site_id' => 1, 'tenant_id' => 1, 'request_ulid' => $ulid, 'attempt' => 1, 'task' => 'translate', 'channel_id' => 0,
+            'status' => 'ok', 'book' => 'words', 'units_charged' => $i, 'created_at' => CarbonImmutable::parse('2026-12-20 01:00:00+00:00')->addSeconds(intdiv($i + 4, 10))->format('Y-m-d H:i:sP'),
+        ];
+    }
+    foreach (array_chunk($rows, 500) as $some) {
+        DB::connection('pgsql_admin')->table('ai_usage_events')->insert($some);
+    }
+    $lines = aclgCells($this->actingAs(aclgPerson('support'))->get(aclgUrl())->assertOk()->streamedContent());
+
+    expect(array_map(fn (array $line): int => (int) preg_replace('~\D~', '', $line[5]), array_slice($lines, 1)))
+        ->toBe(array_reverse(array_column($rows, 'units_charged')))
+        ->and(AuditLog::query()->where('action', AiCallExportController::FINISHED)->sole()->meta)->toMatchArray(['rows' => count($rows), 'complete' => true]);
 });
 
 it('says in the file that it is not whole when there are more calls than it holds', function (int $most, int $rows, bool $whole): void {

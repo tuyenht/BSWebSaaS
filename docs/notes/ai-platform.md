@@ -88,7 +88,7 @@ Bảng website (`site_id` + RLS FORCE, fail-closed):
   created_at)` + BRIN `created_at`; ứng viên chia bảng theo thời gian khi chạm ngưỡng ADR-18.
   Console đọc lần gọi của mọi website chỉ qua bốn hàm `ai_usage_log_page / _costs / _counts / _waits`
   (migration `2173_01_01_000000`: chủ `ai_owner`, tối đa 31 ngày và 1.000 dòng mỗi lần; giá vốn ở hàm riêng), do
-  `AiCallLog` hỏi quyền trước mỗi lần gọi; index `(created_at DESC, id DESC)` ở `2173_01_01_000100`.
+  `AiCallLog` hỏi quyền trước mỗi lần gọi; index `(created_at, id)` ở `2173_01_01_000100` (tăng dần vì nhật ký chỉ ghi thêm; danh sách đọc ngược).
 - `ai_credit_ledgers` (site × tháng × sổ → `used`) + `ai_credit_lots` (mua thêm: `amount`, `remaining`,
   `expires_at`) thay `ai_word_usage` theo expand-contract.
 

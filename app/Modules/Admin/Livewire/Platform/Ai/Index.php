@@ -63,7 +63,7 @@ final class Index extends Component
     {
         abort_unless(in_array($tab, $this->allowedTabs(), true), 403);
         $this->tab = $tab;
-        $this->after = $this->before = '';
+        $this->wholeLog();
         $this->keepFocus();
     }
 
@@ -84,7 +84,7 @@ final class Index extends Component
     public function clearLog(): void
     {
         $this->mayReadLog();
-        $this->q = $this->res = $this->after = $this->before = '';
+        $this->wholeLog();
         $this->keepFocus();
     }
 
@@ -110,10 +110,14 @@ final class Index extends Component
         $this->by = $by === AiConsoleData::BY_JOB ? AiConsoleData::BY_JOB : AiConsoleData::BY_PROVIDER;
     }
 
-    /** «Thử lại»: read again. */
+    /**
+     * «Thử lại»: read again. The error takes the place of the log's search box, so a search that is itself
+     * too slow would fail for ever: the log is read whole.
+     */
     public function retry(): void
     {
         abort_if($this->allowedTabs() === [], 403);
+        $this->wholeLog();
         $this->keepFocus();
     }
 
@@ -180,6 +184,12 @@ final class Index extends Component
         $view->title(__('admin.aic.title'));
 
         return $view;
+    }
+
+    /** The log from its newest call, of every website and every result. */
+    private function wholeLog(): void
+    {
+        $this->q = $this->res = $this->after = $this->before = '';
     }
 
     private function mayReadLog(): void

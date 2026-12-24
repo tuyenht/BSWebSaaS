@@ -6,6 +6,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Pdo\Pgsql;
 
 beforeEach(function (): void {
     seedTenancy();
@@ -72,6 +73,54 @@ function aulIndex(): array
         SQL);
 
     return ['valid' => $row->valid, 'months' => (int) $row->months, 'indexed' => (int) $row->indexed];
+}
+
+/**
+ * How the database reads one page of the log: the sorts and index scans of the reader's own query, as it ran.
+ *
+ * @return list<string>
+ */
+function aulPlan(string $anchor, string $newer): array
+{
+    $admin = DB::connection('pgsql_admin');
+    $pdo = $admin->getPdo();
+    assert($pdo instanceof Pgsql);
+    $plans = [];
+    $pdo->setNoticeCallback(function (string $notice) use (&$plans): void {
+        if (preg_match('/plan:\s*(\{.*\})/s', $notice, $m) === 1) {
+            $plan = json_decode($m[1], true, flags: JSON_THROW_ON_ERROR);
+            // the reader's other queries look up the edge and check the range
+            if (str_contains($plan['Query Text'], 'ORDER BY')) {
+                $plans[] = $plan['Plan'];
+            }
+        }
+    });
+    try {
+        $admin->unprepared("load 'auto_explain'");
+        $admin->transaction(function () use ($admin, $anchor, $newer): void {
+            // a small table is read whole, and sorted, whatever its indexes
+            foreach (['enable_seqscan' => 'off', 'enable_sort' => 'off', 'auto_explain.log_min_duration' => '0', 'auto_explain.log_nested_statements' => 'on', 'auto_explain.log_format' => 'json', 'auto_explain.log_level' => 'notice'] as $name => $value) {
+                $admin->statement("set local {$name} = '{$value}'");
+            }
+            $admin->select("select * from public.ai_usage_log_page('2026-12-14 00:00+07', '2026-12-20 23:59+07', null, null, {$anchor}, {$newer}, 2)");
+        });
+    } finally {
+        $pdo->setNoticeCallback(null);
+        $admin->disconnect();
+    }
+    expect($plans)->toHaveCount(1);
+    $steps = [];
+    $walk = function (array $node) use (&$walk, &$steps): void {
+        if (isset($node['Index Name'])) {
+            $steps[] = "{$node['Node Type']} {$node['Scan Direction']} {$node['Index Name']} {$node['Index Cond']}";
+        } elseif (str_contains($node['Node Type'], 'Sort')) {
+            $steps[] = $node['Node Type'];
+        }
+        array_map($walk, $node['Plans'] ?? []);
+    };
+    $walk($plans[0]);
+
+    return $steps;
 }
 
 const AUL_FUNCTIONS = '2173_01_01_000000_let_the_console_read_the_ai_usage_log';
@@ -210,8 +259,8 @@ it('indexes every month, picks up a build that stopped half way, and goes back',
     try {
         expect(aulIndex()['valid'])->toBeNull();
         // a run that stopped after the parent's index and one month's, the next one left invalid
-        $admin->statement('create index ai_usage_events_created_at_id_idx on only public.ai_usage_events (created_at desc, id desc)');
-        $admin->statement('create index ai_usage_events_y2026m12_created_at_id_idx on public.ai_usage_events_y2026m12 (created_at desc, id desc)');
+        $admin->statement('create index ai_usage_events_created_at_id_idx on only public.ai_usage_events (created_at, id)');
+        $admin->statement('create index ai_usage_events_y2026m12_created_at_id_idx on public.ai_usage_events_y2026m12 (created_at, id)');
         $admin->statement("update pg_index set indisvalid = false where indexrelid = 'public.ai_usage_events_y2026m12_created_at_id_idx'::regclass");
         expect(aulIndex()['valid'])->toBeFalse();
     } finally {
@@ -221,3 +270,67 @@ it('indexes every month, picks up a build that stopped half way, and goes back',
     aulMigrate(AUL_INDEX, 'up');
     expect(aulIndex())->toBe($whole);
 });
+
+it('defines the time index as an append-only log wants it, on the table and on every month', function (): void {
+    $definitions = array_column(DB::connection('pgsql_admin')->select(<<<'SQL'
+        select regexp_replace(pg_get_indexdef(i.indexrelid), '^CREATE INDEX \S+ ON (ONLY )?public\.ai_usage_events\S* ', '') as def
+        from pg_index i
+        where i.indexrelid = to_regclass('public.ai_usage_events_created_at_id_idx')
+           or i.indexrelid in (select inhrelid from pg_inherits where inhparent = to_regclass('public.ai_usage_events_created_at_id_idx'))
+        SQL), 'def');
+
+    expect($definitions)->toHaveCount(aulIndex()['months'] + 1)
+        ->and(array_values(array_unique($definitions)))->toBe(['USING btree (created_at, id)']);
+});
+
+it('reads a page on the time index, backwards for the newest calls and forwards for the newer ones', function (): void {
+    $edge = aulEvent('2026-12-20 08:00+07');
+    aulEvent('2026-12-20 09:00+07');
+    $index = 'ai_usage_events_y2026m12_created_at_id_idx';
+
+    $first = aulPlan('null', 'false');
+    expect($first)->toHaveCount(1)->and($first[0])->toStartWith("Index Scan Backward {$index} ");
+    $older = aulPlan("'{$edge}'", 'false');
+    expect($older)->toHaveCount(1)->and($older[0])->toStartWith("Index Scan Backward {$index} ")->toContain('(ROW(created_at, id) < ROW(');
+    // turned round at the end: only the page itself is sorted
+    $newer = aulPlan("'{$edge}'", 'true');
+    expect($newer)->toHaveCount(2)->and($newer[0])->toBe('Sort')
+        ->and($newer[1])->toStartWith("Index Scan Forward {$index} ")->toContain('(ROW(created_at, id) > ROW(');
+});
+
+it('gives up on a lock after five seconds instead of making the websites wait, and can be run again', function (string $step): void {
+    $whole = aulIndex();
+    config(['database.connections.aul_request' => config('database.connections.pgsql_admin')]);
+    $request = DB::connection('aul_request');
+    if ($step !== 'down') {
+        aulMigrate(AUL_INDEX, 'down');
+    }
+    try {
+        if ($step === 'attach') {
+            DB::connection('pgsql_admin')->statement('create index ai_usage_events_y2026m12_created_at_id_idx on public.ai_usage_events_y2026m12 (created_at, id)');
+        }
+        // a request still open that has written to the log, or read it
+        $request->beginTransaction();
+        $request->statement($step === 'attach'
+            ? 'select count(*) from public.ai_usage_events_y2026m12'
+            : "insert into public.ai_usage_events (ulid, site_id, tenant_id, request_ulid, attempt, task, channel_id, status, created_at) values (repeat('A', 26), 1, 1, repeat('A', 26), 1, 'translate', 0, 'ok', '2026-12-20')");
+        $state = null;
+        $start = microtime(true);
+        try {
+            aulMigrate(AUL_INDEX, $step === 'down' ? 'down' : 'up');
+        } catch (QueryException $e) {
+            $state = $e->errorInfo[0] ?? null;
+        }
+        $waited = microtime(true) - $start;
+        $left = aulIndex()['valid'];
+    } finally {
+        $request->rollBack();
+        $request->disconnect();
+        aulMigrate(AUL_INDEX, 'up');
+    }
+
+    expect($state)->toBe('55P03')->and($waited)->toBeGreaterThan(4.5)->toBeLessThan(15.0)
+        // nothing half done is left in use: no index yet, one that waits for its last month, or the whole one
+        ->and($left)->toBe(['parent' => null, 'attach' => false, 'down' => true][$step])
+        ->and(aulIndex())->toBe($whole);
+})->with(['the table\'s index' => ['parent'], 'attaching a month\'s' => ['attach'], 'going back' => ['down']]);
