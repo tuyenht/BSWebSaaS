@@ -339,7 +339,7 @@ it('refuses a second draft while one is written, and starts over once it rests',
     apdWork();
     $seen = apdView($this->user);
     expect(apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief('Khác'), null))['message'])->toBe(__('entries.write_ai.err_changed'))
-        ->and(apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief('Khác'), null, $seen['ulid'], $seen['run'], $seen['status']))['draft'])->toMatchArray(['status' => 'outline_queued', 'rows' => [], 'words_charged' => 0])
+        ->and(apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief('Khác'), null, $seen))['draft'])->toMatchArray(['status' => 'outline_queued', 'rows' => [], 'words_charged' => 0])
         ->and(DB::connection('pgsql_admin')->table('ai_post_drafts')->count())->toBe(1);
 });
 
@@ -356,6 +356,23 @@ it('keeps and charges the row that was running when the person stopped, and noth
     expect(apdOn(fn (AiPostDrafts $d): array => $d->resume($this->user, $draft['ulid'], $view['run']))['ok'])->toBeTrue();
     apdWork();
     expect($this->writer->asked)->toBe(['outline', 'row 1', 'row 2', 'row 0', 'finish'])->and(apdView($this->user)['status'])->toBe('done');
+});
+
+it('starts over no draft that a paid row came back to after the stop the person saw', function (): void {
+    $draft = apdOutlined($this->user);
+    apdOn(fn (AiPostDrafts $d): array => $d->write($this->user, $draft['ulid'], $draft['run']));
+    $saw = null;
+    $this->writer->during = function () use ($draft, &$saw): void {
+        $saw = apdOn(fn (AiPostDrafts $d): array => $d->stop($this->user, $draft['ulid'], $draft['run'] + 1))['draft'];
+    };
+    apdWork();
+    $this->writer->during = null;
+    $now = apdView($this->user);
+    // the row was charged at the same run and status: only its words tell the two apart
+    expect($saw)->toMatchArray(['run' => $now['run'], 'status' => $now['status'], 'words_charged' => 120])->and($now['words_charged'])->toBe(300)
+        ->and(apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief('Khác'), null, $saw)))
+        ->toMatchArray(['ok' => false, 'message' => __('entries.write_ai.err_changed'), 'draft' => $now])
+        ->and(apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief('Khác'), null, $now))['ok'])->toBeTrue();
 });
 
 it('drops the text and charges nothing when the draft was cleared or continued during the call', function (string $then): void {
@@ -525,7 +542,7 @@ it('refuses the next step to a person whose platform role was taken away, in a w
 it('starts over no draft but the one the person saw', function (): void {
     $seen = apdOutlined($this->user);
     expect(apdOn(fn (AiPostDrafts $d): array => $d->discard($this->user, $seen['ulid'], $seen['run']))['ok'])->toBeTrue();
-    $start = fn (string $topic, ?array $saw): array => apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief($topic), null, $saw['ulid'] ?? null, $saw['run'] ?? null, $saw['status'] ?? null));
+    $start = fn (string $topic, ?array $saw): array => apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief($topic), null, $saw));
     // cleared in another tab, with nothing in its place
     expect($start('Của thẻ cũ', $seen))->toMatchArray(['ok' => false, 'message' => __('entries.write_ai.err_gone'), 'draft' => null])->and(apdRow())->toBeNull();
 
@@ -543,7 +560,7 @@ it('starts over no draft that went on behind a tab that still says it waits or f
     $now = apdView($this->user);
     $before = apdRow();
     // the outline came back without a new run: only the status tells the two apart
-    expect(apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief('Khác'), null, $now['ulid'], $now['run'], $shown)))
+    expect(apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief('Khác'), null, [...$now, 'status' => $shown])))
         ->toMatchArray(['ok' => false, 'message' => __('entries.write_ai.err_changed'), 'draft' => $now])
         ->and(apdRow())->toEqual($before)->and(apdWork())->toBe(0);
 })->with(['outline_queued', 'failed']);
@@ -770,7 +787,7 @@ it('answers a draft stored in an older shape as one to start again', function ()
     DB::connection('pgsql_admin')->table('ai_post_drafts')->update(['outline' => json_encode(['items' => []])]);
     expect(apdView($this->user))->toMatchArray(['status' => 'failed', 'message' => __('entries.write_ai.err_unreadable'), 'rows' => []])
         ->and(apdOn(fn (AiPostDrafts $d): array => $d->write($this->user, $draft['ulid'], $draft['run']))['message'])->toBe(__('entries.write_ai.err_unreadable'))
-        ->and(apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief(), null, $draft['ulid'], $draft['run'], 'failed'))['ok'])->toBeTrue();
+        ->and(apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief(), null, [...$draft, 'status' => 'failed']))['ok'])->toBeTrue();
     DB::connection('pgsql_admin')->table('ai_post_drafts')->update(['brief' => json_encode(['old' => 1])]);
     apdWork();
     expect(apdRow())->status->toBe('failed')->error_code->toBe('unreadable');

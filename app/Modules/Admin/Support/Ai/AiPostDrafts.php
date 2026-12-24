@@ -129,13 +129,14 @@ final readonly class AiPostDrafts
 
     /**
      * Start a draft: its outline is written first. It takes the place of the post's draft in that language:
-     * $ulid at $run with the status $shown, as the person saw it (all null: they saw none). Any other there,
-     * none any more, or one that went on meanwhile (written out behind a tab that still says it waits), and
-     * nothing starts.
+     * $saw, the view the person has before them (null: they saw none). Any other there, none any more, or one
+     * that went on meanwhile (written out behind a tab that still says it waits, or a row that came back after
+     * the stop), and nothing starts: words paid for are never cleared unseen.
      *
+     * @param  array{ulid: string, run: int, status: string, words_charged: int, ...}|null  $saw
      * @return Result
      */
-    public function start(User $user, PostBrief $brief, ?int $entryId, ?string $ulid = null, ?int $run = null, ?string $shown = null): array
+    public function start(User $user, PostBrief $brief, ?int $entryId, ?array $saw = null): array
     {
         $why = $this->refusal($user, $entryId);
         if ($why !== null) {
@@ -146,9 +147,9 @@ final readonly class AiPostDrafts
             return self::refuse(self::sentence('refused'), problem: $problem);
         }
 
-        return $this->alone($user, function () use ($user, $brief, $entryId, $ulid, $run, $shown): array {
+        return $this->alone($user, function () use ($user, $brief, $entryId, $saw): array {
             $draft = $this->find($user, $entryId, $brief->language, lock: true);
-            if ($draft?->ulid !== $ulid || $draft?->run !== $run || ($draft !== null && $this->view($draft)['status'] !== $shown)) {
+            if (self::state($draft === null ? null : $this->view($draft)) !== self::state($saw)) {
                 return $this->changed($draft);
             }
             if ($draft?->isBusy() === true || $this->writesAnother($user, $draft)) {
@@ -160,7 +161,7 @@ final readonly class AiPostDrafts
             }
             $draft ??= new AiPostDraft(['ulid' => Str::ulid()->toString(), 'site_id' => app(CurrentSite::class)->id(), 'user_id' => $user->id, 'entry_id' => $entryId, 'locale' => $brief->language]);
             $draft->put([
-                'status' => AiPostDraftStatus::OutlineQueued, 'run' => ($run ?? 0) + 1, 'step' => 'outline', 'step_started_at' => CarbonImmutable::now(),
+                'status' => AiPostDraftStatus::OutlineQueued, 'run' => ($saw['run'] ?? 0) + 1, 'step' => 'outline', 'step_started_at' => CarbonImmutable::now(),
                 'error_code' => null, 'words_charged' => 0, 'brief' => $brief->toStorage(), 'outline_written' => null, 'outline' => null, 'sections' => [], 'finish' => null,
             ]);
             WritePostStep::send($draft);
@@ -471,6 +472,17 @@ final readonly class AiPostDrafts
     private function ok(AiPostDraft $draft): array
     {
         return ['ok' => true, 'message' => '', 'problem' => null, 'draft' => $this->view($draft)];
+    }
+
+    /**
+     * What tells one state of a draft from the next: a step that comes back changes its status or its words.
+     *
+     * @param  array{ulid: string, run: int, status: string, words_charged: int, ...}|null  $view
+     * @return array{string, int, string, int}|null
+     */
+    private static function state(?array $view): ?array
+    {
+        return $view === null ? null : [$view['ulid'], $view['run'], $view['status'], $view['words_charged']];
     }
 
     /** @return Result */

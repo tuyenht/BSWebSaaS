@@ -130,11 +130,12 @@ final class PostText
      * A text with the dots of a website's name written «.», character for character: a browser reads the
      * full-width and ideographic ones as that. The ideographic ones also end a sentence, and a name may open
      * the next one («iOS。Android/Windows»): they are a dot only behind a plain letter or digit and right
-     * before one of DOTTED_ENDINGS, or behind «www». A website of any other ending written with one is not found.
+     * before one of DOTTED_ENDINGS, or between «www» and such a letter. A website of any other ending written
+     * with one is not found.
      */
     public static function dotted(string $text): string
     {
-        return preg_replace('/(?<=[\p{L}\d])\x{FF0E}(?=[\p{L}\d])|(?<=[A-Za-z\d])[\x{3002}\x{FF61}](?=(?:'.self::DOTTED_ENDINGS.')(?![\p{L}\d\-]))|(?i:(?<![\p{L}\d]www)(?<=www))[\x{3002}\x{FF61}](?=[\p{L}\d])/u', '.', $text) ?? $text;
+        return preg_replace('/(?<=[\p{L}\d])\x{FF0E}(?=[\p{L}\d])|(?<=[A-Za-z\d])[\x{3002}\x{FF61}](?=(?:'.self::DOTTED_ENDINGS.')(?![\p{L}\d\-]))|(?i:(?<![\p{L}\d]www)(?<=www))[\x{3002}\x{FF61}](?=[A-Za-z\d])/u', '.', $text) ?? $text;
     }
 
     /** Whether a text holds a web address that $given does not, or an address of any other kind. */
