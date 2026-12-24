@@ -47,6 +47,7 @@ use App\Modules\Admin\Livewire\Settings\Permalinks as PermalinkSettings;
 use App\Modules\Admin\Livewire\Settings\Redirects as RedirectSettings;
 use App\Modules\Admin\Livewire\Users\Index as MembersIndex;
 use App\Modules\Admin\Livewire\WorkflowSettings;
+use App\Modules\Admin\Support\Builder\BuilderClipboard;
 use App\Modules\Admin\Support\Mail\MailTemplateStore;
 use App\Modules\Admin\Support\PlatformPlans;
 use App\Modules\Admin\Support\PlatformSettings;
@@ -130,6 +131,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -364,6 +366,16 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
             file_put_contents($dir.'/editor-prose-empty.html', $empty);
         }
     }
+    // «Dán khối đã sao chép» (board 27): the same page while the member has a block copied (kept on the
+    // server), drawn with the builder open so each block's «Sao chép khối» is there too; builder-check
+    // presses them and drags rows on this screen
+    $this->actingAs($owner);
+    app(Tenancy::class)->enter(1, fn (): bool => app(BuilderClipboard::class)->putBlock(['type' => 'cta', 'props' => ['heading' => 'Liên hệ báo giá']], (string) __('entries.block.cta')));
+    app('livewire')->flushState();
+    $clipHtml = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$page->ulid.'/edit?builder=1')->assertOk()->getContent();
+    expect($clipHtml)->toContain('data-pb-paste', 'data-pb-copy="0"', 'x-sort:item="\'4\'"', 'data-drop="'.e(__('entries.pb.drop_here')).'"');
+    file_put_contents($dir.'/editor-clip.html', $clipHtml);
+    app(Tenancy::class)->enter(1, fn (): bool => Cache::forget((string) app(BuilderClipboard::class)->key(BuilderClipboard::BLOCK)));
     // «Mẫu trang dựng sẵn» (board 27): the template dialog is drawn while the builder is open; its markup,
     // taken from the open builder, goes into the editor screen so axe reads the dialog on its own.
     app('livewire')->flushState();
@@ -371,15 +383,19 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     // the same page with the builder open: «Soạn thảo»'s cards are drawn only then (scripts: browser checks)
     file_put_contents($dir.'/editor-prose.html', $open);
     $openDoc = HTMLDocument::createFromString($open, LIBXML_NOERROR);
+    // the paths the repeated icons of that answer point at (CompactListHtml) go with each part taken from it
+    preg_match_all('/<svg\b[^>]*wire:key="lmi-[^"]*"[^>]*>.*?<\/svg>/s', (string) $open, $iconPaths);
+    $iconPaths = implode('', $iconPaths[0]);
+    expect($iconPaths)->toContain('id="lmi-');
     $picker = $openDoc->querySelector('[data-tpl-picker]');
     expect($picker)->not->toBeNull()
         ->and($html)->toContain('data-tpl-open');
-    file_put_contents($dir.'/editor-templates.html', str_replace('</body>', $openDoc->saveHtml($picker).'</body>', $html));
+    file_put_contents($dir.'/editor-templates.html', str_replace('</body>', $openDoc->saveHtml($picker).$iconPaths.'</body>', $html));
     // «Chọn khối để chèn» (board 27), opened from the frame's «Chèn khối vào đây»: the same way.
     $insert = $openDoc->querySelector('[data-ins-picker]');
     expect($insert)->not->toBeNull()
         ->and($openDoc->saveHtml($insert))->toContain('data-ins-type="hero"', 'data-ins-preset=', e(__('entries.ins.ready')));
-    file_put_contents($dir.'/editor-insert.html', str_replace('</body>', $openDoc->saveHtml($insert).'</body>', $html));
+    file_put_contents($dir.'/editor-insert.html', str_replace('</body>', $openDoc->saveHtml($insert).$iconPaths.'</body>', $html));
     // «Kiểm tra trước khi đăng» atop «Bố cục» (board 27): drawn while the builder is open, in a pane its own
     // script shows; the same way, so axe reads its items and the count on the tab.
     $preflight = $openDoc->querySelector('.pb-pf');
@@ -387,7 +403,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($preflight)->not->toBeNull()
         ->and($badge)->not->toBeNull()
         ->and($openDoc->saveHtml($preflight))->toContain('data-pf-item=');
-    file_put_contents($dir.'/editor-preflight.html', str_replace('</body>', '<div class="w-[340px] p-3">'.$openDoc->saveHtml($preflight).'<p>'.$openDoc->saveHtml($badge).'</p></div></body>', $html));
+    file_put_contents($dir.'/editor-preflight.html', str_replace('</body>', '<div class="w-[340px] p-3">'.$openDoc->saveHtml($preflight).'<p>'.$openDoc->saveHtml($badge).'</p></div>'.$iconPaths.'</body>', $html));
 
     // Khách liên hệ: the inbox and one quote lead, whose answers sit under the form's labels and
     // whose ticked consent box shows the sentence stored with the lead.
