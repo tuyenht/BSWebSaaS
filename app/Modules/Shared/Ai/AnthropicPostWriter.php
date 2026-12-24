@@ -138,7 +138,13 @@ final readonly class AnthropicPostWriter implements PostWriter
 
                 break;
             }
-            $reading = $read($answer);
+            try {
+                $reading = $read($answer);
+            } catch (Throwable $e) { // an answer that cannot be read through is not passed on
+                Log::warning('AI post writing not read', ['step' => $step->value, 'call' => $call, 'error' => $e::class, 'message' => mb_substr($e->getMessage(), 0, 300)]);
+
+                break;
+            }
             Log::info('AI post writing checked', ['task' => 'write_post', 'step' => $step->value, 'call' => $call, 'problems' => count($reading->problems), 'figures' => count($reading->figures)]);
             if ($reading->value !== null) {
                 return $reading->value;

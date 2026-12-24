@@ -461,14 +461,14 @@ trait WithMediaDetailDrawer
         abort_unless(Gate::allows('media.upload'), 403);
     }
 
-    private function aiFormTexts(string $item): ?MediaAiTexts
+    private function aiFormTexts(mixed $item): MediaAiTexts|string
     {
-        $open = $item !== '' && $item === $this->pickerDetailUlid
+        $open = is_string($item) && $item !== '' && $item === $this->pickerDetailUlid
             && Media::query()->where('ulid', $item)->where('mime', 'like', 'image/%')->exists();
 
         return $open
             ? new MediaAiTexts($item, app(SiteLocale::class)->default(), ['alt' => $this->detailAlt, 'title' => $this->detailTitle], $this->detailBase)
-            : null;
+            : Cast::string(__('admin.ai_form.gone'));
     }
 
     /** @param  array<string, string>  $texts */

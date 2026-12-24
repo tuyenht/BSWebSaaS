@@ -12,6 +12,7 @@ use App\Modules\Admin\Console\NotifyStorageNearLimit;
 use App\Modules\Admin\Console\PruneAiUsage;
 use App\Modules\Admin\Console\PruneEmailChangeReversals;
 use App\Modules\Admin\Console\PruneMailLogs;
+use App\Modules\Admin\Console\PurgeAiPostDrafts;
 use App\Modules\Admin\Console\PurgeTemporaryUploads;
 use App\Modules\Admin\Console\ReconcileBlockUsage;
 use App\Modules\Admin\Console\ReconcileContentUsage;
@@ -33,6 +34,7 @@ use App\Modules\Admin\Http\Middleware\ResumePausedSite;
 use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
 use App\Modules\Admin\Listeners\EndOlderSessionsOfNewStaff;
 use App\Modules\Admin\Listeners\EndRemovedStaffSessions;
+use App\Modules\Admin\Listeners\MailPausedSiteOwners;
 use App\Modules\Admin\Listeners\NoteAutomaticPrimaryDomain;
 use App\Modules\Admin\Listeners\RecordTenantMail;
 use App\Modules\Admin\Listeners\ReserveMailQuota;
@@ -115,6 +117,7 @@ use App\Modules\Admin\Support\SupportAccess;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Admin\Theme\AdminBrandColor;
 use App\Modules\Admin\Theme\AdminChromeResolver;
+use App\Modules\Billing\Events\IdleSitesPaused;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Forms\Events\LeadReceived;
 use App\Modules\Identity\Models\User;
@@ -219,7 +222,7 @@ final class AdminServiceProvider extends ServiceProvider
         View::addNamespace('admin', $this->app->basePath('app/Modules/Admin/resources/views'));
 
         if ($this->app->runningInConsole()) {
-            $this->commands([CheckSocialApps::class, FillPdfPages::class, GiveAccountAddress::class, MediaRefsById::class, ReconcileBlockUsage::class, ReconcileContentUsage::class, RecoverSiteOwnerCommand::class, RekeySiteMedia::class, EnsureMailMonths::class, PruneMailLogs::class, EnsureAiUsageMonths::class, PruneAiUsage::class, PruneEmailChangeReversals::class, PurgeTemporaryUploads::class, SetWritingGuide::class, SliderSlideButtons::class, NotifyStorageNearLimit::class]);
+            $this->commands([CheckSocialApps::class, FillPdfPages::class, GiveAccountAddress::class, MediaRefsById::class, ReconcileBlockUsage::class, ReconcileContentUsage::class, RecoverSiteOwnerCommand::class, RekeySiteMedia::class, EnsureMailMonths::class, PruneMailLogs::class, EnsureAiUsageMonths::class, PruneAiUsage::class, PurgeAiPostDrafts::class, PruneEmailChangeReversals::class, PurgeTemporaryUploads::class, SetWritingGuide::class, SliderSlideButtons::class, NotifyStorageNearLimit::class]);
         }
 
         // Meta's data-deletion callback and its status page: per IP, a burst Meta never needs.
@@ -444,6 +447,7 @@ final class AdminServiceProvider extends ServiceProvider
         Event::listen(DomainMadePrimary::class, NoteAutomaticPrimaryDomain::class);
         // A visitor's form reached the website: their «Xác nhận đã nhận liên hệ» mail (template `contact`).
         Event::listen(LeadReceived::class, SendLeadAcknowledgement::class);
+        Event::listen(IdleSitesPaused::class, MailPausedSiteOwners::class);
 
         // When and on which host each session signed in: an ended session the index may have forgotten is
         // told apart by the time, and a session holds on its own host only (SessionHost).

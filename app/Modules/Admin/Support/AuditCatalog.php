@@ -26,7 +26,7 @@ final class AuditCatalog
             'auth.password.reset', 'auth.password.forgot_throttled', 'auth.password.reset_send_failed',
             'auth.password.changed', 'auth.session.signed_out', 'auth.2fa.enabled', 'auth.2fa.disabled', 'auth.2fa.recovery_regenerated', 'auth.2fa.moved', 'auth.2fa.locked', 'auth.passkey.added', 'auth.passkey.renamed', 'auth.passkey.removed', 'auth.social.linked', 'auth.social.notice_failed', 'auth.social.unlinked', 'auth.social.facebook_deletion',
             'identity.email.changed', 'identity.email.change_locked', 'identity.email.code_throttled', 'identity.email.code_send_failed',
-            'identity.email.notice_failed', 'identity.email.reversed', 'identity.email.given_back', 'signup.code.send_failed',
+            'identity.email.notice_failed', 'identity.email.reversed', 'identity.email.given_back', 'signup.code.send_failed', 'signup.account.returned',
         ],
         'members' => [
             'rbac.role.assigned', 'rbac.role.revoked', 'rbac.role.created', 'rbac.role.updated', 'rbac.role.deleted', 'rbac.role.restored', 'rbac.role.purged',
@@ -261,6 +261,7 @@ final class AuditCatalog
         'identity.email.reversed',
         'identity.email.given_back',
         'signup.code.send_failed',
+        'signup.account.returned',
         'rbac.invitation.send_failed',
         'forms.lead_files.swept',
         'forms.lead_files.reconciled',
@@ -297,7 +298,7 @@ final class AuditCatalog
         'billing.discount.cancelled', 'billing.discount.scheduled',
         'billing.invoice.adjustment_requested', 'billing.invoice.buyer_corrected', 'billing.invoice.buyer_unreadable', 'billing.invoice.corrected', 'billing.invoice.failed', 'billing.invoice.issued', 'billing.invoice.lookup_filled', 'billing.invoice.replacement_requested', 'billing.invoice.requested', 'billing.invoice.retried', 'billing.invoice.withdrawn',
         'billing.item.created', 'billing.item.text_approved', 'billing.item.text_saved', 'billing.item.updated', 'billing.plan.composition_saved', 'billing.price.cancelled', 'billing.price.scheduled', 'billing.price_tiers.filled', 'billing.site.back_to_customer_plan', 'billing.site.values_kept',
-        'billing.promotion.account_removed', 'billing.promotion.accounts_added', 'billing.promotion.approved', 'billing.promotion.created', 'billing.promotion.rejected', 'billing.promotion.stopped', 'billing.promotion.submitted', 'billing.promotion.updated',
+        'billing.promotion.account_removed', 'billing.promotion.accounts_added', 'billing.promotion.approved', 'billing.promotion.created', 'billing.promotion.recounted', 'billing.promotion.rejected', 'billing.promotion.stopped', 'billing.promotion.submitted', 'billing.promotion.taken_back', 'billing.promotion.updated',
         'billing.subscription.cancel_at_period_end', 'billing.subscription.changed', 'billing.subscription.changed_now', 'billing.subscription.end_promised', 'billing.subscription.end_withdrawn', 'billing.subscription.ended', 'billing.subscription.expired', 'billing.subscription.expired_unpaid', 'billing.subscription.next_set', 'billing.subscription.past_due', 'billing.subscription.renewal_paid', 'billing.subscription.renewed', 'billing.transfer_account.set',
     ];
 

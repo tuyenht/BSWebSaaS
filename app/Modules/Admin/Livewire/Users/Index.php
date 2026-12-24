@@ -33,6 +33,7 @@ use App\Modules\Rbac\Models\Invitation;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Support\IssuedInvitation;
 use App\Modules\Rbac\Support\MembershipLock;
+use App\Modules\Rbac\Support\PlatformStaffRoster;
 use App\Modules\Rbac\Support\RoleHierarchyGuard;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
@@ -379,16 +380,22 @@ final class Index extends Component
             }
         }
 
-        $before = Cast::strings($target->roles()->pluck('name')->all());
-        $after = Cast::strings($roles->pluck('name')->all());
-        $rolesChanged = array_diff($before, $after) !== [] || array_diff($after, $before) !== [];
         // a refusal because they left the website meanwhile is closed by render() with «Tải lại»
-        $refused = $this->applyRolesAndScopes($target, $roles, $changes);
+        $before = [];
+        $refused = $this->applyRolesAndScopes($target, $roles, $changes, $before);
         if ($refused !== null) {
+            if ($this->raisedMeanwhile($target)) {
+                $this->closePanel();
+                $this->say(__('admin.members.cannot_touch'), 'error');
+
+                return;
+            }
             $this->panelError = $refused;
 
             return;
         }
+        $after = Cast::strings($roles->pluck('name')->all());
+        $rolesChanged = array_diff($before, $after) !== [] || array_diff($after, $before) !== [];
 
         $this->closePanel();
         $said = $this->scopeSaidLines($target, $changes);
@@ -424,10 +431,17 @@ final class Index extends Component
         if ($undo === null || $this->refusedLocked()) {
             return;
         }
-        $target = $this->siteMember(Cast::string($undo['ulid'] ?? ''));
+        $ulid = Cast::string($undo['ulid'] ?? '');
+        $target = $this->siteMember($ulid);
         $roles = $this->siteRoles(Cast::strings(Cast::arr($undo['roles'] ?? [])));
         if (! $target instanceof User || ! $this->touchable($target) || $roles->isEmpty() || ! $this->applyRoles($target, $roles)) {
-            $this->say(__('admin.members.undo_failed'), 'error');
+            // someone removed from the website, before or while this was saved, has no roles to open again
+            if (! $target instanceof User || ! $this->siteMember($ulid) instanceof User) {
+                $this->say(__('admin.member_not_found'), 'error', reload: true);
+
+                return;
+            }
+            $this->say(__($this->raisedMeanwhile($target) ? 'admin.members.cannot_touch' : 'admin.members.undo_failed'), 'error');
 
             return;
         }
@@ -494,13 +508,7 @@ final class Index extends Component
 
         try {
             // a role above the actor (which cannot be stripped) rolls the whole removal back
-            DB::transaction(function () use ($actor, $target): void {
-                foreach ($target->roles()->get() as $role) {
-                    if ($role instanceof Role) {
-                        app(RevokeRole::class)->handle($actor, $target, $role);
-                    }
-                }
-            });
+            DB::transaction(fn () => $this->takeEveryRole($actor, $target));
         } catch (AuthorizationException) {
             $this->say($this->lockReason() ?? __('admin.member_remove_denied'), 'error');
 
@@ -1053,9 +1061,10 @@ final class Index extends Component
     private function applyRoles(User $target, Collection $roles): bool
     {
         $actor = $this->actor();
+        $ceiling = app(RoleHierarchyGuard::class)->levelCeiling($actor);
         try {
-            DB::transaction(function () use ($actor, $target, $roles): void {
-                $this->giveRoles($target, $roles);
+            DB::transaction(function () use ($actor, $target, $roles, $ceiling): void {
+                $this->giveRoles($target, $roles, $ceiling);
                 app(SetMemberCategoryScopes::class)->assertNoneLeftOpen($actor, $target, array_values($roles->all()));
             });
         } catch (AuthorizationException) {
@@ -1066,7 +1075,7 @@ final class Index extends Component
 
             return false;
         } catch (CategoryScopeRejectedException) {
-            return false;   // a limited actor would leave the member working in every category
+            return false;   // they left the website, or a limited actor would leave them working in every category
         }
 
         return true;
@@ -1079,20 +1088,22 @@ final class Index extends Component
      *
      * @param  Collection<int, Role>  $roles
      * @param  array<string, list<int>>  $changes  the new limits by axis ([] = every category of it)
+     * @param  list<string>  $before  set to the names of the roles this change replaced
      * @return string|null why nothing was saved, or null when it was
      */
-    private function applyRolesAndScopes(User $target, Collection $roles, array $changes): ?string
+    private function applyRolesAndScopes(User $target, Collection $roles, array $changes, array &$before): ?string
     {
         $actor = $this->actor();
+        $ceiling = app(RoleHierarchyGuard::class)->levelCeiling($actor);
         try {
-            DB::transaction(function () use ($actor, $target, $roles, $changes): void {
+            DB::transaction(function () use ($actor, $target, $roles, $changes, $ceiling, &$before): void {
                 if ($changes !== []) {
                     // the category tree before the member's lock (giveRoles), in the order the
                     // category actions and SetMemberCategoryScopes take them: no deadlock with a
                     // category being deleted
                     TaxonomyTree::lock(app(CurrentSite::class)->id());
                 }
-                $this->giveRoles($target, $roles);
+                $before = $this->giveRoles($target, $roles, $ceiling);
                 foreach ($changes as $axis => $ids) {
                     app(SetMemberCategoryScopes::class)->handle($actor, $target, $ids, $axis);
                 }
@@ -1123,15 +1134,28 @@ final class Index extends Component
 
     /**
      * Grant $target the roles of $roles they lack, then revoke the others (the caller holds the transaction).
+     * The roles held are read once the person is locked: a change someone else is saving is waited for, then seen.
+     * Someone removed from the website meanwhile stays removed: only an invitation brings a person in. Someone
+     * raised to the actor's own level meanwhile is no longer theirs to change.
      *
      * @param  Collection<int, Role>  $roles
+     * @param  int  $ceiling  the level every role of $target must stay below (levelCeiling() of the actor)
+     * @return list<string> the names of the roles they held until now
      *
-     * @throws AuthorizationException a step the actor may not take
+     * @throws AuthorizationException a person or a step out of the actor's reach
+     * @throws CategoryScopeRejectedException not_member: they hold no role on the website any more
      */
-    private function giveRoles(User $target, Collection $roles): void
+    private function giveRoles(User $target, Collection $roles, int $ceiling): array
     {
         $actor = $this->actor();
+        app(PlatformStaffRoster::class)->lockPerson($target);
         $held = $target->roles()->get();
+        if ($held->isEmpty()) {
+            throw new CategoryScopeRejectedException('not_member');
+        }
+        if (Cast::int($held->max('level')) >= $ceiling) {
+            throw new AuthorizationException;
+        }
         $wanted = $roles->pluck('id')->all();
         $changed = false;
         foreach ($roles as $role) {
@@ -1155,6 +1179,8 @@ final class Index extends Component
                 'roles' => $roles->sortByDesc('level')->map(fn (Role $role): array => ['name' => $role->name, 'system' => (bool) $role->is_system])->values()->all(),
             ]));
         }
+
+        return Cast::strings($held->pluck('name')->all());
     }
 
     /** The site's name for the invitation mail (its host when it has none). */
@@ -1169,6 +1195,12 @@ final class Index extends Component
     private function siteFull(): bool
     {
         return app(InviteMember::class)->sentToday(app(CurrentSite::class)->id()) >= InviteMember::DAILY_LIMIT;
+    }
+
+    /** After a refusal: $target is out of the actor's reach by now, and nothing else (a website closed for changes) refused it. */
+    private function raisedMeanwhile(User $target): bool
+    {
+        return $this->lockReason() === null && ! $this->touchable($target);
     }
 
     /** Whether the actor may change $target at all: not themselves, and every role strictly below their own level. */

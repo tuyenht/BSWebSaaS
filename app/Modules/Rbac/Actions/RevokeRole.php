@@ -10,6 +10,7 @@ use App\Modules\Rbac\Events\SiteMembershipChanged;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\MembershipLock;
+use App\Modules\Rbac\Support\PlatformStaffRoster;
 use App\Modules\Rbac\Support\RoleHierarchyGuard;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -24,10 +25,17 @@ use Illuminate\Support\Facades\DB;
  *
  * Announces SiteMembershipChanged in the same transaction, so per-member settings of the site
  * follow (e.g. the member's last role going takes their category limits with it).
+ *
+ * Locks in the order of PlatformStaffRoster::lockPerson: the person, their role row, then (a listener
+ * of the event) their category limits. Two people changing one member's roles at the same moment take
+ * turns instead of each waiting on what the other holds.
  */
 final readonly class RevokeRole
 {
-    public function __construct(private RoleHierarchyGuard $guard) {}
+    public function __construct(
+        private RoleHierarchyGuard $guard,
+        private PlatformStaffRoster $roster,
+    ) {}
 
     /** @throws AuthorizationException a platform role, or a role $actor may not take */
     public function handle(User $actor, User $target, Role $role): void
@@ -40,6 +48,7 @@ final readonly class RevokeRole
         $this->guard->assertCanGrant($actor, $role);
 
         DB::transaction(function () use ($target, $role, $siteId): void {
+            $this->roster->lockPerson($target);   // before the role row, as AssignRole does
             $target->removeRole($role);
 
             Audit::record('rbac.role.revoked', [

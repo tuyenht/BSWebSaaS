@@ -6,9 +6,11 @@ namespace App\Modules\Storefront\Support;
 
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductTranslation;
+use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Catalog\Support\ContactPageSetting;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Support\ReusableBlockExpander;
+use App\Modules\Storefront\Http\Controllers\RecordPageView;
 use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Theme\Rendering\PageRenderer;
 use App\Modules\Theme\Theming\StorefrontSettings;
@@ -69,14 +71,14 @@ final readonly class ProductPage
     }
 
     /**
-     * Draw the product's page. Brochure mode: the page tells search engines what the product is
-     * (canonical, share tags, Product JSON-LD with no offers: this catalog sells nothing online),
+     * Draw the product's page. It tells search engines what the product is (canonical, share tags,
+     * Product JSON-LD; an offer only for a price the page itself shows, CatalogMode::offer),
      * handed to the Theme as primitives, with the main category's name, the summary, the contact
      * box's links and the other products of the same category.
      *
      * A preview prints none of what tells search engines or link previews about a page (no
-     * canonical, no JSON-LD, no share tags), asks not to be indexed, and says on the page that it is
-     * a preview.
+     * canonical, no JSON-LD, no share tags), asks not to be indexed, counts no view, and says on the
+     * page that it is a preview. The public page names where its view is counted (sf-view.js).
      *
      * @param  string  $path  the product's unprefixed address in $locale
      * @param  array<string, mixed>  $chrome  page chrome (PageChrome)
@@ -93,6 +95,7 @@ final readonly class ProductPage
         } else {
             $extra['canonical'] = $canonical;
             $extra['ogType'] = 'product';
+            $extra['viewBeacon'] = RecordPageView::PATH;
         }
         $category = $product->primaryCategory();
         $extra['breadcrumb'] = [
@@ -108,11 +111,15 @@ final readonly class ProductPage
         }
         // The thumbnails work as plain links; the switcher script only swaps them in place.
         $extra['galleryScript'] = count($images) > 1;
+        $mode = app(CatalogMode::class);
+        $offer = $mode->offer($product);
         $extra['product'] = [
             'group' => $category?->translationFor($locale)->name ?? '',
             'summary' => trim((string) $translation->summary),
             'featured' => $product->is_featured,
             'bestseller' => $product->is_bestseller,
+            'offer' => $offer,
+            'quoteLabel' => $mode->contactLabel($locale),
             // the header has already looked it up on a website with no menu
             'quote' => ($chrome['headerQuote'] ?? $this->products->quoteLink($locale, ContactPageSetting::ulid($this->settings->get(ContactPageSetting::GROUP, ContactPageSetting::KEY)))) ?: null,
             'contact' => ProductDetail::contact(is_array($chrome['brand'] ?? null) ? $chrome['brand'] : null),
@@ -123,7 +130,7 @@ final readonly class ProductPage
         $extra['slotContext'] = $this->slots->context($extra['slotBlocks'], $category, $locale, is_array($chrome['brand'] ?? null) ? $chrome['brand'] : null);
 
         if (! $preview) {
-            // Product JSON-LD (brochure mode: no offers/price — this catalog sells nothing online).
+            // Product JSON-LD: price and availability only when the page shows them.
             // Description must be plain text, so the sanitized HTML body is stripped; the dedicated
             // SEO description wins when the editor wrote one.
             $ldDescription = ! empty($translation->seo_description)
@@ -138,6 +145,17 @@ final readonly class ProductPage
                 'url' => $canonical,
                 'category' => ($categoryName = $category?->translationFor($locale)->name ?? '') !== '' ? $categoryName : null,
                 'additionalProperty' => ProductSpecs::properties((string) $translation->description) ?: null,
+                'offers' => $offer !== null && $offer['amount'] !== null ? array_filter([
+                    '@type' => 'Offer',
+                    'url' => $canonical,
+                    'price' => $offer['amount'],
+                    'priceCurrency' => 'VND',
+                    'availability' => match ($offer['state']) {
+                        'in' => 'https://schema.org/InStock',
+                        'out' => 'https://schema.org/OutOfStock',
+                        default => null,
+                    },
+                ], static fn (mixed $value): bool => $value !== null) : null,
                 'brand' => ($brandName = data_get($chrome, 'brand.name')) !== null && $brandName !== ''
                     ? ['@type' => 'Brand', 'name' => $brandName]
                     : null,

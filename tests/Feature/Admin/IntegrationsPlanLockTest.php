@@ -42,9 +42,10 @@ const IPL_GA4 = 'G-8XY2AVML7Q';
  * The statements opening the screen runs, the plan's answer among them, website 2's tools saved, the
  * cookie notice panel's own among them (its version, its notices, the Home page its preview opens). Two of
  * them read the website's main address for a saved pixel: a browser's request already names it, this
- * component test has no request host.
+ * component test has no request host. With a measuring or advertising tool on, one more looks for the
+ * privacy page it may have to correct.
  */
-const IPL_PAGE_QUERIES = 23;
+const IPL_PAGE_QUERIES = 24;
 
 beforeEach(function (): void {
     truncateRbac();

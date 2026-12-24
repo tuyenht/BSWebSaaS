@@ -104,7 +104,7 @@ return [
     // AI_WRITE_POST_TIMEOUT, AI_WRITE_POST_BUDGET, AI_WRITE_POST_REPAIR, AI_WRITE_POST_MAX_TOKENS,
     // AI_WRITE_POST_CONCURRENT, AI_WRITE_POST_PLATFORM.
     'write_post' => [
-        'enabled' => (bool) env('AI_WRITE_POST_ENABLED', false),
+        'enabled' => filter_var(env('AI_WRITE_POST_ENABLED', false), FILTER_VALIDATE_BOOL),
         'provider' => env('AI_WRITE_POST_PROVIDER', 'anthropic'),
         'model' => env('AI_WRITE_POST_MODEL', 'claude-sonnet-5-5'),
 
@@ -115,7 +115,7 @@ return [
         // timeout has to be longer than the first.
         'timeout' => (int) env('AI_WRITE_POST_TIMEOUT', 90),
         'budget' => (int) env('AI_WRITE_POST_BUDGET', 150),
-        'repair' => (bool) env('AI_WRITE_POST_REPAIR', true),
+        'repair' => filter_var(env('AI_WRITE_POST_REPAIR', true), FILTER_VALIDATE_BOOL),
 
         // The most tokens one answer may take. The longest row is 1,200 words, at most twice that is
         // accepted, and a Vietnamese word is 2 to 3 tokens; the rest is room for the answer's JSON.
@@ -125,6 +125,12 @@ return [
         // other, so one per website; two for the platform, so one website's long post never stops another's.
         'concurrent' => (int) env('AI_WRITE_POST_CONCURRENT', 1),
         'platform' => (int) env('AI_WRITE_POST_PLATFORM', 2),
+
+        // What a post costs in AI words. A written row: its words times `words_per_word`, held before the call as
+        // the words planned and never charged more than was held; the outline: `outline_words`, whatever its
+        // length. The titles and the excerpt cost nothing.
+        'words_per_word' => 6,
+        'outline_words' => 120,
 
         // The most characters (and entries) of what is sent (Shared\Ai\Writing\PostBriefLimits). Over a
         // limit is refused with the field and the number, never shortened.
