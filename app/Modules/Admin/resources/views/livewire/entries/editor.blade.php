@@ -893,7 +893,8 @@
         <x-bs-admin::preview-dialog :url="$frame['preview']['url']" :unit="$unit" />
     @endif
 
-    @if ($showBuilder)
+    {{-- not in a section the plan does not give: the browser opens what is drawn here at ?builder=1 on its own --}}
+    @if ($showBuilder && $closed === null)
         @assets
             @vite('resources/css/admin-builder.css')
         @endassets

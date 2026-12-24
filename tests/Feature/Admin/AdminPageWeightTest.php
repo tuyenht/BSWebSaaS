@@ -79,8 +79,8 @@ it('keeps the post editor within its page weight', function (): void {
         // to the website's size and the «Theo máy» tile (5.3 KB)
         // and the support desk's channels at the end of «Hướng dẫn», on every screen that has one (1.3 KB)
         // 331.1 KB before «… đang sửa bài này» (board 07) on a saved post: its strip and the sentences its script says (1.7 KB)
-        // at most 333.3 KB before the read-only form of a section the plan does not give (its three fieldsets and what the bar
-        // reads) met the page builder of board 27 (its main button and size line): 333.6 KB with both
+        // at most 333.3 KB before the read-only form of a section the plan does not give (three fieldsets) met the
+        // shared dialogs that let go of the page's scroll when they leave: 333.6 KB with both
         ->and($weight['kb'])->toBeLessThanOrEqual(333.8)
         // 1,367 elements before «Đang mở trang…» (board 01), on every admin page: the status line, the bar and
         // the layer with its ring, mark and three lines (9 elements, none per row); 1,396 since the repeated

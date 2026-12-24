@@ -1070,12 +1070,17 @@ describe('the posts screens over a section the plan does not give', function ():
 
     it('open in the form to read, never in the builder', function (): void {
         $open = fn (Entry $post) => pscIn(fn () => Livewire::withQueryParams(['builder' => '1'])->actingAs($this->member)->test(Editor::class, ['ulid' => $post->ulid]));
-        $shut = pscPost($this->news);
-        $free = pscPost($this->services);
+        [$shut, $free] = array_map(fn (Taxonomy $category): Entry => pscIn(function () use ($category): Entry {
+            $post = pscPost($category);
+            $post->translations()->firstOrFail()->update(['body' => ['blocks' => [['type' => 'hero', 'props' => ['title' => 'Chào mừng']]]]]);
 
-        $form = $open($shut)->assertSet('builderOpen', false);
+            return $post;
+        }), [$this->news, $this->services]);
+
+        // the browser opens whatever builder the page holds, so a closed section's page holds none
+        $form = $open($shut)->assertSet('builderOpen', false)->assertSet('prose', false)->assertDontSeeHtml('data-pb-host');
         pscIn(fn () => $form->call('openBuilder')->assertReturned(null)->assertSet('builderOpen', false));
-        $open($free)->assertSet('builderOpen', true);
+        $open($free)->assertSet('builderOpen', true)->assertSeeHtml('data-pb-host');
     });
 
     it('bring back from the Trash only what went there a moment ago', function (): void {
