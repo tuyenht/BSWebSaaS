@@ -47,11 +47,11 @@ final readonly class PageCap
      * Why one more page of kind $kind may not be written, or null when it fits. Takes EntryCap's lock on
      * a website with a limit, so call it before any other lock the write takes. A write that already holds
      * rows passes $wait false: it never waits (a writer holding the lock may be waiting for those rows),
-     * and is told to try again when another page is being made at that moment.
+     * and is told to try again when another page is being made at that moment. $planned: EntryCap::refusal().
      */
-    public function refusal(?PageKind $kind = null, bool $wait = true): ?string
+    public function refusal(?PageKind $kind = null, bool $wait = true, int $planned = 0): ?string
     {
-        return $this->say($this->fits($kind, $wait));
+        return $this->say($this->fits($kind, $wait, planned: $planned));
     }
 
     /** What a member reads for fits()'s answer; null when it fits. */
@@ -89,9 +89,10 @@ final readonly class PageCap
 
     /**
      * Whether one more page of kind $kind fits; null when that cannot be told now ($wait false, another page
-     * being made). $leaves: the legal text the website already holds that would be this page.
+     * being made). $leaves: the legal text the website already holds that would be this page. $planned: pages
+     * of no kind counted beside the stored ones.
      */
-    private function fits(?PageKind $kind, bool $wait, ?Entry $leaves = null): ?bool
+    private function fits(?PageKind $kind, bool $wait, ?Entry $leaves = null, int $planned = 0): ?bool
     {
         $max = $this->plan->pagesMax();
         if ($max === null) {
@@ -107,7 +108,7 @@ final readonly class PageCap
             return true;
         }
 
-        return max(0, $legal - self::LEGAL_FREE) + $other < $max;
+        return $planned + max(0, $legal - self::LEGAL_FREE) + $other < $max;
     }
 
     /**

@@ -11,6 +11,7 @@ use App\Modules\Identity\Actions\IdentityCheck;
 use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
+use App\Modules\Identity\Passwords\PasswordReplaced;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -98,6 +99,8 @@ final readonly class AccountPasskeys
      * one the caller began (the offer right after sign-in, or the account screen), and a challenge
      * of the other kind is refused. With no name, it is called after its provider, else after the
      * device the browser says it runs on.
+     *
+     * @throws PasswordReplaced the account no longer has the password $user was loaded with
      */
     public function add(User $user, string $response, ?string $name = null, bool $afterSignIn = false): ?Passkey
     {
@@ -187,6 +190,6 @@ final readonly class AccountPasskeys
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
             passkeyAdded: $added,
             host: $host,
-        ))->forCurrentSite());
+        ))->forCurrentSite()->locale(app()->getLocale()));
     }
 }

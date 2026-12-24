@@ -64,6 +64,18 @@ never the object's stored metadata; every other extension and every key whose fi
 with `_` (uploads in flight) is a 404. Responses carry `X-Content-Type-Options: nosniff` and a
 sandbox CSP; a PDF is `Content-Disposition: attachment`.
 
+**A new width** goes live here before the app asks for it, else every image asked at it is a 400:
+1. Add it to `ALLOWED_WIDTHS`, deploy, and check it on an image whose master is wider than it and is not an
+   AVIF: `curl -sI -H 'Accept: image/avif' "<image>?w=<width>"` must say 200 and `image/avif`.
+2. Only then add it to `config/media.php` (`widths`), and release the app.
+
+Each image then asked at the new width is one more unique transformation of the month's shared quota
+(step 4); past the quota that width answers the full master.
+
+**Taking a width out** goes the other way: out of the app first, released, and it stays in the Worker as
+long as a page kept by a browser, a search engine or Cloudflare may still ask for it. When in doubt leave
+it in: a width nobody asks for costs nothing.
+
 ### Old folders of a moved website (`vars.LEGACY_PREFIXES` in `wrangler.jsonc`)
 Files a website filed before website codes (`an-vinh/…`, `co-khi-chinh-xac-an-vinh/library/…`) are
 copied under its code by `media:rekey-site` (`{code}/{file}`, the file = the old key's last segment);
@@ -134,6 +146,10 @@ working.
 ```bash
 cd deploy/media-worker && wrangler rollback   # back to the previous Worker version; the host keeps answering
 ```
+Not past the deploy that added a width: the older Worker answers that width with a 400, and pages kept by a
+browser or by Cloudflare still ask for it even after the app stopped printing it. Deploy the older code
+with the width added to its list instead.
+
 Do not `wrangler delete`: the host is a placeholder record (step 2), so without the Worker it answers
 nothing. To give up the Worker altogether, first delete the `AAAA 100::` record, then re-attach the
 public custom domain (step 2 reversed), knowing that this makes every key of the bucket public,

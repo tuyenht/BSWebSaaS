@@ -155,6 +155,17 @@ it('names the staff member and the platform in the owner notice', function (): v
         ->toContain('Staff support')->toContain('Nền tảng X')->toContain('Sửa menu')->not->toContain(':platform');
 });
 
+it('stores no name for a staff member without one, so each reader reads the words in their own language', function (): void {
+    $owner = supportMember(1, 'owner');
+    $staff = platformStaff('support');
+    $staff->forceFill(['name' => ' '])->save();
+
+    enterSupport($this, supportToken($staff, supportMember(1, 'editor')))->assertStatus(303);
+
+    Notification::assertSentTo($owner, SupportSignInNotification::class,
+        fn (SupportSignInNotification $notice): bool => $notice->toSiteDatabase($owner)['data']['staff'] === '');
+});
+
 it('lets each link work once, within a minute, in the browser it was made for, on its own site', function (string $case): void {
     $owner = supportMember(1, 'owner');
     $staff = platformStaff('support');
@@ -587,7 +598,7 @@ it('switches only the session\'s language for support staff, never the member\'s
     $owner = supportMember(1, 'owner');
 
     enterSupport($this, supportToken(platformStaff('support'), $owner))->assertStatus(303);
-    $this->get('http://a.test/admin/locale?set=en')->assertRedirect();
+    $this->get('http://a.test/admin/locale?set=en', ['X-Livewire-Navigate' => '1'])->assertRedirect();
 
     expect($owner->fresh()->preferences['locale'] ?? null)->toBeNull()
         ->and(session('locale'))->toBe('en');

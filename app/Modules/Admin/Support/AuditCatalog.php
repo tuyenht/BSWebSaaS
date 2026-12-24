@@ -43,8 +43,8 @@ final class AuditCatalog
             'cms.content_block.deleted', 'forms.lead.erased', 'forms.leads.exported', 'forms.leads.export_finished',
             'forms.lead.trashed', 'forms.lead.restored', 'forms.leads.trash_purged',
             'forms.leads.retention_changed', 'forms.leads.retention_purged', 'forms.leads.spam_purged',
-            'forms.lead.file_downloaded', 'forms.lead_files.swept', 'forms.lead_files.reconciled',
-            'media.file.replaced',
+            'forms.lead.file_downloaded', 'forms.lead.file_deleted', 'forms.lead_files.swept', 'forms.lead_files.reconciled',
+            'media.file.replaced', 'import.run.finished',
             'forms.form.saved', 'forms.form.status', 'forms.form.deleted', 'forms.form.delete_failed',
             'cms.page.moved', 'content_pack.applied', 'content_pack.media_applied',
         ],
@@ -145,6 +145,7 @@ final class AuditCatalog
         'forms.leads.retention_purged' => [],
         'forms.leads.spam_purged' => [],
         'forms.lead.file_downloaded' => [],
+        'forms.lead.file_deleted' => [],
         'forms.form.saved' => [],
         'forms.form.status' => [],
         'forms.form.deleted' => [],
@@ -153,6 +154,7 @@ final class AuditCatalog
         'content_pack.applied' => [],
         'content_pack.media_applied' => [],
         'media.file.replaced' => ['name'],
+        'import.run.finished' => [],
         'cms.menu.saved' => ['name'],
         'cms.menu.assigned' => [],
         'cms.menu.followed' => [],
@@ -266,6 +268,7 @@ final class AuditCatalog
      * @var list<string>
      */
     public const array SITE_HIDDEN_UNNAMED = [
+        'identity.email.reversed',    // nobody can press the undo yet: its sentence comes with its page
         'tenancy.plan.discarded', 'platform.ai.writing_guide.set', 'platform.ai.writing_guide.cleared', 'content.entry_authors_filled', 'rbac.owner.recovered_notice_failed',
         'auth.2fa.disabled_notice_failed', 'auth.2fa.enabled_notice_failed', 'auth.2fa.moved_notice_failed', 'auth.2fa.passkey_added_notice_failed', 'auth.2fa.passkey_removed_notice_failed',
         'billing.account.created', 'billing.account.updated', 'billing.ai_costing.set', 'billing.attention_item.resolved', 'billing.catalog_defaults.filled', 'billing.cost.recorded',

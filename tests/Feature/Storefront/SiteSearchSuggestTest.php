@@ -277,6 +277,27 @@ it('keeps the same items out when the words are too common to gather and the new
         ->toContain('from products p where p.site_id = ? and p.status = \'published\'');
 });
 
+it('counts each word in the order of the word table’s key, the exact word and the prefix alike', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        sgPost('Khuôn mẫu');
+        sgProduct('Khuôn mẫu sp');
+    });
+    $sent = [];
+    DB::listen(function (QueryExecuted $query) use (&$sent): void {
+        $sent[] = $query->sql;
+    });
+
+    expect(array_column(sgGet('a.test', 'khuon ma')['items'], 'label'))->toEqualCanonicalizing(['Khuôn mẫu', 'Khuôn mẫu sp']);
+
+    // the suggestions' own counts and those of the number of results: every one asks for its key's order
+    $sql = implode("\n", $sent);
+    foreach (['entry_search_words' => 'entry_id', 'product_site_words' => 'product_id'] as $table => $item) {
+        $counts = substr_count($sql, "from (select 1 from {$table} where");
+        expect($counts)->toBeGreaterThanOrEqual(2)
+            ->and(preg_match_all("/from \(select 1 from {$table} where [^()]*order by word, {$item} limit \?\) as bounded/", $sql))->toBe($counts);
+    }
+});
+
 it('never shows one site’s items to another, even for the same words', function (): void {
     app(Tenancy::class)->enter(1, fn () => sgPost('Khuôn của A'));
     app(Tenancy::class)->enter(2, function (): void {
