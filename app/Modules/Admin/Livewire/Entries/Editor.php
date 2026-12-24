@@ -5452,7 +5452,7 @@ final class Editor extends Component
                     $this->slug = '';
                 }
                 $this->saveFailed = true;
-                $this->addError('slug', ScheduledSubPages::sentence($below));
+                $this->addError('slug', $below);
 
                 return null;
             }

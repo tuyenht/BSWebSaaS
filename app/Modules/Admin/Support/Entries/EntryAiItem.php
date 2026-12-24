@@ -143,7 +143,7 @@ final readonly class EntryAiItem implements AiTranslatable
             $below = app(ScheduledSubPages::class)->heldBy($entry, $this->actor, [$code => null]);
             if ($below !== null) {
                 // of several languages asked for at once, the one that is held is named: the others can be made alone
-                return (count($codes) > 1 ? LangBar::name($code).': ' : '').ScheduledSubPages::sentence($below);
+                return (count($codes) > 1 ? LangBar::name($code).': ' : '').$below;
             }
         }
 

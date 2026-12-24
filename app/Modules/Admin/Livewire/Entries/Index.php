@@ -1095,7 +1095,7 @@ final class Index extends Component
         // the page's link is part of the address the scheduled pages under it go live at
         $below = app(ScheduledSubPages::class)->heldBy($entry, $this->actingUser(), [$locale => $slug]);
         if ($below !== null) {
-            $this->fieldError(ScheduledSubPages::sentence($below));
+            $this->fieldError($below);
 
             return;
         }
@@ -1276,31 +1276,17 @@ final class Index extends Component
             return;
         }
 
-        $user = $this->actingUser();
-        $run = $this->runBulk(
-            'entries.bulk_restored',
-            'entries.bulk_skipped_trash',
-            fn (Entry $entry): bool => $this->whyNotRestore($entry, $user) === null,
-            function (Entry $entry): bool {
-                $this->authorize('restore', $entry);
-
-                return $entry->restore();
-            },
-            $ulids,
-            capped: false,
-            first: $this->lockPageTree(...),
-            waits: fn (array $rows): array => app(ScheduledSubPages::class)->trashedAbove($rows, $user),
-        );
+        $run = $this->runRestore($ulids);
         if ($run === null) {
             return;
         }
 
         $back = count($run['done']);
         $said = $back === 0 ? [] : [Cast::string(__('entries.undo_trash_done', ['count' => $back, 'noun' => __('entries.noun_'.$this->entryType)]))];
-        $why = [...array_keys($this->capWords), ...($run['held'] === null ? [] : [$this->heldSentence($run['held']['row'], self::HELD_BY_PARENT)])];
+        $why = [...array_keys($this->capWords), ...$run['why']];
         if ($why !== []) {
-            // a section the plan does not give takes no post back, a scheduled page waits for the page above
-            // it: why, after how many others came back
+            // a section the plan does not give takes no post back, a scheduled page waits for the page above it, a
+            // page for the scheduled one under it: why, after how many others came back
             $this->refuse(implode(' · ', [...$said, ...$why]));
 
             return;
@@ -1741,7 +1727,9 @@ final class Index extends Component
     /**
      * «Khôi phục» on a row. A scheduled page goes live by itself, so under a page still in the Trash (its
      * address would lack that page's link) it comes back only for a member who may publish it
-     * (ScheduledSubPages::trashedAbove); the parent first, or both ticked together, for everyone else.
+     * (ScheduledSubPages::trashedAbove); the parent first, or both ticked together, for everyone else. A page
+     * with a scheduled page out of the Trash under it would move that one's address: it comes back only for a
+     * member that page is not locked for (ScheduledSubPages::movedByRestore).
      */
     public function restore(string $ulid): void
     {
@@ -1755,8 +1743,9 @@ final class Index extends Component
             return;
         }
         // a page comes back under the site's page-tree lock, taken first as a move takes it, then read again
+        $why = '';
         try {
-            $outcome = DB::transaction(function () use ($entry): string {
+            $outcome = DB::transaction(function () use ($entry, &$why): string {
                 if ($entry->type === 'page') {
                     PageRules::lock(app(CurrentSite::class)->id());
                 }
@@ -1764,7 +1753,17 @@ final class Index extends Component
                 if ($trashed === null) {
                     return 'gone';
                 }
-                if (app(ScheduledSubPages::class)->trashedAbove([$trashed], $this->actingUser()) !== []) {
+                $rule = app(ScheduledSubPages::class);
+                $user = $this->actingUser();
+                if ($rule->trashedAbove([$trashed], $user) !== []) {
+                    $why = Cast::string(__(self::HELD_BY_PARENT));
+
+                    return 'held';
+                }
+                $moved = $rule->movedByRestore([$trashed], $user);
+                if ($moved !== []) {
+                    $why = $this->heldOnRestore($moved);
+
                     return 'held';
                 }
 
@@ -1776,7 +1775,7 @@ final class Index extends Component
             return;
         }
         if ($outcome === 'held') {
-            $this->refuse(Cast::string(__(self::HELD_BY_PARENT)));
+            $this->refuse($why);
 
             return;
         }
@@ -1977,25 +1976,88 @@ final class Index extends Component
     /**
      * «Khôi phục (N)». A scheduled page this member may not publish comes back once every page above it is
      * out of the Trash, those ticked with it included: ticked alone it is skipped, and the message says why.
+     * So is a page that would move the address of a scheduled page under it (restore()).
      */
     public function bulkRestore(): void
     {
-        $user = $this->actingUser();
+        $run = $this->runRestore();
+        $this->reportBulk($run, 'entries.bulk_restored', 'entries.bulk_skipped_trash',
+            held: ($run['why'] ?? []) === [] ? null : implode(' ', $run['why']));
+    }
 
+    /**
+     * Bring rows back from the Trash, for «Khôi phục (N)» and «Hoàn tác»: runBulk(), with the rules of restore()
+     * asked for each locked chunk. What holds a page back stays as it is through the run
+     * (ScheduledSubPages::movedByRestore), so the order of the rows changes nothing.
+     *
+     * @param  list<string>|null  $ulids  the rows «Hoàn tác» names, however many; the selection when null
+     * @return array{tally: array<string, int>, done: list<string>, held: array{row: int, for: int}|null, why: list<string>}|null as runBulk(), and why scheduled pages held rows back
+     */
+    private function runRestore(?array $ulids = null): ?array
+    {
+        $user = $this->actingUser();
+        /** @var array<int, non-empty-array<int, Entry>> $moved */
+        $moved = [];
         $run = $this->runBulk(
             'entries.bulk_restored',
             'entries.bulk_skipped_trash',
-            fn (Entry $entry): bool => $this->whyNotRestore($entry, $user) === null,
+            function (Entry $entry) use ($user, &$moved): bool {
+                return $this->whyNotRestore($entry, $user) === null && ! isset($moved[$entry->id]);
+            },
             function (Entry $entry): bool {
                 $this->authorize('restore', $entry);
 
                 return $entry->restore();
             },
+            $ulids,
+            capped: $ulids === null,
+            beforeChunk: function (array $rows) use ($user, &$moved): void {
+                $moved += $this->movedByRestore($rows, $user);
+            },
             first: $this->lockPageTree(...),
             waits: fn (array $rows): array => app(ScheduledSubPages::class)->trashedAbove($rows, $user),
         );
-        $this->reportBulk($run, 'entries.bulk_restored', 'entries.bulk_skipped_trash',
-            held: isset($run['held']) ? $this->heldSentence($run['held']['row'], self::HELD_BY_PARENT) : null);
+        if ($run === null) {
+            return null;
+        }
+        $why = $moved === [] ? [] : [$this->heldOnRestore($moved)];
+        // a page waiting for one of those is told nothing more: what holds that one is said
+        if ($run['held'] !== null && ! isset($moved[$run['held']['for']])) {
+            $why[] = $this->heldSentence($run['held']['row'], self::HELD_BY_PARENT);
+        }
+
+        return $run + ['why' => $why];
+    }
+
+    /**
+     * Of these rows, those this member could bring back but for the scheduled pages whose address that would
+     * change, each with those pages (ScheduledSubPages::movedByRestore).
+     *
+     * @param  iterable<Entry>  $rows
+     * @return array<int, non-empty-array<int, Entry>>
+     */
+    private function movedByRestore(iterable $rows, User $user): array
+    {
+        $back = [];
+        foreach ($rows as $row) {
+            if ($row->type === 'page' && $this->whyNotRestore($row, $user) === null) {
+                $back[] = $row;
+            }
+        }
+
+        return app(ScheduledSubPages::class)->movedByRestore($back, $user);
+    }
+
+    /**
+     * Why a page stays in the Trash: the scheduled page under the first of these.
+     *
+     * @param  non-empty-array<int, non-empty-array<int, Entry>>  $moved
+     */
+    private function heldOnRestore(array $moved): string
+    {
+        $id = array_key_first($moved);
+
+        return app(ScheduledSubPages::class)->whyHeld($id, $moved[$id][array_key_first($moved[$id])], $this->actingUser(), tooMany: ScheduledSubPages::TOO_MANY_TO_RESTORE);
     }
 
     /**
@@ -2139,34 +2201,23 @@ final class Index extends Component
         return static fn (Entry $entry): ?string => $why($entry) ?? (array_diff($waits[$entry->id] ?? [], $go) === [] ? null : $reason);
     }
 
-    /**
-     * Why a row stays: the scheduled page it is about, by name, and the sentence $why (HELD_BY_PARENT
-     * where that page itself waits in the Trash).
-     */
-    private function heldSentence(int $scheduledId, string $why = ScheduledSubPages::LOCKED): string
+    /** Why a row stays: the scheduled page it is about, by name, and the sentence $why. */
+    private function heldSentence(int $scheduledId, string $why): string
     {
         return ScheduledSubPages::sentence(app(ScheduledSubPages::class)->nameOf($scheduledId), $why);
     }
 
     /**
      * Why a page is not deleted for good: the scheduled page under it. One that is itself in the Trash has
-     * no «Hủy hẹn giờ» there, so its sentence says what helps; it is named to whoever finds it in their Trash.
-     * A page with too many below it to read waits for scheduled pages that may be elsewhere: none is named then.
+     * no «Hủy hẹn giờ» there, so its sentence says what helps (ScheduledSubPages::whyHeld).
      */
     private function heldBelow(int $pageId, int $scheduledId): string
     {
-        if (! app(ScheduledSubPages::class)->isUnder($scheduledId, $pageId)) {
-            return Cast::string(__('entries.err_too_many_below'));
-        }
-        $sub = Entry::onlyTrashed()->whereKey($scheduledId)->first(['id', 'author_id']);
-        if ($sub === null) {
-            return $this->heldSentence($scheduledId);
-        }
-        $user = $this->actingUser();
+        $sub = Entry::withTrashed()->whereKey($scheduledId)->first(['id', 'site_id', 'status', 'author_id', 'scheduled_by', 'deleted_at']);
 
-        return $user->can('entries.delete.any') || $sub->author_id === $user->id
-            ? $this->heldSentence($scheduledId, self::HELD_BY_TRASHED_SUB)
-            : ScheduledSubPages::sentence('', self::HELD_BY_TRASHED_SUB);
+        return $sub === null
+            ? ScheduledSubPages::sentence('')
+            : app(ScheduledSubPages::class)->whyHeld($pageId, $sub, $this->actingUser(), self::HELD_BY_TRASHED_SUB);
     }
 
     /**
@@ -3620,8 +3671,9 @@ final class Index extends Component
         $specs = [];
         if ($this->tab === 'trash') {
             if ($deleter) {
+                $moved = $this->movedByRestore($rows, $user);
                 $specs[] = ['restore', 'entries.action_restore', 'ri-arrow-go-back', 'primary', 'bulkRestore',
-                    $this->orWaits(fn (Entry $e): ?string => $this->whyNotRestore($e, $user), app(ScheduledSubPages::class)->trashedAbove($rows, $user), $rows, 'entries.skip_scheduled_parent')];
+                    $this->orWaits(fn (Entry $e): ?string => $this->whyNotRestore($e, $user) ?? (isset($moved[$e->id]) ? 'entries.skip_scheduled_sub' : null), app(ScheduledSubPages::class)->trashedAbove($rows, $user), $rows, 'entries.skip_scheduled_parent')];
                 $specs[] = ['destroy', 'entries.action_destroy', 'ri-delete-bin-2', 'danger', 'bulkForceDelete',
                     $this->orWaits(fn (Entry $e): ?string => $this->whyNotForceDelete($e, $user), $this->waitsToGo($rows, $user), $rows, 'entries.skip_scheduled_sub')];
             }

@@ -25,6 +25,7 @@ use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\EntryDraftAudit;
 use App\Modules\Cms\Support\PageRules;
@@ -165,6 +166,14 @@ function sclBelowTrash(?string $slug = null): string
     return ($slug === null ? '' : '«Bài '.$slug.'»: ').__('entries.err_scheduled_parent');
 }
 
+/** The address the page has as it is stored now, in Vietnamese. */
+function sclAddress(Entry $page): string
+{
+    $page = $page->fresh() ?? $page;
+
+    return app(PathBuilder::class)->forEntry($page, 'vi', (string) $page->translationFor('vi')?->slug);
+}
+
 it('puts a scheduled post live as it was scheduled, whatever its author without the right to publish sends meanwhile', function (): void {
     $writer = sclWriter();
     $publisher = sclPublisher();
@@ -199,7 +208,9 @@ it('says the sentence in every admin language', function (string $locale): void 
         ->not->toContain((string) trans('entries.unsched', [], $locale))
         ->and(trans('entries.err_scheduled_sub_trashed', [], $locale))->not->toBe('entries.err_scheduled_sub_trashed')
         ->not->toContain((string) trans('entries.unsched', [], $locale))
-        ->and(trans('entries.err_too_many_below', [], $locale))->not->toBe('entries.err_too_many_below');
+        ->and(trans('entries.err_scheduled_sub_in_trash', [], $locale))->not->toBe('entries.err_scheduled_sub_in_trash')
+        ->and(trans('entries.err_too_many_below', [], $locale))->not->toBe('entries.err_too_many_below')
+        ->and(trans('entries.err_too_many_below_restore', [], $locale))->not->toBe('entries.err_too_many_below_restore');
 })->with(['vi', 'en', 'zh', 'ja']);
 
 it('opens scheduled content locked for a member who may not publish it: the reason, no save and no «Hủy hẹn giờ»', function (string $type): void {
@@ -748,6 +759,237 @@ describe('the Trash of a website that nests page addresses', function (): void {
         });
     });
 
+    /**
+     * Bring the page $page back as $member by one road of the list. «Hoàn tác» is said for a move of the page with
+     * all that is under it: $under comes back by another hand before it is pressed.
+     */
+    $bringBack = function (string $road, User $member, Entry $page, Entry ...$under): Testable {
+        $list = Livewire::actingAs($member)->test(Index::class);
+        if ($road === 'the row') {
+            return $list->call('restore', $page->ulid);
+        }
+        if ($road === 'the ticked rows') {
+            return $list->call('setTab', 'trash')->set('selected', [$page->ulid])->call('bulkRestore');
+        }
+        $page->fresh()->restore();
+        $list->call('trash', $page->ulid, true);
+        foreach ($under as $row) {
+            $row->fresh()->restore();
+        }
+
+        return $list->call('undoTrash');
+    };
+    $roads = ['the row', 'the ticked rows', '«Hoàn tác»'];
+
+    it('keeps a page in the Trash while a scheduled page out of it would get another address, for a member who may not publish that one', function (string $road) use ($bringBack, $contains): void {
+        $writer = sclDeleter();
+        $publisher = sclMember(['entries.view', 'entries.edit.any', 'entries.delete.any', 'entries.publish']);
+
+        app(Tenancy::class)->enter(1, function () use ($writer, $publisher, $road, $bringBack, $contains): void {
+            sclPageAddresses('nested');
+            $page = sclDraft($writer, 'gioi-thieu', 'page');
+            $middle = sclDraft($writer, 'cong-ty', 'page', $page);
+            $sub = sclScheduled($writer, $publisher, 'doi-ngu', 'page', $middle);
+            $page->delete();
+            expect(sclAddress($sub))->toBe('/cong-ty/doi-ngu');
+
+            $bringBack($road, $writer, $page, $middle, $sub)->assertDispatched('bs-toast', $contains(sclNamed('doi-ngu')));
+            expect($page->fresh()->trashed())->toBeTrue()->and(sclAddress($sub))->toBe('/cong-ty/doi-ngu');
+
+            $bringBack($road, $publisher, $page, $middle, $sub);
+            expect($page->fresh()->trashed())->toBeFalse()->and(sclAddress($sub))->toBe('/gioi-thieu/cong-ty/doi-ngu');
+        });
+    })->with($roads);
+
+    it('gives a page back while the page between it and the scheduled one is in the Trash', function (string $road) use ($bringBack): void {
+        $writer = sclDeleter();
+        $publisher = sclPublisher();
+
+        app(Tenancy::class)->enter(1, function () use ($writer, $publisher, $road, $bringBack): void {
+            sclPageAddresses('nested');
+            $page = sclDraft($writer, 'gioi-thieu', 'page');
+            $middle = sclDraft($writer, 'cong-ty', 'page', $page);
+            $sub = sclScheduled($writer, $publisher, 'doi-ngu', 'page', $middle);
+            $middle->delete();
+            $page->delete();
+
+            $bringBack($road, $writer, $page, $sub);
+            expect($page->fresh()->trashed())->toBeFalse()->and($middle->fresh()->trashed())->toBeTrue()
+                ->and($sub->fresh()->trashed())->toBeFalse()->and(sclAddress($sub))->toBe('/doi-ngu');
+        });
+    })->with($roads);
+
+    it('gives the ticked rows the same answers in whichever order they are ticked and were made', function (bool $topFirst, bool $reversed) use ($contains): void {
+        $writer = sclDeleter();
+        $publisher = sclPublisher();
+
+        app(Tenancy::class)->enter(1, function () use ($writer, $publisher, $topFirst, $reversed, $contains): void {
+            sclPageAddresses('nested');
+            $made = [];
+            foreach ($topFirst ? ['tren', 'giua', 'duoi'] : ['duoi', 'giua', 'tren'] as $slug) {
+                $made[$slug] = $slug === 'duoi' ? sclScheduled($writer, $publisher, $slug, 'page') : sclDraft($writer, $slug, 'page');
+            }
+            $out = sclScheduled($writer, $publisher, 'doi-ngu', 'page', $made['giua']);
+            $made['giua']->update(['parent_id' => $made['tren']->id]);
+            $made['duoi']->update(['parent_id' => $made['giua']->id]);
+            $made['khac'] = sclDraft($writer, 'khac', 'page');
+            foreach ($made as $row) {
+                $row->delete();
+            }
+            $ticked = array_values(array_map(fn (Entry $row): string => $row->ulid, $made));
+
+            // «giua» is held by the scheduled page out of the Trash under it, «duoi» waits for «giua»; the others come back
+            $list = Livewire::actingAs($writer)->test(Index::class)->call('setTab', 'trash')->set('selected', $reversed ? array_reverse($ticked) : $ticked);
+            expect(collect($list->viewData('bulk'))->firstWhere('key', 'restore')['ok'])->toBe(2)
+                ->and($list->viewData('bulkSkip'))->toContain(__('entries.skip_scheduled_sub'))->toContain(__('entries.skip_scheduled_parent'));
+            $list->call('bulkRestore')
+                ->assertDispatched('bs-toast', $contains(__('entries.bulk_restored', ['count' => 2])))
+                ->assertDispatched('bs-toast', $contains(__('entries.bulk_skipped_trash', ['count' => 2])))
+                ->assertDispatched('bs-toast', $contains(sclNamed('doi-ngu')))
+                ->assertNotDispatched('bs-toast', $contains(__('entries.err_scheduled_parent')));
+            expect(array_map(fn (Entry $row): bool => $row->fresh()->trashed(), array_replace(['tren' => $made['tren'], 'giua' => $made['giua'], 'duoi' => $made['duoi'], 'khac' => $made['khac']])))
+                ->toBe(['tren' => false, 'giua' => true, 'duoi' => true, 'khac' => false])
+                ->and(sclAddress($out))->toBe('/doi-ngu');
+        });
+    })->with([[true, false], [true, true], [false, false], [false, true]]);
+
+    it('keeps a page in the Trash when too many pages are under it to find the scheduled ones', function () use ($said): void {
+        $writer = sclDeleter();
+        $publisher = sclMember(['entries.view', 'entries.edit.any', 'entries.delete.any', 'entries.publish']);
+
+        app(Tenancy::class)->enter(1, function () use ($writer, $publisher, $said): void {
+            sclPageAddresses('nested');
+            $page = sclDraft($writer, 'gioi-thieu', 'page');
+            sclRows(PageRules::WALK_SIZE + 1, $page, $writer);
+            sclScheduled($writer, $publisher, 'noi-khac', 'page', sclDraft($writer, 'bon', 'page'));
+            $page->delete();
+            Livewire::actingAs($writer)->test(Index::class)->call('restore', $page->ulid)
+                ->assertDispatched('bs-toast', $said(__('entries.err_too_many_below_restore')));
+            expect($page->fresh()->trashed())->toBeTrue();
+
+            Livewire::actingAs($publisher)->test(Index::class)->call('restore', $page->ulid);
+            expect($page->fresh()->trashed())->toBeFalse();
+        });
+    });
+
+    it('looks under the ticked pages once per level, for twenty as for two', function (): void {
+        $writer = sclDeleter();
+
+        app(Tenancy::class)->enter(1, function () use ($writer): void {
+            sclPageAddresses('nested');
+            $looks = function (int $n) use ($writer): int {
+                $ticked = [];
+                for ($i = 0; $i < $n; $i++) {
+                    $page = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $writer->id]);
+                    Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $writer->id, 'parent_id' => $page->id]);
+                    $page->delete();
+                    $ticked[] = $page->ulid;
+                }
+                $list = Livewire::actingAs($writer)->test(Index::class)->call('setTab', 'trash')->set('selected', $ticked);
+                DB::flushQueryLog();
+                DB::enableQueryLog();
+                $list->call('bulkRestore');
+                $queries = array_column(DB::getQueryLog(), 'query');
+                DB::disableQueryLog();
+                expect(Entry::onlyTrashed()->count())->toBe(0);
+
+                return count(array_filter($queries, fn (string $sql): bool => str_contains($sql, '"scheduled_by"') && str_contains($sql, '"parent_id" in')));
+            };
+
+            // the pages under them, and the ones under those
+            expect($looks(2))->toBe(2)->and($looks(20))->toBe(2);
+        });
+    });
+
+    it('holds the link and the place of a page for a scheduled page under it in the Trash, named to a member whose Trash lists it', function (string $road, bool $own): void {
+        $writer = sclDeleter();
+        $colleague = sclWriter();
+        $publisher = sclPublisher();
+
+        app(Tenancy::class)->enter(1, function () use ($writer, $colleague, $publisher, $road, $own): void {
+            sclPageAddresses('nested');
+            $page = sclDraft($writer, 'gioi-thieu', 'page');
+            $target = sclDraft($writer, 'dich-vu', 'page');
+            $sub = sclScheduled($own ? $writer : $colleague, $publisher, 'doi-ngu', 'page', $page);
+            $sub->delete();
+            $before = [sclStored($page), sclStored($sub)];
+            $sentence = ($own ? '«Bài doi-ngu»: ' : '').__('entries.err_scheduled_sub_in_trash');
+            $toast = fn (string $name, array $params): bool => str_contains((string) $params['text'], $sentence)
+                && str_contains((string) $params['text'], 'doi-ngu') === $own;
+
+            match ($road) {
+                'the list' => Livewire::actingAs($writer)->test(Index::class)->call('saveSlug', $page->ulid, 'abc')->assertDispatched('bs-toast', $toast),
+                'a move' => Livewire::actingAs($writer)->test(Index::class)->call('movePageTo', $page->ulid, $target->ulid)->assertDispatched('bs-toast', $toast),
+                default => expect(sclEditor($writer, $page)->set('slug', 'abc')->call('save')->assertHasErrors('slug')->errors()->first('slug'))->toBe($sentence),
+            };
+            expect([sclStored($page), sclStored($sub)])->toBe($before);
+
+            match ($road) {
+                'the list' => Livewire::actingAs($publisher)->test(Index::class)->call('saveSlug', $page->ulid, 'abc'),
+                'a move' => Livewire::actingAs($publisher)->test(Index::class)->call('movePageTo', $page->ulid, $target->ulid),
+                default => sclEditor($publisher, $page)->set('slug', 'abc')->call('save')->assertHasNoErrors(),
+            };
+            expect(sclAddress($page))->toBe($road === 'a move' ? '/dich-vu/gioi-thieu' : '/abc');
+        });
+    })->with(['the list', 'the editor', 'a move'])->with(['their own' => true, 'a colleague’s' => false]);
+
+    it('moves a page freely above a scheduled page in the Trash where page addresses are not nested', function (): void {
+        $writer = sclDeleter();
+        $publisher = sclPublisher();
+
+        app(Tenancy::class)->enter(1, function () use ($writer, $publisher): void {
+            sclPageAddresses('flat');
+            $page = sclDraft($writer, 'gioi-thieu', 'page');
+            $target = sclDraft($writer, 'dich-vu', 'page');
+            sclScheduled($writer, $publisher, 'doi-ngu', 'page', $page)->delete();
+            Livewire::actingAs($writer)->test(Index::class)->call('movePageTo', $page->ulid, $target->ulid);
+            expect($page->fresh()->parent_id)->toBe($target->id);
+        });
+    });
+
+    it('keeps the stored link of a page taken down above a scheduled page in the Trash, not above one whose address does not hang on it', function (): void {
+        $writer = sclDeleter();
+        $publisher = sclPublisher();
+
+        app(Tenancy::class)->enter(1, function () use ($writer, $publisher): void {
+            sclPageAddresses('nested');
+            $page = sclDraft($writer, 'gioi-thieu', 'page');
+            $middle = sclDraft($writer, 'cong-ty', 'page', $page);
+            $sub = sclScheduled($writer, $publisher, 'doi-ngu', 'page', $middle);
+            $rule = app(ScheduledSubPages::class);
+
+            // out of the Trash itself, under a page in it: its address starts below that page
+            $middle->delete();
+            expect($rule->linksHeld($page, ['vi' => 'abc']))->toBe([])->and($rule->heldBy($page, $writer, ['vi' => 'abc']))->toBeNull();
+
+            $sub->delete();
+            expect($rule->linksHeld($page, ['vi' => 'abc']))->toBe(['vi' => 'gioi-thieu'])->and($rule->heldBy($page, $writer, ['vi' => 'abc']))->not->toBeNull();
+        });
+    });
+
+    it('sends nobody to someone who may publish for a page approved for later, locked for them too', function () use ($said, $contains): void {
+        $publisher = sclMember(['entries.view', 'entries.edit.any', 'entries.delete.any', 'entries.publish']);
+
+        app(Tenancy::class)->enter(1, function () use ($publisher, $said, $contains): void {
+            sclPageAddresses('nested');
+            $page = sclDraft($publisher, 'gioi-thieu', 'page');
+            $target = sclDraft($publisher, 'dich-vu', 'page');
+            $sub = sclScheduled($publisher, $publisher, 'doi-ngu', 'page', $page);
+            $sub->update(['scheduled_by' => $publisher->id]);
+            $sentence = '«Bài doi-ngu»: '.__('entries.err_approved_later');
+            $list = Livewire::actingAs($publisher)->test(Index::class);
+
+            $list->call('saveSlug', $page->ulid, 'abc')->assertDispatched('bs-toast', $said($sentence));
+            $list->call('movePageTo', $page->ulid, $target->ulid)->assertDispatched('bs-toast', $contains($sentence));
+            $list->call('movePageTo', $sub->ulid, $target->ulid)->assertDispatched('bs-toast', fn (string $name, array $params): bool => str_contains((string) $params['text'], __('entries.err_approved_later'))
+                && ! str_contains((string) $params['text'], '«Bài doi-ngu»: '));
+            $page->delete();
+            $list->call('restore', $page->ulid)->assertDispatched('bs-toast', $said($sentence));
+            $list->call('forceDelete', $page->ulid)->assertDispatched('bs-toast', $said($sentence));
+            expect($page->fresh()?->trashed())->toBeTrue()->and($sub->fresh()->parent_id)->toBe($page->id);
+        });
+    });
+
     it('leaves a scheduled page ticked without its parent out of «Khôi phục», on the count and in the run', function () use ($trashed, $contains): void {
         $writer = sclDeleter();
         $publisher = sclPublisher();
@@ -992,6 +1234,7 @@ describe('the Trash of a website that nests page addresses', function (): void {
             app(PermalinkConfig::class)->flush();
             app(PermalinkConfig::class)->pagesNested();
             expect(countQueries(fn () => expect($rule->trashedAbove($many, $writer))->toBe([])))->toBe(0)
+                ->and(countQueries(fn () => expect($rule->movedByRestore($many, $writer))->toBe([])))->toBe(0)
                 ->and(countQueries(fn () => expect($rule->scheduledUnder($many, $writer))->toBe([])))->toBe(0);
 
             sclPageAddresses('nested');
@@ -1000,6 +1243,8 @@ describe('the Trash of a website that nests page addresses', function (): void {
             $rule->trashedAbove($one, $writer);   // the member's rights are read once, before counting
             expect(countQueries(fn () => $rule->trashedAbove([$post, $plain], $writer)))->toBe(0)
                 ->and(countQueries(fn () => $rule->scheduledUnder([$post], $writer)))->toBe(0)
+                ->and(countQueries(fn () => $rule->movedByRestore([$post], $writer)))->toBe(0)
+                ->and(countQueries(fn () => $rule->movedByRestore([$plain], $writer)))->toBe(1)
                 ->and(countQueries(fn () => $rule->scheduledUnder([$plain], $writer)))->toBe(1)
                 ->and(countQueries(fn () => expect($rule->trashedAbove($many, $writer))->toHaveCount(5)))->toBe(1)
                 ->and(countQueries(fn () => $rule->trashedAbove($one, $writer)))->toBe(1)
@@ -1021,7 +1266,7 @@ it('reads the scheduled pages under a page without their texts, those approved f
 
         DB::flushQueryLog();
         DB::enableQueryLog();
-        expect($rule->heldBy($page, $writer, ['vi' => 'abc']))->toBe('Bài doi-ngu');
+        expect($rule->heldBy($page, $writer, ['vi' => 'abc']))->toBe(sclNamed('doi-ngu'));
         $read = array_column(DB::getQueryLog(), 'query');
         DB::disableQueryLog();
         $content = array_filter($read, fn (string $sql): bool => preg_match('/from "(entries|entry_translations)"/', $sql) === 1);
@@ -1032,7 +1277,7 @@ it('reads the scheduled pages under a page without their texts, those approved f
 
         expect($rule->heldBy($page, $publisher, ['vi' => 'abc']))->toBeNull();
         $sub->update(['scheduled_by' => $publisher->id]);
-        expect($rule->heldBy($page, $publisher, ['vi' => 'abc']))->toBe('Bài doi-ngu');
+        expect($rule->heldBy($page, $publisher, ['vi' => 'abc']))->toBe('«Bài doi-ngu»: '.__('entries.err_approved_later'));
     });
 });
 
