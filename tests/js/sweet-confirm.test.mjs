@@ -118,7 +118,6 @@ test('every kind of box draws its buttons with the admin\'s own classes and no c
         const kind = JSON.stringify(opts);
         const answer = window.bsConfirm({ text: kind, confirm: 'Được', cancel: 'Hủy', ...opts });
         await until(() => Swal.getPopup()?.textContent.includes(kind));
-        assert.ok(Swal.getContainer().classList.contains('bs-swal-scrim'), kind);
         assert.ok(Swal.getPopup().classList.contains('bs-swal'), kind);
         assert.equal(Swal.getActions().classList.contains('bs-swal-stack'), stack, kind);
         const buttons = [[Swal.getConfirmButton(), confirm], [Swal.getCancelButton(), 'sx-ud-s'], [Swal.getDenyButton(), 'sx-ud-x']];

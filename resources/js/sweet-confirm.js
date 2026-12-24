@@ -64,7 +64,6 @@ async function bsConfirm(opts = {}) {
         // follows the colour scheme: SweetAlert2 styles and colours no button.
         buttonsStyling: false,
         customClass: {
-            container: 'bs-swal-scrim',
             popup: 'bs-swal',
             actions: opts.deny ? 'bs-swal-actions bs-swal-stack' : 'bs-swal-actions',
             confirmButton: danger ? 'sx-ud-b sx-ud-d hit-area' : 'sx-ud-b sx-ud-p hit-area',
