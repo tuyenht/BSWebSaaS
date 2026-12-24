@@ -8,11 +8,11 @@ namespace App\Modules\Shared\Support\BotCheck;
 enum BotCheckOutcome: string
 {
     case Verified = 'verified';
-    /** Nothing was sent, or the browser was still solving. */
+    /** No answer was sent: nothing at all, or the page's word that it was still solving or could not. */
     case Missing = 'missing';
-    /** Too late; also a challenge with no end, or one further away than this server ever sets. */
+    /** A challenge of ours, unchanged, whose end has passed. */
     case Expired = 'expired';
-    /** Not a challenge of ours, or changed since; anything that cannot be read counts here. */
+    /** Not a challenge this server sets, or changed since; anything that cannot be read counts here. */
     case BadSignature = 'bad_signature';
     case BadSolution = 'bad_solution';
     /** Ours and intact, but made for another use, website or form. */

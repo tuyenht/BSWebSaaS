@@ -3,15 +3,19 @@
 // leaves the answer in a hidden field, so it goes out with the send. Nothing is shown and nobody waits: whatever
 // fails here (no network, a blocked file, an old browser), the send goes as it would without this script.
 //
-// An answer works once and for a few minutes, so a page left open gets a new one at the next touch. The field says
-// `wait` while the first one is being solved: the server then knows the visitor was quicker than the browser.
+// An answer works once and for a few minutes, so a page left open gets a new one at the next touch. Without a good
+// answer the field says why, for the server's counters: `wait` while one is being solved (the visitor was quicker
+// than the browser), `fail` when none could be had. An empty one means this script never ran.
 import Solver from 'altcha/workers/pbkdf2?worker';
 
 const WAITING = 'wait'; // AltchaChallenge::WAITING
+const FAILED = 'fail'; // AltchaChallenge::FAILED
+const TOO_SLOW = 10_000; // the longest the server's address may take
 const EARLY = 30_000; // renewed this long before it runs out
 const REST = 30_000; // after a failure, before another try
 const GIVE_UP = 60_000; // the longest one solving may take
 
+// Per field: `busy` while an answer is on its way, `end` of the one it holds (0: none), `rest` until the next try.
 const states = new WeakMap();
 
 const put = (field, value) => {
@@ -33,43 +37,57 @@ const solve = (challenge) => new Promise((resolve, reject) => {
     worker.postMessage({ type: 'work', challenge, timeout: GIVE_UP });
 });
 
-/** Gets an answer for `address` into `field` unless a good one is there or on its way. Never rejects. */
-export async function prepare(field, address) {
-    const state = states.get(field) ?? { until: 0, busy: false };
-    states.set(field, state);
-    const asked = Date.now();
-    if (state.busy || asked < state.until) {
-        return;
-    }
-    state.busy = true;
-    if (!field.value) {
-        put(field, WAITING);
-    }
+const ask = async (address) => {
+    const late = new AbortController(); // not AbortSignal.timeout(), which browsers of a few years ago lack
+    const timer = setTimeout(() => late.abort(), TOO_SLOW);
     try {
-        const reply = await fetch(address, { credentials: 'omit', cache: 'no-store', headers: { Accept: 'application/json' } });
+        const reply = await fetch(address, { credentials: 'omit', cache: 'no-store', headers: { Accept: 'application/json' }, signal: late.signal });
         if (!reply.ok) {
             throw new Error();
         }
-        const { ttl, ...challenge } = await reply.json();
+        return await reply.json();
+    } finally {
+        clearTimeout(timer);
+    }
+};
+
+/** Gets an answer for `address` into `field` unless a good one is there or on its way. Never rejects. */
+export async function prepare(field, address) {
+    const state = states.get(field) ?? { busy: false, end: 0, rest: 0 };
+    states.set(field, state);
+    const asked = Date.now();
+    const start = !state.busy && asked >= state.rest && asked >= state.end - EARLY;
+    // An answer that is over must not go out while the next one is solved; one that still works may.
+    const word = state.busy || start ? WAITING : FAILED;
+    if (asked >= state.end && field.value !== word) {
+        put(field, word);
+    }
+    if (!start) {
+        return;
+    }
+    state.busy = true;
+    try {
+        const { ttl, ...challenge } = await ask(address);
         const solution = await solve(challenge);
-        state.until = asked + ttl * 1000 - EARLY;
+        state.end = asked + ttl * 1000;
         put(field, btoa(JSON.stringify({ challenge, solution })));
     } catch {
-        state.until = Date.now() + REST;
-        if (field.value === WAITING) {
-            put(field, '');
+        const now = Date.now();
+        state.rest = now + REST;
+        if (now >= state.end) {
+            put(field, FAILED);
         }
     }
     state.busy = false;
 }
 
 /** The answer in `field` was used: drops it. One still being solved was not sent, and stays. */
-function spent(field) {
+export function spent(field) {
     const state = states.get(field);
-    put(field, state?.busy ? WAITING : '');
     if (state) {
-        state.until = 0;
+        state.end = 0;
     }
+    put(field, state?.busy ? WAITING : '');
 }
 
 /** A contact form was touched. The field is made here, so a page kept in a cache needs none in its markup. */
@@ -94,7 +112,7 @@ addEventListener('pageshow', (e) => {
 /** The sign-in page and the reset request: the field is in the page, with the address to ask in data-bs-check. */
 export function signIn(field) {
     const ready = () => prepare(field, field.dataset.bsCheck);
-    for (const type of ['focusin', 'pointerdown', 'input']) {
+    for (const type of ['focusin', 'pointerdown', 'keydown', 'input']) {
         document.addEventListener(type, ready, { passive: true });
     }
     // The server used the answer and the page stays (a wrong password, a reset asked): the next try needs a new one.

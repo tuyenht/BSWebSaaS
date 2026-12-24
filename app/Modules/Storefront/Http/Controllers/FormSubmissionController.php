@@ -208,14 +208,14 @@ final readonly class FormSubmissionController
         if (trim($request->string('company_website')->toString()) !== '') {
             return; // the honeypot already tells what sent it
         }
+        $asked = TurnstileHosts::covers($request->getHost()) && app(TurnstileVerifier::class)->isConfigured();
         app(BotCheckGauge::class)->observe(
             BotCheckScope::Contact,
             Cast::int($form->site_id),
             $form->key,
             $request->input(self::CHECK_FIELD),
             $request->userAgent(),
-            // an empty honeypot and not refused, where Turnstile is asked: it passed
-            turnstilePassed: ! $refused && TurnstileHosts::covers($request->getHost()) && app(TurnstileVerifier::class)->isConfigured(),
+            turnstile: $asked ? ! $refused : null, // with an empty honeypot, only Turnstile refuses (SubmitForm)
         );
     }
 

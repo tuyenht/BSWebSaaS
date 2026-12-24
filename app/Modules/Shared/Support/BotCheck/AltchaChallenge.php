@@ -28,6 +28,9 @@ final readonly class AltchaChallenge implements BotChallenge
     /** What the page's script leaves in the field while the browser is still solving (resources/js/page-check.js). */
     public const string WAITING = 'wait';
 
+    /** The same, once it could not get or solve a challenge: this address refused or was slow, or the browser cannot. */
+    public const string FAILED = 'fail';
+
     /** A real answer is about 800 characters; a longer one is refused before anything reads it. */
     public const int MAX_LENGTH = 2048;
 
@@ -58,8 +61,8 @@ final readonly class AltchaChallenge implements BotChallenge
     #[\Override]
     public function verify(BotCheckScope $scope, ?int $website, string $form, mixed $payload): BotCheckResult
     {
-        if ($payload === null || $payload === '' || $payload === self::WAITING) {
-            return new BotCheckResult(BotCheckOutcome::Missing, waiting: $payload === self::WAITING);
+        if (in_array($payload, [null, '', self::WAITING, self::FAILED], true)) {
+            return new BotCheckResult(BotCheckOutcome::Missing, waiting: $payload === self::WAITING, failed: $payload === self::FAILED);
         }
 
         try {
@@ -84,18 +87,27 @@ final readonly class AltchaChallenge implements BotChallenge
         // that use is compared with this one below, once the signature has shown it was not changed.
         $named = $given->data['s'] ?? null;
         $named = is_string($named) ? BotCheckScope::tryFrom($named) : null;
-        $now = now()->getTimestamp();
-        if ($given->expiresAt === null || $given->expiresAt <= $now || $given->expiresAt > $now + ($named ?? $scope)->life()) {
-            return new BotCheckResult(BotCheckOutcome::Expired);
-        }
         if ($named === null) {
             return new BotCheckResult(BotCheckOutcome::BadSignature);
         }
 
+        // The signature before the end (the library looks at the end first), so that only a challenge of ours that
+        // is over counts as expired, never one whose end was written by its sender.
         [$signing, $solving, $binding] = $this->keys($named);
+        if (! hash_equals(hash_hmac('sha256', $given->toCanonicalJson(), $signing), (string) $challenge->signature)) {
+            return new BotCheckResult(BotCheckOutcome::BadSignature);
+        }
+        $now = now()->getTimestamp();
+        if ($given->expiresAt === null || $given->expiresAt > $now + $named->life()) {
+            return new BotCheckResult(BotCheckOutcome::BadSignature); // no challenge this server sets
+        }
+        if ($given->expiresAt <= $now) {
+            return new BotCheckResult(BotCheckOutcome::Expired);
+        }
+
         $found = (new Altcha($signing, $solving))->verifySolution(new VerifySolutionOptions(payload: $answer, algorithm: new Pbkdf2));
-        if ($found->expired || $found->invalidSignature === true) {
-            return new BotCheckResult($found->expired ? BotCheckOutcome::Expired : BotCheckOutcome::BadSignature);
+        if ($found->expired) {
+            return new BotCheckResult(BotCheckOutcome::Expired); // it ended since the lines above
         }
 
         $boundTo = $given->data['b'] ?? null;

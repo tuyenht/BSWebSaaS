@@ -1,5 +1,5 @@
 // The background bot check in the page (resources/js/page-check.js), in a DOM without a browser: the answer lands in
-// the hidden field, a send never waits for it, and whatever fails leaves the form as it was. The npm package's own
+// the hidden field, a send never waits for it, and whatever fails leaves only a word for the server's counters. The npm package's own
 // worker file also solves a challenge the server issued (tests/Fixtures/botcheck-solved.json, checked by PHP in
 // tests/Feature/Shared/BotChallengeTest.php). `node --test tests/js/page-check.test.mjs`.
 import assert from 'node:assert/strict';
@@ -30,7 +30,7 @@ async function page(html, answer, script = 'page-check.js') {
     const globals = {
         window: w, document: w.document, Event: w.Event,
         addEventListener: w.addEventListener.bind(w),
-        fetch: async (url, options) => { asked.push([url, options]); return answer(); },
+        fetch: async (url, options) => { asked.push([url, options]); return answer(options); },
         Solver: class {
             constructor() { workers.push(this); }
             postMessage(m) { this.sent = m; }
@@ -102,25 +102,155 @@ for (const [name, answer] of [
     ['is blocked', () => { throw new TypeError('blocked'); }],
     ['is no JSON', () => ({ ok: true, json: async () => { throw new SyntaxError(); } })],
 ]) {
-    test(`a check that ${name} leaves the field empty and is not asked again at every key`, async () => {
+    test(`a check that ${name} says so in the field, and is asked again only after a rest`, async () => {
         const { doc, asked, module } = await page(leadForm, answer);
         const form = doc.querySelector('form');
         await module.leadForm(form);
         await module.leadForm(form);
-        assert.equal(form.elements._check.value, '');
+        assert.equal(form.elements._check.value, 'fail');
         assert.equal(asked.length, 1);
+        Date.now = () => now() + 31_000;
+        const again = module.leadForm(form);
+        assert.equal(form.elements._check.value, 'wait');
+        await again;
+        assert.equal(asked.length, 2);
+        assert.equal(form.elements._check.value, 'fail');
     });
 }
 
-test('a worker that cannot run leaves the field empty', async () => {
+test('a worker that cannot run says so in the field', async () => {
     const { doc, module } = await page(leadForm, () => json({ ...challenge, ttl: 300 }));
     const form = doc.querySelector('form');
     const done = module.leadForm(form);
     await settle();
     workers[0].onerror();
     await done;
-    assert.equal(form.elements._check.value, '');
+    assert.equal(form.elements._check.value, 'fail');
     assert.equal(workers[0].ended, true);
+});
+
+test('an address that never answers is given up after ten seconds, and tried again later', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const turn = () => new Promise((r) => setImmediate(r));
+    const { doc, asked, module } = await page(leadForm, ({ signal } = {}) => new Promise((resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(signal.reason));
+    }));
+    const form = doc.querySelector('form');
+    module.leadForm(form);
+    t.mock.timers.tick(9_900);
+    await turn();
+    assert.equal(form.elements._check.value, 'wait');
+    t.mock.timers.tick(200);
+    await turn();
+    assert.equal(form.elements._check.value, 'fail');
+    Date.now = () => now() + 31_000;
+    module.leadForm(form);
+    assert.equal(asked.length, 2);
+    assert.equal(form.elements._check.value, 'wait');
+});
+
+test('an answer that is over leaves the field at the next touch, before the new one is there', async () => {
+    const { doc, asked, module } = await page(leadForm, () => json({ ...challenge, ttl: 300 }));
+    const form = doc.querySelector('form');
+    module.leadForm(form);
+    await settle();
+    solved();
+    await settle();
+    Date.now = () => now() + 301_000;
+    module.leadForm(form);
+    assert.equal(form.elements._check.value, 'wait');
+    await settle();
+    solved(1);
+    await settle();
+    assert.equal(asked.length, 2);
+    assert.match(form.elements._check.value, /^[\w+/]{20,}=*$/);
+});
+
+test('an answer that runs out while its renewal is on the way, or after the renewal failed, leaves the field', async () => {
+    let up = true;
+    const { doc, module } = await page(leadForm, () => (up ? json({ ...challenge, ttl: 300 }) : json({}, false)));
+    const form = doc.querySelector('form');
+    const field = () => form.elements._check.value;
+    module.leadForm(form);
+    await settle();
+    solved();
+    await settle();
+    const first = field();
+
+    Date.now = () => now() + 290_000;
+    module.leadForm(form);
+    await settle();
+    assert.equal(field(), first);
+    Date.now = () => now() + 301_000;
+    module.leadForm(form);
+    assert.equal(field(), 'wait');
+    solved(1);
+    await settle();
+    const second = field();
+    assert.notEqual(second, 'wait');
+
+    up = false; // this one ends at 590 s
+    Date.now = () => now() + 580_000;
+    await module.leadForm(form);
+    assert.equal(field(), second);
+    Date.now = () => now() + 591_000;
+    await module.leadForm(form);
+    assert.equal(field(), 'fail');
+});
+
+test('Enter alone, on a page left open, does not send the answer that is over', async () => {
+    const { w, doc, module } = await page('<form><input type="hidden" data-bs-check="/_check/login"><input id="email"></form>', () => json({ ...challenge, ttl: 120 }));
+    const field = doc.querySelector('[data-bs-check]');
+    module.signIn(field);
+    await settle();
+    solved();
+    await settle();
+    Date.now = () => now() + 121_000;
+    doc.getElementById('email').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    assert.equal(field.value, 'wait');
+});
+
+test('a used answer never leaves the field waiting for nothing', async () => {
+    const { doc, module } = await page(leadForm, () => json({ ...challenge, ttl: 300 }));
+    const form = doc.querySelector('form');
+    module.leadForm(form);
+    await settle();
+    solved();
+    await settle();
+    const field = form.elements._check;
+    module.spent(field);
+    assert.equal(field.value, ''); // nothing is being solved
+    const done = module.leadForm(form);
+    await settle();
+    module.spent(field);
+    assert.equal(field.value, 'wait'); // one is
+    workers[1].onerror();
+    await done;
+    assert.equal(field.value, 'fail');
+});
+
+test('a lead form given back after a send with no new page drops the answer that went out', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const turn = async () => { for (let i = 0; i < 20; i++) { await new Promise((r) => setImmediate(r)); } };
+    const { w, doc, asked } = await page(leadForm.replace('</form>', '<p class="lead-form__live" data-sending="Đang gửi…"></p></form>'),
+        () => json({ ...challenge, ttl: 300 }), 'sf-lead-form.js');
+    const form = doc.querySelector('form');
+    const press = () => form.querySelector('.lead-form__submit').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    press();
+    await turn();
+    solved();
+    await turn();
+    const sent = form.elements._check.value;
+    assert.ok(sent.length > 20);
+    form.dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+    assert.equal(form.elements._check.value, sent); // it goes out with the send
+    t.mock.timers.tick(30_000);
+    await turn();
+    assert.equal(form.elements._check.value, '');
+    press();
+    await turn();
+    assert.equal(asked.length, 2);
+    assert.equal(form.elements._check.value, 'wait');
 });
 
 test('a page brought back by Back drops the answer its form already sent', async () => {

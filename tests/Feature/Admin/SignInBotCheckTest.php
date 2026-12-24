@@ -32,7 +32,7 @@ beforeEach(function (): void {
     Redis::del('botcheck:'.$day, 'botcheck:'.$day.':all');
 });
 
-function tryCheckedSignIn(mixed $check, string $password = 'correct-horse'): Testable
+function tryCheckedSignIn(string $check, string $password = 'correct-horse'): Testable
 {
     $user = User::factory()->create(['email_verified_at' => now(), 'password' => 'correct-horse']);
 
@@ -60,11 +60,19 @@ it('signs in the same for every outcome, and counts it', function (Closure $sent
     'verified' => [fn (): string => solvedSignIn(), ['verified' => 1, 'time_desktop_1' => 1, 'passed' => 1]],
     'missing' => [fn (): string => '', ['missing' => 1, 'passed' => 1, 'passed_unverified' => 1]],
     'still solving' => [fn (): string => 'wait', ['missing' => 1, 'waiting' => 1, 'passed' => 1, 'passed_unverified' => 1, 'passed_waiting' => 1]],
+    'no answer got' => [fn (): string => 'fail', ['missing' => 1, 'failed' => 1, 'passed' => 1, 'passed_unverified' => 1, 'passed_failed' => 1]],
     'a contact form\'s' => [fn (): string => BotCheckBrowser::answer(app(BotChallenge::class)->issue(BotCheckScope::Contact, null)), ['wrong_scope' => 1, 'passed' => 1, 'passed_unverified' => 1]],
     'changed' => [fn (): string => BotCheckBrowser::changed(solvedSignIn(), ['challenge.parameters.cost' => 1]), ['bad_signature' => 1, 'passed' => 1, 'passed_unverified' => 1]],
-    'nested' => [fn (): array => ['a' => ['b' => 1]], ['bad_signature' => 1, 'passed' => 1, 'passed_unverified' => 1]],
-    'a number' => [fn (): int => 5, ['bad_signature' => 1, 'passed' => 1, 'passed_unverified' => 1]],
+    'oversized' => [fn (): string => str_repeat('x', 50_000), ['bad_signature' => 1, 'passed' => 1, 'passed_unverified' => 1]],
 ]);
+
+it('ends a shape the page never sends as Livewire ends it for the Turnstile token', function (string $page): void {
+    config(['app.debug' => false]);
+
+    Livewire::test($page)->set('botCheck', ['a' => ['b' => 1]])->assertStatus(419);
+    Livewire::test(Login::class)->set('turnstileToken', ['a' => ['b' => 1]])->assertStatus(419);
+    expect(signInChecksCounted())->toBe([])->and(signInChecksCounted('reset'))->toBe([]);
+})->with(['sign-in' => [Login::class], 'reset' => [ForgotPassword::class]]);
 
 it('signs in while the store of used answers is down', function (): void {
     $answer = solvedSignIn();
@@ -82,12 +90,17 @@ it('refuses a wrong password the same with a good answer, and has a new one aske
     expect(signInChecksCounted())->not->toHaveKey('passed')->toMatchArray(['verified' => 1]);
 });
 
-it('answers a reset request the same with and without an answer', function (mixed $check): void {
+it('answers a reset request the same with and without an answer', function (string $check, array $counted): void {
     Livewire::test(ForgotPassword::class)->set('email', 'nobody@example.test')->set('botCheck', $check)->call('submit')
         ->assertHasNoErrors()->assertSet('sent', true)->assertSet('botCheck', '')->assertDispatched('bs-check-spent');
 
-    expect(array_sum(signInChecksCounted('reset')))->toBe(1)->and(signInChecksCounted())->toBe([]);
-})->with(['none' => '', 'a list' => [['x']]]);
+    expect(signInChecksCounted('reset'))->toEqual($counted)->and(signInChecksCounted())->toBe([]);
+})->with([
+    'none' => ['', ['missing' => 1]],
+    'still solving' => ['wait', ['missing' => 1, 'waiting' => 1]],
+    'no answer got' => ['fail', ['missing' => 1, 'failed' => 1]],
+    'unreadable' => ['%%%', ['bad_signature' => 1]],
+]);
 
 it('puts the field on both pages, with nothing to see', function (string $page): void {
     Livewire::test($page)->assertSeeHtml('<input type="hidden" wire:model="botCheck" data-bs-check="/_check/login">');

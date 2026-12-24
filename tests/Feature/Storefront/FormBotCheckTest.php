@@ -9,6 +9,7 @@ use App\Modules\Shared\Support\BotCheck\BotCheckCounts;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Testing\TestResponse;
@@ -64,13 +65,32 @@ it('treats the lead the same for every outcome, and counts it', function (Closur
     'verified' => [fn (): string => solvedForm(), ['verified' => 1, 'time_desktop_0' => 1]],
     'missing' => [fn (): string => '', ['missing' => 1]],
     'still solving' => [fn (): string => 'wait', ['missing' => 1, 'waiting' => 1]],
-    'expired' => [fn (): string => BotCheckBrowser::changed(solvedForm(), ['challenge.parameters.expiresAt' => 0]), ['expired' => 1]],
+    'no answer got' => [fn (): string => 'fail', ['missing' => 1, 'failed' => 1]],
+    'expired' => [function (): string {
+        $answer = solvedForm();
+        test()->travel(301)->seconds();
+
+        return $answer;
+    }, ['expired' => 1]],
+    'an end written by the sender' => [fn (): string => BotCheckBrowser::changed(solvedForm(), ['challenge.parameters.expiresAt' => 0]), ['bad_signature' => 1]],
     'bad signature' => [fn (): string => BotCheckBrowser::changed(solvedForm(), ['challenge.signature' => 'x']), ['bad_signature' => 1]],
     'bad solution' => [fn (): string => BotCheckBrowser::changed(solvedForm(), ['solution.derivedKey' => '00']), ['bad_solution' => 1]],
     'another website' => [fn (): string => solvedForm('http://b.test/_check/contact?form=contact'), ['wrong_scope' => 1]],
     'nested' => [fn (): array => ['a' => ['b' => ['c' => 'd']]], ['bad_signature' => 1]],
     'oversized' => [fn (): string => str_repeat('x', 300_000), ['bad_signature' => 1]],
     'no UTF-8' => [fn (): string => "\xc3\x28", ['bad_signature' => 1]],
+]);
+
+it('counts a post Turnstile refused apart, and one it passed with the others', function (bool $passes, array $counted): void {
+    config(['tenancy.base_domains' => ['test'], 'tenancy.primary_base' => 'test', 'services.turnstile.site_key' => 'site-key', 'services.turnstile.secret_key' => 'secret-key']);
+    Http::fake(['*siteverify*' => Http::response(['success' => $passes, 'hostname' => 'a.test'])]);
+
+    sendCheckedForm(['cf-turnstile-response' => 'a-token', '_check' => ''])->assertRedirect()->assertSessionHas('form_success');
+
+    expect(formChecksCounted())->toEqual($counted);
+})->with([
+    'refused' => [false, ['turnstile_refused' => 1]],
+    'passed' => [true, ['missing' => 1, 'turnstile_only' => 1]],
 ]);
 
 it('takes a second lead that brings a used answer', function (): void {

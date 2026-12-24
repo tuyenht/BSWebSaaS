@@ -18,7 +18,7 @@ final readonly class BotCheckGauge
 
     /**
      * @param  string|null  $page  the page's name in the counters, when it is not the scope's own
-     * @param  bool  $turnstilePassed  whether Turnstile was asked and passed the same post
+     * @param  bool|null  $turnstile  what Turnstile said of the same post: passed, refused, or null when it was not asked
      */
     public function observe(
         BotCheckScope $scope,
@@ -27,7 +27,7 @@ final readonly class BotCheckGauge
         mixed $payload,
         ?string $userAgent,
         ?string $page = null,
-        bool $turnstilePassed = false,
+        ?bool $turnstile = null,
     ): ?BotCheckResult {
         try {
             $result = $this->challenge->verify($scope, $website, $form, $payload);
@@ -40,11 +40,21 @@ final readonly class BotCheckGauge
             return null;
         }
 
+        if ($turnstile === false) {
+            // no real person's post as far as we can tell: it must not weigh on the share of people turned away
+            $this->add($website, $page ?? $scope->value, ['turnstile_refused'], quiet: $result->outcome === BotCheckOutcome::StoreError);
+
+            return $result;
+        }
+
         $counters = [$result->outcome->value];
         if ($result->waiting) {
             $counters[] = 'waiting';
         }
-        if ($turnstilePassed && $result->outcome !== BotCheckOutcome::Verified) {
+        if ($result->failed) {
+            $counters[] = 'failed';
+        }
+        if ($turnstile === true && $result->outcome !== BotCheckOutcome::Verified) {
             $counters[] = 'turnstile_only';
         }
         if ($result->solveMs !== null) {
@@ -65,6 +75,9 @@ final readonly class BotCheckGauge
         }
         if ($result->waiting) {
             $counters[] = 'passed_waiting';
+        }
+        if ($result->failed) {
+            $counters[] = 'passed_failed';
         }
         $this->add($website, BotCheckScope::Login->value, $counters, quiet: $result->outcome === BotCheckOutcome::StoreError);
     }

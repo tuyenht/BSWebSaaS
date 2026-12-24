@@ -74,27 +74,44 @@ it('refuses what was changed after signing', function (array $changes, BotCheckO
     expect(botOutcome(BotCheckBrowser::changed($answer, $changes)))->toBe($outcome);
 })->with([
     'a later end' => [fn (): array => ['challenge.parameters.expiresAt' => now()->getTimestamp() + 290], BotCheckOutcome::BadSignature],
-    'no end' => [['challenge.parameters.expiresAt' => 0], BotCheckOutcome::Expired],
-    'an end removed' => [['challenge.parameters.expiresAt' => null], BotCheckOutcome::Expired],
-    'an end too far away' => [fn (): array => ['challenge.parameters.expiresAt' => now()->getTimestamp() + 301], BotCheckOutcome::Expired],
-    'an endless end' => [['challenge.parameters.expiresAt' => 1e300], BotCheckOutcome::Expired],
+    'no end' => [['challenge.parameters.expiresAt' => 0], BotCheckOutcome::BadSignature],
+    'an end removed' => [['challenge.parameters.expiresAt' => null], BotCheckOutcome::BadSignature],
+    'an end too far away' => [fn (): array => ['challenge.parameters.expiresAt' => now()->getTimestamp() + 301], BotCheckOutcome::BadSignature],
+    'an endless end' => [['challenge.parameters.expiresAt' => 1e300], BotCheckOutcome::BadSignature],
+    'an end already past' => [fn (): array => ['challenge.parameters.expiresAt' => now()->getTimestamp() - 5], BotCheckOutcome::BadSignature],
     'less work' => [['challenge.parameters.cost' => 1], BotCheckOutcome::BadSignature],
     'no key signature (the slow path)' => [['challenge.parameters.keySignature' => null], BotCheckOutcome::BadSignature],
     'another use named' => [fn (): array => ['challenge.parameters.data.s' => 'login', 'challenge.parameters.expiresAt' => now()->getTimestamp() + 60], BotCheckOutcome::BadSignature],
-    'another use named, whose life is shorter' => [['challenge.parameters.data.s' => 'login'], BotCheckOutcome::Expired],
+    'another use named, whose life is shorter' => [['challenge.parameters.data.s' => 'login'], BotCheckOutcome::BadSignature],
     'a use that does not exist' => [['challenge.parameters.data.s' => 'other'], BotCheckOutcome::BadSignature],
     'no signature' => [['challenge.signature' => null], BotCheckOutcome::BadSignature],
     'a wrong solution' => [['solution.derivedKey' => str_repeat('ab', 32)], BotCheckOutcome::BadSolution],
     'a solution that is no hex' => [['solution.derivedKey' => 'zz'], BotCheckOutcome::BadSolution],
 ]);
 
-it('refuses a signed challenge with no end or an end past the longest life', function (int $life, BotCheckOutcome $outcome): void {
+it('refuses a signed challenge whose end is past the longest life', function (int $life, BotCheckOutcome $outcome): void {
     config(['botcheck.life.contact' => $life]);
     $issued = $this->check->issue(BotCheckScope::Contact, 1, 'contact');
     config(['botcheck.life.contact' => 300]);
 
     expect(botOutcome(BotCheckBrowser::answer($issued)))->toBe($outcome);
-})->with([[300, BotCheckOutcome::Verified], [3000, BotCheckOutcome::Expired]]);
+})->with([[300, BotCheckOutcome::Verified], [3000, BotCheckOutcome::BadSignature]]);
+
+it('says expired only of a challenge of ours that is over, whatever its solution', function (): void {
+    $answer = BotCheckBrowser::answer($this->check->issue(BotCheckScope::Contact, 1, 'contact'));
+    $this->travel(301)->seconds();
+
+    expect(botOutcome($answer))->toBe(BotCheckOutcome::Expired)
+        ->and(botOutcome(BotCheckBrowser::changed($answer, ['solution.derivedKey' => '00'])))->toBe(BotCheckOutcome::Expired)
+        ->and(botOutcome(BotCheckBrowser::changed($answer, ['challenge.signature' => str_repeat('ab', 32)])))->toBe(BotCheckOutcome::BadSignature)
+        ->and(botOutcome(BotCheckBrowser::changed($answer, ['challenge.parameters.cost' => 1])))->toBe(BotCheckOutcome::BadSignature);
+});
+
+it('tells a browser still solving from one that got no answer, and both from a sender that says nothing', function (?string $sent, bool $waiting, bool $failed): void {
+    $result = $this->check->verify(BotCheckScope::Contact, 1, 'contact', $sent);
+
+    expect($result->outcome)->toBe(BotCheckOutcome::Missing)->and($result->waiting)->toBe($waiting)->and($result->failed)->toBe($failed);
+})->with([['wait', true, false], ['fail', false, true], ['', false, false], [null, false, false]]);
 
 it('answers anything unreadable without throwing or reporting', function (mixed $sent, BotCheckOutcome $outcome): void {
     Exceptions::fake();
@@ -105,12 +122,14 @@ it('answers anything unreadable without throwing or reporting', function (mixed 
     'nothing' => [null, BotCheckOutcome::Missing],
     'empty' => ['', BotCheckOutcome::Missing],
     'still solving' => ['wait', BotCheckOutcome::Missing],
+    'no answer got' => ['fail', BotCheckOutcome::Missing],
     'a list' => [['a' => ['b' => ['c']]], BotCheckOutcome::BadSignature],
     'a number' => [12, BotCheckOutcome::BadSignature],
     'no base64' => ['%%%', BotCheckOutcome::BadSignature],
     'no UTF-8' => ["\xff\xfe\x00", BotCheckOutcome::BadSignature],
     'no UTF-8 inside' => [base64_encode("{\"challenge\":\"\xff\"}"), BotCheckOutcome::BadSignature],
     'a JSON text' => [base64_encode('"x"'), BotCheckOutcome::BadSignature],
+    'an end too large for a number' => [base64_encode('{"challenge":{"parameters":{"algorithm":"PBKDF2/SHA-256","nonce":"aa","salt":"aa","cost":1,"expiresAt":1e999,"data":{"s":"contact"}},"signature":"aa"},"solution":{"counter":1,"derivedKey":"aa"}}'), BotCheckOutcome::BadSignature],
     'an empty object' => [base64_encode('{}'), BotCheckOutcome::BadSignature],
     'lists where texts belong' => [base64_encode('{"challenge":{"parameters":{"nonce":[1],"data":[]},"signature":[]},"solution":{"counter":[],"derivedKey":{}}}'), BotCheckOutcome::BadSignature],
     'deeply nested' => [base64_encode(str_repeat('[', 700).str_repeat(']', 700)), BotCheckOutcome::BadSignature],

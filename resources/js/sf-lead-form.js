@@ -45,7 +45,7 @@ const touch = (e) => {
         (check ??= import('./page-check.js')).then((m) => m.leadForm(form)).catch(() => {});
     }
 };
-for (const type of ['focusin', 'pointerdown', 'input']) {
+for (const type of ['focusin', 'pointerdown', 'keydown', 'input']) {
     document.addEventListener(type, touch, { passive: true });
 }
 // A page that came back with errors may have put the cursor in the form before this script ran.
@@ -106,6 +106,8 @@ function giveBack(send) {
         (failed?.querySelector('button') ?? send).focus({ preventScroll: true });
     }
     delete send.dataset.focus;
+    // what went out with the send is used up: a second send needs an answer of its own
+    check?.then((m) => m.spent(form.elements._check)).catch(() => {});
 }
 
 // A page brought back from the back/forward cache is as it was left, mid-send: give the button back.

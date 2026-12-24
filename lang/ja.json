@@ -6250,7 +6250,7 @@
     "monitoring.mail.summary.failed_job_line": ":job: :count 件",
     "monitoring.mail.summary.commands": "失敗した定期コマンド:",
     "monitoring.mail.summary.command_line": ":command: :count 回",
-    "monitoring.mail.summary.bot_check": "バックグラウンドのボットチェック（昨日、集計のみで拒否はしません）：フォーム送信 :forms 件のうち有効な回答なし :forms_refused 件、ログイン :signins 件のうち有効な回答なし :signins_refused 件。",
+    "monitoring.mail.summary.bot_check": "バックグラウンドのボットチェック（昨日、集計のみで拒否はしません）：フォーム送信 :forms 件（Turnstile が拒否した送信を除く）のうち有効な回答なし :forms_refused 件、ログイン :signins 件のうち有効な回答なし :signins_refused 件。",
     "monitoring.mail.summary.disk": "サーバーのディスク使用率は :percent%、空きは :free GB です。満杯になる前に空き容量を確保してください（空きが 5 GB 未満だとデプロイが止まります）。",
     "monitoring.mail.summary.all_spam": "直近 :count 件の問い合わせがすべてスパムのサイト（本物の訪問者がスパムに振り分けられている可能性があります。スパムの通知メールは送られません）:",
     "monitoring.mail.summary.all_spam_line": ":site: 最新のスパムは :date",

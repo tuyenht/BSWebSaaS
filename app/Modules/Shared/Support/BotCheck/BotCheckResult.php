@@ -11,6 +11,8 @@ final readonly class BotCheckResult
         public BotCheckOutcome $outcome,
         /** The browser had started, and the visitor sent before it was done (only with Missing). */
         public bool $waiting = false,
+        /** The page's script ran but got no answer: our address or the browser failed it (only with Missing). */
+        public bool $failed = false,
         public ?float $solveMs = null,
     ) {}
 }
