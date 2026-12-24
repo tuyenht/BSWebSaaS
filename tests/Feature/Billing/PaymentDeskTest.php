@@ -123,7 +123,7 @@ it('finds an order by its code, the transfer\'s content or the amount, however i
     ['999', []], ['%', []], ["'; --", []], ['', ['H4TR8WNA', 'K7M2QX9P']],
 ]);
 
-it('reads the next page without skipping or repeating, with as many queries as a short list', function (): void {
+it('grows by 20 orders without skipping or repeating, with as many queries as a short list', function (): void {
     $staff = pdkStaff();
     $desk = app(PaymentDesk::class);
     pdkOrder('PAGE2222');
@@ -142,11 +142,11 @@ it('reads the next page without skipping or repeating, with as many queries as a
 
     expect($queries(fn () => $desk->orders($staff, PaymentDesk::WAITING)))->toBe($short);
     $first = $desk->orders($staff, PaymentDesk::WAITING);
-    $second = $desk->orders($staff, PaymentDesk::WAITING, '', $first['next']);
-    $codes = array_column([...$first['rows'], ...$second['rows']], 'code');
-    expect($first['rows'])->toHaveCount(20)->and($second['rows'])->toHaveCount(2)->and($second['next'])->toBeNull()
-        ->and(array_unique($codes))->toHaveCount(22)
-        ->and($desk->orders($staff, PaymentDesk::WAITING, '', 'not a cursor')['rows'])->toBe([]);
+    $both = $desk->orders($staff, PaymentDesk::WAITING, pages: 2);
+    expect($first['rows'])->toHaveCount(20)->and($first['more'])->toBeTrue()
+        ->and(array_slice($both['rows'], 0, 20))->toEqual($first['rows'])
+        ->and(array_unique(array_column($both['rows'], 'code')))->toHaveCount(22)->and($both['more'])->toBeFalse()
+        ->and($desk->orders($staff, PaymentDesk::WAITING, pages: -1)['rows'])->toHaveCount(20);
 });
 
 it('lists what waits for staff until it is settled: an excess, and money for a cancelled order with the orders it can pay', function (): void {
@@ -174,7 +174,7 @@ it('lists what waits for staff until it is settled: an excess, and money for a c
         ->and($desk->targets($staff, (string) $rows[0]['item']))->toBe([]);
 });
 
-it('goes on from where a page of waiting things ended, even when its last one was settled meanwhile', function (): void {
+it('lists every waiting thing newest first as the list grows', function (): void {
     $staff = pdkStaff();
     $desk = app(PaymentDesk::class);
     $gone = pdkOrder('GQNE3333');
@@ -184,8 +184,8 @@ it('goes on from where a page of waiting things ended, even when its last one wa
     }
 
     $first = $desk->review($staff);
-    app(ResolveAttentionItem::class)->refund($staff, (string) $first['rows'][19]['item']);
     expect(array_column($first['rows'], 'reference'))->toBe(array_map(fn (int $i): string => 'FT'.$i, range(22, 3)))
-        ->and(array_column($desk->review($staff, $first['next'])['rows'], 'reference'))->toBe(['FT2', 'FT1'])
-        ->and($desk->review($staff, 'not|a cursor')['rows'])->toBe([]);
+        ->and($first['more'])->toBeTrue()
+        ->and(array_slice(array_column($desk->review($staff, 2)['rows'], 'reference'), 20))->toBe(['FT2', 'FT1'])
+        ->and($desk->review($staff, 2)['more'])->toBeFalse();
 });

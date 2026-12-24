@@ -23,9 +23,8 @@ use stdClass;
  *
  *  - WAITING: open, or past its time to pay by at most ExpireBilling::LATE_DAYS days (a late transfer is still
  *    taken); CLOSED: cancelled, or past it by longer; PAID;
- *  - each list goes newest order first by keyset on the id, the cursor being the last row's ulid: 20 at a time,
- *    never an offset; what an order buys, the customer and the website's address come with a fixed number of
- *    queries;
+ *  - each list goes newest first and grows by PAGE rows at a time, to PAGES_MAX pages, never by an offset; what
+ *    an order buys, the customer and the website's address come with a fixed number of queries;
  *  - counts stop at COUNT_MAX;
  *  - no bigint id leaves here: orders and items are named by their ulid. Times are UTC (CarbonImmutable).
  */
@@ -39,6 +38,9 @@ final readonly class PaymentDesk
 
     public const int PAGE = 20;
 
+    /** The most pages one list shows; an order further down is found by its code or amount. */
+    public const int PAGES_MAX = 50;
+
     /** A tab's count is exact up to this many. */
     public const int COUNT_MAX = 99;
 
@@ -46,9 +48,6 @@ final readonly class PaymentDesk
     public const int TARGETS_MAX = 20;
 
     private const string ULID = '/\A[0-9A-HJKMNP-TV-Z]{26}\z/';
-
-    /** A time as PostgreSQL writes it in UTC: the first part of review()'s cursor. */
-    private const string AT = '/\A20[0-9]{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01]) [0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?\+00\z/';
 
     private const array COLUMNS = [
         'c.id', 'c.ulid', 'c.code', 'c.purpose', 'c.status', 'c.amount_vnd', 'c.received_vnd', 'c.gateway_ref', 'c.expires_at', 'c.paid_at',
@@ -58,33 +57,25 @@ final readonly class PaymentDesk
     public function __construct(private BillingAccess $access) {}
 
     /**
-     * One page of the orders in $list matching $search (an order code or its beginning, the content of a
-     * transfer holding it, or an amount in đồng with or without separators), after the order $after.
+     * The first $pages pages of the orders in $list matching $search (an order code or its beginning, the
+     * content of a transfer holding it, or an amount in đồng with or without separators), and whether more follow.
      *
-     * @return array{rows: list<array{ulid: string, code: string, subject: string, term: string|null, customer: string, website: string|null, status: string, amount_vnd: int, received_vnd: int|null, reference: string|null, pay_until: CarbonImmutable, late_until: CarbonImmutable, paid_at: CarbonImmutable|null}>, next: string|null}
+     * @return array{rows: list<array{ulid: string, code: string, subject: string, term: string|null, customer: string, website: string|null, status: string, amount_vnd: int, received_vnd: int|null, reference: string|null, pay_until: CarbonImmutable, late_until: CarbonImmutable, paid_at: CarbonImmutable|null}>, more: bool}
      *
      * @throws AuthorizationException without platform.billing.view
      */
-    public function orders(User $actor, string $list, string $search = '', ?string $after = null): array
+    public function orders(User $actor, string $list, string $search = '', int $pages = 1): array
     {
         $this->access->authorizeView($actor);
 
         $query = self::in($list);
         if (! self::matching($query, $search)) {
-            return ['rows' => [], 'next' => null];
+            return ['rows' => [], 'more' => false];
         }
-        if ($after !== null) {
-            $cursor = preg_match(self::ULID, $after) === 1 ? DB::table('billing_checkouts')->where('ulid', $after)->value('id') : null;
-            if ($cursor === null) {
-                return ['rows' => [], 'next' => null];
-            }
-            $query->where('c.id', '<', $cursor);
-        }
-        $rows = $query->orderByDesc('c.id')->limit(self::PAGE + 1)->get(self::columns())->all();
-        $more = count($rows) > self::PAGE;
-        $orders = self::orderRows(array_slice($rows, 0, self::PAGE));
+        $size = self::size($pages);
+        $rows = $query->orderByDesc('c.id')->limit($size + 1)->get(self::columns())->all();
 
-        return ['rows' => $orders, 'next' => $more ? $orders[self::PAGE - 1]['ulid'] : null];
+        return ['rows' => self::orderRows(array_slice($rows, 0, $size)), 'more' => count($rows) > $size];
     }
 
     /**
@@ -124,7 +115,7 @@ final readonly class PaymentDesk
     }
 
     /**
-     * What waits for staff, newest first, PAGE at a time after $after (the `next` of the page before):
+     * The first $pages pages of what waits for staff, newest first, and whether more follow:
      *  - overpaid: an order paid with more than was due (`amount_vnd` is the excess); settled by ResolveAttention
      *    with `order`;
      *  - transfer: money not applied to its order (`amount_vnd` is what came, `reference` its bank reference,
@@ -132,34 +123,17 @@ final readonly class PaymentDesk
      *  - buyer_details: a paid order whose customer's invoice details could not be read; settled by
      *    RequestOriginalAfterAccountFix with `order`, once SaveBillingAccount put the details of `tenant` right.
      *
-     * @return array{rows: list<array{key: string, kind: string, item: string|null, order: string, code: string, status: string, customer: string, tenant: string, amount_vnd: int, reference: string|null, at: CarbonImmutable}>, next: string|null}
+     * @return array{rows: list<array{key: string, kind: string, item: string|null, order: string, code: string, status: string, customer: string, tenant: string, amount_vnd: int, reference: string|null, at: CarbonImmutable}>, more: bool}
      *
      * @throws AuthorizationException without platform.billing.view
      */
-    public function review(User $actor, ?string $after = null): array
+    public function review(User $actor, int $pages = 1): array
     {
         $this->access->authorizeView($actor);
+        $size = self::size($pages);
+        $rows = self::reviewRows('', [], $size + 1);
 
-        $where = '';
-        $from = [];
-        if ($after !== null) {
-            // the place itself, not a row to look up: the last row of a page may be settled before the next is asked
-            [$at, $key] = array_pad(explode('|', $after, 2), 2, '');
-            if (preg_match(self::AT, $at) !== 1) {
-                return ['rows' => [], 'next' => null];
-            }
-            $where = 'where (q.at, q.key) < (?::timestamptz, ?)';
-            $from = [$at, $key];
-        }
-        $rows = self::reviewRows($where, $from, self::PAGE + 1);
-        $more = count($rows) > self::PAGE;
-        $rows = array_slice($rows, 0, self::PAGE);
-        $last = $rows === [] ? null : $rows[count($rows) - 1];
-
-        return [
-            'rows' => array_map(self::reviewRow(...), $rows),
-            'next' => $more && $last !== null ? Cast::string($last->at).'|'.Cast::string($last->key) : null,
-        ];
+        return ['rows' => array_map(self::reviewRow(...), array_slice($rows, 0, $size)), 'more' => count($rows) > $size];
     }
 
     /**
@@ -200,6 +174,11 @@ final readonly class PaymentDesk
         return self::orderRows(self::checkouts()->where('c.tenant_id', $item->tenant_id)->where('c.id', '<>', $item->checkout_id)
             ->whereIn('c.status', ['open', 'expired'])->where('c.amount_vnd', $item->received_vnd)
             ->orderByDesc('c.created_at')->orderByDesc('c.id')->limit(self::TARGETS_MAX)->get(self::columns())->all());
+    }
+
+    private static function size(int $pages): int
+    {
+        return self::PAGE * min(max(1, $pages), self::PAGES_MAX);
     }
 
     /** An amount in đồng as staff type it, with or without separators and «₫»; null when it is not one. */
