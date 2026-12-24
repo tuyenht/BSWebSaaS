@@ -15,7 +15,7 @@ registerHooks({
 });
 
 const blade = readFileSync(new URL('../../app/Modules/Admin/resources/views/partials/theme-boot.blade.php', import.meta.url), 'utf8');
-const boot = blade.match(/\(function \(\) \{\s*try \{\s*var pending[\s\S]*?(?=<\/script>)/)?.[0];
+const boot = blade.match(/window\.__adminPendingLook = [\s\S]*?(?=<\/script>)/)?.[0];
 assert.ok(boot, 'the boot script is in the blade');
 
 const AXES = {
@@ -169,17 +169,40 @@ test('while following the device, its switch reaches the store', async () => {
     assert.equal(store.state.scheme, 'dark');
 });
 
-test('the next page of the menu keeps the scheme and the contrast of the device', () => {
-    const store = page({ own: { scheme: 'auto' }, deviceDark: true, deviceContrast: true });
-    // what wire:navigate does: the attributes the server printed for the new page
+/** What wire:navigate does: the attributes the server printed for the new page. */
+function nextPage() {
     for (const [name, value] of Object.entries(answer())) html.setAttribute(name, value);
     document.dispatchEvent(new window.Event('livewire:navigated'));
+}
+
+test('the next page of the menu keeps the scheme and the contrast of the device', () => {
+    const store = page({ own: { scheme: 'auto' }, deviceDark: true, deviceContrast: true });
+    nextPage();
 
     assert.equal(html.getAttribute('data-bs-theme'), 'dark');
     assert.equal(html.getAttribute('data-contrast'), 'high');
     assert.equal(store.state.scheme, 'dark');
     assert.equal(store.state.contrast, 'high');
 });
+
+for (const [axis, attr, picked] of [
+    ['scheme', 'data-bs-theme', 'light'],
+    ['contrast', 'data-contrast', 'normal'],
+    ['text_size', 'data-text-size', 'xxl'],
+]) {
+    test(`a ${axis} still being saved stays on the next page of the menu`, async () => {
+        const store = page({ own: { scheme: 'auto' }, deviceDark: true, deviceContrast: true });
+        store.set(axis, picked);
+        nextPage(); // before the save is answered
+
+        assert.equal(html.getAttribute(attr), picked);
+        assert.equal(store.state[axis], picked);
+        await done(store);
+        assert.equal(html.getAttribute(attr), picked);
+        assert.equal(store.state[axis], picked);
+        assert.equal(saved[axis], picked);
+    });
+}
 
 test('an unsaved "follow the device" applies before paint, and an unsaved light or dark ends it', async () => {
     let store = page({ pending: { scheme: 'auto' }, deviceDark: true });

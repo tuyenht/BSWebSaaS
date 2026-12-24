@@ -558,8 +558,10 @@ document.addEventListener('alpine:init', () => {
 });
 
 // The page wire:navigate brings in (also fires on the first load) writes the server's attributes on
-// <html>: the device decides its two again, the store reads what shows, and the settings fold follows.
+// <html>: a choice still being saved goes back over them, the device decides its two again, the store
+// reads what shows, and the settings fold follows.
 document.addEventListener('livewire:navigated', () => {
+    window.__adminPendingLook?.();
     window.__adminSchemeAuto?.();
     window.__adminContrastAuto?.();
     const theme = window.Alpine?.store('adminTheme');

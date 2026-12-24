@@ -56,7 +56,9 @@
             localStorage.setItem('bs-admin-theme-pending', JSON.stringify(pending));
         } catch (e) { /* storage blocked or corrupt → nothing is handed over */ }
     })();
-    (function () {
+    // A choice not saved yet shows over what the server rendered, before paint. app.js calls it again
+    // after wire:navigate, which brings the server's attributes back.
+    window.__adminPendingLook = function () {
         try {
             var pending = JSON.parse(localStorage.getItem('bs-admin-theme-pending') || 'null');
             if (!pending || typeof pending !== 'object') return;
@@ -74,7 +76,8 @@
                 }
             });
         } catch (e) { /* corrupt buffer → SSR attributes stand */ }
-    })();
+    };
+    window.__adminPendingLook();
     // "Theo máy" (My account): with data-scheme-auto on <html>, the device's light/dark
     // replaces the site scheme the server rendered, before paint and on every OS switch.
     // app.js calls it again after a live change.
