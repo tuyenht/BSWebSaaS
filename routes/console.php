@@ -50,9 +50,9 @@ Schedule::command('leads:purge-trash')->daily()->withoutOverlapping(720);
 // last changed over 30 days ago, with their search words and the bell's notices of them.
 Schedule::command('leads:purge-old')->daily()->withoutOverlapping(720);
 
-// Delete the files of leads that are gone (every way a lead is deleted leaves its file rows with no
-// lead): the object first, then the row (SweepLeadFiles). Hourly, so an erased visitor's CV does not
-// outlive the erase by more than an hour.
+// Take the CVs whose keeping period has ended off their lead, then delete every file that has left its
+// lead (those, a CV a member deleted, and the files of leads that are gone): the object first, then the
+// row (SweepLeadFiles). Hourly, so an erased visitor's CV does not outlive the erase by more than an hour.
 Schedule::command('forms:sweep-files')->hourly()->withoutOverlapping(55);
 
 // Delete the lead-file objects no row names (a request killed after writing a file and before
@@ -249,3 +249,9 @@ Schedule::command('monitoring:worker-quota')->hourly()->withoutOverlapping(10);
 Schedule::command('monitoring:heartbeat')
     ->everyFiveMinutes()
     ->when(fn (): bool => filled(config('monitoring.heartbeat_url')));
+
+// Website purges wait in one line for the edge cache (EdgePurgeLine). A worker killed mid-job leaves
+// them there: queue a job when something waits, and say so when it has waited too long. A queued job
+// that was lost before it started keeps its one-job lock, so the next one is queued only when the
+// lock lapses (PurgeEdgeLine::$uniqueFor, six minutes).
+Schedule::command('storefront:purge-edge-waiting')->everyMinute()->withoutOverlapping(5);
