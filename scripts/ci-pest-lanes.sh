@@ -44,7 +44,7 @@ if [[ -z "$pg_image" || -z "$kv_image" ]]; then
     echo "::error::no image for the lanes' servers: set POSTGRES_SERVICE and VALKEY_SERVICE, or the images" >&2
     exit 2
 fi
-memory=${PEST_MEMORY_LIMIT:-1G}
+memory=${PEST_MEMORY_LIMIT:-2G}
 
 rm -rf "$root"
 mkdir -p "$root/ini"
@@ -108,6 +108,9 @@ done
 printf 'memory_limit=%s\n' "$memory" > "$root/ini/memory.ini"
 export PHP_INI_SCAN_DIR="${PHP_INI_SCAN_DIR:-$(php -r 'echo PHP_CONFIG_FILE_SCAN_DIR;')}:$root/ini"
 php -r 'echo "memory_limit for the listing: ", ini_get("memory_limit"), PHP_EOL;'
+# A lane that reaches its limit ends as «Premature end of PHP process» with no word about memory, so each
+# lane says how much it used. Given with -d, so a `php` that a test starts does not print it.
+echo '<?php register_shutdown_function(static fn () => fwrite(STDERR, "\nPeak memory of this lane: ".intdiv(memory_get_peak_usage(true), 1048576)."M of ".ini_get("memory_limit")."\n"));' > "$root/peak.php"
 
 # ---- run -------------------------------------------------------------------------------------------
 pids=()
@@ -117,7 +120,7 @@ for k in "${lanes[@]}"; do
         export DB_PORT="${db_port[$k]}" DB_ADMIN_PORT="${db_port[$k]}" REDIS_PORT="${kv_port[$k]}" TMPDIR="$root/tree-$k/tmp"
         echo "lane for shard $k/$total: PostgreSQL port $DB_PORT, Valkey port $REDIS_PORT, tree $PWD"
         php artisan migrate --database=pgsql_admin --force > "$root/migrate-$k.log" 2>&1 || { cat "$root/migrate-$k.log"; exit 98; }
-        php -d "memory_limit=$memory" vendor/bin/pest --exclude-testsuite=Arch --shard="$k/$total"
+        php -d "memory_limit=$memory" -d "auto_prepend_file=$root/peak.php" vendor/bin/pest --exclude-testsuite=Arch --shard="$k/$total"
         code=$?
         echo "$code" > "$root/lane-$k.exit"
         exit "$code"
@@ -175,6 +178,11 @@ for idx in "${!lanes[@]}"; do
     else
         echo "Pest lane for shard $k/$total passed"
     fi
+done
+
+for k in "${lanes[@]}"; do
+    peak=$(grep -ao 'Peak memory of this lane: .*' "$root/lane-$k.log" | tail -1)
+    echo "shard $k/$total: ${peak:-no memory figure in its log}"
 done
 
 ((failed == 0))

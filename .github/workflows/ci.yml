@@ -336,7 +336,8 @@ jobs:
       # shard, which then ran out of 1G however many shards there were. On its own it gets 4G: it grows
       # with the code (2061M for 509 tests on run 51527782867, just over the 2G it had, and the test that
       # hits the limit ends as «Premature end of PHP process» with no word about memory), so the step
-      # prints its peak. Each lane keeps 1G (four lanes: 4G of the runner's 16G).
+      # prints its peak. Each lane has 2G (four lanes: 8G at most of the runner's 16G) and prints its
+      # peak too: one lane reached the 1G it had, twice at the same test (run 51666215477).
       # A lane's log goes to a file and is printed in full, one group per lane, by the step after it
       # (which runs even when the lanes were stopped); the job fails when any lane failed.
       # qpdf counts the pages of uploaded PDFs (App\Modules\Media\Services\PdfPages); its real-binary
