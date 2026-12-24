@@ -8,6 +8,7 @@ use App\Modules\Cms\Actions\CreateEntryDraft;
 use App\Modules\Cms\Data\EntryDraftData;
 use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Exceptions\PageMoveRejectedException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Support\EntryCap;
 use App\Modules\Identity\Models\User;
@@ -130,7 +131,8 @@ final readonly class ImportEntryDrafts
     /**
      * One item, inside the website's context: its row taken, then the draft written, or why not. $full
      * (a trial): why there is no room for it after the items tried before it, which an import meets where
-     * the writer asks for the cap: after the item's own faults, before its place in the page tree.
+     * the writer asks for the cap: after the item's own faults, before its place in the page tree or in a
+     * section the plan does not give.
      */
     private function bring(int $position, ImportedEntry $item, User $actor, ?int $runId, ?string $full = null): ImportItemResult
     {
@@ -151,7 +153,7 @@ final readonly class ImportEntryDrafts
         try {
             $entry = $this->write($item, $actor);
         } catch (AuthorizationException|ValidationException|PageMoveRejectedException|ImportRefused $refused) {
-            $problem = $full !== null && ($refused instanceof EntryCapReachedException || $refused instanceof PageMoveRejectedException)
+            $problem = $full !== null && ($refused instanceof EntryCapReachedException || $refused instanceof PageMoveRejectedException || $refused instanceof SectionReadOnlyException)
                 ? $full
                 : self::sentence($refused);
             $this->ledger->settle($runId, [[

@@ -22,6 +22,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Exceptions\SiteNotActive;
+use App\Modules\Tenancy\Models\ContentSection;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\Events\TransactionBeginning;
@@ -457,6 +458,25 @@ describe('a trial', function (): void {
             iedPage('x', 'X'), iedPage('a', 'A'), iedPage('b', 'B', parent: 'a'), iedPage('c', 'C', parent: 'b'), iedPage('d', 'D', parent: 'c'),
         ], 'entries.err_pages_full'],
     ]);
+
+    it('refuses a post for a section the plan does not give, once there is room for it', function (): void {
+        $writer = iedMember();
+        [$news, $open] = [iedCategory('tin'), iedCategory('khac')];
+        app(Tenancy::class)->enter(1, fn () => ContentSection::query()->create([
+            'key' => 'posts', 'label' => 'Tin tức', 'entry_type' => 'post', 'taxonomy_id' => $news->id, 'permission_prefix' => 'entries', 'sort_order' => 1,
+        ]));
+
+        iedCapped(2, function () use ($writer, $news, $open): void {
+            $post = static fn (string $path, Taxonomy $category): ImportedEntry => iedPage($path, 'Tin '.$path, kind: ImportedKind::Post, categoryUlid: $category->ulid);
+            $batch = [$post('t1', $news), $post('t2', $open), iedPage('a', 'A'), $post('t3', $news)];
+            $trial = iedImport($batch, $writer, trial: true);
+            $closed = ['failed', __('entries.err_plan_section_read_only', ['section' => 'Tin tức'])];
+
+            expect(iedSaid($trial))->toBe([$closed, ['created', null], ['created', null], ['failed', __('entries.err_cap_full', ['max' => 2])]])
+                ->and(iedSaid(iedImport($batch, $writer)))->toBe(iedSaid($trial))
+                ->and(iedRows('entries'))->toHaveCount(2);
+        }, pages: 5);
+    });
 
     it('holds the items\' rows before the cap\'s lock, as an import does', function (): void {
         $writer = iedMember();

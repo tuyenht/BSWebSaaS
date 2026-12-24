@@ -13,6 +13,7 @@ use App\Modules\Cms\Support\EntryNotifier;
 use App\Modules\Cms\Support\EntryStatusAudit;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\LegalDocumentPublication;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -99,6 +100,7 @@ final readonly class PublishEntry
 
         // read once for the workflow, the document's check and the address (the row is locked)
         $entry->loadMissing('taxonomies');
+        app(SectionWrites::class)->guard($entry);
 
         // Tier-2 wins where it is active: publishing must not skip the stages a site configured.
         if ($this->workflows->forEntry($entry) !== null) {

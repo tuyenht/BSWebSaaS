@@ -7,6 +7,8 @@ namespace App\Modules\Admin\Livewire\Forms;
 use App\Modules\Admin\Livewire\Forms\Concerns\GatesFormScreens;
 use App\Modules\Admin\Support\LangBar;
 use App\Modules\Admin\Support\MailNotifyTo;
+use App\Modules\Admin\Support\Search\SearchQuery;
+use App\Modules\Admin\Support\ThanksPageSearch;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\FormPagePaths;
 use App\Modules\Forms\Actions\SaveForm;
@@ -65,6 +67,11 @@ final class FormEditor extends Component
 
     /** The most pages the thank-you page picker lists (the chosen one is added to them). */
     public const int THANKS_PICKER_MAX = 200;
+
+    /** Past that, a search replaces the select: most pages it lists, and most shown before anything is typed. */
+    public const int THANKS_FOUND_MAX = 20;
+
+    public const int THANKS_RECENT = 8;
 
     /** @var array<string, array{state: string, entry: Entry|null}> the pages looked up in this request, by ulid */
     private array $pageStates = [];
@@ -156,6 +163,9 @@ final class FormEditor extends Component
     /** The thank-you page's ulid (a published page of this website), '' while none is chosen. */
     public string $thanksPage = '';
 
+    /** What is typed in the thank-you page search (a website with more pages than the select lists). */
+    public string $thanksSearch = '';
+
     /** The preview shows the thank-you sentence instead of the form. */
     public bool $showThanks = false;
 
@@ -220,12 +230,13 @@ final class FormEditor extends Component
     public function updating(string $property, mixed $value): void
     {
         // in another language than the main one only its texts change; what every language shares is locked
-        $shared = $this->translating() && ($property === 'newEmail' || $property === 'active' || $property === 'afterPage' || $property === 'thanksPage'
+        $shared = $this->translating() && ($property === 'newEmail' || $property === 'active' || $property === 'afterPage' || $property === 'thanksPage' || $property === 'thanksSearch'
             || preg_match('/^fields\.\d+\.(type|required|accept|max_files)$/', $property) === 1);
         $scalar = $shared ? false : match ($property) {
             'name', 'success', 'newEmail' => is_string($value),
             'active', 'showThanks', 'afterPage' => is_bool($value),
             'thanksPage' => is_string($value) && strlen($value) <= 64,
+            'thanksSearch' => is_string($value) && mb_strlen($value) <= SearchQuery::MAX_LENGTH,
             'openKey' => $value === null || is_string($value),
             default => null,
         };
@@ -672,14 +683,18 @@ final class FormEditor extends Component
     }
 
     /**
-     * What the «Trang cảm ơn» picker and its notes show, only in page mode: the website's published pages
-     * (the most recently changed ones, never more than THANKS_PICKER_MAX), each as «title — address» in the
-     * main language, the chosen page put first whatever its state and even when it is past the limit, and
-     * for it its address in the language open. The published pages are found by the (site_id, type,
-     * status) index; no index serves a recency order, so the newest are picked from that one website's
-     * published pages.
+     * What the «Trang cảm ơn» picker and its notes show, only in page mode. Up to THANKS_PICKER_MAX published
+     * pages: a select of all of them, each as «title — address» in the main language, the chosen page put
+     * first whatever its state. Past that: a search (ThanksPageSearch) in their place. The chosen page's
+     * address is given in the language open. The published pages are found by the (site_id, type, status)
+     * index; no index serves a recency order, so the newest are picked from that one website's published
+     * pages, and one more than the select holds is read to know which of the two to show.
      *
-     * @return array{options: list<array{ulid: string, title: string, disabled: bool}>, state: string, title: string, path: string|null, missing: bool}|null
+     * The search is asked again on every update of the editor while a text is in its box, so the list never
+     * shows a page renamed, unpublished or added meanwhile as it was before; ThanksPageSearch bounds what
+     * that costs whatever the website holds.
+     *
+     * @return array{options: list<array{ulid: string, title: string, disabled: bool}>, search: array{chosen: array{title: string, path: string|null}|null, rows: list<array{ulid: string, title: string, path: string|null}>, query: string, more: bool, partial: bool}|null, state: string, title: string, path: string|null, missing: bool}|null
      */
     private function thanksView(): ?array
     {
@@ -689,30 +704,58 @@ final class FormEditor extends Component
         $chosen = trim($this->thanksPage);
         $current = $chosen !== '' ? $this->thanksPageState($chosen) : ['state' => '', 'entry' => null];
         $pages = Entry::query()->where('type', 'page')->where('status', 'published')
-            ->with(['translations' => fn ($q) => $q->select(['id', 'entry_id', 'locale', 'title'])])
-            ->orderByDesc('updated_at')->orderByDesc('id')->limit(self::THANKS_PICKER_MAX)->get(['id', 'ulid', 'status']);
+            ->orderByDesc('updated_at')->orderByDesc('id')->limit(self::THANKS_PICKER_MAX + 1)->get(['id', 'ulid', 'status']);
+        $many = $pages->count() > self::THANKS_PICKER_MAX;
+        $query = SearchQuery::from($this->thanksSearch);
+        $found = $many ? app(ThanksPageSearch::class)->find($query, self::THANKS_FOUND_MAX) : null;
+        $shown = match (true) {
+            ! $many => $pages,
+            $found !== null => $found['pages'],
+            default => $pages->take(self::THANKS_RECENT),
+        };
+        if ($found === null) {
+            $shown->load(['translations' => fn ($q) => $q->select(['id', 'entry_id', 'locale', 'title'])]);
+        }
         $titles = [];
-        foreach ($pages as $page) {
+        foreach ($shown as $page) {
             $titles[$page->ulid] = $this->pageTitle($page);
         }
         $chosenLive = $current['state'] === 'live' && $current['entry'] !== null;
-        if ($chosenLive && ! isset($titles[$chosen])) {
-            $titles[$chosen] = $this->pageTitle($current['entry']);
-        }
         $links = app(PageLinks::class);
-        $mainPaths = $links->paths(array_keys($titles), $this->source);
+        $mainPaths = $links->paths(array_values(array_unique([...array_keys($titles), ...($chosenLive ? [$chosen] : [])])), $this->source);
+
+        // the chosen page as it is named whatever its state: published, no longer published, or deleted
+        $chosenTitle = match (true) {
+            $chosen === '' => null,
+            $chosenLive => $this->pageTitle($current['entry']),
+            $current['entry'] !== null && $current['state'] === 'off' => (string) __('form_builder.thanks_page_off_option', ['title' => $this->pageTitle($current['entry'])]),
+            default => (string) __('form_builder.thanks_page_gone_option'),
+        };
+
         $options = [];
-        foreach ($titles as $ulid => $title) {
-            $options[$ulid] = ['ulid' => $ulid, 'title' => isset($mainPaths[$ulid]) ? $title.' — '.$mainPaths[$ulid] : $title, 'disabled' => false];
-        }
-        // the chosen page leads the list, as the board shows it, even when it is past the limit
-        $lead = [];
-        if ($chosen !== '' && ! $chosenLive) {
-            $entry = $current['entry'];
-            $lead[$chosen] = ['ulid' => $chosen, 'title' => $entry !== null && $current['state'] === 'off' ? __('form_builder.thanks_page_off_option', ['title' => $this->pageTitle($entry)]) : __('form_builder.thanks_page_gone_option'), 'disabled' => true];
-        } elseif ($chosenLive) {
-            $lead[$chosen] = $options[$chosen];
-            unset($options[$chosen]);
+        $search = null;
+        if ($many) {
+            $rows = [];
+            foreach ($titles as $ulid => $title) {
+                $rows[] = ['ulid' => $ulid, 'title' => $title, 'path' => $mainPaths[$ulid] ?? null];
+            }
+            $search = [
+                'chosen' => $chosenTitle === null ? null : ['title' => $chosenTitle, 'path' => $chosenLive ? ($mainPaths[$chosen] ?? null) : null],
+                'rows' => $rows,
+                'query' => $found === null ? '' : $query->text,
+                'more' => $found !== null && $found['more'],
+                'partial' => $found !== null && $found['partial'],
+            ];
+        } else {
+            foreach ($titles as $ulid => $title) {
+                $options[$ulid] = ['ulid' => $ulid, 'title' => isset($mainPaths[$ulid]) ? $title.' — '.$mainPaths[$ulid] : $title, 'disabled' => false];
+            }
+            // the chosen page leads the list, as the board shows it
+            if ($chosenTitle !== null) {
+                $lead = $chosenLive && isset($options[$chosen]) ? $options[$chosen] : ['ulid' => $chosen, 'title' => $chosenTitle, 'disabled' => ! $chosenLive];
+                unset($options[$chosen]);
+                $options = [$chosen => $lead] + $options;
+            }
         }
         $path = null;
         $missing = false;
@@ -724,7 +767,8 @@ final class FormEditor extends Component
         }
 
         return [
-            'options' => array_values($lead + $options),
+            'options' => array_values($options),
+            'search' => $search,
             'state' => $current['state'],
             'title' => $current['entry'] !== null ? $this->pageTitle($current['entry']) : '',
             'path' => $path,
