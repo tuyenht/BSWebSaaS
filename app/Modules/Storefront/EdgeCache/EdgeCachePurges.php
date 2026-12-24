@@ -50,6 +50,8 @@ final class EdgeCachePurges
         'consent_choice_daily',
         // the contact-button click tally: written by visitors, read by the admin's statistics
         'contact_click_daily',
+        // the website's page views per day: counted from the visitors' beacon, no page prints the number
+        'page_view_daily',
         // who has what open in an editor, renewed every half minute: read by the admin's editors
         'edit_sessions',
         // posts AI is writing, before a person puts anything of them in a post: read by the admin's editor

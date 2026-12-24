@@ -8,6 +8,7 @@ use App\Modules\Admin\Notifications\EmailOtpNotification;
 use App\Modules\Admin\Notifications\LeadAcknowledgementNotification;
 use App\Modules\Admin\Notifications\MemberInvitationNotification;
 use App\Modules\Admin\Notifications\OwnerRecoveredNotification;
+use App\Modules\Admin\Notifications\PlatformStaffInvitationNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
 use App\Modules\Admin\Notifications\SiteOwnerInvitationNotification;
 use App\Modules\Admin\Notifications\SocialLinkedNotification;
@@ -75,6 +76,7 @@ function mptCases(): array
         'lead acknowledgement' => [fn () => new LeadAcknowledgementNotification('Lan'), []],
         'member invitation' => [fn () => new MemberInvitationNotification('https://a.test/admin/invitations/abc', 'An Vinh', 'Lan', [['name' => 'editor', 'system' => true]], 'Mời bạn vào', '24/12/2026'), ['https://a.test/admin/invitations/abc']],
         'owner recovered' => [fn () => new OwnerRecoveredNotification('An Vinh', 'lan@anvinh.test', 'Mất mật khẩu', '10:30 17/12/2026'), []],
+        'platform staff invitation' => [fn () => new PlatformStaffInvitationNotification(1, 'lan@anvinh.test', 'Hà', 'support', 'https://console.test/staff/invitations/abc', '24/12/2026'), ['https://console.test/staff/invitations/abc']],
         'reset password' => [fn () => new ResetPasswordLinkNotification('https://a.test/admin/reset/abc'), ['https://a.test/admin/reset/abc']],
         'site owner invitation' => [fn () => new SiteOwnerInvitationNotification('https://a.test/admin/set-password/abc', 'An Vinh', '24/12/2026'), ['https://a.test/admin/set-password/abc']],
         'storage near its limit' => [fn () => new StorageNearLimitNotification(80, 80 * 1048576, 100 * 1048576, true), ['20 MB']],

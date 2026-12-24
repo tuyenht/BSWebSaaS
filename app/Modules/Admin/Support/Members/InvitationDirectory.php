@@ -172,6 +172,21 @@ final class InvitationDirectory
     }
 
     /**
+     * How many invitations in $state carrying $roles ([] = any) stand before $ulid in the «last sent first»
+     * order: where a page starts in the whole list («11–20 / 25»). 0 for a ulid that is not an invitation here.
+     *
+     * @param  list<string>  $roles
+     */
+    public function countBefore(string $state, string $ulid, array $roles): int
+    {
+        $cursor = $this->cursorOf($ulid, 'sent_at');
+
+        return $cursor === null ? 0 : $this->filtered($state, '', $roles)
+            ->whereRaw('(invitations.sent_at, invitations.id) > (?, ?)', [$cursor['key'], $cursor['id']])
+            ->count();
+    }
+
+    /**
      * Which of $userIds still hold a role on this site: an inviter who left reads "Người đã rời website".
      *
      * @param  list<int>  $userIds

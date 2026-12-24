@@ -175,8 +175,15 @@ Schedule::command('entries:flush-views')->everyFiveMinutes()->withoutOverlapping
 // Turn each tapped site's Valkey-buffered contact button taps into its daily tallies (contact_click_daily).
 Schedule::command('contact:flush-clicks')->everyFiveMinutes()->withoutOverlapping(30);
 
+// Turn each visited site's Valkey-buffered page views into its daily totals (page_view_daily).
+// In the foreground like the taps' flush. It visits every site with traffic: measure it before that is thousands of sites.
+Schedule::command('page-views:flush')->everyFiveMinutes()->withoutOverlapping(30);
+
 // Retention: contact button tallies are kept 90 days (contact_click_daily).
 Schedule::command('contact:prune-clicks')->daily()->withoutOverlapping(720);
+
+// Retention: a site's daily page views are kept 400 days (page_view_daily).
+Schedule::command('page-views:prune')->daily()->withoutOverlapping(720);
 
 // Retention: visitors' consent records are kept 36 months, then removed with the banner texts no
 // record points at any more (consent_records, consent_notices).
@@ -184,6 +191,8 @@ Schedule::command('consent:prune')->dailyAt('03:45')->timezone('UTC')->withoutOv
 
 // Retention: in-app notifications are kept 90 days (site_notifications).
 Schedule::command('notifications:prune')->daily()->withoutOverlapping(720);
+// The same 90 days for the platform console's own notices (platform_notifications).
+Schedule::command('platform-notifications:prune')->daily()->withoutOverlapping(720);
 
 // Retention: revision history keeps the newest cms.revisions.keep per entry and language, and
 // removes older ones past cms.revisions.days (entry_revisions).
@@ -237,6 +246,10 @@ Schedule::command('ai:usage-prune')->dailyAt('03:40')->timezone('UTC')->withoutO
 // Retention: a request to undo a sign-in email change is kept 7 days after it expired, then removed
 // (email_change_reversals holds email addresses).
 Schedule::command('email-reversals:prune')->dailyAt('03:50')->timezone('UTC')->withoutOverlapping(720);
+
+// Invitations to the platform's staff hold a name and an address: gone 90 days after they were answered,
+// withdrawn or ran out.
+Schedule::command('staff:prune-invitations')->dailyAt('03:55')->timezone('UTC')->withoutOverlapping(720);
 
 // Failed jobs are kept 30 days: time enough to retry one, and the data of the people named in it does not
 // stay on the server for good. Expired password links are left alone on purpose: auth:clear-resets would

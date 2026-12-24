@@ -14,6 +14,7 @@
 # one needs review).
 # Every changed path must belong to a known class (scripts/deploy/README.md); an unknown path, a server
 # file, a deleted migration, or an edited one whose exact bytes the release does not pin (MIG_EDIT_OK) stops.
+# Of the server files only config/octane.php can pass, pinned the same way (SERVER_OK).
 # Classes that need a human look (migrations, schedule,
 # dependencies, permissions, sanitizer, content packs, backup scripts) must be declared in the release file.
 # The first run records OLD, TARGET, the engine blob and the release sha256; a resume or rollback reads only
@@ -257,6 +258,22 @@ mig_edit_check() { # mig_edit_check <git dir> <status> <name>: 0 when MIG_EDIT_O
     have=${have%% *}
     [ "$have" = "$want" ] || { echo "MIG_EDIT_OK ghi sha256 $want, tệp ở ${TARGET:0:8} có sha256 $have"; return 1; }
 }
+# config/octane.php, read by every worker at its start: SERVER_OK[config/octane.php]="<sha256 of the file at TARGET> · <reason
+# a reload is enough>". No other file of the server class can pass: those need the container built or made again.
+server_ok() { # server_ok <git dir> <status> <path>: prints the reason and returns 0 when SERVER_OK pins the file's exact
+    # bytes at TARGET; else prints why not and returns 1. Called as an if condition, like mig_edit_check
+    local v=${SERVER_OK[$3]:-} want why have
+    [ "$3" = config/octane.php ] || { echo "SERVER_OK không nhận tệp này"; return 1; }
+    [ "$2" = M ] || { echo "trạng thái $2 (thêm, xóa hoặc đổi kiểu): SERVER_OK chỉ nhận một tệp được sửa"; return 1; }
+    [ -n "$v" ] || { echo "không có trong SERVER_OK"; return 1; }
+    [[ "$v" =~ $MIG_EDIT_RE ]] || { echo "SERVER_OK[$3] không theo dạng \"<sha256: 64 ký tự 0-9a-f> · <lý do>\""; return 1; }
+    want=${BASH_REMATCH[1]} why=${BASH_REMATCH[2]}
+    [[ "$why" =~ [^[:space:]] ]] || { echo "SERVER_OK[$3] thiếu lý do sau dấu ·"; return 1; }
+    have=$(git -C "$1" cat-file blob "$TARGET:$3" | sha256sum) || { echo "không đọc được tệp ở ${TARGET:0:8}"; return 1; }
+    have=${have%% *}
+    [ "$have" = "$want" ] || { echo "SERVER_OK ghi sha256 $want, tệp ở ${TARGET:0:8} có sha256 $have"; return 1; }
+    echo "$why"
+}
 env_names() { # env_names <git dir> <commit>: env('X') names in config/bootstrap + keys of .env.example
     { git -C "$1" grep -ohE "env\(['\"][A-Z][A-Z0-9_]*" "$2" -- config bootstrap 2>/dev/null | sed -E "s/^env\(['\"]//"
       git -C "$1" show "$2:.env.example" 2>/dev/null | sed -nE 's/^#?[[:space:]]*([A-Z][A-Z0-9_]*)=.*/\1/p'; } | sort -u
@@ -281,9 +298,21 @@ analyse() {
     echo "Thay đổi theo nhóm ($(printf '%s\n' "$rows" | wc -l) tệp):"
     printf '%s\n' "$rows" | cut -f1 | sort | uniq -c | while read -r n c; do
         k=$(kind_of "$c"); [ "$c" != migration-edit ] || k="$k, trừ tệp sửa khớp MIG_EDIT_OK"
+        [ "$c" != server ] || k="$k, trừ config/octane.php khớp SERVER_OK"
         printf '     %-14s %5s tệp  (%s)\n' "$c" "$n" "$k"
     done
-    x=$(printf '%s\n' "$rows" | awk -F'\t' '$1=="unknown"||$1=="server"')
+    x=
+    while IFS=$'\t' read -r c s p; do
+        [ -n "$p" ] || continue
+        if [ "$c" = unknown ]; then x="$x${x:+$'\n'}$c"$'\t'"$s"$'\t'"$p"
+        elif why=$(server_ok "$g" "$s" "$p"); then
+            echo "OK   $p sửa đúng tệp đã duyệt (SERVER_OK): $why"
+            git -C "$g" -c core.quotePath=false diff --no-ext-diff --no-color --text --no-textconv "$OLD" "$TARGET" -- "$p" | sed 's/^/       | /'
+        else x="$x${x:+$'\n'}$c"$'\t'"$s"$'\t'"$p  ← $why"; fi
+    done <<< "$(printf '%s\n' "$rows" | awk -F'\t' '$1=="unknown"||$1=="server"')"
+    for p in "${!SERVER_OK[@]}"; do   # one that did not match stops below as server; a key for a file this release leaves alone is stale
+        awk -F'\t' -v p="$p" '$1=="server"&&$3==p{f=1} END{exit !f}' <<< "$rows" || die "SERVER_OK nêu tệp không được sửa trong bản này: $p"
+    done
     # an edited migration (prod already ran it) passes only when MIG_EDIT_OK pins its bytes at TARGET; it stays out of
     # MIGRATIONS: never staged, never run again
     EDITS=()
@@ -292,7 +321,7 @@ analyse() {
         m=${p#database/migrations/}; m=${m%.php}
         if why=$(mig_edit_check "$g" "$s" "$m"); then EDITS[$m]=1; else x="$x${x:+$'\n'}$c"$'\t'"$s"$'\t'"$p  ← $why"; fi
     done <<< "$(printf '%s\n' "$rows" | awk -F'\t' '$1=="migration-edit"')"
-    if [ -n "$x" ]; then printf '%s\n' "$x" | sed 's/^/     DỪNG  /'; die "có tệp thuộc nhóm phải dừng (lạ, cấu hình máy chủ, hoặc migration bị sửa/xóa; một migration đã chạy trên prod mà bị sửa chỉ qua được khi MIG_EDIT_OK ghi đúng sha256 của tệp ở đích và lý do)"; fi
+    if [ -n "$x" ]; then printf '%s\n' "$x" | sed 's/^/     DỪNG  /'; die "có tệp thuộc nhóm phải dừng (lạ, cấu hình máy chủ, hoặc migration bị sửa/xóa; một migration đã chạy trên prod mà bị sửa, hoặc config/octane.php, chỉ qua được khi MIG_EDIT_OK, SERVER_OK ghi đúng sha256 của tệp ở đích và lý do)"; fi
     CLASSES=$(printf '%s\n' "$rows" | cut -f1 | sort -u | tr '\n' ' ')
     detected=$(for c in $CLASSES; do [ "$(kind_of "$c")" != declare ] || echo "$c"; done | sort -u | joinw)
     want=$(printf '%s\n' "${DECLARED[@]}" | sort -u | joinw)
@@ -639,21 +668,32 @@ s4() {
 # page to visitors until the reload). So the compiled views are dated ahead of the files about to land and stay in
 # use until view:clear, right before the reload. Left out: an admin view that Blaze folded a changed component into
 # is compiled again whatever its date.
-# $STATE/views-cleared: an earlier run stopped between that view:clear and the reload, so the old workers have compiled
-# the views of the other code since. Those are not held but dropped once the files have moved (drop_mixed_views).
+# $STATE/views-cleared: an earlier run stopped between that view:clear and the reload, while the workers in service had
+# other code than the disk, so they have compiled that other code's views since. Those are not held but dropped once
+# the files have moved (drop_mixed_views), and the mark goes with them: what is compiled next is of the files there.
+# The mark can outlive its reason: a reload by hand after such a stop, or a run killed right after its reload. The next
+# move of the files then holds nothing and drops views that were good: they are compiled again from the files there, so
+# a page may answer an error until that move's own reload, and nothing wrong is kept after it.
 hold_views() {
     local d=$PROD/storage/framework/views
     if [ ! -d "$d" ]; then echo "LƯU Ý: không có $d: không giữ được giao diện đã dịch sẵn cho worker cũ"; return 0; fi
     if [ ! -e "$STATE/views-cleared" ]; then find "$d" -maxdepth 1 -type f -name '*.php' -exec touch -c -d '+1 day' {} +; fi   # -c: one dropped meanwhile never comes back empty
 }
-drop_mixed_views() { if [ -e "$STATE/views-cleared" ]; then find "$PROD/storage/framework/views" -maxdepth 1 -type f -name '*.php' -delete; fi; }
+drop_mixed_views() { # the mark stays when the views could not be dropped; no folder (hold_views said so) = nothing to drop
+    local d=$PROD/storage/framework/views
+    [ -e "$STATE/views-cleared" ] || return 0
+    [ ! -d "$d" ] || find "$d" -maxdepth 1 -type f -name '*.php' -delete || return 1
+    rm -f "$STATE/views-cleared"
+}
+drop_mixed_warn() { echo "CẢNH BÁO: chưa xoá được giao diện dịch lẫn; tới lúc nạp lại có trang có thể báo lỗi"; }
+serving() { if [ -s "$STATE/serving" ]; then cat "$STATE/serving"; else echo "$OLD"; fi; }   # the commit of the last reload of this release; none yet: OLD
 s5() { # from the merge to octane:reload in step 7 the old workers serve beside the new files: no slow call in between
     dump_fresh; need_state s4-ok 4
     if [ "$(git -C "$PROD" rev-parse HEAD)" != "$TARGET" ]; then
         hold_views
         MIXED=1
         git -C "$PROD" merge -q --ff-only "$TARGET"
-        drop_mixed_views
+        drop_mixed_views || drop_mixed_warn   # the files have moved: going on to the reload is the cure
     fi
     MIXED=1
     expect "commit prod" "$(git -C "$PROD" rev-parse HEAD)" "$TARGET"
@@ -766,9 +806,11 @@ reload() { # reload [pre]: "pre" (step 7 only, never the rollback) runs ONEOFFS_
     # draw no view: the compiled ones are still the old code's):
     # data the new code needs from its first request; what it writes must be harmless to the old code
     if [ "${1:-}" = pre ]; then for k in "${ONEOFFS_PRE[@]}"; do oneoff "$k" pre; done; fi
-    : > "$STATE/views-cleared"
-    art view:clear
+    # workers that already run the code on disk compile its own views again: no mark, and an old one has no reason left
+    if [ "$(serving)" != "$(git -C "$PROD" rev-parse HEAD)" ]; then : > "$STATE/views-cleared"; art view:clear
+    else art view:clear; rm -f "$STATE/views-cleared"; fi
     art octane:reload
+    git -C "$PROD" rev-parse HEAD > "$STATE/serving"
     rm -f "$STATE/views-cleared"
     art view:clear
     docker restart "${PREFIX}horizon" "${PREFIX}scheduler"
@@ -898,7 +940,7 @@ rollback() { # CODE only: the schema stays (expand-only migrations; step 4 prove
         "$TARGET") MIXED=1
             hold_views || echo "CẢNH BÁO: chưa giữ được giao diện đã dịch sẵn; trong lúc lùi có trang có thể báo lỗi"   # never stops a rollback
             git -C "$PROD" reset -q --hard "$OLD"
-            drop_mixed_views || echo "CẢNH BÁO: chưa xoá được giao diện dịch lẫn; trong lúc lùi có trang có thể báo lỗi" ;;
+            drop_mixed_views || drop_mixed_warn ;;
         "$OLD") echo "Code đã ở bản cũ: cài, build và nạp lại."; MIXED=1 ;;
         *) die "prod ở commit lạ $head" ;;
     esac
@@ -924,7 +966,7 @@ rollback() { # CODE only: the schema stays (expand-only migrations; step 4 prove
 load_release() { # data + one-off functions only; arrays default to empty
     DECLARED=() MIGRATIONS=() SCHEDULE_ADDED=() SCHEDULE_REMOVED=() ENV_DEFAULT_OK=() ONEOFFS=() ONEOFFS_PRE=() PAGES=(/ /admin/login)
     SCHEMA_REMOVED_OK=() BUILD_DYNAMIC=() BUILD_MARKERS=()
-    declare -gA MIG_OK=() MIG_NOTX_OK=() PGB_SKIP=() MIG_EDIT_OK=()
+    declare -gA MIG_OK=() MIG_NOTX_OK=() PGB_SKIP=() MIG_EDIT_OK=() SERVER_OK=()
     RESANITIZE=dry-run HOST= OLD= TARGET= SCHEMA_REMOVED_NONE=
     # shellcheck disable=SC1090
     . "$1"
