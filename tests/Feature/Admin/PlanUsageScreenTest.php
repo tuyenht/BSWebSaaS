@@ -365,7 +365,7 @@ it('counts the trial websites only on the free plan, only for who may read the b
     app(Tenancy::class)->enter(2, fn () => grantRole($elsewhere, 'owner', ['settings.manage', 'billing.manage']));
     $html = pusHtml($elsewhere->fresh());
     expect(pusLimit($html, 'trial')[0])->toBeNull()
-        ->and($html)->not->toContain('Website dùng thử');
+        ->and($html)->not->toContain('Mỗi người một website dùng thử'); // the words above; «Website dùng thử» alone also opens a line of the closed-website box
 });
 
 it('reads the words meter in each state', function (int $limit, int $used, ?array $lot, array $expected): void {
