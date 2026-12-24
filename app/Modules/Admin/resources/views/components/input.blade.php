@@ -22,7 +22,7 @@
 @endphp
 <div>
     @if ($label)
-        <label @if ($inputId) for="{{ $inputId }}" @endif class="mb-1.5 block text-body font-medium text-body-text">{{ $label }}</label>
+        <label @if ($inputId) for="{{ $inputId }}" @endif class="mb-1.5 block text-body font-medium text-text">{{ $label }}</label>
     @endif
     <input
         type="{{ $type }}"

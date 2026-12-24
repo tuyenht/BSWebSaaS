@@ -66,11 +66,11 @@
             {{-- Header --}}
             <div class="flex shrink-0 items-center justify-between gap-4 px-5 pb-[9px] pt-[15px]">
                 <div class="flex min-w-0 items-center gap-3">
-                    <div class="flex size-[34px] shrink-0 items-center justify-center rounded-[9px] bg-admin-primary/8">
+                    <div class="flex size-[34px] shrink-0 items-center justify-center rounded-[9px] bg-primary/8">
                         <x-bs-admin::icon name="ri-image-add" class="size-[19px] text-accent" />
                     </div>
                     <div class="flex flex-col gap-px">
-                        <span class="text-lead font-semibold leading-tight text-heading">{{ __('media.picker_title') }}</span>
+                        <span class="text-lead font-semibold leading-tight text-text-strong">{{ __('media.picker_title') }}</span>
                         <span class="text-caption text-text-muted">{{ $canUpload ? __('media.picker_subtitle') : __('media.picker_subtitle_library') }}</span>
                     </div>
                 </div>
@@ -84,15 +84,15 @@
             @if ($canUpload)
             <div class="flex shrink-0 gap-6 overflow-x-auto border-b border-border-strong bg-surface px-5">
                 <button type="button" wire:click="setPickerTab('upload')"
-                        class="inline-flex shrink-0 items-center gap-2 whitespace-nowrap px-1 py-3 text-body {{ $pickerTab === 'upload' ? 'font-semibold text-accent shadow-[inset_0_-2.5px_0_var(--color-admin-primary)]' : 'font-medium text-body-muted' }}">
+                        class="inline-flex shrink-0 items-center gap-2 whitespace-nowrap px-1 py-3 text-body {{ $pickerTab === 'upload' ? 'font-semibold text-primary-text shadow-[inset_0_-2.5px_0_var(--color-primary)]' : 'font-medium text-text-muted' }}">
                     <x-bs-admin::icon name="ri-upload-2" class="size-4 {{ $pickerTab === 'upload' ? 'text-accent' : 'text-body-muted' }}" />
                     {{ __('media.picker_tab_upload') }}
                 </button>
                 <button type="button" wire:click="setPickerTab('library')"
-                        class="inline-flex shrink-0 items-center gap-2 whitespace-nowrap px-1 py-3 text-body {{ $pickerTab === 'library' ? 'font-semibold text-accent shadow-[inset_0_-2.5px_0_var(--color-admin-primary)]' : 'font-medium text-body-muted' }}">
+                        class="inline-flex shrink-0 items-center gap-2 whitespace-nowrap px-1 py-3 text-body {{ $pickerTab === 'library' ? 'font-semibold text-primary-text shadow-[inset_0_-2.5px_0_var(--color-primary)]' : 'font-medium text-text-muted' }}">
                     <x-bs-admin::icon name="ri-image-2" class="size-4 {{ $pickerTab === 'library' ? 'text-accent' : 'text-body-muted' }}" />
                     {{ __('media.picker_tab_library') }}
-                    <span class="rounded-[10px] px-[7px] py-px text-caption font-semibold {{ $pickerTab === 'library' ? 'bg-admin-primary/8 text-accent' : 'bg-surface-hover text-body-muted' }}">{{ $mp['total'] }}</span>
+                    <span class="rounded-[10px] px-[7px] py-px text-caption font-semibold {{ $pickerTab === 'library' ? 'bg-primary/8 text-primary-text' : 'bg-surface-hover text-text-muted' }}">{{ $mp['total'] }}</span>
                 </button>
             </div>
             @endif
@@ -125,9 +125,9 @@
             @php($pickCount = $urlPick ? 1 : count($pickerSelected))
             @if ($pickerTab === 'library' && $pickerTrash)
                 <div class="flex shrink-0 items-center gap-3.5 border-t border-border bg-surface px-[18px] py-3">
-                    <span class="min-w-0 flex-1 text-small text-body-muted">{{ __('media.picker_trash_footer_hint') }}</span>
+                    <span class="min-w-0 flex-1 text-small text-text-muted">{{ __('media.picker_trash_footer_hint') }}</span>
                     <button type="button" x-on:click="close()"
-                            class="shrink-0 rounded-lg border border-border-strong bg-surface px-4 py-[9px] text-small font-medium text-body-text">{{ __('media.picker_cancel') }}</button>
+                            class="shrink-0 rounded-lg border border-border-strong bg-surface px-4 py-[9px] text-small font-medium text-text">{{ __('media.picker_cancel') }}</button>
                 </div>
             @else
             {{-- Below 600px (design 13): what is chosen (or the note) takes its own line, the reminder the
@@ -141,7 +141,7 @@
                         <span class="size-8 overflow-hidden rounded-[7px] border-2 border-white shadow-sm">
                             <img src="{{ $pickerUrlPreview['url'] }}" alt="" class="size-full object-cover" onerror="this.style.display='none'">
                         </span>
-                        <span class="text-small text-body-muted">{{ __('media.picker_footer_selected', ['count' => 1]) }}</span>
+                        <span class="text-small text-text-muted">{{ __('media.picker_footer_selected', ['count' => 1]) }}</span>
                     </div>
                 @elseif ($pickerSelected !== [])
                     <div class="flex min-w-0 flex-1 items-center gap-2.5 max-[599.98px]:order-[-2] max-[599.98px]:basis-full">
@@ -153,7 +153,7 @@
                                 </span>
                             @endforeach
                         </div>
-                        <span class="text-small text-body-muted">{{ __('media.picker_footer_selected', ['count' => count($pickerSelected)]) }}</span>
+                        <span class="text-small text-text-muted">{{ __('media.picker_footer_selected', ['count' => count($pickerSelected)]) }}</span>
                     </div>
                 @else
                     <span class="min-w-0 flex-1 text-small text-text-muted max-[599.98px]:order-[-2] max-[599.98px]:basis-full">{{ $words['note'] ?? __('media.picker_footer_hint') }}</span>

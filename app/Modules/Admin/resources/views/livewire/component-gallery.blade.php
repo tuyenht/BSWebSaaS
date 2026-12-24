@@ -1,7 +1,7 @@
 <div class="space-y-6">
     <div>
-        <h1 class="text-title font-semibold text-heading">Component Gallery <span class="text-body font-normal text-body-muted">(dev-only)</span></h1>
-        <p class="mt-1 text-body text-body-muted">Primitive admin dựng lại từ Velzon (design source) bằng Tailwind 4 + token <code class="fs-13">--color-admin-*</code> — duyệt fidelity tại đây.</p>
+        <h1 class="text-title font-semibold text-text-strong">Component Gallery <span class="text-body font-normal text-text-muted">(dev-only)</span></h1>
+        <p class="mt-1 text-body text-text-muted">Primitive admin dựng lại từ Velzon (design source) bằng Tailwind 4 + token <code class="fs-13">--color-admin-*</code> — duyệt fidelity tại đây.</p>
     </div>
 
     {{-- Buttons --}}
@@ -36,18 +36,18 @@
     {{-- Cards --}}
     <div class="grid gap-4 md:grid-cols-3">
         <x-bs-admin::card>
-            <h5 class="mb-1 text-lead font-semibold text-body-text">Basic card</h5>
-            <p class="text-body text-body-muted">Body-only — shadow-card + border + radius (mirror Velzon .card).</p>
+            <h5 class="mb-1 text-lead font-semibold text-text">Basic card</h5>
+            <p class="text-body text-text-muted">Body-only — shadow-card + border + radius (mirror Velzon .card).</p>
         </x-bs-admin::card>
         <x-bs-admin::card title="Card có title">
-            <p class="text-body text-body-muted">Header border-bottom, title 16px.</p>
+            <p class="text-body text-text-muted">Header border-bottom, title 16px.</p>
         </x-bs-admin::card>
         <x-bs-admin::card>
             <x-slot:header>
-                <h5 class="text-lead font-semibold text-body-text">Header slot</h5>
+                <h5 class="text-lead font-semibold text-text">Header slot</h5>
                 <x-bs-admin::button size="sm" variant="soft" color="primary">Action</x-bs-admin::button>
             </x-slot:header>
-            <p class="text-body text-body-muted">Header có action bên phải.</p>
+            <p class="text-body text-text-muted">Header có action bên phải.</p>
         </x-bs-admin::card>
     </div>
 
@@ -327,7 +327,7 @@
 
     {{-- Card + footer --}}
     <x-bs-admin::card title="Card + footer">
-        <p class="text-body text-body-muted">Thân card. Footer có border-top + action.</p>
+        <p class="text-body text-text-muted">Thân card. Footer có border-top + action.</p>
         <x-slot:footer>
             <div class="flex justify-end">
                 <x-bs-admin::button size="sm" variant="soft" color="primary">Lưu</x-bs-admin::button>
@@ -350,9 +350,9 @@
     {{-- Tabs --}}
     <x-bs-admin::card title="Tabs">
         <x-bs-admin::tabs :tabs="['info' => 'Thông tin', 'security' => 'Bảo mật', 'notify' => 'Thông báo']">
-            <div x-show="active === 'info'" role="tabpanel" class="text-body text-body-muted">Nội dung tab Thông tin.</div>
-            <div x-show="active === 'security'" role="tabpanel" class="text-body text-body-muted" x-cloak>Nội dung tab Bảo mật.</div>
-            <div x-show="active === 'notify'" role="tabpanel" class="text-body text-body-muted" x-cloak>Nội dung tab Thông báo.</div>
+            <div x-show="active === 'info'" role="tabpanel" class="text-body text-text-muted">Nội dung tab Thông tin.</div>
+            <div x-show="active === 'security'" role="tabpanel" class="text-body text-text-muted" x-cloak>Nội dung tab Bảo mật.</div>
+            <div x-show="active === 'notify'" role="tabpanel" class="text-body text-text-muted" x-cloak>Nội dung tab Thông báo.</div>
         </x-bs-admin::tabs>
     </x-bs-admin::card>
 
@@ -374,7 +374,7 @@
             <x-slot:trigger>
                 <x-bs-admin::button color="danger">Mở modal</x-bs-admin::button>
             </x-slot:trigger>
-            <p class="text-body text-body-muted">Bạn có chắc muốn xóa mục này? Hành động không thể hoàn tác.</p>
+            <p class="text-body text-text-muted">Bạn có chắc muốn xóa mục này? Hành động không thể hoàn tác.</p>
             <x-slot:footer>
                 <x-bs-admin::button variant="soft" color="primary" x-on:click="hide()">Hủy</x-bs-admin::button>
                 <x-bs-admin::button color="danger">Xóa</x-bs-admin::button>
