@@ -59,6 +59,12 @@ it('lets a screen mark a switch it keeps clickable to explain a lock', function 
         ->and($button->hasAttribute('disabled'))->toBeFalse();
 });
 
+it('writes the lock once when the screen marks a locked switch itself', function (): void {
+    $html = Blade::render('<x-bs-admin::switch :disabled="true" aria-disabled="true" />');
+
+    expect(substr_count($html, 'aria-disabled'))->toBe(1);
+});
+
 it('makes the whole row the control, with the slot as its words', function (): void {
     $button = switchComponentButton('<x-bs-admin::switch row :checked="true"><span class="w">Mở {{ $what }}</span></x-bs-admin::switch>', ['what' => 'tab mới']);
 

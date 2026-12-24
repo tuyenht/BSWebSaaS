@@ -16,7 +16,7 @@
     ]);
     $rest = $attributes->except(['id', 'class']);
     if ($disabled) {
-        $rest = $rest->whereDoesntStartWith('wire:click');
+        $rest = $rest->whereDoesntStartWith('wire:click')->except('aria-disabled');
     }
 @endphp
 <button type="button" {{ $attributes->only('id') }} {{ $attributes->only('class')->merge(['class' => $row ? 'switch-row' : 'switch hit-area']) }} role="switch" {{ $state }} @if ($disabled) disabled aria-disabled="true" @endif {{ $rest }}>{{ $row ? $slot : '' }}</button>
