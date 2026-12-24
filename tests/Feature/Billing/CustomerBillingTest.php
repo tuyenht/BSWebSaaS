@@ -160,8 +160,9 @@ it('reads in a bounded number of queries', function (): void {
 
     $queries = countQueries(fn () => cbillAs($owner, 1, fn (CustomerBilling $b, User $u) => [$b->orders($u, null, 50), $b->order($u, (string) $code)]));
 
-    // tenancy, the permission check and one site lookup per read, then one query per list, order, lines, invoices
-    expect($queries)->toBeLessThanOrEqual(16);
+    // tenancy, the permission check and one site lookup per read, then one query per list, order, lines, invoices,
+    // and what the orders buy (OrderSubject): two or three per read, however many orders
+    expect($queries)->toBeLessThanOrEqual(20);
 });
 
 it('opens only to billing.manage on the current website', function (): void {

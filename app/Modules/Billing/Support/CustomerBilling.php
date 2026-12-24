@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Support;
 
 use App\Modules\Billing\Actions\ApplyPaidCheckout;
+use App\Modules\Billing\Actions\ExpireBilling;
 use App\Modules\Billing\Gateways\SelfGateway;
 use App\Modules\Billing\Gateways\VietQrPayload;
 use App\Modules\Billing\Policies\CustomerBillingPolicy;
@@ -54,7 +55,8 @@ final readonly class CustomerBilling
     private const string ORDER_CODE = '/\A[A-Z0-9]{6,16}\z/';
 
     private const array ORDER_COLUMNS = [
-        'c.ulid', 'c.code', 'c.purpose', 'c.cycle', 'c.net_vnd', 'c.vat_vnd', 'c.amount_vnd', 'c.status', 'c.expires_at', 'c.paid_at', 'c.created_at', 's.created_at as plan_made',
+        'c.id', 'c.ulid', 'c.code', 'c.purpose', 'c.cycle', 'c.net_vnd', 'c.vat_vnd', 'c.amount_vnd', 'c.status', 'c.expires_at', 'c.paid_at', 'c.created_at', 's.created_at as plan_made',
+        'c.received_vnd', 'c.attention', 'c.attention_resolved_at', 'c.updated_at',
     ];
 
     public function __construct(private BillingAccounts $accounts) {}
@@ -64,7 +66,11 @@ final readonly class CustomerBilling
      * order of the page before (the `next` of that page). A cursor that is not one of these orders gives an
      * empty page.
      *
-     * @return array{rows: list<array{ulid: string, code: string, purpose: string, cycle: string|null, net_vnd: int, vat_vnd: int, amount_vnd: int, status: string, expires_at: CarbonImmutable, paid_at: CarbonImmutable|null, created_at: CarbonImmutable}>, next: string|null}
+     * In each order (order() too): `title` is what it buys and `term` the period it pays for (OrderSubject); `received_vnd` what came in for a paid one, and
+     * `overpaid_vnd` how much of that is over what was due, until staff have settled it; `cancelled_at` is null
+     * for a cancelled order touched since (money that came in after), whose own time is not kept.
+     *
+     * @return array{rows: list<array{ulid: string, code: string, purpose: string, cycle: string|null, net_vnd: int, vat_vnd: int, amount_vnd: int, status: string, expires_at: CarbonImmutable, paid_at: CarbonImmutable|null, created_at: CarbonImmutable, cancelled_at: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, title: string, term: string|null}>, next: string|null}
      *
      * @throws AuthorizationException without billing.manage on the current website, or with no website context
      */
@@ -85,7 +91,9 @@ final readonly class CustomerBilling
             $query->whereRaw('(c.created_at, c.id) < (?::timestamptz, ?::bigint)', [Cast::string($cursor->created_at), Cast::int($cursor->id)]);
         }
 
-        $rows = array_values(array_map(self::orderRow(...), $query->get()->all()));
+        $found = $query->get();
+        $subjects = OrderSubject::of(array_values($found->map(static fn (object $o): int => Cast::int($o->id ?? null))->all()));
+        $rows = array_values(array_map(static fn (object $o): array => self::orderRow($o, $subjects), $found->all()));
         $next = null;
         if (count($rows) > $limit) {
             $rows = array_slice($rows, 0, $limit);
@@ -99,7 +107,7 @@ final readonly class CustomerBilling
      * One order of the current website by its ulid or its order code (as the customer types it, any case),
      * with its lines and its e-invoices; null when the website has no such order.
      *
-     * @return array{order: array{ulid: string, code: string, purpose: string, cycle: string|null, net_vnd: int, vat_vnd: int, amount_vnd: int, status: string, expires_at: CarbonImmutable, paid_at: CarbonImmutable|null, created_at: CarbonImmutable}, lines: list<array{label: string, quantity: int, unit_price_vnd: int, discount_vnd: int, net_vnd: int, tax_code: string, vat_rate_bp: int}>, invoices: list<array{ulid: string, kind: string, replaces: string|null, status: string, series: string|null, number: int|null, issued_at: CarbonImmutable|null, lookup_code: string|null, lookup_url: string|null, adjust_net_vnd: int|null, adjust_vat_vnd: int|null}>}|null
+     * @return array{order: array{ulid: string, code: string, purpose: string, cycle: string|null, net_vnd: int, vat_vnd: int, amount_vnd: int, status: string, expires_at: CarbonImmutable, paid_at: CarbonImmutable|null, created_at: CarbonImmutable, cancelled_at: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, title: string, term: string|null}, lines: list<array{label: string, quantity: int, unit_price_vnd: int, discount_vnd: int, net_vnd: int, tax_code: string, vat_rate_bp: int}>, invoices: list<array{ulid: string, kind: string, replaces: string|null, status: string, series: string|null, number: int|null, issued_at: CarbonImmutable|null, lookup_code: string|null, lookup_url: string|null, adjust_net_vnd: int|null, adjust_vat_vnd: int|null}>}|null
      *
      * @throws AuthorizationException without billing.manage on the current website, or with no website context
      */
@@ -108,7 +116,7 @@ final readonly class CustomerBilling
         [$tenantId, $siteId] = $this->scope($actor);
 
         $named = self::named($tenantId, $siteId, $reference);
-        $row = $named === null ? null : self::withPlan($named)->first(['c.id', ...self::ORDER_COLUMNS]);
+        $row = $named === null ? null : self::withPlan($named)->first(self::ORDER_COLUMNS);
         if ($row === null) {
             return null;
         }
@@ -130,7 +138,7 @@ final readonly class CustomerBilling
 
         $invoices = array_values(array_map(self::invoiceRow(...), self::invoices($tenantId, $siteId)->where('c.id', $checkoutId)->orderBy('e.id')->get(self::invoiceColumns())->all()));
 
-        return ['order' => self::orderRow($row), 'lines' => $lines, 'invoices' => $invoices];
+        return ['order' => self::orderRow($row, OrderSubject::of([$checkoutId])), 'lines' => $lines, 'invoices' => $invoices];
     }
 
     /**
@@ -160,6 +168,48 @@ final readonly class CustomerBilling
     }
 
     /**
+     * The e-invoices of the current website's orders, those of the newest order first and the newest invoice of
+     * an order before the ones it replaces, $limit at a time (1–50); $after is the ulid of the last invoice of
+     * the page before (its `next`). `replaces_number` is the number of the invoice one replaces or adjusts.
+     *
+     * @return array{rows: list<array{invoice: array{ulid: string, kind: string, replaces: string|null, status: string, series: string|null, number: int|null, issued_at: CarbonImmutable|null, lookup_code: string|null, lookup_url: string|null, adjust_net_vnd: int|null, adjust_vat_vnd: int|null}, replaces_number: int|null, order_code: string}>, next: string|null}
+     *
+     * @throws AuthorizationException without billing.manage on the current website, or with no website context
+     */
+    public function invoiceList(User $actor, ?string $after = null, int $limit = self::PAGE): array
+    {
+        [$tenantId, $siteId] = $this->scope($actor);
+        $limit = max(1, min(self::MAX_PAGE, $limit));
+
+        $query = self::invoices($tenantId, $siteId)->orderByDesc('c.created_at')->orderByDesc('c.id')->orderByDesc('e.id')->limit($limit + 1);
+        if ($after !== null) {
+            $cursor = preg_match(self::ULID, $after) === 1
+                ? self::invoices($tenantId, $siteId)->where('e.ulid', $after)->first(['c.created_at', 'c.id', 'e.id as invoice_id'])
+                : null;
+            if ($cursor === null) {
+                return ['rows' => [], 'next' => null];
+            }
+            // the first bound is the one billing_checkouts_site_index serves; the second settles within an order
+            $at = [Cast::string($cursor->created_at), Cast::int($cursor->id)];
+            $query->whereRaw('(c.created_at, c.id) <= (?::timestamptz, ?::bigint)', $at)
+                ->whereRaw('(c.created_at, c.id, e.id) < (?::timestamptz, ?::bigint, ?::bigint)', [...$at, Cast::int($cursor->invoice_id)]);
+        }
+
+        $rows = array_values(array_map(static fn (object $row): array => [
+            'invoice' => self::invoiceRow($row),
+            'replaces_number' => is_numeric($row->replaces_number ?? null) ? (int) $row->replaces_number : null,
+            'order_code' => Cast::string($row->order_code ?? null),
+        ], $query->get([...self::invoiceColumns(), 'r.number as replaces_number', 'c.code as order_code'])->all()));
+        $next = null;
+        if (count($rows) > $limit) {
+            $rows = array_slice($rows, 0, $limit);
+            $next = $rows[$limit - 1]['invoice']['ulid'];
+        }
+
+        return ['rows' => $rows, 'next' => $next];
+    }
+
+    /**
      * How to pay an order of the current website that waits for its transfer, by its ulid or its order code:
      * the amount, until when (late once that has passed; the same moment orders() and order() give), and the
      * transfer: the receiving account set now, the content staff know the order by, the VietQR text and its
@@ -170,7 +220,10 @@ final readonly class CustomerBilling
      * change past its time to pay, a renewal of a period gone by). So nobody is shown where to send money that
      * would buy nothing.
      *
-     * @return array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late: bool, transfer: array{to: TransferInstructions, qr_text: string, qr_svg: string}|null}|null
+     * `late_until`: until when a late transfer still reaches a first plan's order (ExpireBilling ends it after);
+     * null for the others, whose end their subscription decides.
+     *
+     * @return array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late: bool, late_until: CarbonImmutable|null, transfer: array{to: TransferInstructions, qr_text: string, qr_svg: string}|null}|null
      *
      * @throws AuthorizationException without billing.manage on the current website, or with no website context
      */
@@ -200,8 +253,19 @@ final readonly class CustomerBilling
 
         return [
             'ulid' => Cast::string($row->ulid), 'code' => $code, 'amount_vnd' => $amount, 'expires_at' => $expiresAt,
-            'late' => $expiresAt->lessThanOrEqualTo(CarbonImmutable::now()), 'transfer' => $transfer,
+            'late' => $expiresAt->lessThanOrEqualTo(CarbonImmutable::now()), 'late_until' => self::lateUntil($row), 'transfer' => $transfer,
         ];
+    }
+
+    /**
+     * Whether the current website has any order: whether its menu leads to them while customers cannot open one
+     * themselves (CheckoutSwitch).
+     *
+     * @throws AuthorizationException without billing.manage on the current website, or with no website context
+     */
+    public function hasOrders(User $actor): bool
+    {
+        return self::checkouts(...$this->scope($actor))->exists();
     }
 
     /**
@@ -283,6 +347,14 @@ final readonly class CustomerBilling
             : CarbonImmutable::parse(Cast::string($row->expires_at ?? null));
     }
 
+    /** When ExpireBilling may end the plan of a first order read with it: LATE_DAYS after its own time to pay, PENDING_MAX_DAYS after the plan was made at the latest. */
+    private static function lateUntil(object $row): ?CarbonImmutable
+    {
+        return ($row->purpose ?? null) !== 'new' || ($row->plan_made ?? null) === null ? null
+            : CarbonImmutable::parse(Cast::string($row->expires_at ?? null))->addDays(ExpireBilling::LATE_DAYS)
+                ->min(CarbonImmutable::parse(Cast::string($row->plan_made))->addDays(ExpireBilling::PENDING_MAX_DAYS));
+    }
+
     /** The order of this customer's website the caller names by its ulid or its order code, in any case; null when the text is neither. */
     private static function named(int $tenantId, int $siteId, string $reference): ?Builder
     {
@@ -313,9 +385,14 @@ final readonly class CustomerBilling
         ];
     }
 
-    /** @return array{ulid: string, code: string, purpose: string, cycle: string|null, net_vnd: int, vat_vnd: int, amount_vnd: int, status: string, expires_at: CarbonImmutable, paid_at: CarbonImmutable|null, created_at: CarbonImmutable} */
-    private static function orderRow(object $row): array
+    /**
+     * @param  array<int, array{title: string, term: string|null}>  $subjects  by checkout id
+     * @return array{ulid: string, code: string, purpose: string, cycle: string|null, net_vnd: int, vat_vnd: int, amount_vnd: int, status: string, expires_at: CarbonImmutable, paid_at: CarbonImmutable|null, created_at: CarbonImmutable, cancelled_at: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, title: string, term: string|null}
+     */
+    private static function orderRow(object $row, array $subjects): array
     {
+        $subject = $subjects[Cast::int($row->id ?? null)] ?? ['title' => '', 'term' => null];
+
         return [
             'ulid' => Cast::string($row->ulid ?? null),
             'code' => Cast::string($row->code ?? null),
@@ -328,6 +405,12 @@ final readonly class CustomerBilling
             'expires_at' => self::payUntil($row),
             'paid_at' => self::time($row->paid_at ?? null),
             'created_at' => CarbonImmutable::parse(Cast::string($row->created_at ?? null)),
+            'cancelled_at' => ($row->status ?? null) === 'cancelled' && ($row->attention ?? null) === null ? self::time($row->updated_at ?? null) : null,
+            'received_vnd' => is_numeric($row->received_vnd ?? null) ? (int) $row->received_vnd : null,
+            'overpaid_vnd' => ($row->attention ?? null) === 'overpaid' && ($row->attention_resolved_at ?? null) === null
+                ? Cast::int($row->received_vnd ?? null) - Cast::int($row->amount_vnd ?? null) : null,
+            'title' => $subject['title'],
+            'term' => $subject['term'],
         ];
     }
 
