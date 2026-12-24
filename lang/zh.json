@@ -11726,6 +11726,7 @@
     "entries.icon_choose": "选择图标",
     "entries.icon_close": "关闭图标选择框",
     "entries.icon_none": "不使用图标",
+    "entries.icon_now": "当前选择：",
     "entries.icon_search_label": "搜索图标",
     "entries.icon_search": "搜索图标…（如：运输、保修、电话）",
     "entries.icon_no_match": "没有匹配的图标，请换个词。",

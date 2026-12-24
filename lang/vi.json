@@ -11726,6 +11726,7 @@
     "entries.icon_choose": "Chọn biểu tượng",
     "entries.icon_close": "Đóng hộp Chọn biểu tượng",
     "entries.icon_none": "Không dùng biểu tượng",
+    "entries.icon_now": "Đang chọn:",
     "entries.icon_search_label": "Tìm biểu tượng",
     "entries.icon_search": "Tìm biểu tượng… (vd: xe, bảo hành, gọi)",
     "entries.icon_no_match": "Không thấy biểu tượng khớp — thử từ khóa khác.",

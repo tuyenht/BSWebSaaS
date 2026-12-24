@@ -15,6 +15,8 @@
         words: {{ \Illuminate\Support\Js::from(array_map(static fn (array $items): array => array_values(array_column($items, 'words')), $ipSets)) }},
         fold(text) { return String(text).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase(); },
         hit(words) { return this.fold(this.q).split(/\s+/).every((part) => this.fold(words).includes(part)); },
+        names: {{ \Illuminate\Support\Js::from(array_map(static fn (array $items): array => array_map(static fn (array $item): string => $item['name'], $items), $ipSets)) }},
+        now() { return this.pick ? this.names[this.pick.set]?.[this.pick.current] ?? '' : ''; },
         none() { return !! this.pick && ! this.words[this.pick.set].some((words) => this.hit(words)); },
         choose(icon) { const at = this.pick; this.pick = null; if (at) { this.$wire.setBlockIcon(at.i, at.prop, at.j, icon); } },
     }" x-on:bs-icon-pick.window="q = ''; pick = $event.detail; setTimeout(() => $root.querySelector('[data-icon-search]').focus(), 60)" data-icon-picker>
@@ -36,6 +38,8 @@
                             </button>
                         @endforeach
                     </div>
+                    {{-- the name of the icon in use, on touch as well, where no title shows --}}
+                    <p class="m-0 text-caption text-text" x-show="now()" data-icon-now>{{ __('entries.icon_now') }} <b x-text="now()"></b></p>
                     <p class="m-0 p-4 text-center text-caption text-text-muted" x-show="none()">{{ __('entries.icon_no_match') }}</p>
                 </div>
             </template>

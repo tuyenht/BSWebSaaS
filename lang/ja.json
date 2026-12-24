@@ -11726,6 +11726,7 @@
     "entries.icon_choose": "アイコンを選ぶ",
     "entries.icon_close": "アイコンの選択を閉じる",
     "entries.icon_none": "アイコンなし",
+    "entries.icon_now": "選択中:",
     "entries.icon_search_label": "アイコンを検索",
     "entries.icon_search": "アイコンを検索…（例：配送、保証、電話）",
     "entries.icon_no_match": "一致するアイコンがありません。別の言葉をお試しください。",

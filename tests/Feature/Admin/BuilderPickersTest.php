@@ -287,6 +287,8 @@ it('names the icon the website draws for a missing or unknown value, and keeps t
             ->not->toContain('aria-label="Chọn biểu tượng: Chọn biểu tượng"');
         // one search box, there before any set of icons is, so the dialog can open on it
         expect(preg_match_all('/<input\b[^<]*\sdata-icon-search/', $c->html()))->toBe(1)
+            // the icon in use is named under the grid, for a finger as for a mouse
+            ->and(substr_count($c->html(), 'data-icon-now'))->toBe(count([BlockIcons::FEATURES, BlockIcons::LINKS]))
             ->and($c->html())->not->toMatch('/<template x-if="pick[^>]*>\s*<div[^>]*>\s*<input/');
     });
 });

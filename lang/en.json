@@ -11726,6 +11726,7 @@
     "entries.icon_choose": "Choose an icon",
     "entries.icon_close": "Close the icon dialog",
     "entries.icon_none": "No icon",
+    "entries.icon_now": "In use:",
     "entries.icon_search_label": "Search icons",
     "entries.icon_search": "Search icons… (e.g. truck, warranty, call)",
     "entries.icon_no_match": "No matching icon — try another word.",
