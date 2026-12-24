@@ -44,6 +44,7 @@
         "Tests\\Feature\\Admin\\AccountEmailChangeTest": 19.1,
         "Tests\\Feature\\Admin\\AccountLinkSameBrowserTest": 15.0,
         "Tests\\Feature\\Admin\\AccountMailPlatformOutboxTest": 32.67,
+        "Tests\\Feature\\Admin\\AccountMailRetryTest": 12.0,
         "Tests\\Feature\\Admin\\AccountMovePhoneTest": 16.51,
         "Tests\\Feature\\Admin\\AccountPasskeysTest": 14.62,
         "Tests\\Feature\\Admin\\AccountPlatformTest": 13.02,
