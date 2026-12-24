@@ -20,7 +20,9 @@
 
 import { legacyPrefixes, legacyTarget, publicKey, typeOf } from './keys.js';
 
-const ALLOWED_WIDTHS = new Set([320, 640, 960, 1280, 1600, 2048]);
+// Every width of the app's config/media.php `widths` must be here. A new one goes live here first: the
+// app may ask for it only once the deployed Worker answers it, else the image is a 400.
+const ALLOWED_WIDTHS = new Set([320, 640, 768, 960, 1280, 1600, 2048]);
 const CACHE_CONTROL = 'public, max-age=31536000, immutable';
 // A transform that failed (a usage limit reached, a Cloudflare fault) is served the master for a few
 // minutes only, so a browser asks again for the small image instead of keeping the large one for a year.

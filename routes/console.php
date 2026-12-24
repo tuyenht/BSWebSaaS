@@ -124,7 +124,9 @@ Schedule::command('billing:pause-idle-trials')->dailyAt('02:40')->timezone('UTC'
 
 // Open the renewal order of every active plan whose period ends within 7 days (not while checkout is
 // switched off: the command says so and opens nothing), then roll every plan whose period has ended:
-// renewed when paid, ended when set to stop, past due otherwise (it runs whether checkout is on or not).
+// renewed when paid, ended when set to stop, past due otherwise, and ended unpaid once the days staff have
+// to confirm a payment after the day its customer was told are over (RollPeriod; it runs whether checkout is
+// on or not).
 // The roll runs often so a paid period starts close to its end; both overlap locks last 30 minutes, so a
 // pass killed by a scheduler restart does not keep the next ones out.
 Schedule::command('billing:renew')->hourlyAt(20)->withoutOverlapping(30);
@@ -219,6 +221,10 @@ Schedule::command('mail:prune')->dailyAt('03:35')->timezone('UTC')->withoutOverl
 // The AI usage log is one table per month (UTC), kept 13 months: same pair as the mail log.
 Schedule::command('ai:usage-months')->dailyAt('03:10')->timezone('UTC')->withoutOverlapping(720);
 Schedule::command('ai:usage-prune')->dailyAt('03:40')->timezone('UTC')->withoutOverlapping(720);
+
+// Retention: a request to undo a sign-in email change is kept 7 days after it expired, then removed
+// (email_change_reversals holds email addresses).
+Schedule::command('email-reversals:prune')->dailyAt('03:50')->timezone('UTC')->withoutOverlapping(720);
 
 // Failed jobs are kept 30 days: time enough to retry one, and the data of the people named in it does not
 // stay on the server for good. Expired password links are left alone on purpose: auth:clear-resets would
