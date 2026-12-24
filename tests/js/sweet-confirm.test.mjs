@@ -69,3 +69,22 @@ test('another dialog in its place: answered as not confirmed', async () => {
     assert.ok(! await answered(answer));
     Swal.close();
 });
+
+test('a name with angle brackets is shown as typed, in the title, the text, the note and every button', async () => {
+    const name = 'Tủ <b>điện</b> & "khóa"';
+    for (const extra of [{}, { note: name }]) {
+        const answer = window.bsConfirm({ title: name, text: name, confirm: name, deny: name, cancel: name, ...extra });
+        await until(() => Swal.getTitle()?.textContent);
+        const parts = { title: Swal.getTitle(), text: Swal.getHtmlContainer(), confirm: Swal.getConfirmButton(), deny: Swal.getDenyButton(), cancel: Swal.getCancelButton() };
+        for (const [part, el] of Object.entries(parts)) {
+            assert.ok(el.textContent.includes(name), part);
+            assert.equal(el.querySelector('b'), null, part);
+        }
+        if (extra.note) {
+            assert.equal(parts.text.querySelector('.bs-swal-note').textContent, name);
+        }
+        Swal.clickCancel();
+        assert.equal(await answered(answer), false);
+        await until(() => ! Swal.isVisible());
+    }
+});
