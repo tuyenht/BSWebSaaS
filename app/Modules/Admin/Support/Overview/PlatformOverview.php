@@ -20,8 +20,9 @@ use Throwable;
  * The figures of the console's «Tổng quan». `tenants`, `sites` and `domains` are platform-wide tables (D6,
  * no RLS): the console reads across every customer by design, behind its own permissions, and never enters
  * a tenant context. The websites near a limit are kept in a tenant table, read through the one database
- * function that may look across it (sites_near_limit()). Four statements at most, whatever the number of customers and websites, each kept in
- * the cache for SECONDS and shared by everyone who may see it; a change shows at the latest that much later.
+ * function that may look across it (sites_near_limit()). Four statements at most, whatever the number of
+ * customers and websites, each kept in the cache for SECONDS and shared by everyone who may see it; a change
+ * shows at the latest that much later.
  *
  * The caller checks who may see which figure: nothing here is filtered by permission.
  *
@@ -144,8 +145,9 @@ final readonly class PlatformOverview
 
     /**
      * The open websites that had used 80 % or more of a limit of their plan when they were last measured
-     * (`sites:measure-limits`, every night), each once with its most used limit: the LISTED most used ones,
-     * and how many there are. `host` is the name the website list shows, or the website's code without one.
+     * (`sites:measure-limits`, every night; a use of one is never near), each once with its most used limit:
+     * the LISTED most used ones, and how many there are. `host` is the name the website list shows, or the
+     * website's code without one.
      *
      * @return array{n: int, rows: list<NearRow>}
      */

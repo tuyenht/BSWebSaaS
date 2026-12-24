@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * The limits of its plan a website has used 80 % or more of, for the group «Website gần chạm hạn mức» on
  * the console's «Tổng quan». One row per website and limit, written by `sites:measure-limits` only: a limit
- * that is no longer that close has no row.
+ * that is no longer that close has no row. A use of one is never near, so it has none either.
  *
  *  - feature_key: a limit of FeatureRegistry; used / limit_value: the two figures its «Tính năng» tab shows
  *    (whole megabytes for the storage); measured_at: when they were last counted.

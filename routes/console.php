@@ -142,9 +142,9 @@ Schedule::command('catalog:search-words --recent=500 --rolling=10000')->dailyAt(
 // Vietnam: after the recount of 20:20 has had its hour, so it reads corrected totals.
 Schedule::command('storage:notify-near-limit --minutes=60')->dailyAt('21:35')->timezone('UTC')->withoutOverlapping(720);
 
-// Find the websites that have used 80 % or more of a limit of their plan, for the console's «Tổng quan».
-// 22:40 UTC is 05:40 in Vietnam: after the recount of 20:20 and the backups, and its hour ends before the
-// jobs of 07:00.
+// Find the websites that have used 80 % or more of a limit of their plan (a use of one is never near), for
+// the console's «Tổng quan». 22:40 UTC is 05:40 in Vietnam: after the recount of 20:20 and the backups, and
+// its hour ends before the jobs of 07:00.
 Schedule::command('sites:measure-limits --minutes=60')->dailyAt('22:40')->timezone('UTC')->withoutOverlapping(720);
 
 // Check the storefront search words of the next 10,000 posts/pages, products and categories of each

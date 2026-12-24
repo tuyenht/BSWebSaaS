@@ -9,10 +9,12 @@ use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use App\Modules\Tenancy\Services\SiteCounters;
+use App\Modules\Tenancy\Support\SiteTurns;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 /*
@@ -245,6 +247,57 @@ it('counts and limits as the «Tính năng» tab does: added languages, a name w
             expect($tab[$key]['used'])->toBe($used)->and((int) $tab[$key]['value'] + $tab[$key]['extra'] + $tab[$key]['gift'])->toBe($limit);
         }
     }
+});
+
+it('measures by the plan the «Tính năng» tab reads', function (Closure $state, ?int $megabytes, array $expected): void {
+    $admin = DB::connection('pgsql_admin');
+    $state($admin, $this->plan);
+    nearStore(1, $megabytes);
+    nearLocales(1, ['en']);
+
+    nearMeasure();
+
+    expect(nearRows())->toBe([1 => $expected]);
+    $site = Site::query()->findOrFail(1);
+    $planId = $admin->table('tenants')->where('id', 1)->value('plan_id');
+    $tab = collect(app(SiteFeatureRows::class)->rows($site, $planId, $planId))->keyBy('key');
+    foreach ($expected as $key => [$used, $limit]) {
+        expect($tab[$key]['used'])->toBe($used)->and((int) $tab[$key]['value'] + $tab[$key]['extra'] + $tab[$key]['gift'])->toBe($limit);
+    }
+})->with([
+    'a customer in the Trash, the website still open' => [
+        fn ($admin) => $admin->table('tenants')->where('id', 1)->update(['deleted_at' => now()]),
+        900, ['media.storage_mb' => [900, 1000]],
+    ],
+    'an archived plan' => [
+        fn ($admin, int $plan) => $admin->table('plans')->where('id', $plan)->update(['is_active' => false]),
+        900, ['media.storage_mb' => [900, 1000]],
+    ],
+    // the defaults: 500 MB and one language
+    'no plan at all' => [
+        fn ($admin) => $admin->table('tenants')->where('id', 1)->update(['plan_id' => null]),
+        450, ['locales.max' => [2, 1], 'media.storage_mb' => [450, 500]],
+    ],
+]);
+
+it('stops on time and goes on with the next website the next run', function (): void {
+    Cache::forget(SiteTurns::cursorKey('sites:measure-limits'));
+    nearStore(1, 900);
+    nearStore(2, 900);
+    // the clock moves two minutes each time a website's context is entered
+    DB::listen(function (QueryExecuted $query): void {
+        if (str_contains($query->sql, 'set_config')) {
+            $this->travel(2)->minutes();
+        }
+    });
+
+    $this->artisan('sites:measure-limits', ['--minutes' => '1'])->expectsOutputToContain('Time was up')->assertSuccessful();
+    expect(array_keys(nearRows()))->toBe([1])
+        ->and(Cache::get(SiteTurns::cursorKey('sites:measure-limits')))->toEqual(1);
+
+    $this->artisan('sites:measure-limits', ['--minutes' => '1'])->assertSuccessful();
+    expect(array_keys(nearRows()))->toBe([1, 2])
+        ->and(Cache::get(SiteTurns::cursorKey('sites:measure-limits')))->toEqual(2);
 });
 
 it('costs the same few statements for every website', function (): void {

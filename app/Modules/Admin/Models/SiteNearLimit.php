@@ -9,9 +9,9 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
 
 /**
- * A limit the website has used 80 % or more of (site_near_limits). Tenant table (site_id + RLS), written by
- * SiteNearLimits only; the console reads it across websites through the database function
- * sites_near_limit() (PlatformOverview::nearLimits()).
+ * A limit the website has used 80 % or more of — a use of one is never near — (site_near_limits). Tenant
+ * table (site_id + RLS), written by SiteNearLimits only; the console reads it across websites through the
+ * database function sites_near_limit() (PlatformOverview::nearLimits()).
  *
  * @property int $id
  * @property int $site_id

@@ -12,8 +12,9 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * Count what each website uses of its plan's limits and keep the ones it has used 80 % or more of
- * (SiteNearLimits), for the console's «Tổng quan». Writes figures only: it tells nobody and stops nothing.
+ * Count what each website uses of its plan's limits and keep the ones it has used 80 % or more of — a use
+ * of one is never near — (SiteNearLimits), for the console's «Tổng quan». Writes figures only: it tells
+ * nobody and stops nothing.
  *
  * Website by website inside its tenant context, one transaction each, the same few statements for every
  * one. A website that fails keeps the rows it had, is logged and skipped, the others are still measured,
@@ -27,7 +28,7 @@ final class MeasureSiteLimits extends Command
         {--minutes= : Stop after this many minutes and go on from there the next run; default no limit}';
 
     #[\Override]
-    protected $description = 'Find the websites that have used 80 % or more of a limit of their plan (safe to re-run)';
+    protected $description = 'Find the websites that have used 80 % or more of a limit of their plan, a use of one never counted (safe to re-run)';
 
     public function handle(Tenancy $tenancy): int
     {
