@@ -31,6 +31,14 @@
 //     the layout as it was before it (editor-clip); while an answer is on its way (the editor's update
 //     held back) the three buttons are aria-busy and aria-disabled, «Đang chèn mẫu…» shows and Escape
 //     leaves the question open; at 390 one answer goes through too;
+//   - typing on the page (editor-type), at 1366 and at 390 with touch-size text: words of a block not chosen yet
+//     only choose it; then a heading opens as a text box in its place (name, outline, the field marked), letters
+//     put together by an input method and Vietnamese words land in the panel's own field once, the page is not
+//     drawn again and nothing is sent while typing, Enter ends and sends the field once; Escape puts the old
+//     words back and sends nothing; a button's text is typed without its link opening; the second of two same
+//     texts writes the second item only; a text of several lines keeps its lines and ends when left; a space in
+//     a question types a space and folds nothing; pasted formatting comes in as plain words; a card of a list
+//     the website fills says «Nội dung lấy tự động», «Đổi nguồn lấy bài» goes to its field;
 //   - text sizes Lớn and Cực lớn, the dark theme, and axe (WCAG 2 A/AA, contrast included) on the open
 //     layer and each dialog; a clean console all along.
 //
@@ -1090,6 +1098,191 @@ try {
         const freed = await evaluate(`(()=>{const b=[...document.querySelectorAll('[data-tpl-ask] button')];return b.map(x=>[x.getAttribute('aria-busy'),x.getAttribute('aria-disabled')])})()`);
         sent = (await calls()).filter(([m]) => m === 'applyPageTemplate');
         check('the held answer goes once, and the buttons are free again after it', sent.filter(([, a]) => a[1] === 'append').length === 1 && freed.every(([b, d]) => b !== 'true' && d !== 'true'), { sent, freed });
+    }
+
+    // typing on the page itself (board 27, .pb3-ie). The frame's saved page is answered whatever is typed, so
+    // each case opens the page again; what is typed is read off the panel's own fields and the updates sent
+    const watchUpdates = `(()=>{window.__ups=[];const of=window.fetch;window.fetch=function(u,o){try{if(String(u).includes('/livewire')&&typeof o?.body==='string'){for(const c of JSON.parse(o.body).components||[]){window.__ups.push(c.updates??{})}}}catch{}return of.apply(this,arguments)};return true})()`;
+    const ups = async () => JSON.parse(await evaluate('JSON.stringify(window.__ups)'));
+    const field = (path) => evaluate(`(()=>{const e=[...document.querySelectorAll('#pb-right input, #pb-right textarea')].find(x=>[...x.attributes].some(a=>a.name.startsWith('wire:model')&&a.value===${JSON.stringify(path)}));return e?e.value:null})()`);
+    // the middle of the nth element of block i whose own words are `text`, on the editor's screen
+    const spot = (i, text, n = 0) => evaluate(`(()=>{const f=${FRAME};const d=f.contentDocument;const out=[];for(const r of d.querySelectorAll('[data-pb-i="${i}"]')){const w=d.createTreeWalker(r,4);while(w.nextNode()){if(w.currentNode.data.trim()===${JSON.stringify(text)})out.push(w.currentNode)}}const node=out[${n}];if(!node)return null;node.parentElement.scrollIntoView({block:'center',behavior:'instant'});const g=d.createRange();g.selectNodeContents(node);const r=g.getBoundingClientRect();const fr=f.getBoundingClientRect();const k=fr.width/f.contentWindow.innerWidth;return {x:fr.x+(r.x+r.width/2)*k,y:fr.y+(r.y+r.height/2)*k,of:out.length}})()`);
+    const tap = async (at) => {
+        for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+            await send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
+        }
+    };
+    const box = () => evaluate(`(()=>{const f=${FRAME};const e=f.contentDocument.querySelector('.pbx-type');if(!e)return null;const s=f.contentWindow.getComputedStyle(e);return {text:e.textContent,focus:f.contentDocument.activeElement===e&&document.activeElement===f,role:e.getAttribute('role'),name:e.getAttribute('aria-label'),multi:e.getAttribute('aria-multiline'),line:s.boxShadow,edit:e.isContentEditable}})()`);
+    const selectAll = () => evaluate(`(()=>{const d=(${FRAME}).contentDocument;d.getSelection().selectAllChildren(d.querySelector('.pbx-type'));return true})()`);
+    const typed = async (i, text, n = 0) => {
+        const at = await spot(i, text, n);
+        if (!at) { throw new Error(`no words «${text}» (${n}) in block ${i}`); }
+        await tap(at);
+        await until(`!!(${FRAME}).contentDocument.querySelector('.pbx-type')`, `the text box on «${text}»`, 20);
+        await sleep(80);
+    };
+    const over = () => until(`!(${FRAME}).contentDocument.querySelector('.pbx-type')&&${HOST}.typing===null`, 'the typing to end', 20);
+    // the page of these cases open, block i chosen from the list on the left (or, on a phone, from the page)
+    const typePage = async (w, h, i, opts = {}) => {
+        await open(w, h, { screen: 'editor-type', blocks: 4, ...opts });
+        await evaluate(watchUpdates);
+        await evaluate(`(()=>{${HOST}.pick(${i});return true})()`);
+        await until(`${HOST}.sel===${i}`, `block ${i} chosen`);
+        await idle();
+        await sleep(450);
+        await evaluate(`(()=>{(${FRAME}).contentWindow.__same=true;window.__ups.length=0;return true})()`);
+    };
+    const H = 'Gia công cơ khí chính xác';
+    const NEW = 'Đường ống chuẩn Việt Nam';
+    const compose = async (steps, last) => {
+        for (const text of steps) {
+            await send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+            await sleep(30);
+        }
+        await send('Input.insertText', { text: last });
+        await sleep(60);
+    };
+    const HEAD = 'blocks.0.props.heading';
+    for (const [w, h, opts] of [[1366, 900, {}], [390, 844, {}], [1536, 730, { size: 'xxl', theme: 'dark' }]]) {
+        await open(w, h, { screen: 'editor-type', blocks: 4, ...opts });
+        await evaluate(watchUpdates);
+        await sleep(300);
+        await tap(await spot(0, H));
+        await until(`${HOST}.sel===0`, 'the block chosen');
+        await sleep(300);
+        check(`at ${stage} a first press on words chooses the block and opens no text box`, await box() === null);
+        await typePage(w, h, 0, opts);
+        if (w < 1024) {
+            await evaluate(`(()=>{const d=${HOST};d.closeDrawer?.();return true})()`);
+            await sleep(300);
+        }
+        await typed(0, H);
+        const at = await box();
+        check(`at ${stage} the heading of the chosen block is a text box in its place, focused, named, outlined`,
+            at.focus && at.edit && at.role === 'textbox' && !!at.name && at.multi === 'false' && at.line !== 'none' && at.text === H, at);
+        await shot(`type-heading-${stage}`);
+        await selectAll();
+        await compose(['Đ', 'Đu', 'Đươ', 'Đường'], 'Đường');
+        await compose([' ô', ' ông', ' ống'], ' ống');
+        await send('Input.insertText', { text: ' chuẩn Việt Nam' });
+        await sleep(1200);
+        const mid = { box: await box(), field: await field(HEAD), sent: (await ups()).length, same: await evaluate(`(${FRAME}).contentWindow.__same===true`) };
+        check(`at ${stage} composed Vietnamese letters land once in the page and in the field; nothing is sent and the page is not drawn again`,
+            mid.box?.text === NEW && mid.box.focus && mid.field === NEW && mid.sent === 0 && mid.same, mid);
+        await shot(`type-letters-${stage}`);
+        await press('Enter');
+        await over();
+        await until('window.__ups.length>0', 'the field sent', 20);
+        await idle();
+        const sent = await ups();
+        const heads = sent.filter((u) => HEAD in u);
+        check(`at ${stage} Enter ends the typing and sends that field once, and no other`,
+            heads.length === 1 && heads[0][HEAD] === NEW && sent.every((u) => Object.keys(u).every((k) => k === HEAD || !k.startsWith('blocks.'))), { sent });
+        const steps = await evaluate(`${HOST}.hist.past.length`);
+        check(`at ${stage} the whole edit is one step of «Hoàn tác»`, steps === 1, { steps });
+        const wide = await evaluate(`document.documentElement.scrollWidth<=document.documentElement.clientWidth`);
+        check(`at ${stage} no sideways scroll after typing`, wide);
+    }
+
+    await typePage(1366, 900, 0);
+    await typed(0, H);
+    await selectAll();
+    await send('Input.insertText', { text: 'Bỏ đi' });
+    await sleep(100);
+    await press('Escape');
+    await over();
+    await sleep(900);
+    check('Escape puts the old words back in the page and the field, sends nothing, keeps the builder open and leaves nothing to save',
+        await field(HEAD) === H && !!(await spot(0, H)) && (await ups()).length === 0 && await evaluate(`${HOST}.open===true&&!${HOST}.dirty`), { field: await field(HEAD), ups: await ups() });
+
+    await typed(0, 'Nhận báo giá');
+    const btn = await box();
+    const where = await evaluate(`(${FRAME}).contentWindow.location.href`);
+    await selectAll();
+    await compose(['Gọi nga'], 'Gọi ngay');
+    await shot('type-button-1366');
+    await tap(await spot(0, 'Gọi ngay'));
+    await sleep(150);
+    check('a button’s text is typed in its place and its link does not open', btn.text === 'Nhận báo giá' && await field('blocks.0.props.cta_label') === 'Gọi ngay' && (await box())?.focus === true
+        && await evaluate(`(${FRAME}).contentWindow.location.href`) === where && await field('blocks.0.props.cta_url') !== 'Gọi ngay', { btn });
+    await evaluate(`(()=>{const f=${FRAME};f.contentDocument.getSelection().selectAllChildren(f.contentDocument.querySelector('.pbx-type'));f.contentDocument.getSelection().collapseToEnd();return true})()`);
+    await send('Input.insertText', { text: ' nhé' });
+    await press('Enter');
+    await over();
+    await until('window.__ups.length>0', 'the button text sent', 20);
+    check('the button’s words are sent whole, once', (await ups()).filter((u) => 'blocks.0.props.cta_label' in u).map((u) => u['blocks.0.props.cta_label']).join('|') === 'Gọi ngay nhé', { ups: await ups() });
+
+    await typePage(1366, 900, 1);
+    const two = await spot(1, 'Xem thêm', 1);
+    await typed(1, 'Xem thêm', 1);
+    await selectAll();
+    await send('Input.insertText', { text: 'Hàn chính xác' });
+    await press('Enter');
+    await over();
+    await idle();
+    check('the second of two same texts writes the second item, the first stays', two.of === 2 && await field('blocks.1.props.items.1.title') === 'Hàn chính xác' && await field('blocks.1.props.items.0.title') === 'Xem thêm',
+        { of: two.of, one: await field('blocks.1.props.items.0.title'), two: await field('blocks.1.props.items.1.title') });
+
+    await typePage(1366, 900, 1);
+    await typed(1, 'Hàn TIG');
+    const multi = await box();
+    await selectAll();
+    await send('Input.insertText', { text: 'Hàn TIG' });
+    await press('Enter');
+    await send('Input.insertText', { text: 'Hàn MIG' });
+    await sleep(80);
+    await evaluate(`(()=>{const d=(${FRAME}).contentDocument;const t=new DataTransfer();t.setData('text/plain',' <b>đậm</b>');t.setData('text/html','<b>đậm</b>');d.querySelector('.pbx-type').dispatchEvent(new ClipboardEvent('paste',{clipboardData:t,bubbles:true,cancelable:true}));return true})()`);
+    await sleep(80);
+    const tags = await evaluate(`(${FRAME}).contentDocument.querySelectorAll('.pbx-type b').length`);
+    await shot('type-lines-1366');
+    await click('#pb-right [data-pb-insp="1"]');
+    await over();
+    await idle();
+    check('a text of several lines keeps its lines, a paste comes in as plain words, and leaving it ends the typing',
+        multi.multi === 'true' && tags === 0 && await field('blocks.1.props.items.1.text') === 'Hàn TIG\nHàn MIG <b>đậm</b>', { multi, tags, field: await field('blocks.1.props.items.1.text') });
+
+    await typePage(1366, 900, 2);
+    const folded = `(()=>{const d=(${FRAME}).contentDocument.querySelector('[data-pb-i="2"] details');return d?d.open:null})()`;
+    const wasOpen = await evaluate(folded);
+    await typed(2, 'Bao lâu có báo giá?');
+    await selectAll();
+    await send('Input.insertText', { text: 'Bao' });
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', text: ' ', unmodifiedText: ' ', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 });
+    await send('Input.insertText', { text: 'lâu?' });
+    await sleep(80);
+    const q = { field: await field('blocks.2.props.items.0.q'), was: wasOpen, now: await evaluate(folded) };
+    check('a space typed in a question is a space and folds nothing', q.field === 'Bao lâu?' && q.was === q.now, q);
+    await press('Escape');
+    await over();
+
+    for (const [w, h] of [[1366, 900], [390, 844]]) {
+        await typePage(w, h, 3);
+        if (w < 1024) {
+            await evaluate(`(()=>{const d=${HOST};d.closeDrawer?.();return true})()`);
+            await sleep(300);
+        }
+        const card = await evaluate(`(()=>{const f=${FRAME};const d=f.contentDocument;const t=d.querySelector('[data-pb-i="3"] li :is(h3,h2,a,p)');if(!t)return null;t.scrollIntoView({block:'center',behavior:'instant'});const r=t.getBoundingClientRect();const fr=f.getBoundingClientRect();const k=fr.width/f.contentWindow.innerWidth;return {x:fr.x+(r.x+Math.min(r.width/2,40))*k,y:fr.y+(r.y+r.height/2)*k}})()`);
+        if (!card) {
+            check(`at ${w} the list has a card to press`, false);
+            continue;
+        }
+        await tap(card);
+        await until(`(${shown})(document.querySelector('[data-pb-pop]'))`, '«Nội dung lấy tự động»', 20);
+        await sleep(200);
+        const pop = await evaluate(`(()=>{const p=document.querySelector('[data-pb-pop]');const r=p.getBoundingClientRect();const x=p.querySelector('[data-pb-pop-x]').getBoundingClientRect();return {text:p.textContent.replace(/\s+/g,' ').trim(),name:p.getAttribute('aria-label'),focus:p.contains(document.activeElement),inside:r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight,x:[x.width,x.height]}})()`);
+        check(`at ${w} a card of a list the website fills says where it comes from, inside the screen, the focus in it`, pop.name === 'Nội dung lấy tự động' && pop.focus && pop.inside && await box() === null, pop);
+        await shot(`type-source-${w}`);
+        await axe(`type-source-${w}`, '[data-pb-pop]');
+        await press('Escape');
+        await until(`${HOST}.pop===null`, 'the note closing', 20);
+        check(`at ${w} Escape closes the note only`, await evaluate(`${HOST}.open===true&&${HOST}.sel===3`));
+        await tap(card);
+        await until(`(${shown})(document.querySelector('[data-pb-pop]'))`, '«Nội dung lấy tự động» again', 20);
+        await click('[data-pb-pop-source]');
+        await sleep(500);
+        const goes = await evaluate(`(()=>{const e=document.activeElement;return [...e.attributes].filter(a=>a.name.startsWith('wire:model')).map(a=>a.value).join()+'|'+((${shown})(e))})()`);
+        check(`at ${w} «Đổi nguồn lấy bài» goes to the block's own field`, goes === 'blocks.3.props.taxonomy_key|true', { goes });
     }
 } catch (e) {
     console.error(`could not finish: ${e.message}`);

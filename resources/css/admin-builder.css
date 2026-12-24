@@ -2160,3 +2160,55 @@ a.pb-pf__i {
         color: var(--color-danger-text);
     }
 }
+
+/* «Nội dung lấy tự động» (board 27 .pb3-bpop), over the page at the card clicked */
+.pb-pop {
+    position: absolute;
+    top: 48px;
+    left: 50%;
+    z-index: 12;
+    width: min(440px, calc(100% - 24px));
+    padding: 12px 14px;
+    transform: translateX(-50%);
+    border: 1px solid var(--color-border);
+    border-radius: 10px;
+    background: var(--color-surface);
+    box-shadow: 0 10px 28px rgb(20 30 50 / 0.2);
+    font-size: var(--text-small);
+    line-height: 1.5;
+    color: var(--color-text);
+}
+
+.pb-pop__x {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 6px;
+    color: var(--color-text-muted);
+}
+
+.pb-pop__t {
+    display: flex;
+    gap: 8px;
+    margin: 0 0 10px;
+    padding-right: 40px;
+
+    & svg {
+        margin-top: 0.2em;
+    }
+}
+
+.pb-pop__a {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+
+    & .pb-ib {
+        max-width: 100%;
+        white-space: normal;
+    }
+}

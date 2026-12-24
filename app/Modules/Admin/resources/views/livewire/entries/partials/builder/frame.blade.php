@@ -82,6 +82,7 @@
             </div>
         </div>
     </div>
+    @include('admin::livewire.entries.partials.builder.bound-pop')
     {{-- «Soạn thảo»: the page's formatted text written in place of the page while it is open --}}
     @include('admin::livewire.entries.partials.builder.prose')
     {{-- why the last change was refused (the page holds the most blocks, the most shared blocks): stays

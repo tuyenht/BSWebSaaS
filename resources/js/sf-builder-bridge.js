@@ -28,6 +28,10 @@
 // slide and «Ảnh n/N» over it, on the layer (its own controls are hidden here, and it never turns by
 // itself in this frame): a slide shown here is said as `slide` (the block and the slide's place in its
 // list, data-pb-slide), and the editor's `slide` shows that slide.
+// Words of the chosen block are typed in where they stand (sf-builder-type.js): a click on them asks the
+// editor (`text`), which answers `edit` when one of its plain-text fields holds them.
+import { typing } from './sf-builder-type.js';
+
 const nonce = document.querySelector('meta[name="bs-pb"]')?.content;
 const error = document.querySelector('meta[name="bs-pb-error"]');
 
@@ -247,6 +251,7 @@ if (nonce && window.parent !== window && error) {
         end.lastChild.textContent = words.end;
         layer.append(end);
         place();
+        type.built();
     };
 
     let queued = false;
@@ -257,6 +262,9 @@ if (nonce && window.parent !== window && error) {
         for (const el of layer.children) {
             const i = Number(el.dataset.i);
             const box = boxes[i] ?? null;
+            if (el.classList.contains('pbx-ring')) {
+                continue;
+            }
             if (el.classList.contains('pbx-end')) {
                 el.style.top = (gap.isConnected ? round(gap.getBoundingClientRect().top + window.scrollY) : last) + 'px';
                 el.style.left = '0px';
@@ -380,7 +388,7 @@ if (nonce && window.parent !== window && error) {
     // 27): the smallest element of the block there with words or a picture, read from its box (the
     // page is inert under the layer, so nothing is hit-tested): its words (at most 300 characters)
     // or the picture's file name
-    const under = (i, x, y) => {
+    const at = (i, x, y) => {
         let best = null;
         let area = Infinity;
         for (const root of document.querySelectorAll(`[data-pb-i="${i}"]`)) {
@@ -394,6 +402,10 @@ if (nonce && window.parent !== window && error) {
                 }
             }
         }
+
+        return best;
+    };
+    const under = (best) => {
         if (!best) {
             return null;
         }
@@ -404,6 +416,29 @@ if (nonce && window.parent !== window && error) {
         return { text: best.textContent.replace(/\s+/g, ' ').trim().slice(0, 300), img: '' };
     };
 
+    // a pointer's click on block i says what was under it as well; on words or a card of the block already
+    // chosen it asks to type there (`text`) instead of choosing it again
+    const press = (i, x, y) => {
+        const el = at(i, x, y);
+        const hint = under(el);
+        const say = i === chosen && el ? type.about(i, el, x, y) : null;
+        send({ type: say && (say.text !== '' || say.card) ? 'text' : 'select', i, ...(say && (say.text !== '' || say.card) ? say : { kb: false }), ...(hint ? { hint } : {}) });
+    };
+    const type = typing({ layer, send, press });
+    let moved = null;
+    layer.addEventListener('pointermove', (e) => {
+        const first = moved === null;
+        moved = e;
+        if (first) {
+            requestAnimationFrame(() => {
+                const m = moved;
+                moved = null;
+                const pick = m.pointerType === 'mouse' && m.target instanceof Element ? m.target.closest('.pbx-pick') : null;
+                type.hover(pick, pick && Number(pick.dataset.i) === chosen ? at(chosen, m.clientX, m.clientY) : null);
+            });
+        }
+    }, { passive: true });
+
     layer.addEventListener('click', (e) => {
         const b = e.target.closest('button');
         // a slider's own arrows and dots answer by themselves (sliderControls)
@@ -412,10 +447,12 @@ if (nonce && window.parent !== window && error) {
         }
         const i = Number(b.dataset.i);
         if (b.classList.contains('pbx-pick')) {
-            // a click from the keyboard (Enter, Space) has no pointer detail: the editor moves the focus on;
-            // a pointer's click says what was under it as well
-            const hint = e.detail > 0 ? under(i, e.clientX, e.clientY) : null;
-            send({ type: 'select', i, kb: e.detail === 0, ...(hint ? { hint } : {}) });
+            // a click from the keyboard (Enter, Space) has no pointer detail: the editor moves the focus on
+            if (e.detail > 0) {
+                press(i, e.clientX, e.clientY);
+            } else {
+                send({ type: 'select', i, kb: true });
+            }
         } else {
             send({ type: 'insert', at: i });
         }
@@ -455,6 +492,12 @@ if (nonce && window.parent !== window && error) {
         } else if (d.type === 'scale' && typeof d.s === 'number' && d.s > 0 && d.s <= 1) {
             layer.style.setProperty('--pbx-i', String(1 / d.s));
             gap.style.setProperty('--pbx-i', String(1 / d.s));
+        } else if (d.type === 'edit') {
+            type.edit(d);
+        } else if (d.type === 'stop') {
+            type.stop(d);
+        } else if (d.type === 'texts') {
+            type.texts(d);
         }
     });
 

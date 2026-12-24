@@ -24,7 +24,13 @@
         $pbSay[$pbKey] = __('entries.pb.'.$pbKey);
     }
     $pbSay['pick'] = __('entries.pb.pick');
-    $pbCfg = ['preview' => $builder['preview'], 'say' => $pbSay, 'lib' => $pbLib];
+    // typing on the page itself: the words of an emptied text and which fields are plain words
+    foreach (['ie_title', 'ie_sub', 'ie_desc', 'ie_cta', 'ie_cta2', 'ie_para', 'ie_label', 'ie_all', 'ie_any', 'ie_kept'] as $pbKey) {
+        $pbSay[$pbKey] = __('entries.pb.'.$pbKey);
+    }
+    $pbCfg = ['preview' => $builder['preview'], 'say' => $pbSay, 'lib' => $pbLib, 'texts' => \App\Modules\Admin\Support\Builder\PageTexts::of($schemas)];
+    // where the cards of the blocks the website fills come from (only while the builder is open)
+    $pbBound = $builderOpen && ! $prose ? app(\App\Modules\Admin\Support\Builder\BoundSources::class)->of($blocks, $locale) : [];
     // each block's name, as «Bố cục» and the page's own buttons say it: its kind, or a shared block's own
     // name; a written body has none (it is chosen in «Soạn thảo», not here). Each block's own id
     // (BlockIds), so what the builder keeps per block (a slider's slide) follows it when blocks move.
@@ -58,7 +64,7 @@
 @endphp
 <div x-ignore wire:ignore.self data-bs-lazy="bsBuilder" x-data="bsBuilder(@js($pbCfg))" data-pb-host>
     <span x-ref="live" hidden data-pb-count="{{ $builder['count'] }}" data-pb-changes="{{ $changes }}" data-pb-forms="{{ $builderOpen ? '1' : '0' }}"
-          data-pb-live="{{ $builder['live'] ? '1' : '0' }}" data-pb-save="{{ $builder['save'] ?? '' }}" data-pb-names="{{ json_encode($pbNames, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) }}" data-pb-icons="{{ json_encode($pbIcons, JSON_THROW_ON_ERROR) }}" data-pb-ids="{{ json_encode($pbIds, JSON_THROW_ON_ERROR) }}"></span>
+          data-pb-live="{{ $builder['live'] ? '1' : '0' }}" data-pb-save="{{ $builder['save'] ?? '' }}" data-pb-names="{{ json_encode($pbNames, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) }}" data-pb-icons="{{ json_encode($pbIcons, JSON_THROW_ON_ERROR) }}" data-pb-ids="{{ json_encode($pbIds, JSON_THROW_ON_ERROR) }}" data-pb-bound="{{ json_encode((object) $pbBound, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) }}"></span>
     {{-- the keys are heard on the whole document while the builder is open (key() keeps those of its own
          layer, or with the focus dropped on the page's body); tabindex -1: the focus can be put on the
          layer itself when what held it went away --}}
