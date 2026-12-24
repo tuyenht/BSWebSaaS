@@ -1,0 +1,304 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Shared\Ai\Checks\CheckCode;
+use App\Modules\Shared\Ai\Checks\CheckCriterion;
+use App\Modules\Shared\Ai\Checks\CheckFinding;
+use App\Modules\Shared\Ai\Checks\CheckInput;
+use App\Modules\Shared\Ai\Checks\CheckScore;
+use App\Modules\Shared\Ai\Checks\Passage;
+use App\Modules\Shared\Ai\Checks\PassageKind;
+use App\Modules\Shared\Ai\Checks\TextChecks;
+use App\Modules\Shared\Ai\Checks\TextMeasure;
+
+/*
+ * The checks of a text that need no model: every rule passing, failing and at its edge, in Vietnamese, English
+ * and Japanese, and the score made of the findings alone.
+ */
+
+function checkPassage(string $text, PassageKind $kind = PassageKind::Paragraph, int $level = 0, array $links = [], int $pictures = 0): Passage
+{
+    return new Passage('0', 'mark', $kind, $text, level: $level, links: $links, pictures: $pictures);
+}
+
+function checkHeading(string $text, int $level = 2): Passage
+{
+    return checkPassage($text, PassageKind::Heading, $level);
+}
+
+/** @return list<CheckFinding> the findings of these codes alone */
+function checkFound(CheckInput $input, CheckCode ...$codes): array
+{
+    return array_values(array_filter(TextChecks::findings($input), fn (CheckFinding $finding): bool => in_array($finding->code, $codes, true)));
+}
+
+/** A sentence of $n words (Latin) without its full stop. */
+function checkWords(int $n, string $word = 'gạo'): string
+{
+    return implode(' ', array_fill(0, $n, $word));
+}
+
+it('asks for the whole keyword in the opening and in one heading', function (string $language, string $keyword, string $opening, string $heading, string $near): void {
+    $codes = [CheckCode::KeywordNotInOpening, CheckCode::KeywordNotInHeading];
+    $good = new CheckInput($language, [checkHeading($heading), checkPassage($opening)], $keyword);
+    $bad = new CheckInput($language, [checkHeading($near), checkPassage($near), checkPassage($opening)], $keyword);
+
+    expect(checkFound($good, ...$codes))->toBe([])
+        ->and(checkFound($bad, ...$codes))->toEqual([new CheckFinding(CheckCode::KeywordNotInOpening, 1), new CheckFinding(CheckCode::KeywordNotInHeading)]);
+})->with([
+    'vi, capitals and a comma' => ['vi', 'gia công cơ khí', 'Dịch vụ GIA CÔNG CƠ KHÍ, giao nhanh.', 'Gia công cơ khí là gì?', 'Gia công chi tiết cơ khí'],
+    'vi, never without its marks' => ['vi', 'cơ khí', 'Xưởng cơ khí của chúng tôi.', 'Cơ khí', 'Xưởng co khi'],
+    'en, not inside a longer word' => ['en', 'art', 'The art of steel.', 'Art', 'Start a party'],
+    'en, two spaces and a curly mark' => ['en', "miller's tools", 'Our Miller’s  tools last.', 'Miller’s tools', 'Miller tools'],
+    'ja, inside a run of letters' => ['ja', '金属加工', '当社の金属加工は速いです。', '金属加工とは', '金属の加工'],
+    'ja, Latin letters beside kanji' => ['ja', 'SUS304', '当社はＳＵＳ３０４を加工します。', 'SUS304の加工', 'SUS3040の加工'],
+]);
+
+it('asks nothing about a keyword that is not given', function (?string $keyword): void {
+    expect(checkFound(new CheckInput('vi', [checkPassage('Xin chào.')], $keyword), CheckCode::KeywordNotInOpening, CheckCode::KeywordNotInHeading))->toBe([]);
+})->with([null, '', ' ', '—']);
+
+it('finds a text without an opening', function (): void {
+    expect(checkFound(new CheckInput('vi', [checkHeading('Cơ khí')], 'cơ khí'), CheckCode::KeywordNotInOpening))
+        ->toEqual([new CheckFinding(CheckCode::KeywordNotInOpening)]);
+});
+
+it('counts a keyword as repeated only above its share, and names the surplus where it stands', function (): void {
+    // 200 words, a keyword of two: 2.5% is 5 words, so two times fit (2%) and three do not (3%)
+    $text = static fn (int $times): array => [checkPassage(implode(' ', array_fill(0, $times, 'cơ khí')).' '.checkWords(198 - 2 * $times)), checkPassage('cơ khí')];
+
+    expect(checkFound(new CheckInput('vi', $text(1), 'cơ khí'), CheckCode::KeywordRepeated))->toBe([])
+        ->and(checkFound(new CheckInput('vi', $text(3), 'cơ khí'), CheckCode::KeywordRepeated))->toEqual([
+            new CheckFinding(CheckCode::KeywordRepeated, 0, ['times' => 4, 'extra' => 1, 'share' => 4.0]),
+            new CheckFinding(CheckCode::KeywordRepeated, 1, ['times' => 4, 'extra' => 1, 'share' => 4.0]),
+        ]);
+});
+
+it('holds a keyword at exactly its share for fine', function (): void {
+    // 400 words, five times a keyword of two words: 2.5%
+    $at = checkPassage(implode(' ', array_fill(0, 5, 'steel parts')).' '.checkWords(390, 'x'));
+    $over = checkPassage(implode(' ', array_fill(0, 6, 'steel parts')).' '.checkWords(388, 'x'));
+
+    expect(checkFound(new CheckInput('en', [$at], 'steel parts'), CheckCode::KeywordRepeated))->toBe([])
+        ->and(checkFound(new CheckInput('en', [$over], 'steel parts'), CheckCode::KeywordRepeated))->toHaveCount(1);
+});
+
+it('never calls the opening and one heading a repetition in a short text', function (string $language, string $keyword): void {
+    $input = new CheckInput($language, [checkHeading($keyword), checkPassage($keyword)], $keyword);
+
+    expect(checkFound($input, CheckCode::KeywordRepeated, CheckCode::KeywordNotInOpening, CheckCode::KeywordNotInHeading))->toBe([]);
+})->with([['vi', 'gia công cơ khí'], ['en', 'steel parts'], ['ja', '金属加工']]);
+
+it('finds a text thin below four fifths of what was asked', function (string $language, string $text): void {
+    $input = static fn (int $asked): CheckInput => new CheckInput($language, [checkPassage($text)], asked: $asked);
+
+    expect(checkFound($input(100), CheckCode::TooThin))->toBe([])
+        ->and(checkFound($input(101), CheckCode::TooThin))->toEqual([new CheckFinding(CheckCode::TooThin, null, ['words' => 80, 'asked' => 101])])
+        ->and(checkFound(new CheckInput($language, [checkPassage($text)]), CheckCode::TooThin))->toBe([]);
+})->with([
+    'vi' => ['vi', checkWords(80)],
+    'en' => ['en', checkWords(80, 'steel')],
+    'ja, a character is a word' => ['ja', str_repeat('鉄', 80).'。'],
+]);
+
+it('wants a short answer behind every heading of the highest level', function (string $language, callable $text, array $numbers): void {
+    [$least, $most, $unit] = $numbers;
+    $found = static fn (int $length): array => checkFound(new CheckInput($language, [checkHeading('A'), checkPassage(''), checkPassage($text($length)), checkHeading('B', 3), checkPassage($text(1))]), CheckCode::SectionWithoutAnswer);
+
+    expect($found($least))->toBe([])->and($found($most))->toBe([])
+        ->and($found($least - 1))->toEqual([new CheckFinding(CheckCode::SectionWithoutAnswer, 0, [$unit => $least - 1, 'least' => $least, 'most' => $most])])
+        ->and($found($most + 1))->toEqual([new CheckFinding(CheckCode::SectionWithoutAnswer, 0, [$unit => $most + 1, 'least' => $least, 'most' => $most])]);
+})->with([
+    'vi' => ['vi', fn (int $n): string => checkWords($n), [20, 60, 'words']],
+    'en' => ['en', fn (int $n): string => checkWords($n, 'steel'), [20, 60, 'words']],
+    'ja' => ['ja', fn (int $n): string => str_repeat('鉄', $n), [50, 160, 'characters']],
+]);
+
+it('takes a heading, a picture, a table or the end behind a heading for no answer', function (?Passage $next): void {
+    $passages = [checkHeading('A'), ...($next === null ? [] : [$next])];
+
+    expect(checkFound(new CheckInput('vi', $passages), CheckCode::SectionWithoutAnswer)[0] ?? null)
+        ->toEqual(new CheckFinding(CheckCode::SectionWithoutAnswer, 0, ['words' => 0, 'least' => 20, 'most' => 60]));
+})->with([
+    'nothing' => [null],
+    'a lower heading' => [checkHeading(checkWords(30), 3)],
+    'a picture' => [checkPassage('', PassageKind::Picture, pictures: 1)],
+    'a table' => [checkPassage(checkWords(30), PassageKind::Table)],
+]);
+
+it('measures the title and description for Google', function (string $letter): void {
+    $codes = [CheckCode::SeoTitleMissing, CheckCode::SeoTitleTooLong, CheckCode::SeoDescriptionMissing, CheckCode::SeoDescriptionTooLong];
+    $found = static fn (?string $title, ?string $description): array => checkFound(new CheckInput('vi', [], seoTitle: $title, seoDescription: $description), ...$codes);
+
+    expect($found(str_repeat($letter, 60), str_repeat($letter, 160)))->toBe([])
+        ->and($found(null, null))->toBe([])
+        ->and($found(str_repeat($letter, 61), str_repeat($letter, 161)))->toEqual([
+            new CheckFinding(CheckCode::SeoTitleTooLong, null, ['characters' => 61, 'most' => 60]),
+            new CheckFinding(CheckCode::SeoDescriptionTooLong, null, ['characters' => 161, 'most' => 160]),
+        ])
+        ->and($found('', "\u{00A0}"))->toEqual([new CheckFinding(CheckCode::SeoTitleMissing), new CheckFinding(CheckCode::SeoDescriptionMissing)]);
+})->with(['ệ', 'a', '鉄']);
+
+it('finds a long address and a year in one', function (string $address, array $found): void {
+    expect(checkFound(new CheckInput('vi', [], address: $address), CheckCode::AddressTooLong, CheckCode::AddressHoldsYear))->toEqual($found);
+})->with([
+    'short' => ['gia-cong-co-khi', []],
+    'at the edge' => [str_repeat('a', 45), []],
+    'over it' => [str_repeat('a', 46), [new CheckFinding(CheckCode::AddressTooLong, null, ['characters' => 46, 'most' => 45])]],
+    'a year at the end' => ['bang-gia-2026', [new CheckFinding(CheckCode::AddressHoldsYear, null, ['year' => 2026])]],
+    'a year alone' => ['2026', [new CheckFinding(CheckCode::AddressHoldsYear, null, ['year' => 2026])]],
+    'a year after a month' => ['tin-tuc-12-2025', [new CheckFinding(CheckCode::AddressHoldsYear, null, ['year' => 2025])]],
+    'the name of a standard' => ['chung-nhan-iso-9001-2015', []],
+    'a product code' => ['may-cnc-x2026', []],
+    'a longer number' => ['don-hang-20261', []],
+    'before the years' => ['tu-1975', []],
+]);
+
+it('counts the links to the same website', function (): void {
+    $links = ['/dich-vu', 'https://Shop.example/a?b', 'http://shop.example', 'gioi-thieu', '#muc-2', '//other.example/x', 'https://other.example/', 'mailto:a@shop.example', 'tel:0900', ''];
+    $passages = [checkPassage('a', links: $links), checkPassage('b', links: ['/lien-he'])];
+
+    expect(TextChecks::innerLinks($passages, ['shop.example']))->toBe(5)
+        ->and(TextChecks::innerLinks($passages, []))->toBe(3)
+        ->and(checkFound(new CheckInput('vi', $passages, innerLinks: 0), CheckCode::NoInnerLink))->toEqual([new CheckFinding(CheckCode::NoInnerLink)])
+        ->and(checkFound(new CheckInput('vi', $passages, innerLinks: 1), CheckCode::NoInnerLink))->toBe([])
+        ->and(checkFound(new CheckInput('vi', $passages), CheckCode::NoInnerLink))->toBe([]);
+});
+
+it('names the passages with figures the material does not hold', function (string $language, string $material, string $held, string $added): void {
+    $passages = [checkPassage($held), checkPassage($added)];
+    $found = static fn (?string $material): array => checkFound(new CheckInput($language, $passages, material: $material), CheckCode::FigureWithoutSource);
+
+    expect($found($material))->toEqual([new CheckFinding(CheckCode::FigureWithoutSource, 1, ['figures' => 2])])
+        ->and($found($material."\n".$added))->toBe([])
+        ->and($found(null))->toBe([]);
+})->with([
+    'vi' => ['vi', 'Bảo hành 24 tháng.', 'Chúng tôi bảo hành 24 tháng.', 'Giảm 30% cho đơn từ 500 kg.'],
+    'en' => ['en', 'A warranty of 24 months.', 'We give 24 months.', 'Save 30% on orders of 500 kg.'],
+    'ja' => ['ja', '保証は24ヶ月です。', '24ヶ月の保証。', '30%引き、500kgから。'],
+]);
+
+it('finds long sentences and long paragraphs', function (string $language, callable $text, string $stop, int $sentence, int $paragraph, string $unit): void {
+    $found = static fn (CheckCode $code, string $text, PassageKind $kind = PassageKind::Paragraph): array => checkFound(new CheckInput($language, [checkPassage($text, $kind)]), $code);
+
+    // the mark that ends a sentence is no part of its length
+    expect($found(CheckCode::LongSentence, $text($sentence).$stop.$text($sentence).$stop))->toBe([])
+        ->and($found(CheckCode::LongSentence, $text($sentence + 1).$stop.$text(9).$stop."\n".$text($sentence + 3)))
+        ->toEqual([new CheckFinding(CheckCode::LongSentence, 0, ['sentences' => 2, $unit => $sentence + 3, 'most' => $sentence])])
+        ->and($found(CheckCode::LongParagraph, $text($paragraph)."\n".$text($paragraph)))->toBe([])
+        ->and($found(CheckCode::LongParagraph, $text($paragraph)."\n".$text($paragraph + 1), PassageKind::List))
+        ->toEqual([new CheckFinding(CheckCode::LongParagraph, 0, ['paragraphs' => 1, $unit => $paragraph + 1, 'most' => $paragraph])]);
+    foreach ([PassageKind::Table, PassageKind::Heading, PassageKind::Label, PassageKind::Other] as $kind) {
+        expect([...$found(CheckCode::LongSentence, $text($paragraph + 9), $kind), ...$found(CheckCode::LongParagraph, $text($paragraph + 9), $kind)])->toBe([]);
+    }
+})->with([
+    'vi' => ['vi', fn (int $n): string => checkWords($n), '. ', 30, 60, 'words'],
+    'en' => ['en', fn (int $n): string => checkWords($n, 'steel'), '! ', 30, 60, 'words'],
+    'ja' => ['ja', fn (int $n): string => str_repeat('鉄', $n), '。', 80, 160, 'characters'],
+    'zh' => ['zh-CN', fn (int $n): string => str_repeat('铁', $n), '。', 80, 160, 'characters'],
+]);
+
+it('ends a sentence where a reader does', function (string $text, array $sentences): void {
+    expect(array_map(trim(...), TextMeasure::sentences($text)))->toBe($sentences);
+})->with([
+    'marks and brackets' => ['Anh nói: “Được!” Rồi đi… Thật?', ['Anh nói: “Được', 'Rồi đi', 'Thật']],
+    'a decimal and an address' => ['Dày 3.5 mm. Xem abc.vn/a nhé', ['Dày 3.5 mm', 'Xem abc.vn/a nhé']],
+    'full width' => ['速いです。「安い！」と言う？はい', ['速いです', '「安い', 'と言う', 'はい']],
+    'marks alone' => ['... — !!', []],
+    'nothing' => ['', []],
+]);
+
+it('finds phrases that say nothing', function (string $language, string $text, int $count): void {
+    expect(checkFound(new CheckInput($language, [checkPassage('A'), checkPassage($text)]), CheckCode::StockPhrase))
+        ->toEqual($count === 0 ? [] : [new CheckFinding(CheckCode::StockPhrase, 1, ['phrases' => $count])]);
+})->with([
+    'vi' => ['vi', 'Trong thời đại hiện nay, không thể phủ nhận vai trò của thép.', 2],
+    'vi, plain words' => ['vi', 'Thời đại nào cũng cần thép tốt.', 0],
+    'en, a curly mark' => ['en-GB', 'In today’s digital age, look no further.', 2],
+    'en, inside a longer word' => ['en', 'It delve intox.', 0],
+    'ja has no list' => ['ja', '不可欠です。', 0],
+]);
+
+it('leaves a stock phrase that is the keyword itself', function (): void {
+    $input = static fn (?string $keyword): CheckInput => new CheckInput('vi', [checkPassage('Giải pháp toàn diện cho kho.')], $keyword);
+
+    expect(checkFound($input('giải pháp toàn diện'), CheckCode::StockPhrase))->toBe([])
+        ->and(checkFound($input('kho'), CheckCode::StockPhrase))->toHaveCount(1);
+});
+
+it('hears four sentences of one length in a row', function (string $language, callable $sentence, array $even, array $uneven): void {
+    $found = static fn (array ...$paragraphs): array => checkFound(new CheckInput($language, array_map(static fn (array $lengths): Passage => checkPassage(implode('', array_map($sentence, $lengths))), $paragraphs)), CheckCode::EvenRhythm);
+
+    expect($found($even))->toEqual([new CheckFinding(CheckCode::EvenRhythm, 0, ['sentences' => 4])])
+        ->and($found(array_slice($even, 1)))->toBe([])
+        ->and($found($uneven))->toBe([])
+        // across paragraphs, named where most of them stand
+        ->and($found([$even[0]], array_slice($even, 1)))->toEqual([new CheckFinding(CheckCode::EvenRhythm, 1, ['sentences' => 4])]);
+})->with([
+    // 11 is a tenth over 10 and 9 a tenth under it; 12 is not
+    'vi' => ['vi', fn (int $n): string => checkWords($n).'. ', [9, 11, 10, 9], [9, 12, 9, 11]],
+    'en' => ['en', fn (int $n): string => checkWords($n, 'steel').'. ', [18, 22, 20, 19], [18, 23, 18, 20]],
+    'ja' => ['ja', fn (int $n): string => str_repeat('鉄', $n).'。', [18, 22, 20, 19], [18, 23, 18, 20]],
+]);
+
+it('ends a rhythm at a heading, a list and a very short sentence', function (Passage $between): void {
+    $two = checkPassage(checkWords(10).'. '.checkWords(10).'.');
+
+    expect(checkFound(new CheckInput('vi', [$two, $between, $two]), CheckCode::EvenRhythm))->toBe([])
+        ->and(checkFound(new CheckInput('vi', [$two, checkPassage(''), $two]), CheckCode::EvenRhythm))->toHaveCount(1);
+})->with([
+    'a heading' => [checkHeading('A')],
+    'a list' => [checkPassage(checkWords(10), PassageKind::List)],
+    'a short sentence' => [checkPassage('Vâng.')],
+]);
+
+it('wants about one picture for 400 words, and words for the cover', function (int $words, int $wanted): void {
+    $found = static fn (?int $pictures): array => checkFound(new CheckInput('vi', [checkPassage(checkWords($words))], pictures: $pictures), CheckCode::TooFewPictures);
+
+    expect($found($wanted))->toBe([])->and($found(null))->toBe([])
+        ->and($found($wanted - 1))->toEqual([new CheckFinding(CheckCode::TooFewPictures, null, ['pictures' => $wanted - 1, 'wanted' => $wanted])]);
+})->with([[10, 1], [599, 1], [600, 2], [1200, 3]]);
+
+it('wants a description for a cover that is there', function (?string $description, int $count): void {
+    expect(checkFound(new CheckInput('vi', [], coverDescription: $description), CheckCode::CoverWithoutDescription))->toHaveCount($count);
+})->with([[null, 0], ['', 1], ["\u{200B} ", 1], ['Xưởng tiện', 0]]);
+
+it('scores a text from its findings alone', function (): void {
+    $of = static fn (CheckCode $code, int $times): array => array_fill(0, $times, new CheckFinding($code, 0));
+
+    expect(CheckScore::of([]))->toBe(10)
+        ->and(CheckScore::of($of(CheckCode::LongSentence, 1)))->toBe(9)
+        ->and(CheckScore::of([...$of(CheckCode::FigureWithoutSource, 1), ...$of(CheckCode::StockPhrase, 2)]))->toBe(6)
+        ->and(CheckScore::of($of(CheckCode::TooThin, 4)))->toBe(0)
+        ->and(CheckScore::byCriterion([...$of(CheckCode::FigureWithoutSource, 1), ...$of(CheckCode::LongSentence, 11), ...$of(CheckCode::TooThin, 1)]))
+        ->toBe(['trust' => 8, 'fact' => 8, 'cite' => 10, 'read' => 0, 'aivoice' => 10]);
+});
+
+it('has points for every code, and none that cost nothing', function (CheckCode $code): void {
+    expect(CheckScore::points($code))->toBeGreaterThan(0);
+})->with(CheckCode::cases());
+
+it('gives one text the same findings and score every time', function (): void {
+    $input = new CheckInput('vi', [checkHeading('Thép'), checkPassage(checkWords(70).' 30%.')], 'inox', 900, 'T', str_repeat('m', 170), 'gia-2026', 0, '', 0, '');
+    $first = TextChecks::findings($input);
+
+    expect(TextChecks::findings($input))->toEqual($first)->and(count($first))->toBeGreaterThan(9)
+        ->and(CheckScore::of(TextChecks::findings($input)))->toBe(CheckScore::of($first))
+        ->and(CheckCriterion::cases())->toHaveCount(5);
+});
+
+it('reads broken text and an empty one without failing', function (): void {
+    expect(TextChecks::findings(new CheckInput('vi', [checkPassage("Th\xE9p tốt.")], "th\xE9p")))->toBeArray()
+        ->and(TextChecks::findings(new CheckInput('vi', [])))->toBe([]);
+});
+
+it('stays quick on a text of 262,144 bytes', function (string $text): void {
+    $start = hrtime(true);
+    TextChecks::findings(new CheckInput('vi', [checkPassage(substr(str_repeat($text, (int) ceil(262_144 / strlen($text))), 0, 262_144))], 'cơ khí', 900));
+
+    expect((hrtime(true) - $start) / 1e9)->toBeLessThan(3.0);
+})->with([
+    'prose' => ['Xưởng cơ khí của chúng tôi nhận tiện, phay và hàn theo bản vẽ. '],
+    'dots' => ['.'], 'dots and letters' => ['.a'], 'brackets' => ['.)'], 'spaces' => [' '], 'one word' => ['a'], 'full-width stops' => ['。'],
+]);
