@@ -157,7 +157,7 @@ final readonly class GoogleSignupController
     private function received(Request $request, array $answer): RedirectResponse
     {
         $email = EmailAddress::normalize($answer['email']);
-        if ($email === null || strlen($email) > 254) {
+        if ($email === null) {
             return $this->failed($request);
         }
         $account = new GoogleAccount($answer['sub'], $email, $answer['vouched'], mb_substr(trim($answer['name']), 0, SignupController::MAX_NAME));

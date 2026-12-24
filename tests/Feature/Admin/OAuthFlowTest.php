@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Support\OAuthFlow;
 use App\Modules\Admin\Support\OAuthState;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SettingsRepository;
@@ -61,6 +62,13 @@ it('sends a configured social-login start to the provider with a PKCE-bound stat
         ->assertRedirectContains('code_challenge_method=S256')
         ->assertRedirectContains('access_type=offline');
 });
+
+it('asks Google for lasting access where a mailbox is connected or a person signs in', function (string $purpose): void {
+    $url = app(OAuthFlow::class)->authorizeUrl('google', $purpose, 'id', 'https://a.test/oauth/callback', 's');
+    parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+
+    expect($query)->toHaveKey('access_type', 'offline')->toHaveKey('prompt', 'consent');
+})->with(['login', 'email', 'connect']);
 
 it('rejects an OAuth callback carrying an unknown state', function (): void {
     $location = (string) $this->get('http://a.test/oauth/callback?state=bogus&code=whatever')->headers->get('Location');
