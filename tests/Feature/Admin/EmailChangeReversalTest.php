@@ -888,7 +888,7 @@ it('sends the same number of statements however many passkeys, links, devices an
     };
 
     expect([$count(1), $count(6)])->toBe([$statements, $statements]);
-})->with(['the address goes back' => [false, 14], 'another account holds it' => [true, 13]]);
+})->with(['the address goes back' => [false, 15], 'another account holds it' => [true, 14]]);
 
 // ── the purge ────────────────────────────────────────────────────────────────
 
