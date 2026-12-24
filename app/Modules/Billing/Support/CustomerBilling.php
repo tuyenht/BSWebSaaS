@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Support;
 
+use App\Modules\Billing\Actions\ApplyPaidCheckout;
+use App\Modules\Billing\Gateways\SelfGateway;
+use App\Modules\Billing\Gateways\VietQrPayload;
 use App\Modules\Billing\Policies\CustomerBillingPolicy;
 use App\Modules\Identity\Models\User;
+use App\Modules\Shared\Billing\TransferInstructions;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Carbon\CarbonImmutable;
@@ -15,10 +19,12 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 
 /**
- * The website side's only read of what the customer pays (billing-pricing-spec §12.7 c, §8 item 11): the
- * current website's orders (billing_checkouts), their lines and their e-invoices. billing_checkouts carries a
- * site_id with NO row-level security (the exception the owner signed 08/12/2026), and einvoices and the lines
- * have no site_id at all, so this class is what keeps one customer from reading another's:
+ * The website side's read of what the customer pays (billing-pricing-spec §12.7 c, §8 item 11): the current
+ * website's orders (billing_checkouts), their lines, their e-invoices and how to pay one, and who the
+ * customer's invoices are made out to. Where the first plan's payment stands, which every member may be told,
+ * is FirstPayment's. billing_checkouts carries a site_id with NO row-level security (the exception the owner
+ * signed 08/12/2026), and einvoices and the lines have no site_id at all, so this class is what keeps one
+ * customer from reading another's:
  *
  *  - the reader holds `billing.manage` on the current website (CustomerBillingPolicy); no website context,
  *    no read;
@@ -27,7 +33,9 @@ use Illuminate\Support\Facades\Gate;
  *  - an order ulid or code, or an invoice ulid, is looked up only inside that filter: another customer's
  *    reference is simply not found (null), the same answer as a reference that does not exist;
  *  - lines and invoices are read only through their order, the filter repeated on it (no bigint id is
- *    taken from the caller or handed back).
+ *    taken from the caller or handed back);
+ *  - the buyer (billing_accounts) is the customer's, one for all its websites: it is found by the current
+ *    website's customer alone.
  *
  * Lists go newest first by keyset on (created_at, id), the order of billing_checkouts_site_index, with the
  * last row's ulid as the cursor; only the columns a customer reads are selected. Orders of the whole account
@@ -46,8 +54,10 @@ final readonly class CustomerBilling
     private const string ORDER_CODE = '/\A[A-Z0-9]{6,16}\z/';
 
     private const array ORDER_COLUMNS = [
-        'c.ulid', 'c.code', 'c.purpose', 'c.cycle', 'c.net_vnd', 'c.vat_vnd', 'c.amount_vnd', 'c.status', 'c.expires_at', 'c.paid_at', 'c.created_at',
+        'c.ulid', 'c.code', 'c.purpose', 'c.cycle', 'c.net_vnd', 'c.vat_vnd', 'c.amount_vnd', 'c.status', 'c.expires_at', 'c.paid_at', 'c.created_at', 's.created_at as plan_made',
     ];
+
+    public function __construct(private BillingAccounts $accounts) {}
 
     /**
      * The current website's orders, newest first, $limit at a time (1–50); $after is the ulid of the last
@@ -63,7 +73,7 @@ final readonly class CustomerBilling
         [$tenantId, $siteId] = $this->scope($actor);
         $limit = max(1, min(self::MAX_PAGE, $limit));
 
-        $query = self::checkouts($tenantId, $siteId)->select(self::ORDER_COLUMNS)
+        $query = self::withPlan(self::checkouts($tenantId, $siteId))->select(self::ORDER_COLUMNS)
             ->orderByDesc('c.created_at')->orderByDesc('c.id')->limit($limit + 1);
         if ($after !== null) {
             $cursor = preg_match(self::ULID, $after) === 1
@@ -97,17 +107,8 @@ final readonly class CustomerBilling
     {
         [$tenantId, $siteId] = $this->scope($actor);
 
-        $reference = strtoupper(trim($reference));
-        $column = match (true) {
-            preg_match(self::ULID, $reference) === 1 => 'c.ulid',
-            preg_match(self::ORDER_CODE, $reference) === 1 => 'c.code',
-            default => null,
-        };
-        if ($column === null) {
-            return null;
-        }
-
-        $row = self::checkouts($tenantId, $siteId)->where($column, $reference)->first(['c.id', ...self::ORDER_COLUMNS]);
+        $named = self::named($tenantId, $siteId, $reference);
+        $row = $named === null ? null : self::withPlan($named)->first(['c.id', ...self::ORDER_COLUMNS]);
         if ($row === null) {
             return null;
         }
@@ -159,6 +160,86 @@ final readonly class CustomerBilling
     }
 
     /**
+     * How to pay an order of the current website that waits for its transfer, by its ulid or its order code:
+     * the amount, until when (late once that has passed; the same moment orders() and order() give), and the
+     * transfer: the receiving account set now, the content staff know the order by, the VietQR text and its
+     * image. `transfer` is null while no receiving account is set.
+     *
+     * Null when the website has no such order and when a transfer sent now would not pay it: it is paid or
+     * cancelled, is paid through a gateway of its own, or is one ConfirmPayment would leave to staff (a plan
+     * change past its time to pay, a renewal of a period gone by). So nobody is shown where to send money that
+     * would buy nothing.
+     *
+     * @return array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late: bool, transfer: array{to: TransferInstructions, qr_text: string, qr_svg: string}|null}|null
+     *
+     * @throws AuthorizationException without billing.manage on the current website, or with no website context
+     */
+    public function payment(User $actor, string $reference): ?array
+    {
+        [$tenantId, $siteId] = $this->scope($actor);
+
+        $named = self::named($tenantId, $siteId, $reference);
+        $row = $named === null ? null : self::withPlan($named)
+            ->whereIn('c.status', ['open', 'expired'])
+            ->where('c.gateway', SelfGateway::KEY)
+            ->first(['c.id', 'c.ulid', 'c.code', 'c.purpose', 'c.amount_vnd', 'c.expires_at', 'c.subscription_id', 's.status as plan_status', 's.created_at as plan_made']);
+        if ($row === null || ! self::stillBuys($row)) {
+            return null;
+        }
+
+        $code = Cast::string($row->code);
+        $amount = Cast::int($row->amount_vnd);
+        $expiresAt = self::payUntil($row);
+        $account = TransferAccount::current();
+        $transfer = null;
+        if ($account !== null) {
+            $to = new TransferInstructions($account->bankBin, $account->accountNumber, $account->accountName, $amount, $account->contentFor($code));
+            $text = VietQrPayload::forTransfer($to);
+            $transfer = ['to' => $to, 'qr_text' => $text, 'qr_svg' => TransferQr::svg($text)];
+        }
+
+        return [
+            'ulid' => Cast::string($row->ulid), 'code' => $code, 'amount_vnd' => $amount, 'expires_at' => $expiresAt,
+            'late' => $expiresAt->lessThanOrEqualTo(CarbonImmutable::now()), 'transfer' => $transfer,
+        ];
+    }
+
+    /**
+     * Who the current website's customer has its invoices made out to; null when it has not said yet. One
+     * buyer for all the customer's websites (SaveBillingAccount::forCustomer() changes it).
+     *
+     * @return array{buyer_kind: string, buyer_name: string, tax_code: string|null, address: string|null, invoice_email: string, updated_at: CarbonImmutable}|null
+     *
+     * @throws AuthorizationException without billing.manage on the current website, or with no website context
+     */
+    public function buyer(User $actor): ?array
+    {
+        [$tenantId] = $this->scope($actor);
+
+        return $this->accounts->ofCustomer($tenantId);
+    }
+
+    /**
+     * Whether a transfer sent now for the waiting order $row would be applied to it, by the rules
+     * ConfirmPayment applies it with. Of the orders on no subscription only one of services is applied
+     * (ApplyPaidCheckout).
+     */
+    private static function stillBuys(object $row): bool
+    {
+        if (($row->subscription_id ?? null) === null) {
+            return ($row->purpose ?? null) === 'service';
+        }
+        $checkoutId = Cast::int($row->id ?? null);
+        $subscriptionId = Cast::int($row->subscription_id);
+
+        return match ($row->purpose ?? null) {
+            'new' => ($row->plan_status ?? null) === 'pending',
+            'renew' => RenewalCheckouts::stillFits($checkoutId, $subscriptionId),
+            default => ApplyPaidCheckout::changeStillFits($checkoutId, $subscriptionId, CarbonImmutable::now()) && ! RenewalCheckouts::nextPaid($subscriptionId),
+        };
+    }
+
+    /**
      * The current website and its customer, once the actor may read them.
      *
      * @return array{int, int} [tenant id, site id]
@@ -186,6 +267,33 @@ final readonly class CustomerBilling
     private static function checkouts(int $tenantId, int $siteId): Builder
     {
         return DB::table('billing_checkouts as c')->where('c.tenant_id', $tenantId)->where('c.site_id', $siteId);
+    }
+
+    /** The orders of $orders, each with the subscription it is for (an order of services has none). */
+    private static function withPlan(Builder $orders): Builder
+    {
+        return $orders->leftJoin('subscriptions as s', 's.id', '=', 'c.subscription_id');
+    }
+
+    /** Until when an order read with its plan is to be paid: its own expires_at, a first plan's by FirstPayment::deadline(). */
+    private static function payUntil(object $row): CarbonImmutable
+    {
+        return ($row->purpose ?? null) === 'new' && ($row->plan_made ?? null) !== null
+            ? FirstPayment::deadline($row->expires_at ?? null, $row->plan_made)
+            : CarbonImmutable::parse(Cast::string($row->expires_at ?? null));
+    }
+
+    /** The order of this customer's website the caller names by its ulid or its order code, in any case; null when the text is neither. */
+    private static function named(int $tenantId, int $siteId, string $reference): ?Builder
+    {
+        $reference = strtoupper(trim($reference));
+        $column = match (true) {
+            preg_match(self::ULID, $reference) === 1 => 'c.ulid',
+            preg_match(self::ORDER_CODE, $reference) === 1 => 'c.code',
+            default => null,
+        };
+
+        return $column === null ? null : self::checkouts($tenantId, $siteId)->where($column, $reference);
     }
 
     /** The e-invoices of this customer's website, reached only through their order. */
@@ -217,7 +325,7 @@ final readonly class CustomerBilling
             'vat_vnd' => Cast::int($row->vat_vnd ?? null),
             'amount_vnd' => Cast::int($row->amount_vnd ?? null),
             'status' => Cast::string($row->status ?? null),
-            'expires_at' => CarbonImmutable::parse(Cast::string($row->expires_at ?? null)),
+            'expires_at' => self::payUntil($row),
             'paid_at' => self::time($row->paid_at ?? null),
             'created_at' => CarbonImmutable::parse(Cast::string($row->created_at ?? null)),
         ];

@@ -13,6 +13,8 @@ use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\EntryShareImage;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -96,7 +98,7 @@ final readonly class SitemapRoutes
      *
      * @param  array{0: string, 1: int}|null  $from
      * @param  array{0: string, 1: int}|null  $to
-     *                                             image is the page's main picture, read in the same query: a post or page's share picture for that language, else the default language's (one for every language), else its cover (the
+     *                                             image is the page's main picture, read in the same query: a post or page's share picture as every reader takes it (EntryShareImage), else its cover (the
      *                                             value its og:image uses: a stored key, or a full link kept as it is) or a product's first
      *                                             photo (the storage key of its first gallery media, trashed ones left out); null when none.
      * @return list<array{path: string, locale: string, lastmod: string|null, image: string|null}>
@@ -113,13 +115,12 @@ final readonly class SitemapRoutes
             ->limit($limit)
             ->select(['routes.path', 'routes.locale'])
             ->selectRaw('case when routes.taxonomy_id is null then '.self::changedSql(self::CONTENT_DATE).' end as updated_at')
-            // the share picture is every language's, set on the default language: a language naming none takes that one
+            // the share picture is every language's, read in the versions' one order (EntryShareImage)
             ->selectRaw('case when routes.entry_id is not null then
                 coalesce(
-                    (select m.storage_key from entry_translations t join media m on m.site_id = t.site_id and m.id = t.og_image_id and m.deleted_at is null
-                        where t.site_id = routes.site_id and t.entry_id = routes.entry_id and t.locale = routes.locale and m.storage_key like \'%/%\'),
-                    (select m.storage_key from entry_translations t join media m on m.site_id = t.site_id and m.id = t.og_image_id and m.deleted_at is null
-                        where t.site_id = routes.site_id and t.entry_id = routes.entry_id and t.locale = ? and m.storage_key like \'%/%\'),
+                    (select m.storage_key from entry_translations versions join media m on m.site_id = versions.site_id and m.id = versions.og_image_id and m.deleted_at is null
+                        where versions.site_id = routes.site_id and versions.entry_id = routes.entry_id and m.storage_key like \'%/%\'
+                        order by '.EntryShareImage::order('routes.locale').' limit 1),
                     (select '.EntryCover::valueSql('e').' from entries e where e.site_id = routes.site_id and e.id = routes.entry_id))
                 when routes.product_id is not null then
                 (select m.storage_key from product_images pi join media m on m.site_id = pi.site_id and m.id = pi.media_id
@@ -549,17 +550,22 @@ final readonly class SitemapRoutes
     {
         // A form's thank-you page is sent with noindex: one lookup of the cached set, never a query per row.
         $thankYou = $this->thankYou->all();
+        // A website whose plan leaves the «Văn bản» section out answers 404 on its pages: none is listed.
+        $section = app(LegalDocumentSection::class);
+        [$openPost, $openBindings] = $section->openEntry('e.id');
 
         return SiteRoute::query()
             ->whereIn('locale', $this->locales->public())
-            ->where(function (Builder $query) use ($thankYou): void {
+            ->where(function (Builder $query) use ($thankYou, $section, $openPost, $openBindings): void {
                 $query->whereHas('entry', fn (Builder $entry) => $entry
                     ->where('status', 'published')
                     ->whereNotIn('entries.ulid', $thankYou)
+                    ->whereRaw(...$section->openEntry('entries.id'))
                     ->whereHas('translations', fn (Builder $translation) => $translation
                         ->whereColumn('entry_translations.locale', 'routes.locale')
                         ->where('entry_translations.status', 'published')))
                     ->orWhereHas('taxonomy', fn (Builder $taxonomy) => $taxonomy
+                        ->whereRaw(...$section->openCategory('taxonomies.id'))
                         ->whereHas('translations', fn (Builder $translation) => $translation
                             ->whereColumn('taxonomy_translations.locale', 'routes.locale'))
                         // a tag page is listed once it holds two posts published in the route's language
@@ -568,10 +574,10 @@ final readonly class SitemapRoutes
                             ->orWhereRaw('cardinality(array(select 1 from entry_taxonomies et
                                 join entries e on e.site_id = et.site_id and e.id = et.entry_id
                                     and e.type = \'post\' and e.status = \'published\' and e.deleted_at is null
-                                where et.site_id = taxonomies.site_id and et.taxonomy_id = taxonomies.id and et.position >= ?
+                                where et.site_id = taxonomies.site_id and et.taxonomy_id = taxonomies.id and et.position >= ? and '.$openPost.'
                                     and exists (select 1 from entry_translations t where t.site_id = e.site_id and t.entry_id = e.id
                                         and t.locale = routes.locale and t.status = \'published\')
-                                limit 2)) = 2', [Entry::FACET_POSITION_BASE])))
+                                limit 2)) = 2', [Entry::FACET_POSITION_BASE, ...$openBindings])))
                     ->orWhereIn('product_id', Product::query()
                         ->select('products.id')
                         ->where('status', 'published')
