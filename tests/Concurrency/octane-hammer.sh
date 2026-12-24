@@ -58,7 +58,18 @@ app(ProvisionSite::class)->handle(new ProvisionSiteData(tenantName:"Other",siteN
 echo "▶ booting Octane (frankenphp) on :${PORT}…"
 php artisan octane:start --server=frankenphp --host=127.0.0.1 --port="${PORT}" &>/tmp/octane-hammer.log &
 OCT=$!
-trap 'kill "${OCT}" 2>/dev/null || true' EXIT
+# What failed is told however the run ends: a later setup step that stops it must not hide a leak found before.
+report() {
+    if [[ -s "${FAILS:-}" ]]; then
+        echo "❌ $(wc -l <"${FAILS}") request(s) FAILED (server errors, not isolation) — see /tmp/octane-hammer.log and storage/logs:"
+        head -20 "${FAILS}"
+    fi
+    if [[ -s "${LEAKS:-}" ]]; then
+        echo "❌ TENANT LEAK DETECTED across interleaved requests:"
+        cat "${LEAKS}"
+    fi
+}
+trap 'report; kill "${OCT}" 2>/dev/null || true' EXIT
 
 for _ in $(seq 1 30); do
     curl -fsS "${BASE}/up" >/dev/null 2>&1 && break
@@ -192,38 +203,38 @@ for host in anvinh.platform.test other.platform.test; do
     ' "${page}" > "${page}.json"
     declare -x "TAB_${host%%.*}=${page}.json" "TABJAR_${host%%.*}=${jar}"
 done
-#   tab_probe <n> <site> <code wanted> <file for another code>
+#   tab_probe <n> <site> <code wanted>
+# A tab that goes on working (200) is the fault looked for; any other unexpected code is a failed request.
 tab_probe() {
     local tab="TAB_$2" jar="TABJAR_$2" code
     code=$(curl -s -o /dev/null -w '%{http_code}' -b "${!jar}" -A octane-hammer -H "Host: $2.platform.test" \
         -H 'Content-Type: application/json' -H 'X-Livewire: 1' --data-binary "@${!tab}" "${BASE}/livewire/update")
-    [[ "${code}" == "$3" ]] || echo "OPEN TAB of $2 n=$1: got ${code}, wanted $3" >> "$4"
+    if [[ "${code}" == "$3" ]]; then
+        return
+    fi
+    if [[ "${code}" == 200 ]]; then
+        echo "OPEN TAB of $2 n=$1: got 200, wanted $3" >> "${OPENTAB}"
+    else
+        echo "FAIL host=$2.platform.test path=/livewire/update n=$1 got=${code}, wanted $3" >> "${FAILS}"
+    fi
 }
 export -f tab_probe
 
 seq 1 "${REQUESTS}" | xargs -P "${CONCURRENCY}" -I{} bash -c '
-    if (( {} % 2 == 0 )); then tab_probe {} anvinh 200 "${FAILS}"
-    else                       tab_probe {} other  200 "${FAILS}"; fi
+    if (( {} % 2 == 0 )); then tab_probe {} anvinh 200
+    else                       tab_probe {} other  200; fi
 '
-seq 1 "${REQUESTS}" | xargs -P "${CONCURRENCY}" -I{} bash -c 'tab_probe {} other 200 "${FAILS}"'
+seq 1 "${REQUESTS}" | xargs -P "${CONCURRENCY}" -I{} bash -c 'tab_probe {} other 200'
 quietly php artisan tinker --execute '
 DB::connection("pgsql_admin")->update("update sites set status = ? where id = (select site_id from domains where hostname = ?)", ["suspended", "other.platform.test"]);
 '
-seq 1 "${REQUESTS}" | xargs -P "${CONCURRENCY}" -I{} bash -c 'tab_probe {} other 403 "${OPENTAB}"'
-seq 1 "${REQUESTS}" | xargs -P "${CONCURRENCY}" -I{} bash -c 'tab_probe {} anvinh 200 "${FAILS}"'
+seq 1 "${REQUESTS}" | xargs -P "${CONCURRENCY}" -I{} bash -c 'tab_probe {} other 403'
+seq 1 "${REQUESTS}" | xargs -P "${CONCURRENCY}" -I{} bash -c 'tab_probe {} anvinh 200'
 if [[ -s "${OPENTAB}" ]]; then
     echo "❌ OPEN TAB: $(wc -l <"${OPENTAB}") update(s) of a suspended website were not refused:"
     head -5 "${OPENTAB}"
 fi
 
-if [[ -s "${FAILS}" ]]; then
-    echo "❌ $(wc -l <"${FAILS}") request(s) FAILED (server errors, not isolation) — see /tmp/octane-hammer.log and storage/logs:"
-    head -20 "${FAILS}"
-fi
-if [[ -s "${LEAKS}" ]]; then
-    echo "❌ TENANT LEAK DETECTED across interleaved requests:"
-    cat "${LEAKS}"
-fi
 if [[ -s "${FAILS}" || -s "${LEAKS}" || -s "${STALE}" || -s "${OPENTAB}" ]]; then
     exit 1
 fi

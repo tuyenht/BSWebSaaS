@@ -489,11 +489,12 @@ final class AdminServiceProvider extends ServiceProvider
         // recovery pages and the console have neither check.
         // The page is the one the server wrote into the component's snapshot (memo: path, method, host, route) when
         // it drew it. The browser sends the snapshot back, but the checksum over it (all but its list of child
-        // components, keyed with the app key) is verified first, so naming another page is refused as corrupt. A real snapshot of a page
-        // without the checks can be sent at any time, and then runs that page's own component and nothing else;
-        // beside one of another page, each is judged by its own. Another host's snapshot is not found.
-        // Livewire skips the checks for a component drawn on the same page as the one before it, and remembers that
-        // page in the worker: Octane's PrepareLivewireForNextOperation (config/octane.php) clears it for each request.
+        // components, keyed with the app key) is verified first, so naming another page is refused as corrupt. A real
+        // snapshot of a page without the checks can be sent at any time, and then runs that page's own component
+        // and nothing else; beside one of another page, each is judged by its own. Another host's is not found.
+        // Livewire skips the checks for a component drawn on the same page as the one before it, and keeps that
+        // page in the worker's memory: Octane's PrepareLivewireForNextOperation (config/octane.php) clears it for
+        // each request.
         // Livewire's upload and preview addresses stay outside: they are signed and run out, are given out only by
         // a page or an update, and hold a temporary file of the sender. No website's data is read or changed there,
         // and only an update, which passes here, can put the file to use.
