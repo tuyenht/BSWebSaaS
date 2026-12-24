@@ -193,7 +193,7 @@ final class SiteLocale
     private function record(): array
     {
         // one language: its default never changed hands
-        if (! $this->current->hasId() || count($this->all()) < 2) {
+        if (count($this->codes()) < 2) {
             return ['at' => null, 'codes' => []];
         }
         $siteId = $this->current->id();

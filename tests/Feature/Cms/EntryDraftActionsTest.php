@@ -720,7 +720,8 @@ it('approves a two-language change within its query budget', function (): void {
         // 301 for the one new address (~9); a revision per language (2 each); the storefront search
         // words of each language whose title changed (delete + insert, 2 each; measured 42 with
         // them); delete, audit and the author's notice; and, on a website with several languages, one
-        // read of when the default language last changed (45 with it). It grows with the languages in
+        // read of when the default language last changed, for a change that does not name whose share
+        // picture it holds (45 with it). It grows with the languages in
         // the change, never with the site's size.
         expect($queries)->toBeLessThanOrEqual(45);
     });

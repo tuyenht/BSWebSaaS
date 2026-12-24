@@ -146,7 +146,7 @@ final class EntryShareImage
     /** Whether the website has more than one language, whatever their state: only then can another version hold a picture. */
     private static function severalLanguages(): bool
     {
-        return count(app(SiteLocale::class)->all()) > 1;
+        return count(app(SiteLocale::class)->codes()) > 1;
     }
 
     /**
