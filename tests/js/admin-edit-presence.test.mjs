@@ -258,7 +258,7 @@ test('a beat that fails says nothing, tells the editor nothing, and the next one
     assert.deepEqual(told, [[ANH]]);
 });
 
-for (const status of [401, 404, 419]) {
+for (const status of [401, 403, 404, 419]) {
     test(`a beat refused with ${status} takes the names away, and the next one goes out as usual`, async () => {
         reply = async (n) => (n === 2 ? { ok: false, status, json: async () => ({}) } : { ok: true, status: 200, json: async () => ({ others: [ANH] }) });
         openEditor();
