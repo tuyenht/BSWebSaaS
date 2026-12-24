@@ -82,21 +82,17 @@ test('the announcement never carries the number, the address or the query string
     assert.deepEqual(Object.keys(events[0]).sort(), ['channel', 'device', 'link_type', 'page_path', 'placement']);
 });
 
-test('the “Liên hệ” button counts its opening only, not its closing', async () => {
-    const { doc, events, click } = await start(widget());
-    const list = doc.getElementById('sf-fc-dial');
-    let open = false;
-    list.matches = (selector) => (selector === ':popover-open' ? open : false);
+test('the “Liên hệ” button, which only opens the list, tells no tool and counts nothing; the channel picked there does', async () => {
+    const { events, beacons, click } = await start(widget());
 
-    click('dial'); // closed: this click opens it
-    open = true;
-    click('dial'); // open: this click closes it
-    assert.deepEqual(events, [{ channel: 'dial', placement: 'dial', device: 'phone', page_path: '/gioi-thieu', link_type: 'none' }]);
+    click('dial');
+    assert.deepEqual([events, beacons], [[], []]);
+    click('zalo');
+    assert.deepEqual([events.length, beacons.length], [1, 1]);
 });
 
 test('a tap on a contact channel is counted with one beacon naming only the channel and the place', async () => {
-    const { doc, beacons, click } = await start(widget());
-    doc.getElementById('sf-fc-dial').matches = () => false;
+    const { beacons, click } = await start(widget());
 
     click('mail-icon');
     click('zalo');
@@ -112,8 +108,7 @@ test('a tap on “Mua hàng” in the phone bar is counted with its beacon, the 
         <li class="sf-fc-bar__item"><a id="bar-zalo" class="sf-fc-bar__link" href="https://zalo.me/0912345678" data-fc="zalo" data-fc-at="bar" data-fc-lt="web">Zalo</a></li>
         <li class="sf-fc-bar__item"><a id="buy" class="sf-fc-bar__link" href="/san-pham" data-fc="buy" data-fc-at="bar" data-fc-lt="page"><span id="buy-label">Mua hàng</span></a></li>
     </ul></nav></div>`;
-    const { doc, events, beacons, click } = await start(bar + widget());
-    doc.getElementById('sf-fc-dial').matches = () => false;
+    const { events, beacons, click } = await start(bar + widget());
 
     click('buy-label'); // a click inside the link counts for the link
     click('bar-zalo');
@@ -126,8 +121,7 @@ test('a tap on “Mua hàng” in the phone bar is counted with its beacon, the 
 });
 
 test('with the sending of events off nothing is announced, and a tap is still counted', async () => {
-    const { doc, events, beacons, click } = await start(widget('', false));
-    doc.getElementById('sf-fc-dial').matches = () => false;
+    const { events, beacons, click } = await start(widget('', false));
 
     click('call');
     click('dial');

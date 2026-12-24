@@ -386,8 +386,8 @@ if (fc) {
             return;
         }
         const link = event.target.closest('[data-fc]');
-        if (!link || document.getElementById(link.getAttribute('popovertarget'))?.matches(':popover-open')) {
-            return; // the dial counts its opening only
+        if (!link || link.dataset.fc === 'dial') {
+            return; // the button that opens the "Liên hệ" list contacts nobody yet
         }
         if (link.dataset.fcLt) {
             document.dispatchEvent(new CustomEvent('bs:contact-click', { detail: {
@@ -398,11 +398,8 @@ if (fc) {
                 link_type: link.dataset.fcLt,
             } }));
         }
-        // The site's own tally (/_click: channel and place only, no cookie), announced or not, "Mua hàng" included; the
-        // button that opens the "Liên hệ" list counts nothing.
-        if (link.dataset.fc !== 'dial') {
-            navigator.sendBeacon?.('/_click', JSON.stringify({ channel: link.dataset.fc, placement: link.dataset.fcAt }));
-        }
+        // The site's own tally (/_click: channel and place only, no cookie), announced or not, "Mua hàng" included.
+        navigator.sendBeacon?.('/_click', JSON.stringify({ channel: link.dataset.fc, placement: link.dataset.fcAt }));
     });
     if (src) {
         ['pointerover', 'focusin', 'touchstart'].forEach((type) => fc.addEventListener(type, more, { once: true, passive: true }));

@@ -13,7 +13,9 @@ use App\Modules\Theme\Theming\StorefrontSettings;
  * taps to its tools (FloatingContact::track()): Google Analytics (`contact_click`), Meta Pixel and TikTok
  * Pixel (`Contact`). In the browser resources/js/sf-consent.js tells them, each only for a visitor whose
  * newest choice allows it; where the website does not ask for consent, GoogleTag::INIT tells Google
- * Analytics, and the pixels never run. No other tool runs on a page (TrackingProviders).
+ * Analytics, and the pixels never run. No other tool runs on a page (TrackingProviders). What the website
+ * pasted in its extra embed code is not read here: a platform whose own tag stands there keeps that tag, and
+ * sf-ad-pixels.js then tells it of no tap, though its name is in the list.
  */
 final readonly class ContactEvents
 {
