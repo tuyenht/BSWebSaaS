@@ -80,8 +80,9 @@
 #   WordPress website: the server parts. No screen, command or schedule calls either yet.
 # In the code, switched off: writing a post with AI (bs-ai.write_post.enabled, false without its .env name), a passkey in place of the password and its
 #   screens (step 0 stops when a stored setting turns it on), sign-up and its Google button, and refusing to publish a page with errors (cms.publish_check.enforce is false:
-#   the builder lists them, nothing is refused). From this release a website's owner can turn the passkey on for the website,
-#   and the super admin for the platform, each on their own security screen. A sign-in with a passkey left open during the reload is asked for again.
+#   the builder lists them, nothing is refused). From this release a website's owner or the
+#   super admin can turn the passkey on for the website, in its advanced settings, and the super admin for the platform, in
+#   its sign-in security settings. A sign-in with a passkey left open during the reload is asked for again.
 # Rights: the staff screen uses a right that super_admin already had. The engine runs no rbac:sync.
 # Packages: no change in composer.lock or pnpm-lock.yaml.
 # Restarts in step 7, all by the engine: workers, Horizon, scheduler, PgBouncer. From step 5 until Horizon restarts an old
@@ -92,14 +93,16 @@
 #   writing guide, `cms:open-legal-documents`.
 # Rollback to 8c2b5dc5 (code only; tables, columns and marks stay) is safe at any time:
 #   - The old code does not read the mark: it goes by who is on the staff at that moment, as before. Rows written after a
-#     rollback carry no mark; going up again marks them in step 7, because the rollback makes that step due again.
+#     rollback carry no mark; going up again marks them in step 7, because the rollback makes that step due again, for six days from step 3.
+#     After that this file does not go up again (step 5 stops): a new release file is needed.
 #   - The two new kinds of mail still queued fail in Horizon and are listed there. A notice «storage is full» already in the
 #     bell shows its key instead of a sentence. An invitation's link answers «not found» until the release goes up again, and so does the
 #     button «Không phải tôi» of a mail already sent.
 #   - The guard on order lines stays: the old code writes 0 there and records no use of a promotion, so it never meets it.
 #   - is_first_factor stays as it is and the old code reads it nowhere; a switch turned on meanwhile does nothing there.
-#     Before the release goes up again after a rollback, every mark goes back to false (a write the owner approves): the
-#     members then pass the code step once more.
+#     Before the release goes up again after a rollback, every mark goes back to false (a write the owner approves), and
+#     step 5 stops until it is so. A passkey then replaces the password again only after its member has signed in with the
+#     password and used that passkey at step two. Signing in with a password does not change.
 #   - A name or support channel saved in «Thông tin» stays stored, and the old code shows the server's configuration again
 #     until the release goes up once more.
 #   - Page views waiting in Valkey are
@@ -365,6 +368,8 @@ release_guard() { # lines in the plan; then before step 4, and before step 5 whi
     if [ "$CUR" = 4 ] && [ -s "$STATE/s3-ok" ]; then rel_marking_guard; return 0; fi   # without step 3, step 4 stops by itself
     [ "$CUR" = 5 ] && [ -s "$STATE/s4-ok" ] || return 0   # without a finished step 4, step 5 stops by itself
     [ "$(git -C "$PROD" rev-parse HEAD)" = "$OLD" ] || return 0
+    # a mark counts only when the new code has kept it all along: none on the way up, and none again after a rollback
+    rel_is "không khoá đăng nhập nào được đánh dấu thay mật khẩu (có số khác 0 sau khi lùi bản: đưa cột is_first_factor về false trước)" "select count(*) from user_passkeys where is_first_factor" "0"
     # proves that step 7 can still mark what was written since step 3: the command refuses a time over seven days back
     since=$(rel_kept 1) || die "không còn giờ bắt đầu của bản này"
     since=$(( ($(date +%s) - $(date -d "$since" +%s)) / 3600 ))
@@ -512,7 +517,7 @@ release_rollback() { # after the engine has put 8c2b5dc5 back
     note "Thư mời nhân sự và thông báo sắp đầy dung lượng còn trong hàng đợi thì không gửi được (Horizon ghi là lỗi). Liên kết trong thư mời, và nút «Không phải tôi» trong thư báo đổi email, chỉ mở được khi lên lại."
     note "Năm lịch chạy mới nghỉ tới khi lên lại; lượt xem trang đang chờ cộng thì giữ nguyên tới lúc đó."
     note "Tên nền tảng và kênh hỗ trợ đã lưu ở «Thông tin» vẫn còn, nhưng bản cũ hiện lại theo cấu hình máy chủ tới khi lên lại."
-    note "TRƯỚC KHI lên lại: đưa cột is_first_factor của mọi khoá đăng nhập (user_passkeys) về false; việc này ghi dữ liệu nên chủ nền tảng duyệt. Sau đó mỗi người nhập mã bước hai thêm một lần."
+    note "TRƯỚC KHI lên lại: đưa cột is_first_factor của mọi khoá đăng nhập (user_passkeys) về false; việc này ghi dữ liệu nên chủ nền tảng duyệt. Bước 5 dừng tới khi làm xong. Sau đó, muốn dùng khoá đăng nhập thay mật khẩu thì đăng nhập bằng mật khẩu rồi dùng chính khoá đó ở bước hai một lần; đăng nhập bằng mật khẩu thì như cũ."
     note "Dừng ở đây; KHÔNG lùi quá da4a5c36: băng chuyển ảnh sẽ mất nút."
     note "Lên lại: chạy dòng tmux với $forward."
 }
