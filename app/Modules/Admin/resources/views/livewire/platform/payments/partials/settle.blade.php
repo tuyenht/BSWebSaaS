@@ -14,7 +14,9 @@
         <div wire:key="pay-settle-{{ $thing['key'] }}" class="flex flex-col gap-3.5" x-data>
             <dl class="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-body [&_dd]:m-0 [&_dd]:text-text [&_dd]:[overflow-wrap:anywhere] [&_dt]:text-text-muted">
                 <dt>{{ __($over ? 'admin.payments.kind_overpaid' : 'admin.payments.received') }}</dt>
-                <dd class="tabular-nums"><b>{{ PaymentReceived::vnd($thing['amount_vnd']) }}</b> · {{ $thing['at']->setTimezone(Index::ZONE)->format('d/m/Y H:i') }}</dd>
+                <dd class="tabular-nums"><b>{{ PaymentReceived::vnd($thing['amount_vnd']) }}</b></dd>
+                {{-- when staff recorded it, not when the bank credited it --}}
+                <dt>{{ __('admin.payments.col_at') }}</dt><dd class="tabular-nums">{{ $thing['at']->setTimezone(Index::ZONE)->format('d/m/Y H:i') }}</dd>
                 @if ($thing['reference'] !== null)<dt>{{ __('admin.payments.reference') }}</dt><dd class="font-mono">{{ $thing['reference'] }}</dd>@endif
             </dl>
 

@@ -278,7 +278,7 @@ final class Index extends Component
         $this->search = mb_substr($this->search, 0, self::SEARCH_MAX);
         $user = $this->member();
         $allowed = $this->may($user, 'platform.billing.view');
-        $data = ['counts' => ['waiting' => 0, 'review' => 0], 'rows' => [], 'more' => false, 'open' => null, 'thing' => null];
+        $data = ['counts' => ['waiting' => 0, 'review' => 0], 'rows' => [], 'more' => false, 'cut' => false, 'open' => null, 'thing' => null];
         $failed = false;
 
         if ($allowed) {
@@ -291,6 +291,8 @@ final class Index extends Component
                         'counts' => $desk->counts($user),
                         'rows' => $list['rows'],
                         'more' => $list['more'] && $this->pages < PaymentDesk::PAGES_MAX,
+                        // the list stops at PAGES_MAX with more behind it: the screen says so
+                        'cut' => $list['more'] && $this->pages >= PaymentDesk::PAGES_MAX,
                         'open' => $this->recording && $this->order !== '' ? $desk->order($user, $this->order) : null,
                         'thing' => $this->settleOpen && $this->settling !== '' ? $desk->waitingFor($user, $this->settling) : null,
                     ];
@@ -315,7 +317,8 @@ final class Index extends Component
 
     /**
      * How an order's time to pay reads on $now's day in Vietnam: the badge's colour and words, and the line
-     * under the date.
+     * under the date. An order that takes no late money (`late_until` = `pay_until`) is overdue from the minute its
+     * time is over, and nothing is said about a late transfer.
      *
      * @param  array{status: string, pay_until: CarbonImmutable, late_until: CarbonImmutable}  $order
      * @return array{color: string, badge: string, date: string, note: string}
@@ -328,6 +331,7 @@ final class Index extends Component
             $list === PaymentDesk::PAID => ['success', __('admin.payments.tab_paid'), ''],
             $order['status'] === 'cancelled' => ['secondary', __('admin.payments.badge_cancelled'), ''],
             $list === PaymentDesk::CLOSED => ['secondary', __('admin.payments.badge_expired'), __('admin.payments.due_over')],
+            $order['late_until']->lessThanOrEqualTo($order['pay_until']) && $now->greaterThan($order['pay_until']) => ['warning', __('admin.payments.badge_overdue'), __('admin.payments.due_over')],
             $left > 0 => ['info', __('admin.payments.tab_waiting'), __('admin.payments.due_left', ['n' => $left])],
             $left === 0 => ['warning', __('admin.payments.badge_today'), __('admin.payments.due_today')],
             default => ['warning', __('admin.payments.badge_late'), __('admin.payments.due_late', ['date' => $order['late_until']->setTimezone(self::ZONE)->format('d/m')])],
@@ -350,8 +354,11 @@ final class Index extends Component
         if ($done->result === ConfirmedPayment::RECORDED) {
             $kept = self::line('warning', 'ri-close-circle', 'review');
 
-            // the money of an order paid already, or whose plan changed since, waits for staff too: no reason is named then
-            return [$order['status'] === 'cancelled' || $received->greaterThan($order['late_until']) ? $kept : ['lead' => ''] + $kept];
+            // the money of an order paid already, whose plan changed since, or that takes no late money waits for
+            // staff too: the lead names neither, so it is left out
+            $tooLate = $order['late_until']->greaterThan($order['pay_until']) && $received->greaterThan($order['late_until']);
+
+            return [$order['status'] === 'cancelled' || $tooLate ? $kept : ['lead' => ''] + $kept];
         }
 
         $with = ['code' => $done->code, 'amount' => PaymentReceived::vnd($amount)];
@@ -365,7 +372,12 @@ final class Index extends Component
             ]);
         }
 
-        return $lines === [] ? [self::line('info', 'ri-checkbox-circle', 'full', $with)] : $lines;
+        if ($lines === []) {
+            $full = self::line('info', 'ri-checkbox-circle', 'full', $with);
+            $lines[] = $done->mailed ? $full : ['text' => __('admin.payments.result_full_no_mail', $with)] + $full;
+        }
+
+        return $lines;
     }
 
     /**

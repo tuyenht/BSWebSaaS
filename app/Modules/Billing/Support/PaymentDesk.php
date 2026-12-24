@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Support;
 
+use App\Modules\Billing\Actions\ApplyPaidCheckout;
 use App\Modules\Billing\Actions\ExpireBilling;
 use App\Modules\Billing\Gateways\SelfGateway;
 use App\Modules\Identity\Models\User;
@@ -21,8 +22,11 @@ use stdClass;
  * Every method asks `platform.billing.view` (or a super admin) first; recording money and settling it are the
  * Actions' (ConfirmPayment, ResolveAttention, ResolveAttentionItem), which ask `platform.billing.manage`.
  *
- *  - WAITING: open, or past its time to pay by at most ExpireBilling::LATE_DAYS days (a late transfer is still
- *    taken); CLOSED: cancelled, or past it by longer; PAID;
+ *  - WAITING: open, or past its time to pay by at most ExpireBilling::LATE_DAYS days; CLOSED: cancelled, or past
+ *    it by longer; PAID;
+ *  - `late_until`: until when money received after the time to pay still pays the order. The days of WAITING, but
+ *    none for a change of a running plan (`late_until` = `pay_until`): only money the bank received in time pays
+ *    it (ApplyPaidCheckout::changeStillFits), and it waits as long for staff to confirm such money;
  *  - each list goes newest first and grows by PAGE rows at a time, to PAGES_MAX pages, never by an offset; what
  *    an order buys, the customer and the website's address come with a fixed number of queries;
  *  - counts stop at COUNT_MAX;
@@ -47,6 +51,15 @@ final readonly class PaymentDesk
     /** How many orders a transfer can be moved to are offered. */
     public const int TARGETS_MAX = 20;
 
+    /**
+     * An amount in đồng as staff type it or copy it from a statement, for amount() and, printed as it is, for the
+     * dialog in the browser (flags `iu` in both): digits, or groups of three after one kind of separator (dot,
+     * comma, space, no-break space); then perhaps `.00` or `,00`, a sign the groups do not use; then perhaps the
+     * currency. Groups 1 (with separators) or 3 (without) hold the đồng, at most 18 digits.
+     */
+    public const string AMOUNT = '^[\p{Z}\p{Cc}\p{Cf}]*(?:([0-9]{1,3}([., '."\u{A0}\u{202F}".'])[0-9]{3}(?:\2[0-9]{3}){0,4})(?:(?!\2)[.,]00)?|([0-9]{1,18})(?:[.,]00)?)'
+        .'[\p{Z}\p{Cc}\p{Cf}]*(?:(?:₫|đ|vnd|vnđ)[\p{Z}\p{Cc}\p{Cf}]*)?$';
+
     private const string ULID = '/\A[0-9A-HJKMNP-TV-Z]{26}\z/';
 
     private const array COLUMNS = [
@@ -58,7 +71,7 @@ final readonly class PaymentDesk
 
     /**
      * The first $pages pages of the orders in $list matching $search (an order code or its beginning, the
-     * content of a transfer holding it, or an amount in đồng with or without separators), and whether more follow.
+     * content of a transfer holding it, or an amount amount() reads), and whether more follow.
      *
      * @return array{rows: list<array{ulid: string, code: string, subject: string, term: string|null, customer: string, website: string|null, status: string, amount_vnd: int, received_vnd: int|null, reference: string|null, pay_until: CarbonImmutable, late_until: CarbonImmutable, paid_at: CarbonImmutable|null}>, more: bool}
      *
@@ -181,12 +194,14 @@ final readonly class PaymentDesk
         return self::PAGE * min(max(1, $pages), self::PAGES_MAX);
     }
 
-    /** An amount in đồng as staff type it, with or without separators and «₫»; null when it is not one. */
+    /** The amount in đồng $typed says (AMOUNT); null when it is not one, a part of a đồng included. */
     public static function amount(string $typed): ?int
     {
-        $digits = preg_replace('/[\s\p{Z}\p{Cf}.,]+|(?:₫|đ|vnd|vnđ)\s*\z/iu', '', $typed);
+        if (preg_match('/'.self::AMOUNT.'/Diu', $typed, $read) !== 1) {
+            return null;
+        }
 
-        return is_string($digits) && preg_match('/\A[0-9]{1,18}\z/', $digits) === 1 ? (int) $digits : null;
+        return (int) preg_replace('/[^0-9]+/', '', $read[1] !== '' ? $read[1] : $read[3]);
     }
 
     /** Things waiting for staff kept as items: money not applied, and invoice details that cannot be read. */
@@ -248,6 +263,7 @@ final readonly class PaymentDesk
     /** Narrows $query to $search; false when no order can match it. */
     private static function matching(Builder $query, string $search): bool
     {
+        $amount = self::amount($search);
         $search = strtoupper(trim(preg_replace('/[\s\p{Z}\p{Cf}]+/u', ' ', $search) ?? ''));
         if ($search === '') {
             return true;
@@ -256,7 +272,6 @@ final readonly class PaymentDesk
         // the order code ends a transfer's content (TransferAccount::contentFor)
         $code = $words[count($words) - 1];
         $code = preg_match('/\A[A-Z0-9]{1,16}\z/', $code) === 1 ? $code : null;
-        $amount = self::amount($search);
         if ($code === null && $amount === null) {
             return false;
         }
@@ -297,7 +312,8 @@ final readonly class PaymentDesk
                 'ulid' => Cast::string($r->ulid), 'code' => Cast::string($r->code), 'subject' => $subject['title'], 'term' => $subject['term'],
                 'customer' => Cast::string($r->customer), 'website' => Cast::stringOrNull($r->website), 'status' => Cast::string($r->status),
                 'amount_vnd' => Cast::int($r->amount_vnd), 'received_vnd' => $r->received_vnd === null ? null : Cast::int($r->received_vnd),
-                'reference' => Cast::stringOrNull($r->gateway_ref), 'pay_until' => $until, 'late_until' => $until->addDays(ExpireBilling::LATE_DAYS),
+                'reference' => Cast::stringOrNull($r->gateway_ref), 'pay_until' => $until,
+                'late_until' => in_array($r->purpose, ApplyPaidCheckout::CHANGES, true) ? $until : $until->addDays(ExpireBilling::LATE_DAYS),
                 'paid_at' => $r->paid_at === null ? null : CarbonImmutable::parse(Cast::string($r->paid_at)),
             ];
         }, $rows);

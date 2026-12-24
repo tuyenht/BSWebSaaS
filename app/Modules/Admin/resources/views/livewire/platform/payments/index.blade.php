@@ -8,6 +8,7 @@
         'count' => $failed || ! isset($counts[$key]) ? null : $most($counts[$key])], Index::TABS);
     $busy = ['setTab', 'search', 'retry'];
     $review = $tab === Index::REVIEW;
+    $first = \Illuminate\Support\Number::format(PaymentDesk::PAGE * PaymentDesk::PAGES_MAX, locale: app()->getLocale());
 @endphp
 <div class="flex flex-col gap-4"
      x-on:payments-focus.window="setTimeout(() => document.getElementById($event.detail.id)?.focus(), 120)">
@@ -70,6 +71,10 @@
 
                                 @if ($rows !== [])
                                     <p class="m-0 mt-2.5 text-small text-text-muted">{{ __('admin.payments.newest_first') }}@if ($more) {{ __('admin.payments.scroll_more') }}@endif</p>
+                                @endif
+                                @if ($cut)
+                                    {{-- «Cần xem lại» has no search: its older things come up as the newer ones are settled --}}
+                                    <p class="m-0 mt-1 text-small text-text-muted">{{ __('admin.payments.list_cut', ['n' => $first]) }}@unless ($review) {{ __('admin.payments.list_cut_search') }}@endunless</p>
                                 @endif
                                 @if ($more)
                                     {{-- twenty rows more as the end of the list comes into sight; a new mark each time, so that it is seen again --}}

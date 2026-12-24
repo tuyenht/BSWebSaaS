@@ -72,6 +72,9 @@ final readonly class ApplyPaidCheckout
     /** Why the website's plan changed when a plan change is paid, in the customer's history. */
     public const string CHANGE_REASON = 'Khách nâng gói website';
 
+    /** The purposes of an order that changes a running plan: paid only by money received in its time to pay (changeStillFits()). */
+    public const array CHANGES = ['upgrade', 'addon'];
+
     public function __construct(
         private SetSitePlan $plans,
         private SiteComposition $composition,
@@ -161,7 +164,7 @@ final readonly class ApplyPaidCheckout
         return DB::selectOne(<<<'SQL'
             select 1 as fits
             from subscriptions s join billing_checkouts c on c.subscription_id = s.id
-            where s.id = ? and c.id = ? and c.purpose in ('upgrade', 'addon') and c.composition->>'kind' = 'change'
+            where s.id = ? and c.id = ? and c.purpose in (?, ?) and c.composition->>'kind' = 'change'
                 and s.status = 'active' and s.cycle = c.cycle
                 and s.item_id = (c.composition->'from'->>'item')::bigint
                 and s.price_id is not distinct from (c.composition->'from'->>'price')::bigint
@@ -170,7 +173,7 @@ final readonly class ApplyPaidCheckout
                 and ?::timestamptz <= c.expires_at
                 and (c.composition->'from'->>'set')::bigint is not distinct from
                     (select st.id from subscription_item_sets st where st.subscription_id = s.id and st.state = 'current')
-            SQL, [$subscriptionId, $checkoutId, ConfirmPayment::sql($receivedAt)]) instanceof stdClass;
+            SQL, [$subscriptionId, $checkoutId, ...self::CHANGES, ConfirmPayment::sql($receivedAt)]) instanceof stdClass;
     }
 
     /**

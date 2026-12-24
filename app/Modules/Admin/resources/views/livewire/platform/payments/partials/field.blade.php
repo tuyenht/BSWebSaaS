@@ -1,12 +1,12 @@
 @php
     // One field of the payment dialogs: its name, the control, then the hint or, while it is refused, the reason.
-    // $id, $model, $label · $hint, $type (text, datetime-local, textarea), $mono, $must, $bad (refused by the dialog's own message)
+    // $id, $model, $label · $hint, $type (text, datetime-local, textarea), $mono, $must, $bad (refused by the dialog's own message, #pay-failure)
     $type ??= 'text';
     $hint ??= null;
     $must ??= true;
     $error = $errors->first($model);
     $invalid = $error !== '' || ($bad ?? false);
-    $told = trim(($error !== '' ? $id.'-e ' : '').($hint !== null ? $id.'-h' : ''));
+    $told = trim(($error !== '' ? $id.'-e ' : '').(($bad ?? false) ? 'pay-failure ' : '').($hint !== null ? $id.'-h' : ''));
     $box = 'block w-full rounded border border-border-input bg-surface px-3 text-body text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text'.(($mono ?? false) ? ' font-mono' : '');
 @endphp
 <div class="min-w-0">

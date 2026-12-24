@@ -408,7 +408,7 @@ final readonly class ConfirmPayment
         DB::statement('SET CONSTRAINTS ALL IMMEDIATE');
 
         return [
-            'outcome' => new ConfirmedPayment(ConfirmedPayment::APPLIED, $checkoutUlid, Cast::string($checkout->code), $applied['invoice'], $applied['kept']),
+            'outcome' => new ConfirmedPayment(ConfirmedPayment::APPLIED, $checkoutUlid, Cast::string($checkout->code), $applied['invoice'], $applied['kept'], $applied['email'] !== null),
             'email' => $applied['email'],
             'replaced' => $applied['replaced'],
         ];

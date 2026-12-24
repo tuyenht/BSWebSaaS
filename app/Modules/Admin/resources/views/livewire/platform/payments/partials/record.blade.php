@@ -1,7 +1,9 @@
 @php
     use App\Modules\Admin\Livewire\Platform\Payments\Index;
+    use App\Modules\Billing\Actions\ConfirmPayment;
     use App\Modules\Billing\Exceptions\CheckoutRefused;
     use App\Modules\Billing\Notifications\PaymentReceived;
+    use App\Modules\Billing\Support\PaymentDesk;
     use Illuminate\Support\Js;
 
     $reason = $failure['reason'];
@@ -14,7 +16,8 @@
     };
 @endphp
 {{-- «Ghi nhận tiền» (board 2): the order, three fields copied from the bank's statement, and the amount typed
-     compared with the amount due as it is typed. The server reads the amount again (PaymentDesk::amount). --}}
+     compared with the amount due as it is typed. The browser and the server (PaymentDesk::amount) read it by one
+     pattern, PaymentDesk::AMOUNT, and to one limit. --}}
 <x-bs-admin::modal model="recording" size="form" :close-label="__('admin.payments.close')" wire:loading.attr="aria-busy" wire:target="record">
     <x-slot:heading>
         @if ($open !== null)
@@ -31,8 +34,9 @@
                  due: {{ $open['amount_vnd'] }},
                  said: '',
                  typed() {
-                     const digits = String(this.$wire.amount ?? '').replace(/[\s\p{Z}\p{Cf}.,]+|(?:₫|đ|vnd|vnđ)\s*$/giu, '');
-                     return /^[0-9]{1,15}$/.test(digits) && Number(digits) > 0 ? Number(digits) : null;
+                     const read = new RegExp({{ Js::from(PaymentDesk::AMOUNT) }}, 'iu').exec(String(this.$wire.amount ?? ''));
+                     const n = read === null ? 0 : Number((read[1] ?? read[3]).replace(/[^0-9]+/g, ''));
+                     return n > 0 && n <= {{ ConfirmPayment::RECEIVED_MAX }} ? n : null;
                  },
                  gap() { const n = this.typed(); return n === null ? null : n - this.due; },
                  money(n) { return new Intl.NumberFormat('vi-VN').format(Math.abs(n)) + ' ₫'; },
