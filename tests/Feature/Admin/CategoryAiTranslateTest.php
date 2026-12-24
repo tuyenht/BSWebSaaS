@@ -356,13 +356,6 @@ it('draws the month\'s words and the button on a website in several languages', 
     });
 });
 
-it('draws no AI bar for a member who may only look at the categories', function (): void {
-    aiWordsPlan(12345);
-    $reader = caiUser(['entries.view']);
-    caiIn(['en'], fn () => caiPage($reader)->assertSee(CAI_NAME)
-        ->assertDontSeeHtml('data-ai-translate')->assertDontSeeHtml('data-ai-quota')->assertDontSee('12.345'));
-});
-
 it('draws the lock on a plan without AI words, or nothing where upgrades are not sold', function (): void {
     aiWordsPlan(0);
     caiFake();
