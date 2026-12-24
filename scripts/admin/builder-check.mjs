@@ -1178,6 +1178,7 @@ try {
         const heads = sent.filter((u) => HEAD in u);
         check(`at ${stage} Enter ends the typing and sends that field once, and no other`,
             heads.length === 1 && heads[0][HEAD] === NEW && sent.every((u) => Object.keys(u).every((k) => k === HEAD || !k.startsWith('blocks.'))), { sent });
+        await until(`${HOST}.hist.past.length>0`, 'the step recorded', 20).catch(() => {});
         const steps = await evaluate(`${HOST}.hist.past.length`);
         check(`at ${stage} the whole edit is one step of «Hoàn tác»`, steps === 1, { steps });
         const wide = await evaluate(`document.documentElement.scrollWidth<=document.documentElement.clientWidth`);
