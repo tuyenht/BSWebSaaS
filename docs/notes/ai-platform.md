@@ -129,6 +129,36 @@ Mỗi lần gọi đi đúng một đường:
   trong các model đạt, chọn cái rẻ hơn. Model mới có thể chạy thử qua `share_pct` (ví dụ 10%) trước khi lên chính.
 - Gói cao có thể dùng tuyến tốt hơn (ví dụ ảnh chất lượng cao, nhiều phương án) — ghi đè theo `plan_id`.
 
+### 2.5 Viết bài (`WritePost`) — phần lõi đã có, đang tắt
+- **Có trong code**: contract `Shared\Contracts\PostWriter` (bản Anthropic `Shared\Ai\AnthropicPostWriter`; tắt hoặc
+  thiếu khoá thì là `NoPostWriter`), ba bước: `outline` (dàn ý 3–12 mục, mỗi mục 20–1.200 từ, tổng số từ lệch tối đa 10%), `section` (một
+  mục, trả về khối có kiểu), `finish` (3 tiêu đề + 1 mô tả ngắn). Mỗi bước là một lần gọi, thêm tối đa một lần sửa.
+  Mục tóm tắt và mục điểm chính (`PostExtra::sumsUp`) viết sau cùng, gửi kèm bản rút gọn của bài (`digest`); viết lại một
+  mục thì gửi kèm đoạn đang có (`replaced`). Hai thứ này không làm chứng cho con số nào.
+  Qua điều phối: `AiGateway::writeOutline` / `writeSection` / `finishPost`. **Chưa có** màn hình, đường dẫn, hàng đợi,
+  bảng, trừ từ.
+- **Bật**: cần cả khoá của nhà cung cấp và `AI_WRITE_POST_ENABLED=true` (`config/bs-ai.php`, `write_post`; giới hạn độ dài
+  từng ô nằm ở `limits`, vượt thì từ chối kèm tên ô và con số, không tự cắt).
+- **Kiểm câu trả lời** (`Shared\Ai\Content\PostAnswerReader`): sai khuôn, có HTML / Markdown, địa chỉ web khách không
+  đưa, sai ngôn ngữ, nhắc tên dịch vụ AI (trừ khi khách viết về nó), nguồn không phải của khách → sửa một lần rồi báo lỗi, không đưa ra.
+- **Con số chỉ được đánh dấu, không bao giờ gọi sửa** (`PostFigures`): con số, giá, năm, số điện thoại không có trong dữ liệu
+  của khách, và **mọi** chứng nhận, tiêu chuẩn (dù khách có nhắc hay không), được trả kèm đúng cụm từ ở `toRead` để người
+  đọc xem lại. Dấu này không gọi AI thêm lần nào, không nói với AI, không dùng để chọn giữa hai câu trả lời. Không có dấu
+  chỉ khi dữ liệu của khách có đúng giá trị **và** đúng đơn vị theo một cách đọc chắc chắn («1,5 triệu» = «1.500.000 đồng»,
+  «8h30» = «8 giờ 30 phút»); còn phân vân thì đánh dấu, nên có lúc dấu nằm ở con số đúng của khách. Phần kiểm này chỉ giúp
+  người đọc, không biết hết mọi cách viết; những gì chưa đọc được ghi ở đầu lớp `PostFigures`.
+- **Khách sửa dàn ý**: gọi `PostOutline::edited(dàn ý AI trả về, dàn ý khách để lại)`; chỉ chữ khách tự viết (`own` của
+  từng mục) làm chứng cho con số, chữ AI viết thì không. Câu khách sửa được giữ nguyên, trừ con số và số đếm AI đã viết:
+  chỗ đó thành «…», nên bài viết nhắc lại con số ấy thì có dấu.
+- **Lưu để chạy tiếp**: `toStorage()` / `fromStorage()` của đề bài, dàn ý, mục đã viết và phần kết; sai khuôn thì ném
+  `PostStorageException`. `payload()` là phần gửi cho AI, không dùng để lưu.
+- **Mỗi bước một slot**: khoá của slot giữ tối đa 265 giây, từ giữ tối đa 385 giây (với `timeout` 90, `budget` 150), nên
+  chạy trong hàng đợi có thời gian chờ dài hơn, không chạy trong một request.
+- **Đo trước khi bật**: `php artisan ai:eval write_post` viết trọn bài cho 10 đề bài của công ty ví dụ
+  (`tests/Fixtures/ai-eval/write_post`), in số từ, token, giá vốn, con số cần đọc lại và bước lỗi, mỗi bài một dòng
+  ngay khi xong; chỉ cần khoá. Lệnh báo số bài và số lần gọi tối đa rồi hỏi trước khi chạy; chạy bằng script thì thêm
+  `--force`.
+
 ## 3. Giá vốn — ước tính để chọn hướng (tra 06/12; đo thật sau P1)
 
 | Việc | Model hợp lý | Giá vốn ước tính |
