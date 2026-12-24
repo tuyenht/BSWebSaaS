@@ -193,7 +193,7 @@ it('fills only the texts a partly written language misses, stores them at once a
         expect(faiKind($main, 'en'))->toBe('ai')
             ->and($main->get('aiBar')['why'])->toBe(__('form_builder.ai.none'))
             ->and($main->html())->toContain(__('form_builder.ai.none'));
-        $main->set('success', 'Cảm ơn!')->call('save')->assertHasNoErrors();
+        $main->set('success', 'Cảm ơn!')->call('save')->assertHasNoErrors()->assertReturned(true);
         expect(faiKind(faiOpen($member, $form), 'en'))->toBe('ai');
 
         // nothing is missing: asked anyway, nothing is called or charged
@@ -205,7 +205,7 @@ it('fills only the texts a partly written language misses, stores them at once a
 
         $c = faiOpen($member, $form, 'en');
         expect($c->get('success'))->toBe("EN: Cảm ơn bạn!\nChúng tôi gọi lại ngay.")->and(array_keys($c->get('aiMarks')))->toBe(['en']);
-        $c->set('success', 'Thank you!')->call('save')->assertHasNoErrors();
+        $c->set('success', 'Thank you!')->call('save')->assertHasNoErrors()->assertReturned(true);
         expect($c->get('aiMarks'))->toBe([])->and(faiKind($c, 'en'))->not->toBe('ai');
     });
 });
