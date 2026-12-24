@@ -115,7 +115,8 @@ final readonly class SentInvitations
         foreach ($found as $one) {
             $listed[$one['row']['ulid']] = $one['site'];
         }
-        session()->put(self::GRANT.'.listed', $listed);
+        // with those an earlier page of this browser lists, so its rows still answer; each press asks anew
+        session()->put(self::GRANT.'.listed', $listed + $account['listed']);
 
         return array_column($found, 'row');
     }

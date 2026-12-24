@@ -14,6 +14,7 @@ use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Site;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -315,6 +316,25 @@ it('writes nothing about invitations when the account sent none', function (): v
 
     expect(pserOpenInvitations())->toBe(['of-a-colleague@example.test'])
         ->and(AuditLog::query()->where('action', 'platform.staff.invitation_revoked')->exists())->toBeFalse();
+});
+
+it('takes nothing back when the withdrawal cannot be put on record, and the link works again after', function (): void {
+    $staff = pserPerson('super_admin', 30);
+    $token = (string) pserMove($staff, pserAddress());
+    pserInvite($staff, 'after@example.test', now());
+    $fails = true;
+    DB::connection('pgsql')->beforeExecuting(function (string $sql, array $bindings) use (&$fails): void {
+        if ($fails && str_starts_with($sql, 'insert into "audit_logs"') && in_array('platform.staff.invitation_revoked', $bindings, true)) {
+            $fails = false;
+            DB::select('select 1/0');
+        }
+    });
+
+    expect(fn () => app(EmailChangeReversals::class)->use($token))->toThrow(QueryException::class)
+        ->and($fails)->toBeFalse()
+        ->and(pserOpenInvitations())->toBe(['after@example.test'])
+        ->and(app(EmailChangeReversals::class)->use($token)?->outcome)->toBe(EmailReversalOutcome::Restored)
+        ->and(pserOpenInvitations())->toBe([]);
 });
 
 it('withdraws them on a website\'s page too, as rows of no website', function (): void {

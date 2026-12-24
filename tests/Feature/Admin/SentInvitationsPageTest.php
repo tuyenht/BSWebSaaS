@@ -406,6 +406,17 @@ it('keeps what one page lists when another page of the browser could not read it
     expect(siRow($ulid)->revoked_at)->not->toBeNull();
 });
 
+it('says it is gone in a page opened before another page withdrew it', function (): void {
+    $user = siPerson('quan', 1);
+    $ulid = siInvite(1, $user, 'ngoc@khach.example.com');
+    $page = siTakenBack($user);
+
+    expect(app(SentInvitations::class)->withdraw($ulid))->toBeTrue()
+        ->and(app(SentInvitations::class)->list())->toBe([]);
+    $page->call('withdrawInvitation', $ulid)->assertSet('invitations.0.state', 'withdrawn');
+    expect(AuditLog::query()->where('action', 'rbac.invitation.revoked')->count())->toBe(1);
+});
+
 it('works on a website\'s own page, for its other websites and a closed one too, and stays in that website', function (string $status): void {
     $user = siPerson('quan', 1, 2);
     DB::connection('pgsql_admin')->table('sites')->update(['status' => $status]);
