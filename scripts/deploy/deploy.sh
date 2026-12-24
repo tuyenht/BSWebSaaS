@@ -260,13 +260,19 @@ mig_edit_check() { # mig_edit_check <git dir> <status> <name>: 0 when MIG_EDIT_O
 }
 # config/octane.php, read by every worker at its start: SERVER_OK[config/octane.php]="<sha256 of the file at TARGET> · <reason
 # a reload is enough>". No other file of the server class can pass: those need the container built or made again.
-server_ok() { # server_ok <git dir> <status> <path>: 0 when SERVER_OK pins the file's exact bytes at TARGET with a reason
-    local v=${SERVER_OK[$3]:-} want have
-    [ "$3" = config/octane.php ] && [ "$2" = M ] && [[ "$v" =~ $MIG_EDIT_RE ]] || return 1
-    want=${BASH_REMATCH[1]}
-    [[ "${BASH_REMATCH[2]}" =~ [^[:space:]] ]] || return 1
-    have=$(git -C "$1" cat-file blob "$TARGET:$3" | sha256sum) || return 1
-    [ "${have%% *}" = "$want" ]
+server_ok() { # server_ok <git dir> <status> <path>: prints the reason and returns 0 when SERVER_OK pins the file's exact
+    # bytes at TARGET; else prints why not and returns 1. Called as an if condition, like mig_edit_check
+    local v=${SERVER_OK[$3]:-} want why have
+    [ "$3" = config/octane.php ] || { echo "SERVER_OK không nhận tệp này"; return 1; }
+    [ "$2" = M ] || { echo "trạng thái $2 (thêm, xóa hoặc đổi kiểu): SERVER_OK chỉ nhận một tệp được sửa"; return 1; }
+    [ -n "$v" ] || { echo "không có trong SERVER_OK"; return 1; }
+    [[ "$v" =~ $MIG_EDIT_RE ]] || { echo "SERVER_OK[$3] không theo dạng \"<sha256: 64 ký tự 0-9a-f> · <lý do>\""; return 1; }
+    want=${BASH_REMATCH[1]} why=${BASH_REMATCH[2]}
+    [[ "$why" =~ [^[:space:]] ]] || { echo "SERVER_OK[$3] thiếu lý do sau dấu ·"; return 1; }
+    have=$(git -C "$1" cat-file blob "$TARGET:$3" | sha256sum) || { echo "không đọc được tệp ở ${TARGET:0:8}"; return 1; }
+    have=${have%% *}
+    [ "$have" = "$want" ] || { echo "SERVER_OK ghi sha256 $want, tệp ở ${TARGET:0:8} có sha256 $have"; return 1; }
+    echo "$why"
 }
 env_names() { # env_names <git dir> <commit>: env('X') names in config/bootstrap + keys of .env.example
     { git -C "$1" grep -ohE "env\(['\"][A-Z][A-Z0-9_]*" "$2" -- config bootstrap 2>/dev/null | sed -E "s/^env\(['\"]//"
@@ -292,18 +298,20 @@ analyse() {
     echo "Thay đổi theo nhóm ($(printf '%s\n' "$rows" | wc -l) tệp):"
     printf '%s\n' "$rows" | cut -f1 | sort | uniq -c | while read -r n c; do
         k=$(kind_of "$c"); [ "$c" != migration-edit ] || k="$k, trừ tệp sửa khớp MIG_EDIT_OK"
+        [ "$c" != server ] || k="$k, trừ config/octane.php khớp SERVER_OK"
         printf '     %-14s %5s tệp  (%s)\n' "$c" "$n" "$k"
     done
     x=
     while IFS=$'\t' read -r c s p; do
         [ -n "$p" ] || continue
-        if [ "$c" = server ] && server_ok "$g" "$s" "$p"; then
-            echo "OK   $p sửa đúng tệp đã duyệt (SERVER_OK): ${SERVER_OK[$p]#* · }"
+        if [ "$c" = unknown ]; then x="$x${x:+$'\n'}$c"$'\t'"$s"$'\t'"$p"
+        elif why=$(server_ok "$g" "$s" "$p"); then
+            echo "OK   $p sửa đúng tệp đã duyệt (SERVER_OK): $why"
             git -C "$g" -c core.quotePath=false diff --no-ext-diff --no-color --text --no-textconv "$OLD" "$TARGET" -- "$p" | sed 's/^/       | /'
-        else x="$x${x:+$'\n'}$c"$'\t'"$s"$'\t'"$p"; fi
+        else x="$x${x:+$'\n'}$c"$'\t'"$s"$'\t'"$p  ← $why"; fi
     done <<< "$(printf '%s\n' "$rows" | awk -F'\t' '$1=="unknown"||$1=="server"')"
     for p in "${!SERVER_OK[@]}"; do   # one that did not match stops below as server; a key for a file this release leaves alone is stale
-        grep -qxF "server"$'\t'"M"$'\t'"$p" <<< "$rows" || die "SERVER_OK nêu tệp không được sửa trong bản này: $p"
+        awk -F'\t' -v p="$p" '$1=="server"&&$3==p{f=1} END{exit !f}' <<< "$rows" || die "SERVER_OK nêu tệp không được sửa trong bản này: $p"
     done
     # an edited migration (prod already ran it) passes only when MIG_EDIT_OK pins its bytes at TARGET; it stays out of
     # MIGRATIONS: never staged, never run again

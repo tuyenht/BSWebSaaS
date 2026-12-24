@@ -880,13 +880,15 @@ OPIN="declare -gA SERVER_OK=([config/octane.php]=\"$OCT_SHA · listeners only\")
 fresh "$OCT"; release "$OPIN"; plan_out
 ok '[ "$RC" = 0 ] && says "config/octane.php sửa đúng tệp đã duyệt (SERVER_OK): listeners only" && says "+<?php return [\"listeners\" => [\"one\", \"two\"]];"' "plan: the right sha passes and prints its reason and its diff"
 release; plan_out
-ok '[ "$RC" = 1 ] && says "DỪNG  server"' "an unlisted octane.php stops"
+ok '[ "$RC" = 1 ] && says "config/octane.php  ← không có trong SERVER_OK"' "an unlisted octane.php stops"
 release "${OPIN/$OCT_SHA/$ZERO}"; plan_out
-ok '[ "$RC" = 1 ] && says "DỪNG  server"' "a wrong sha stops"
+ok '[ "$RC" = 1 ] && says "SERVER_OK ghi sha256 $ZERO, tệp ở ${OCT:0:8} có sha256 $OCT_SHA"' "a wrong sha stops and names the expected and the actual sha"
 release "declare -gA SERVER_OK=([config/octane.php]=\"$OCT_SHA ·  \")"; plan_out
-ok '[ "$RC" = 1 ] && says "DỪNG  server"' "an empty reason stops"
+ok '[ "$RC" = 1 ] && says "SERVER_OK[config/octane.php] thiếu lý do"' "an empty reason stops"
+release "declare -gA SERVER_OK=([config/octane.php]=\"$OCT_SHA\")"; plan_out
+ok '[ "$RC" = 1 ] && says "SERVER_OK[config/octane.php] không theo dạng"' "a value without its \"· reason\" part stops"
 fresh "$OCTC"; release "declare -gA SERVER_OK=([config/octane.php]=\"$OCT_SHA · r\" [docker-compose.prod.yml]=\"$OCTC_SHA · r\")"; plan_out
-ok '[ "$RC" = 1 ] && says "docker-compose.prod.yml" && ! says "XONG"' "another server file stops even when pinned"
+ok '[ "$RC" = 1 ] && says "docker-compose.prod.yml  ← SERVER_OK không nhận tệp này"' "another server file stops even when pinned"
 release "$OPIN"; plan_out
 ok '[ "$RC" = 1 ] && says "DỪNG  server" && says "docker-compose.prod.yml"' "a pinned octane.php does not let the server file beside it through"
 fresh "$OCTDEL"; release "$OPIN"; plan_out

@@ -25,7 +25,8 @@
 #   The hourly `forms:sweep-files` now also deletes the files whose `delete_after` has passed. Only the new code ever writes
 #   that column, so its first run can find none: a read-only gate counts them right before step 5 puts the new code there.
 # Purges of pages kept at the edge now wait in one line (Valkey, keys edge_purge:*), many websites to one call. Purge jobs
-#   the old code queued still run. New env names STOREFRONT_EDGE_PURGE_BURST (20) and STOREFRONT_EDGE_ZONE (the first of
+#   the old code queued still run. The other way round, from step 5 until Horizon restarts in step 7 the new scheduler may
+#   queue a PurgeEdgeLine that an old worker cannot run: it is listed as failed and nothing is lost, step 7 purges all. New env names STOREFRONT_EDGE_PURGE_BURST (20) and STOREFRONT_EDGE_ZONE (the first of
 #   tenancy.base_domains) are left at their defaults. As before, only names in the edge's own zone are purged; pages of a
 #   website on any other domain are kept 5 minutes at most (storefront.edge_cache.unpurged_s_maxage). The engine's own
 #   `storefront:purge-edge --all` in step 7 keeps its name and does the same.
@@ -39,7 +40,7 @@
 #   billing.checkout_enabled is asked for in step 0), promotions, the readers of an old website's texts, one more language on
 #   a draft, and who has an item open (its two addresses exist, no editor calls them). The command
 #   `cms:open-legal-documents` is NOT run here: the public list of official documents is a page only on a website that has
-#   the section, and step 0 says how many have.
+#   the section. None has one today, and step 0 stops when that has changed.
 # New accounts get a welcome mail. Sign-up is closed (step 0 says so), so none is sent; SIGNUP_SIGN_IN_URL is empty, and
 #   then the mail has no button.
 # Visitors of a website that uses the cookie bar's own words are asked once more: those words changed.
@@ -233,9 +234,8 @@ release_guard() { # lines in the plan; then only step 5, whose first act puts th
     # proves that the first hourly sweep of the new code deletes no file for its age: from step 5 on the scheduler runs it
     n=$(rel_count "tệp khách gửi có ngày phải xoá" "select count(*) from form_submission_files where delete_after is not null") || die "không đếm được tệp có ngày phải xoá"
     if [ "$n" = 0 ]; then echo "OK   không tệp khách gửi nào có ngày phải xoá: lượt dọn đầu tiên của code mới không xoá tệp nào vì hết hạn"; return 0; fi
-    # the reload of step 7 wrote t7: the new code has served since, and the dates are its own
-    if [ -s "$STATE/t7" ]; then note "$n tệp khách gửi có ngày phải xoá, do chính bản này ghi ở lần lên trước: tệp hết hạn được xoá đúng như biểu mẫu đã nói"; return 0; fi
-    die "$n tệp khách gửi đã có ngày phải xoá dù bản mới chưa từng chạy: lượt dọn đầu tiên có thể xoá tệp. Code đang chạy chưa đổi và không xoá gì theo ngày đó. Nhắn AI: tìm ai đã ghi cột delete_after; anh quyết. Bỏ các ngày đó thì chạy tiếp từ bước này; giữ thì AI làm tệp khai báo mới"
+    # also after a rollback: CVs are not taken, so no code of this release writes a date either
+    die "$n tệp khách gửi đã có ngày phải xoá, trong khi chưa website nào nhận hồ sơ xin việc: lượt dọn đầu tiên có thể xoá tệp. Code đang chạy chưa đổi và không xoá gì theo ngày đó. Nhắn AI: tìm ai đã ghi cột delete_after; anh quyết. Bỏ các ngày đó thì chạy tiếp từ bước này; giữ thì AI làm tệp khai báo mới"
 }
 
 rel_nothing_there() { # IF NOT EXISTS would keep a table, an index or a column of the same name, whatever its shape
@@ -254,7 +254,9 @@ release_before() { # read-only, step 0, old code serving: a stop here leaves pro
     s=$(rel_config signup.enabled) || die "không đọc được signup.enabled"
     note "khách tự đăng ký (signup.enabled): ${s:-không đọc được} (true: từ bản này người đăng ký mới nhận thêm một thư chào)"
     n=$(rel_count "website có mục văn bản chính thức" "select count(distinct site_id) from content_sections where key = 'legal_documents'") || die "không đếm được website có mục văn bản chính thức"
-    note "website có mục văn bản chính thức: $n (khác 0: từ bản này danh sách và trang văn bản của website đó hiện cho khách)"
+    # from this release on that section's public pages follow the website's plan: shown, or not found
+    [ "$n" = 0 ] || die "$n website đã có mục văn bản chính thức, trong khi bản này được duyệt cho lúc chưa website nào có: từ bản này trang văn bản của website đó hiện hay ẩn theo gói. Website vẫn chạy bản cũ, chưa đổi gì. Nhắn AI: xem từng website rồi làm tệp khai báo khác"
+    echo "OK   chưa website nào có mục văn bản chính thức"
     s=$(art config:show forms.file_kinds 2>&1) || die "config:show forms.file_kinds lỗi: $(tail -2 <<<"$s")"
     note "loại tệp khách được gửi (forms.file_kinds): $(sed -nE 's/^.*\.{3,} *([a-z]+) *$/\1/p' <<<"$s" | paste -sd' ' -) (không có cv nghĩa là không website nào nhận hồ sơ xin việc)"
     rel_cookies
@@ -334,7 +336,7 @@ release_smoke() { # after the engine asked every address of PAGES again
         *) echo "LƯU Ý ${s%% *} website hoặc tên miền vẫn chờ quá một phút để xoá trang lưu ở Cloudflare: khách có thể còn thấy trang cũ, trang tự hết hạn theo thời gian lưu. Nhắn AI." ;;
     esac
     s=$(q "select coalesce(string_agg(x.name || '=' || x.n, ' ' order by x.name), '0') from (select coalesce(payload::jsonb ->> 'displayName', '?') as name, count(*) as n from failed_jobs where failed_at >= '$(cat "$STATE/t7")' group by 1) x") || die "không đếm được việc nền bị lỗi"
-    note "việc nền bị lỗi từ lúc nạp lại (khác 0: nhắn AI xem trong Horizon): $s"
+    note "việc nền bị lỗi từ lúc nạp lại (khác 0: nhắn AI xem trong Horizon; PurgeEdgeLine lỗi trước lúc Horizon khởi động lại thì vô hại): $s"
 
     # ---- the app log since the reload
     s=$(rel_config tenancy.assert) || die "không đọc được tenancy.assert"
