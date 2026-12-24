@@ -2662,6 +2662,8 @@
     "admin.members.bulk_clear": "Clear the ticks",
     "admin.members.bulk_skip": "Skipping :n people: :names.",
     "admin.members.bulk_sc_err_needs_limits": "Nothing was saved: you work in some categories only, so you cannot give this role to people who are not limited to categories (:names). Open each person and choose their categories first.",
+    "admin.members.bulk_gone": "Nobody's roles were changed: :name is no longer a member of this site. The others are still ticked, so you can change their roles again.",
+    "admin.members.bulk_raised": "Nobody's roles were changed. Now at your level or above it: :names. Save again to change the roles of the others.",
     "admin.members.skip_you": ":name (you)",
     "admin.members.skip_level": ":name (at your level or above)",
     "admin.members.sel_all": "Tick all",
