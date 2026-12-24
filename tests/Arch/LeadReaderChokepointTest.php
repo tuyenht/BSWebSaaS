@@ -52,7 +52,7 @@ function leadReaderAllowed(): array
         'LeadFileDownloadController.php' => [
             '/FormSubmission::query\(\)->whereKey\(\$file->form_submission_id\)->first\(\[[^\]]*\'deleted_at\'\]\)/' => 'reads the lead of one stored file with its deleted_at, and LeadPolicy::downloadFile decides for a trashed one',
         ],
-        'FormList.php' => [
+        'AsksToDeleteForm.php' => [
             '/from form_submissions s where s\.site_id = \? and s\.form_id = f\.id and \'\.\(\$forDelete \? \'\(s\.status <> \\\\\'spam\\\\\' or s\.is_held\)\' : \'s\.status <> \\\\\'spam\\\\\' and s\.deleted_at is null\'\)/' => 'the count per form: it names deleted_at itself for the list, and takes the Trash and held leads for the delete question',
         ],
     ];
