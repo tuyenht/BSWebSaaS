@@ -563,11 +563,14 @@ final class FormEditor extends Component
         $this->saved = $draft;
         $this->readSourceTexts($form);
         // confirming: texts stored since the page opened have not been read, so the mark stays
+        // (unless somebody saved this version meanwhile: then it is no longer marked)
         if ($checked && $this->writtenTexts($held) !== $this->writtenTexts($draft)) {
             $this->readLangBar($form);
-            $this->toast(__('form_builder.toast_read_new'), 'info');
+            if (isset($this->aiMarks[$this->locale])) {
+                $this->toast(__('form_builder.toast_read_new'), 'info');
 
-            return;
+                return;
+            }
         }
         // saved by a member: the version of this language is no longer «AI vừa dịch — chưa kiểm»
         FormAiItem::forget($form->ulid, $this->locale);

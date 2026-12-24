@@ -283,6 +283,29 @@ it('keeps the mark at «Lưu» when texts were added after the page opened, and 
     });
 });
 
+it('does not ask to press «Lưu» again for a version a colleague has saved meanwhile', function (): void {
+    faiOn();
+    $member = faiMember();
+    $form = app(Tenancy::class)->enter(1, function () use ($member): Form {
+        faiLanguages('en');
+        $form = faiForm();
+        faiOpen($member, $form, 'en')->call('aiTranslate', 'en');
+
+        return $form;
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($member, $form): void {
+        $c = faiOpen($member, $form, 'en');
+        faiOpen($member, $form, 'en')->set('success', 'Typed by a colleague')->call('save')->assertHasNoErrors();
+
+        $c->call('save')->assertHasNoErrors();
+        expect($c->get('toastMsg'))->toBe(__('form_builder.toast_saved'))
+            ->and($c->get('aiMarks'))->toBe([])
+            ->and($c->get('success'))->toBe('Typed by a colleague')
+            ->and(faiKind($c, 'en'))->toBe('saved');
+    });
+});
+
 it('keeps the mark when who confirms may no longer change the form', function (): void {
     faiOn();
     $member = faiMember();
