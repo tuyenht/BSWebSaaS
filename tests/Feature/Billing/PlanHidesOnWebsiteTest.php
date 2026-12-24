@@ -562,6 +562,30 @@ it('finds old open posts holding a word that is common only among hidden ones, o
         ->and(phwGet('/tim-kiem/goi-y?q=gamma'))->toContain('/bai-cu-5"')->not->toContain(PHW_MARK);
 });
 
+it('finds the same open posts whichever of several common words is typed first', function (): void {
+    phwPlan(PHW_NO_NEWS);
+    [$news, $services, $old] = phwIn(function (): array {
+        $news = phwCategory('Tin kinzz', 'tin-kinzz', section: 'posts');
+        $services = phwCategory('Dịch vụ mở', 'dich-vu-mo', section: 'services');
+        $old = [];
+        foreach (range(1, 6) as $n) {
+            $old[] = $id = phwPost("Bài gamma delta cũ {$n}", "bai-cu-{$n}", [$services])->id;
+            DB::table('entries')->where('id', $id)->update(['published_at' => now()->subYear()->subDays($n)]);
+        }
+
+        return [$news, $services, $old];
+    });
+    // «gamma» is common among hidden posts only, «delta» among open ones too
+    phwCrowd(SiteSearch::GATHER + 100, $news, 'Gamma kinzz', ['gamma', 'delta'], now()->subMinute());
+    phwCrowd(SiteSearch::EXAMINE + 10, $services, 'Tin delta', ['delta'], now()->subHour());
+
+    foreach (['gamma delta', 'delta gamma'] as $typed) {
+        expect(phwAllPages($typed, 'c'.$services->id))->toBe($old, $typed)
+            ->and(phwIn(fn (): array => app(SiteSearch::class)->countUpTo(SearchText::from($typed), 'vi', 51)))->toBe(['count' => 6, 'lower' => false])
+            ->and(phwGet('/tim-kiem/goi-y?q='.urlencode($typed)))->toContain('/bai-cu-1"')->not->toContain(PHW_MARK);
+    }
+});
+
 it('walks a word common among open posts too past the newer hidden ones, page after page', function (): void {
     phwPlan(PHW_NO_NEWS);
     [$news, $services, $newest] = phwIn(function (): array {

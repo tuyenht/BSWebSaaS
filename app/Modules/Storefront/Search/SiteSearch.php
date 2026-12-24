@@ -290,9 +290,9 @@ final class SiteSearch
 
     /**
      * How many rows each word has in each table (up to GATHER + 1), and the categories (with their
-     * subcategories) whose own words hold every word typed, in one statement. While the plan hides posts, a
-     * rarest word over GATHER in the posts' table is counted once more over the open items only (one more
-     * statement): the road is chosen by what may be found, the same on the first page and on every next one.
+     * subcategories) whose own words hold every word typed, in one statement. The road is chosen
+     * by what may be found (openCounts(): one more statement at most), the same on the first page and on every
+     * next one.
      *
      * @return array{entries: list<int>, products: list<int>, categories: list<int>}
      */
@@ -340,18 +340,35 @@ final class SiteSearch
             $plan['products'][] = Cast::int($row["p{$i}"] ?? 0);
         }
 
-        [$open, $openBindings] = app(HiddenSections::class)->filedSql('w.entry_id');
-        if ($open !== '' && $plan['entries'] !== [] && min($plan['entries']) > self::GATHER) {
-            $rarest = (int) array_search(min($plan['entries']), $plan['entries'], true);
-            [$cond, $values] = $this->match('w.word', $q, $rarest);
-            $row = (array) DB::selectOne(
-                "select count(*) as n from (select 1 from entry_search_words w where w.site_id = ? and w.locale = ? and {$cond}{$open} order by w.word, w.entry_id limit ?) as bounded",
-                [$site, $locale, ...$values, ...$openBindings, self::GATHER + 1],
-            );
-            $plan['entries'] = array_values(array_replace($plan['entries'], [$rarest => Cast::int($row['n'] ?? 0)]));
-        }
+        $plan['entries'] = $this->openCounts($q, $locale, $plan['entries']);
 
         return $plan;
+    }
+
+    /**
+     * The word counts of plan() over the posts a visitor may find: posts the plan hides do not make a word
+     * common. Each word is counted again, in one statement, only when posts are hidden and every word is over
+     * GATHER: the counts stop there, so which of them is the rarest is not known before.
+     *
+     * @param  list<int>  $counts
+     * @return list<int>
+     */
+    public function openCounts(SearchText $q, string $locale, array $counts): array
+    {
+        [$open, $openBindings] = app(HiddenSections::class)->filedSql('w.entry_id');
+        if ($open === '' || $counts === [] || min($counts) <= self::GATHER) {
+            return $counts;
+        }
+        $select = [];
+        $bindings = [];
+        foreach (array_keys($counts) as $i) {
+            [$cond, $values] = $this->match('w.word', $q, $i);
+            $select[] = "(select count(*) from (select 1 from entry_search_words w where w.site_id = ? and w.locale = ? and {$cond}{$open} order by w.word, w.entry_id limit ?) as bounded) as n{$i}";
+            $bindings = [...$bindings, $this->current->id(), $locale, ...$values, ...$openBindings, self::GATHER + 1];
+        }
+        $row = (array) DB::selectOne('select '.implode(', ', $select), $bindings);
+
+        return array_map(static fn (int $i): int => Cast::int($row["n{$i}"] ?? 0), array_keys($counts));
     }
 
     /**
