@@ -1674,7 +1674,7 @@ final class Editor extends Component
      * being edited in this language, every other language as it would go live (its pending change's
      * bodies when one is open).
      *
-     * @return array{state: 'ok'|'err'|'warn', title: string, badge: array{n: int, label: string, err: bool}|null, items: list<array{err: bool, tag: string, text: string, pick: int|null, href: string|null}>, print: string, shown: bool}|null
+     * @return array{state: 'ok'|'err'|'warn', title: string, badge: array{n: int, label: string, err: bool}|null, items: list<array{err: bool, tag: string, text: string, pick: int|null, href: string|null}>, print: string, shown: bool, ask: int}|null
      */
     private function preflightPanel(?Entry $row): ?array
     {
@@ -1694,10 +1694,15 @@ final class Editor extends Component
             $builders[$lang['code']] = $lang['href'].(str_contains($lang['href'], '?') ? '&' : '?').'builder=1';
         }
 
-        $panel = PreflightPanel::view(app(PublishChecklist::class)->check($bodies, $this->anchorHost()), $this->locale, $builders);
+        $items = app(PublishChecklist::class)->check($bodies, $this->anchorHost());
+        $panel = PreflightPanel::view($items, $this->locale, $builders);
         $this->preflightDrawn = $panel['items'] === [] ? '' : md5((string) json_encode($panel['items']));
 
-        return $panel + ['print' => $this->preflightDrawn, 'shown' => $this->preflightDrawn !== '' && $this->preflightDrawn === $this->preflightShown];
+        return $panel + [
+            'print' => $this->preflightDrawn,
+            'shown' => $this->preflightDrawn !== '' && $this->preflightDrawn === $this->preflightShown,
+            'ask' => PreflightPanel::toAsk($items, $this->locale, PublishChecklist::enforced()),
+        ];
     }
 
     /** The entry as the form has it: a post with its main category, or a page of its kind. */
@@ -3554,7 +3559,7 @@ final class Editor extends Component
             'note' => $this->saveNote(),
             'actions' => $actions,
             'leave' => $leave = $this->leaveWords($actions, $locked),
-            'builder' => $this->builderShell($liveRow, $leave),
+            'builder' => $this->builderShell($liveRow, $leave, $actions),
             'changes' => $this->changeCount(),
             'move' => $this->moveOpen && $this->moveWhy === '' ? $this->moveDialog() : null,
             'pill' => $this->statusPill(),
@@ -4946,9 +4951,10 @@ final class Editor extends Component
      * no query), the frame's address, and the theme link for a member who may change the website's look.
      *
      * @param  array{body: string, save: string, discard: string, method: string|null}  $leave
-     * @return array{host: string, address: string, note: string|null, live: bool, save: string|null, count: int, kb: string, pct: int, over: bool, maxBlocks: int, maxKb: int, preview: string|null, theme: string|null}
+     * @param  array{secondary: string|null, primary: string|null, primaryAction: string, primaryIcon: string}  $actions
+     * @return array{host: string, address: string, note: string|null, live: bool, save: string|null, main: array{label: string, action: string, icon: string, live: bool}|null, count: int, kb: string, pct: int, over: bool, maxBlocks: int, maxKb: int, preview: string|null, theme: string|null}
      */
-    private function builderShell(?Entry $liveRow, array $leave): array
+    private function builderShell(?Entry $liveRow, array $leave, array $actions): array
     {
         $body = $this->prose ? $this->proseLayout() : $this->blocks;
         $bytes = $body === [] ? 0 : strlen((string) json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
@@ -4966,6 +4972,7 @@ final class Editor extends Component
             },
             'live' => $live,
             'save' => $leave['method'],
+            'main' => $this->builderMain($actions),
             'count' => count($body),
             'kb' => (string) Number::format($bytes / 1024, precision: 1, locale: app()->getLocale()),
             'pct' => min(100, (int) round($bytes * 100 / ValidPageJson::MAX_BYTES)),
@@ -4974,6 +4981,31 @@ final class Editor extends Component
             'maxKb' => intdiv(ValidPageJson::MAX_BYTES, 1024),
             'preview' => $this->ulid !== null ? route('admin.entries.builder-preview', ['ulid' => $this->ulid]) : null,
             'theme' => $this->user()->can('settings.manage') ? route('admin.settings.appearance') : null,
+        ];
+    }
+
+    /**
+     * The main button of the builder's bar (board 27 «Cập nhật»): the editor's own main button, or its save
+     * when it has no other; none when the editor has none. `live`: the press itself puts this language on the
+     * website, so items to look at are named first («Vẫn đăng»). What a member may do is decided by the
+     * action, as for the editor's button.
+     *
+     * @param  array{secondary: string|null, primary: string|null, primaryAction: string, primaryIcon: string}  $actions
+     * @return array{label: string, action: string, icon: string, live: bool}|null
+     */
+    private function builderMain(array $actions): ?array
+    {
+        $label = $actions['primary'] ?? $actions['secondary'];
+        if ($label === null) {
+            return null;
+        }
+        $action = $actions['primary'] !== null ? $actions['primaryAction'] : 'save';
+
+        return [
+            'label' => $label,
+            'action' => $action,
+            'icon' => $actions['primary'] !== null ? $actions['primaryIcon'] : 'ri-save-3',
+            'live' => $action === 'publish' && $this->mayPublish,
         ];
     }
 

@@ -21,6 +21,7 @@
 // inside a clipping box when the middle column is narrower, so the page inside never re-flows and
 // the column never scrolls sideways.
 
+import { mainParts } from './admin-builder-main.js';
 import { frame, panelParts } from './admin-builder-panel.js';
 
 export const WIDTHS = { desktop: 1080, tablet: 834, phone: 390 };
@@ -294,6 +295,21 @@ export function markItem(panel, i, list, n, still = () => true) {
     return markWith(panel, i, (fields) => fields.findIndex((f) => f.item === want), still);
 }
 
+/**
+ * Part `prop` of block i in the right panel (a line under the block in «Bố cục»): its field, its list or its
+ * «Mở trình soạn đầy đủ» marked and scrolled into view, its group opened, like markHint.
+ */
+export function markPart(panel, i, prop, still = () => true) {
+    const own = `blocks.${i}.props.${prop}`;
+
+    return markWith(panel, i, () => {
+        const box = panel.querySelector(`[wire\\:key="list-${i}-${prop}"], [wire\\:key="pv-open-${i}-${prop}"]`);
+        const field = box ? null : Array.from(panel.querySelectorAll('input, textarea, select')).find((el) => Array.from(el.attributes).some((a) => a.name.startsWith('wire:model') && a.value === own));
+
+        return box ?? field?.closest('label, .pb-pic') ?? field ?? null;
+    }, still);
+}
+
 /** The item of a list a card of the right panel is (data-pb-item, «3.slides.1»): { i, list, n }, or null. */
 export function itemOf(value) {
     const m = /^(\d{1,3})\.([a-z_]{1,40})\.(\d{1,3})$/.exec(String(value ?? ''));
@@ -329,8 +345,9 @@ function markWith(panel, i, pick, still) {
             if (!(part ? part.getClientRects().length > 0 : fields.some((f) => f.at.getClientRects().length > 0))) {
                 return ++tries < 30 ? requestAnimationFrame(go) : done(null);
             }
+            // a place among the fields, or the element itself
             const k = pick(fields);
-            const at = k < 0 ? null : fields[k].at;
+            const at = typeof k !== 'number' ? k : k < 0 ? null : fields[k].at;
             // its group, its tab and its item opened before it is scrolled to
             openAt(panel, i, at);
             if (!at) {
@@ -555,6 +572,7 @@ export function builder(cfg) {
         sel: null,
         q: '',
         ...panelParts(),
+        ...mainParts(),
         device: 'desktop',
         menu: false,
         // «Mã trang» (bsPageCode below): its drawer is open
@@ -724,6 +742,7 @@ export function builder(cfg) {
             window.removeEventListener('bs-ins-done', this._placed);
             window.removeEventListener('bs-ref-placed', this._placed);
             this._clip?.close();
+            this.disarm();
             // closed first, so the last writing-area push cannot schedule a request on a component that is gone
             this.open = false;
             this.pvOff();
@@ -896,6 +915,7 @@ export function builder(cfg) {
                 return;
             }
             this.open = false;
+            this.disarm();
             this.drawer = null;
             this.menu = false;
             this.refocus = null;
@@ -1042,6 +1062,10 @@ export function builder(cfg) {
             this.rev++;
             this.count = this.liveCount();
             this.readNames();
+            // nothing left to look at: no second press is asked for
+            if (this.armed && this.lookCount() === 0) {
+                this.disarm();
+            }
             if (this.sel !== null && this.sel >= this.count) {
                 this.sel = this.count > 0 ? this.count - 1 : null;
             }
@@ -1388,6 +1412,7 @@ export function builder(cfg) {
         },
 
         pick(i) {
+            this.sub = null;
             this.sel = this.sel === i ? null : i;
             if (this.sel !== null && window.matchMedia('(max-width: 1023px)').matches) {
                 this.closeDrawer();
@@ -1409,9 +1434,29 @@ export function builder(cfg) {
             }
         },
 
+        // a part under a block in «Bố cục» (board 27 selectSub): its block chosen (never let go), the panel on
+        // «Nội dung» with the part's field marked, a list with all its items shown; at 1023px and below the
+        // panel is a drawer: it opens
+        part(i, prop) {
+            this.sel = i;
+            this.sub = { i, prop };
+            this.inspTab = 'content';
+            this.item = null;
+            const panel = globalThis.document?.getElementById('pb-right');
+            const mark = () => panel && markPart(panel, i, prop, () => this.sel === i);
+            if (window.matchMedia('(max-width: 1023px)').matches) {
+                this.openDrawer('right', this.$refs.h1fo);
+                // once the drawer has given the focus to its close button: a focus elsewhere takes the mark away
+                this.$nextTick(() => frame().then(mark));
+            } else {
+                mark();
+            }
+        },
+
         // a block chosen on the page itself: chosen as in «Bố cục» (pressed again, let go); from the keyboard
         // the focus moves on to its toolbar
         choose(i, kb) {
+            this.sub = null;
             this.sel = this.sel === i && !kb ? null : i;
             // chosen from the keyboard: the focus goes to its toolbar once it shows (at full size, once the
             // page said where the block is)
@@ -1762,6 +1807,10 @@ export function builder(cfg) {
         // or on the chosen block's toolbar; nowhere else (an older person's stray key deletes nothing)
         blockAt(t) {
             if (!(t instanceof Element)) {
+                return null;
+            }
+            // a part of the block, under its row: Delete there would take the whole block
+            if (t.closest('.pb-kids')) {
                 return null;
             }
             const pick = t.closest('[data-pb-pick]') || t.closest('.pb-row')?.querySelector('[data-pb-pick]');
