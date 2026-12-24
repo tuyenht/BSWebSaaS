@@ -6,7 +6,7 @@ namespace App\Modules\Billing\Support;
 
 use App\Modules\Shared\Contracts\SitePlanHolder;
 use App\Modules\Shared\Support\Cast;
-use App\Modules\Tenancy\Models\TenantHistory;
+use App\Modules\Tenancy\Support\SitesMadeToBePaid;
 use Illuminate\Support\Facades\DB;
 use stdClass;
 
@@ -101,7 +101,7 @@ final class PaidSitePlans implements SitePlanHolder
     private static function apart(string $which, array $bindings): array
     {
         $paid = self::held('s', self::PAID);
-        [$created, $awaits] = [TenantHistory::KIND_SITE_CREATED, TenantHistory::AWAITS_PAYMENT];
+        $madeToBePaid = SitesMadeToBePaid::ulids('select f.tenant_id from w f where f.customer_on_free and not f.paid');
         $apart = ['paid' => [], 'free' => []];
         foreach (DB::select(<<<SQL
             with w as materialized (
@@ -111,11 +111,7 @@ final class PaidSitePlans implements SitePlanHolder
                 where {$which} and ({$paid} or exists (select 1 from plans p where p.id = s.plan_id and p.is_free))
             )
             select w.id, w.paid from w
-            where w.paid or not w.customer_on_free or w.ulid in (
-                select h.meta->>'site' from tenant_history h
-                where h.tenant_id in (select f.tenant_id from w f where f.customer_on_free and not f.paid)
-                    and h.kind = '{$created}' and h.meta->>'{$awaits}' = 'true' and h.meta->>'site' is not null
-            )
+            where w.paid or not w.customer_on_free or w.ulid in ({$madeToBePaid})
             order by w.id
             SQL, $bindings) as $row) {
             if ($row instanceof stdClass) {
