@@ -12003,5 +12003,6 @@
     "mcp.done.denied.done": "Đã từ chối",
     "mcp.done.denied.line": "Claude Code không nhận được quyền nào. Bạn có thể đóng trang này.",
     "admin.audit.act.mcp.connection.allowed": "Cho phép Claude Code truy cập website",
-    "admin.audit.act.mcp.connection.scopes_changed": "Đổi quyền của kết nối Claude Code"
+    "admin.audit.act.mcp.connection.scopes_changed": "Đổi quyền của kết nối Claude Code",
+    "admin.audit.act.mcp.connection.token_reused": "Mã truy cập Claude Code bị dùng lại, đã huỷ"
 }

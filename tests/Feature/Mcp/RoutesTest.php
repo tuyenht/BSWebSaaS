@@ -30,7 +30,7 @@ function mcpRoutes(): array
 it('opens its addresses on the platform host only', function (): void {
     $routes = mcpRoutes();
 
-    expect(array_keys($routes))->toEqualCanonicalizing(['mcp.metadata.resource', 'mcp.metadata.server', 'mcp.oauth.register', 'mcp.oauth.authorize', 'mcp.oauth.decide']);
+    expect(array_keys($routes))->toEqualCanonicalizing(['mcp.metadata.resource', 'mcp.metadata.server', 'mcp.oauth.register', 'mcp.oauth.token', 'mcp.oauth.authorize', 'mcp.oauth.decide']);
     foreach ($routes as $name => $route) {
         expect($route->getDomain())->toBe(config('tenancy.platform_host'), $name);
     }
@@ -45,7 +45,7 @@ it('opens its addresses on the platform host only', function (): void {
 });
 
 it('starts no session for an application', function (): void {
-    foreach (['mcp.metadata.resource', 'mcp.metadata.server', 'mcp.oauth.register'] as $name) {
+    foreach (['mcp.metadata.resource', 'mcp.metadata.server', 'mcp.oauth.register', 'mcp.oauth.token'] as $name) {
         expect(mcpRoutes()[$name]->gatherMiddleware())->not->toContain('web', $name);
     }
 });

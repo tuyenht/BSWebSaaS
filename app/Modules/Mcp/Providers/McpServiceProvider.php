@@ -4,8 +4,14 @@ declare(strict_types=1);
 
 namespace App\Modules\Mcp\Providers;
 
+use App\Modules\Mcp\OAuth\AccessTokenRepository;
+use App\Modules\Mcp\OAuth\AuthCodeRepository;
 use App\Modules\Mcp\OAuth\ClientRepository;
+use App\Modules\Mcp\OAuth\RefreshTokenRepository;
+use App\Modules\Mcp\OAuth\RotatingRefreshTokenGrant;
 use App\Modules\Mcp\OAuth\S256AuthCodeGrant;
+use App\Modules\Mcp\OAuth\ScopeRepository;
+use App\Modules\Mcp\OAuth\TokenResponse;
 use App\Modules\Shared\Support\ClientAddress;
 use DateInterval;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -14,10 +20,6 @@ use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
-use Laravel\Passport\Bridge\AccessTokenRepository;
-use Laravel\Passport\Bridge\AuthCodeRepository;
-use Laravel\Passport\Bridge\RefreshTokenRepository;
-use Laravel\Passport\Bridge\ScopeRepository;
 use Laravel\Passport\Console\KeysCommand;
 use Laravel\Passport\Console\PurgeCommand;
 use Laravel\Passport\Passport;
@@ -36,6 +38,8 @@ final class McpServiceProvider extends ServiceProvider
 
     public const string REGISTER_LIMITER = 'mcp-register';
 
+    public const string TOKEN_LIMITER = 'mcp-token';
+
     /** How long a one-time code, a token and its renewal last; the renewal's year counts from its last use. */
     private const string CODE_LIFE = 'PT5M';
 
@@ -53,11 +57,16 @@ final class McpServiceProvider extends ServiceProvider
                 $app->make(ScopeRepository::class),
                 new CryptKey('file://'.Passport::keyPath('oauth-private.key'), null, false),
                 Passport::tokenEncryptionKey($app->make(Encrypter::class)),
+                new TokenResponse,
             );
 
             $code = new S256AuthCodeGrant($app->make(AuthCodeRepository::class), $app->make(RefreshTokenRepository::class), new DateInterval(self::CODE_LIFE));
             $code->setRefreshTokenTTL(new DateInterval(self::REFRESH_LIFE));
             $server->enableGrantType($code, new DateInterval(self::TOKEN_LIFE));
+
+            $refresh = new RotatingRefreshTokenGrant($app->make(RefreshTokenRepository::class));
+            $refresh->setRefreshTokenTTL(new DateInterval(self::REFRESH_LIFE));
+            $server->enableGrantType($refresh, new DateInterval(self::TOKEN_LIFE));
 
             return $server;
         });
@@ -84,5 +93,6 @@ final class McpServiceProvider extends ServiceProvider
             Limit::perMinute(10)->by('mcp-register-minute:'.ClientAddress::current()),
             Limit::perHour(50)->by('mcp-register-hour:'.ClientAddress::current()),
         ]);
+        RateLimiter::for(self::TOKEN_LIMITER, static fn (): Limit => Limit::perMinute(60)->by('mcp-token:'.ClientAddress::current()));
     }
 }

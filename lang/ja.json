@@ -12003,5 +12003,6 @@
     "mcp.done.denied.done": "拒否しました",
     "mcp.done.denied.line": "Claude Code には何の権限も与えられていません。このページは閉じてかまいません。",
     "admin.audit.act.mcp.connection.allowed": "Claude Code にウェブサイトへのアクセスを許可",
-    "admin.audit.act.mcp.connection.scopes_changed": "Claude Code 接続の権限を変更"
+    "admin.audit.act.mcp.connection.scopes_changed": "Claude Code 接続の権限を変更",
+    "admin.audit.act.mcp.connection.token_reused": "Claude Code のアクセスコードが再使用されたため無効化"
 }

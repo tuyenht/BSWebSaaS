@@ -23,6 +23,7 @@ dataset('mcp addresses', [
     'metadata of a website' => ['GET', '/.well-known/oauth-protected-resource/mcp/sites/'.MCP_SITE_A],
     'metadata of the server' => ['GET', '/.well-known/oauth-authorization-server'],
     'registration' => ['POST', '/mcp/oauth/register'],
+    'token' => ['POST', '/mcp/oauth/token'],
     'consent screen' => ['GET', '/mcp/oauth/authorize'],
     'consent choice' => ['POST', '/mcp/oauth/authorize'],
 ]);
