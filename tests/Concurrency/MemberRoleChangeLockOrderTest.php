@@ -252,7 +252,7 @@ it('changes nothing on a member raised to the actor\'s own level at that moment'
             app(Tenancy::class)->enter(1, function () use ($road, &$said): void {
                 $page = Livewire::actingAs($this->second->fresh())->test(Index::class);
                 $said = match ($road) {
-                    'one member' => $page->call('openPanel', $this->member->ulid)->set('panelRoles', ['admin', 'viewer'])->call('saveRoles')->get('panelError'),
+                    'one member' => $page->call('openPanel', $this->member->ulid)->set('panelRoles', ['admin', 'viewer'])->call('saveRoles')->get('toast'),
                     'ticked members' => $page->call('togglePick', [$this->member->ulid])->call('openBulkPanel')->set('panelRoles', ['admin', 'viewer'])->call('saveRoles')->get('toast'),
                     'undo' => $page->set('undoRoles', ['ulid' => $this->member->ulid, 'roles' => ['admin', 'viewer']])->call('undo')->get('toast'),
                 };
@@ -261,12 +261,24 @@ it('changes nothing on a member raised to the actor\'s own level at that moment'
 
     expect($race)->toBe(['ours' => null, 'removal' => ['stopped' => null, 'held' => true]])
         ->and(mrlRoles($this->member))->toBe(['admin'])
-        ->and($said)->toBe(match ($road) {
-            'one member' => __('admin.role_change_denied'),
-            'ticked members' => __('admin.members.cannot_touch'),
-            'undo' => __('admin.members.undo_failed'),
-        });
+        ->and($said)->toBe(__('admin.members.cannot_touch'));
 })->with(['one member', 'ticked members', 'undo']);
+
+it('names the ticked member raised to the actor\'s own level, changes nobody and leaves the panel to save the others', function (): void {
+    enableMembers();
+    app(Tenancy::class)->enter(1, fn () => $this->second->fresh()->syncRoles([$this->roles['admin']]));
+    $other = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => $other->assignRole($this->roles['editor']));
+    $race = mrlRace([(string) $this->first->id, (string) $other->id, (string) $this->roles['editor']->id, (string) $this->roles['admin']->id],
+        fn () => app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($this->second->fresh())->test(Index::class)
+            ->call('togglePick', [$this->member->ulid, $other->ulid])->call('openBulkPanel')->set('panelRoles', ['author'])->call('saveRoles')
+            ->assertSet('panelError', __('admin.members.bulk_raised', ['names' => $other->name]))
+            ->assertSet('panelBulk', true)));
+
+    expect($race)->toBe(['ours' => null, 'removal' => ['stopped' => null, 'held' => true]])
+        ->and(mrlRoles($other))->toBe(['admin'])
+        ->and(mrlRoles($this->member))->toBe(['editor']);
+});
 
 it('says the person is gone when «Hoàn tác» comes while they are being removed', function (): void {
     enableMembers();

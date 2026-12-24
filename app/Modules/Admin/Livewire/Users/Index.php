@@ -384,6 +384,12 @@ final class Index extends Component
         $before = [];
         $refused = $this->applyRolesAndScopes($target, $roles, $changes, $before);
         if ($refused !== null) {
+            if ($this->raisedMeanwhile($target)) {
+                $this->closePanel();
+                $this->say(__('admin.members.cannot_touch'), 'error');
+
+                return;
+            }
             $this->panelError = $refused;
 
             return;
@@ -435,7 +441,7 @@ final class Index extends Component
 
                 return;
             }
-            $this->say(__('admin.members.undo_failed'), 'error');
+            $this->say(__($this->raisedMeanwhile($target) ? 'admin.members.cannot_touch' : 'admin.members.undo_failed'), 'error');
 
             return;
         }
@@ -1189,6 +1195,12 @@ final class Index extends Component
     private function siteFull(): bool
     {
         return app(InviteMember::class)->sentToday(app(CurrentSite::class)->id()) >= InviteMember::DAILY_LIMIT;
+    }
+
+    /** After a refusal: $target is out of the actor's reach by now, and nothing else (a website closed for changes) refused it. */
+    private function raisedMeanwhile(User $target): bool
+    {
+        return $this->lockReason() === null && ! $this->touchable($target);
     }
 
     /** Whether the actor may change $target at all: not themselves, and every role strictly below their own level. */

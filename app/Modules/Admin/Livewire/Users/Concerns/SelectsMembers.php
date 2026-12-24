@@ -181,21 +181,23 @@ trait SelectsMembers
             });
         } catch (AuthorizationException) {
             $locked = $this->lockReason();
-            if ($locked === null && $this->pickedTouchable()->isEmpty()) {
+            $left = $this->pickedTouchable()->pluck('ulid');
+            if ($locked === null && $left->isEmpty()) {
                 // raised above the actor's reach meanwhile: nobody ticked is left for the panel to change
                 $this->closePanel();
                 $this->say(__('admin.members.cannot_touch'), 'error');
 
                 return;
             }
-            $this->panelError = $locked ?? __('admin.role_change_denied');
+            $raised = $targets->whereNotIn('ulid', $left)->implode('name', ', ');
+            $this->panelError = $locked ?? ($raised !== '' ? __('admin.members.bulk_raised', ['names' => $raised]) : __('admin.role_change_denied'));
 
             return;
         } catch (CategoryScopeRejectedException $e) {
             if ($e->reason === 'not_member') {
-                // $name was removed from the website meanwhile: nobody was changed, those still on it stay ticked
+                // $name was removed from the website meanwhile: nobody was changed, the others stay ticked
                 $this->closePanel();
-                if ($this->pickedMembers()->isEmpty()) {
+                if ($this->pickedTouchable()->isEmpty()) {
                     $this->say(__('admin.member_not_found'), 'error', reload: true);
                 } else {
                     $this->say(__('admin.members.bulk_gone', ['name' => $name]), 'error');

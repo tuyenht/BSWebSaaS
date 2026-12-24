@@ -2592,6 +2592,7 @@
     "admin.members.bulk_skip": ":n 人をスキップ: :names。",
     "admin.members.bulk_sc_err_needs_limits": "保存されていません：あなたは一部のカテゴリーでのみ作業できるため、カテゴリーの制限がない人（:names）にこのロールを付与できません。一人ずつ開いて、先にカテゴリーを選んでください。",
     "admin.members.bulk_gone": "誰のロールも変更されていません：:name さんはもうこのサイトのメンバーではありません。ほかの方は選択されたままなので、もう一度ロールを変更してください。",
+    "admin.members.bulk_raised": "誰のロールも変更されていません：:names さんは現在、あなたと同じかそれより上のレベルです。もう一度保存すると、ほかの方のロールが変更されます。",
     "admin.members.skip_you": ":name(あなた)",
     "admin.members.skip_level": ":name(あなたと同等以上)",
     "admin.members.sel_all": "すべて選択",
