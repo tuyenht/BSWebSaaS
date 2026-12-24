@@ -7,6 +7,8 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\TextTranslationAgent;
 use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -241,6 +243,26 @@ it('leaves out a box somebody filled while the AI was working, and does not char
             ->and(maiCharged())->toBe(AiWordQuota::words([MAI_ALT]));
     });
 });
+
+it('counts toward the pause what the AI left out, not a box somebody filled while it worked', function (bool $leftOut): void {
+    $user = maiUser();
+    $file = maiFile();
+    $ai = app(AiGateway::class);
+    foreach (range(1, 4) as $ignored) { // one more pauses the website
+        $ai->failed(AiTask::Translate, 1);
+    }
+    // the short title alone is handed back either way: under half of the words sent
+    $leftOut
+        ? maiAnswers(['', 'EN title'])
+        : maiFake(fn () => Media::query()->whereKey($file->id)->first()->update(['alt' => ['vi' => MAI_ALT, 'en' => 'Typed by Lan']]));
+    app(Tenancy::class)->enter(1, function () use ($user, $file): void {
+        maiLanguages('en');
+        $got = maiFill(maiOpen($user, $file), $file->ulid, 'en');
+        expect(array_keys($got['texts']))->toBe(['title'])->and($got['words'])->toBe(AiWordQuota::words([MAI_TITLE]));
+    });
+
+    expect($ai->pausedFor(AiTask::Translate, 1) > 0)->toBe($leftOut);
+})->with(['the AI left it out' => [true], 'somebody filled it' => [false]]);
 
 it('charges nothing when every box was filled, or the file deleted, while the AI was working', function (string $case, string $call): void {
     $user = maiUser();
