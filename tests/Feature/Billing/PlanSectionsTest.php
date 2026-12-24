@@ -1073,7 +1073,8 @@ describe('the posts screens over a section the plan does not give', function ():
         config(['tenancy.writes_by_plan' => false]);
         pscIn(function () use ($live, $first): void {
             $live->translationFor('vi')->update(['title' => 'Tên đồng nghiệp vừa lưu']);
-            $first->call('takeOffline')->assertHasNoErrors()->assertSet('status', 'archived')->assertSet('statusTo', '')->assertSet('stale', null);
+            // kept text put back into the read-only form is not written, and nothing untrue is said about it
+            $first->set('title', 'Bản nháp cũ')->call('takeOffline')->assertHasNoErrors()->assertSet('status', 'archived')->assertSet('statusTo', '')->assertSet('stale', null);
             expect($live->fresh()->status)->toBe('archived')
                 ->and($live->translationFor('vi')->fresh()->title)->toBe('Tên đồng nghiệp vừa lưu');
         });

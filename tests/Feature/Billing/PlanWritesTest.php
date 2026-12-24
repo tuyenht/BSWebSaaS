@@ -51,6 +51,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Ai\TextTranslationAgent;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Entitlement\PlanWrites;
@@ -531,6 +532,7 @@ describe('products in a plan without them', function (): void {
 
         plwIn(1, fn () => Livewire::actingAs($member)->test(ProductEditor::class)
             ->assertSet('screen', 'ronew')
+            ->assertViewHas('supportMail', app(PlatformBrand::class)->supportEmail())
             ->assertSee(__('catalog.ro_title'))
             ->assertSee(__('catalog.ro_text'))
             ->assertDontSee('âng gói')

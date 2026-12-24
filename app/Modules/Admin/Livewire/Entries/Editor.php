@@ -2443,8 +2443,8 @@ final class Editor extends Component
         }
         $this->statusTo = EntryStatus::Archived->value;
         try {
-            // no choice of status: a workflow governs the post, switched on since the form was opened
-            $this->saveClosed($closed ?? Cast::string(__('entries.workflow_governed')), $this->statusChoice());
+            // the section given again leaves one thing to say: a workflow switched on since the form was opened
+            $this->saveClosed($closed ?? ($this->governingWorkflow() !== null ? Cast::string(__('entries.workflow_governed')) : null), $this->statusChoice());
         } finally {
             if ($this->status === EntryStatus::Published->value) {
                 $this->forgetChoice();   // refused: this form has no save that would clear the pick
@@ -2469,9 +2469,9 @@ final class Editor extends Component
     /**
      * A save in a section the plan does not give: the post still leaves the website or its schedule, and its end
      * time still changes, without the text being written. What is typed stays in the form, and $why says it is
-     * not saved.
+     * not saved (null: nothing in the way, as in takeOffline()).
      */
-    private function saveClosed(string $why, ?string $to): void
+    private function saveClosed(?string $why, ?string $to): void
     {
         $entry = $this->resolveOrFail(Cast::string($this->ulid));
         $this->authorize('update', $entry);
@@ -2493,8 +2493,10 @@ final class Editor extends Component
                 return;
             }
         }
-        $this->saveFailed = true;
-        $this->addError('workflow', $why);
+        if ($why !== null) {
+            $this->saveFailed = true;
+            $this->addError('workflow', $why);
+        }
     }
 
     /** "Đăng" / "Cập nhật" (live content) / "Gửi duyệt" (no right to publish): save, then publish or send. */
