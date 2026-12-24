@@ -183,8 +183,9 @@ it('names the model of a catalog channel, and shows how each call ended', functi
 
     aclgScreen(aclgPerson('support'))->assertSeeInOrder([
         '19/12/2026 09:05', 'Tạo ảnh', $channel->model->display_name, __('admin.aic.res_ok'), '2 lượt ảnh',
-        '19/12/2026 09:04', '—', __('admin.aic.res_refused'), 'Hết từ AI', '19/12/2026 09:03', __('admin.aic.res_failed'),
-    ]);
+        '19/12/2026 09:04', '—', __('admin.aic.res_refused'), 'Hết từ AI', '19/12/2026 09:03', __('admin.aic.res_unusable'),
+    ])->assertSee(__('admin.aic.log_text'))->assertSee('title="'.__('admin.aic.res_unusable_tip').'"', false)
+        ->assertSee(__('admin.aic.newer'))->assertSee(__('admin.aic.older'))->assertSee('aria-label="'.__('admin.aic.pager').'"', false);
 });
 
 it('finds a website whatever the accents, and counts each result within the search', function (): void {
@@ -192,16 +193,18 @@ it('finds a website whatever the accents, and counts each result within the sear
     $failed = aclgCall('2026-12-20 10:01+07', ['status' => 'failed']);
     $skipped = aclgCall('2026-12-20 10:02+07', ['status' => 'skipped']);
     $steel = aclgCall('2026-12-20 10:03+07', ['site_id' => 2]);
-    $counts = fn (Testable $screen): array => array_map(fn (string $key): ?int => aclgCount($screen, $key), ['all', 'ok', 'fallback', 'failed', 'refused']);
+    $counts = fn (Testable $screen): array => array_map(fn (string $key): ?int => aclgCount($screen, $key), ['all', 'ok', 'fallback', 'failed', 'unusable', 'refused']);
 
     $screen = aclgScreen(aclgPerson('support'));
     expect(aclgRows($screen))->toBe([$steel, $skipped, $failed, $dental])
-        ->and($counts($screen))->toBe([4, 2, 0, 2, 0]);
+        ->and($counts($screen))->toBe([4, 2, 0, 1, 1, 0]);
     $screen->set('q', 'tam duc');
     expect(aclgRows($screen))->toBe([$skipped, $failed, $dental])
-        ->and($counts($screen))->toBe([3, 1, 0, 2, 0]);
+        ->and($counts($screen))->toBe([3, 1, 0, 1, 1, 0]);
     $screen->call('pick', 'failed');
-    expect(aclgRows($screen))->toBe([$skipped, $failed]);
+    expect(aclgRows($screen))->toBe([$failed]);
+    $screen->call('pick', 'unusable');
+    expect(aclgRows($screen))->toBe([$skipped]);
 
     $screen->set('q', '%')->assertSee(__('admin.aic.log_none'))->assertSee(__('admin.aic.log_none_text'))
         ->call('clearLog')->assertSet('q', '')->assertSet('res', '')->assertDispatched('aic-focus');
@@ -369,10 +372,10 @@ it('puts in the file what the list is narrowed to, and never the search words in
     aclgCall('2026-12-20 10:00+07');
     aclgCall('2026-12-20 10:01+07', ['status' => 'skipped']);
     aclgCall('2026-12-20 10:02+07', ['status' => 'failed', 'site_id' => 2]);
-    $lines = aclgCells($this->actingAs(aclgPerson('support'))->get(aclgUrl(['q' => 'tam', 'res' => 'failed']))->assertOk()->streamedContent());
+    $lines = aclgCells($this->actingAs(aclgPerson('support'))->get(aclgUrl(['q' => 'tam', 'res' => 'unusable']))->assertOk()->streamedContent());
 
-    expect($lines)->toHaveCount(2)->and($lines[1][0])->toBe('20/12/2026 10:01:00')
-        ->and(AuditLog::query()->where('action', AiCallExportController::EXPORTED)->sole()->meta)->toMatchArray(['result' => 'failed', 'search' => true]);
+    expect($lines)->toHaveCount(2)->and($lines[1][0])->toBe('20/12/2026 10:01:00')->and($lines[1][4])->toBe(__('admin.aic.res_unusable'))
+        ->and(AuditLog::query()->where('action', AiCallExportController::EXPORTED)->sole()->meta)->toMatchArray(['result' => 'unusable', 'search' => true]);
 });
 
 it('puts every call in the file once, in order, when there are more than one read of the log takes', function (): void {
@@ -434,5 +437,5 @@ it('gives the file one at a time, and only to the console\'s own page', function
 });
 
 it('tells staff without any right what to ask for', function (): void {
-    expect(__('admin.aic.noperm_text', ['group' => PlatformStaffWords::group('support')]))->toContain('nhật ký AI');
+    expect(__('admin.aic.noperm_text', ['group' => PlatformStaffWords::group('support')]))->toContain('giá vốn AI');
 });

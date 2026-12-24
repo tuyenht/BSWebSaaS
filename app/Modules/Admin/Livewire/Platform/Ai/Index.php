@@ -155,8 +155,11 @@ final class Index extends Component
                 if ($tabs !== [AiConsoleAccess::LOG]) {
                     $catalog = $data->catalog($this->tab === AiConsoleAccess::ROUTES);
                 }
-                if ($this->tab === AiConsoleAccess::OVERVIEW) {
+                // with no provider entered, the cost also decides what needs attention, on every tab
+                if ($this->tab === AiConsoleAccess::OVERVIEW || $catalog?->providers->isEmpty()) {
                     $cost = $data->monthCost();
+                }
+                if ($this->tab === AiConsoleAccess::OVERVIEW) {
                     $split = $data->monthSplit($this->by, $cost);
                     $today = $log->today($user);
                 }

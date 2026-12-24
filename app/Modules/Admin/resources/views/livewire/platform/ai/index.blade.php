@@ -15,7 +15,7 @@
     $icons = [Access::OVERVIEW => 'ri-dashboard-3', Access::PROVIDERS => 'ri-building', Access::MODELS => 'ri-cpu', Access::ROUTES => 'ri-route', Access::LOG => 'ri-file-list-3'];
     $jobIcons = ['translate' => 'ri-translate-2', 'seo' => 'ri-search-eye', 'label' => 'ri-quill-pen', 'post' => 'ri-article', 'research' => 'ri-global', 'image' => 'ri-image-ai'];
     $capIcons = ['text' => 'ri-text', 'text_long' => 'ri-article', 'image_gen' => 'ri-image-ai', 'web_search' => 'ri-global'];
-    $attention = $catalog?->attention() ?? [];
+    $attention = $catalog?->attention($cost) ?? [];
     $tabRow = array_map(fn (string $key): array => ['key' => $key, 'label' => __('admin.aic.tab_'.$key), 'icon' => $icons[$key]]
         + ($key === Access::OVERVIEW && $attention !== [] ? ['count' => count($attention)] : []), $tabs);
     $date = fn (?\DateTimeInterface $at): string => $time->forDisplay($at)?->format('d/m/Y') ?? '—';
@@ -53,17 +53,20 @@
         </div>
     @else
         <x-bs-admin::screen-head :title="__('admin.aic.title')" :crumb="[['label' => __('admin.aic.title')]]" :desc="__('admin.aic.desc')" />
-        @if ($tabs === [Access::LOG])
-            <x-bs-admin::alert color="info" icon="ri-eye" role="note">{{ __('admin.aic.support_note') }}</x-bs-admin::alert>
-        @endif
         <x-bs-admin::count-tabs :tabs="$tabRow" :active="$tab" action="openTab" panel="ai-panel" :label="__('admin.aic.tabs_label')" />
+        @if ($manages || $tabs === [Access::LOG])
+            <x-bs-admin::alert color="info" icon="ri-eye" role="note">{{ __($manages ? 'admin.aic.readonly_note' : 'admin.aic.support_note') }}</x-bs-admin::alert>
+        @endif
 
-        <p wire:loading.delay wire:target="openTab,splitBy,retry,q,pick,clearLog,older,newer" class="sr-only" role="status">{{ __('admin.aic.loading') }}</p>
+        {{-- the wrapper is what Livewire shows and hides; the line inside keeps its own layout --}}
+        <div wire:loading.delay wire:target="openTab,splitBy,retry,q,pick,clearLog,older,newer" role="status">
+            <p class="{{ $sub }} flex items-center gap-1.5"><x-bs-admin::icon name="ri-loader-4" :class="$glyph" />{{ __('admin.aic.loading') }}</p>
+        </div>
 
         {{-- Dimmed, never hidden, while it reads: the pressed button keeps the focus. The key replaces the content
              of another tab or state whole, so a button that is gone has lost the focus, and aic-focus gives it to the open tab. --}}
-        <div id="ai-panel" role="tabpanel" aria-labelledby="ai-panel-tab-{{ $tab }}" class="flex min-w-0 flex-col gap-4 transition-opacity" wire:key="ai-panel-{{ $failed ? 'error' : $tab }}"
-             wire:loading.delay.class="opacity-60" wire:target="openTab,splitBy,retry,q,pick,clearLog,older,newer">
+        <div id="ai-panel" role="tabpanel" aria-labelledby="ai-panel-tab-{{ $tab }}" class="flex min-w-0 flex-col gap-4 motion-safe:transition-opacity" wire:key="ai-panel-{{ $failed ? 'error' : $tab }}"
+             wire:loading.delay.class="pointer-events-none opacity-55" wire:loading.delay.attr="aria-busy" wire:target="openTab,splitBy,retry,q,pick,clearLog,older,newer">
             @if ($failed)
                 <div class="flex flex-col items-start gap-3 {{ $card }} px-4 py-5" role="alert">
                     <h2 class="{{ $h2 }}">{{ __('admin.aic.error_title') }}</h2>
@@ -75,11 +78,6 @@
                     <x-bs-admin::icon name="ri-robot-2" class="size-[calc(1.75rem+var(--user-text-boost))] text-primary-text" />
                     <h2 class="{{ $h2 }}">{{ __('admin.aic.empty_title') }}</h2>
                     <p class="m-0 max-w-[66ch] text-body">{{ __('admin.aic.empty_text') }}</p>
-                    <ol class="m-0 flex list-decimal flex-col gap-1.5 ps-5 text-body">
-                        @foreach ([1, 2, 3] as $n)
-                            <li><b>{{ __('admin.aic.step'.$n) }}</b>{{ __('admin.aic.step'.$n.'_text') }}</li>
-                        @endforeach
-                    </ol>
                 </div>
             @elseif ($tab === Access::OVERVIEW)
                 @php
@@ -97,6 +95,8 @@
                             <div class="mt-1 h-2 overflow-hidden rounded bg-surface-hover" role="img" aria-label="{{ __('admin.aic.kpi_meter', ['n' => $pct]) }}">
                                 <i @class(['block h-full rounded', 'bg-warning-base' => $pct > 80, 'bg-primary-text' => $pct <= 80]) style="width:{{ min(100, $pct) }}%"></i>
                             </div>
+                        @elseif ($catalog->ranWithoutProvider($cost))
+                            <span class="text-caption text-text-muted">{{ __('admin.aic.kpi_no_ceiling') }}</span>
                         @endif
                     </div>
                     @php
@@ -144,6 +144,9 @@
                             @empty
                                 <p class="{{ $sub }}">{{ __('admin.aic.split_none') }}</p>
                             @endforelse
+                            @if ($split !== [])
+                                <p class="{{ $sub }} flex items-start gap-1.5"><x-bs-admin::icon name="ri-information" :class="$glyph" />{{ __('admin.aic.split_note') }}</p>
+                            @endif
                         </div>
                     </section>
                     <section class="{{ $card }}" aria-labelledby="ai-attn-t">
@@ -162,22 +165,26 @@
                             @foreach ($attention as $item)
                                 @php
                                     [$icon, $ink, $goes] = match ($item['kind']) {
+                                        'no_provider' => ['ri-plug', 'text-warning-text', Access::PROVIDERS],
                                         'data' => ['ri-shield-keyhole', 'text-primary-text', null],
+                                        'data_running' => ['ri-shield-keyhole', 'text-warning-text', Access::PROVIDERS],
                                         'no_route' => ['ri-route', 'text-danger-text', Access::ROUTES],
                                         'one_provider' => ['ri-git-branch', 'text-warning-text', Access::ROUTES],
                                         'price' => ['ri-calendar-event', 'text-warning-text', Access::MODELS],
                                     };
                                     $next = $item['channel'] === null ? null : $catalog->next->get($item['channel']);
                                     $name = in_array($item['kind'], ['no_route', 'one_provider'], true) ? __('admin.aic.job_'.$item['subject']) : $item['subject'];
+                                    // a running provider without its commitments has the paused one's title
+                                    $title = $item['kind'] === 'data_running' ? 'data' : $item['kind'];
                                 @endphp
                                 <div class="flex flex-wrap items-start gap-2.5 border-b border-border py-2.5 last:border-b-0">
                                     <x-bs-admin::icon :name="$icon" class="mt-0.5 size-[calc(1.125rem+var(--user-text-boost))] shrink-0 {{ $ink }}" />
                                     <div class="min-w-0 flex-1">
-                                        <b class="block text-body text-text-strong">{{ __('admin.aic.attn_'.$item['kind'], ['name' => $name, 'date' => $date($next?->effective_from)]) }}</b>
+                                        <b class="block text-body text-text-strong">{{ __('admin.aic.attn_'.$title, ['name' => $name, 'date' => $date($next?->effective_from)]) }}</b>
                                         <p class="{{ $sub }}">{{ $item['kind'] === 'price' ? $priceText($next) : __('admin.aic.attn_'.$item['kind'].'_text') }}</p>
                                     </div>
                                     @if ($goes !== null && in_array($goes, $tabs, true))
-                                        <x-bs-admin::button size="sm" color="light" wire:click="openTab('{{ $goes }}')">{{ __('admin.aic.go_'.$goes) }}</x-bs-admin::button>
+                                        <x-bs-admin::button size="sm" color="light" wire:click="openTab('{{ $goes }}')">{{ __('admin.aic.go_'.$goes.($item['kind'] === 'data_running' ? '_data' : '')) }}</x-bs-admin::button>
                                     @endif
                                 </div>
                             @endforeach
@@ -203,6 +210,7 @@
                             <div class="flex flex-wrap gap-2" role="group" aria-label="{{ __('admin.aic.log_filter') }}">
                                 @foreach (['', ...array_keys(Calls::RESULTS)] as $key)
                                     <button type="button" wire:key="ai-res-{{ $key }}" wire:click="pick('{{ $key }}')" aria-pressed="{{ $res === $key ? 'true' : 'false' }}"
+                                        @if ($key === Calls::UNUSABLE) title="{{ __('admin.aic.res_unusable_tip') }}" @endif
                                         @class(['inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-small focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text', 'border-primary-text bg-primary-soft font-semibold text-primary-text' => $res === $key, 'border-border-input bg-surface text-text-strong' => $res !== $key])>{{ __('admin.aic.res_'.($key === '' ? 'all' : $key)) }}@if ($counts !== null) <b class="font-semibold text-text-muted">{{ Number::format($counts[$key], locale: app()->getLocale()) }}</b>@endif</button>
                                 @endforeach
                             </div>
@@ -234,6 +242,7 @@
                                                     Calls::OK => ['success', 'ri-checkbox-circle'],
                                                     Calls::FALLBACK => ['warning', 'ri-route'],
                                                     Calls::REFUSED => ['secondary', 'ri-forbid'],
+                                                    Calls::UNUSABLE => ['danger', 'ri-file-damage'],
                                                     default => ['danger', 'ri-close-circle'],
                                                 };
                                             @endphp
@@ -250,12 +259,12 @@
                                     </tbody>
                                 </table>
                             </div>
-                            <nav class="flex justify-end gap-2" aria-label="{{ __('admin.audit.pager') }}">
+                            <nav class="flex justify-end gap-2" aria-label="{{ __('admin.aic.pager') }}">
                                 <x-bs-admin::button size="sm" variant="outline" color="secondary" :disabled="$calls['newer'] === null" wire:click="newer({{ Js::from((string) $calls['newer']) }})">
-                                    <x-bs-admin::icon name="chevron-left" class="size-4" />{{ __('admin.pagination.previous') }}
+                                    <x-bs-admin::icon name="ri-arrow-left-s" :class="$glyph" />{{ __('admin.aic.newer') }}
                                 </x-bs-admin::button>
                                 <x-bs-admin::button size="sm" variant="outline" color="secondary" :disabled="$calls['older'] === null" wire:click="older({{ Js::from((string) $calls['older']) }})">
-                                    {{ __('admin.pagination.next') }}<x-bs-admin::icon name="chevron-right" class="size-4" />
+                                    {{ __('admin.aic.older') }}<x-bs-admin::icon name="ri-arrow-right-s" :class="$glyph" />
                                 </x-bs-admin::button>
                             </nav>
                         @endif

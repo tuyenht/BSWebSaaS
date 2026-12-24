@@ -13,18 +13,21 @@ final readonly class AiCallFilter
 
     public const string FAILED = 'failed';
 
+    public const string UNUSABLE = 'unusable';
+
     public const string REFUSED = 'refused';
 
     /**
-     * The screen's results, in its order → the stored statuses each one covers. A call whose answer was paid
-     * for but could not be used (skipped) gave the customer nothing: it is an error to them.
+     * The screen's results, in its order → the stored statuses each one covers. «Unusable» is a call the
+     * provider was paid for whose answer was not written (skipped).
      *
      * @var array<string, non-empty-list<string>>
      */
     public const array RESULTS = [
         self::OK => ['ok'],
         self::FALLBACK => ['fallback'],
-        self::FAILED => ['failed', 'skipped'],
+        self::FAILED => ['failed'],
+        self::UNUSABLE => ['skipped'],
         self::REFUSED => ['refused'],
     ];
 
