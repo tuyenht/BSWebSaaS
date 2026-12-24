@@ -392,7 +392,7 @@ describe('product source', function (): void {
     });
 
     it('leaves sold-out products out of a picked list and a category while the website hides them', function (): void {
-        app(Tenancy::class)->enter(1, function (): void {
+        [$cat, $left, $gone] = app(Tenancy::class)->enter(1, function (): array {
             $cat = Taxonomy::query()->create(['vocabulary' => 'product_cat', 'position' => 1]);
             $left = sourceProduct('con', when: '2026-01-01 00:00:00', category: $cat->id);
             $gone = sourceProduct('het', when: '2026-02-01 00:00:00', category: $cat->id);
@@ -400,10 +400,14 @@ describe('product source', function (): void {
             $gone->update(['stock' => 0]);
             SiteSetting::query()->create(['group_name' => 'catalog', 'key' => 'mode', 'value' => ['value' => CatalogMode::COMMERCE]]);
             SiteSetting::query()->create(['group_name' => 'catalog', 'key' => CatalogMode::DISPLAY, 'value' => ['out_of_stock' => CatalogMode::OUT_HIDE]]);
-            app()->forgetScopedInstances();
 
-            expect(sourceTitles(['source' => 'picked', 'product_keys' => [$gone->ulid, $left->ulid]]))->toBe(['Ấ con Ế'])
-                ->and(sourceTitles(['source' => 'category', 'taxonomy_key' => $cat->ulid]))->toBe(['Ấ con Ế']);
+            return [$cat->ulid, $left->ulid, $gone->ulid];
+        });
+        app()->forgetScopedInstances(); // the settings are read once per request
+
+        app(Tenancy::class)->enter(1, function () use ($cat, $left, $gone): void {
+            expect(sourceTitles(['source' => 'picked', 'product_keys' => [$gone, $left]]))->toBe(['Ấ con Ế'])
+                ->and(sourceTitles(['source' => 'category', 'taxonomy_key' => $cat]))->toBe(['Ấ con Ế']);
         });
     });
 

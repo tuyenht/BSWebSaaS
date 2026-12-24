@@ -347,12 +347,11 @@ it('lets a block\'s ticks take away price, earlier price, stock and photo, and a
     offerSettings($site, 'commerce');
     $this->travelTo(CarbonImmutable::parse('2026-10-20 02:00', 'UTC'));
     app(Tenancy::class)->enter($site, fn () => Product::query()->where('sku', 'KH-001')->first()?->update(['sale_price' => 990000, 'sale_ends_at' => now()->addDay()]));
-    $cards = fn (array $ticks, string $variant = 'grid'): array => app(Tenancy::class)->enter($site, function () use ($ticks, $variant): array {
-        offerFresh();
-        $items = app(ProductGridComponent::class)->data(['variant' => $variant, 'limit' => 6, 'locale' => 'vi'] + $ticks)['items'];
+    $cards = function (array $ticks, string $variant = 'grid') use ($site): array {
+        offerFresh(); // before entering the website: it drops the website entered as well
 
-        return collect($items)->keyBy('title')->all();
-    });
+        return app(Tenancy::class)->enter($site, fn (): array => collect(app(ProductGridComponent::class)->data(['variant' => $variant, 'limit' => 6, 'locale' => 'vi'] + $ticks)['items'])->keyBy('title')->all());
+    };
     $sale = "990.000\u{00A0}₫";
     $before = "1.250.000\u{00A0}₫";
 

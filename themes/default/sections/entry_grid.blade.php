@@ -136,7 +136,7 @@
     $sfHasHead = \App\Modules\Theme\Components\SectionProps::text($props, 'heading') !== '';
     $sfTitleTag = $sfHasHead ? 'h3' : 'h2';
     $sfCardLevel = $sfHasHead ? 'h4' : 'h3';
-    $sfParts = $cardParts ?? [];
+    $sfParts = $cardParts ?? \App\Modules\Theme\Components\ListDisplay::cardParts('entry_grid', ['variant' => $variant ?? 'list'] + $props);
 @endphp
 @component('theme::partials.sf-band', ['bg' => $sfBg, 'class' => 'sf-cards sf-cards--'.$sfKind])
 @include('theme::partials.sf-section-head', [
@@ -209,7 +209,7 @@
 ])
 @php
     $sfDisplay = $display ?? null;
-    $sfParts = $cardParts ?? [];
+    $sfParts = $cardParts ?? \App\Modules\Theme\Components\ListDisplay::cardParts('entry_grid', ['variant' => $variant ?? 'list'] + $props);
 @endphp
 @if (count($items) > 0)
 @if ($sfDisplay !== null)
@@ -251,7 +251,7 @@
     {{-- $items are SERVER-resolved cards (EntryGridComponent::data), not author Page-JSON props —
          hence a data var ($card), like latest_posts' $post. url = a stored route path; image = a
          site meta field. Neither is author-injected Page-JSON, so they are not type:url props. --}}
-@php $sfDisplay = $display ?? null; $sfParts = $cardParts ?? []; @endphp
+@php $sfDisplay = $display ?? null; $sfParts = $cardParts ?? \App\Modules\Theme\Components\ListDisplay::cardParts('entry_grid', ['variant' => $variant ?? 'list'] + $props); @endphp
     @if (count($items) > 0)
 @if ($sfDisplay !== null)
 @include('theme::partials.sf-rail-open', ['display' => $sfDisplay, 'label' => \App\Modules\Theme\Components\SectionProps::text($props, 'heading', __('storefront.list_rail'))])
