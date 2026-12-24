@@ -219,7 +219,8 @@ final readonly class SubmitForm
 
     /**
      * A field that no longer takes CVs keeps no file from a page that said how long it keeps them: such a
-     * file would have no end. It was sent as a CV, so it is refused as one.
+     * file would have no end. It was sent as a CV, so it is refused as one. A file from a page drawn before
+     * the field took CVs is refused as a CV too: it may be one, and nobody told its sender how long.
      *
      * @param  array<string, list<UploadedFile>>  $files
      * @param  array<string, int|null>  $cvMonths

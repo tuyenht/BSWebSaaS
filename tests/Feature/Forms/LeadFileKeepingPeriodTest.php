@@ -7,6 +7,7 @@ use App\Modules\Forms\Actions\StoreLeadFile;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Models\FormSubmissionFile;
+use App\Modules\Forms\Support\CvKeepingPeriod;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Database\Events\QueryExecuted;
@@ -101,6 +102,7 @@ it('deletes each website\'s CVs whose period has ended, a trashed lead\'s too, a
 it('deletes the row of a refused CV with the kept ones, and leaves every other refused file with its lead', function (): void {
     $this->freezeSecond();
     $lead = cvkLead();
+    $this->travel(2)->days(); // the period counts from the lead's own time, not from the moment the file is stored
     $pdf = fn (string $name): UploadedFile => UploadedFile::fake()->createWithContent($name, "%PDF-1.4\n");
     [$kept, $wrong, $over, $untold, $drawing, $drawingOver] = app(Tenancy::class)->enter(1, function () use ($lead, $pdf): array {
         $store = app(StoreLeadFile::class);
@@ -118,6 +120,8 @@ it('deletes the row of a refused CV with the kept ones, and leaves every other r
 
     expect(array_map(fn (?FormSubmissionFile $f): array => [$f?->status, $f?->keep_months], [$kept, $wrong, $over, $untold, $drawing, $drawingOver]))
         ->toBe([['stored', 3], ['rejected', 3], ['rejected', 3], ['rejected', 1], ['rejected', null], ['rejected', null]])
+        ->and($kept->delete_after?->equalTo(CvKeepingPeriod::endsAt($lead->created_at, 3)))->toBeTrue()
+        ->and($untold->delete_after?->equalTo(CvKeepingPeriod::endsAt($lead->created_at, 1)))->toBeTrue()
         ->and($wrong->delete_after?->equalTo($kept->delete_after))->toBeTrue()
         ->and($over->delete_after?->equalTo($kept->delete_after))->toBeTrue()
         ->and($on())->toBe([$kept->id, $wrong->id, $over->id, $untold->id, $drawing->id, $drawingOver->id]);

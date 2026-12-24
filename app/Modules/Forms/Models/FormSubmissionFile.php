@@ -6,6 +6,7 @@ namespace App\Modules\Forms\Models;
 
 use App\Modules\Shared\Concerns\HasUlidColumn;
 use App\Modules\Tenancy\Concerns\BelongsToSite;
+use DateTimeInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -65,9 +66,9 @@ final class FormSubmissionFile extends Model
      *
      * @param  Builder<FormSubmissionFile>  $query
      */
-    public function scopeUnexpired(Builder $query): void
+    public function scopeUnexpired(Builder $query, ?DateTimeInterface $at = null): void
     {
-        $query->where(fn (Builder $q) => $q->whereNull('delete_after')->orWhere('delete_after', '>', now()));
+        $query->where(fn (Builder $q) => $q->whereNull('delete_after')->orWhere('delete_after', '>', $at ?? now()));
     }
 
     /** @return BelongsTo<FormSubmission, $this> */
