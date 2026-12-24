@@ -101,6 +101,19 @@ document.addEventListener('livewire:navigated', () => {
     import('./admin-guide.js').then((m) => m.offer(), () => {});
 });
 
+// The background bot check of the sign-in page and the reset request (page-check.js): fetched only where its field is.
+// Also when a link inside the admin ends on the sign-in page (the session was over): that opens it without a load.
+let checkField;
+const mountCheck = () => {
+    const field = document.querySelector('[data-bs-check]');
+    if (field && field !== checkField) {
+        checkField = field;
+        import('./page-check.js').then((m) => m.signIn(field)).catch(() => {});
+    }
+};
+mountCheck();
+document.addEventListener('livewire:navigated', mountCheck);
+
 let uploader = null;
 
 function teardown() {

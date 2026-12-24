@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Support\Ai;
 
 use App\Modules\Admin\Support\LangBar;
 use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiReserve;
 use App\Modules\Shared\Ai\AiSlot;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\TranslationContext;
@@ -153,9 +154,9 @@ final readonly class AiTranslationRun
                 : __('entries.ai.none_empty'));
         }
         $total = $source['words'] * count($empty);
-        $left = $this->quota->state()['left'];
-        if ($total > $left) {
-            return self::refusePlan(__('entries.ai.err_quota', ['words' => self::number($total), 'left' => self::number($left)]));
+        $state = $this->quota->state();
+        if ($total > $state['left']) {
+            return self::refusePlan(AiWordsShort::tooFew($total, $state));
         }
 
         return ['ok' => true, 'tone' => 'ok', 'message' => '', 'codes' => $empty, 'words' => $source['words'], 'parts' => AiGateway::parts(AiTask::Translate),
@@ -621,14 +622,16 @@ final readonly class AiTranslationRun
         $state = $this->quota->state($this->ai->period());
         $refuse = static fn (mixed $message): array => ['refused' => self::refuse($message), 'state' => $state, 'byText' => []];
         if ($words > $state['left']) {
-            return $refuse(__('entries.ai.err_quota', ['words' => self::number($words), 'left' => self::number($state['left'])]));
+            return $refuse(AiWordsShort::tooFew($words, $state));
         }
-        $held = $this->ai->reserve($slot, $words, $state['limit']);
-        if ($held === null) {
-            return $refuse(__('entries.ai.err_busy'));
-        }
-        if (! $held) {
-            return $refuse(__('entries.ai.err_held'));
+        $why = match ($this->ai->reserve($slot, $words, $state['limit'])) {
+            AiReserve::Held => null,
+            AiReserve::Full => 'entries.ai.err_held',
+            AiReserve::Expiring => 'entries.ai.err_expiring',
+            AiReserve::Busy => 'entries.ai.err_busy',
+        };
+        if ($why !== null) {
+            return $refuse(__($why));
         }
 
         $about = $context();
@@ -666,13 +669,13 @@ final readonly class AiTranslationRun
         if ($charged === null) {
             // the part's hold ran out while the AI worked (its words may have gone elsewhere): nothing
             // written, nothing charged
-            $left = $this->quota->state($slot->hold()?->period)['left'];
+            $now = $this->quota->state($slot->hold()?->period);
             // the paid call counts toward the pause (after the read, so an error there counts it once)
             // and is recorded with nothing charged
             $this->ai->failed(AiTask::Translate, $slot->siteId);
             $this->record($slot, 'skipped', 'expired');
 
-            return ['refused' => self::refuse(__('entries.ai.err_quota', ['words' => self::number($words), 'left' => self::number($left)])), 'words' => 0, 'used' => 0];
+            return ['refused' => self::refuse(AiWordsShort::tooFew($words, $now)), 'words' => 0, 'used' => 0];
         }
 
         // under half the words held came back: written and charged for what came back, and counted

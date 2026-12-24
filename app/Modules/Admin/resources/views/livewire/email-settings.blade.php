@@ -157,7 +157,7 @@
                             @elseif ($quota !== null)
                                 {{-- Today's mails left on the shared outbox, the bar filled by the share already used; hidden in a narrow card, as on the board --}}
                                 <span class="inline-flex shrink-0 items-center gap-[7px] text-caption whitespace-nowrap text-text @max-[35rem]:hidden">
-                                    {{ __('admin.em_quota_left', ['n' => \Illuminate\Support\Number::format($quota['left'], locale: app()->getLocale())]) }}
+                                    {{ $quota['limit'] === 0 ? __('admin.em_quota_none') : __('admin.em_quota_left', ['n' => \Illuminate\Support\Number::format($quota['left'], locale: app()->getLocale())]) }}
                                     <span class="inline-block h-[5px] w-11 overflow-hidden rounded-full bg-border-strong" aria-hidden="true"><span class="block h-full bg-success-base" style="width: {{ $quota['used_pct'] }}%"></span></span>
                                 </span>
                             @endif
@@ -240,10 +240,10 @@
                                     {{ __('admin.em_info_platform', ['name' => $fromName !== '' ? $fromName : $siteName, 'address' => $platformFrom]) }}
                                     @if ($replyTo !== '') {{ __('admin.em_info_platform_reply', ['reply' => $replyTo]) }} @endif
                                     @if ($quota !== null) {{ __('admin.em_info_platform_quota', ['limit' => \Illuminate\Support\Number::format($quota['limit'], locale: app()->getLocale())]) }} @endif
-                                @elseif ($k === 'other')
-                                    {{ __('admin.em_info_other') }}
+                                    @if ($quota !== null && $quota['limit'] === 0) {{ __('admin.em_info_platform_invites') }} @endif
                                 @else
-                                    {{ __('admin.em_info_mailbox') }}
+                                    {{ __($k === 'other' ? 'admin.em_info_other' : 'admin.em_info_mailbox') }}
+                                    {{ __('admin.em_info_accounts') }}
                                 @endif
                             </p>
                         </div>
