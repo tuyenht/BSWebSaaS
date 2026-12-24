@@ -83,13 +83,13 @@ trait PutsAiDraftIntoForm
         $done = [];
         $kept = [];
         $parts = is_array($parts) ? $parts : [];
-        foreach ($view === null ? [] : ['title', 'excerpt', 'body'] as $part) {
+        foreach (['title', 'excerpt', 'body'] as $part) {
             $mode = is_array($parts[$part] ?? null) ? ($parts[$part]['mode'] ?? null) : null;
-            if ($mode !== 'replace' && ($mode !== 'append' || $part !== 'body')) {
+            if ($view === null || ($mode !== 'replace' && ($mode !== 'append' || $part !== 'body'))) {
                 continue;
             }
             $put = match ($part) {
-                'title' => $this->putAiLine('title', PlainText::line($view['titles'][Cast::int($parts['title']['at'] ?? 0)] ?? '')),
+                'title' => $this->putAiLine('title', PlainText::line($view['titles'][Cast::int(Cast::arr($parts['title'] ?? [])['at'] ?? 0)] ?? '')),
                 'excerpt' => $this->putAiLine('excerpt', PlainText::lines($view['excerpt'])),
                 'body' => $this->putAiBody(app(EntryProseBody::class)->forStorage(AiPostBody::html($view['rows']))['html'], $mode === 'append'),
             };
@@ -115,10 +115,10 @@ trait PutsAiDraftIntoForm
     public function undoAiInsert(mixed $part): void
     {
         $this->authorizeEditing();
-        $undo = is_string($part) ? ($this->writer['undo'][$part] ?? null) : null;
-        if ($undo === null || ! is_string($part) || $this->writer === null) {
+        if (! is_string($part) || $this->writer === null || ! isset($this->writer['undo'][$part])) {
             return;
         }
+        $undo = $this->writer['undo'][$part];
         $stands = $this->aiPartStands($part);
         unset($this->writer['undo'][$part]);
         if (! $stands) {
@@ -249,16 +249,17 @@ trait PutsAiDraftIntoForm
      */
     private function putAiBody(string $html, bool $under): bool|string|null
     {
-        if ($this->writer === null || EntryProseBody::isBlank($html)) {
+        $writer = $this->writer;
+        if ($writer === null || EntryProseBody::isBlank($html)) {
             return null;
         }
         $marks = $this->aiPartMarks();
         $under = $under && $marks['body'] !== '';
-        $last = $this->writer['undo']['body'] ?? null;
+        $last = $writer['undo']['body'] ?? null;
         if ($last !== null && $last['of'] === md5($html) && $this->aiPartStands('body')) {
             return true;
         }
-        if (! $under && $marks['body'] !== ($this->writer['saw']['body'] ?? '')) {
+        if (! $under && $marks['body'] !== ($writer['saw']['body'] ?? '')) {
             return false;
         }
         $next = $this->prose && $under ? $this->bodyHtml.$html : $html;
@@ -282,7 +283,8 @@ trait PutsAiDraftIntoForm
             $this->placeBlocks([$block], null);
             $this->openBlock = null;
         }
-        $this->writer['undo']['body'] = ['was' => $was, 'put' => $this->aiBodyPrint(), 'of' => md5($html)];
+        $writer['undo']['body'] = ['was' => $was, 'put' => $this->aiBodyPrint(), 'of' => md5($html)];
+        $this->writer = $writer;
         $this->resetErrorBag(['bodyHtml', 'blocks']);
 
         return true;

@@ -1172,6 +1172,29 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $awShot('writing', 'data-aw-state="writing"', AiPostDraftStatus::Writing, 2);
     $awShot('done', 'data-aw-main', AiPostDraftStatus::Done, 3);
     $awShot('fault', 'data-aw-state="fault"', AiPostDraftStatus::Failed, 1);
+    // the post editor with the writer's button, and after its draft went into the form: «Hoàn tác bản AI» at each part
+    $awPost = app(Tenancy::class)->enter(1, function (): string {
+        $entry = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'meta' => []]);
+        $entry->translations()->create(['locale' => 'vi', 'title' => 'Thép nhà xưởng', 'slug' => 'thep-nha-xuong-ai', 'status' => 'draft', 'body' => ['blocks' => []]]);
+
+        return $entry->ulid;
+    });
+    $awShot('done', 'data-aw-main', AiPostDraftStatus::Done, 3);
+    $awEditor = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$awPost.'/edit')->assertOk()->getContent();
+    expect($awEditor)->toContain('id="entry-ai-write"');
+    file_put_contents($dir.'/post-editor-ai-writer.html', $awEditor);
+    $awFilled = app(Tenancy::class)->enter(1, function () use ($owner, $awPost): string {
+        $entry = Entry::query()->where('ulid', $awPost)->firstOrFail();
+        $draft = AiPostDraft::query()->where('user_id', $owner->id)->firstOrFail();
+        $draft->put(['entry_id' => $entry->id]);
+
+        return Livewire::actingAs($owner)->test(App\Modules\Admin\Livewire\Entries\Editor::class, ['ulid' => $awPost])->call('openWriter')
+            ->dispatch('ai-writer-insert', no: 1, draft: ['ulid' => $draft->ulid, 'run' => 1, 'status' => 'done', 'words_charged' => 2220],
+                parts: ['title' => ['mode' => 'replace', 'at' => 0], 'excerpt' => ['mode' => 'replace'], 'body' => ['mode' => 'replace']])->html();
+    });
+    expect($awFilled)->toContain('data-ai-undo="title"', 'data-ai-undo="excerpt"', 'data-ai-undo="body"');
+    file_put_contents($dir.'/post-editor-ai-writer-inserted.html', (string) preg_replace('~<main\b([^>]*)>.*</main>~s', '<main$1>'.str_replace(['\\', '$'], ['\\\\', '\\$'], $awFilled).'</main>', $awEditor, 1));
+    app(Tenancy::class)->enter(1, fn () => Entry::query()->where('ulid', $awPost)->firstOrFail()->forceDelete());
     DB::connection('pgsql_admin')->table('ai_post_drafts')->delete();
     DB::connection('pgsql_admin')->table('site_features')->where('feature_key', 'ai.write_post')->delete();
     app()->forgetScopedInstances();

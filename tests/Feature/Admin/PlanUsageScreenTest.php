@@ -20,6 +20,7 @@ use Dom\Element;
 use Dom\HTMLDocument;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Lang;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
 
@@ -913,6 +914,17 @@ it('reads both screens in a fixed number of queries, whatever the charges and th
     fwrite(STDERR, "\nplan-usage queries (page twice, log, log after a cursor): ".implode(', ', $before)."\n");
     expect($counts())->toBe($before);
     unset($GLOBALS['pusCursor']);
+});
+
+it('names the words of written posts in the list and in the filter, in every language', function (): void {
+    pusEvent(now(), 7, 'write_post');
+    expect(AiUsageLog::KINDS)->toContain('write_post')
+        ->and(pusLog(pusMember(), ['viec' => 'write_post']))->toContain(e(__('admin.pu.kind.write_post')))->not->toContain('admin.pu.kind');
+    foreach (['vi', 'en', 'ja', 'zh'] as $locale) {
+        foreach (AiUsageLog::KINDS as $kind) {
+            expect(Lang::has('admin.pu.kind.'.$kind, $locale, false))->toBeTrue()->and(Lang::has('admin.pu.kind_in.'.$kind, $locale, false))->toBeTrue();
+        }
+    }
 });
 
 it('says the plan still fits only when 30 days take at most four fifths of what it gives a month', function (int $limit, int $spent, ?int $lot, ?string $said): void {

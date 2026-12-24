@@ -6,6 +6,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
+use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Permission;
 
 /*
@@ -93,4 +94,24 @@ it('keeps the post editor within its page weight', function (): void {
         // 5 more with the support desk's channels at the end of «Hướng dẫn»: the heading, the list and one row per channel that is set
         // 7 more with «… đang sửa bài này» (two boxes, head, line, icon and its shared copy; none per person)
         ->and($weight['elements'])->toBeLessThanOrEqual(1544);
+});
+
+it('adds only a button to the post editor where the AI writer is on and not opened', function (): void {
+    $ulid = app(Tenancy::class)->enter(1, fn () => Entry::query()->where('type', 'post')->value('ulid'));
+    $page = function () use ($ulid): array {
+        app()->forgetScopedInstances();
+        $html = (string) $this->actingAs($this->member)->get("http://a.test/admin/content/{$ulid}/edit")->assertOk()->getContent();
+
+        return [adminPageWeight($html), str_contains($html, 'id="entry-ai-write"')];
+    };
+    [$off, $none] = $page();
+    config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key', 'bs-ai.write_post.enabled' => true]);
+    aiWordsPlan(10_000);
+    DB::connection('pgsql_admin')->table('site_features')->upsert([['site_id' => 1, 'feature_key' => 'ai.write_post', 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]], ['site_id', 'feature_key'], ['value', 'updated_at']);
+    [$on, $button] = $page();
+
+    // the button and its icon, and the icon's shared copy; the panel comes at the first press
+    expect([$none, $button])->toBe([false, true])
+        ->and($on['kb'] - $off['kb'])->toBeLessThanOrEqual(2.5)
+        ->and($on['elements'] - $off['elements'])->toBeLessThanOrEqual(10);
 });
