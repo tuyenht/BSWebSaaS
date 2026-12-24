@@ -144,6 +144,9 @@ Mỗi lần gọi đi đúng một đường:
     viết dở vẫn được giữ và trừ, trừ khi khách làm việc khác với bản đó trước khi nó về.
   - Chưa tới lượt thì xếp lại sau khoảng 10 giây, tối đa 30 phút. Bước chết giữa chừng hiện là lỗi, viết tiếp từ mục đầu
     tiên chưa có. Bảy ngày không đổi thì `ai:purge-drafts` xoá.
+  - Hai người cùng website thay phiên nhau từng bước. Hàng đợi dài (quá khoảng 34 phút chưa tới lượt) làm bản đang chờ
+    hiện là lỗi: trước khi mở bán rộng, theo dõi thời gian chờ của `redis-ai:ai` (Horizon báo từ 900 giây) và tăng số
+    worker cùng lúc với số slot toàn nền tảng (`AI_WRITE_POST_PLATFORM`).
   - **Giá**: dàn ý 120 từ AI; mỗi mục bằng số từ viết ra × 6, không quá số đã giữ; tiêu đề và mô tả không tính. Muốn bắt
     đầu viết phải còn đủ từ cho mọi mục chưa viết (`AiPostDrafts::estimate`).
   - **Ai dùng được**: gói có `ai.write_post` (mặc định tắt), người sửa được bài đó; không dùng cho trang và mục Văn bản.

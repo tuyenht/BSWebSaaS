@@ -41,8 +41,9 @@ use Illuminate\Support\Str;
  *    asked again before every step. Stopping and clearing one's own draft are always allowed.
  *  - One draft of a person is written at a time on a website.
  *  - Every change is made in one transaction under two locks, in this order: one per person and website, then
- *    the draft's row. It names the run the person was looking at; when another tab has changed the draft
- *    since, nothing is done and the answer says so. No website or billing row is locked.
+ *    the draft's row. It names the draft and the run the person was looking at; when another tab has changed
+ *    the draft since, or put another in its place, nothing is done and the answer says so. No website or
+ *    billing row is locked.
  *  - What it costs, in AI words: the outline, a flat number; a row, the words written times wordsPerWord(),
  *    at most what was planned; the titles and the excerpt, nothing. Writing starts only when what is left of
  *    the quota covers every row still to write (estimate()). Charged by the job, with the text.
@@ -127,12 +128,13 @@ final readonly class AiPostDrafts
     }
 
     /**
-     * Start a draft: its outline is written first. It takes the place of the post's draft in that language,
-     * whose run the person saw is $run (null: they saw none).
+     * Start a draft: its outline is written first. It takes the place of the post's draft in that language:
+     * $ulid at $run, as the person saw it (both null: they saw none). Any other there, or none any more,
+     * and nothing starts.
      *
      * @return Result
      */
-    public function start(User $user, PostBrief $brief, ?int $entryId, ?int $run = null): array
+    public function start(User $user, PostBrief $brief, ?int $entryId, ?string $ulid = null, ?int $run = null): array
     {
         $why = $this->refusal($user, $entryId);
         if ($why !== null) {
@@ -143,9 +145,9 @@ final readonly class AiPostDrafts
             return self::refuse(self::sentence('refused'), problem: $problem);
         }
 
-        return $this->alone($user, function () use ($user, $brief, $entryId, $run): array {
+        return $this->alone($user, function () use ($user, $brief, $entryId, $ulid, $run): array {
             $draft = $this->find($user, $entryId, $brief->language, lock: true);
-            if ($draft?->run !== $run) {
+            if ($draft?->ulid !== $ulid || $draft?->run !== $run) {
                 return $this->changed($draft);
             }
             if ($draft?->isBusy() === true || $this->writesAnother($user, $draft)) {

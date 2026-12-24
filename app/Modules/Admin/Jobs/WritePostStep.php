@@ -9,6 +9,7 @@ use App\Modules\Admin\Support\Ai\AiPostDrafts;
 use App\Modules\Admin\Support\Ai\AiPostDraftStatus;
 use App\Modules\Admin\Support\Ai\AiWordQuota;
 use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiReserve;
 use App\Modules\Shared\Ai\AiSlot;
@@ -42,6 +43,8 @@ use Throwable;
  *    the draft as being written; the AI call, with no transaction open; and a last one that locks the draft,
  *    charges and stores the text together. Then the slot goes, and the next step is queued behind whatever
  *    other websites have waiting, so the websites take turns.
+ *  - The people of one website take turns too, step by step: while another draft of it waits, the next step
+ *    is queued TURN_SECONDS later, longer than a step is put back for, so the one that waits finds the slot.
  *  - The order of locks: the slot, then the draft's row, then the month's row of the word book (settle). The
  *    words are held before the draft's row is locked, never under it.
  *  - A text is kept and charged while its run stands, or when the only thing since is the person's «stop»:
@@ -65,6 +68,12 @@ final class WritePostStep implements ShouldQueue
     /** How long a step may be put back before it gives up. */
     public const int WAIT_SECONDS = 1800;
 
+    /** The least and the most seconds a step is put back for. */
+    private const array PUT_BACK_SECONDS = [8, 13];
+
+    /** How long a next step leaves the slot to another draft of the website: over the most of PUT_BACK_SECONDS, and the queue's own few seconds. */
+    private const int TURN_SECONDS = 20;
+
     public int $tries = 1;
 
     /** Longer than a slot lasts (AiGateway::lockSeconds), shorter than the connection's retry_after. */
@@ -85,10 +94,10 @@ final class WritePostStep implements ShouldQueue
         $this->afterCommit();
     }
 
-    /** Queue the step $draft stands at, once the caller's transaction commits. */
-    public static function send(AiPostDraft $draft): void
+    /** Queue the step $draft stands at, once the caller's transaction commits; no worker takes it for $delay seconds. */
+    public static function send(AiPostDraft $draft, ?int $delay = null): void
     {
-        self::dispatch($draft->site_id, $draft->id, $draft->run, $draft->step, CarbonImmutable::now()->getTimestamp());
+        self::dispatch($draft->site_id, $draft->id, $draft->run, $draft->step, CarbonImmutable::now()->getTimestamp())->delay($delay);
     }
 
     public function handle(Tenancy $tenancy, AiGateway $ai, AiWordQuota $quota, AiPostDrafts $drafts): void
@@ -146,6 +155,9 @@ final class WritePostStep implements ShouldQueue
      */
     private function prepare(AiGateway $ai, AiWordQuota $quota, AiPostDrafts $drafts): array|string|null
     {
+        // a right taken away stops the next step, also in a worker that lives on: the platform roles it
+        // remembers are forgotten here, and the person is read anew below, with no role loaded yet
+        app(PlatformAccess::class)->forgetMemo();
         $draft = AiPostDraft::query()->whereKey($this->draftId)->first();
         if ($draft === null || ! $this->isCurrent($draft)) {
             return null;
@@ -320,8 +332,17 @@ final class WritePostStep implements ShouldQueue
     {
         $draft = AiPostDraft::query()->whereKey($this->draftId)->first();
         if ($draft !== null && $draft->run === $this->run && $draft->status === AiPostDraftStatus::Queued) {
-            self::send($draft);
+            self::send($draft, $this->othersWait() ? self::TURN_SECONDS : null);
         }
+    }
+
+    /** Whether another draft of the website waits for its turn; one whose step died does not. */
+    private function othersWait(): bool
+    {
+        return AiPostDraft::query()->whereKeyNot($this->draftId)
+            ->whereIn('status', [AiPostDraftStatus::OutlineQueued, AiPostDraftStatus::Queued])
+            ->get(['id', 'status', 'step_started_at'])
+            ->contains(static fn (AiPostDraft $other): bool => ! $other->isStalled());
     }
 
     /** Record a call whose text is not kept: its cost, nothing charged, one more toward the pause. */
@@ -371,7 +392,7 @@ final class WritePostStep implements ShouldQueue
             return;
         }
         // a new job rather than release(): a release would count as the one try this job has
-        self::dispatch($this->siteId, $this->draftId, $this->run, $this->step, $this->since)->delay(random_int(8, 13));
+        self::dispatch($this->siteId, $this->draftId, $this->run, $this->step, $this->since)->delay(random_int(...self::PUT_BACK_SECONDS));
     }
 
     private function locked(): ?AiPostDraft

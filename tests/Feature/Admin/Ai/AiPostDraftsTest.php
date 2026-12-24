@@ -9,6 +9,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiSlot;
 use App\Modules\Shared\Ai\AiTask;
@@ -40,6 +41,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\RateLimiter;
 
 /*
  * Posts AI writes in the background (AiPostDrafts, WritePostStep, ai_post_drafts): one step per job, each
@@ -204,6 +206,48 @@ function apdPost(int $site = 1): int
     return app(Tenancy::class)->enter($site, fn (): int => Entry::query()->create(['type' => 'post', 'status' => 'draft', 'meta' => []])->id);
 }
 
+/** $user writes the outlined draft $draft from its first row; nothing runs yet. */
+function apdWrite(User $user, array $draft): void
+{
+    expect(apdOn(fn (AiPostDrafts $d): array => $d->write($user, $draft['ulid'], $draft['run']))['ok'])->toBeTrue();
+}
+
+/**
+ * A draft of $user as it stands in the table, whatever led there.
+ *
+ * @param  array<string, mixed>  $with
+ */
+function apdPut(User $user, array $with, int $site = 1): void
+{
+    app(Tenancy::class)->enter($site, fn () => (new AiPostDraft(['ulid' => (string) Str::ulid(), 'site_id' => $site, 'user_id' => $user->id, 'entry_id' => null, 'locale' => 'vi']))
+        ->put(['status' => 'done', 'step' => 'finish', 'brief' => apdBrief()->toStorage(), ...$with]));
+}
+
+/** Expired drafts of $user on website $site, each in a language of its own; stored as rows, past the model. */
+function apdExpired(User $user, int $count, int $site = 1): void
+{
+    DB::connection('pgsql_admin')->table('ai_post_drafts')->insert(array_map(fn (int $i): array => [
+        'ulid' => (string) Str::ulid(), 'site_id' => $site, 'user_id' => $user->id, 'locale' => 'x'.$i,
+        'status' => 'done', 'step' => 'finish', 'brief' => '{}', 'expires_at' => now()->subDay(),
+    ], range(1, $count)));
+}
+
+/** Words the customer bought that run out in $seconds seconds, with the paid order a lot stands on. */
+function apdLot(int $words, int $seconds): void
+{
+    $admin = DB::connection('pgsql_admin');
+    $item = $admin->table('billing_items')->insertGetId(['code' => 'apd.words', 'kind' => 'ai_pack', 'recurrence' => 'once', 'scope' => 'account', 'book' => 'words', 'units' => $words, 'valid_months' => 12]);
+    $order = $admin->transaction(function () use ($admin, $item): int {
+        $id = $admin->table('billing_checkouts')->insertGetId(['ulid' => (string) Str::ulid(), 'code' => 'APDWORDS01', 'tenant_id' => 1, 'site_id' => null, 'purpose' => 'topup',
+            'net_vnd' => 100_000, 'vat_vnd' => 0, 'amount_vnd' => 100_000, 'pricing_version' => 1, 'status' => 'open', 'gateway' => 'self', 'expires_at' => now()->addDays(3)]);
+        $admin->table('billing_checkout_lines')->insert(['checkout_id' => $id, 'item_id' => $item, 'label' => 'Gói AI', 'quantity' => 1, 'unit_price_vnd' => 100_000, 'net_vnd' => 100_000, 'tax_code' => 'none', 'vat_rate_bp' => 0]);
+
+        return $id;
+    });
+    $admin->table('ai_credit_lots')->insert(['ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'checkout_id' => $order, 'book' => 'words', 'units_total' => $words, 'units_left' => $words,
+        'expires_at' => now('UTC')->addSeconds($seconds)->format('Y-m-d H:i:s.uP'), 'created_at' => now('UTC')->subDay()->format('Y-m-d H:i:s.uP')]);
+}
+
 beforeEach(function (): void {
     truncateRbac();
     seedTenancy();
@@ -295,7 +339,7 @@ it('refuses a second draft while one is written, and starts over once it rests',
     apdWork();
     $seen = apdView($this->user);
     expect(apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief('Khác'), null))['message'])->toBe(__('entries.write_ai.err_changed'))
-        ->and(apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief('Khác'), null, $seen['run']))['draft'])->toMatchArray(['status' => 'outline_queued', 'rows' => [], 'words_charged' => 0])
+        ->and(apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief('Khác'), null, $seen['ulid'], $seen['run']))['draft'])->toMatchArray(['status' => 'outline_queued', 'rows' => [], 'words_charged' => 0])
         ->and(DB::connection('pgsql_admin')->table('ai_post_drafts')->count())->toBe(1);
 });
 
@@ -463,6 +507,173 @@ it('asks again before every step who may and whether the website has it', functi
         ->and(apdOn(fn (AiPostDrafts $d): array => $d->resume($this->user->fresh(), $draft['ulid'], apdRow()->run)))->toMatchArray(['ok' => false, 'message' => __('entries.write_ai.err_'.$code)]);
 })->with([['feature', 'plan'], ['service', 'off'], ['role', 'right'], ['trash', 'right'], ['suspended', 'site']]);
 
+it('refuses the next step to a person whose platform role was taken away, in a worker that lives on', function (): void {
+    $operator = User::factory()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
+    app(TeamContext::class)->forget();
+    $draft = apdOutlined($operator);
+    apdWrite($operator, $draft);
+    apdWork(1);
+    DB::connection('pgsql_admin')->table('model_has_roles')->where('model_id', $operator->id)->delete();
+    apdWork();
+
+    expect($this->writer->asked)->toBe(['outline', 'row 1'])
+        ->and(apdRow())->status->toBe('failed')->error_code->toBe('right')
+        ->and(apdEvents())->toBe(['ok 120', 'ok 180'])->and(apdUsed())->toBe(300);
+});
+
+it('starts over no draft but the one the person saw', function (): void {
+    $seen = apdOutlined($this->user);
+    expect(apdOn(fn (AiPostDrafts $d): array => $d->discard($this->user, $seen['ulid'], $seen['run']))['ok'])->toBeTrue();
+    $start = fn (string $topic, ?array $saw): array => apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief($topic), null, $saw['ulid'] ?? null, $saw['run'] ?? null));
+    // cleared in another tab, with nothing in its place
+    expect($start('Của thẻ cũ', $seen))->toMatchArray(['ok' => false, 'message' => __('entries.write_ai.err_gone'), 'draft' => null])->and(apdRow())->toBeNull();
+
+    $other = apdOutlined($this->user);
+    $before = apdRow();
+    expect($other['run'])->toBe($seen['run'])->and($other['ulid'])->not->toBe($seen['ulid'])
+        ->and($start('Của thẻ cũ', $seen))->toMatchArray(['ok' => false, 'message' => __('entries.write_ai.err_changed'), 'draft' => $other])
+        ->and($start('Của thẻ cũ', null)['ok'])->toBeFalse()
+        ->and(apdRow())->toEqual($before)->and(apdWork())->toBe(0)
+        ->and($start('Mới', $other)['ok'])->toBeTrue();
+});
+
+it('lets another draft of the website that waits go first, and no other', function (?string $status, int $since, int $site, bool $waits): void {
+    $draft = apdOutlined($this->user);
+    if ($status !== null) {
+        apdPut(apdMember($site), ['status' => $status, 'step' => $status === 'queued' ? 'row:1' : 'outline', 'step_started_at' => now()->subSeconds($since)], $site);
+    }
+    apdWrite($this->user, $draft);
+    expect(Queue::pushed(WritePostStep::class)->last()->delay)->toBeNull();
+    apdWork(1);
+    $next = Queue::pushed(WritePostStep::class)->last();
+
+    // the longest wait of a step put back is 13 seconds
+    expect($next->step)->toBe('row:2')->and($waits ? $next->delay > 13 : $next->delay === null)->toBeTrue();
+})->with([
+    'a row waits' => ['queued', 60, 1, true],
+    'an outline waits' => ['outline_queued', 60, 1, true],
+    'none' => [null, 0, 1, false],
+    'one rests' => ['outlined', 60, 1, false],
+    'one died waiting' => ['queued', 3600, 1, false],
+    'one of another website' => ['queued', 60, 2, false],
+]);
+
+it('asks nothing while the website is paused after repeated failures', function (): void {
+    $draft = apdOutlined($this->user);
+    apdWrite($this->user, $draft);
+    $ai = app(AiGateway::class);
+    for ($i = 0; $i < 5; $i++) {
+        $ai->failed(AiTask::WritePost, 1);
+    }
+    apdWork();
+    $view = apdView($this->user);
+    expect($view)->toMatchArray(['status' => 'failed', 'message' => __('entries.write_ai.err_paused')])
+        ->and($this->writer->asked)->toBe(['outline'])->and(apdEvents())->toBe(['ok 120']);
+
+    $ai->clearPause(AiTask::WritePost, 1);
+    apdWrite($this->user, $view);
+    apdWork();
+    expect(apdView($this->user)['status'])->toBe('done');
+});
+
+it('puts a step back while another part of the customer holds the words, and writes it once they are free', function (): void {
+    aiWordsPlan(660);
+    $draft = apdOutlined($this->user);
+    apdWrite($this->user, $draft);
+    $holds = DB::connection('pgsql_admin')->table('ai_usage_holds');
+    $holds->insert(['ulid' => (string) Str::ulid(), 'site_id' => 2, 'period' => now('Asia/Ho_Chi_Minh')->startOfMonth()->toDateString(), 'book' => 'words', 'units' => 500, 'expires_at' => now()->addMinutes(5)]);
+    apdWork(1);
+    expect(apdView($this->user))->toMatchArray(['status' => 'queued', 'message' => ''])
+        ->and(Queue::pushed(WritePostStep::class)->last()->delay)->toBeGreaterThanOrEqual(8)->toBeLessThanOrEqual(13)
+        ->and($this->writer->asked)->toBe(['outline'])->and(apdEvents())->toBe(['ok 120']);
+
+    DB::connection('pgsql_admin')->table('ai_usage_holds')->delete();
+    apdWork();
+    expect(apdView($this->user)['status'])->toBe('done')->and(apdUsed())->toBe(660);
+});
+
+it('stops for the quota when the words left run out before a step could end', function (): void {
+    aiWordsPlan(120);
+    try {
+        $draft = apdOutlined($this->user);
+        apdLot(540, AiGateway::holdSeconds(AiTask::WritePost) - 60);
+        apdWrite($this->user, $draft);
+        apdWork();
+        expect(apdView($this->user))->toMatchArray(['status' => 'stopped', 'message' => __('entries.write_ai.err_quota'), 'words_charged' => 120])
+            ->and($this->writer->asked)->toBe(['outline'])->and(apdUsed())->toBe(120);
+    } finally {
+        resetAiLedger();
+        DB::connection('pgsql_admin')->statement('truncate billing_checkouts, billing_items restart identity cascade');
+    }
+});
+
+it('keeps and charges no text whose words are no longer held when it lands', function (): void {
+    $draft = apdOutlined($this->user);
+    apdWrite($this->user, $draft);
+    $this->writer->during = fn (): int => DB::connection('pgsql_admin')->table('ai_usage_holds')->update(['expires_at' => now()->subSecond()]);
+    apdWork();
+    $view = apdView($this->user);
+
+    expect($view)->toMatchArray(['status' => 'failed', 'message' => __('entries.write_ai.err_expired'), 'words_charged' => 120])
+        ->and(array_column($view['rows'], 'written'))->toBe([false, false, false])
+        ->and($this->writer->asked)->toBe(['outline', 'row 1'])
+        ->and(apdEvents())->toBe(['ok 120', 'skipped 0 expired'])->and(apdUsed())->toBe(120);
+});
+
+it('records no call when the writer made none', function (PostWriterFailure $failure, string $code): void {
+    $draft = apdOutlined($this->user);
+    apdWrite($this->user, $draft);
+    $this->writer->during = fn () => throw new PostWriterException($failure);
+    apdWork();
+
+    expect(apdView($this->user))->toMatchArray(['status' => 'failed', 'message' => __('entries.write_ai.err_'.$code), 'words_charged' => 120])
+        ->and(apdEvents())->toBe(['ok 120'])->and(apdUsed())->toBe(120)
+        ->and(RateLimiter::attempts('ai-write_post-fail:1'))->toBe(0)
+        ->and(DB::connection('pgsql_admin')->table('ai_usage_holds')->count())->toBe(0);
+})->with([[PostWriterFailure::Off, 'off'], [PostWriterFailure::Refused, 'refused']]);
+
+it('stops a row being written anew: nothing is written while it waits, and what was running still lands', function (): void {
+    $draft = apdOutlined($this->user);
+    apdWrite($this->user, $draft);
+    apdWork();
+    $before = apdRow()->sections;
+    $again = fn (): array => apdOn(fn (AiPostDrafts $d): array => $d->rewriteRow($this->user, $draft['ulid'], apdRow()->run, 1));
+    $stop = fn (): array => apdOn(fn (AiPostDrafts $d): array => $d->stop($this->user, $draft['ulid'], apdRow()->run));
+
+    expect($again()['draft']['status'])->toBe('queued')->and($stop()['draft']['status'])->toBe('done');
+    apdWork();
+    expect($this->writer->asked)->toBe(['outline', 'row 1', 'row 2', 'row 0', 'finish'])
+        ->and(apdRow()->sections)->toBe($before)->and(apdUsed())->toBe(660);
+
+    $this->writer->times = 2;
+    $this->writer->during = function () use ($stop): void {
+        expect($stop()['draft']['status'])->toBe('stopped');
+    };
+    $again();
+    apdWork();
+    $view = apdView($this->user);
+    expect($view)->toMatchArray(['status' => 'done', 'message' => '', 'words_charged' => 660 + 180])
+        ->and(substr_count($view['rows'][1]['blocks'][0]['text'], 'chữ1'))->toBe(60)
+        ->and(apdUsed())->toBe(660 + 180);
+});
+
+it('shows a draft that waited longer than a step is put back for as one to continue', function (): void {
+    $draft = apdOutlined($this->user);
+    apdWrite($this->user, $draft);
+    $longest = WritePostStep::WAIT_SECONDS + AiGateway::lockSeconds(AiTask::WritePost);
+    DB::connection('pgsql_admin')->table('ai_post_drafts')->update(['step_started_at' => now()->subSeconds($longest - 5)]);
+    expect(apdView($this->user)['status'])->toBe('queued');
+    $this->travel(10)->seconds();
+    $view = apdView($this->user);
+    expect($view)->toMatchArray(['status' => 'failed', 'message' => __('entries.write_ai.err_fault')]);
+
+    apdWrite($this->user, $view);
+    apdWork();
+    expect(apdView($this->user)['status'])->toBe('done')
+        ->and($this->writer->asked)->toBe(['outline', 'row 1', 'row 2', 'row 0', 'finish'])->and(apdUsed())->toBe(660);
+});
+
 it('refuses to start without the plan, the right, or for a page and a legal document', function (): void {
     $start = fn (User $user, ?int $entry = null): string => apdOn(fn (AiPostDrafts $d): array => $d->start($user, apdBrief(), $entry))['message'];
     $page = app(Tenancy::class)->enter(1, fn (): int => Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => []])->id);
@@ -549,7 +760,7 @@ it('answers a draft stored in an older shape as one to start again', function ()
     DB::connection('pgsql_admin')->table('ai_post_drafts')->update(['outline' => json_encode(['items' => []])]);
     expect(apdView($this->user))->toMatchArray(['status' => 'failed', 'message' => __('entries.write_ai.err_unreadable'), 'rows' => []])
         ->and(apdOn(fn (AiPostDrafts $d): array => $d->write($this->user, $draft['ulid'], $draft['run']))['message'])->toBe(__('entries.write_ai.err_unreadable'))
-        ->and(apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief(), null, $draft['run']))['ok'])->toBeTrue();
+        ->and(apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief(), null, $draft['ulid'], $draft['run']))['ok'])->toBeTrue();
     DB::connection('pgsql_admin')->table('ai_post_drafts')->update(['brief' => json_encode(['old' => 1])]);
     apdWork();
     expect(apdRow())->status->toBe('failed')->error_code->toBe('unreadable');
@@ -575,6 +786,27 @@ it('deletes a draft seven days after its last change, and with its person or its
         $admin->table($table)->where('id', $id)->delete();
         expect(apdRow())->toBeNull($table);
     }
+});
+
+it('deletes every expired draft of a website, however many, and no other', function (): void {
+    apdExpired($this->user, 401);
+    apdPut($this->user, []);
+    $this->artisan('ai:purge-drafts')->expectsOutputToContain('Purged 401 AI post draft(s), 0 site(s) failed')->assertSuccessful();
+    expect(DB::connection('pgsql_admin')->table('ai_post_drafts')->pluck('locale')->all())->toBe(['vi']);
+});
+
+it('goes on past a website whose drafts cannot be deleted, and says so', function (): void {
+    apdExpired($this->user, 1);
+    apdExpired($this->user, 2, 2);
+    $admin = DB::connection('pgsql_admin');
+    $admin->statement("create function apd_kept() returns trigger language plpgsql as 'begin raise exception ''kept''; end'");
+    try {
+        $admin->statement('create trigger apd_kept before delete on ai_post_drafts for each row when (old.site_id = 1) execute function apd_kept()');
+        $this->artisan('ai:purge-drafts')->expectsOutputToContain('Purged 2 AI post draft(s), 1 site(s) failed')->assertFailed();
+    } finally {
+        $admin->statement('drop function apd_kept() cascade');
+    }
+    expect($admin->table('ai_post_drafts')->pluck('site_id')->all())->toBe([1]);
 });
 
 it('waits longer for a job than a job may run, and lets a job run longer than its slot lasts', function (): void {

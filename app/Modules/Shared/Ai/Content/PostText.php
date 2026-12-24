@@ -56,6 +56,9 @@ final class PostText
     /** Endings of files, abbreviations and units that no website's name has. */
     private const string NO_ADDRESS = 'jsx?|tsx?|css|php|json|xml|html?|pdf|docx?|xlsx?|pptx?|csv|txt|jpe?g|png|gif|svg|webp|mp[34]|rar|dwg|dxf|stp|stl|psd|cpp|sql|hcm|tnhh|cki{1,2}|cp|kd|min';
 
+    /** The endings, in small letters, that make an ideographic full stop before them the dot of a website's name (dotted()). */
+    private const string DOTTED_ENDINGS = 'com|vn|net|org|info|biz|io|co|shop|store|online|site|app|dev|xyz|top|me|ly|ru|cn|jp|link|click';
+
     private const string HTML = '~<[a-z!/?]|&(?:#\d{2,7}|#x[0-9a-f]{2,6}|[a-z]{2,8}\d{0,2});~i';
 
     /** Marks a Markdown reader would act on: emphasis, code, headings, quotes, bullets, rules, tables, links. */
@@ -125,12 +128,13 @@ final class PostText
 
     /**
      * A text with the dots of a website's name written «.», character for character: a browser reads the
-     * full-width and ideographic ones as that. The ideographic ones also end a sentence, so they are one only
-     * between two plain letters or digits.
+     * full-width and ideographic ones as that. The ideographic ones also end a sentence, and a name may open
+     * the next one («iOS。Android/Windows»): they are a dot only behind a plain letter or digit and right
+     * before one of DOTTED_ENDINGS. A website of any other ending written with one is not found.
      */
     public static function dotted(string $text): string
     {
-        return preg_replace('/(?<=[\p{L}\d])\x{FF0E}(?=[\p{L}\d])|(?<=[a-z\d])[\x{3002}\x{FF61}](?=[a-z\d])/iu', '.', $text) ?? $text;
+        return preg_replace('/(?<=[\p{L}\d])\x{FF0E}(?=[\p{L}\d])|(?<=[A-Za-z\d])[\x{3002}\x{FF61}](?=(?:'.self::DOTTED_ENDINGS.')(?![\p{L}\d\-]))/u', '.', $text) ?? $text;
     }
 
     /** Whether a text holds a web address that $given does not, or an address of any other kind. */
