@@ -15,6 +15,7 @@ use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Shared\Contracts\EdgeCache;
 use App\Modules\Shared\Support\EdgePurgeAnswer;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Shared\Support\SiteSearchWords;
 use App\Modules\Storefront\EdgeCache\EdgeCachePurges;
 use App\Modules\Storefront\EdgeCache\EdgePurgeLine;
@@ -458,6 +459,16 @@ function postLivewire(string $url, string $snapshot, string $method, array $para
     return test()->call('POST', $url, server: ['CONTENT_TYPE' => 'application/json', 'HTTP_X_LIVEWIRE' => '1'], content: (string) json_encode([
         'components' => [['snapshot' => $snapshot, 'updates' => [], 'calls' => [['method' => $method, 'params' => $params, 'metadata' => []]]]],
     ]));
+}
+
+/**
+ * Fills the shared copy of the platform's name and support channels, as an earlier request would have
+ * (every test starts with an empty cache), and forgets what this process remembers of it.
+ */
+function warmPlatformBrand(): void
+{
+    app(PlatformBrand::class)->name();
+    app()->forgetInstance(PlatformBrand::class);
 }
 
 /**

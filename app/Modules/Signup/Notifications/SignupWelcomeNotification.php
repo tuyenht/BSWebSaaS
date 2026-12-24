@@ -6,7 +6,7 @@ namespace App\Modules\Signup\Notifications;
 
 use App\Modules\Admin\Errors\SupportChannels;
 use App\Modules\Admin\Notifications\Concerns\PlatformOutboxMail;
-use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Signup\Support\MailSafeText;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
@@ -61,7 +61,7 @@ final class SignupWelcomeNotification extends Notification implements ShouldBeEn
             : 'signup.welcome_mail.footer_help';
 
         return (new MailMessage)
-            ->subject(__('signup.welcome_mail.subject', ['brand' => Cast::string(config('admin.brand.name'))]))
+            ->subject(__('signup.welcome_mail.subject', ['brand' => app(PlatformBrand::class)->name()]))
             ->greeting($name === null ? __('signup.code_mail.greeting_plain') : __('signup.code_mail.greeting', ['name' => $name]))
             ->line(__('signup.welcome_mail.account'))
             ->line(__('signup.welcome_mail.website_follows'))

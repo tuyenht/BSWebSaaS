@@ -37,6 +37,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ConcurrencyError;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -1252,7 +1253,7 @@ final class Index extends Component
         // The plan first, then the permission (as the design orders them): either card, and nothing below is read.
         if (! $this->entitled()) {
             return view('admin::livewire.catalog.plan', [
-                'supportMail' => Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address')),
+                'supportMail' => app(PlatformBrand::class)->supportEmail(),
                 'offer' => app(PlanOffer::class)->for('catalog', __('catalog.title')),
             ]);
         }
