@@ -17,7 +17,7 @@ use App\Modules\Shared\Billing\CheckoutLine;
  *    bill, a custom plan's feature lines together; for an order of services, the line of its item. The benefit
  *    naming the item wins over the one for every plan, which never reaches a service.
  *  - A percent is of the net of what it reaches, rounded half up, once. An amount is taken once, whatever the
- *    quantity, and stops at the highest percent an amount may reach (amountCeilingBp), rounded down.
+ *    quantity, and stops at the highest percent an amount may reach (ceilingBp), rounded down.
  *  - A plan's price never goes below $floorVnd, what the AI it includes costs over the time paid for: the
  *    discount is lowered to it.
  *  - The discount of a custom plan is shared over its lines by their net amounts, to the đồng
@@ -26,11 +26,12 @@ use App\Modules\Shared\Billing\CheckoutLine;
 final class PromotionPricing
 {
     /**
-     * The highest percent (basis points) an amount may take off: `billing.promotions.ceiling_bp` when a person
-     * approved the promotion; never more than `approval_over_bp` either when nobody did, so a ceiling raised
-     * later does not widen what no second person has seen. A number missing in the config reads as 0: nothing.
+     * The highest percent (basis points) a promotion's amount may take off, and its percent too when nobody
+     * approved it (a person who did saw the percent): `billing.promotions.ceiling_bp` when a person approved
+     * the promotion; never more than `approval_over_bp` either when nobody did, so a ceiling raised later does
+     * not widen what no second person has seen. A number missing in the config reads as 0: nothing.
      */
-    public static function amountCeilingBp(bool $decided, int $ceilingBp, int $approvalOverBp): int
+    public static function ceilingBp(bool $decided, int $ceilingBp, int $approvalOverBp): int
     {
         return max(0, min(10_000, $decided ? $ceilingBp : min($ceilingBp, $approvalOverBp)));
     }
@@ -40,8 +41,9 @@ final class PromotionPricing
      * nothing is left to give above the floor).
      *
      * @param  array{id: int, code: string}|null  $plan  the plan bought, null for an order of services
+     * @param  int  $ceiling  ceilingBp() for this promotion
      */
-    public static function apply(PromotionOffer $offer, Quote $quote, ?array $plan, int $floorVnd, int $amountCeilingBp): ?PromotionPrice
+    public static function apply(PromotionOffer $offer, Quote $quote, ?array $plan, int $floorVnd, int $ceiling): ?PromotionPrice
     {
         $benefits = [];
         $everyPlan = null;
@@ -67,9 +69,10 @@ final class PromotionPricing
                 continue;
             }
             $net = array_sum($nets);
-            $discount = $benefit['percent_bp'] !== null
-                ? intdiv($net * $benefit['percent_bp'] + 5_000, 10_000)
-                : min($benefit['amount_vnd'] ?? 0, intdiv($net * $amountCeilingBp, 10_000));
+            $discount = $benefit['percent_bp'] !== null ? intdiv($net * $benefit['percent_bp'] + 5_000, 10_000) : $benefit['amount_vnd'] ?? 0;
+            if ($benefit['percent_bp'] === null || ! $offer->decided) {
+                $discount = min($discount, intdiv($net * $ceiling, 10_000)); // rounded down: not half a đồng above it
+            }
             $discount = max(0, min($discount, $plan === null ? $net : $net - $floorVnd));
             if ($discount === 0) {
                 continue;

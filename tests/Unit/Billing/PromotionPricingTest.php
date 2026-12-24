@@ -28,14 +28,14 @@ function ppQuote(QuoteLine ...$lines): Quote
 }
 
 /** @param array<int|string, array{0: string, 1: int}> $benefits item id ('' for every plan) => percent or amount */
-function ppOffer(array $benefits, string $name = 'Chào hè'): PromotionOffer
+function ppOffer(array $benefits, string $name = 'Chào hè', bool $decided = true): PromotionOffer
 {
     $list = [];
     foreach ($benefits as $item => [$kind, $n]) {
         $list[] = ['item' => $item === '' ? null : (int) $item, 'percent_bp' => $kind === 'percent' ? $n : null, 'amount_vnd' => $kind === 'amount' ? $n : null];
     }
 
-    return new PromotionOffer(1, 2, $name, 'HE2027', '2026-12-01T00:00:00.000000+00:00', null, true, $list);
+    return new PromotionOffer(1, 2, $name, 'HE2027', '2026-12-01T00:00:00.000000+00:00', null, $decided, $list);
 }
 
 const PP_PLAN = ['id' => 1, 'code' => 'plan.biz'];
@@ -100,14 +100,29 @@ it('takes an amount once whatever the quantity, and stops it at the ceiling, rou
 });
 
 it('stops an amount at the ceiling when a person approved it, and also at the approval threshold when nobody did', function (): void {
-    expect(PromotionPricing::amountCeilingBp(true, 8_000, 5_000))->toBe(8_000)
-        ->and(PromotionPricing::amountCeilingBp(false, 8_000, 5_000))->toBe(5_000)
-        ->and(PromotionPricing::amountCeilingBp(false, 3_000, 5_000))->toBe(3_000)
-        ->and(PromotionPricing::amountCeilingBp(true, 3_000, 5_000))->toBe(3_000)
+    expect(PromotionPricing::ceilingBp(true, 8_000, 5_000))->toBe(8_000)
+        ->and(PromotionPricing::ceilingBp(false, 8_000, 5_000))->toBe(5_000)
+        ->and(PromotionPricing::ceilingBp(false, 3_000, 5_000))->toBe(3_000)
+        ->and(PromotionPricing::ceilingBp(true, 3_000, 5_000))->toBe(3_000)
         // a number missing in the config reads as 0: nothing is given
-        ->and(PromotionPricing::amountCeilingBp(true, 0, 5_000))->toBe(0)
-        ->and(PromotionPricing::amountCeilingBp(false, 8_000, 0))->toBe(0)
-        ->and(PromotionPricing::amountCeilingBp(true, 20_000, 0))->toBe(10_000);
+        ->and(PromotionPricing::ceilingBp(true, 0, 5_000))->toBe(0)
+        ->and(PromotionPricing::ceilingBp(false, 8_000, 0))->toBe(0)
+        ->and(PromotionPricing::ceilingBp(true, 20_000, 0))->toBe(10_000);
+});
+
+it('keeps a percent nobody approved to the ceiling on an odd net, and rounds an approved one half up', function (): void {
+    $off = fn (int $percent, bool $decided, int $ceiling = 5_000): ?int => PromotionPricing::apply(
+        ppOffer(['' => ['percent', $percent]], decided: $decided), ppQuote(ppLine(1, 299_001)), PP_PLAN, 0, $ceiling,
+    )?->discountVnd;
+
+    expect($off(5_000, false))->toBe(149_500)                                                          // half of 299 001 is 149 500.5
+        ->and($off(5_000, true))->toBe(149_501)
+        ->and($off(1_500, false))->toBe(44_850)                                                        // 44 850.15, under the ceiling
+        ->and($off(2_500, false))->toBe(74_750)                                                        // 74 750.25
+        ->and($off(3_500, false))->toBe(104_650)                                                       // 104 650.35
+        ->and($off(4_999, false))->toBe(149_471)                                                       // 149 470.5999 goes up, still under the ceiling
+        ->and($off(5_000, false, 3_000))->toBe(89_700)                                                 // a threshold lowered later holds too
+        ->and($off(5_000, false, 0))->toBeNull();
 });
 
 it('shares a custom plan\'s discount over its features by their net, adding up to the đồng', function (): void {

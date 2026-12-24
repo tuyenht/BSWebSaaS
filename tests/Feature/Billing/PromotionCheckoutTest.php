@@ -2,6 +2,7 @@
 
 use App\Modules\Billing\Actions\AddPromotionAccounts;
 use App\Modules\Billing\Actions\CancelCheckout;
+use App\Modules\Billing\Actions\ChangeSitePlan;
 use App\Modules\Billing\Actions\ConfirmPayment;
 use App\Modules\Billing\Actions\DecidePromotion;
 use App\Modules\Billing\Actions\ExpireBilling;
@@ -288,6 +289,26 @@ it('renews a ready plan at its full price', function (): void {
     app(ConfirmPayment::class)->handle(pcoStaff(), $opened->ulid, $opened->amountVnd, 'FTPCO2', now());
 
     expect(pcoRenewal((int) pcoCheckout($opened->ulid)->subscription_id)->net_vnd)->toBe(299_000);
+});
+
+it('counts the credit of a plan bought with a promotion from its full price, a gain never above what the promotion gave', function (): void {
+    $promotion = pcoPromotion(benefits: [['item' => 'plan.biz', 'percent_bp' => 5_000]]);
+    $staff = pcoStaff();
+    $first = pcoPlan(cycle: 'yearly');
+    expect($first->amountVnd)->toBe(1_644_500)                                                         // 2 990 000 less half, and its tax
+        ->and(app(ConfirmPayment::class)->handle($staff, $first->ulid, $first->amountVnd, 'FTPCO3', now())->result)->toBe(ConfirmedPayment::APPLIED);
+
+    $change = app(ChangeSitePlan::class)->plan($staff, PCO_SITE, 'plan.ind', PCO_RETURN);
+    $order = pcoCheckout($change->ulid);
+    $snapshot = json_decode($order->composition, true);
+    ['left' => $left, 'total' => $total] = $snapshot['days'];
+    // at the full prices: the old plan until the change, the new one for the days left
+    $worth = (int) round((2_990_000 * ($total - $left) + 4_990_000 * $left) / $total);
+
+    expect($snapshot['from']['net_vnd'])->toBe(2_990_000)
+        ->and($snapshot['credit_vnd'])->toBeGreaterThan(1_495_000)
+        ->and($worth - (pcoCheckout($first->ulid)->net_vnd + $order->net_vnd))->toBe(1_495_000)
+        ->and(pcoUses($promotion))->toBe([1, 1_495_000, 1, 0]);
 });
 
 it('gives each service of an order its own benefit, after the quantity step, and leaves the rest', function (): void {
@@ -581,10 +602,11 @@ it('refuses in the database a discounted line without a use, a use without its d
     });
     $off = $line['promotion_discount_vnd'];
 
-    expect($write([], $off))->not->toThrow(QueryException::class)
-        ->and($write([], null))->toThrow(QueryException::class, 'its use records 0')
-        ->and($write(['promotion_discount_vnd' => 0], $off))->toThrow(QueryException::class, 'take 0 off')
-        ->and($write([], $off - 1))->toThrow(QueryException::class, 'its use records')
+    // the lines and the use are compared at the commit, which Laravel reports as the driver does
+    expect($write([], $off))->not->toThrow(PDOException::class)
+        ->and($write([], null))->toThrow(PDOException::class, 'its use records 0')
+        ->and($write(['promotion_discount_vnd' => 0], $off))->toThrow(PDOException::class, 'take 0 off')
+        ->and($write([], $off - 1))->toThrow(PDOException::class, 'its use records')
         ->and($write(['promotion_discount_vnd' => $line['discount_vnd'] + 1], $off))->toThrow(QueryException::class, 'billing_checkout_lines_promotion_discount_check')
         ->and($write(['promotion_discount_vnd' => -1], $off))->toThrow(QueryException::class, 'billing_checkout_lines_promotion_discount_check');
 });

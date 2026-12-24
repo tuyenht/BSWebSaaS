@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * What a promotion took off a checkout, line by line (docs/notes/billing-pricing-spec.md §13.12).
+ * billing_checkout_lines is platform-wide (D6, no site_id and no RLS), as it was before.
  *
  *  - billing_checkout_lines.promotion_discount_vnd (new, 0 by default): the part of the line's discount a
  *    promotion gave. discount_vnd still holds the whole discount, so net = unit × quantity − discount is

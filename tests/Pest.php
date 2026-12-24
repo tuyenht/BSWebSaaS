@@ -215,8 +215,9 @@ function customPlanSetsUp(): void
 
 /**
  * Takes back the platform's promotions, whose tables hold checkouts and catalog items, and what they take off
- * the lines of a checkout, on the privileged connection, inside the caller's transaction when it has one. Refused, with nothing taken back, once a
- * promotion was approved or used, or an order discounted. billingPromotionsUp() builds them again, empty.
+ * the lines of a checkout, on the privileged connection, inside the caller's transaction when it has one.
+ * Refused, with nothing taken back, once a promotion was approved or used, or an order discounted.
+ * billingPromotionsUp() builds them again, empty.
  */
 function billingPromotionsDown(): void
 {
