@@ -1150,6 +1150,10 @@ button:not(:disabled) {
     border-color: color-mix(in srgb, var(--color-danger-text) 55%, var(--color-surface));
     background: color-mix(in srgb, var(--color-danger-text) 4%, var(--color-surface));
 }
+/* a shared block hidden on this page: the ground of a hidden block's row */
+.ref-card[data-block-hidden] {
+    background: var(--color-surface-hover);
+}
 .ref-card__hd {
     display: flex;
     align-items: flex-start;

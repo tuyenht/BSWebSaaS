@@ -18,11 +18,12 @@
         default => __('entries.ref.text_ok'),
     };
     $refWarn = 'ref-card__w';
+    $refHidden = \App\Modules\Theme\Components\HiddenBlocks::is($block);
     $refGlyph = 'size-[calc(1rem+var(--user-text-boost)*0.5)] shrink-0';
 @endphp
-<li wire:key="block-{{ $i }}" class="ref-card min-w-0" data-k="{{ $refState }}" data-ref-card="{{ $refState }}">
+<li wire:key="block-{{ $i }}" class="ref-card min-w-0" data-k="{{ $refState }}" data-ref-card="{{ $refState }}"@if ($refHidden) data-block-hidden @endif>
     <div class="ref-card__hd">
-        <span class="ref-card__ic" aria-hidden="true">
+        <span class="ref-card__ic{{ $refHidden ? ' opacity-50' : '' }}" aria-hidden="true">
             <x-bs-admin::icon :name="$ref === null ? 'ri-error-warning' : 'ri-stack'" class="size-[calc(1.25rem+var(--user-text-boost)*0.5)]" />
         </span>
         <span class="ref-card__tt">
@@ -48,6 +49,9 @@
         </button>
     </div>
     <p class="ref-card__tx">{{ $refText }}</p>
+    @if ($refHidden)
+        @include('admin::livewire.entries.partials.hidden-line', ['text' => __('entries.ed.block_hidden_shared')])
+    @endif
     @if ($refState === 'draft')
         <p class="{{ $refWarn }}" data-k="draft"><x-bs-admin::icon name="ri-draft" :class="$refGlyph" />{{ $refOpen !== null ? __('entries.ref.warn_draft') : __('entries.ref.warn_draft_nr') }}</p>
     @elseif ($refState === 'gone')
