@@ -1,0 +1,379 @@
+<?php
+
+use App\Modules\Admin\Support\AuditEntryView;
+use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Billing\Actions\CancelCheckout;
+use App\Modules\Billing\Actions\ConfirmPayment;
+use App\Modules\Billing\Actions\OpenCheckout;
+use App\Modules\Billing\Actions\SavePromotion;
+use App\Modules\Billing\Actions\StopPromotion;
+use App\Modules\Billing\Actions\SubmitPromotion;
+use App\Modules\Billing\Actions\TakeBackPromotion;
+use App\Modules\Billing\Exceptions\CheckoutRefused;
+use App\Modules\Billing\Exceptions\PromotionRefused;
+use App\Modules\Billing\Models\Promotion;
+use App\Modules\Billing\Support\ConfirmedPayment;
+use App\Modules\Billing\Support\PromotionRefund;
+use App\Modules\Billing\Support\PromotionTerms;
+use App\Modules\Billing\Support\TransferAccount;
+use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PlatformAccess;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Console\Scheduling\Event;
+use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+
+/*
+ * A paid order that used a promotion is refunded: the discount's share goes back to the budget, the use does
+ * not. And the nightly re-count of what every promotion gave, against the uses on record. Two people at the
+ * same moment, and orders placed during the re-count, are in tests/Concurrency/PromotionTakeBackRaceTest.
+ */
+
+beforeEach(function (): void {
+    ptbReset();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app(PlatformAccess::class)->forgetMemo();
+    Cache::flush();
+    TransferAccount::tidy('970436', '0123456789', 'Công ty TNHH Bảo Sơn')->save();
+    DB::table('billing_accounts')->insert([
+        'tenant_id' => 1, 'gateway' => 'self', 'gateway_client_ref' => 'TENANT0000000000000000001', 'buyer_kind' => 'person',
+        'buyer_name' => 'Nguyễn Văn An', 'invoice_email' => 'an@anvinh.test',
+    ]);
+    $item = (int) DB::table('billing_items')->insertGetId(['code' => 'service.back', 'kind' => 'service', 'recurrence' => 'once', 'scope' => 'site', 'is_sold' => true]);
+    DB::table('billing_item_prices')->insert(['item_id' => $item, 'effective_from' => now(), 'price_vnd' => 100_000]);
+});
+
+afterEach(function (): void {
+    ptbReset();
+});
+
+function ptbReset(): void
+{
+    truncateRbac();
+    seedTenancy();
+    $admin = DB::connection('pgsql_admin');
+    $admin->statement('truncate billing_promotions, billing_checkouts, subscriptions, billing_items, audit_logs restart identity cascade');
+    $admin->table('platform_settings')->where('group_name', 'billing')->delete();
+}
+
+function ptbStaff(string $role = 'billing'): User
+{
+    $user = User::factory()->withAuthenticatorApp()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole($role));
+    app(PlatformAccess::class)->forgetMemo();
+
+    return $user->fresh() ?? $user;
+}
+
+/** A running promotion: 10 000 off the service sold here at 100 000, five times a customer, unless $with says otherwise. */
+function ptbPromotion(mixed ...$with): Promotion
+{
+    $staff = ptbStaff();
+    $ulid = app(SavePromotion::class)->handle($staff, null, PromotionTerms::from(...[
+        'name' => 'Chào hè', 'startsAt' => now()->subDay(), 'budgetVnd' => 1_000_000, 'perAccountLimit' => 5, 'code' => 'THULAI',
+        'benefits' => [['item' => 'service.back', 'amount_vnd' => 10_000]], ...$with,
+    ]), null);
+    app(SubmitPromotion::class)->handle($staff, $ulid, ptbRow($ulid)->updated_at);
+
+    return ptbRow($ulid);
+}
+
+function ptbRow(string $ulid): Promotion
+{
+    return Promotion::query()->where('ulid', $ulid)->firstOrFail();
+}
+
+/** An order of the service with code $code, paid unless told not to; its ulid. */
+function ptbOrder(?string $code = 'THULAI', bool $paid = true): string
+{
+    $staff = ptbStaff();
+    $opened = app(OpenCheckout::class)->services($staff, 'SITEA000000000000000000001', ['service.back' => 1], null, 'https://a.test/admin/thanh-toan', promotionCode: $code);
+    if ($paid) {
+        expect(app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FT'.Str::upper(Str::random(10)), now())->result)->toBe(ConfirmedPayment::APPLIED);
+    }
+
+    return $opened->ulid;
+}
+
+function ptbTake(string $order, int $unused, int $parts, ?User $by = null, string $reason = 'Khách dừng giữa chừng'): PromotionRefund
+{
+    return app(TakeBackPromotion::class)->handle($by ?? ptbStaff(), $order, $unused, $parts, $reason);
+}
+
+/** The reason $run is refused with, in a sentence of its own; null when it goes through. */
+function ptbRefusal(Closure $run): ?string
+{
+    try {
+        $run();
+    } catch (PromotionRefused|CheckoutRefused $e) {
+        expect($e->text())->not->toStartWith('billing.');
+
+        return $e->reason;
+    }
+
+    return null;
+}
+
+/** @return array{0: int, 1: int, 2: int} uses and money counted on the promotion, parts taken back on record */
+function ptbCounts(Promotion $promotion): array
+{
+    $row = ptbRow($promotion->ulid);
+
+    return [$row->used_count, $row->used_vnd, DB::table('billing_promotion_reversals')->where('kind', 'taken_back')->count()];
+}
+
+/** Writes the counters of $promotion as a fault would leave them. */
+function ptbPlant(Promotion $promotion, int $uses, int $vnd): void
+{
+    DB::connection('pgsql_admin')->table('billing_promotions')->where('id', $promotion->id)->update(['used_count' => $uses, 'used_vnd' => $vnd]);
+}
+
+/** @return list<string> the queries $run makes */
+function ptbQueries(Closure $run): array
+{
+    $seen = [];
+    $on = true;
+    DB::listen(function (QueryExecuted $q) use (&$seen, &$on): void {
+        if ($on) {
+            $seen[] = $q->sql;
+        }
+    });
+    $run();
+    $on = false;
+
+    return $seen;
+}
+
+it('takes back the refunded share of the discount: the money returns to the budget, the use does not', function (): void {
+    $promotion = ptbPromotion(perAccountLimit: 1);
+    $order = ptbOrder();
+    $staff = ptbStaff();
+    $refund = ptbTake($order, 5, 12, $staff, "  Khách dừng\nsau 7 tháng ");
+    $part = DB::table('billing_promotion_reversals')->first();
+
+    expect([$refund->partVnd, $refund->takenBackVnd, $refund->refundedVnd])->toBe([4_167, 4_167, 37_500])        // of the 90 000 paid before tax
+        ->and([$part->kind, $part->discount_vnd, $part->reason, $part->created_by])->toBe(['taken_back', 4_167, 'Khách dừng sau 7 tháng', $staff->id])
+        ->and(ptbCounts($promotion))->toBe([1, 5_833, 1])
+        ->and(DB::table('billing_checkouts')->where('ulid', $order)->value('status'))->toBe('paid')
+        ->and(ptbRow($promotion->ulid)->updated_at)->toEqual($promotion->updated_at)
+        ->and(ptbRefusal(fn () => ptbOrder()))->toBe('promotion_already_used');
+});
+
+it('takes back exactly the discount over several refunds, whatever they are, and not one đồng more', function (array $refunds): void {
+    $promotion = ptbPromotion(benefits: [['item' => 'service.back', 'amount_vnd' => 100]]);
+    $order = ptbOrder();
+    foreach ($refunds as [$unused, $parts]) {
+        ptbTake($order, $unused, $parts);
+    }
+
+    expect((int) DB::table('billing_promotion_reversals')->sum('discount_vnd'))->toBe(100)
+        ->and(ptbCounts($promotion))->toBe([1, 0, count($refunds)])
+        ->and(ptbRefusal(fn () => ptbTake($order, 1, 1)))->toBe('nothing_to_take_back')
+        ->and(ptbCounts($promotion))->toBe([1, 0, count($refunds)]);
+})->with([
+    'whole at once' => [[[1, 1]]],
+    'three thirds' => [[[1, 3], [2, 3], [3, 3]]],
+    'halves of a half' => [[[1, 8], [2, 8], [4, 8], [8, 8]]],
+    'months, then days' => [[[5, 12], [200, 365], [12, 12]]],
+]);
+
+it('refuses the same share a second time, and a smaller one', function (): void {
+    $promotion = ptbPromotion();
+    $order = ptbOrder();
+    ptbTake($order, 5, 12);
+
+    expect(ptbRefusal(fn () => ptbTake($order, 5, 12)))->toBe('nothing_to_take_back')
+        ->and(ptbRefusal(fn () => ptbTake($order, 2, 12)))->toBe('nothing_to_take_back')
+        ->and(ptbCounts($promotion))->toBe([1, 5_833, 1]);
+});
+
+it('gives the money taken back to the next order, though the promotion had spent its budget', function (): void {
+    $promotion = ptbPromotion(budgetVnd: 10_000);
+    $order = ptbOrder();
+    expect(ptbRefusal(fn () => ptbOrder(paid: false)))->toBe('promotion_used_up');
+    ptbTake($order, 1, 1);
+    ptbOrder(paid: false);
+
+    expect(ptbCounts($promotion))->toBe([2, 10_000, 1]);
+});
+
+it('takes back from a promotion stopped since', function (): void {
+    $promotion = ptbPromotion();
+    $order = ptbOrder();
+    app(StopPromotion::class)->handle(ptbStaff(), $promotion->ulid);
+    ptbTake($order, 1, 2);
+
+    expect(ptbCounts($promotion))->toBe([1, 5_000, 1]);
+});
+
+it('takes nothing back from an order that is not paid', function (string $status): void {
+    $promotion = ptbPromotion();
+    $order = ptbOrder(paid: false);
+    if ($status === 'cancelled') {
+        app(CancelCheckout::class)->handle(ptbStaff(), $order);
+    } elseif ($status === 'expired') {
+        DB::connection('pgsql_admin')->transaction(function ($admin) use ($order): void {
+            $admin->statement('set local session_replication_role = replica');
+            $admin->table('billing_checkouts')->where('ulid', $order)->update(['status' => 'expired']);
+        });
+    }
+    $before = ptbCounts($promotion);
+
+    expect(DB::table('billing_checkouts')->where('ulid', $order)->value('status'))->toBe($status)
+        ->and(ptbRefusal(fn () => ptbTake($order, 1, 1)))->toBe('order_not_paid')
+        ->and(ptbCounts($promotion))->toBe($before);
+})->with(['open', 'expired', 'cancelled']);
+
+it('refuses an order that is not there or used no promotion, a share that is none, and no reason or one too long', function (): void {
+    $promotion = ptbPromotion();
+    $order = ptbOrder();
+    $plain = ptbOrder(null);
+
+    expect(ptbRefusal(fn () => ptbTake((string) Str::ulid(), 1, 1)))->toBe('order_not_found')
+        ->and(ptbRefusal(fn () => ptbTake($plain, 1, 1)))->toBe('order_without_promotion')
+        ->and(ptbRefusal(fn () => ptbTake($order, 0, 12)))->toBe('share_invalid')
+        ->and(ptbRefusal(fn () => ptbTake($order, 13, 12)))->toBe('share_invalid')
+        ->and(ptbRefusal(fn () => ptbTake($order, 1, 1, null, " \n\u{200B}")))->toBe('take_back_reason_required')
+        ->and(ptbRefusal(fn () => ptbTake($order, 1, 1, null, str_repeat('a', 501))))->toBe('text_too_long')
+        ->and(ptbCounts($promotion))->toBe([1, 10_000, 0])
+        ->and(DB::table('audit_logs')->where('action', 'billing.promotion.taken_back')->count())->toBe(0);
+});
+
+it('writes nothing, and says so, when the promotion\'s counted money cannot give the part back', function (): void {
+    $promotion = ptbPromotion();
+    $order = ptbOrder();
+    ptbPlant($promotion, 1, 3_000);
+
+    expect(ptbRefusal(fn () => ptbTake($order, 1, 1)))->toBe('not_recorded')
+        ->and(ptbCounts($promotion))->toBe([1, 3_000, 0])
+        ->and(DB::table('audit_logs')->where('action', 'billing.promotion.taken_back')->count())->toBe(0);
+});
+
+it('is refused to a customer, to support staff and in a support session', function (): void {
+    $promotion = ptbPromotion();
+    $order = ptbOrder();
+    expect(fn () => ptbTake($order, 1, 1, User::factory()->create()))->toThrow(AuthorizationException::class)
+        ->and(fn () => ptbTake($order, 1, 1, ptbStaff('support')))->toThrow(AuthorizationException::class);
+
+    $super = ptbStaff('super_admin');
+    $session = app('session')->driver();
+    request()->setLaravelSession($session);
+    auth()->login($super);
+    app(SupportSession::class)->start(User::factory()->create(), $super, 1, 'Hỗ trợ kiểm tra khuyến mại', now()->addMinutes(30));
+    app()->rebinding('request', function ($app, Request $request) use ($session): void {
+        if (! $request->hasSession()) {
+            $request->setLaravelSession($session);
+        }
+    });
+
+    expect(fn () => ptbTake($order, 1, 1, $super))->toThrow(AuthorizationException::class)
+        ->and(ptbCounts($promotion))->toBe([1, 10_000, 0]);
+});
+
+it('writes one line of the trail, whose screen reads the promotion and the reason and no code of ours', function (): void {
+    $promotion = ptbPromotion();
+    $staff = ptbStaff();
+    ptbTake(ptbOrder(), 5, 12, $staff);
+    $line = AuditLog::query()->where('action', 'billing.promotion.taken_back')->sole();
+    $view = new AuditEntryView([], 'BS');
+
+    expect($line->getAttribute('actor_id'))->toBe($staff->id)
+        ->and($line->meta)->toMatchArray(['promotion' => $promotion->ulid, 'name' => 'Chào hè', 'reason' => 'Khách dừng giữa chừng', 'unused' => 5, 'parts' => 12,
+            'taken_back_vnd' => 4_167, 'taken_back_in_all_vnd' => 4_167, 'refunded_in_all_vnd' => 37_500, 'discount_vnd' => 10_000])
+        ->and($view->target($line))->toBe('Chào hè')
+        ->and(array_column($view->details($line), 'value'))->toBe(['Khách dừng giữa chừng']);
+});
+
+it('holds the order first and the promotion last, with one UPDATE of it', function (): void {
+    ptbPromotion();
+    $order = ptbOrder();
+    $staff = ptbStaff();
+    $queries = array_map(fn (string $sql): string => Str::squish($sql), ptbQueries(fn () => ptbTake($order, 1, 2, $staff)));
+    $checkout = array_keys(array_filter($queries, fn (string $sql): bool => str_contains($sql, 'from billing_checkouts') && str_ends_with($sql, 'for update')));
+    $read = array_keys(array_filter($queries, fn (string $sql): bool => str_contains($sql, 'as taken_back_vnd')));
+    $count = array_keys(array_filter($queries, fn (string $sql): bool => str_starts_with($sql, 'update billing_promotions')));
+
+    expect($checkout)->toHaveCount(1)->and($read)->toHaveCount(1)->and($count)->toHaveCount(1)
+        ->and($checkout[0])->toBeLessThan($read[0])->and($read[0])->toBeLessThan($count[0]);
+});
+
+it('finds nothing to correct after orders open, paid, cancelled and refunded, in one statement however many promotions', function (): void {
+    ptbPromotion();
+    $paid = ptbOrder();
+    ptbTake($paid, 1, 3);
+    ptbTake($paid, 2, 3);
+    ptbOrder(paid: false);
+    app(CancelCheckout::class)->handle(ptbStaff(), ptbOrder(paid: false));
+    Log::spy();
+
+    $run = fn () => $this->artisan('billing:reconcile-promotions', ['--fix' => true])->expectsOutputToContain('Corrected 0 promotion(s).')->assertSuccessful()->execute();
+    $one = ptbQueries($run);
+    foreach (range(1, 49) as $n) {
+        ptbPromotion(code: 'THEM'.$n);
+    }
+
+    expect($one)->toHaveCount(1)->and(ptbQueries($run))->toBe($one);
+    Log::shouldNotHaveReceived('warning');
+});
+
+it('reports a promotion whose counters drifted and corrects it only when asked, once', function (): void {
+    $promotion = ptbPromotion();
+    $other = ptbPromotion(code: 'KHAC');
+    ptbTake(ptbOrder(), 5, 12);
+    app(CancelCheckout::class)->handle(ptbStaff(), ptbOrder(paid: false));
+    ptbPlant($promotion, 3, 20_000);
+    ptbPlant($other, 0, 1);
+    Log::spy();
+
+    $this->artisan('billing:reconcile-promotions')
+        ->expectsOutputToContain("{$promotion->ulid}: 3 → 1 use(s), 20000 → 5833 VND")
+        ->expectsOutputToContain("{$other->ulid}: 0 → 0 use(s), 1 → 0 VND")
+        ->expectsOutputToContain('2 promotion(s) drifted (report only: nothing corrected).')
+        ->assertSuccessful();
+    Log::shouldHaveReceived('warning')->with('Promotion counters drifted', [
+        'promotion' => $promotion->ulid, 'stored_uses' => 3, 'counted_uses' => 1, 'stored_vnd' => 20_000, 'counted_vnd' => 5_833, 'over_limit' => false, 'corrected' => false,
+    ])->once();
+    expect(ptbCounts($promotion))->toBe([3, 20_000, 1]);
+
+    $this->artisan('billing:reconcile-promotions', ['--fix' => true])->expectsOutputToContain('Corrected 2 promotion(s).')->assertSuccessful();
+    expect(ptbCounts($promotion))->toBe([1, 5_833, 1])
+        ->and(ptbRow($other->ulid)->used_vnd)->toBe(0)
+        ->and(ptbRow($promotion->ulid)->updated_at)->toEqual($promotion->updated_at);
+
+    $this->artisan('billing:reconcile-promotions', ['--fix' => true])->expectsOutputToContain('Corrected 0 promotion(s).')->assertSuccessful();
+});
+
+it('says that a promotion used beyond its limits cannot be corrected, corrects the others and fails', function (): void {
+    $over = ptbPromotion(maxUses: 1);
+    $other = ptbPromotion(code: 'KHAC');
+    ptbOrder(paid: false);
+    ptbPlant($over, 0, 0);
+    ptbOrder(paid: false);
+    ptbPlant($other, 4, 0);
+
+    $this->artisan('billing:reconcile-promotions', ['--fix' => true])
+        ->expectsOutputToContain("{$over->ulid}: 1 → 2 use(s), 10000 → 20000 VND (more than the promotion allows: it cannot be corrected)")
+        ->expectsOutputToContain('Corrected 1 promotion(s).')
+        ->assertFailed();
+    expect(array_slice(ptbCounts($over), 0, 2))->toBe([1, 10_000])
+        ->and(ptbRow($other->ulid)->used_count)->toBe(0);
+});
+
+it('runs the re-count each night without correcting, on one server, at a minute no other re-count takes', function (): void {
+    $nightly = collect(app(Schedule::class)->events())->filter(fn (Event $e): bool => str_contains((string) $e->command, 'reconcile'));
+    $ours = $nightly->filter(fn (Event $e): bool => str_contains((string) $e->command, 'billing:reconcile-promotions'))->values();
+
+    expect($ours)->toHaveCount(1)
+        ->and($ours[0]->command)->not->toContain('--fix')
+        ->and($ours[0]->onOneServer)->toBeTrue()
+        ->and($ours[0]->withoutOverlapping)->toBeTrue()
+        ->and($nightly->filter(fn (Event $e): bool => $e->expression === $ours[0]->expression))->toHaveCount(1);
+});

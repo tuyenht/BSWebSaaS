@@ -106,6 +106,12 @@ Schedule::command('billing:reconcile-counters')->dailyAt('20:25')->timezone('UTC
 // Vietnam, beside the other re-counts.
 Schedule::command('customers:reconcile-site-counts')->dailyAt('20:35')->timezone('UTC')->withoutOverlapping(720);
 
+// Re-count what every platform promotion has given (its uses and the money, against its limits) from the uses
+// on record and report each that differs (one warning per promotion). Nothing is corrected: a person looks
+// first, then runs it with --fix. 20:40 UTC is 03:40 in Vietnam, after the other re-counts; on one server
+// only, whichever takes it first.
+Schedule::command('billing:reconcile-promotions')->dailyAt('20:40')->timezone('UTC')->withoutOverlapping(720)->onOneServer();
+
 // Ask the e-invoice issuer again for every invoice still requested: the after-commit event that asks first
 // can be lost, so the sweep is what makes sure none is forgotten (phase 1's manual issuer answers
 // «requested» and nothing changes until staff type the number from Bkav). The overlap lock lasts 30

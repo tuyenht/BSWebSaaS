@@ -13,8 +13,9 @@ use stdClass;
 
 /**
  * The uses of promotions: recorded with the order that took the code, given back whole when that order is
- * cancelled, and counted on the promotion (how many, how much) at the `promotions` stage of BillingLocks, which
- * alone calls count(). Uses and what is given back are only ever added.
+ * cancelled, their money taken back in part when it is refunded once paid, and counted on the promotion (how
+ * many, how much) at the `promotions` stage of BillingLocks, which alone calls count(). Uses and what is given
+ * back are only ever added.
  */
 final class PromotionUses
 {
@@ -55,6 +56,39 @@ final class PromotionUses
         $locks->promotionReleased(Cast::int($row->promotion_id), Cast::int($row->discount_vnd));
 
         return Cast::int($row->discount_vnd);
+    }
+
+    /**
+     * The use of a paid checkout, with what of its discount was taken back so far; null when it used no
+     * promotion. The caller holds the checkout, so nothing is taken back between this and what it writes.
+     *
+     * @return stdClass|null id, promotion_id, promotion (its ulid), name, discount_vnd, net_vnd (the checkout's), taken_back_vnd
+     */
+    public static function ofPaid(int $checkoutId): ?stdClass
+    {
+        $row = DB::selectOne(<<<'SQL'
+            select r.id, r.promotion_id, p.ulid as promotion, p.name, r.discount_vnd, c.net_vnd,
+                (select coalesce(sum(v.discount_vnd), 0)::bigint from billing_promotion_reversals v where v.redemption_id = r.id) as taken_back_vnd
+            from billing_promotion_redemptions r
+            join billing_promotions p on p.id = r.promotion_id
+            join billing_checkouts c on c.id = r.checkout_id
+            where r.checkout_id = ?
+            SQL, [$checkoutId]);
+
+        return $row instanceof stdClass ? $row : null;
+    }
+
+    /**
+     * Records that $vnd of the discount of use $redemptionId was taken back, its order refunded in part or
+     * whole, and names it to be counted: the money goes back to the budget, the use stays used.
+     */
+    public static function takeBack(BillingLocks $locks, User $actor, int $redemptionId, int $promotionId, int $vnd, string $reason): void
+    {
+        DB::insert(
+            "insert into billing_promotion_reversals (redemption_id, kind, discount_vnd, reason, created_by) values (?, 'taken_back', ?, ?, ?)",
+            [$redemptionId, $vnd, $reason, Promotions::id($actor)],
+        );
+        $locks->promotionTakenBack($promotionId, $vnd);
     }
 
     /**
