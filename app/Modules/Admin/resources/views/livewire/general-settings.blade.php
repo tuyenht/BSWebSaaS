@@ -118,8 +118,8 @@
                                                  class="rounded-lg border border-border bg-surface px-3 py-2.5 text-caption leading-relaxed text-text [overflow-wrap:break-word]">{{ $hint }}</div>
                                         @endif
                                     </div>
-                                    <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $form[$key] === true ? 'true' : 'false' }}" aria-labelledby="{{ $fid }}-l"
-                                            @if ($locked) aria-disabled="true" disabled @else wire:click="toggleMoit" @endif></button>
+                                    <x-bs-admin::switch :checked="$form[$key] === true" aria-labelledby="{{ $fid }}-l"
+                                        :disabled="$locked" wire:click="toggleMoit" />
                                 </div>
                                 @continue
                             @endif

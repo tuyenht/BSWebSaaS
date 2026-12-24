@@ -26,7 +26,7 @@ interface SiteProvisioner
      * @param  (Closure(string): void)|null  $ownerMade
      * @return array{ulid: string, name: string} the website
      *
-     * @throws SiteRefused when the customer has all the websites its plan allows, or the address cannot be used
+     * @throws SiteRefused for a reason the person can act on (its constants name them)
      */
     public function provision(NewSite $site, ?Closure $ownerMade = null): array;
 

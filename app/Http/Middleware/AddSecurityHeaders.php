@@ -4,10 +4,14 @@ declare(strict_types=1);
 
 namespace App\Http\Middleware;
 
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Signup\Http\Middleware\GuardSignupHost;
 use App\Modules\Storefront\Support\PageCsp;
 use App\Modules\Tenancy\Context\ResolvedHost;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Domains\DomainName;
+use App\Modules\Tenancy\Support\SignupHost;
+use App\Modules\Theme\Chrome\StorefrontCsp;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -26,7 +30,8 @@ use Throwable;
  *   Storefront (pure Blade SSR, known origins) — strict allow-list CSP applied (StorefrontCsp),
  *   as Storefront\Support\PageCsp decides it: loosened (StorefrontCsp::withEmbedCode) only on a page
  *   that printed the website's embed code; widened by the website's Google tags on a page that
- *   printed them, with their exact list sent as Content-Security-Policy-Report-Only.
+ *   printed them, with their exact list sent as Content-Security-Policy-Report-Only. A sign-up page
+ *   that names where its form may lead (GuardSignupHost::FORM_TARGETS) adds those hosts to form-action.
  *   Admin + platform (Livewire 4 / Alpine.js) — CSP omitted entirely.
  *   Livewire hydration and Alpine reactivity require 'unsafe-eval'; shipping a
  *   strict CSP on those planes would break the admin UI. Omitting CSP there is
@@ -74,6 +79,11 @@ final readonly class AddSecurityHeaders
             $response->headers->remove(PageCsp::REPORT_ONLY_HEADER);
             foreach (app(PageCsp::class)->headers($response->getStatusCode()) as $name => $value) {
                 $response->headers->set($name, $value);
+            }
+            // a sign-up page whose form ends on another host (Google, the new website) names it
+            $targets = SignupHost::matches($request) ? Cast::strings($request->attributes->get(GuardSignupHost::FORM_TARGETS)) : [];
+            if ($targets !== []) {
+                $response->headers->set(PageCsp::HEADER, StorefrontCsp::header(['form-action' => $targets]));
             }
         } elseif ($this->keepsNoCopy($response)) {
             $response->headers->set('Cache-Control', 'no-store, private');
