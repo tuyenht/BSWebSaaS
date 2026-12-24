@@ -89,8 +89,8 @@ final class PostText
         .'|I(?:[\'’]m| am) (?:just |only )?an? (?:'.self::AI_NOUN.'|AI(?=\s*(?:[.,;!?\n]|\z)|\s(?:and|that|created|trained|developed|made)(?![\p{L}])))'
         // a company says "we are an AI and data company": a comma or «and» tells only before what the AI says next
         .'|we(?:[\'’]re| are) (?:just |only )?an? (?:'.self::AI_NOUN.'(?![^.,;!?\n]{0,60}\s'.self::TRADE.')'
-        // a language model is no trade, unless the trade is named right behind it
-        .'|(?:AI |large )?language model(?!(?:\s[\p{L}\-]+){0,2}\s'.self::TRADE.')'
+        // a language model is no trade, unless the trade is named within a few words behind it
+        .'|(?:AI |large )?language model(?![\p{L}]|(?:\s(?!(?:that|which|who|by|to|as|I|we|our|your|not|can|cannot|do|will|here|with|without|built|created|trained|designed|developed|made)(?![\p{L}]))[\p{L}\-]+){0,5}\s'.self::TRADE.')'
         .'|AI(?=\s*(?:[.;!?\n]|\z)|\s(?:that|created|trained|developed|made)(?![\p{L}])|(?:,|\s+and|,\s+and)\s+(?:(?:so|therefore)\s+)?(?:I|we|our|cannot|can[\'’]t|will\s+not|do\s+not|don[\'’]t)(?![\p{L}])))'
         .'|(?:tôi|chúng tôi|mình|em)\s+(?:chỉ\s+)?là\s+(?:một\s+)?(?:'.self::AI_NOUN.'|AI(?=\s*(?:[.,;!?\n]|\z)|\s(?:được|do|nên|và)(?![\p{L}])))'
         .'|(?:là|với tư cách)\s+(?:một\s+)?(?:'.self::AI_NOUN.'(?:\slớn)?|AI),?\s+(?:tôi|mình|em)(?![\p{L}])'
