@@ -17,7 +17,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 
 /**
- * «Xóa» on the «Biểu mẫu» list: the form goes for good, with its fields and every lead it took
+ * «Xóa» on the «Biểu mẫu» list and in the form's editor: the form goes for good, with its fields and every lead it took
  * (ON DELETE CASCADE, served by the form_id index), and the bell's «new lead» notices of those
  * leads, which carry the visitor's name or phone. Forms have no Trash, and leads are personal data,
  * so nothing of them is kept here (mails already sent stay in the inboxes they went to); the dialog

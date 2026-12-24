@@ -119,6 +119,7 @@ use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteModule;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Tenancy\Registry\ModuleCatalog;
 use App\Modules\Tenancy\Services\SiteCounters;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Theming\AiCrawlerCheck;
@@ -2065,20 +2066,37 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($invitations)->toContain('tam.ngo@', __('admin.members.inv_resend_note', ['days' => InviteMember::VALID_DAYS]));
     file_put_contents($dir.'/members-invitations.html', $invitations);
 
-    // The same address on a website whose plan has no members: the locked card, then the website's own back.
-    $sites = DB::connection('pgsql_admin')->table('sites')->where('id', 1);
-    $module = DB::connection('pgsql_admin')->table('site_modules')->where('site_id', 1)->where('module_key', 'users');
-    $type = (clone $sites)->value('site_type_id');
-    (clone $sites)->update(['site_type_id' => null]);
-    (clone $module)->update(['enabled' => false]);
-    app()->forgetInstance(Entitlement::class);   // it remembers its answer for one request, and the test is one process
-    $this->flushSession();
-    $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/users')->assertOk()->getContent();
-    (clone $sites)->update(['site_type_id' => $type]);
-    (clone $module)->update(['enabled' => true]);
-    app()->forgetInstance(Entitlement::class);
-    expect($html)->toContain('data-state="plan"');
+    // The same address, and the roles screen, on a website whose plan has everything but that one module: the
+    // locked card in the usual menu. The website's own modules come back whatever happens in between.
+    $without = function (string $module, string $path) use ($owner): string {
+        $db = DB::connection('pgsql_admin');
+        $site = $db->table('sites')->where('id', 1);
+        $modules = $db->table('site_modules')->where('site_id', 1);
+        $type = (clone $site)->value('site_type_id');
+        $own = (clone $modules)->get()->map(fn (object $row): array => (array) $row)->all();
+        try {
+            // a website type grants all of its modules, so every other one is switched on by itself instead
+            (clone $site)->update(['site_type_id' => null]);
+            (clone $modules)->delete();
+            (clone $modules)->insert(array_map(fn (string $key): array => ['site_id' => 1, 'module_key' => $key, 'enabled' => $key !== $module, 'created_at' => now(), 'updated_at' => now()],
+                ModuleCatalog::modulesFor('corporate')));
+            app()->forgetInstance(Entitlement::class);   // it remembers its answer for one request, and the test is one process
+            $this->flushSession();
+
+            return (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
+        } finally {
+            (clone $site)->update(['site_type_id' => $type]);
+            (clone $modules)->delete();
+            (clone $modules)->insert($own);
+            app()->forgetInstance(Entitlement::class);
+        }
+    };
+    $html = $without('users', '/admin/users');
+    expect($html)->toContain('data-state="plan"', route('admin.roles.index'));
     file_put_contents($dir.'/members-plan.html', $html);
+    $html = $without('roles', '/admin/roles');
+    expect($html)->toContain('data-state="plan"', route('admin.users.index'));
+    file_put_contents($dir.'/roles-plan.html', $html);
 
     // The roles screen (board «Nhóm quyền»): the system roles of the team above and one of the website's own,
     // then one role read-only and «Nhóm này làm được gì?» in the side panel.
