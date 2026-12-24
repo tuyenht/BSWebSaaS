@@ -186,6 +186,7 @@ final class SettingsMenu
             $domains ? self::item('domains', 'admin.settings.domains', 'admin.domains', 'ri-global') : null,
             $manage ? self::item('email', 'admin.settings.email', 'admin.email_settings', 'ri-mail-send') : null,
             $manage ? self::item('social', 'admin.settings.social', 'admin.social_login', 'ri-shield-user') : null,
+            $manage ? self::item('quota', 'admin.settings.plan-usage', 'admin.pu.title', 'ri-sparkling-2') : null,
         ]);
         $groups[] = self::group('advanced', [
             $advanced ? self::item('advanced', 'admin.settings.advanced', 'admin.adv.title', 'ri-lock-2') : null,

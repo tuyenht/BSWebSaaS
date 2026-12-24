@@ -80,6 +80,8 @@ use App\Modules\Admin\Livewire\SearchResults;
 use App\Modules\Admin\Livewire\SeoSettings;
 use App\Modules\Admin\Livewire\Settings\Domains as DomainSettings;
 use App\Modules\Admin\Livewire\Settings\Permalinks as PermalinkSettings;
+use App\Modules\Admin\Livewire\Settings\PlanUsage;
+use App\Modules\Admin\Livewire\Settings\PlanUsageLog;
 use App\Modules\Admin\Livewire\Settings\Redirects as RedirectSettings;
 use App\Modules\Admin\Livewire\SocialSettings;
 use App\Modules\Admin\Livewire\TwoFactorChallenge;
@@ -458,6 +460,9 @@ Route::prefix(config('admin.prefix', 'admin'))
         Route::get('/settings/seo', SeoSettings::class)->middleware('can:settings.manage')->name('admin.settings.seo');
         Route::get('/settings/email', EmailSettings::class)->middleware('can:settings.manage')->name('admin.settings.email');
         Route::get('/settings/social', SocialSettings::class)->middleware('can:settings.manage')->name('admin.settings.social');
+        // «Gói & mức dùng»: the website's plan, what it uses of it and the AI words left. Read-only.
+        Route::get('/settings/plan-usage', PlanUsage::class)->middleware('can:settings.manage')->name('admin.settings.plan-usage');
+        Route::get('/settings/plan-usage/log', PlanUsageLog::class)->middleware('can:settings.manage')->name('admin.settings.plan-usage.log');
         Route::get('/settings/appearance', WebsiteAppearanceSettings::class)->middleware('can:settings.manage')->name('admin.settings.appearance');
         Route::get('/settings/admin-ui', AdminUiSettings::class)->middleware('can:settings.manage')->name('admin.settings.admin-ui');
         Route::get('/settings/languages', LanguageSettings::class)->middleware('can:settings.manage')->name('admin.settings.languages');

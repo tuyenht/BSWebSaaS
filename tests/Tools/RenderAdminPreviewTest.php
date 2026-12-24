@@ -45,9 +45,15 @@ use App\Modules\Admin\Livewire\Roles\Index as RolesIndex;
 use App\Modules\Admin\Livewire\SeoSettings;
 use App\Modules\Admin\Livewire\Settings\Domains as DomainSettings;
 use App\Modules\Admin\Livewire\Settings\Permalinks as PermalinkSettings;
+use App\Modules\Admin\Livewire\Settings\PlanUsage;
+use App\Modules\Admin\Livewire\Settings\PlanUsageLog;
 use App\Modules\Admin\Livewire\Settings\Redirects as RedirectSettings;
 use App\Modules\Admin\Livewire\Users\Index as MembersIndex;
 use App\Modules\Admin\Livewire\WorkflowSettings;
+use App\Modules\Admin\Support\Ai\AiAttempt;
+use App\Modules\Admin\Support\Ai\AiUsageLedger;
+use App\Modules\Admin\Support\Ai\AiUsageLog;
+use App\Modules\Admin\Support\Ai\AiWordQuota;
 use App\Modules\Admin\Support\Builder\BuilderClipboard;
 use App\Modules\Admin\Support\Mail\MailTemplateStore;
 use App\Modules\Admin\Support\PlatformPlans;
@@ -145,6 +151,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Tests\Fixtures\SoftPasskey;
@@ -964,6 +971,95 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/social')->assertOk()->getContent();
     expect($html)->toContain(e(__('admin.sl.providers_site')));
     file_put_contents($dir.'/social.html', $html);
+    // «Gói & mức dùng»: the plan card and, with an AI provider set up, the words left
+    $this->flushSession();
+    config(['ai.providers.anthropic.key' => 'preview-placeholder-not-a-key']);
+    $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/plan-usage')->assertOk()->getContent();
+    expect($html)->toContain('data-pu-limit="storage"')->toContain('data-pu-words="ok"');
+    file_put_contents($dir.'/plan-usage.html', $html);
+    // the same on a named plan, nearly out of words and then out of them; the plan and the use are taken back after
+    $puPlans = DB::connection('pgsql_admin')->table('sites')->where('tenant_id', 1)->pluck('plan_id', 'id')->all();
+    $puPlan = DB::connection('pgsql_admin')->table('plans')->insertGetId(['key' => 'preview-usage', 'name' => 'Khởi nghiệp', 'is_active' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
+    foreach (['ai.words_monthly' => 20000, 'workflow.editorial' => true, 'locales.max' => 5] as $key => $value) {
+        DB::connection('pgsql_admin')->table('plan_features')->insert(['plan_id' => $puPlan, 'feature_key' => $key, 'value' => json_encode($value)]);
+    }
+    DB::connection('pgsql_admin')->table('sites')->where('tenant_id', 1)->update(['plan_id' => $puPlan]);
+    foreach (['low' => 0.85, 'out' => 0.15] as $state => $part) {
+        app(Tenancy::class)->enter(1, function () use ($part): void {
+            $quota = app(AiWordQuota::class);
+            $limit = $quota->state()['limit'];
+            $ulid = (string) Str::ulid();
+            app(AiUsageLedger::class)->settle(new AiAttempt(ulid: $ulid, requestUlid: $ulid, attempt: 1, task: 'translate', channelId: 0,
+                keyId: null, status: 'ok', period: $quota->period(), book: 'words', units: (int) ceil($limit * $part), limit: $limit));
+        });
+        $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/plan-usage')->assertOk()->getContent();
+        expect($html)->toContain('data-pu-words="'.$state.'"');
+        file_put_contents($dir.'/plan-usage-'.$state.'.html', $html);
+    }
+    // what is read after the first paint (the component swapped into its page), the notices, a block that
+    // cannot be read, and the log with two pages, then with a filter nothing matches
+    $puSwap = function (string $name, string $path, Closure $component) use ($dir, $owner): void {
+        $this->flushSession();
+        $page = HTMLDocument::createFromString((string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent(), LIBXML_NOERROR);
+        $part = HTMLDocument::createFromString('<!doctype html><body>'.app(Tenancy::class)->enter(1, function () use ($component): string {
+            $screen = $component();
+            $snapshot = (fn () => $this->lastState->getSnapshot())->call($screen);
+
+            return (string) preg_replace('/^<div wire:id="([^"]+)"/', '<div wire:snapshot="'.e(is_string($snapshot) ? $snapshot : (string) json_encode($snapshot)).'" wire:effects="[]" wire:id="$1"', $screen->html(), 1);
+        }), LIBXML_NOERROR);
+        $was = null;
+        foreach ($page->querySelectorAll('div') as $div) {
+            if (preg_match('/"name":"[^"]*plan-usage(-log)?"/', (string) $div->getAttribute('wire:snapshot')) === 1) {
+                $was = $div;
+                break;
+            }
+        }
+        $now = $part->body?->firstElementChild;
+        expect($was)->not->toBeNull()->and($now)->not->toBeNull();
+        $was?->replaceWith($page->importNode($now, true));
+        file_put_contents($dir.'/'.$name.'.html', $page->saveHtml());
+    };
+    $puRuns = static function (int $units, string $task, int $times): void {
+        foreach (range(1, $times) as $n) {
+            DB::connection('pgsql_admin')->table('ai_usage_events')->insert(['ulid' => $ulid = (string) Str::ulid(), 'site_id' => 1, 'tenant_id' => 1, 'request_ulid' => $ulid,
+                'attempt' => 1, 'task' => $task, 'channel_id' => 0, 'status' => 'ok', 'book' => 'words', 'units_charged' => $units + $n, 'created_at' => now()->subMinutes(7 * $n)]);
+        }
+    };
+    $puLoaded = static fn (): Testable => Livewire::actingAs($owner)->test(PlanUsage::class)->call('load');
+    $puUnsold = DB::connection('pgsql_admin')->table('plans')->where('is_active', false)->pluck('id')->all();
+    DB::connection('pgsql_admin')->table('plans')->whereIn('id', $puUnsold)->update(['is_active' => true]);
+    DB::connection('pgsql_admin')->table('plan_features')->where('plan_id', $puPlan)->where('feature_key', 'ai.words_monthly')->update(['value' => '15000']);
+    $puSwap('plan-usage-over', '/admin/settings/plan-usage', $puLoaded);
+    resetAiLedger();
+    $puSwap('plan-usage-empty', '/admin/settings/plan-usage', $puLoaded);
+    $puRuns(1010, 'translate', 3);
+    $puRuns(28, 'seo_pair', 21);
+    $puRuns(12, 'label', 1);
+    $puSwap('plan-usage-loaded', '/admin/settings/plan-usage', $puLoaded);
+    $puSwap('plan-usage-log', '/admin/settings/plan-usage/log', static fn (): Testable => Livewire::actingAs($owner)->test(PlanUsageLog::class));
+    DB::connection('pgsql_admin')->table('ai_usage_events')->where('task', 'seo_pair')->delete();
+    $puSwap('plan-usage-log-empty', '/admin/settings/plan-usage/log', static fn (): Testable => Livewire::actingAs($owner)->test(PlanUsageLog::class)->call('pick', 'seo_pair'));
+    app()->bind(AiUsageLog::class, static fn (): never => throw new RuntimeException('preview: the usage log cannot be read'));
+    $puSwap('plan-usage-failed', '/admin/settings/plan-usage', $puLoaded);
+    app()->offsetUnset(AiUsageLog::class);
+    DB::connection('pgsql_admin')->table('sites')->where('tenant_id', 1)->update(['plan_id' => null]);
+    $puTenantPlan = DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->value('plan_id');
+    DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['plan_id' => null]);
+    config(['bs-ai.words_monthly' => 0]);
+    $puSwap('plan-usage-none', '/admin/settings/plan-usage', $puLoaded);
+    config(['bs-ai.words_monthly' => 20000]);
+    DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['plan_id' => $puTenantPlan]);
+    foreach (['over' => 'data-pu-notice="over"', 'empty' => 'data-pu-uses-empty', 'loaded' => 'data-pu-use="other"', 'log' => 'data-pu-older', 'log-empty' => 'data-pu-empty',
+        'failed' => 'data-pu-notice="failed-uses"', 'none' => 'data-pu-notice="none"'] as $state => $mark) {
+        expect((string) file_get_contents($dir.'/plan-usage-'.$state.'.html'))->toContain($mark);
+    }
+    DB::connection('pgsql_admin')->table('plans')->whereIn('id', $puUnsold)->update(['is_active' => false]);
+    foreach ($puPlans as $id => $planId) {
+        DB::connection('pgsql_admin')->table('sites')->where('id', $id)->update(['plan_id' => $planId]);
+    }
+    DB::connection('pgsql_admin')->table('plans')->where('id', $puPlan)->delete();
+    resetAiLedger();
+    config(['ai.providers.anthropic.key' => null]);
     // «Email» → «Nhà cung cấp khác»: «Chọn dịch vụ» on SendGrid not set up yet, then Amazon SES with
     // its key saved and checked (with two notice addresses); then a signed-in Google mailbox, whose
     // sending address is locked
