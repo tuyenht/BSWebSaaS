@@ -65,6 +65,21 @@ function countQueries(Closure $callback): int
 
 /*
 |--------------------------------------------------------------------------
+| Age of an order
+|--------------------------------------------------------------------------
+| An order is dated by the database when it is opened, and its dates are frozen. A test that needs an
+| older one opens it, then moves its dates with the guards off for that one statement.
+*/
+function backdateCheckout(string $ulid, DateTimeInterface $made, DateTimeInterface $payBy): void
+{
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($ulid, $made, $payBy): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->table('billing_checkouts')->where('ulid', $ulid)->update(['created_at' => $made, 'expires_at' => $payBy]);
+    });
+}
+
+/*
+|--------------------------------------------------------------------------
 | Category totals helper
 |--------------------------------------------------------------------------
 | The categories of $siteId whose stored items_count differs from a fresh count of their posts

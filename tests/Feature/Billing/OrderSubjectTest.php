@@ -101,9 +101,10 @@ it('lists the lines of services with their quantities, for many orders in the sa
     $b = osuOrder('service', ['feature.roles' => 3]);
     DB::flushQueryLog();
     $two = OrderSubject::of([$a, $b], 'vi');
+    $both = count(DB::getQueryLog());
 
     expect($one[$a])->toBe(['title' => 'Mua thêm 2 '.osuItem('feature.intro')->name.', 1 '.osuItem('feature.roles')->name, 'term' => null])
         ->and($two[$b]['title'])->toBe('Mua thêm 3 '.osuItem('feature.roles')->name)
-        ->and(count(DB::getQueryLog()))->toBe($queries)
+        ->and($both)->toBe($queries)
         ->and(OrderSubject::of([]))->toBe([]);
 });

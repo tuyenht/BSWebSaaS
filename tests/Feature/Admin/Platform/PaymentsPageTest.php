@@ -66,17 +66,18 @@ function payOrder(string $code, int $daysOld = 0): string
     $item = (int) DB::table('billing_items')->insertGetId(['code' => 'pay.'.Str::lower(Str::random(10)), 'kind' => 'service', 'recurrence' => 'once', 'scope' => 'site']);
     $ulid = (string) Str::ulid();
     $made = CarbonImmutable::now()->subDays($daysOld)->subHour();
-    DB::transaction(function () use ($item, $ulid, $code, $made): void {
+    DB::transaction(function () use ($item, $ulid, $code): void {
         $id = (int) DB::table('billing_checkouts')->insertGetId([
             'ulid' => $ulid, 'code' => $code, 'tenant_id' => 1, 'site_id' => 1, 'purpose' => 'service',
             'net_vnd' => 100_000, 'vat_vnd' => 10_000, 'amount_vnd' => 110_000, 'pricing_version' => 1, 'status' => 'open', 'gateway' => 'self',
-            'created_at' => $made, 'expires_at' => $made->addDays(7),
+            'expires_at' => DB::raw("now() + interval '7 days'"),
         ]);
         DB::table('billing_checkout_lines')->insert([
             'checkout_id' => $id, 'item_id' => $item, 'label' => 'Dịch vụ', 'quantity' => 1, 'unit_price_vnd' => 100_000, 'net_vnd' => 100_000,
             'tax_code' => 'vat', 'vat_rate_bp' => 1000,
         ]);
     });
+    backdateCheckout($ulid, $made, $made->addDays(7));
 
     return $ulid;
 }
@@ -140,7 +141,7 @@ it('records the amount due as Vietnam time, and a repeated press changes nothing
         ->and(CarbonImmutable::parse((string) DB::table('billing_checkouts')->where('ulid', $ulid)->value('paid_at'))->utc()->format('Y-m-d H:i'))->toBe('2026-12-24 02:42');
 
     $page->call('record')->assertSee(__('admin.payments.result_full', ['amount' => '110.000 ₫', 'code' => 'K7M2QX9P']));
-    expect(DB::table('billing_attention_items')->count())->toBe(0);
+    expect(DB::table('billing_attention_items')->where('kind', 'transfer')->count())->toBe(0);
 });
 
 it('tells the second of two people that the same transfer was just recorded', function (): void {
@@ -149,7 +150,7 @@ it('tells the second of two people that the same transfer was just recorded', fu
     $second = payTyped(payStaff(), $ulid);
     $first->call('record');
     $second->call('record')->assertSet('recording', false)->assertSee(__('admin.payments.result_already_lead'));
-    expect(DB::table('billing_attention_items')->count())->toBe(0);
+    expect(DB::table('billing_attention_items')->where('kind', 'transfer')->count())->toBe(0);
 });
 
 it('names every field that cannot be read at once, and records nothing', function (): void {

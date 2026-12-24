@@ -60,17 +60,20 @@ function pdkOrder(string $code, int $daysOld = 0, int $net = 100_000): string
 {
     $item = (int) DB::table('billing_items')->insertGetId(['code' => 'pd.'.Str::lower(Str::random(10)), 'kind' => 'service', 'recurrence' => 'once', 'scope' => 'site']);
     $ulid = (string) Str::ulid();
-    DB::transaction(function () use ($item, $ulid, $code, $daysOld, $net): void {
+    DB::transaction(function () use ($item, $ulid, $code, $net): void {
         $id = (int) DB::table('billing_checkouts')->insertGetId([
             'ulid' => $ulid, 'code' => $code, 'tenant_id' => 1, 'site_id' => 1, 'purpose' => 'service',
             'net_vnd' => $net, 'vat_vnd' => intdiv($net, 10), 'amount_vnd' => $net + intdiv($net, 10), 'pricing_version' => 1, 'status' => 'open', 'gateway' => 'self',
-            'created_at' => now()->subDays($daysOld), 'expires_at' => now()->subDays($daysOld)->addDays(7),
+            'expires_at' => now()->addDays(7),
         ]);
         DB::table('billing_checkout_lines')->insert([
             'checkout_id' => $id, 'item_id' => $item, 'label' => 'Dịch vụ', 'quantity' => 1, 'unit_price_vnd' => $net, 'net_vnd' => $net,
             'tax_code' => 'vat', 'vat_rate_bp' => 1000,
         ]);
     });
+    if ($daysOld > 0) {
+        backdateCheckout($ulid, now()->subDays($daysOld), now()->subDays($daysOld)->addDays(7));
+    }
 
     return $ulid;
 }
@@ -108,7 +111,8 @@ it('keeps an order waiting for 7 days past its time to pay, then lists it as clo
     expect(pdkCodes($staff, PaymentDesk::WAITING))->toBe(['BBBB3333', 'AAAA2222'])
         ->and(pdkCodes($staff, PaymentDesk::CLOSED))->toBe(['DDDD5555', 'CCCC4444'])
         ->and(pdkCodes($staff, PaymentDesk::PAID))->toBe(['EEEE6666'])
-        ->and(app(PaymentDesk::class)->counts($staff))->toBe(['waiting' => 2, 'review' => 0])
+        // the paid one waits for its customer's invoice details
+        ->and(app(PaymentDesk::class)->counts($staff))->toBe(['waiting' => 2, 'review' => 1])
         ->and($row)->toMatchArray(['received_vnd' => 110_000, 'reference' => 'FT1', 'status' => 'paid', 'content' => 'BSW EEEE6666'])
         ->and($row)->not->toHaveKey('id');
 });
@@ -149,7 +153,7 @@ it('grows by 20 orders without skipping or repeating, with as many queries as a 
         ->and($desk->orders($staff, PaymentDesk::WAITING, pages: -1)['rows'])->toHaveCount(20);
 });
 
-it('lists what waits for staff until it is settled: an excess, and money for a cancelled order with the orders it can pay', function (): void {
+it('lists what waits for staff until it is settled: an excess, invoice details nobody can read, and money for a cancelled order with the orders it can pay', function (): void {
     $staff = pdkStaff();
     $desk = app(PaymentDesk::class);
     $over = pdkOrder('OVER2222');
@@ -162,14 +166,14 @@ it('lists what waits for staff until it is settled: an excess, and money for a c
 
     $rows = $desk->review($staff)['rows'];
     expect(array_map(fn (array $r): array => [$r['kind'], $r['code'], $r['amount_vnd'], $r['reference']], $rows))
-        ->toBe([['transfer', 'GQNE3333', 110_000, 'FTGONE'], ['overpaid', 'OVER2222', 60_000, 'FTOVER']])
-        ->and($desk->counts($staff)['review'])->toBe(2)
+        ->toBe([['transfer', 'GQNE3333', 110_000, 'FTGONE'], ['overpaid', 'OVER2222', 60_000, 'FTOVER'], ['buyer_details', 'OVER2222', 110_000, null]])
+        ->and($desk->counts($staff)['review'])->toBe(3)
         ->and($desk->waitingFor($staff, $rows[0]['key']))->toEqual($rows[0])
         ->and(array_column($desk->targets($staff, (string) $rows[0]['item']), 'code'))->toBe(['SAME4444']);
 
     app(ResolveAttentionItem::class)->refund($staff, (string) $rows[0]['item']);
     app(ResolveAttention::class)->handle($staff, $rows[1]['order']);
-    expect($desk->review($staff)['rows'])->toBe([])
+    expect(array_column($desk->review($staff)['rows'], 'kind'))->toBe(['buyer_details'])
         ->and($desk->waitingFor($staff, $rows[0]['key']))->toBeNull()
         ->and($desk->targets($staff, (string) $rows[0]['item']))->toBe([]);
 });

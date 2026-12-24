@@ -718,14 +718,15 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     foreach (['P9ZD3KEV' => 11, 'H4TR8WNA' => 7, 'Q2WN6HTA' => 1, 'M3XF7Q2B' => 1, 'K7M2QX9P' => 0] as $code => $days) {
         $orders[$code] = (string) Str::ulid();
         $made = now()->subDays($days)->subMinutes(5);
-        DB::transaction(function () use ($service, $orders, $code, $made): void {
+        DB::transaction(function () use ($service, $orders, $code): void {
             $checkout = (int) DB::table('billing_checkouts')->insertGetId([
                 'ulid' => $orders[$code], 'code' => $code, 'tenant_id' => 1, 'site_id' => 1, 'purpose' => 'service', 'net_vnd' => 2_400_000, 'vat_vnd' => 240_000,
-                'amount_vnd' => 2_640_000, 'pricing_version' => 1, 'status' => 'open', 'gateway' => 'self', 'created_at' => $made, 'expires_at' => $made->copy()->addDays(7),
+                'amount_vnd' => 2_640_000, 'pricing_version' => 1, 'status' => 'open', 'gateway' => 'self', 'expires_at' => now()->addDays(7),
             ]);
             DB::table('billing_checkout_lines')->insert(['checkout_id' => $checkout, 'item_id' => $service, 'label' => 'Dịch vụ', 'quantity' => 1,
                 'unit_price_vnd' => 2_400_000, 'net_vnd' => 2_400_000, 'tax_code' => 'vat', 'vat_rate_bp' => 1000]);
         });
+        backdateCheckout($orders[$code], $made, $made->copy()->addDays(7));
     }
     app(CancelCheckout::class)->handle($top, $orders['Q2WN6HTA']);
     app(ConfirmPayment::class)->handle($top, $orders['Q2WN6HTA'], 299_000, 'FT26357M1B', now());
@@ -742,7 +743,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         'payments-record' => $desk()->call('openRecord', $orders['K7M2QX9P']),
         'payments-record-errors' => $typed('0', 'ghi chú')->assertHasErrors(['amount', 'reference']),
         'payments-record-less' => $typed('2.520.000', 'FT1')->assertSee(__('admin.payments.result_under')),
-        'payments-settle' => $desk()->call('openSettle', 'item:'.DB::table('billing_attention_items')->value('ulid'))->set('way', 'dismiss')->call('settle')->assertHasErrors('note'),
+        'payments-settle' => $desk()->call('openSettle', 'item:'.DB::table('billing_attention_items')->where('kind', 'transfer')->value('ulid'))->set('way', 'dismiss')->call('settle')->assertHasErrors('note'),
         'payments-recorded' => $typed('2.700.000', 'FT2')->assertSet('recording', false),
     ] as $name => $component) {
         $swapIn($name, 'payments', 'admin.platform.payments.index', $component->html());
