@@ -30,6 +30,9 @@ it('decodes a link and drops the end cut inside a letter', function (string $raw
     'underscore is refused' => ['a_b', ''],
     'at the length limit' => [str_repeat('a', 200), str_repeat('a', 200)],
     'over it' => [str_repeat('a', 201), ''],
+    'cut after three bytes' => ['abc-%f0%9f%98', 'abc'],
+    'a broken byte in the middle is no cut' => ["x\xFFy", ''],
+    'a broken byte in the middle, encoded' => ['abc%FFde', ''],
     'broken bytes' => ["a\xFF\xFF\xFF\xFFb", ''],
 ]);
 
@@ -67,6 +70,15 @@ it('pairs one text in four languages, though one list leaves a language out', fu
         ->and($groups->mismatched)->toBe([]);
 });
 
+it('leaves out a translation that names no item', function (): void {
+    $groups = TranslationGroups::of([
+        wpShapesItem(1, language: 'vi', translations: ['vi' => 1, 'en' => 0]),
+        wpShapesItem(2, language: 'vi', translations: ['vi' => 2, 'en' => 0, 'ja' => -1]),
+    ]);
+
+    expect($groups->groups)->toBe([['vi' => 1], ['vi' => 2]])->and($groups->mismatched)->toBe([]);
+});
+
 it('leaves lists that contradict each other to a person', function (array $items): void {
     $groups = TranslationGroups::of($items);
 
@@ -82,21 +94,44 @@ it('leaves lists that contradict each other to a person', function (array $items
     ]],
 ]);
 
-it('fetches the original of a sized picture first, one key for every size', function (): void {
-    $sized = WpPicture::of('https://cu.example/wp-content/uploads/may-bom-300x200.jpg');
-    $scaled = WpPicture::of('//cu.example/wp-content/uploads/may-bom-scaled.jpg');
-    $plain = WpPicture::of('https://www.cu.example/wp-content/uploads/may-bom.jpg?ver=2');
+/** @return array<string, string> address to fetch => its key */
+function wpShapesCandidates(string $address): array
+{
+    return array_column(WpPicture::of($address)->candidates ?? [], 'key', 'url');
+}
 
-    expect($sized?->candidates)->toBe(['https://cu.example/wp-content/uploads/may-bom.jpg', 'https://cu.example/wp-content/uploads/may-bom-300x200.jpg'])
-        ->and($scaled?->candidates)->toBe(['https://cu.example/wp-content/uploads/may-bom-scaled.jpg'])
-        ->and($scaled?->key)->toBe($sized?->key)
-        ->and($plain?->key)->toBe($sized?->key);
+it('fetches the original of a sized picture first, each candidate with its own key', function (): void {
+    $folder = 'https://cu.example/wp-content/uploads/';
+    $sized = wpShapesCandidates($folder.'may-bom-300x200.jpg');
+    $plain = wpShapesCandidates('//www.cu.example/wp-content/uploads/may-bom.jpg?ver=2');
+
+    expect(array_keys($sized))->toBe([$folder.'may-bom.jpg', $folder.'may-bom-300x200.jpg'])
+        ->and($sized[$folder.'may-bom.jpg'])->not->toBe($sized[$folder.'may-bom-300x200.jpg'])
+        ->and(array_values($plain))->toBe([$sized[$folder.'may-bom.jpg']])
+        ->and(array_keys(wpShapesCandidates($folder.'may-bom-scaled.jpg')))->toBe([$folder.'may-bom-scaled.jpg']);
+});
+
+it('keeps two pictures whose names end like sizes apart', function (): void {
+    $small = array_values(wpShapesCandidates('https://cu.example/plate-600x1200.jpg'));
+    $large = array_values(wpShapesCandidates('https://cu.example/plate-1200x2400.jpg'));
+
+    // the original is one address for both; what is fetched as written is not
+    expect($small[0])->toBe($large[0])->and($small[1])->not->toBe($large[1]);
+});
+
+it('counts every parameter of a picture address but those of its size', function (): void {
+    $key = static fn (string $address): string => array_values(wpShapesCandidates('https://cu.example/'.$address))[0];
+
+    expect($key('t.jpg?src=a'))->not->toBe($key('t.jpg?src=b'))
+        ->and($key('t.jpg?src=a&w=300&h=200'))->toBe($key('t.jpg?src=a'))
+        ->and($key('t.jpg?resize=300%2C200&ssl=1'))->toBe($key('t.jpg'))
+        ->and($key('hinh.php?w=300'))->not->toBe($key('hinh.php'));
 });
 
 it('leaves a name that only looks like a size', function (): void {
     $url = 'https://cu.example/photo-1024x768-plan.jpg';
 
-    expect(WpPicture::of($url)?->candidates)->toBe([$url]);
+    expect(array_keys(wpShapesCandidates($url)))->toBe([$url]);
 });
 
 it('takes no address it could not fetch', function (string $address): void {

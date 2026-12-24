@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Import\Text;
 
+use App\Modules\Import\Support\OldHtmlLimit;
+
 /**
  * Says what differs between two HTML texts: words added, removed or changed, capitals, blocks moved,
  * headings lost, and facts missing or added (Facts). Markup, styling and picture addresses are not
@@ -11,8 +13,12 @@ namespace App\Modules\Import\Text;
  *
  * Blocks first: equal blocks are lined up, then words are compared inside what is left. Lining up takes
  * the common start and end; a stretch of up to MAX_WORDS a side is compared exactly (longest common
- * run of items); a longer one is cut at the items that stand once on each side, and what still cannot be
- * cut is shown whole. So the work grows about linearly with the text, never with its square.
+ * run of items); a longer one is cut at the items that stand once on each side, then at the blocks that
+ * share most of their words, and what still cannot be cut is shown whole. All of it together may take
+ * MAX_WORK steps; once they are spent, the stretches that are left are shown whole.
+ *
+ * @phpstan-type Block array{kind: string, text: string, words: list<string>}
+ * @phpstan-type Side array{words: list<string>, blockOf: list<int>, starts: list<int>, blocks: list<Block>, places: list<int>}
  */
 final readonly class TextComparer
 {
@@ -25,6 +31,9 @@ final readonly class TextComparer
 
     public const int MAX_FACTS = 30;
 
+    /** Pairs of items compared in one call: about 30 stretches of the longest kind, or a second. */
+    private const int MAX_WORK = 5_000_000;
+
     /** How many new blocks ahead are looked through for the one an old block became. */
     private const int LOOK_AHEAD = 20;
 
@@ -32,26 +41,28 @@ final readonly class TextComparer
     public static function compare(string $old, string $new, array $ownHosts = []): TextComparison
     {
         $a = PlainBlocks::of($old);
-        $b = PlainBlocks::of($new);
-        [$missing, $added] = self::facts($a, $b, $ownHosts);
-        $oldWords = count(self::words($a->blocks));
-        $newWords = count(self::words($b->blocks));
-
-        if (count($a->blocks) > self::MAX_BLOCKS || count($b->blocks) > self::MAX_BLOCKS) {
-            return new TextComparison(false, true, $oldWords, $newWords, [], false, $missing, $added);
+        if ($a instanceof OldHtmlLimit) {
+            return TextComparison::notRead($a);
         }
-
-        $found = self::differences($a->blocks, $b->blocks);
+        $b = PlainBlocks::of($new);
+        if ($b instanceof OldHtmlLimit) {
+            return TextComparison::notRead($b);
+        }
+        [$missing, $added] = self::facts($a, $b, $ownHosts);
+        $words = static fn (PlainBlocks $text): int => array_sum(array_map(static fn (array $block): int => count($block['words']), $text->blocks));
+        $tooLong = count($a->blocks) > self::MAX_BLOCKS || count($b->blocks) > self::MAX_BLOCKS;
+        $found = $tooLong ? [] : self::differences($a->blocks, $b->blocks);
 
         return new TextComparison(
-            $found === [] && $missing === [] && $added === [],
-            false,
-            $oldWords,
-            $newWords,
+            ! $tooLong && $found === [] && $missing === [] && $added === [],
+            $tooLong,
+            $words($a),
+            $words($b),
             array_slice($found, 0, self::MAX_DIFFERENCES),
             count($found) > self::MAX_DIFFERENCES,
-            $missing,
-            $added,
+            self::short($missing),
+            self::short($added),
+            max(count($missing), count($added)) > self::MAX_FACTS,
         );
     }
 
@@ -65,13 +76,15 @@ final readonly class TextComparer
         $new = Facts::of($b, $ownHosts);
         $missing = array_values(array_diff($old, $new));
         $added = array_values(array_diff($new, $old));
-        if ($a->pictures > $b->pictures) {
-            array_unshift($missing, 'pictures: '.($a->pictures - $b->pictures));
-        } elseif ($b->pictures > $a->pictures) {
-            array_unshift($added, 'pictures: '.($b->pictures - $a->pictures));
+        foreach (['players' => $a->players - $b->players, 'pictures' => $a->pictures - $b->pictures] as $what => $lost) {
+            if ($lost > 0) {
+                array_unshift($missing, $what.': '.$lost);
+            } elseif ($lost < 0) {
+                array_unshift($added, $what.': '.-$lost);
+            }
         }
 
-        return [self::short($missing), self::short($added)];
+        return [$missing, $added];
     }
 
     /**
@@ -86,65 +99,49 @@ final readonly class TextComparer
         );
     }
 
-    /**
-     * @param  array<int, array{kind: string, text: string, words: list<string>}>  $blocks
-     * @return list<string>
-     */
-    private static function words(array $blocks): array
-    {
-        $words = [];
-        foreach ($blocks as $block) {
-            foreach ($block['words'] as $word) {
-                $words[] = $word;
-            }
-        }
-
-        return $words;
-    }
-
-    /** @param array{kind: string, text: string, words: list<string>} $block */
+    /** @param Block $block */
     private static function key(array $block): string
     {
         return implode("\x1F", $block['words']);
     }
 
     /**
-     * In the order of the old text; it stops looking once there is one more than are listed.
+     * In the order of the texts: what stands only in the new one is at its place between the others. It
+     * stops looking once there is one more than are listed.
      *
-     * @param  list<array{kind: string, text: string, words: list<string>}>  $old
-     * @param  list<array{kind: string, text: string, words: list<string>}>  $new
+     * @param  list<Block>  $old
+     * @param  list<Block>  $new
      * @return list<TextDifference>
      */
     private static function differences(array $old, array $new): array
     {
+        $work = self::MAX_WORK;
         $oldKeys = array_map(self::key(...), $old);
         $newKeys = array_map(self::key(...), $new);
-        $same = self::match($oldKeys, $newKeys);
+        $same = self::align($oldKeys, $newKeys, $work);
 
-        /** @var list<array{int, TextDifference}> $found each with its place in the old text */
+        /** @var list<array{int, TextDifference}> $found each with its place: twice the one of an old block, odd between two */
         $found = [];
         foreach ($same as $i => $j) {
             if ($old[$i]['kind'] === PlainBlocks::HEADING && $new[$j]['kind'] !== PlainBlocks::HEADING) {
-                $found[] = [$i, self::difference(TextDifference::HEADING, $old[$i]['text'], $new[$j]['text'])];
+                $found[] = [2 * $i, self::difference(TextDifference::HEADING, $old[$i]['text'], $new[$j]['text'])];
             }
         }
 
-        // a block left over on both sides has moved
-        $taken = array_flip($same);
-        $free = [];
-        foreach ($newKeys as $j => $text) {
-            if (! isset($taken[$j])) {
-                $free[$text][] = $j;
-            }
-        }
+        // a block has moved when it is left over once on both sides; of several alike nobody can say which
+        $freeOld = array_diff_key($oldKeys, $same);
+        $freeNew = array_diff_key($newKeys, array_flip($same));
+        $timesOld = array_count_values($freeOld);
+        $timesNew = array_count_values($freeNew);
+        $newAt = array_flip($freeNew);
         $moved = [];
-        foreach ($oldKeys as $i => $text) {
-            if (! isset($same[$i]) && ($free[$text] ?? []) !== []) {
-                $j = array_shift($free[$text]);
+        foreach ($freeOld as $i => $text) {
+            if ($timesOld[$text] === 1 && ($timesNew[$text] ?? 0) === 1) {
+                $j = $newAt[$text];
                 $moved[$i] = $j;
                 $kind = $old[$i]['kind'] === PlainBlocks::HEADING && $new[$j]['kind'] !== PlainBlocks::HEADING
                     ? TextDifference::HEADING : TextDifference::MOVED;
-                $found[] = [$i, self::difference($kind, $old[$i]['text'], $new[$j]['text'])];
+                $found[] = [2 * $i, self::difference($kind, $old[$i]['text'], $new[$j]['text'])];
             }
         }
         $movedTo = array_flip($moved);
@@ -162,12 +159,15 @@ final readonly class TextComparer
             $right = [];
             for (; $j < $nextJ; $j++) {
                 if (! isset($movedTo[$j])) {
-                    $right[] = $new[$j];
+                    $right[$j] = $new[$j];
                 }
             }
             $i = $nextI + 1;
             $j = $nextJ + 1;
-            foreach (self::stretch($left, $right) as [$place, $difference]) {
+            if ($left === [] && $right === []) {
+                continue;
+            }
+            foreach (self::stretch(self::side($left), self::side($right), 2 * $nextI - 1, $work) as [$place, $difference]) {
                 $found[] = [$place, $difference];
                 if (++$shown > self::MAX_DIFFERENCES) {
                     break 2;
@@ -180,144 +180,220 @@ final readonly class TextComparer
     }
 
     /**
-     * The differences of one stretch of blocks with no equal block in it.
+     * Blocks as one run of words: `blockOf` says which block a word is in, `starts` where each block starts
+     * (and, last, where the run ends), `places` where each block stands in its text.
      *
-     * @param  array<int, array{kind: string, text: string, words: list<string>}>  $old  keyed by place in the old text
-     * @param  list<array{kind: string, text: string, words: list<string>}>  $new
+     * @param  array<int, Block>  $blocks
+     * @return Side
+     */
+    private static function side(array $blocks): array
+    {
+        $words = [];
+        $blockOf = [];
+        $starts = [0];
+        $at = 0;
+        foreach ($blocks as $block) {
+            foreach ($block['words'] as $word) {
+                $words[] = $word;
+                $blockOf[] = $at;
+            }
+            $starts[] = count($words);
+            $at++;
+        }
+
+        return ['words' => $words, 'blockOf' => $blockOf, 'starts' => $starts, 'blocks' => array_values($blocks), 'places' => array_keys($blocks)];
+    }
+
+    /**
+     * The differences of one stretch of blocks with no equal block in it. It is one text on each side, so a
+     * block split in two or two joined are no difference.
+     *
+     * @param  Side  $old
+     * @param  Side  $new
+     * @param  int  $before  the place of a difference that stands before every old block of the stretch
      * @return iterable<array{int, TextDifference}>
      */
-    private static function stretch(array $old, array $new): iterable
+    private static function stretch(array $old, array $new, int $before, int &$work): iterable
     {
-        if ($old === [] && $new === []) {
-            return;
-        }
-        $place = array_key_first($old) ?? PHP_INT_MAX;
+        $same = self::align($old['words'], $new['words'], $work, $old, $new);
+        $lost = self::lostHeadings($old, $new, $same);
 
-        $headings = array_filter($old, static fn (array $block): bool => $block['kind'] === PlainBlocks::HEADING);
-        $kept = count(array_filter($new, static fn (array $block): bool => $block['kind'] === PlainBlocks::HEADING));
-        if ($new !== []) {
-            foreach (array_slice($headings, $kept, preserve_keys: true) as $at => $block) {
-                yield [$at, self::difference(TextDifference::HEADING, $block['text'], '')];
-            }
-        }
-
-        foreach (self::segments($old, $new) as [$a, $b]) {
-            $same = self::match($a, $b);
-            $i = 0;
-            $j = 0;
-            foreach ($same + [count($a) => count($b)] as $nextI => $nextJ) {
-                if ($nextI > $i || $nextJ > $j) {
-                    $was = array_slice($a, $i, $nextI - $i);
-                    $now = array_slice($b, $j, $nextJ - $j);
-                    $kind = match (true) {
-                        $was === [] => TextDifference::ADDED,
-                        $now === [] => TextDifference::REMOVED,
-                        mb_strtolower(implode(' ', $was)) === mb_strtolower(implode(' ', $now)) => TextDifference::LETTER_CASE,
-                        default => TextDifference::CHANGED,
+        $place = $old['places'] === [] ? $before : 2 * $old['places'][0] - 1;
+        $i = 0;
+        $j = 0;
+        foreach ($same + [count($old['words']) => count($new['words'])] as $nextI => $nextJ) {
+            if ($nextI > $i || $nextJ > $j) {
+                foreach (self::parts($old, $new, $i, $nextI, $j, $nextJ) as [$fromA, $toA, $fromB, $toB]) {
+                    $at = match (true) {
+                        $toA > $fromA => 2 * $old['places'][$old['blockOf'][$fromA]],
+                        $fromA > 0 => 2 * $old['places'][$old['blockOf'][$fromA - 1]] + 1,
+                        default => $place,
                     };
-                    yield [$place, self::difference($kind, self::join($was), self::join($now))];
+                    foreach ($lost as $block => $text) {
+                        if (2 * $old['places'][$block] <= $at) {
+                            unset($lost[$block]);
+                            yield [$place = max($place, 2 * $old['places'][$block]), self::difference(TextDifference::HEADING, $text, '')];
+                        }
+                    }
+                    $place = max($place, $at);
+                    yield [$place, self::changed($old, $new, $fromA, $toA, $fromB, $toB)];
                 }
-                $i = $nextI + 1;
-                $j = $nextJ + 1;
             }
+            $i = $nextI + 1;
+            $j = $nextJ + 1;
+        }
+        foreach ($lost as $block => $text) {
+            yield [max($place, 2 * $old['places'][$block]), self::difference(TextDifference::HEADING, $text, '')];
         }
     }
 
     /**
-     * The words to compare with each other. A short stretch is one text on each side, so a block split in
-     * two or two joined are no difference. A long one is first cut where an old block and a new one share
-     * most of their words, so that an edit in every paragraph is still shown paragraph by paragraph.
+     * The old headings whose words are still there, most of them, but in no heading.
      *
-     * @param  array<int, array{kind: string, text: string, words: list<string>}>  $old
-     * @param  list<array{kind: string, text: string, words: list<string>}>  $new
-     * @return iterable<array{list<string>, list<string>}>
+     * @param  Side  $old
+     * @param  Side  $new
+     * @param  array<int, int>  $same
+     * @return array<int, string> number of the block => its text
      */
-    private static function segments(array $old, array $new): iterable
+    private static function lostHeadings(array $old, array $new, array $same): array
     {
-        $a = self::words($old);
-        $b = self::words($new);
-        if ($a === $b) {
-            return;
-        }
-        if (count($a) <= self::MAX_WORDS && count($b) <= self::MAX_WORDS) {
-            yield [$a, $b];
-
-            return;
-        }
-
-        $a = [];
-        $b = [];
-        $j = 0;
-        $blocks = array_values($old);
-        foreach ($blocks as $at => $block) {
-            $best = null;
-            $share = 0.5;
-            for ($k = $j, $end = min(count($new), $j + self::LOOK_AHEAD); $k < $end; $k++) {
-                $score = self::share($block['words'], $new[$k]['words']);
-                if ($score > $share) {
-                    [$best, $share] = [$k, $score];
-                }
-            }
-            // not the one the next old block is closer to: then this block is the one that is gone
-            if ($best === null || (isset($blocks[$at + 1]) && self::share($blocks[$at + 1]['words'], $new[$best]['words']) > $share)) {
-                array_push($a, ...$block['words']);
-
+        $lost = [];
+        foreach ($old['blocks'] as $at => $block) {
+            if ($block['kind'] !== PlainBlocks::HEADING) {
                 continue;
             }
-            for (; $j < $best; $j++) {
-                array_push($b, ...$new[$j]['words']);
+            $kept = 0;
+            for ($word = $old['starts'][$at]; $word < $old['starts'][$at + 1]; $word++) {
+                if (! isset($same[$word])) {
+                    continue;
+                }
+                if ($new['blocks'][$new['blockOf'][$same[$word]]]['kind'] === PlainBlocks::HEADING) {
+                    continue 2;
+                }
+                $kept++;
             }
-            if ($a !== $b) {
-                yield [$a, $b];
+            if ($kept * 2 >= count($block['words'])) {
+                $lost[$at] = $block['text'];
             }
-            $a = [];
-            $b = [];
-            if ($block['words'] !== $new[$best]['words']) {
-                yield [$block['words'], $new[$best]['words']];
-            }
-            $j = $best + 1;
         }
-        for (; $j < count($new); $j++) {
-            array_push($b, ...$new[$j]['words']);
-        }
-        if ($a !== $b) {
-            yield [$a, $b];
-        }
+
+        return $lost;
     }
 
     /**
-     * How much two lists of words have in common, from 0 to 1.
+     * One stretch of changed words, in two when it is the end or the start of a block next to blocks that are
+     * whole on one side only: those were added or removed, not changed.
      *
-     * @param  list<string>  $a
-     * @param  list<string>  $b
+     * @param  Side  $old
+     * @param  Side  $new
+     * @return list<array{int, int, int, int}> from and to in the old words, from and to in the new ones
      */
-    private static function share(array $a, array $b): float
+    private static function parts(array $old, array $new, int $fromA, int $toA, int $fromB, int $toB): array
     {
-        $total = count($a) + count($b);
-        // too unlike in length to pass, without counting
-        if (min(count($a), count($b)) * 4 <= $total) {
-            return 0.0;
-        }
-        $left = array_count_values($a);
-        $common = 0;
-        foreach ($b as $word) {
-            if (($left[$word] ?? 0) > 0) {
-                $left[$word]--;
-                $common++;
+        $cutA = self::wholeFrom($old, $fromA, $toA);
+        $cutB = self::wholeFrom($new, $fromB, $toB);
+        if ($toA > $fromA && $toB > $fromB) {
+            if ($cutA !== null && $cutB === null && ! self::isWhole($new, $fromB, $toB)) {
+                [$cut, $wholeLast] = $cutA;
+
+                return $wholeLast
+                    ? [[$fromA, $cut, $fromB, $toB], [$cut, $toA, $toB, $toB]]
+                    : [[$fromA, $cut, $fromB, $fromB], [$cut, $toA, $fromB, $toB]];
+            }
+            if ($cutB !== null && $cutA === null && ! self::isWhole($old, $fromA, $toA)) {
+                [$cut, $wholeLast] = $cutB;
+
+                return $wholeLast
+                    ? [[$fromA, $toA, $fromB, $cut], [$toA, $toA, $cut, $toB]]
+                    : [[$fromA, $fromA, $fromB, $cut], [$fromA, $toA, $cut, $toB]];
             }
         }
 
-        return 2 * $common / $total;
+        return [[$fromA, $toA, $fromB, $toB]];
     }
 
     /**
-     * The items of $a and $b that stand for each other, in order in both.
+     * Where a run of words turns from a part of a block into whole blocks (true) or back (false); null when
+     * it does neither, or both.
+     *
+     * @param  Side  $side
+     * @return array{int, bool}|null
+     */
+    private static function wholeFrom(array $side, int $from, int $to): ?array
+    {
+        if ($to <= $from) {
+            return null;
+        }
+        [$first, $last] = [$side['blockOf'][$from], $side['blockOf'][$to - 1]];
+        $startsWhole = $side['starts'][$first] === $from;
+        if ($first === $last || $startsWhole === ($side['starts'][$last + 1] === $to)) {
+            return null;
+        }
+
+        return $startsWhole ? [$side['starts'][$last], false] : [$side['starts'][$first + 1], true];
+    }
+
+    /** @param Side $side */
+    private static function isWhole(array $side, int $from, int $to): bool
+    {
+        return $to > $from && $side['starts'][$side['blockOf'][$from]] === $from && $side['starts'][$side['blockOf'][$to - 1] + 1] === $to;
+    }
+
+    /**
+     * @param  Side  $old
+     * @param  Side  $new
+     */
+    private static function changed(array $old, array $new, int $fromA, int $toA, int $fromB, int $toB): TextDifference
+    {
+        $was = array_slice($old['words'], $fromA, $toA - $fromA);
+        $now = array_slice($new['words'], $fromB, $toB - $fromB);
+        $kind = match (true) {
+            $was === [] => TextDifference::ADDED,
+            $now === [] => TextDifference::REMOVED,
+            self::isHeading($old, $fromA, $toA) && ! self::hasHeading($new, $fromB, $toB) => TextDifference::HEADING,
+            mb_strtolower(implode(' ', $was)) === mb_strtolower(implode(' ', $now)) => TextDifference::LETTER_CASE,
+            default => TextDifference::CHANGED,
+        };
+
+        return self::difference($kind, self::join($was), self::join($now));
+    }
+
+    /**
+     * Whether the words are one whole heading.
+     *
+     * @param  Side  $side
+     */
+    private static function isHeading(array $side, int $from, int $to): bool
+    {
+        $block = $side['blockOf'][$from];
+
+        return $side['blocks'][$block]['kind'] === PlainBlocks::HEADING && $block === $side['blockOf'][$to - 1] && self::isWhole($side, $from, $to);
+    }
+
+    /** @param Side $side */
+    private static function hasHeading(array $side, int $from, int $to): bool
+    {
+        for ($block = $side['blockOf'][$from]; $block <= $side['blockOf'][$to - 1]; $block++) {
+            if ($side['blocks'][$block]['kind'] === PlainBlocks::HEADING) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The items of $a and $b that stand for each other, in order in both. With the two sides given, a stretch
+     * too long to compare and with nothing that stands once is cut at their blocks.
      *
      * @param  list<string>  $a
      * @param  list<string>  $b
+     * @param  int  $work  the steps that may still be taken
+     * @param  Side|null  $old
+     * @param  Side|null  $new
      * @return array<int, int> place in $a => place in $b, ascending
      */
-    private static function match(array $a, array $b): array
+    private static function align(array $a, array $b, int &$work, ?array $old = null, ?array $new = null): array
     {
         $pairs = [];
         $open = [[0, count($a), 0, count($b)]];
@@ -332,13 +408,27 @@ final readonly class TextComparer
             if ($i === $endI || $j === $endJ) {
                 continue;
             }
-            if ($endI - $i <= self::MAX_WORDS && $endJ - $j <= self::MAX_WORDS) {
+            $short = $endI - $i <= self::MAX_WORDS && $endJ - $j <= self::MAX_WORDS;
+            $steps = $short ? ($endI - $i) * ($endJ - $j) : $endI - $i + $endJ - $j;
+            if ($steps > $work) {
+                continue;
+            }
+            $work -= $steps;
+            if ($short) {
                 $pairs += self::exact(array_slice($a, $i, $endI - $i), array_slice($b, $j, $endJ - $j), $i, $j);
 
                 continue;
             }
             $anchors = self::anchors($a, $b, $i, $endI, $j, $endJ);
             if ($anchors === []) {
+                if ($old !== null && $new !== null) {
+                    $cuts = self::cuts($old, $new, $i, $endI, $j, $endJ, $work);
+                    // one stretch is the same one again
+                    if (count($cuts) > 1) {
+                        array_push($open, ...$cuts);
+                    }
+                }
+
                 continue;
             }
             foreach ($anchors as [$x, $y]) {
@@ -351,6 +441,93 @@ final readonly class TextComparer
         ksort($pairs);
 
         return $pairs;
+    }
+
+    /**
+     * A stretch cut where an old block and a new one share most of their words, so that an edit in every
+     * paragraph is still shown paragraph by paragraph.
+     *
+     * @param  Side  $old
+     * @param  Side  $new
+     * @return list<array{int, int, int, int}> from and to in the old words, from and to in the new ones
+     */
+    private static function cuts(array $old, array $new, int $i, int $endI, int $j, int $endJ, int &$work): array
+    {
+        $was = self::pieces($old, $i, $endI);
+        $now = self::pieces($new, $j, $endJ);
+        $cuts = [];
+        $next = 0;
+        foreach ($was as $at => [$from, $to, $words]) {
+            $best = null;
+            $share = 0.5;
+            for ($k = $next, $end = min(count($now), $next + self::LOOK_AHEAD); $k < $end && $share < 1.0; $k++) {
+                $score = self::share($words, $now[$k][2], $work);
+                if ($score > $share) {
+                    [$best, $share] = [$k, $score];
+                }
+            }
+            // not the one the next old block is closer to: then this block is the one that is gone
+            if ($best === null || (isset($was[$at + 1]) && self::share($was[$at + 1][2], $now[$best][2], $work) > $share)) {
+                continue;
+            }
+            [$start, $stop] = $now[$best];
+            if ($from > $i || $start > $j) {
+                $cuts[] = [$i, $from, $j, $start];
+            }
+            $cuts[] = [$from, $to, $start, $stop];
+            [$i, $j, $next] = [$to, $stop, $best + 1];
+        }
+        if ($endI > $i || $endJ > $j) {
+            $cuts[] = [$i, $endI, $j, $endJ];
+        }
+
+        return $cuts;
+    }
+
+    /**
+     * The blocks, whole or in part, that a run of words is made of.
+     *
+     * @param  Side  $side
+     * @return list<array{int, int, list<string>}> from, to, the words
+     */
+    private static function pieces(array $side, int $from, int $end): array
+    {
+        $pieces = [];
+        while ($from < $end) {
+            $to = min($end, $side['starts'][$side['blockOf'][$from] + 1]);
+            $pieces[] = [$from, $to, array_slice($side['words'], $from, $to - $from)];
+            $from = $to;
+        }
+
+        return $pieces;
+    }
+
+    /**
+     * How much two lists of words have in common, from 0 to 1.
+     *
+     * @param  list<string>  $a
+     * @param  list<string>  $b
+     */
+    private static function share(array $a, array $b, int &$work): float
+    {
+        $total = count($a) + count($b);
+        // counting a word takes about an eighth of the time of comparing a pair
+        $steps = intdiv($total, 8) + 1;
+        // too unlike in length to pass, without counting
+        if (min(count($a), count($b)) * 4 <= $total || $steps > $work) {
+            return 0.0;
+        }
+        $work -= $steps;
+        $left = array_count_values($a);
+        $common = 0;
+        foreach ($b as $word) {
+            if (($left[$word] ?? 0) > 0) {
+                $left[$word]--;
+                $common++;
+            }
+        }
+
+        return 2 * $common / $total;
     }
 
     /**

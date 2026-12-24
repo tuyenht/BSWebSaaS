@@ -19,10 +19,8 @@ final readonly class WpSlug
     {
         // half of a «%xx» at the cut
         $slug = rawurldecode((string) preg_replace('/%[0-9A-Fa-f]?\z/', '', trim($raw)));
-        // the first bytes of a letter at the cut (a letter is at most four)
-        for ($cut = 0; $cut < 3 && ! mb_check_encoding($slug, 'UTF-8'); $cut++) {
-            $slug = substr($slug, 0, -1);
-        }
+        // the first bytes of a letter at the cut; a broken byte anywhere else is no cut, and is refused below
+        $slug = (string) preg_replace('/(?:[\xC2-\xDF]|[\xE0-\xEF][\x80-\xBF]?|[\xF0-\xF4][\x80-\xBF]{0,2})\z/', '', $slug);
         $slug = trim(strtolower($slug), '-');
 
         return strlen($slug) <= self::MAX_LENGTH && preg_match(EntryContentRules::SLUG_PATTERN, $slug) === 1 ? $slug : '';

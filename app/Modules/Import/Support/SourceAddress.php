@@ -71,7 +71,8 @@ final readonly class SourceAddress
         if (preg_match('~\A(?:https?:)?//([^/?#\\\\]*+)([^?#]*+)((?:\?[^#]*+)?+(?:#.*)?+)\z~is', $url, $m) !== 1) {
             return null;
         }
-        $host = self::host((string) preg_replace('/:(?:80|443)\z/', '', $m[1]));
+        // no host name is that long, and reading one in letters outside ASCII takes time that grows faster than it
+        $host = strlen($m[1]) > self::MAX_LENGTH ? null : self::host((string) preg_replace('/:(?:80|443)\z/', '', $m[1]));
         if ($host === null || ! in_array($host, array_map(self::host(...), $hosts), true)) {
             return null;
         }

@@ -8,7 +8,7 @@ namespace App\Modules\Import\WordPress;
  * Which items are one text in several languages. A group is everything its members' translation lists
  * name, so a list that leaves one out still pairs it. When the lists contradict each other (two items for
  * one language, or one item in two languages) the whole group is `mismatched` and a person decides.
- * An item without a language is in no group.
+ * An item without a language is in no group. An id below 1 names no item and is left out.
  */
 final readonly class TranslationGroups
 {
@@ -44,6 +44,9 @@ final readonly class TranslationGroups
                 $listed[] = [$item->language, $item->id];
             }
             foreach ($listed as [$language, $id]) {
+                if ($id < 1) {
+                    continue;
+                }
                 $claims[] = [$language, $id];
                 $from = $root($id);
                 $parent[$from] = $root($item->id);

@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Import\Support\OldHtmlLimit;
 use App\Modules\Import\Text\TextComparer;
 use App\Modules\Import\Text\TextDifference;
 
@@ -38,6 +39,11 @@ it('takes the same text in other markup for the same', function (string $old, st
     'quotes, dashes and dots as WordPress draws them' => ['<p>“Chất lượng” – bền… ‘tốt’ «rẻ» 10×20</p>', '<p>"Chất lượng" - bền... \'tốt\' "rẻ" 10x20</p>'],
     'scripts, styles and forms' => ['<style>p{color:red}</style><p>Liên hệ</p><script>alert(1)</script><form><label>Tên</label></form>', '<p>Liên hệ</p>'],
     'a paragraph split in two' => ['<p>Máy bơm nước<br>Máy nén khí</p>', '<p>Máy bơm nước</p><p>Máy nén khí</p>'],
+    'a line of phones split in two' => ['<p>0901 234 567<br>0902 345 678</p>', '<p>0901 234 567</p><p>0902 345 678</p>'],
+    'blocks of an old kind' => ['<center>Xin chào</center><center>Quý khách</center>', '<p>Xin chào</p><p>Quý khách</p>'],
+    'an address and a fold-out' => ['<address>Số 1</address><details><summary>Giờ mở cửa</summary>Cả tuần</details>', '<p>Số 1</p><p>Giờ mở cửa</p><p>Cả tuần</p>'],
+    'texts around a form' => ['Liên hệ<form><input></form>ngay', '<p>Liên hệ</p><p>ngay</p>'],
+    'marks of direction and of drawing' => ["<p>\u{202A}Máy\u{FE0F} bơm\u{202C} \u{2066}nước\u{2069}</p>", '<p>Máy bơm nước</p>'],
     'Japanese with a space typed between signs' => ['<p>耐熱塗料とは</p>', '<p>耐熱塗料 とは</p>'],
     'nothing at all' => ['', '<p> </p>'],
 ]);
@@ -57,6 +63,23 @@ it('names what changed', function (string $old, string $new, array $differences)
     ],
     'a heading that is a paragraph now' => ['<h2>Bảng giá</h2><p>Liên hệ</p>', '<p>Bảng giá</p><p>Liên hệ</p>', [['heading', 'Bảng giá', 'Bảng giá']]],
     'a heading joined to its paragraph' => ['<h2>Bảng giá</h2><p>Liên hệ</p>', '<p>Bảng giá Liên hệ</p>', [['heading', 'Bảng giá', '']]],
+    'a heading rewritten as a paragraph' => ['<h2>Bảng giá</h2><p>Liên hệ</p>', '<p>Giá cả</p><p>Liên hệ</p>', [['heading', 'Bảng giá', 'Giá cả']]],
+    'a heading deleted beside a changed paragraph' => [
+        '<h2>Bảng giá</h2><p>Liên hệ ngay</p>',
+        '<p>Liên hệ sau</p>',
+        [['removed', 'Bảng giá', ''], ['changed', 'ngay', 'sau']],
+    ],
+    'a paragraph added first' => [
+        '<p>Một hai</p><p>Ba bốn</p><p>Năm sáu</p>',
+        '<p>Mới tinh</p><p>Một hai</p><p>Ba bảy</p><p>Năm sáu</p>',
+        [['added', '', 'Mới tinh'], ['changed', 'bốn', 'bảy']],
+    ],
+    'a paragraph added between two changed ones' => [
+        '<p>Một hai</p><p>Ba bốn</p><p>Năm sáu</p>',
+        '<p>Một tám</p><p>Ba bốn</p><p>Mới tinh</p><p>Năm chín</p>',
+        [['changed', 'hai', 'tám'], ['added', '', 'Mới tinh'], ['changed', 'sáu', 'chín']],
+    ],
+    'a block that stands twice, one of them gone' => ['<p>Có</p><p>Bơm</p><p>Có</p>', '<p>Có</p><p>Bơm</p>', [['removed', 'Có', '']]],
     'one Japanese sign' => ['<p>耐熱塗料の原因</p>', '<p>耐火塗料の原因</p>', [['changed', '熱', '火']]],
     'Chinese signs added' => ['<p>涂料的选择</p>', '<p>耐热涂料的选择</p>', [['added', '', '耐热']]],
     'an empty new text' => ['<p>Xin chào</p>', '', [['removed', 'Xin chào', '']]],
@@ -70,7 +93,11 @@ it('counts the words of both sides, a Chinese or Japanese sign as one', function
 });
 
 it('never fails on bytes that are not UTF-8', function (): void {
-    expect(TextComparer::compare("<p>abc \xC3\x28 def</p>", "<p>abc \xFF def</p>")->tooLong)->toBeFalse();
+    $result = TextComparer::compare("<p>abc \xC3\x28 def</p>", "<p>abc \xFF def</p>");
+
+    expect($result->notRead)->toBeNull()
+        ->and($result->oldWords)->toBe(3)
+        ->and(array_column($result->differences, 'kind'))->toBe(['changed']);
 });
 
 it('lists the numbers, phones, e-mail addresses and codes that were lost or made up', function (): void {
@@ -108,6 +135,29 @@ it('says how many pictures were lost', function (): void {
     expect($result->same)->toBeFalse()->and($result->factsMissing)->toBe(['pictures: 1']);
 });
 
+it('says how many players were lost', function (string $player): void {
+    $result = TextComparer::compare('<p>Bản đồ</p>'.$player, '<p>Bản đồ</p>');
+
+    expect($result->same)->toBeFalse()->and($result->factsMissing)->toBe(['players: 1'])
+        ->and(TextComparer::compare($player, $player)->same)->toBeTrue();
+})->with(['<iframe src="https://ban-do.example/1"></iframe>', '<video src="a.mp4"></video>', '<audio src="a.mp3"></audio>']);
+
+it('shows one edit once in a long text whose paragraphs were split', function (): void {
+    $line = static fn (int $i, string $part): string => implode(' ', array_map(static fn (int $k): string => "từ$i$part$k", range(1, 30)));
+    $old = implode('', array_map(static fn (int $i): string => '<p>'.$line($i, 'a').'<br>'.$line($i, 'b').'</p>', range(1, 10)));
+    $new = implode('', array_map(static fn (int $i): string => '<p>'.$line($i, 'a').'</p><p>'.$line($i, 'b').'</p>', range(1, 10)));
+
+    expect(TextComparer::compare($old, $new)->same)->toBeTrue()
+        ->and(textComparerDifferences($old, str_replace('từ5a7 ', 'khác ', $new)))->toBe([['changed', 'từ5a7', 'khác']]);
+});
+
+it('calls no cell moved in a long table of the same two words', function (): void {
+    $table = static fn (string $first, string $last): string => '<table><tr><td>'.$first.'</td>'
+        .implode('', array_map(static fn (int $i): string => '<td>'.($i % 2 === 0 ? 'Có' : 'Không').'</td>', range(1, 402))).'<td>'.$last.'</td></tr></table>';
+
+    expect(textComparerDifferences($table('A', 'B'), $table('C', 'D')))->toBe([['changed', 'A', 'C'], ['changed', 'B', 'D']]);
+});
+
 it('lists no more differences than its limit, and says there are more', function (): void {
     $old = array_map(static fn (int $i): string => "giữ$i cũ$i", range(1, 21));
     $new = array_map(static fn (int $i): string => "giữ$i mới$i", range(1, 21));
@@ -126,11 +176,16 @@ it('cuts each side of a difference at its length limit', function (): void {
     expect(mb_strlen($difference->new))->toBe(160)->and(mb_strlen($cut->new))->toBe(160);
 });
 
-it('lists no more facts than its limit', function (): void {
+it('lists no more facts than its limit, and says there are more', function (): void {
     $numbers = static fn (int $n): string => '<p>'.implode(' kg, ', range(100, 99 + $n)).' kg</p>';
 
-    expect(TextComparer::compare($numbers(30), '')->factsMissing)->toHaveCount(30)
-        ->and(TextComparer::compare($numbers(31), '')->factsMissing)->toHaveCount(30);
+    $atLimit = TextComparer::compare($numbers(30), '');
+    $missing = TextComparer::compare($numbers(31), '');
+    $added = TextComparer::compare('', $numbers(31));
+
+    expect($atLimit->factsMissing)->toHaveCount(30)->and($atLimit->moreFacts)->toBeFalse()
+        ->and($missing->factsMissing)->toHaveCount(30)->and($missing->moreFacts)->toBeTrue()
+        ->and($added->factsAdded)->toHaveCount(30)->and($added->moreFacts)->toBeTrue();
 });
 
 it('compares up to its limit of blocks and no more', function (): void {
@@ -194,14 +249,44 @@ it('stays quick on the longest texts it takes', function (Closure $old, Closure 
         'one word changed in every paragraph' => [$text($same), $text(static fn (int $i): string => str_replace('công nghiệp', 'dân dụng', $same($i)))],
         'all rewritten' => [$text($same), $text(static fn (int $i): string => "Nội dung viết lại hoàn toàn khác hẳn lần thứ $i cho trang mới")],
         'the same paragraph over and over' => [$text(static fn (): string => 'Liên hệ'), $text(static fn (int $i): string => $i % 3 === 0 ? 'Gọi ngay' : 'Liên hệ')],
+        'the same few words in long blocks' => [$text(static fn (int $i): string => str_repeat('máy bơm ', 60)."số$i"), $text(static fn (int $i): string => str_repeat('bơm máy ', 60)."mã$i")],
         'reversed' => [$text($same), $text(static fn (int $i): string => $same(2001 - $i))],
     ];
 });
 
-it('reads a text nested very deeply', function (): void {
-    $deep = str_repeat('<div>', 5000).'đáy'.str_repeat('</div>', 5000);
+it('spends no more than a set amount of work on one huge block', function (Closure $old, Closure $new): void {
+    $from = hrtime(true);
+    $result = TextComparer::compare('<p>'.$old().'</p>', '<p>'.$new().'</p>');
+
+    expect($result->same)->toBeFalse()->and($result->differences)->not->toBe([])
+        ->and((hrtime(true) - $from) / 1e9)->toBeLessThan(6.0);
+})->with([
+    'many long stretches between words that stand once' => [
+        static fn (): string => implode(' ', array_map(static fn (int $i): string => "mục$i ".str_repeat('a b ', 199), range(1, 1100))),
+        static fn (): string => implode(' ', array_map(static fn (int $i): string => "mục$i ".str_repeat('b c a ', 133), range(1, 1100))),
+    ],
+    'words that stand once only after the cut before' => [
+        static fn (): string => implode(' ', array_map(static fn (int $i): string => "y x$i n x".($i + 1), range(30000, 1))),
+        static fn (): string => implode(' ', array_map(static fn (int $i): string => "z x$i m x".($i + 1), range(30000, 1))),
+    ],
+]);
+
+it('reads a text nested deeply', function (): void {
+    $deep = str_repeat('<div>', 490).'đáy'.str_repeat('</div>', 490);
 
     expect(TextComparer::compare($deep, '<p>đáy</p>')->same)->toBeTrue();
+});
+
+it('calls two texts it could not read neither the same nor different', function (): void {
+    $deep = str_repeat('<div>', 5000).'đáy'.str_repeat('</div>', 5000);
+    $result = TextComparer::compare($deep, $deep);
+
+    expect($result->notRead)->toBe(OldHtmlLimit::Open)
+        ->and($result->same)->toBeFalse()
+        ->and($result->tooLong)->toBeFalse()
+        ->and($result->differences)->toBe([])
+        ->and([...$result->factsMissing, ...$result->factsAdded])->toBe([])
+        ->and(TextComparer::compare('', '')->notRead)->toBeNull();
 });
 
 it('reads long runs of digits, letters and signs without stalling', function (string $run): void {

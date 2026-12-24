@@ -4,40 +4,49 @@ declare(strict_types=1);
 
 namespace App\Modules\Import\WordPress;
 
+use App\Modules\Import\Support\OldHtml;
+use App\Modules\Import\Support\OldHtmlLimit;
 use App\Modules\Import\Support\SourceAddress;
 use App\Modules\Shared\Support\Cast;
 use Dom\Element;
-use Dom\HTMLDocument;
 
 /**
  * The text of a WordPress item made ready for the editor's own cleaning, which stays the last word on what
  * is stored: scripts, styles, drawings and forms are dropped (`forms` says how many forms there were), a
- * picture that loads late gets its real address, and a link to the old website keeps only its path.
- * Picture addresses stay whole, to be fetched.
+ * picture that loads late gets its real address, and a link to a page of the old website keeps only its path.
+ * A link to a file there (a brochure, a full-size picture) stays whole, for no page here answers it, and is
+ * listed in `files`. Picture addresses stay whole, to be fetched. `notRead`: the text passes a limit of
+ * OldHtml, and `html` is empty.
  */
 final readonly class WpHtml
 {
     /** An `src` that only holds the place until a script puts the real picture there. */
-    private const string PLACEHOLDER = '~\A(?:\z|data:|about:blank)|/(?:blank|placeholder|lazy|lazyload|spacer|pixel|gr[ae]y|transparent|loading)(?:[_-]\w+)?\.(?:gif|png|svg|jpg)(?:\?|\z)~i';
+    private const string PLACEHOLDER = '~\A(?:\z|data:|about:blank)|/(?:blank|placeholder|lazy|lazyload|spacer|pixel|gr[ae]y|transparent|loading|loader|1x1)(?:[_-]\w+)?\.(?:gif|png|svg|jpg)(?:\?|\z)~i';
 
+    /** A path that leads to a file: in the folder of uploads, or with an ending that is not one of a page. */
+    private const string FILE = '~\A/+wp-content/uploads/|\.(?!(?:html?|php\d?|aspx?|jspx?|cgi)\z)[a-z][a-z0-9]{1,4}\z~i';
+
+    /** @param list<string> $files the address of each file linked to, once, as it stands in `html` */
     private function __construct(
         public string $html,
         public int $forms,
+        public array $files,
+        public ?OldHtmlLimit $notRead = null,
     ) {}
 
     /** @param list<string> $oldHosts the host names of the old website */
     public static function of(string $html, array $oldHosts): self
     {
-        $html = mb_scrub($html, 'UTF-8');
-        $body = HTMLDocument::createFromString('<!DOCTYPE html><html><body>'.$html.'</body></html>', LIBXML_NOERROR, 'UTF-8')->body;
-        if ($body === null) {
-            return new self('', 0);
+        $body = OldHtml::body($html);
+        if ($body instanceof OldHtmlLimit) {
+            return new self('', 0, [], $body);
         }
         self::drop($body, 'script, style, noscript, svg, template');
         $forms = self::drop($body, 'form');
 
         foreach ($body->querySelectorAll('img') as $image) {
-            $late = trim(Cast::string($image->getAttribute('data-src') ?? $image->getAttribute('data-lazy-src')));
+            $late = trim(Cast::string($image->getAttribute('data-src')));
+            $late = $late !== '' ? $late : trim(Cast::string($image->getAttribute('data-lazy-src')));
             if ($late !== '' && preg_match(self::PLACEHOLDER, trim(Cast::string($image->getAttribute('src')))) === 1) {
                 $image->setAttribute('src', $late);
                 // the placeholder's own list of sizes would still be preferred by a browser
@@ -46,14 +55,20 @@ final readonly class WpHtml
                 $image->removeAttribute('data-lazy-src');
             }
         }
+        $files = [];
         foreach ($body->querySelectorAll('a[href], area[href]') as $link) {
-            $path = SourceAddress::pathOn(trim(Cast::string($link->getAttribute('href'))), $oldHosts);
-            if ($path !== null) {
+            $href = trim(Cast::string($link->getAttribute('href')));
+            $path = SourceAddress::pathOn($href, $oldHosts);
+            // one written without its host is on the old website too
+            $local = $path ?? (str_starts_with($href, '/') && ! str_starts_with($href, '//') ? $href : null);
+            if ($local !== null && preg_match(self::FILE, substr($local, 0, strcspn($local, '?#'))) === 1) {
+                $files[$href] = true;
+            } elseif ($path !== null) {
                 $link->setAttribute('href', $path);
             }
         }
 
-        return new self(trim($body->innerHTML), $forms);
+        return new self(OldHtml::withoutPiledMarks(trim($body->innerHTML)), $forms, array_map(strval(...), array_keys($files)));
     }
 
     private static function drop(Element $body, string $selector): int

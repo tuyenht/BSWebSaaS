@@ -17,11 +17,15 @@ it('drops what is no text and counts the forms', function (): void {
 });
 
 it('gives a picture that loads late its real address', function (string $image, string $src): void {
-    expect(WpHtml::of($image, [])->html)->toContain('src="'.$src.'"');
+    // the space before it: `data-src` is not the address a browser shows
+    expect(WpHtml::of($image, [])->html)->toContain(' src="'.$src.'"');
 })->with([
     'data address' => ['<img src="data:image/gif;base64,R0lGOD" data-src="https://cu.example/a.jpg">', 'https://cu.example/a.jpg'],
     'a placeholder file' => ['<img src="https://cu.example/wp-content/plugins/x/blank.gif" data-lazy-src="https://cu.example/b.jpg">', 'https://cu.example/b.jpg'],
     'no address yet' => ['<img data-src="https://cu.example/c.jpg">', 'https://cu.example/c.jpg'],
+    'an empty late address before the real one' => ['<img src="data:image/gif;base64,R0" data-src="" data-lazy-src="https://cu.example/e.jpg">', 'https://cu.example/e.jpg'],
+    'a turning wheel' => ['<img src="https://cu.example/loader.gif" data-src="https://cu.example/f.jpg">', 'https://cu.example/f.jpg'],
+    'one dot' => ['<img src="https://cu.example/1x1.png" data-src="https://cu.example/g.jpg">', 'https://cu.example/g.jpg'],
     'a real address is kept' => ['<img src="https://cu.example/lazy-boy-chair.jpg" data-src="https://cu.example/d.jpg">', 'https://cu.example/lazy-boy-chair.jpg'],
 ]);
 
@@ -38,6 +42,22 @@ it('takes the old host off links, and off nothing else', function (string $href,
     'another port' => ['https://cu.example:8080/x', 'https://cu.example:8080/x'],
     'mail' => ['mailto:a@cu.example', 'mailto:a@cu.example'],
 ]);
+
+it('keeps the whole address of a file and lists it', function (string $href): void {
+    $result = WpHtml::of('<a href="'.$href.'">tải</a><a href="'.$href.'">lần nữa</a>', ['cu.example']);
+
+    expect($result->html)->toBe('<a href="'.$href.'">tải</a><a href="'.$href.'">lần nữa</a>')->and($result->files)->toBe([$href]);
+})->with([
+    'a brochure among the uploads' => ['https://cu.example/wp-content/uploads/2024/01/catalogue.pdf'],
+    'an upload without an ending' => ['https://www.cu.example/wp-content/uploads/ban-ve'],
+    'a file elsewhere, with a query' => ['//cu.example/tai-lieu/bang-gia.XLSX?v=2#trang-3'],
+    'a full-size picture' => ['https://cu.example/anh/may.jpg'],
+    'written without the host' => ['/wp-content/uploads/a.zip'],
+]);
+
+it('lists no page and no file of another website', function (string $href): void {
+    expect(WpHtml::of('<a href="'.$href.'">xem</a>', ['cu.example'])->files)->toBe([]);
+})->with(['https://cu.example/lien-he/', 'https://cu.example/gioi-thieu.html', 'https://cu.example/index.php?p=2', 'https://cu.example/ban-v2.0', 'https://khac.example/a.pdf', '/lien-he', '#a.pdf']);
 
 it('keeps picture addresses whole and never fails on broken bytes', function (): void {
     expect(WpHtml::of('<img src="https://cu.example/a.jpg">', ['cu.example'])->html)->toBe('<img src="https://cu.example/a.jpg">')
