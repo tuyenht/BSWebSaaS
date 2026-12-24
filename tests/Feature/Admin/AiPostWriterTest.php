@@ -197,6 +197,7 @@ it('reads nothing until it is opened, then starts the brief from the title with 
             ->dispatch('ai-writer-open')->assertSet('shown', true)->assertSet('form.topic', 'Chọn thép')
             ->assertSeeHtml('id="aw-topic"')
             ->assertSee(__('entries.write_ai.foot_brief', ['outline' => '120', 'total' => '7.320']));
+        expect(awpReadOut($panel))->toBe([__('entries.write_ai.foot_brief', ['outline' => '120', 'total' => '7.320'])]);
     });
     expect(awpRow())->toBeNull();
 });
@@ -687,6 +688,14 @@ function awpAnswer(Testable $panel, mixed $done, array $kept = [], ?int $no = nu
     return awpOn(fn () => $panel->dispatch('ai-writer-inserted', no: $no ?? $panel->get('handNo'), done: $done, kept: $kept, same: $same));
 }
 
+/** What a screen reader is told as it changes: the words of the panel's live lines that hold any now. @return list<string> */
+function awpReadOut(Testable $panel): array
+{
+    preg_match_all('~<p[^>]*role="status"[^>]*>(.*?)</p>~su', $panel->html(), $m);
+
+    return array_values(array_filter(array_map(fn (string $words): string => trim(html_entity_decode(strip_tags($words), ENT_QUOTES)), $m[1])));
+}
+
 it('hands over only what is ticked, by name and never a text, and says what went in only once the editor did it', function (): void {
     $panel = awpWritten($this->user, ['marks' => ['title' => 'm1', 'excerpt' => '', 'body' => 'm3']]);
     $said = __('entries.write_ai.inserted', ['parts' => mb_strtolower(__('entries.write_ai.part_title').', '.__('entries.write_ai.part_excerpt'))]);
@@ -696,9 +705,13 @@ it('hands over only what is ticked, by name and never a text, and says what went
 
             return true;
         })->assertSet('inserted', [])->assertSet('ask', '')->assertSeeHtml('data-aw-handed')->assertSee(__('entries.write_ai.insert_lost'))->assertDontSee($said));
+    // no answer after a while is said aloud by the one live line that waits for it
+    expect(substr_count($panel->html(), 'x-text="lost ?'))->toBe(1);
     // an answer to another hand-over, or about a part not asked for, says nothing
     awpAnswer($panel, ['title'], no: 9)->assertSet('inserted', []);
     awpAnswer($panel, ['title', 'body', 'excerpt', ['x']])->assertSet('inserted', ['title', 'excerpt'])->assertSet('handed', null)->assertSee($said)->assertDontSeeHtml('data-aw-handed');
+    // the editor's own message says it aloud, not the panel as well
+    expect(awpReadOut($panel))->toBe([]);
     awpAnswer($panel, ['body'])->assertSet('inserted', ['title', 'excerpt']);
     awpOn(fn () => $panel->dispatch('ai-writer-undone', part: 'title')->assertSet('inserted', ['excerpt']));
 

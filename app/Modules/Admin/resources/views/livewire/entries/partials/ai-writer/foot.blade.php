@@ -25,14 +25,16 @@
         @endif
         <div class="flex min-w-0 flex-[1_1_14rem] flex-col gap-0.5 text-caption text-text-muted">
             @if ($step === 'draft' && $handed !== null)
-                {{-- the editor answers in a moment; when nothing comes back, that is said, and the button may be pressed again; what came in is read out by the card's line --}}
+                {{-- the editor answers in a moment; when nothing comes back, that is said, and the button may be pressed again; what came in is read out by the editor's own message --}}
                 <div data-aw-foot data-aw-handed wire:key="aw-handed-{{ $handed['no'] }}" x-data="{ lost: false, timer: null, init() { this.timer = setTimeout(() => { this.lost = true; }, 10000); }, destroy() { clearTimeout(this.timer); } }">
                     <span x-show="! lost">{{ $main[3] }}</span><span x-show="lost" x-cloak class="font-medium text-warning-text">{{ __('entries.write_ai.insert_lost') }}</span>
                     <x-bs-admin::sr-live x-text="lost ? {{ \Illuminate\Support\Js::from(__('entries.write_ai.insert_lost')) }} : ''" />
                 </div>
             @else
-                <span data-aw-foot wire:key="aw-foot-said">{{ $main[3] }}</span>
+                <span data-aw-foot wire:key="aw-foot-said" @if ($step !== 'draft') aria-hidden="true" @endif>{{ $main[3] }}</span>
             @endif
+            {{-- what the next press costs, read out as it changes; what a draft put in is read out by the editor's own message --}}
+            <x-bs-admin::sr-live data-aw-foot-live wire:key="aw-foot-live">{{ $step === 'draft' ? '' : $main[3] }}</x-bs-admin::sr-live>
             <span class="max-[599.98px]:hidden any-pointer-coarse:hidden">{{ __('entries.write_ai.keys') }}</span>
         </div>
         {{-- keyed by what it does: a button that turned into another one under the finger is not pressed --}}
