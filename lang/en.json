@@ -12156,5 +12156,6 @@
     "sections.legal_documents.categories.ui_ex_n3": "Official letter",
     "sections.legal_documents.categories.ui_desc_ph_posts": "Decisions issued, the newest first.",
     "categories.reason_section_locked": "Document types can only move inside the documents section.",
-    "categories.reason_document_kind_required": "Every document needs a type — choose the document type to move them to."
+    "categories.reason_document_kind_required": "Every document needs a type — choose the document type to move them to.",
+    "legal_documents.list.issuer_search": "Find an issuing body by name"
 }

@@ -12156,5 +12156,6 @@
     "sections.legal_documents.categories.ui_ex_n3": "Công văn",
     "sections.legal_documents.categories.ui_desc_ph_posts": "Các quyết định đã ban hành, mới nhất ở trên.",
     "categories.reason_section_locked": "Loại văn bản chỉ chuyển được trong mục Văn bản.",
-    "categories.reason_document_kind_required": "Mỗi văn bản phải có loại — hãy chọn loại văn bản để chuyển sang."
+    "categories.reason_document_kind_required": "Mỗi văn bản phải có loại — hãy chọn loại văn bản để chuyển sang.",
+    "legal_documents.list.issuer_search": "Tìm cơ quan theo tên"
 }

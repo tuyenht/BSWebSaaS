@@ -1,6 +1,9 @@
 <?php
 
 use App\Modules\Admin\Livewire\Entries\Index as EntriesIndex;
+use App\Modules\Admin\Support\Entries\EntryListFilter;
+use App\Modules\Admin\Support\Entries\EntryListQuery;
+use App\Modules\Admin\Support\Entries\LegalDocumentFilter;
 use App\Modules\Admin\Support\SectionWords;
 use App\Modules\Cms\Actions\OpenLegalDocumentSection;
 use App\Modules\Cms\Actions\SaveLegalDocument;
@@ -16,6 +19,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\ContentSection;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
@@ -125,6 +129,61 @@ it('leaves no row out and repeats none from page to page', function (): void {
         }
 
         expect($seen)->toHaveCount(23)->and(array_unique($seen))->toHaveCount(23);
+    });
+});
+
+it('meets every document once by offset and by cursor, with days shared and days missing', function (string $dir): void {
+    app(Tenancy::class)->enter(1, function () use ($dir): void {
+        $user = ldlEditor();
+        for ($i = 1; $i <= 23; $i++) {
+            // a day shared by several, six with facts and no day, two with no facts at all
+            ldlDoc($user, "Văn bản {$i}", 'Thông báo', $i > 21 ? null : "{$i}/TB", $i > 15 ? null : '2026-0'.(1 + $i % 3).'-05', $i > 21 ? null : 'Công ty Mẫu');
+        }
+        $section = ContentSection::query()->where('key', LegalDocumentSection::KEY)->firstOrFail();
+        $filter = new EntryListFilter('post', 'all', $section->id, '', [], [], [], [], ['vi'], 'vi', null, null, documents: new LegalDocumentFilter);
+        $list = new EntryListQuery($filter, 1, fn (Builder $rows) => $rows->select(array_map(fn (string $c): string => 'entries.'.$c, EntryListQuery::COLUMNS)));
+        $groups = $list->groups('issued', $dir, []);
+
+        $whole = $list->rows($groups, 0, 100)->modelKeys();
+        expect($whole)->toHaveCount(23)->and(array_unique($whole))->toHaveCount(23);
+
+        $byOffset = [];
+        foreach (range(0, 5) as $page) {
+            $byOffset = [...$byOffset, ...$list->rows($groups, $page * 4, 4)->modelKeys()];
+        }
+        $byCursor = [];
+        $anchor = null;
+        do {
+            $rows = $list->rows($groups, 0, 4, $anchor);
+            $byCursor = [...$byCursor, ...$rows->modelKeys()];
+            $last = $rows->last();
+            $anchor = $last === null ? null : ['g' => (int) $last->getAttribute('__g'), 'v' => $last->getAttribute('__sv'), 'id' => $last->id];
+        } while ($anchor !== null);
+
+        expect($byOffset)->toBe($whole)->and($byCursor)->toBe($whole);
+    });
+})->with(['newest issued first' => 'desc', 'oldest issued first' => 'asc']);
+
+it('finds an issuer by a part of its name once there are more than the filter lists', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        ldlSeed($user = ldlEditor());
+        $offered = static fn (mixed $test): array => array_column($test->viewData('documents')['issuers'], 'value');
+        $label = __('legal_documents.list.issuer_search');
+        $test = ldlList($user)->assertDontSee($label);
+        expect($offered($test))->toHaveCount(3);
+
+        // the choices are narrowed, the list is not; case and accents do not matter
+        $test->set('issuerQuery', 'CHINH');
+        expect($offered($test))->toBe(['Chính phủ'])->and(ldlTitles($test))->toHaveCount(5);
+        $test->assertSee($label)->set('issuerQuery', '%');
+        expect($offered($test))->toBe([]);
+
+        for ($i = 0; $i < LegalDocumentList::MAX_CHOICES; $i++) {
+            ldlDoc($user, "Số {$i}", 'Thông báo', "{$i}/TB", '2026-01-05', sprintf('An %03d', $i));
+        }
+        $many = ldlList($user)->assertSee($label);
+        expect($offered($many))->toHaveCount(LegalDocumentList::MAX_CHOICES)->not->toContain('UBND Thành phố')
+            ->and($offered($many->set('issuerQuery', 'ubnd')))->toBe(['UBND Thành phố']);
     });
 });
 

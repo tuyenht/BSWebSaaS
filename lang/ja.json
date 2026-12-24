@@ -12156,5 +12156,6 @@
     "sections.legal_documents.categories.ui_ex_n3": "公文書簡",
     "sections.legal_documents.categories.ui_desc_ph_posts": "発行された決定（新しい順）。",
     "categories.reason_section_locked": "文書の種類は文書セクションの中でのみ移動できます。",
-    "categories.reason_document_kind_required": "文書には必ず種類が必要です — 移動先の文書の種類を選んでください。"
+    "categories.reason_document_kind_required": "文書には必ず種類が必要です — 移動先の文書の種類を選んでください。",
+    "legal_documents.list.issuer_search": "発行機関を名前で検索"
 }

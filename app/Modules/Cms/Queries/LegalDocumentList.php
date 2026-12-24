@@ -11,6 +11,7 @@ use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Taxonomy\TaxonomyTree;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\VietnameseFold;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -214,11 +215,13 @@ final readonly class LegalDocumentList
      * nothing. Years newest first; issuers in Vietnamese alphabetical order, as issuers() spells them.
      *
      * Each is one statement that steps through its index from one value to the next (a few probes per
-     * value, however many documents), at most MAX_CHOICES steps.
+     * value, however many documents), at most MAX_CHOICES steps. A website with more issuers finds the
+     * others by $issuerSearch, a part of the name (case and accents ignored): that read walks the website's
+     * documents once at most.
      *
      * @return array{years: list<int>, issuers: list<string>}
      */
-    public function choices(int $siteId, bool $trashed = false, ?int $owner = null): array
+    public function choices(int $siteId, bool $trashed = false, ?int $owner = null, string $issuerSearch = ''): array
     {
         $categories = $this->sections->categoriesOf(LegalDocumentSection::KEY);
         if ($categories === []) {
@@ -229,6 +232,9 @@ final readonly class LegalDocumentList
             .' and et.taxonomy_id = any(?::bigint[])'.($owner === null ? '' : ' and e.author_id = ?').')';
         $bound = [$siteId, '{'.implode(',', $categories).'}', ...($owner === null ? [] : [$owner])];
         $steps = self::MAX_CHOICES;
+        $needle = VietnameseFold::text(trim($issuerSearch));
+        $named = $needle === '' ? $listed : $listed.' and '.VietnameseFold::sql('d.issuer::text').' like ?';
+        $boundNamed = $needle === '' ? $bound : [...$bound, VietnameseFold::like($needle)];
 
         $years = DB::select(
             "with recursive y(day, n) as (
@@ -241,13 +247,13 @@ final readonly class LegalDocumentList
         );
         $issuers = DB::select(
             "with recursive i(k, name, n) as (
-                (select d.issuer_key, d.issuer::text, 1 from legal_document_details d where d.issuer_key is not null and {$listed}
+                (select d.issuer_key, d.issuer::text, 1 from legal_document_details d where d.issuer_key is not null and {$named}
                     order by d.issuer_key, d.issued_on desc, d.entry_id limit 1)
                 union all
                 select f.issuer_key, f.name, i.n + 1 from i cross join lateral (select d.issuer_key, d.issuer::text as name from legal_document_details d
-                    where d.issuer_key > i.k and {$listed} order by d.issuer_key, d.issued_on desc, d.entry_id limit 1) f where i.n < {$steps})
+                    where d.issuer_key > i.k and {$named} order by d.issuer_key, d.issued_on desc, d.entry_id limit 1) f where i.n < {$steps})
              select name as value from i order by name collate \"vi-VN-x-icu\", name",
-            [...$bound, ...$bound],
+            [...$boundNamed, ...$boundNamed],
         );
 
         return [

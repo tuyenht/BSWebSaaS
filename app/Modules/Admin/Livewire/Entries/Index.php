@@ -232,6 +232,9 @@ final class Index extends Component
     #[Url(as: 'issuer')]
     public array $issuerF = [];
 
+    /** The search inside «Cơ quan ban hành», on a website with more issuers than the filter lists: it narrows the choices, never the list. */
+    public string $issuerQuery = '';
+
     /** @var list<string> */
     #[Url(as: 'validity')]
     public array $validityF = [];
@@ -313,6 +316,9 @@ final class Index extends Component
 
     /** The states of a document (LegalDocumentDetail::whereState()), in the filter's order. */
     public const array VALIDITY = ['in_force', 'not_yet', 'partial', 'expired'];
+
+    /** The longest issuer the filter searches for, as one is stored. */
+    private const int ISSUER_QUERY_MAX = 255;
 
     /** The most issuers one address may choose. */
     private const int ISSUERS_CHOSEN = 50;
@@ -657,6 +663,7 @@ final class Index extends Component
         $this->templateF = [];
         $this->transF = [];
         $this->yearF = $this->issuerF = $this->validityF = [];
+        $this->issuerQuery = '';
         $this->when = $this->from = $this->to = '';
         $this->search = '';
         if ($this->tab !== 'all') {
@@ -2957,14 +2964,15 @@ final class Index extends Component
      * The document filters' choices, chips and rows for the «Văn bản» list; null on every other list.
      *
      * @param  list<Entry>  $rows  the page's rows, their facts loaded
-     * @return array{years: list<array{value: string, label: string}>, issuers: list<array{value: string, label: string}>, validity: list<array{value: string, label: string}>, chips: list<array{group: string, value: string, label: string}>, rows: array<string, array{kind: string|null, number: string|null, line: string, state: string|null}>, marks: string}|null
+     * @return array{years: list<array{value: string, label: string}>, issuers: list<array{value: string, label: string}>, issuerSearch: bool, validity: list<array{value: string, label: string}>, chips: list<array{group: string, value: string, label: string}>, rows: array<string, array{kind: string|null, number: string|null, line: string, state: string|null}>, marks: string}|null
      */
     private function documentView(CategoryTree $tree, array $rows, ?int $trashOwner): ?array
     {
         if (! $this->documents()) {
             return null;
         }
-        $choices = app(LegalDocumentList::class)->choices(app(CurrentSite::class)->id(), $this->tab === 'trash', $this->tab === 'trash' ? $trashOwner : null);
+        $issuerQuery = trim(mb_substr($this->issuerQuery, 0, self::ISSUER_QUERY_MAX));
+        $choices = app(LegalDocumentList::class)->choices(app(CurrentSite::class)->id(), $this->tab === 'trash', $this->tab === 'trash' ? $trashOwner : null, $issuerQuery);
         $plain = static fn (int|string $value): array => ['value' => (string) $value, 'label' => (string) $value];
         $state = static fn (string $value): string => Cast::string(__('legal_documents.validity.'.$value));
 
@@ -3003,6 +3011,7 @@ final class Index extends Component
         return [
             'years' => array_map($plain, $choices['years']),
             'issuers' => array_map($plain, $choices['issuers']),
+            'issuerSearch' => $issuerQuery !== '' || count($choices['issuers']) >= LegalDocumentList::MAX_CHOICES,
             'validity' => array_map(static fn (string $value): array => ['value' => $value, 'label' => $state($value)], self::VALIDITY),
             'chips' => $chips,
             'rows' => $shown,

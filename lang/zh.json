@@ -12156,5 +12156,6 @@
     "sections.legal_documents.categories.ui_ex_n3": "公函",
     "sections.legal_documents.categories.ui_desc_ph_posts": "已发布的决定，最新的在最前。",
     "categories.reason_section_locked": "文件类型只能在文件栏目内移动。",
-    "categories.reason_document_kind_required": "每份文件都必须有类型 — 请选择要移到的文件类型。"
+    "categories.reason_document_kind_required": "每份文件都必须有类型 — 请选择要移到的文件类型。",
+    "legal_documents.list.issuer_search": "按名称查找发布机关"
 }

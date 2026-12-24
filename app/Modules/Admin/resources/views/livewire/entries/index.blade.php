@@ -103,8 +103,9 @@
     }
     // the document filters, after the kind as the board ranks them; no numbers beside their choices
     foreach ($documents === null ? [] : ['years' => ['yearF', 'ri-calendar', $yearF], 'issuers' => ['issuerF', 'ri-government', $issuerF], 'validity' => ['validityF', 'ri-shield-check', $validityF]] as $key => [$model, $icon, $chosen]) {
-        if ($documents[$key] !== [] || $chosen !== []) {
-            $sections[] = ['key' => $key, 'rank' => 1, 'label' => __('legal_documents.list.f_'.$key), 'icon' => $icon, 'model' => $model, 'multiple' => true, 'value' => $chosen, 'options' => $documents[$key]];
+        $search = $key === 'issuers' && $documents['issuerSearch'] ? ['model' => 'issuerQuery', 'label' => __('legal_documents.list.issuer_search')] : null;
+        if ($documents[$key] !== [] || $chosen !== [] || $search !== null) {
+            $sections[] = ['key' => $key, 'rank' => 1, 'label' => __('legal_documents.list.f_'.$key), 'icon' => $icon, 'model' => $model, 'multiple' => true, 'value' => $chosen, 'options' => $documents[$key], 'search' => $search];
         }
     }
     if (! $isPost) {
