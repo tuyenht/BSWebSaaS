@@ -254,7 +254,7 @@ final readonly class PasskeyService
      * $user was loaded with: step two under a password replaced meanwhile is refused and leaves the passkey
      * as that change set it.
      */
-    public function verify(User $user, string $host, string $response, bool $mayGain = true): PasskeyStepTwoProof
+    public function verify(User $user, string $host, string $response, bool $mayGain): PasskeyStepTwoProof
     {
         $options = $this->recall(self::ASSERT, $user, $host, PublicKeyCredentialRequestOptions::class);
         $credential = $this->credential($response);

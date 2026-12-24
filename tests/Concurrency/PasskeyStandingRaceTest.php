@@ -135,7 +135,7 @@ it('makes a new password wait for a step two already past its check, then takes 
     try {
         DB::setDefaultConnection('pgsql_admin');
         // read here, not with fresh(): that keeps the connection the member was made on, and so its lock
-        $step = $passkeys->verify(User::query()->findOrFail($user->id), PSR_HOST, $answer);
+        $step = $passkeys->verify(User::query()->findOrFail($user->id), PSR_HOST, $answer, mayGain: true);
         DB::setDefaultConnection($default);
         $waits = psrWaitsIn(fn () => psrNewPassword($user));
         $elsewhere->commit();
@@ -160,9 +160,9 @@ it('names a passkey made without a check of the person as raised for one of two 
     // the other one comes and is over between this one's challenge and its lock
     $came = justBeforeMemberLock(function () use ($user, $passkeys, $answer, &$first): void {
         // read here: a member keeps the connection it was made on, and so its lock
-        $first = $passkeys->verify(User::query()->findOrFail($user->id), PSR_HOST, $answer(5));
+        $first = $passkeys->verify(User::query()->findOrFail($user->id), PSR_HOST, $answer(5), mayGain: true);
     });
-    $second = $passkeys->verify($user, PSR_HOST, $late);
+    $second = $passkeys->verify($user, PSR_HOST, $late, mayGain: true);
 
     expect($came())->toBeTrue()
         ->and($first?->check)->toBe(PasskeyCheck::Passed)->and($first?->raised)->not->toBeNull()

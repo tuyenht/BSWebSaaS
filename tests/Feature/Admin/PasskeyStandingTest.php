@@ -376,6 +376,27 @@ it('lets it sign in alone once it passed step two with a check of the person, an
     'the console, English' => [PST_CONSOLE, 'en', 'Your passkey can now sign in directly', 'It can now sign in directly to the console, with no password.'],
 ]);
 
+it('lets it sign in alone after a step two that followed Google or Facebook, and tells the member too', function (string $provider): void {
+    $user = User::factory()->create();
+    $key = pstKey($user, asked: false);
+
+    expect(pstStepTwo($user, $key, $provider))->toBe(PasskeySignInResult::SignedIn)
+        ->and(pstAsked($user))->toBeTrue()
+        ->and(pstAlone($key))->toBe(['result' => 'signed_in'])
+        ->and(pstToldAlone($user))->toHaveCount(1);
+})->with(['google', 'facebook']);
+
+it('tells the member in the language saved on their account, whatever the sign-in page is in', function (): void {
+    app()->setLocale('vi');
+    $user = User::factory()->create(['preferences' => ['locale' => 'en']]);
+    $key = pstKey($user, asked: false);
+    app()->setLocale('vi');
+
+    expect(pstStepTwo($user, $key))->toBe(PasskeySignInResult::SignedIn)
+        ->and(pstToldAlone($user))->toHaveCount(1)
+        ->and(pstToldAlone($user)[0]->locale)->toBe('en');
+});
+
 it('says nothing more of a passkey made with a check of the person', function (): void {
     $user = User::factory()->create();
     $key = pstKey($user);
@@ -468,6 +489,9 @@ it('keeps guarding the counter, and changes nothing for an answer that proves no
 it('gives a passkey nothing in a support session, and lets it pass step two', function (): void {
     [$user, $helped] = User::factory()->count(2)->create()->all();
     $key = pstKey($user, asked: false);
+    // neither mark is there to begin with
+    pstNewPassword('reset by mail', $user);
+    expect(pstMarks($user))->toBe([false]);
 
     $result = pstOn(PST_A, function () use ($user, $helped, $key): PasskeySignInResult {
         request()->setLaravelSession(app('session')->driver());
@@ -484,6 +508,7 @@ it('gives a passkey nothing in a support session, and lets it pass step two', fu
 
     expect($result)->toBe(PasskeySignInResult::SignedIn)
         ->and(pstAsked($user))->toBeFalse()
+        ->and(pstMarks($user))->toBe([false])
         ->and(pstAlone($key))->toBe(['result' => 'needs_password'])
         ->and(pstToldAlone($user))->toBe([]);
 });
