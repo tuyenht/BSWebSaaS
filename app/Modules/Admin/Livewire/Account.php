@@ -641,10 +641,10 @@ final class Account extends Component
         // A new sign-in factor is a security event too: the member hears of it in the bell and by
         // mail (the same locked notice as turning it off), so it cannot be added quietly.
         Audit::record('auth.2fa.enabled', ['actor_id' => $user->getKey(), 'actor_label' => $user->email]);
-        $user->notify((new TwoFactorDisabledNotification(
+        (new TwoFactorDisabledNotification(
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
             turnedOn: true,
-        ))->forCurrentSite()->locale(app()->getLocale()));
+        ))->forCurrentSite()->locale(app()->getLocale())->tellAfterCommit($user);
 
         // read from what enable() has just stored on $user: never read again, or this session would take over
         // the hash of a password replaced in between and stay signed in
@@ -870,10 +870,10 @@ final class Account extends Component
             'actor_label' => $user->email,
             'meta' => ['factor' => $move['recovery'] === null ? 'totp' : 'recovery'],
         ]);
-        $user->notify((new TwoFactorDisabledNotification(
+        (new TwoFactorDisabledNotification(
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
             moved: true,
-        ))->forCurrentSite()->locale(app()->getLocale()));
+        ))->forCurrentSite()->locale(app()->getLocale())->tellAfterCommit($user);
 
         $this->reset('mvPassword', 'mvOld', 'mvNew');
         $this->mvStep = 4;
@@ -1000,9 +1000,9 @@ final class Account extends Component
         // Weakening sign-in is a security event: on record, and the member is told in the bell
         // and by mail (a locked notice), so a hijacked session cannot do it quietly.
         Audit::record('auth.2fa.disabled', ['actor_id' => $user->getKey(), 'actor_label' => $user->email]);
-        $user->notify((new TwoFactorDisabledNotification(
+        (new TwoFactorDisabledNotification(
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
-        ))->forCurrentSite()->locale(app()->getLocale()));
+        ))->forCurrentSite()->locale(app()->getLocale())->tellAfterCommit($user);
 
         $this->closeDialog();
         $this->tfaStep = 0;
