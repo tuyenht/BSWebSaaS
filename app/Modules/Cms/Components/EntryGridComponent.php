@@ -181,22 +181,25 @@ final readonly class EntryGridComponent implements Component
     }
 
     /**
-     * How many posts the block's one list draws with these props (its limit at most), for the builder's
-     * panel to say what the list is. The ids only, of the same posts as data().
+     * The id of the category whose posts the block draws, or null when it draws none: no such category in
+     * this language, or one the website's plan hides.
      *
      * @param  array<array-key, mixed>  $props
      */
-    public function listCount(array $props, string $locale): int
+    public function listCategory(array $props, string $locale): ?int
     {
         $category = $this->category($props, $locale);
-        if ($category === null || app(HiddenSections::class)->hidesCategory($category->taxonomy_id)) {
-            return 0;
-        }
 
-        return count($this->posts($category->taxonomy_id)
-            ->limit(SectionProps::clampInt($props, 'limit', ListDisplay::LIMIT_MIN, ListDisplay::LIMIT_MAX, 6))
-            ->pluck('entries.id')
-            ->all());
+        return $category === null || app(HiddenSections::class)->hidesCategory($category->taxonomy_id) ? null : $category->taxonomy_id;
+    }
+
+    /**
+     * How many posts a block's one list draws from this category, $limit at most, for the builder's panel to
+     * say what the list is. The ids only, of the same posts as data().
+     */
+    public function countIn(int $taxonomyId, int $limit): int
+    {
+        return count($this->posts($taxonomyId)->limit($limit)->pluck('entries.id')->all());
     }
 
     /**
@@ -225,15 +228,23 @@ final readonly class EntryGridComponent implements Component
         if (! self::asksForTabs($props)) {
             return false;
         }
-        $category = $this->category($props, $locale);
+        $category = $this->listCategory($props, $locale);   // hidden by the plan: drawn empty, without tabs
 
-        return $category !== null
-            && ! app(HiddenSections::class)->hidesCategory($category->taxonomy_id)   // drawn empty, without tabs
-            && $this->tabGroups($category->taxonomy_id, $locale, 1) !== null;
+        return $category !== null && $this->tabsIn($category, $locale);
     }
 
-    /** @param  array<array-key, mixed>  $props */
-    private static function asksForTabs(array $props): bool
+    /** Whether enough sub-categories of this category have a published post for tabs. */
+    public function tabsIn(int $taxonomyId, string $locale): bool
+    {
+        return $this->tabGroups($taxonomyId, $locale, 1) !== null;
+    }
+
+    /**
+     * Whether the block asks for tabs on a look that has them.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function asksForTabs(array $props): bool
     {
         return SectionProps::choice($props, 'tabs', SectionProps::ENTRY_GRID_TABS) !== 'off'
             && in_array(SectionProps::choice($props, 'variant', SectionProps::ENTRY_GRID_VARIANTS), SectionProps::TAB_VARIANTS, true);

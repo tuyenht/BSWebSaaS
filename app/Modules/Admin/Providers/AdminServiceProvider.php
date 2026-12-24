@@ -101,6 +101,7 @@ use App\Modules\Admin\Support\Ai\AiQuotaBook;
 use App\Modules\Admin\Support\Ai\CatalogPriceFloor;
 use App\Modules\Admin\Support\Builder\CategoryPicker;
 use App\Modules\Admin\Support\Builder\FormPicker;
+use App\Modules\Admin\Support\Builder\ListCount;
 use App\Modules\Admin\Support\Builder\ProductPicker;
 use App\Modules\Admin\Support\CompactListHtml;
 use App\Modules\Admin\Support\Mail\MailLogWriter;
@@ -203,6 +204,8 @@ final class AdminServiceProvider extends ServiceProvider
         // A block form's chosen products and forms, read once for the page it draws.
         $this->app->scoped(ProductPicker::class);
         $this->app->scoped(FormPicker::class);
+        // How many items the page draws in each list block, read once for the panel that says it.
+        $this->app->scoped(ListCount::class);
         // Feature modules record a mail that failed in the website's mail log through Shared.
         $this->app->bind(MailFailureRecorder::class, MailLogWriter::class);
         // The storefront asks whether a signed-in session still holds by the admin's rules, through Shared.

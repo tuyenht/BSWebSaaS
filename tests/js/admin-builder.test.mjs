@@ -16,6 +16,16 @@ const frames = { shown: { win: shownWin, nonce: 'a'.repeat(32) }, loading: { win
 const ctx = { origin: ORIGIN, frames, count: 3 };
 const msg = (data, { origin = ORIGIN, source = shownWin } = {}) => ({ origin, source, data });
 
+test('the phone mark of a hidden block stays over the «+» at the block’s bottom edge, and off its name on a low block', () => {
+    const css = readFileSync(new URL('../../resources/css/sf-builder-bridge.css', import.meta.url), 'utf8');
+    const reach = -Number(css.match(/\.pbx-ins \{[^}]*margin-top: calc\((-?\d+)px/)[1]); // how far the «+» goes into the block
+    const [, low, room, high] = css.match(/bottom: clamp\((\d+)px \* var\(--pbx-i, 1\), 100% - (\d+)px \* var\(--pbx-i, 1\), (\d+)px \* var\(--pbx-i, 1\)\)/).map(Number);
+    const bottom = (block) => Math.max(low, Math.min(block - room, high));
+    assert.equal(reach, 20);
+    assert.ok(bottom(180) >= reach + 2, 'clear of the «+»');
+    assert.ok(60 - bottom(60) - 26 >= 26, 'most of the name of a 60px block stays free');
+});
+
 test('believes a shown page only from this origin, from the frame on screen, with its nonce', () => {
     const ok = { type: 'scroll', nonce: 'a'.repeat(32), i: 1, off: 20 };
     assert.deepEqual(trusted(msg(ok), ctx), ok);

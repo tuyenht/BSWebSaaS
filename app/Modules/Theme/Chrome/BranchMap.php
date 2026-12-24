@@ -98,6 +98,12 @@ final readonly class BranchMap
         return $cards;
     }
 
+    /** How many cards cards() gives, without looking up their pictures: no query of its own. */
+    public function count(string $locale): int
+    {
+        return count($this->branches($locale));
+    }
+
     /**
      * The site's hotline (else its main phone) as a `tel:` link, from the identity the page chrome read
      * for this request; null when there is none or the page was drawn without a chrome.

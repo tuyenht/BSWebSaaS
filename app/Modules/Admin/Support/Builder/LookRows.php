@@ -139,8 +139,8 @@ final class LookRows
      * @param  array<array-key, mixed>  $props
      * @param  bool  $tabs  whether the page draws the block's tabs (EntryGridComponent::drawsTabs)
      * @param  (\Closure(): int)|null  $count  the items the page draws (ListCount): given, the rows also say
-     *                                         what the list is now, and offer the settings of a row that
-     *                                         scrolls only when it is one
+     *                                         what the list is now, and offer only the settings of a row
+     *                                         that scrolls that work there
      * @return list<Row>
      */
     public static function display(string $type, array $schema, array $props, bool $tabs = false, ?\Closure $count = null): array
@@ -168,10 +168,14 @@ final class LookRows
     }
 
     /**
-     * The rows with what the list is now, after the phone's choice: a slider chosen outright says
-     * nothing; `auto` that slides says so; partner logos that are a grid and slide only on a phone say
-     * so; every other grid says why it has no settings of a row that scrolls, which are then left out
-     * (one with a saved value the schema does not list stays, to be put right).
+     * The rows with what the list is now, after the phone's choice, and only the settings of a row that
+     * scrolls that work there. A slider chosen outright says nothing. The page's shared rail (sf-rail.css,
+     * sf-slider.js) decides the rest by width:
+     * - `auto` that is a slider moves on a computer only when it has more cards than columns, and always on
+     *   a tablet and a phone;
+     * - partner logos that are a grid slide by themselves on a phone from one more than it holds;
+     * - every other grid never runs by itself; the one a phone swipes has arrows there and goes round.
+     * A setting with a saved value the schema does not list stays, to be put right.
      *
      * @param  array<array-key, mixed>  $props
      * @param  list<Row>  $rows
@@ -195,21 +199,14 @@ final class LookRows
         }
 
         $slides = $plan['layout'] === 'slider';
-        $phoneOnly = ! $slides && $kind === 'partners' && $plan['mobile'] === 'slider' && $plan['shown'] > ListDisplay::PHONE_LOGOS;
-        $state = match (true) {
-            $slides => ['entries.disp_state_slides', Cast::string(__('entries.disp_state_slides_note', [
-                'count' => $found,
-                // the most items `auto` keeps as a grid
-                'fit' => ListDisplay::AUTO[$kind]['fit'] ?? 2 * $plan['columns'],
-            ]))],
-            $phoneOnly => ['entries.disp_state_phone', Cast::string(__('entries.disp_state_phone_note'))],
-            default => ['entries.disp_state_grid', Cast::string(__($plan['mobile'] === 'swipe' ? 'entries.disp_state_grid_swipe_note' : 'entries.disp_state_grid_note'))],
+        [$state, $works] = match (true) {
+            $slides => [$plan['shown'] > $plan['columns'] ? 'slides' : 'slides_small', self::SCROLLING],
+            $plan['mobile'] === 'slider' && $plan['shown'] > ListDisplay::PHONE_LOGOS => ['phone', self::SCROLLING],
+            $plan['mobile'] === 'swipe' && $plan['shown'] > 1 => ['grid_swipe', ['arrows', 'loop']],
+            default => ['grid', []],
         };
-
-        if (! $slides && ! $phoneOnly) {
-            $rows = array_values(array_filter($rows, static fn (array $row): bool => $row['note'] !== ''
-                || ! in_array($row['prop'], self::SCROLLING, true)));
-        }
+        $rows = array_values(array_filter($rows, static fn (array $row): bool => $row['note'] !== ''
+            || ! in_array($row['prop'], self::SCROLLING, true) || in_array($row['prop'], $works, true)));
 
         $at = 0;
         foreach ($rows as $k => $row) {
@@ -217,9 +214,44 @@ final class LookRows
                 $at = $k + 1;
             }
         }
-        array_splice($rows, $at, 0, [['prop' => 'state', 'label' => Cast::string(__($state[0])), 'options' => [], 'now' => null, 'note' => $state[1]]]);
+        array_splice($rows, $at, 0, [self::line('state', 'entries.disp_state_'.($state === 'grid_swipe' ? 'grid' : $state), Cast::string(__('entries.disp_state_'.$state.'_note', [
+            'count' => $found,
+            // the most items `auto` keeps as a grid
+            'fit' => ListDisplay::AUTO[$kind]['fit'] ?? 2 * $plan['columns'],
+        ])))]);
 
         return $rows;
+    }
+
+    /**
+     * «Cỡ logo trên các màn»: how big a partner logo is drawn on each screen and how many stand side by side
+     * (sf-rail.css), or null for a list saved before the group, which wraps freely.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @return Row|null
+     */
+    public static function logoSizes(array $props): ?array
+    {
+        $count = ListDisplay::most('partners', $props);
+        $plan = ListDisplay::plan('partners', $props, $count, $count);
+        if ($plan === null) {
+            return null;
+        }
+        $slides = $plan['layout'] === 'slider';
+        // a slider is one row on a phone too: its phone choice only says how many are in view
+        $phone = match ($plan['mobile']) {
+            'swipe' => 'swipe',
+            'one' => $slides ? 'slide_one' : 'one',
+            'two' => $slides ? 'slide' : 'two',
+            default => 'slide',
+        };
+
+        return self::line('logo_size', 'entries.disp_logo_size', rtrim(Cast::string(__('entries.disp_logo_size_note', [
+            'tablet' => Cast::string(__('entries.disp_logo_tablet.'.($plan['layout'] === 'grid' ? 'row' : 'slide'))),
+            'phone' => Cast::string(__('entries.disp_logo_phone.'.$phone)),
+            // a slider has no last row
+            'last' => $slides ? '' : Cast::string(__('entries.disp_logo_last')),
+        ]))));
     }
 
     /**
@@ -265,6 +297,16 @@ final class LookRows
     private static function layoutProp(string $type): string
     {
         return in_array($type, self::COLUMN_LAYOUTS, true) ? 'columns' : 'variant';
+    }
+
+    /**
+     * A row that only says something: no buttons.
+     *
+     * @return Row
+     */
+    private static function line(string $prop, string $label, string $note): array
+    {
+        return ['prop' => $prop, 'label' => Cast::string(__($label)), 'options' => [], 'now' => null, 'note' => $note];
     }
 
     /**

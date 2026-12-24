@@ -158,7 +158,9 @@ it('offers only the list settings that work with the present choice', function (
         ->and($of('entry_grid', ['variant' => 'zigzag', 'layout' => 'slider']))->toBe(['view_all'])
         ->and($of('hero', []))->toBe([])
         ->and($of('partners', []))->toBe(['layout'])
-        ->and($of('partners', ['layout' => 'grid']))->toBe(['layout'])
+        // logos in a grid follow the columns and the phone's choice, and slide on a phone from three on
+        ->and($of('partners', ['layout' => 'grid']))->toBe(['layout', 'columns', 'mobile'])
+        ->and($of('partners', ['layout' => 'grid', 'logos' => array_fill(0, 3, ['name' => 'Hãng'])]))->toBe(['layout', 'columns', 'mobile', 'autoplay', 'arrows', 'advance', 'loop'])
         // every tab is a grid; where the page draws none, the list has its own layout
         ->and($of('entry_grid', ['variant' => 'news-cards', 'layout' => 'slider', 'tabs' => 'auto', 'limit' => 2], true))->toBe(['columns', 'mobile', 'view_all'])
         ->and($of('entry_grid', ['variant' => 'news-cards', 'layout' => 'slider', 'tabs' => 'auto', 'limit' => 2]))->toBe(['layout', 'columns', 'mobile', 'arrows', 'advance', 'loop', 'view_all'])

@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Theme\Components\ListDisplay;
+use App\Modules\Theme\Components\SectionProps;
 
 /*
  * Which settings of a list block have an effect with its present choices (the page builder offers only
@@ -35,6 +36,8 @@ it('offers the settings of a row that scrolls wherever the page draws one', func
     'auto, more than two rows' => ['product_grid', ['layout' => 'auto', 'mobile' => 'two', 'limit' => 9], LDS_SCROLL],
     'auto, products picked by hand' => ['product_grid', ['layout' => 'auto', 'mobile' => 'two', 'limit' => 9, 'source' => 'picked', 'product_keys' => ['A']], []],
     'auto, five projects' => ['entry_grid', ['variant' => 'project-cards', 'layout' => 'auto', 'mobile' => 'one', 'limit' => 5], LDS_SCROLL],
+    'two logos fit on a phone' => ['partners', ['layout' => 'grid', 'logos' => ldsCards(2)], []],
+    'three logos slide on a phone' => ['partners', ['layout' => 'grid', 'logos' => ldsCards(3)], LDS_SCROLL],
     'a grid of logos slides on a phone' => ['partners', ['layout' => 'grid', 'logos' => ldsCards(9)], LDS_SCROLL],
     'a grid of logos in two columns on a phone never scrolls' => ['partners', ['layout' => 'grid', 'mobile' => 'two', 'logos' => ldsCards(9)], []],
     'a slider of logos all in view on every screen' => ['partners', ['layout' => 'slider', 'logos' => ldsCards(2)], []],
@@ -94,6 +97,19 @@ it('keeps the grid an older list has drawn when its first setting is chosen', fu
     ['features', ['variant' => 'icon-cards', 'items' => array_fill(0, 8, [])], '4'],
     ['features', ['variant' => 'icon-cards', 'items' => array_fill(0, 5, [])], '3'],
     ['branches', [], 'auto'],
+]);
+
+it('counts the items of a list as its view draws them', function (string $type, array $props, int $drawn): void {
+    expect(ListDisplay::most($type, $props))->toBe($drawn);
+})->with([
+    'a logo named with a space only' => ['partners', ['logos' => [...ldsCards(6), ['name' => ' ']]], 6],
+    'a picture and no name' => ['partners', ['logos' => [['image_url' => '/a.webp', 'name' => ' '], ['image_url' => 12], ['image_url' => '', 'name' => '']]], 2],
+    'every logo, however many' => ['partners', ['logos' => ldsCards(30)], 30],
+    'a member with no name' => ['team', ['members' => [...ldsCards(2), ['name' => "\u{20}\n"], 'x']], 2],
+    'a team of more than the view draws' => ['team', ['members' => ldsCards(15)], SectionProps::MAX_ITEMS],
+    'an empty quote among the ones the view reads' => ['testimonial', ['items' => [['quote' => ' '], ...ldsCards(13)]], SectionProps::MAX_ITEMS - 1],
+    'every feature is a card' => ['features', ['variant' => 'icon-cards', 'items' => array_fill(0, 14, [])], 14],
+    'nothing saved' => ['team', [], 0],
 ]);
 
 it('writes nothing for older partner logos: no setting draws a row that wraps freely', function (): void {

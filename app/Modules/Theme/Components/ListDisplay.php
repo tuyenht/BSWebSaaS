@@ -25,8 +25,8 @@ final class ListDisplay
     /** The fewest items a list block may ask for. */
     public const int LIMIT_MIN = 1;
 
-    /** Logos in view at once on a phone's partner slider. */
-    public const int PHONE_LOGOS = 3;
+    /** Logos in view at once on a phone's partner slider (sf-rail.css): from one more on, it slides. */
+    public const int PHONE_LOGOS = 2;
 
     /** The shortest rotation, in seconds. */
     public const int MIN_SECONDS = 3;
@@ -287,31 +287,27 @@ final class ListDisplay
     }
 
     /**
-     * The most items the block may draw: its own items that hold what a card needs, its limit, or no bound
-     * (the site's branches).
+     * The most items the block may draw: its own items that hold what a card needs, read as its view reads
+     * them (a name of spaces is no name; a team and the quotes stop at SectionProps::MAX_ITEMS), its limit, or
+     * no bound (the site's branches).
      *
      * @param  array<array-key, mixed>  $props
      */
     public static function most(string $type, array $props): int
     {
         $picked = $type === 'product_grid' && SectionProps::choice($props, 'source', SectionProps::PRODUCT_SOURCES) === 'picked';
-        // each list with the fields of which a card needs one (none: every item is a card)
-        $typed = match ($type) {
-            'partners' => ['logos', ['image_url', 'name']],
-            'team' => ['members', ['name']],
-            'testimonial' => ['items', ['quote']],
-            'features' => ['items', []],
-            default => $picked ? ['product_keys', []] : null,
+        $says = static fn (string $field): \Closure => static fn (array $item): bool => SectionProps::text($item, $field) !== '';
+
+        return match (true) {
+            $type === 'partners' => count(array_filter(SectionProps::items($props, 'logos', PHP_INT_MAX), static fn (array $logo): bool => ! in_array($logo['image_url'] ?? null, [null, '', 0], true) || SectionProps::text($logo, 'name') !== '')),
+            $type === 'team' => count(array_filter(SectionProps::items($props, 'members'), $says('name'))),
+            $type === 'testimonial' => count(array_filter(SectionProps::items($props, 'items'), $says('quote'))),
+            // every item is a card
+            $type === 'features' => is_array($props['items'] ?? null) ? count($props['items']) : 0,
+            $picked => is_array($props['product_keys'] ?? null) ? count($props['product_keys']) : 0,
+            $type === 'branches' => PHP_INT_MAX,
+            default => SectionProps::clampInt($props, 'limit', self::LIMIT_MIN, self::LIMIT_MAX, 6),
         };
-        if ($typed !== null) {
-            [$list, $needs] = $typed;
-            $items = is_array($props[$list] ?? null) ? $props[$list] : [];
-
-            return count($needs === [] ? $items : array_filter($items, static fn (mixed $item): bool => is_array($item)
-                && array_filter($needs, static fn (string $field): bool => ! in_array($item[$field] ?? null, [null, '', 0], true)) !== []));
-        }
-
-        return $type === 'branches' ? PHP_INT_MAX : SectionProps::clampInt($props, 'limit', self::LIMIT_MIN, self::LIMIT_MAX, 6);
     }
 
     /**
@@ -339,7 +335,7 @@ final class ListDisplay
             $layout = $count > $fit ? 'slider' : 'grid';
         }
 
-        // Partner logos are a slider on a phone (three in view, rotating) whatever the wide layout is;
+        // Partner logos are a slider on a phone (PHONE_LOGOS in view, rotating) whatever the wide layout is;
         // the other kinds are a swipe row, or one column for one or two items.
         $mobile = SectionProps::choice($props, 'mobile', SectionProps::LIST_DISPLAY['mobile']['options']);
         if ($mobile === 'auto') {

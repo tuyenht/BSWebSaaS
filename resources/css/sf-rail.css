@@ -179,7 +179,7 @@
     }
 }
 
-/* Tablet: two across (card kinds); partner logos keep three, as many as on a phone. The phone rules
+/* Tablet: two across (card kinds); partner logos three. The phone rules
    below come last and cover every width under 640px. */
 @media (min-width: 640px) and (max-width: 1023px) {
     .sf-rail__list { --sf-c: 2; }
@@ -524,8 +524,9 @@
 }
 
 /* Partners page: grey cards 7rem tall in the block's columns (six by itself) from 1024px, three on a
-   tablet, the phone's choice under 640px (a slider of two by itself); a short last row is centred. A
-   `slider_small` list is the same grid from 1024px. */
+   tablet, the phone's choice under 640px (a slider of two by itself); a short last row is centred.
+   From 1024px a `slider_small` list is this grid too and follows the block's columns like it (a team or
+   a card list set to it does the same). */
 @media (min-width: 768px) {
     .partners .sf-rail__list--grid {
         --sf-gap: 2rem;
