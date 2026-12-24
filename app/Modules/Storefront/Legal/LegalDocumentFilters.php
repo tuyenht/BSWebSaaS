@@ -14,9 +14,9 @@ use Illuminate\Http\Request;
  * (`hieu_luc`) and the document the page goes on after (`sau`, a ulid). An empty value, which the plain
  * form sends for every field left alone, asks for nothing. A value that is no such thing (`invalid`)
  * matches no document; it is never shown again on the page. Words shorter than the site search takes are
- * not looked for (`short`): the list is as if nothing was typed, and the page says why. The pages have no numbers: an address that asks
- * for another than the first by one (`numbered`) is none of theirs. An address that names a filter, set or empty,
- * asks the whole section, on whichever of its pages it is opened.
+ * not looked for (`short`): the list is as if nothing was typed, and the page says why. The pages have no
+ * numbers: an address that asks for another than the first by one (`numbered`) is none of theirs. An address
+ * that names a filter, set or empty, asks the whole section, on whichever of its pages it is opened.
  */
 final readonly class LegalDocumentFilters
 {
@@ -87,12 +87,6 @@ final readonly class LegalDocumentFilters
     public function on(): bool
     {
         return $this->text !== '' || $this->kind !== null || $this->year !== null || $this->issuer !== null || $this->state !== null;
-    }
-
-    /** How many of the four choices are set: the number the phone's «Lọc» button says. */
-    public function chosen(): int
-    {
-        return count(array_filter([$this->kind, $this->year, $this->issuer, $this->state], static fn (mixed $value): bool => $value !== null));
     }
 
     /**

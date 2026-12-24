@@ -23,7 +23,9 @@ use App\Modules\Tenancy\Models\ContentSectionCategory;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Carbon\CarbonImmutable;
+use Illuminate\Foundation\Vite;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\HtmlString;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Tests\Fixtures\StorefrontCards;
@@ -299,6 +301,46 @@ it('opens the whole form as a sheet on a phone, and keeps the chosen filters whe
 
     // the box outside the sheet, on the page of a kind, stays within that kind
     expect(lpGet('/nghi-dinh')->assertOk()->getContent())->toContain('<input type="hidden" name="loai" value="nghi-dinh">');
+});
+
+it('counts on «Lọc» only the filters a select shows as chosen', function (string $uri, int $status, string $button): void {
+    lpFour();
+
+    expect(lpGet($uri)->assertStatus($status)->getContent())->toContain('popovertarget="sf-legal-sheet">'.$button.'<svg');
+})->with([
+    'a year of no document' => ['/van-ban?nam=1999', 200, 'Lọc'],
+    'a kind that is none' => ['/van-ban?loai=zzz', 404, 'Lọc'],
+    'beside one that is' => ['/van-ban?nam=1999&loai=quyet-dinh', 200, 'Lọc (1)'],
+    'the kind its own page preselects' => ['/nghi-dinh', 200, 'Lọc'],
+]);
+
+it('starts both search boxes with the words of the address and loads the sheet script with the form only', function (): void {
+    lpFour();
+    lpSite(host: 'trong.platform.test');
+    $this->swap(Vite::class, new class extends Vite
+    {
+        public function __invoke($entrypoints, $buildDirectory = null): HtmlString
+        {
+            return new HtmlString(collect((array) $entrypoints)->map(fn (string $entry): string => '<script type="module" src="/'.$entry.'"></script>')->implode(''));
+        }
+    });
+    $html = lpGet('/van-ban?q=15%2F2026')->assertOk()->getContent();
+
+    expect(substr_count($html, 'name="q" value="15/2026"'))->toBe(2)
+        ->and($html)->toContain('resources/js/sf-legal.js')
+        ->and(lpGet('/van-ban', 'trong.platform.test')->assertOk()->getContent())->not->toContain('resources/js/sf-legal.js');
+});
+
+it('draws the sheet along the bottom edge with only its body scrolling, and one plain form where no sheet can open', function (): void {
+    lpFour();
+    $html = lpGet('/van-ban')->assertOk()->getContent();
+
+    expect($html)->toContain('inset:auto 0 0;')
+        ->and($html)->toContain('max-height:92vh;max-height:92dvh;')
+        ->and($html)->toContain('.sf-legal__body{flex:1 1 auto;')
+        ->and($html)->toContain('env(safe-area-inset-bottom,0px)')
+        ->and($html)->toMatch('#@supports not selector\(:popover-open\)\{\s*@media \(max-width:1023\.98px\)\{\s*\.sf-legal__find\{display:none\}#')
+        ->and($html)->toMatch('#<div class="sf-legal__body">.*name="q".*name="hieu_luc".*</div>\s*<div class="sf-legal__act">#s');
 });
 
 it('says a search text is too short and lists as if nothing was typed', function (): void {

@@ -64,6 +64,9 @@ final readonly class LegalDocumentListPage
         foreach ($documents as $document) {
             $rows[] = $this->presenter->row($document, $locale, $kinds, $root);
         }
+        // a page that goes on after no document costs no read of the years and issuers
+        $choices = $this->choices($locale, $kinds, $page === null && $filters->placed ? [] : $all, $taxonomy, $root, $filters);
+        $named = $filters->parameters();
 
         return [
             'found' => $page !== null,
@@ -83,9 +86,11 @@ final readonly class LegalDocumentListPage
                 'short' => $filters->short,
                 // whether «Bỏ mọi lọc» has anything to drop
                 'filtering' => $filters->on(),
-                'chosen' => $filters->chosen(),
-                // a page that goes on after no document costs no read of the years and issuers
-                'choices' => $this->choices($locale, $kinds, $page === null && $filters->placed ? [] : $all, $taxonomy, $root, $filters),
+                // the filters of the address that a select shows as chosen: not a value that is none of its choices,
+                // nor the kind a kind's own page preselects
+                'chosen' => count(array_filter($choices, static fn (array $choice): bool => isset($named[$choice['name']])
+                    && in_array(true, array_column($choice['options'], 'on'), true))),
+                'choices' => $choices,
             ],
         ];
     }

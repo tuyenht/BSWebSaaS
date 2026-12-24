@@ -6,7 +6,8 @@
     LegalDocumentListPage; every text is Blade-escaped, and a filter value that is none is never printed.
     Below 1024px the page shows the search box and «Lọc», which opens the whole form as a sheet (the browser's
     popover: Esc, a tap outside and the focus going back are its own). The box outside the sheet is a form of
-    its own that carries the chosen filters along.
+    its own that carries the chosen filters along. sf-legal.js keeps both boxes saying the same, keeps the
+    focus in the open sheet and closes it when the window grows past the sheet's width.
 --}}
 @php
     $sfLegal = $legalDocuments;
@@ -30,6 +31,7 @@
             <p>{{ __('storefront.legal_documents.empty_text') }}</p>
         </div>
 @else
+@vite(['resources/js/sf-legal.js'])
         <form class="sf-legal__find" role="search" aria-label="{{ __('storefront.legal_documents.search_label') }}" action="{{ $sfLegal['action'] }}" method="get">
             @include('theme::partials.legal-search', ['typed' => $sfTyped, 'describedBy' => $sfShort !== '' ? 'sf-legal-short' : null])
 @foreach ($sfLegal['choices'] as $sfChoice)
@@ -53,6 +55,7 @@
                     <b id="sf-legal-sheet-h">{{ __('storefront.legal_documents.filters') }}</b>
                     <button type="button" class="sf-legal__x" popovertarget="sf-legal-sheet" popovertargetaction="hide" aria-label="{{ __('storefront.legal_documents.close') }}" title="{{ __('storefront.legal_documents.close') }}" autofocus>@include('theme::partials.sf-icon', ['name' => 'close', 'size' => 20])</button>
                 </div>
+                <div class="sf-legal__body">
                 @include('theme::partials.legal-search', ['typed' => $sfTyped, 'describedBy' => $sfShort !== '' ? 'sf-legal-short-wide' : null])
 @foreach ($sfLegal['choices'] as $sfChoice)
                 <select class="sf-legal__sel{{ array_filter(array_column($sfChoice['options'], 'on')) !== [] ? ' sf-legal__sel--on' : '' }}" name="{{ $sfChoice['name'] }}" aria-label="{{ $sfChoice['label'] }}">
@@ -63,6 +66,7 @@
                 </select>
 @endforeach
                 <span class="sf-legal__order sf-legal__order--sheet">{{ __('storefront.legal_documents.newest') }}</span>
+                </div>
                 <div class="sf-legal__act">
                     <button type="submit" class="sf-legal__apply">{{ __('storefront.legal_documents.filter') }}</button>
 @if ($sfLegal['filtering'])
