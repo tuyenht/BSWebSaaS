@@ -8,7 +8,7 @@
                 <div class="min-w-0 flex-1 [overflow-wrap:anywhere]">
                     <b x-show="aiRes?.title" x-text="aiRes?.title"></b>
                     <ul class="m-0 mt-1 list-disc ps-[18px]">
-                        <template x-for="(line, n) in aiRes?.lines ?? []" :key="n"><li x-text="line"></li></template>
+                        <template x-for="(line, n) in aiLines(aiRes)" :key="n"><li x-text="line"></li></template>
                     </ul>
                 </div>
                 <button type="button" class="hit-area -my-1 -me-1 inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded border-0 bg-transparent text-current hover:bg-current/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"

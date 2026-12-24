@@ -217,6 +217,7 @@ final class EmailTemplates extends Component
 
         app(MailTemplateStore::class)->put($key, $this->lang, $plain, (string) $clean);
         $this->version++;
+        $this->dispatch('email-tpl-stored', key: $key, lang: $this->lang);   // what the page still says of an AI run
         $this->notify(__('admin.mt_saved', ['name' => __('admin.mt_n_'.$key)]));
 
         return true;
@@ -327,9 +328,11 @@ final class EmailTemplates extends Component
         if ($key === '*') {
             $n = MailTemplate::query()->whereIn('template_key', $keys)->distinct()->count('template_key');
             $store->forgetAll($keys);
+            $this->dispatch('email-tpl-stored', key: $key, lang: null);
             $this->notify(__('admin.mt_reset_all_done', ['n' => $n]));
         } elseif (in_array($key, $keys, true)) {
             $store->forget($key);
+            $this->dispatch('email-tpl-stored', key: $key, lang: null);
             $this->notify(__('admin.mt_reset_done', ['name' => __('admin.mt_n_'.$key)]));
         }
         $this->version++;

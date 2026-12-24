@@ -672,6 +672,17 @@ it('marks a mail that is always sent on its row too', function (): void {
     });
 });
 
+it('tells the page which version was saved and which template was put back, and nothing when the save was refused', function (): void {
+    mtAiOn();
+    mtAiOpen(function (Testable $c): void {
+        mtAiPut();
+        $c->call('open', 'contact')->call('pickLang', 'en')->call('save', '', '')->assertHasErrors('tplSubject')->assertNotDispatched('email-tpl-stored');
+        $c->call('save', 'Thank you {customer_name}', '<p>Hello {customer_name}</p>')->assertHasNoErrors()->assertDispatched('email-tpl-stored', key: 'contact', lang: 'en');
+        $c->call('askReset', 'contact')->call('doReset')->assertDispatched('email-tpl-stored', key: 'contact', lang: null);
+        $c->call('close')->call('askReset', '*')->call('doReset')->assertDispatched('email-tpl-stored', key: '*', lang: null);
+    });
+});
+
 it('words a stop, the editor and the note as the owner drew them', function (): void {
     expect(__('admin.mt_ai_stopped_more', ['done' => 3, 'name' => 'Xác nhận đơn hàng', 'langs' => 'English', 'rest' => '日本語', 'words' => '420'], 'vi'))
         ->toBe('Đã dừng — giữ 3 mẫu đã dịch xong. Mẫu «Xác nhận đơn hàng» mới có bản English, chưa có bản 日本語. Chỉ trừ 420 từ AI cho phần đã dịch.')
@@ -861,7 +872,7 @@ it('never calls a language complete in a mail that lacks it, though every mail c
     mtAiOpen(fn (Testable $c) => $c->call('open', 'welcome')->call('pickLang', 'en')->assertSee(__('admin.mt_ln_one_off', ['lang' => Locales::label('en')])), $member);
 });
 
-it('draws the run, its stop button and its outcome once, above the list and above whatever mail is open', function (?string $key, bool $button): void {
+it('draws the run, its stop button and its outcome once: on the list in its card, else above whatever mail is open', function (?string $key, bool $button): void {
     mtAiOn();
     mtAiOpen(function (Testable $c) use ($key, $button): void {
         mtAiPut();

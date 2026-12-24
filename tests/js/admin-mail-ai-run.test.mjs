@@ -13,7 +13,7 @@ const texts = {
     failed: 'FAILED', lost: 'LOST', done: 'DONE :count :words :left', unsaved: 'UNSAVED', busy: 'BUSY', run: 'RUN :done/:total',
     stopped: 'STOPPED :done :words', stoppedNone: 'STOPPED NONE', stoppedHalf: 'HALF :name (:langs/:rest) :words', stoppedMore: 'MORE :done :name (:langs/:rest) :words',
     spent: 'SPENT :words', again: 'AGAIN', read: 'READ', stopping: 'STOPPING :done/:total', stoppingSaid: 'WAIT', edRun: 'ED :done/:total', edStopping: 'EDSTOPPING :done/:total', edDone: 'EDDONE :count :words :left',
-    resDone: 'SAVED :count :words', resHalf: 'ONLY :name (:langs) :words', resPart: 'HAS :name (:langs)', resMissing: 'MISSING :count', resLost: 'CUT :count',
+    resDone: 'SAVED :count :words', resHalf: 'ONLY :name (:langs) :words', resPart: 'HAS :name (:langs)', resMissing: 'MISSING :count', resLost: 'CUT :count', spentLost: 'RECEIVED :words', one: 'TO :lang',
 };
 const raw = view.slice(start + 'x-data="'.length, end + 2);
 const literal = raw.replace(/\{\{\s*\\Illuminate\\Support\\Js::from\([\s\S]*?\)\s*\}\}/, JSON.stringify(texts))
@@ -33,16 +33,17 @@ const planOf = (list) => async () => ({ ok: true, message: '', jobs: list, words
 const saved = (words = 5, left = 90) => ({ ok: true, stop: false, message: '', words, left });
 const refused = (message, stop = false) => ({ ok: false, stop, message, words: 0, left: null });
 
-function build({ plan = planOf(jobs), part, document = { activeElement: null, body: {} }, root = { querySelector: () => null }, window = {}, editing = null }) {
+function build({ plan = planOf(jobs), part, document = { activeElement: null, body: {} }, root = { querySelector: () => null }, window = {}, editing = null, show = async () => {} }) {
     const calls = [];
     const toasts = [];
     const shown = [];
     const wire = {
         lang: 'vi',
         editing,
+        version: 1,
         aiPlan: plan,
         aiPart: (key, lang) => { calls.push(`${key}/${lang}`); return part(key, lang); },
-        aiShow: async (lang) => { shown.push(lang); },
+        aiShow: async (lang) => { shown.push(lang); await show(wire); wire.version++; if (lang) wire.lang = lang; },
         $refresh: async () => {},
     };
     const c = new Function('$wire', '$root', '$dispatch', '$nextTick', 'document', 'window', `return ${literal}`)(
@@ -52,6 +53,9 @@ function build({ plan = planOf(jobs), part, document = { activeElement: null, bo
     return { c, calls, shown, toasts, wire };
 }
 
+/** The panel or the note as it is read: its sentence and the lines under it. */
+const read = (c, out) => out && { kind: out.kind, title: out.title, lines: c.aiLines(out) };
+
 /** A whole run: what it said, in the message or in the panel, never both. */
 async function run(options) {
     const { c, calls, shown, toasts } = build(options);
@@ -60,7 +64,7 @@ async function run(options) {
     assert.equal(c.aiBusy, false);
     assert.equal(toasts.length + (c.aiRes ? 1 : 0), 1, 'the outcome is told once');
 
-    return { c, calls, shown, toast: toasts[0], panel: c.aiRes };
+    return { c, calls, shown, toast: toasts[0], panel: read(c, c.aiRes) };
 }
 
 test('a run whose parts are all written says how many templates and words', async () => {
@@ -92,7 +96,7 @@ test('a part whose answer never came ends the run without saying that nothing wa
     });
     assert.deepEqual(calls, ['contact/en', 'contact/ja'], 'nothing more is sent');
     assert.equal(shown.length, 1, 'what was written is drawn again');
-    assert.deepEqual(panel, { kind: 'err', title: 'HAS Contact (English) SPENT 5', lines: ['LOST'] }, 'a template that misses a part is named, not counted as done, and the words of what was kept are told');
+    assert.deepEqual(panel, { kind: 'err', title: 'HAS Contact (English) RECEIVED 5', lines: ['LOST'] }, 'a template that misses a part is named, not counted as done, and the words are those of the answers that came');
 });
 
 test('a connection lost counts the templates that are done, and names the one it left in part', async () => {
@@ -100,7 +104,7 @@ test('a connection lost counts the templates that are done, and names the one it
         plan: planOf([jobs[2], jobs[0], jobs[1]]),
         part: async (key, lang) => { if (lang === 'ja') throw new Error('the connection dropped'); return saved(); },
     });
-    assert.deepEqual(panel, { kind: 'err', title: 'CUT 1 HAS Contact (English) SPENT 10', lines: ['LOST'] });
+    assert.deepEqual(panel, { kind: 'err', title: 'CUT 1 HAS Contact (English) RECEIVED 10', lines: ['LOST'] });
 });
 
 test('a connection lost on the first part names no count, and keeps the earlier refusals', async () => {
@@ -128,10 +132,10 @@ test('a part that was refused is named and the next one still runs, until one sa
 test('a template with one language kept and another refused is never counted as done nor as without a translation', async () => {
     const refuseJa = async (key, lang) => (lang === 'ja' ? refused('REFUSED') : saved());
     const whole = await run({ part: refuseJa });
-    assert.deepEqual(whole.panel, { kind: 'warn', title: 'SAVED 1 10 HAS Contact (English)', lines: ['REFUSED'] });
+    assert.deepEqual(whole.panel, { kind: 'warn', title: 'SAVED 1 5 ONLY Contact (English) 5', lines: ['REFUSED'] });
 
     const two = await run({ plan: planOf([...jobs, { key: 'team_invite', lang: 'ja' }]), part: refuseJa });
-    assert.deepEqual(two.panel, { kind: 'warn', title: 'ONLY Contact (English) 10 HAS Invitation (English)', lines: ['REFUSED', 'REFUSED'] });
+    assert.deepEqual(two.panel, { kind: 'warn', title: 'ONLY Contact (English) 5 ONLY Invitation (English) 5', lines: ['REFUSED', 'REFUSED'] });
 
     const stopped = await stopAt(2, refuseJa);
     assert.deepEqual(stopped.calls, ['contact/en', 'contact/ja']);
@@ -194,10 +198,10 @@ test('a stop in the middle of a template says in the panel what it has and lacks
     assert.deepEqual(more.panel, { kind: 'warn', title: 'MORE 1 Contact (English/Japanese) 1.200', lines: ['AGAIN', 'READ'] });
 });
 
-test('with several templates in part, the words are told once and are the whole run\'s', async () => {
+test('with several templates in part after a stop, the total is told once, after all of them', async () => {
     const list = [jobs[0], jobs[1], { key: 'team_invite', lang: 'en' }, { key: 'team_invite', lang: 'ja' }];
     const { panel } = await stopAt(3, async (key, lang) => (lang === 'ja' ? refused('REFUSED') : saved()), list);
-    assert.deepEqual(panel, { kind: 'warn', title: 'HALF Contact (English/Japanese) 10 HAS Invitation (English)', lines: ['REFUSED', 'AGAIN', 'READ'] });
+    assert.deepEqual(panel, { kind: 'warn', title: 'HAS Invitation (English) HALF Contact (English/Japanese) 10', lines: ['REFUSED', 'AGAIN', 'READ'] });
 });
 
 test('a template somebody else wrote meanwhile is never said to lack a language, stopped or not', async () => {
@@ -244,7 +248,7 @@ test('in the editor of the running template the note counts its languages, then 
     ({ c } = it);
     await c.aiRun('contact', null);
     assert.deepEqual(seen, ['ED 0/2', 'ED 0/2', 'ED 1/2', 'ED 1/2']);
-    assert.deepEqual(c.aiNote, { kind: 'ok', title: 'EDDONE 2 1.200 2.000', lines: [] });
+    assert.deepEqual(read(c, c.aiNow()), { kind: 'ok', title: 'EDDONE 2 1.200 2.000', lines: [] });
     assert.equal(c.aiRes, null, 'the list\'s panel does not open');
     assert.deepEqual(it.toasts, []);
     assert.equal(c.aiSaid(), 'EDDONE 2 1.200 2.000');
@@ -253,15 +257,139 @@ test('in the editor of the running template the note counts its languages, then 
 test('in the editor a failed part and a stop are told in the note, not the panel', async () => {
     const failed = build({ plan: planOf(one), editing: 'contact', part: async (key, lang) => (lang === 'ja' ? refused('REFUSED') : saved()) });
     await failed.c.aiRun('contact', null);
-    assert.deepEqual(failed.c.aiNote, { kind: 'warn', title: 'ONLY Contact (English) 5', lines: ['REFUSED'] });
+    assert.deepEqual(read(failed.c, failed.c.aiNow()), { kind: 'warn', title: 'ONLY Contact (English) 5', lines: ['REFUSED'] });
     assert.equal(failed.c.aiRes, null);
 
     let c;
     const stopped = build({ plan: planOf(one), editing: 'contact', part: async () => { c.aiStopPress(); assert.equal(c.aiRunText(), 'EDSTOPPING 0/2'); return saved(); } });
     ({ c } = stopped);
     await c.aiRun('contact', null);
-    assert.deepEqual(c.aiNote, { kind: 'warn', title: 'HALF Contact (English/Japanese) 5', lines: ['AGAIN', 'READ'] });
+    assert.deepEqual(read(c, c.aiNow()), { kind: 'warn', title: 'HALF Contact (English/Japanese) 5', lines: ['AGAIN', 'READ'] });
+    assert.deepEqual(stopped.shown, [null], 'the source stays open: the button there translates what is left');
     assert.equal(c.aiRes, null);
+});
+
+/** The editor of `contact`, its run stopped after the English part; `more`: options of the build. */
+async function stoppedEditor(more = {}) {
+    let c;
+    const it = build({ plan: planOf(one), editing: 'contact', part: async () => { c.aiStopPress(); more.during?.(it.wire); return saved(); }, ...more });
+    ({ c } = it);
+    await c.aiRun('contact', null);
+    return it;
+}
+
+test('«press Dịch again» is said only where the button on screen translates what is left', async () => {
+    // another language opened while the part was on its way: the button there translates that one only
+    const tab = await stoppedEditor({ during: (wire) => { wire.lang = 'en'; } });
+    assert.deepEqual(tab.c.aiLines(tab.c.aiNow()), ['Contact: TO Japanese', 'READ']);
+
+    // the editor left for another mail, then for the list: neither button is known to translate that template
+    const away = await stoppedEditor({ during: (wire) => { wire.editing = 'team_invite'; } });
+    assert.equal(away.c.aiNow(), null);
+    assert.deepEqual(read(away.c, away.c.aiRes), { kind: 'warn', title: 'HALF Contact (English/Japanese) 5', lines: ['Contact: TO Japanese', 'READ'] });
+    away.wire.editing = null;
+    assert.deepEqual(away.c.aiLines(away.c.aiRes), ['Contact: TO Japanese', 'READ']);
+
+    // a run of the list: its button translates the rest, the one of a mail opened under the panel does not
+    let c;
+    const list = build({ part: async () => { c.aiStopPress(); return saved(); } });
+    ({ c } = list);
+    await c.aiRun(null, null);
+    assert.deepEqual(c.aiLines(c.aiRes), ['AGAIN', 'READ']);
+    list.wire.editing = 'team_invite';
+    assert.deepEqual(c.aiLines(c.aiRes), ['Contact: TO Japanese', 'READ']);
+    list.wire.editing = null;
+    assert.deepEqual(c.aiLines(c.aiRes), ['AGAIN', 'READ']);
+});
+
+test('the note goes when the template is saved, put back, opened again or shown in another language', async () => {
+    const it = await stoppedEditor();
+    assert.ok(it.c.aiTelling());
+    assert.match(it.c.aiSaid(), /^HALF/);
+    it.wire.version++;   // each of those takes the server's text again
+    assert.equal(it.c.aiNow(), null);
+    assert.equal(it.c.aiTelling(), false, 'the note of the open language is drawn again');
+    assert.equal(it.c.aiSaid(), '');
+    assert.equal(it.c.aiNoteKind(), undefined);
+    assert.match(view, /x-show="! aiTelling\(\)" data-mt-lang-note/);
+    assert.match(view, /x-show="aiTelling\(\)" x-cloak data-mt-ai-note/);
+});
+
+test('the panel stops saying that a language is missing once it was saved, and keeps the reasons of the others', async () => {
+    const refusal = (key, lang) => (key === 'team_invite' ? refused('REFUSED') : saved());
+    const list = [{ key: 'team_invite', lang: 'en' }, ...one];
+    const saves = async (detail, part = async () => saved(), jobList = one, at = 1) => {
+        const { c } = await stopAt(at, part, jobList);
+        c.aiStored(detail);
+        return read(c, c.aiRes);
+    };
+    assert.equal(await saves({ key: 'contact', lang: 'ja' }), null);
+    assert.equal(await saves({ key: 'contact', lang: null }), null, 'put back: its translations are gone');
+    assert.equal(await saves({ key: '*', lang: null }), null);
+    assert.deepEqual(await saves({ key: 'contact', lang: 'ja' }, refusal, list, 2), { kind: 'warn', title: '', lines: ['REFUSED'] });
+    for (const detail of [{ key: 'contact', lang: 'en' }, { key: 'team_invite', lang: 'ja' }]) {
+        assert.equal((await saves(detail)).title, 'HALF Contact (English/Japanese) 5', 'still true');
+    }
+    const { c } = await run({ part: async () => refused('REFUSED') });
+    c.aiStored({ key: 'contact', lang: 'en' });
+    assert.ok(c.aiRes, 'the panel of refused parts tells what the run did');
+    c.aiRes = null;
+    c.aiStored({ key: '*', lang: null });
+    assert.match(view, /x-on:email-tpl-stored\.window="aiStored\(\$event\.detail\)"/);
+});
+
+test('«Dừng» once every part is answered changes nothing, and a run is over before another may start', async () => {
+    let c;
+    let toasts;
+    const said = [];
+    const press = async () => { c.aiStopPress(); said.push(c.aiBusy, c.aiStop, toasts.length); await c.aiRun(null, null); };
+    const last = build({ part: async () => saved(), show: press });
+    ({ c, toasts } = last);
+    await c.aiRun(null, null);
+    assert.deepEqual(said.splice(0), [true, false, 0]);
+    assert.equal(last.calls.length, 3, 'no second run');
+    assert.deepEqual(toasts.map((toast) => toast.text), ['DONE 2 15 90']);
+
+    const no = build({ plan: async () => ({ ok: false, message: 'NO WORDS', jobs: [] }), part: async () => saved(), show: press });
+    ({ c, toasts } = no);
+    await c.aiRun(null, null);
+    assert.deepEqual(said, [true, false, 0]);
+    assert.deepEqual(toasts.map((toast) => toast.text), ['NO WORDS'], 'told once');
+    assert.equal(c.aiBusy, false);
+});
+
+test('the end of an older run leaves the state, «Dừng» and the outcome of a newer one alone', async () => {
+    let c;
+    const seen = {};
+    const it = build({ part: async () => refused('REFUSED'), show: async () => {
+        // a newer run took over while the older one drew what it wrote
+        if (! seen.taken) { seen.taken = true; c.aiSeq++; c.aiBusy = true; c.aiRes = null; }
+    } });
+    ({ c } = it);
+    await c.aiRun(null, null);
+    assert.equal(c.aiBusy, true);
+    assert.equal(c.aiRes, null);
+    assert.deepEqual(it.toasts, []);
+});
+
+test('a stop credits the finished templates with their own words, and one kept in part with its own', async () => {
+    const changed = { ...refused('CHANGED'), changed: true };
+    const list = [{ key: 'team_invite', lang: 'en' }, ...one, { key: 'welcome', lang: 'en' }];
+    const { panel } = await stopAt(3, async (key, lang) => (lang === 'ja' ? changed : saved(key === 'contact' ? 7 : 5)), list);
+    assert.deepEqual(panel, { kind: 'warn', title: 'STOPPED 1 5 ONLY Contact (English) 7', lines: ['CHANGED'] });
+});
+
+test('the reminder to read the mails is said once, in every language', async () => {
+    for (const code of ['vi', 'en', 'ja', 'zh']) {
+        const words = JSON.parse(readFileSync(new URL(`../../lang/${code}.json`, import.meta.url), 'utf8'));
+        const { c } = build({ part: async () => saved() });
+        c.aiTexts = { ...c.aiTexts, read: words['admin.mt_ai_read'], resDone: words['admin.mt_ai_res_done'], resHalf: words['admin.mt_ai_res_half'], stopped: words['admin.mt_ai_stopped'] };
+        for (const how of ['ended', 'stopped']) {
+            const said = c.aiTold(how, { team_invite: ['en'], contact: ['en'] }, new Set(['contact']), { team_invite: 5, contact: 7 }, { names, langs, jobs }, new Set(['contact']));
+            assert.equal(said.split(words['admin.mt_ai_read']).length, 2, `${code}: ${said}`);
+            assert.ok(said.endsWith(words['admin.mt_ai_read']), said);
+        }
+    }
 });
 
 test('a run whose editor was left is told as on the list', async () => {

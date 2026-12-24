@@ -34,15 +34,16 @@
      in part by a stop, are told in the panel instead. A template is done when all the run was to write of it is
      kept: one that misses a part is named with the languages it has, and with those it lacks only where a stop left
      it so (never where somebody else wrote it meanwhile). A part whose answer never came may have been written and
-     charged: the panel says so, and the run ends. The words are the ones the server answered. --}}
+     charged: the panel says so, and the run ends. The words are the ones the server answered.
+     One run at a time owns this state (aiSeq): an older one that comes back changes nothing. --}}
 <div class="flex flex-col gap-3.5" x-data="{
     aiBusy: false, aiStop: false, aiDone: 0, aiTotal: 0, aiRes: null,
-    aiKey: null, aiNote: null, aiParts: 0, aiKept: 0, aiSeq: 0,
+    aiKey: null, aiNote: null, aiParts: 0, aiKept: 0, aiSeq: 0, aiEnd: false,
     aiTexts: {{ \Illuminate\Support\Js::from([
         'failed' => __('entries.ai.err_failed'), 'lost' => __('admin.mt_ai_no_reply'), 'done' => __('admin.mt_ai_done'), 'unsaved' => __('entries.ai.err_unsaved'),
         'busy' => __('entries.ai.busy'), 'run' => __('admin.mt_ai_run'),
         'stopped' => __('admin.mt_ai_stopped'), 'stoppedNone' => __('admin.mt_ai_stopped_none'), 'stoppedHalf' => __('admin.mt_ai_stopped_half'), 'stoppedMore' => __('admin.mt_ai_stopped_more'),
-        'spent' => __('admin.mt_ai_spent'), 'again' => __('admin.mt_ai_stopped_again'), 'read' => __('admin.mt_ai_read'),
+        'spent' => __('admin.mt_ai_spent'), 'spentLost' => __('admin.mt_ai_spent_lost'), 'one' => __('entries.ai.to_one'), 'again' => __('admin.mt_ai_stopped_again'), 'read' => __('admin.mt_ai_read'),
         'stopping' => __('admin.mt_ai_stopping'), 'stoppingSaid' => __('admin.mt_ai_stopping_said'), 'edRun' => __('admin.mt_ai_ed_run'), 'edStopping' => __('admin.mt_ai_ed_stopping'), 'edDone' => __('admin.mt_ai_ed_done'),
         'resDone' => __('admin.mt_ai_res_done'), 'resHalf' => __('admin.mt_ai_res_half'), 'resPart' => __('admin.mt_ai_res_part'), 'resMissing' => __('admin.mt_ai_res_missing'), 'resLost' => __('admin.mt_ai_res_lost'),
     ]) }},
@@ -58,9 +59,30 @@
         return this.aiFill(this.aiStop ? this.aiTexts.stopping : this.aiTexts.run, { done: this.aiDone, total: this.aiTotal });
     },
     {{-- what a screen reader hears: the run, then what the editor's note says of it --}}
-    aiSaid() { return this.aiBusy ? this.aiRunText() : (this.aiHere() && this.aiNote ? [this.aiNote.title, ...this.aiNote.lines].join(' ') : '') },
-    aiNoteKind() { return this.aiBusy ? 'run' : this.aiNote?.kind },
+    aiSaid() { return this.aiBusy ? this.aiRunText() : (this.aiTelling() ? [this.aiNow().title, ...this.aiLines(this.aiNow())].join(' ') : '') },
+    {{-- the editor's note holds until the server's text is taken again: a save, «Về mẫu gốc», another language or template --}}
+    aiNow() { return this.aiNote?.version === $wire.version ? this.aiNote : null },
+    aiNoteKind() { return this.aiBusy ? 'run' : this.aiNow()?.kind },
+    aiTelling() { return this.aiHere() && (this.aiBusy || !! this.aiNow()) },
+    {{-- the lines under a result. After a stop in the middle of a template (`next`) they lead to what is left: to the button
+         on screen where it translates that (the list's after a run of the list, the editor's while the language the run
+         was started from is open), else to the button of each language left, by its name --}}
+    aiLines(out) {
+        const next = out?.next;
+        if (! next) return out?.lines ?? [];
+        const here = next.run === null ? $wire.editing === null : $wire.editing === next.run && $wire.lang === next.at;
+        return [...out.lines, here ? this.aiTexts.again : next.buttons, this.aiTexts.read];
+    },
+    {{-- a template was saved in a language (`lang`) or put back (null; '*': all of them). The panel that calls that very
+         version missing, or that template translated in part, drops the sentence and keeps the reasons of the others --}}
+    aiStored({ key, lang }) {
+        const next = this.aiRes?.next;
+        if (! next || (key !== '*' && (key !== next.key || (lang !== null && ! next.rest.includes(lang))))) return;
+        this.aiRes = this.aiRes.lines.length ? { ...this.aiRes, title: '', next: null } : null;
+    },
     aiStopPress() {
+        {{-- every part is answered and the page is being drawn: nothing is left to stop --}}
+        if (this.aiEnd) return;
         if (this.aiStop) { $dispatch('bs-toast', { text: this.aiTexts.stoppingSaid }); return }
         this.aiStop = true;
         if (this.aiParts) return;
@@ -80,35 +102,45 @@
     {{-- a template with no translate button takes the keyboard to its way back --}}
     aiBack() { this.aiFocus('[data-mt-ai]', '[data-mt-back]') },
     aiClose() { this.aiBack(); this.aiRes = null },
-    {{-- what was kept: how many templates are done and the words, then each one kept in part (`open`: the templates
-         that miss a part). A stop names what the first of them has and lacks; one somebody else wrote meanwhile
-         (`changed`) is only said to have what this run kept. --}}
-    aiTold(how, kept, open, words, plan, changed) {
-        const t = this.aiTexts, keys = Object.keys(kept), done = keys.filter((k) => ! open.has(k)).length;
+    {{-- the languages of the plan a template still lacks --}}
+    aiRest(key, kept, plan) { return plan.jobs.filter((job) => job.key === key && ! kept[key].includes(job.lang)).map((job) => job.lang) },
+    {{-- what was kept: how many templates are done, and each one kept in part (`open`: the templates that miss a part)
+         with its languages. A stop names what the first of them has and lacks; one somebody else wrote meanwhile
+         (`changed`) is only said to have what this run kept. Words stand beside the templates they were used for
+         (`used`, by template), or are told as the total after all of them; a lost connection leaves the total unknown,
+         so only the answers that came are counted, and it is said that way. --}}
+    aiTold(how, kept, open, used, plan, changed) {
+        const t = this.aiTexts, keys = Object.keys(kept);
+        const sum = (list) => this.aiNum(list.reduce((words, k) => words + used[k], 0));
         const said = (codes) => codes.map((code) => plan.langs?.[code] ?? code).join(', ');
+        const finished = keys.filter((k) => ! open.has(k)), done = finished.length;
         const parts = keys.filter((k) => open.has(k)).map((k) => ({
-            name: plan.names?.[k] ?? k, langs: said(kept[k]),
-            rest: changed.has(k) ? '' : said(plan.jobs.filter((job) => job.key === k && ! kept[k].includes(job.lang)).map((job) => job.lang)),
+            name: plan.names?.[k] ?? k, langs: said(kept[k]), words: sum([k]),
+            rest: changed.has(k) ? '' : said(this.aiRest(k, kept, plan)),
         }));
+        const each = (text) => parts.map((part) => this.aiFill(text, part));
         const half = how === 'stopped' ? parts.findIndex((part) => part.rest) : -1;
-        const lead = {
-            stopped: half >= 0 ? (done ? t.stoppedMore : t.stoppedHalf) : (done ? t.stopped : (parts.length ? '' : t.stoppedNone)),
-            ended: done ? t.resDone : (parts.length ? t.resHalf : ''),
-            lost: done ? t.resLost : '',
-        }[how];
-        const first = half >= 0 ? parts.splice(half, 1)[0] : (lead.includes(':name') ? parts.shift() : {});
-        const values = { done, count: done, words: this.aiNum(words) };
-        {{-- the words are said once: by the lead where it has them, else after the parts --}}
-        const spent = keys.length && ((how === 'lost') || (how === 'stopped' && ! lead)) ? this.aiFill(t.spent, values) : '';
-        return [this.aiFill(lead, { ...values, ...first }), ...parts.map((part) => this.aiFill(t.resPart, part)), spent].filter(Boolean).join(' ');
+        let all;
+        if (half >= 0) {
+            const first = parts.splice(half, 1)[0];
+            all = [...each(t.resPart), this.aiFill(done ? t.stoppedMore : t.stoppedHalf, { ...first, done, words: sum(keys) })];
+        } else if (how === 'lost') {
+            all = [done ? this.aiFill(t.resLost, { count: done }) : '', ...each(t.resPart), keys.length ? this.aiFill(t.spentLost, { words: sum(keys) }) : ''];
+        } else if (how === 'stopped' && ! done) {
+            all = parts.length ? [...each(t.resPart), this.aiFill(t.spent, { words: sum(keys) })] : [t.stoppedNone];
+        } else {
+            all = [done ? this.aiFill(how === 'stopped' ? t.stopped : t.resDone, { done, count: done, words: sum(finished) }) : '', ...each(t.resHalf)];
+        }
+        {{-- the reminder to read the mails ends several of these sentences: it stays on the last one --}}
+        return all.map((text, n) => all.slice(n + 1).some((later) => later.includes(t.read)) ? text.replace(t.read, '').trim() : text).filter(Boolean).join(' ');
     },
     async aiRun(key, lang) {
         if (this.aiBusy) return;
         if (this.aiDirty()) { this.aiToast(this.aiTexts.unsaved, true); return }
         const seq = ++this.aiSeq;
-        Object.assign(this, { aiBusy: true, aiStop: false, aiDone: 0, aiTotal: 0, aiRes: null, aiNote: null, aiKey: key, aiParts: 0, aiKept: 0 });
+        Object.assign(this, { aiBusy: true, aiStop: false, aiDone: 0, aiTotal: 0, aiRes: null, aiNote: null, aiKey: key, aiParts: 0, aiKept: 0, aiEnd: false });
         this.aiFocus(this.aiHere() ? '[data-mt-ai-ed-stop]' : '[data-mt-ai-stop]');
-        const at = $wire.lang, filled = [], kept = {}, missed = new Set(), changed = new Set(), lines = [];
+        const at = $wire.lang, filled = [], kept = {}, used = {}, missed = new Set(), changed = new Set(), lines = [];
         let words = 0, left = 0, plan = null, lost = false, ended = false, i = 0;
         try { plan = await $wire.aiPlan(key, lang) } catch (e) {}
         {{-- stopped while the plan was asked: that run is over --}}
@@ -122,7 +154,7 @@
             try { part = await $wire.aiPart(job.key, job.lang) } catch (e) {}
             if (! part) { lost = ended = true; break }
             if (part.ok) {
-                filled.push(job.lang); (kept[job.key] ??= []).push(job.lang); words += part.words; left = part.left ?? 0;
+                filled.push(job.lang); (kept[job.key] ??= []).push(job.lang); used[job.key] = (used[job.key] ?? 0) + part.words; words += part.words; left = part.left ?? 0;
                 this.aiKept = filled.length;
             } else {
                 {{-- the answer that ends the run holds for the parts never sent too, and names no template itself --}}
@@ -134,39 +166,46 @@
             }
             if (jobs[i + 1]?.key !== job.key) this.aiDone++;
         }
+        this.aiEnd = true;
         const stopped = this.aiStop && ! ended && i < jobs.length;
         const open = new Set([...missed, ...jobs.slice(i).map((job) => job.key)]);
-        const half = stopped && Object.keys(kept).some((k) => open.has(k) && ! changed.has(k));
-        const show = key !== null && $wire.editing === key && $wire.lang === at && filled.length && ! filled.includes(at) ? filled[0] : null;
+        const half = stopped ? Object.keys(kept).find((k) => open.has(k) && ! changed.has(k)) : undefined;
+        {{-- a stop that left languages out keeps the source open: the button there translates them --}}
+        const show = half === undefined && key !== null && $wire.editing === key && $wire.lang === at && filled.length && ! filled.includes(at) ? filled[0] : null;
         try { await (this.aiDirty() ? $wire.$refresh() : $wire.aiShow(show)) } catch (e) {}
+        if (seq !== this.aiSeq) return;
         this.aiBusy = false;
         this.aiBack();
         if (! plan || ! plan.ok) {
             this.aiToast(plan ? plan.message : this.aiTexts.failed, true);
             return;
         }
-        let out = null;
+        let out = null, next = null;
+        if (half !== undefined) {
+            const rest = this.aiRest(half, kept, plan);
+            next = { key: half, rest, run: key, at, buttons: (plan.names?.[half] ?? half) + ': ' + rest.map((code) => this.aiFill(this.aiTexts.one, { lang: plan.langs?.[code] ?? code })).join(', ') };
+        }
         if (lost) {
-            out = { kind: 'err', title: this.aiTold('lost', kept, open, words, plan, changed), lines: [...lines, this.aiTexts.lost] };
-        } else if (missed.size || half) {
+            out = { kind: 'err', title: this.aiTold('lost', kept, open, used, plan, changed), lines: [...lines, this.aiTexts.lost] };
+        } else if (missed.size || next) {
             {{-- counted as without a translation: nothing of it kept, and nobody else wrote it meanwhile --}}
             const none = [...missed].filter((k) => ! kept[k] && ! changed.has(k)).length;
-            out = { kind: 'warn', title: [this.aiTold(stopped ? 'stopped' : 'ended', kept, open, words, plan, changed), none ? this.aiFill(this.aiTexts.resMissing, { count: none }) : ''].filter(Boolean).join(' '), lines: half ? [...lines, this.aiTexts.again, this.aiTexts.read] : lines };
+            out = { kind: 'warn', title: [this.aiTold(stopped ? 'stopped' : 'ended', kept, open, used, plan, changed), none ? this.aiFill(this.aiTexts.resMissing, { count: none }) : ''].filter(Boolean).join(' '), lines, next };
         } else if (stopped) {
-            this.aiToast(this.aiTold('stopped', kept, open, words, plan, changed), false);
+            this.aiToast(this.aiTold('stopped', kept, open, used, plan, changed), false);
             return;
         }
         {{-- the editor of the running template says it in its note; anywhere else the panel, or a message when all is well --}}
         const values = { words: this.aiNum(words), left: this.aiNum(left) };
         if (this.aiHere()) {
-            this.aiNote = out ?? { kind: 'ok', title: this.aiFill(this.aiTexts.edDone, { count: filled.length, ...values }), lines: [] };
+            this.aiNote = { ...(out ?? { kind: 'ok', title: this.aiFill(this.aiTexts.edDone, { count: filled.length, ...values }), lines: [] }), version: $wire.version };
         } else if (out) {
             this.aiRes = out;
         } else {
             this.aiToast(this.aiFill(this.aiTexts.done, { count: Object.keys(kept).length, ...values }), false);
         }
     },
-}" x-init="$watch('$wire.editing', () => aiNote = null)">
+}" x-on:email-tpl-stored.window="aiStored($event.detail)">
     {{-- a screen reader hears this line; the drawn words of the run are hidden from it, so they are read once --}}
     <div wire:ignore wire:key="mt-ai-live" class="contents"><x-bs-admin::sr-live x-text="aiSaid()" /></div>
     @if ($editor !== null)
@@ -455,21 +494,21 @@
                         'warning' => 'bg-warning-soft text-warning-text',
                         'success' => 'bg-success-soft text-success-text',
                         default => 'bg-primary-soft text-text-muted',
-                    }]) x-show="! (aiHere() && (aiBusy || aiNote))" data-mt-lang-note>
+                    }]) x-show="! aiTelling()" data-mt-lang-note>
                         <x-bs-admin::icon :name="$editor['langNote']['icon']" class="{{ $xs }} mt-0.5" /><span class="min-w-0">{{ $editor['langNote']['text'] }}</span>
                     </p>
                 @endif
                 {{-- the run started here, and what came of it, in the note's place; written by the browser --}}
-                <div wire:ignore wire:key="mt-ai-ed-note" x-show="aiHere() && (aiBusy || aiNote)" x-cloak data-mt-ai-note
+                <div wire:ignore wire:key="mt-ai-ed-note" x-show="aiTelling()" x-cloak data-mt-ai-note
                      class="-mt-1.5 flex items-start gap-2 rounded px-[11px] py-[7px] text-[calc(0.75rem+var(--user-text-boost))] leading-normal"
                      x-bind:class="{ run: 'bg-primary-soft text-text-muted', ok: 'bg-success-soft text-success-text', warn: 'bg-warning-soft text-warning-text', err: 'bg-danger-soft text-danger-text' }[aiNoteKind()]">
                     @foreach (['run' => 'ri-loader-4', 'ok' => 'ri-checkbox-circle', 'warn' => 'ri-error-warning', 'err' => 'ri-wifi-off'] as $kind => $icon)
                         <span x-show="aiNoteKind() === '{{ $kind }}'" class="mt-0.5 inline-flex shrink-0"><x-bs-admin::icon :name="$icon" class="{{ $xs }}" /></span>
                     @endforeach
                     <div class="min-w-0 [overflow-wrap:anywhere]">
-                        <span x-text="aiBusy ? aiRunText() : aiNote?.title"></span>
-                        <ul class="m-0 mt-1 list-disc ps-[18px]" x-show="! aiBusy && aiNote?.lines.length">
-                            <template x-for="(line, n) in aiNote?.lines ?? []" :key="n"><li x-text="line"></li></template>
+                        <span x-text="aiBusy ? aiRunText() : aiNow()?.title"></span>
+                        <ul class="m-0 mt-1 list-disc ps-[18px]" x-show="! aiBusy && aiLines(aiNow()).length">
+                            <template x-for="(line, n) in aiLines(aiNow())" :key="n"><li x-text="line"></li></template>
                         </ul>
                     </div>
                 </div>
