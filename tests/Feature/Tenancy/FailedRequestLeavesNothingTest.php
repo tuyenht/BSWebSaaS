@@ -4,15 +4,23 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Http\Middleware\SetCurrentSite;
+use App\Modules\Tenancy\Listeners\ReleaseFailedOperation;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Foundation\Events\Terminating;
 use Illuminate\Foundation\Exceptions\Handler;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Route;
+use Laravel\Octane\Contracts\OperationTerminated;
 use Laravel\Octane\Events\RequestReceived;
+use Laravel\Octane\Events\RequestTerminated;
+use Laravel\Octane\Events\TaskTerminated;
 use Laravel\Octane\Events\TickReceived;
+use Laravel\Octane\Events\TickTerminated;
 use Laravel\Octane\Events\WorkerErrorOccurred;
+use Laravel\Octane\Listeners\FlushOnce;
+use Laravel\Octane\Listeners\FlushTemporaryContainerInstances;
+use Laravel\Octane\Listeners\ReportException;
 use Laravel\Octane\Swoole\TaskResult;
 use Tests\Fixtures\WorkerRun;
 
@@ -139,6 +147,22 @@ it('clears the website, the team and the platform verdicts a failed request left
     expect($site->hasId())->toBeFalse()
         ->and($team->isForced())->toBeFalse()
         ->and($verdicts->getValue($platform))->toBe([]);
+});
+
+it('releases on a worker error, before it is reported, everything the configuration releases at a normal end', function (): void {
+    /** @var array<class-string, list<class-string>> $listeners */
+    $listeners = config('octane.listeners');
+    $atNormalEnd = collect([RequestTerminated::class, TaskTerminated::class, TickTerminated::class, OperationTerminated::class])
+        ->flatMap(fn (string $event): array => $listeners[$event])
+        ->unique()
+        // the first runs again when the next operation starts; the second is called by ReleaseFailedOperation
+        ->reject(fn (string $listener): bool => in_array($listener, [FlushOnce::class, FlushTemporaryContainerInstances::class], true))
+        ->values()->all();
+    $onError = $listeners[WorkerErrorOccurred::class];
+    $beforeReport = array_slice($onError, 0, (int) array_search(ReportException::class, $onError, true));
+
+    expect($listeners[RequestReceived::class])->toContain(FlushOnce::class)
+        ->and($beforeReport)->toContain(ReleaseFailedOperation::class, ...$atNormalEnd);
 });
 
 it('adds no fault of its own when there is no route or no controller to release', function (Closure $fail): void {
