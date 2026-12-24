@@ -299,7 +299,8 @@ final readonly class MailTemplateAiRun
     }
 
     /**
-     * The website's brand and legal name in these languages: a translation rightly keeps them as they are.
+     * The website's brand, legal name and address in these languages: a translation rightly keeps them as
+     * they are. The address part by part, as a mail may hold some of them or put them otherwise.
      *
      * @return list<string>
      */
@@ -311,9 +312,12 @@ final readonly class MailTemplateAiRun
             foreach (['name', 'legal_name'] as $field) {
                 $names[] = Cast::string($identity[$field] ?? null);
             }
+            foreach (['address', 'address_line', 'ward', 'province'] as $field) {
+                array_push($names, ...(preg_split('/[,;\r\n]+|\s[-–—]\s/u', Cast::string($identity[$field] ?? null)) ?: []));
+            }
         }
 
-        return array_values(array_unique(array_filter($names, static fn (string $name): bool => trim($name) !== '')));
+        return array_values(array_unique(array_filter(array_map(trim(...), $names), static fn (string $name): bool => $name !== '')));
     }
 
     /**

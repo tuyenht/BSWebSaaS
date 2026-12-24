@@ -9,17 +9,28 @@ use Normalizer;
 
 /**
  * Whether the AI's answer for an automatic mail is still in the source language. Read on the texts it was
- * sent as a whole, without what both languages rightly share: the tags, the variables, the web and e-mail
- * addresses and the website's own names. Such an answer
+ * sent, without what both languages rightly share: the tags, the variables, the web and e-mail addresses
+ * and the website's own names and address. Such an answer
  *
  *  - is written in the wrong letters: no Han character or kana where the language is written with them,
  *    or mostly those where it is not; or
- *  - says the source's words again, nearly all of them in the same order, also in its longest
- *    text alone; from Vietnamese, also one with many words only Vietnamese writes.
+ *  - says the source's words again, nearly all of them in the same order. Only the words written in small
+ *    letters are compared, and only where they are most of the text: «CNC Vertical Machining Center VMC
+ *    850 Pro» is the same in every language; or
+ *  - from Vietnamese, still holds many of the words Vietnamese sentences are made with (SENTENCE_WORDS):
+ *    about half of the mail was left. A name or a street address has none of them, whatever its length;
+ *    so an answer that lost them all is translated, whatever else it says again.
  *
- * A message too short to tell is never refused, nor is one field left as it was in a translated message:
- * a short text may be a name or a word both languages use, and the member reads the copy. The only thing
- * read field by field is a field that lost all its words. Pure functions; no state.
+ * The longest text is judged on its own: a translated subject does not make up for a body left as it was.
+ * With no text long enough to tell, or several, the message is judged as a whole too.
+ *
+ * Nobody reads the copy before it is used: the run keeps it, and the next mail in that language goes out
+ * with it; the member can read and reword it in the editor afterwards. Still, a doubtful answer is kept
+ * rather than refused, because asking again gives the same answer and refusals pause the website's AI. So
+ * these are kept: a message too short to tell; a short text left as it was in a translated message (it may
+ * be a name or a word both languages use); a message that is mostly names; from a language other than
+ * Vietnamese, one with a part of its sentences left. The only thing read field by field is a field that
+ * lost all its words. Pure functions; no state.
  */
 final class MailAnswerLanguage
 {
@@ -36,7 +47,7 @@ final class MailAnswerLanguage
 
     private const int SCRIPT_LETTERS = 12;
 
-    /** The least a text holds before its words are compared: words, or characters where words have no spaces. */
+    /** The least a text holds before its words are compared: words in small letters, or characters where words have no spaces. */
     private const int SAME_WORDS = 8;
 
     private const int SAME_CHARACTERS = 16;
@@ -44,19 +55,33 @@ final class MailAnswerLanguage
     /** Percent of the source's words still there, in order, that make an answer the source again. */
     private const int SAME_PERCENT = 80;
 
-    /** Percent of an answer's words with a Vietnamese-only letter that is more than names and addresses. */
-    private const int VIETNAMESE_PERCENT = 30;
+    /** Percent of a text's words in small letters, under which it is mostly names (the mails in code have 78 or more, a street address about 50). */
+    private const int SMALL_PERCENT = 60;
+
+    /**
+     * Words a Vietnamese sentence is made with and the name of a person, a company, a product or a place
+     * hardly ever holds (left out for that reason: và, các, quý, cần).
+     */
+    private const array SENTENCE_WORDS = [
+        'chúng', 'tôi', 'bạn', 'đã', 'được', 'sẽ', 'đang', 'vừa', 'của', 'cho', 'với', 'là', 'này', 'để', 'khi',
+        'nếu', 'không', 'hãy', 'xin', 'vui', 'lòng', 'cảm', 'ơn', 'những',
+    ];
+
+    /** The least of them that is more than a quoted button or slogan, and their percent of an answer that is about half a mail left. */
+    private const int SENTENCE_LEAST = 4;
+
+    private const int SENTENCE_PERCENT = 10;
 
     /**
      * @param  array<string, string>  $source  the texts sent, by field
      * @param  array<string, string>  $answer  their translations, by the same fields
-     * @param  list<string>  $names  the website's names, in both languages
+     * @param  list<string>  $names  the website's names and the parts of its address, in both languages
      */
     public static function untranslated(array $source, array $answer, string $from, string $to, array $names = []): bool
     {
-        $was = '';
-        $is = '';
+        $whole = ['', ''];
         $main = ['', ''];
+        $long = 0;
         foreach ($source as $field => $text) {
             $text = self::visible($text);
             $given = self::visible($answer[$field] ?? '');
@@ -66,17 +91,20 @@ final class MailAnswerLanguage
             }
             $text = self::without($names, $text);
             $given = self::without($names, $given);
-            $was .= $text."\n";
-            $is .= $given."\n";
+            $whole = [$whole[0].$text."\n", $whole[1].$given."\n"];
+            $long += self::compared($text, $from) === [] ? 0 : 1;
             if (mb_strlen($text) > mb_strlen($main[0])) {
                 $main = [$text, $given];
             }
         }
+        if (self::wrongLetters($whole[1], self::han($to))) {
+            return true;
+        }
+        $alone = self::compared($main[0], $from) !== [];
 
-        return self::wrongLetters($is, self::han($to))
-            || self::sameWords($was, $is, $from, $to)
-            // the main text on its own: a translated subject does not make up for a body left as it was
-            || self::sameWords($main[0], $main[1], $from, $to);
+        // the one text long enough speaks for the message: comparing the whole too would read it twice
+        return ($alone && self::left($main[0], $main[1], $from, $to))
+            || (! ($alone && $long === 1) && self::left($whole[0], $whole[1], $from, $to));
     }
 
     private static function wrongLetters(string $is, bool $han): bool
@@ -92,24 +120,52 @@ final class MailAnswerLanguage
             : $characters * 2 > $letters;
     }
 
-    private static function sameWords(string $was, string $is, string $from, string $to): bool
+    /** Whether the answer says the source again, or still holds about half of its Vietnamese sentences. */
+    private static function left(string $was, string $is, string $from, string $to): bool
     {
-        if (self::han($from)) {
-            $pairs = self::pairs($was);
+        if (TranslationRules::isVietnamese($from) && ! TranslationRules::isVietnamese($to)) {
+            $sentence = self::sentenceWords($is);
+            if ($sentence >= self::SENTENCE_LEAST && $sentence * 100 > self::SENTENCE_PERCENT * self::size($is)) {
+                return true;
+            }
+            if ($sentence === 0 && self::sentenceWords($was) > 0) {
+                return false;
+            }
+        }
+        $source = self::compared($was, $from);
 
-            return count($pairs) >= self::SAME_CHARACTERS - 1 && self::says($pairs, self::pairs($is));
-        }
-        $source = self::words($was);
-        $answer = self::words($is);
-        if (count($source) >= self::SAME_WORDS && self::says($source, $answer)) {
-            return true;
-        }
-        if (! TranslationRules::isVietnamese($from) || TranslationRules::isVietnamese($to) || self::han($to) || count($answer) < self::SAME_WORDS) {
-            return false;
-        }
-        $vietnamese = preg_grep('/'.TranslationRules::STRONG_LETTERS.'/u', $answer) ?: [];
+        return $source !== [] && self::says($source, self::han($from) ? self::pairs($is) : self::words($is));
+    }
 
-        return count($vietnamese) * 100 > self::VIETNAMESE_PERCENT * count($answer);
+    /**
+     * What of a source is looked for in its answer: its words in small letters, or its characters two by
+     * two; nothing when the text is too short, or too much of it names, to tell.
+     *
+     * @return list<string>
+     */
+    private static function compared(string $text, string $language): array
+    {
+        if (self::han($language)) {
+            $pairs = self::pairs($text);
+
+            return count($pairs) >= self::SAME_CHARACTERS - 1 ? $pairs : [];
+        }
+        preg_match_all(self::WORD, $text, $words);
+        $small = array_values(array_filter($words[0], static fn (string $word): bool => $word === mb_strtolower($word)));
+
+        return count($small) >= self::SAME_WORDS && count($small) * 100 >= self::SMALL_PERCENT * count($words[0]) ? $small : [];
+    }
+
+    /** How many of a text's words are those of Vietnamese sentences, in any case. */
+    private static function sentenceWords(string $text): int
+    {
+        return count(array_intersect(self::words($text), self::SENTENCE_WORDS));
+    }
+
+    /** A text's length in words; three Han characters or kana say about as much as two words. */
+    private static function size(string $text): int
+    {
+        return count(self::words((string) preg_replace(self::HAN, ' ', $text))) + intdiv(2 * (int) preg_match_all(self::HAN, $text), 3);
     }
 
     /**

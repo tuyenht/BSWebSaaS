@@ -3,9 +3,9 @@
 use App\Modules\Admin\Support\Ai\MailAnswerLanguage;
 
 /*
- * Whether the AI's answer for an automatic mail is still in the source language, judged on the message as a
- * whole. An honest translation must never be refused: asking again gives the same answer. So a message too
- * short to tell is kept, and the member reads the copy.
+ * Whether the AI's answer for an automatic mail is still in the source language. The copy is used without
+ * anyone reading it first, but an honest translation must not be refused either: asking again gives the same
+ * answer, and refusals pause the website's AI. So a message too short, or too full of names, to tell is kept.
  */
 
 const MAL_NAMES = ['Bảo Sơn', 'Bao Son Mechanical', 'Công ty cổ phần đầu tư và phát triển Bảo Sơn'];
@@ -14,6 +14,20 @@ const MAL_VI = '<p>Chào {customer_name}, cảm ơn bạn đã liên hệ. Chún
 const MAL_EN = '<p>Hello {customer_name}, thank you for contacting us. We received your message and will reply within two working days.</p>';
 const MAL_JA = '<p>{customer_name}様、お問い合わせありがとうございます。内容を確認のうえ、二営業日以内にご返信いたします。</p>';
 const MAL_ZH = '<p>{customer_name}，您好！我们已收到您的留言，将在两个工作日内尽快回复您。感谢您的支持。</p>';
+
+/** What a mail may hold that the website did not enter as its own: two addresses, a company, products. */
+const MAL_ADDRESS = 'số 12 đường Lê Lợi, phường Bến Nghé, quận 1, thành phố Hồ Chí Minh';
+const MAL_WORKSHOP = 'lô C5 đường số 7, khu công nghiệp Tân Bình, phường Tây Thạnh, quận Tân Phú';
+const MAL_COMPANY = 'Công ty trách nhiệm hữu hạn một thành viên thương mại và dịch vụ kỹ thuật Minh Phát';
+const MAL_PRODUCTS = 'CNC Vertical Machining Center VMC 850 Pro with automatic tool changer and coolant pump, Fanuc Oi MF Plus controller, BT40 spindle, Renishaw OMP40 probe';
+
+/** Five sentences of a mail in each language, the same ones in the same order. */
+const MAL_SENTENCES = [
+    'vi' => ['Cảm ơn bạn đã liên hệ với chúng tôi.', 'Chúng tôi đã nhận được lời nhắn của bạn.', 'Nhân viên sẽ gọi lại trong hai ngày làm việc.', 'Nếu cần gấp, bạn vui lòng gọi số đường dây nóng.', 'Rất mong được phục vụ bạn trong thời gian tới.'],
+    'en' => ['Thank you for contacting us.', 'We have received your message.', 'Our staff will call back within two working days.', 'If it is urgent, please call our hotline.', 'We look forward to serving you soon.'],
+    'ja' => ['お問い合わせありがとうございます。', 'メッセージを受け取りました。', '二営業日以内に担当者がご連絡いたします。', 'お急ぎの場合はお電話ください。', '今後ともよろしくお願いいたします。'],
+    'zh' => ['感谢您联系我们。', '我们已收到您的留言。', '工作人员将在两个工作日内回电。', '如有急事，请拨打热线。', '期待为您服务。'],
+];
 
 /** @param array{string, string} $source
  * @param  array{string, string}  $answer */
@@ -37,7 +51,7 @@ it('keeps an honest translation between every two languages', function (string $
     expect(malUntranslated($from, $to, $mails[$from], $mails[$to]))->toBeFalse()
         // and refuses the same mail sent back as it was
         ->and(malUntranslated($from, $to, $mails[$from], $mails[$from]))->toBeTrue()
-        // the subject alone was left as it was: the member reads and saves the copy
+        // the subject alone was left as it was: short, it may be a name or a word both languages use
         ->and(malUntranslated($from, $to, $mails[$from], [$mails[$from][0], $mails[$to][1]]))->toBeFalse()
         // the subject alone was translated: the message is still in the source language
         ->and(malUntranslated($from, $to, $mails[$from], [$mails[$to][0], $mails[$from][1]]))->toBeTrue();
@@ -66,6 +80,40 @@ it('refuses an answer still in the source language', function (string $from, str
     'other punctuation, zh > ja' => ['zh', 'ja', MAL_ZH, str_replace(['，', '。'], ['、', '. '], MAL_ZH)],
     'another language with the same letters, zh > vi' => ['zh', 'vi', MAL_ZH, MAL_JA],
     'the words of a text gone, its variables left' => ['vi', 'en', 'Cảm ơn {customer_name}', '{customer_name}'],
+]);
+
+it('refuses a Vietnamese mail with most of its sentences left, whatever the language asked for', function (string $to): void {
+    $mail = static fn (int $translated): bool => malUntranslated('vi', $to,
+        ['Cảm ơn {customer_name}', implode(' ', MAL_SENTENCES['vi'])],
+        [MAL_SENTENCES[$to][0], implode(' ', [...array_slice(MAL_SENTENCES[$to], 0, $translated), ...array_slice(MAL_SENTENCES['vi'], $translated)])],
+    );
+
+    expect($mail(0))->toBeTrue()
+        ->and($mail(1))->toBeTrue()
+        ->and($mail(2))->toBeTrue()
+        // one short sentence left, and none
+        ->and($mail(4))->toBeFalse()
+        ->and($mail(5))->toBeFalse();
+})->with(['en', 'ja', 'zh']);
+
+it('refuses a short body left as it was under a translated subject, vi > ja', function (): void {
+    expect(malUntranslated('vi', 'ja',
+        ['Cảm ơn bạn đã liên hệ với xưởng', 'Chúng tôi sẽ trả lời bạn sớm nhất'],
+        ['お問い合わせありがとうございます', 'Chúng tôi sẽ trả lời bạn sớm nhất'],
+    ))->toBeTrue();
+});
+
+it('keeps a short mail with addresses, bank details or product names left as they are', function (string $from, string $to, string $source, string $answer): void {
+    foreach ([MAL_ADDRESS, MAL_ADDRESS.'. '.MAL_WORKSHOP, 'Ngân hàng TMCP Ngoại thương Việt Nam, chi nhánh Tân Bình, CÔNG TY TNHH MỘT THÀNH VIÊN CƠ KHÍ MINH PHÁT. '.MAL_ADDRESS, MAL_PRODUCTS, ...($from === 'vi' ? [MAL_COMPANY] : [])] as $same) {
+        expect(malUntranslated($from, $to, ['{order_code}', $source.$same], ['{order_code}', $answer.$same]))->toBeFalse();
+    }
+})->with([
+    'vi > en' => ['vi', 'en', 'Cảm ơn bạn. Đơn hàng: ', 'Thank you. Your order: '],
+    'vi > ja' => ['vi', 'ja', 'Cảm ơn bạn. Đơn hàng: ', 'ありがとうございます。ご注文：'],
+    'vi > zh' => ['vi', 'zh', 'Cảm ơn bạn. Đơn hàng: ', '感谢您。订单：'],
+    'en > vi' => ['en', 'vi', 'Thank you. Your order: ', 'Cảm ơn bạn. Đơn hàng: '],
+    'en > ja' => ['en', 'ja', 'Thank you. Your order: ', 'ありがとうございます。ご注文：'],
+    'en > zh' => ['en', 'zh', 'Thank you. Your order: ', '感谢您。订单：'],
 ]);
 
 it('keeps what is rightly the same in both languages, and what is too short to tell', function (string $from, string $to, string $source, string $answer): void {
@@ -97,6 +145,9 @@ it('keeps what is rightly the same in both languages, and what is too short to t
     'a street address, vi > zh' => ['vi', 'zh',
         '<p>Cảm ơn bạn. Địa chỉ: số 12 đường Lê Lợi, phường Bến Nghé, quận 1</p>',
         '<p>感谢您的来信。地址：số 12 đường Lê Lợi, phường Bến Nghé, quận 1</p>'],
+    'a button named as it is on the website, vi > en' => ['vi', 'en',
+        '<p>Mở mục «Đơn hàng của tôi» để theo dõi.</p>',
+        '<p>Open «Đơn hàng của tôi» to follow your order.</p>'],
     'English product names in a Vietnamese mail' => ['en', 'vi',
         '<p>Your order of the CNC Milling Machine VMC 850 Pro has been shipped today.</p>',
         '<p>Đơn hàng CNC Milling Machine VMC 850 Pro của bạn đã được gửi hôm nay.</p>'],
@@ -113,12 +164,13 @@ it('reads a name typed with combining marks, and a «<» of plain text as text',
 });
 
 it('tells the longest mail in a moment', function (): void {
+    // the second answer, the same words in no order, takes the longest to compare
     $source = implode(' ', array_map(static fn (int $i): string => 'từ'.chr(97 + $i % 26).chr(97 + intdiv($i, 26) % 26), range(0, 3999)));
     $words = explode(' ', $source);
     shuffle($words);
     $started = hrtime(true);
 
     expect(malUntranslated('vi', 'en', ['', $source], ['', 'Dear customer '.$source]))->toBeTrue()
-        ->and(MailAnswerLanguage::untranslated(['body' => $source], ['body' => implode(' ', $words)], 'vi', 'fr'))->toBeTrue()
+        ->and(MailAnswerLanguage::untranslated(['body' => $source], ['body' => implode(' ', $words)], 'vi', 'fr'))->toBeFalse()
         ->and((hrtime(true) - $started) / 1_000_000_000)->toBeLessThan(10.0);
 });

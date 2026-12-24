@@ -16,6 +16,8 @@ namespace App\Modules\Shared\Ai;
  * of the answer takes the source tag it is (pairs()): the words of a link keep the address the AI gave
  * them, not the one that stood in that place in the source. An address the AI gave more often than the
  * source has it, or one the source does not have, is put right: no link of the source is lost.
+ * One case cannot be told from the addresses: an answer that both moved two links and gave them one address
+ * reads as one that moved none, so each gets the address of its place and the two are swapped.
  *
  * Applied only when the answer has the source's tags in the same order (same names, opening and
  * closing): otherwise the answer is returned as it is, for the caller's own checks (the sanitizer, the

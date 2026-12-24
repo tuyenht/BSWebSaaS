@@ -327,6 +327,19 @@ it('keeps the company\'s legal name and address in a translated mail as they are
     });
 });
 
+it('keeps the website\'s own address in a translated mail as it is', function (string $kept): void {
+    mtAiOn(answer: fn (array $t): array => [mtAiAnswer($t[0]), "<p>Visit us: {$kept}</p>"]);
+    mtAiOpen(function (Testable $c) use ($kept): void {
+        SiteProfile::query()->create(['brand_name' => 'Bảo Sơn', 'address_line' => 'lô số năm, đường dẫn vào khu công nghiệp phía bắc', 'ward' => 'phường Bến Nghé', 'province' => 'thành phố Hồ Chí Minh']);
+        mtAiPut(body: "<p>Mời ghé xưởng: {$kept}</p>");
+        expect(mtAiReturned($c->call('aiPart', 'contact', 'en')))->toMatchArray(['ok' => true, 'message' => ''])
+            ->and(mtAiCopy('contact', 'en')->body)->toContain($kept);
+    });
+})->with([
+    'whole' => ['lô số năm, đường dẫn vào khu công nghiệp phía bắc, phường Bến Nghé, thành phố Hồ Chí Minh'],
+    'in part, otherwise put' => ['Phường Bến Nghé – đường dẫn vào khu công nghiệp phía bắc'],
+]);
+
 it('gives a link its own address back when the translation points two at one', function (): void {
     mtAiOn(answer: fn (array $t): array => [mtAiAnswer($t[0]), '<p>Visit <a href="https://example.com/a">your account</a> or <a href="https://example.com/a">the website</a></p>']);
     mtAiOpen(function (Testable $c): void {
@@ -484,12 +497,15 @@ it('refuses every AI action to a member who may not edit the templates', functio
 
 it('asks for the permission on each AI action itself, not only when the component wakes up', function (string $method, array $arguments): void {
     mtAiOn();
-    mtAiOpen(function (Testable $c) use ($method, $arguments): void {
+    $reader = mtAiMember(['entries.view']);
+    mtAiOpen(function (Testable $c) use ($reader, $method, $arguments): void {
         mtAiPut();
-        // the permission goes between the component's own check and the action's
+        // a member without the permission, let through the component's own check only: a callback that
+        // refuses is never asked for one who has it (the permission package answers first)
+        test()->actingAs($reader);
         $asked = 0;
         Gate::before(function (User $user, string $ability) use (&$asked): ?bool {
-            return $ability === 'settings.manage' && ++$asked > 1 ? false : null;
+            return $ability === 'settings.manage' && ++$asked === 1 ? true : null;
         });
         $c->call($method, ...$arguments)->assertForbidden();
         expect($asked)->toBe(2)->and($GLOBALS['mt_ai_asked'])->toBe([])->and(mtAiCopy('contact', 'en'))->toBeNull();
