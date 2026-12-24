@@ -217,6 +217,12 @@ function certificateProbe(string ...$ips): CaddyOnDemandProvisioner
     return new CaddyOnDemandProvisioner(new SafeHttp(static fn (string $host): array => array_values($ips)));
 }
 
+it('is what the application builds when a certificate is asked for', function (): void {
+    app()->forgetInstance(SafeHttp::class);    // the tests' stand-in: the real one is built too
+
+    expect(app(DomainProvisioner::class))->toBeInstanceOf(CaddyOnDemandProvisioner::class);
+});
+
 it('asks the web server for the certificate with one HTTPS request to the domain', function (): void {
     Http::fake(['https://shop.example/*' => Http::response('', 301, ['Location' => 'https://elsewhere.example/'])]);
 

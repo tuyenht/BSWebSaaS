@@ -11,6 +11,7 @@ use App\Modules\Admin\Support\Catalog\ProductLangStates;
 use App\Modules\Admin\Support\CategoryTree;
 use App\Modules\Admin\Support\Guide\EditorGuide;
 use App\Modules\Admin\Support\LangBar;
+use App\Modules\Admin\Support\PlanOffer;
 use App\Modules\Admin\Support\SeoFields;
 use App\Modules\Catalog\Actions\ChangeProductExpiry;
 use App\Modules\Catalog\Actions\ChangeProductSlug;
@@ -1603,6 +1604,7 @@ final class Editor extends Component
             'role' => $user !== null && $this->screen === 'noperm' ? RoleLabel::topOf($user) : null,
             'mayList' => $user !== null && $this->screen === 'noperm' && $user->can('viewAny', Product::class),
             'supportMail' => $this->screen === 'plan' ? app(PlatformBrand::class)->supportEmail() : '',
+            'offer' => $this->screen === 'plan' ? app(PlanOffer::class)->for('catalog', __('catalog.title')) : null,
         ]);
     }
 

@@ -6,6 +6,7 @@ use App\Modules\Admin\Support\Catalog\ProductListFilter;
 use App\Modules\Admin\Support\Catalog\ProductListQuery;
 use App\Modules\Admin\Support\CategoryTree;
 use App\Modules\Admin\Support\Entries\ListCursor;
+use App\Modules\Admin\Support\PlanOffer;
 use App\Modules\Admin\Support\SeoFields;
 use App\Modules\Catalog\Actions\ChangeProductMainCategory;
 use App\Modules\Catalog\Actions\ChangeProductSlug;
@@ -1247,7 +1248,10 @@ final class Index extends Component
     {
         // The plan first, then the permission (as the design orders them): either card, and nothing below is read.
         if (! $this->entitled()) {
-            return view('admin::livewire.catalog.plan', ['supportMail' => app(PlatformBrand::class)->supportEmail()]);
+            return view('admin::livewire.catalog.plan', [
+                'supportMail' => app(PlatformBrand::class)->supportEmail(),
+                'offer' => app(PlanOffer::class)->for('catalog', __('catalog.title')),
+            ]);
         }
         if (! Gate::allows('viewAny', Product::class)) {
             return view('admin::livewire.catalog.noperm', ['role' => RoleLabel::topOf($this->actingUser())]);
