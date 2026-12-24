@@ -78,4 +78,33 @@ return [
         'enabled' => (bool) env('PRICE_PAGE_ENABLED', false),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Promotions
+    |--------------------------------------------------------------------------
+    |
+    | The platform's own promotions on what it sells (Billing\Actions\SubmitPromotion). Percents are in basis
+    | points (5000 = 50 %).
+    |
+    | - approval_over_bp, approval_over_budget_vnd: a promotion with a benefit of more than this percent (an
+    |   amount counts as ceiling_bp, the most it can take off), with a budget above this amount, or with no
+    |   budget waits for a super admin who neither created nor submitted it, nor last set its terms. One at
+    |   exactly these numbers runs at once.
+    | - ceiling_bp: the most a discount may take off without a legal basis on file. A percent above it is
+    |   approved only with that basis written down. Above approval_over_bp, every amount waits too.
+    | - code_attempts, code_window_seconds: how many codes that do not work may be typed within how long.
+    |
+    | A number missing here reads as 0, the strict side: every promotion then waits. Fixed here, changed by a
+    | reviewed change only: these are rules of the platform, not settings.
+    |
+    */
+
+    'promotions' => [
+        'approval_over_bp' => 5000,
+        'approval_over_budget_vnd' => 50_000_000,
+        'ceiling_bp' => 5000,
+        'code_attempts' => 10,
+        'code_window_seconds' => 900,
+    ],
+
 ];

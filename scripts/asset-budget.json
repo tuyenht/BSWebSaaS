@@ -18,7 +18,7 @@
     },
     "resources/css/sf-hero.css": {
       "js": 0,
-      "css": 1122
+      "css": 1167
     },
     "resources/css/sf-slider.css": {
       "js": 0,
@@ -97,7 +97,7 @@
       "css": 1397
     },
     "resources/js/app.js": {
-      "js": 33344,
+      "js": 34410,
       "css": 0
     },
     "resources/js/sections.js": {
@@ -145,12 +145,12 @@
       "css": 0
     },
     "resources/js/sf-turnstile.js": {
-      "js": 655,
+      "js": 677,
       "css": 0
     },
     "resources/css/signup.css": {
       "js": 0,
-      "css": 2337
+      "css": 2445
     },
     "resources/css/price-page.css": {
       "js": 0,
@@ -211,7 +211,7 @@
       "css": 0
     },
     "resources/js/admin-categories.js": {
-      "js": 41333,
+      "js": 42712,
       "css": 0
     },
     "resources/js/admin-picker-wait-frame.js": {
@@ -275,7 +275,7 @@
       "css": 0
     },
     "resources/js/admin-menus.js": {
-      "js": 44440,
+      "js": 45068,
       "css": 0
     },
     "resources/js/admin-bell.js": {
