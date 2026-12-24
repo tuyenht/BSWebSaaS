@@ -130,11 +130,11 @@ function ipsIconPath(string $name): string
     return $match[1];
 }
 
-it('words the consent line and both boxes by what runs for a visitor who was not asked', function (array $tools, bool $planRuns, string $mode, string $icon, string $tone, string $line, bool $red, array $blue): void {
+it('words the consent line and both boxes by what runs for a visitor who was not asked', function (array $tools, bool $planRuns, string $mode, string $icon, string $tone, string $line, bool $red, string $blue): void {
     $admin = ipsSaved(true, $mode);
     app(Tenancy::class)->enter(1, function () use ($tools): void {
         SiteIntegration::query()->delete();
-        $ids = ['ga4' => 'G-8XY2AVML7Q', 'gads' => 'AW-123456789', 'meta' => '123456789012345', 'gtm' => 'GTM-ABC1234'];
+        $ids = ['ga4' => 'G-8XY2AVML7Q', 'gads' => 'AW-123456789', 'meta' => '123456789012345', 'gtm' => 'GTM-ABC1234', 'tiktok' => 'C4ABCDEF1234567890AB'];
         foreach ($tools as $tool) {
             SiteIntegration::query()->create(['provider' => $tool, 'enabled' => true, 'public_id' => $ids[$tool], 'load_strategy' => 'idle']);
         }
@@ -160,19 +160,20 @@ it('words the consent line and both boxes by what runs for a visitor who was not
 
         $off = $page->querySelector('[data-int-pixels-off]');
         expect($off === null ? null : trim($off->textContent))
-            ->toBe($blue === [] ? null : __('admin.int.consent_off_pixels', ['tools' => implode(__('admin.int.list_and'), $blue)]));
+            ->toBe($blue === '' ? null : __('admin.int.consent_off_pixels', ['tools' => $blue]));
     });
 })->with(function (): array {
-    $asks = ['ri-checkbox-circle-fill', 'text-success-text', 'sec_consent_on', false, []];
-    $none = ['ri-checkbox-circle-fill', 'text-success-text', 'sec_consent_none', false, []];
+    $asks = ['ri-checkbox-circle-fill', 'text-success-text', 'sec_consent_on', false, ''];
+    $none = ['ri-checkbox-circle-fill', 'text-success-text', 'sec_consent_none', false, ''];
     $ga = ['ri-error-warning-fill', 'text-danger-text', 'consent_ga_unasked', true];
     $idle = ['ri-information-fill', 'text-info-text', 'sec_consent_idle', false];
     $rows = [
         'no tool' => [[], true, $none],
-        'Google Analytics' => [['ga4'], true, [...$ga, []]],
-        'Google Ads' => [['gads'], true, [...$idle, ['Google Ads']]],
-        'Meta Pixel' => [['meta'], true, [...$idle, ['Meta Pixel (Facebook)']]],
-        'Google Analytics and Meta Pixel' => [['ga4', 'meta'], true, [...$ga, ['Meta Pixel (Facebook)']]],
+        'Google Analytics' => [['ga4'], true, [...$ga, '']],
+        'Google Ads' => [['gads'], true, [...$idle, 'Google Ads']],
+        'Meta Pixel' => [['meta'], true, [...$idle, 'Meta Pixel (Facebook)']],
+        'Google Analytics and Meta Pixel' => [['ga4', 'meta'], true, [...$ga, 'Meta Pixel (Facebook)']],
+        'three advertising tools' => [['gads', 'meta', 'tiktok'], true, [...$idle, 'Meta Pixel (Facebook), Google Ads và TikTok Pixel']],
         'the tag manager alone' => [['gtm'], true, $none],
         'a plan that pauses the tools' => [['ga4', 'gads', 'meta'], false, $none],
     ];

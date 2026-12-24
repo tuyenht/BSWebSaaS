@@ -337,7 +337,7 @@
                     @if ($board['pixelsOff'] !== [])
                         <div class="mt-2.5 flex items-start gap-1.5 rounded-md bg-info-soft px-2.5 py-2 text-caption leading-normal text-text" data-int-pixels-off>
                             <x-bs-admin::icon name="ri-information" class="{{ $chipIcon }} mt-0.5 text-info-text" />
-                            <span class="min-w-0 flex-1">{{ __('admin.int.consent_off_pixels', ['tools' => implode(__('admin.int.list_and'), $board['pixelsOff'])]) }}</span>
+                            <span class="min-w-0 flex-1">{{ __('admin.int.consent_off_pixels', ['tools' => \Illuminate\Support\Arr::join($board['pixelsOff'], __('guide.list.sep'), __('admin.int.list_and'))]) }}</span>
                         </div>
                     @endif
                     <p class="mt-3 border-t border-border-soft pt-2.5 text-caption text-text-muted">
@@ -372,7 +372,7 @@
                         ! $serverSide => 'cwv_note_browser',
                         $board['pixelsSent'] !== [] => 'cwv_note_server_pixel',
                         default => 'cwv_note_server',
-                    }, ['tools' => implode(__('admin.int.list_and'), $board['pixelsSent'])]) }}</p>
+                    }, ['tools' => \Illuminate\Support\Arr::join($board['pixelsSent'], __('guide.list.sep'), __('admin.int.list_and'))]) }}</p>
                     @if ($board['hint'] !== null)
                         <div class="{{ $dangerBox }} mt-2">
                             <x-bs-admin::icon name="ri-alert" class="{{ $chipIcon }} mt-0.5" /><span>{{ $board['hint'] }}</span>
