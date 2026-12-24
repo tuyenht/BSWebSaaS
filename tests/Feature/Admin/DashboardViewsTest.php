@@ -106,6 +106,7 @@ it('draws the card for whoever runs the settings or edits everyone\'s content, i
 })->with(['settings.manage', 'entries.edit.any']);
 
 it('gives the card the whole width when neither the shortcuts nor «Cần giúp?» stand beside it', function (): void {
+    config(['support.mailbox' => '', 'mail.from.address' => '', 'support.phone' => '', 'support.zalo' => '']);
     $columns = '@min-[56.25rem]/tq:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]';
 
     dviewsScreen(dviewsMember(['settings.manage']), fn (Testable $c) => $c->assertSeeHtml('data-views-chart')
@@ -379,7 +380,7 @@ it('closes the box of days on a press outside it, and tells it what to say witho
         ->assertSee('x-on:pointercancel.outside="away = false"', false)->assertSee('x-on:contextmenu.outside="away = false"', false)
         ->assertSee('x-on:focusin="away = false"', false)->assertSee('data-close="'.e(__('admin.close')).'"', false)
         ->assertSee('data-both="'.e(__('dash.ch_err_both')).'"', false)->assertSee('data-order="'.e(__('dash.ch_err_order')).'"', false)
-        ->assertSee('data-lost="'.e(__('admin.nav_loading.failed_text')).'"', false));
+        ->assertSee('data-lost="'.e(__('admin.nav_loading.failed_text')).'"', false)->assertSeeHtmlInOrder(['data-lost-icon="', '&lt;svg', 'data-close="']));
 });
 
 it('does not claim that counting began with the oldest day still kept', function (): void {
