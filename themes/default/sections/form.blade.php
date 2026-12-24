@@ -14,6 +14,10 @@
     the page, keeps what was typed and shows the hidden offline line with its «Gửi lại»; without the script the
     form sends as before.
 
+    A file field is the browser's own file box; sf-lead-files.js (fetched by sf-lead-form.js only for a form that has
+    one) lays that box, unseen, over a drop frame, lists the chosen files and refuses a wrong one before the send. In a
+    form that requires a CV it also shows the main button off while the CV or the consent tick is missing.
+
     A send that goes out shows «Đang gửi…» on the main button and puts the «Chưa gửi được» banner away (sf-lead-form.js).
 
     States, all server-side: a save that failed on the server gives the form back with a banner and its own
@@ -45,8 +49,8 @@
     request()->attributes->set('lead_form_ids.'.$sfBase, $sfTaken + 1);
     $sfFormId = $sfBase.($sfTaken > 0 ? '--'.($sfTaken + 1) : '');
     // Field ids inside the form: "__" + the field key reduced the same way ("--n" on a clash), and the
-    // error, hint, alert and choose-again ids add "--error", "--hint", "--alert", "--lost", which no reduced
-    // key can hold.
+    // error, hint, alert, choose-again, wrong-file and still-missing ids add "--error", "--hint", "--alert", "--lost",
+    // "--wrong", "--need", which no reduced key can hold.
     $sfFieldIds = [];
     foreach ($fields as $sfField) {
         $sfF = trim((string) preg_replace('/[^a-z0-9]+/', '_', mb_strtolower($sfField['key'])), '_');
@@ -127,7 +131,12 @@
     }
     // A form with a file field sends its files with the lead (multipart); the others stay plain.
     $sfFiles = in_array('file', array_column($fields, 'type'), true);
+    $sfCv = array_filter($fields, fn (array $field): bool => $field['type'] === 'file' && $field['file_kind'] === \App\Modules\Forms\Support\CvKeepingPeriod::KIND);
+    $sfNeedsCv = ! $sfPreview && in_array(true, array_column($sfCv, 'is_required'), true);
     $sfMissed = $sfSent ? (int) $sfSession?->get('form_files_missed', 0) : 0;
+    // «Đã nhận hồ sơ» heads the thank-you card of a form with a CV field, unless the website wrote its own sentence or a
+    // file did not come through.
+    $sfSentTitle = $sfCv !== [] && $sfMissed === 0 && $sfSent === __('forms.submit_success') ? __('forms.success_title_cv') : __('forms.success_title');
     [$sfNoteBefore, $sfNoteAfter] = array_pad(explode('__MARK__', __('forms.required_note', ['mark' => '__MARK__']), 2), 2, '');
 @endphp
 @if (! empty($action))
@@ -147,7 +156,7 @@
         @if ($sfSent)
             <div class="lead-form__sent" role="status" tabindex="-1" autofocus>
                 <span class="lead-form__sent-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg></span>
-                <p class="lead-form__sent-title">{{ __('forms.success_title') }}</p>
+                <p class="lead-form__sent-title">{{ $sfSentTitle }}</p>
                 <p class="lead-form__sent-text">{{ $sfSent }}</p>
                 @if ($sfMissed > 0)
                     <p class="lead-form__sent-text">{{ trans_choice('forms.files_missed', $sfMissed, ['count' => $sfMissed]) }}</p>
@@ -262,15 +271,35 @@
                                   @if ($sfDescribed !== '') aria-describedby="{{ $sfDescribed }}" @endif
                                   @if ($sfFirstBad === $field['key']) autofocus @endif>{{ $sfOld($field['key']) }}</textarea>
                     @elseif ($field['type'] === 'file')
-                        {{-- The browser's own file box: no script. It offers only the kind's files
-                             (`accept`); the server checks each file again and keeps or refuses it. The
-                             hint says which files and how many, and is always read with the box. --}}
+                        {{-- The browser's own file box, which works as it is without the script. It offers only the
+                             kind's files (`accept`); the server checks each file again and keeps or refuses it. The
+                             hint says which files and how many, and is always read with the box. The script
+                             (sf-lead-files.js) shows the frame, then the chosen files, under the box; both labels
+                             name the box too, so what is seen is what a voice command can say. The admin's preview
+                             runs no script: it draws the frame, with the box switched off like the button. --}}
+                        @php
+                            $sfLimits = ['types' => strtoupper(str_replace(['.', ','], ['', ', '], $field['accept'])), 'mb' => $field['max_bytes'] / (1024 * 1024)];
+                            $sfIsCv = isset($sfCv[$sfIndex]);
+                        @endphp
+                        <div class="lead-form__pick{{ $sfPreview ? ' lead-form__pick--on' : '' }}"@if ($sfIsCv) data-cv @endif data-max="{{ $field['max_files'] }}" data-bytes="{{ $field['max_bytes'] }}"
+                             data-wrong="{{ __($sfIsCv ? 'forms.file_wrong_cv' : 'forms.file_wrong', $sfLimits) }}"
+                             data-big="{{ __('forms.file_big', $sfLimits) }}" data-empty="{{ __('forms.file_empty') }}"
+                             data-many="{{ trans_choice('forms.file_many', $field['max_files'], ['count' => $field['max_files']]) }}">
                         <input id="{{ $sfId }}" type="file" name="{{ $field['key'] }}[]" accept="{{ $field['accept'] }}"
                                @if (($field['max_files'] ?? 1) > 1) multiple @endif
                                @if ($field['is_required']) required @endif
                                @if ($sfBad) aria-invalid="true" @endif
+@if ($sfPreview) disabled @endif
                                aria-describedby="{{ trim($sfId.'--files '.$sfDescribed).(isset($sfLost[$field['key']]) ? ' '.$sfId.'--lost' : '') }}"
                                @if ($sfFirstBad === $field['key']) autofocus @endif>
+                            <label class="lead-form__drop" for="{{ $sfId }}"@if (! $sfPreview) hidden @endif><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96 6 6 0 0 1 11.6 1.5A3.8 3.8 0 0 1 17.5 18M12 20v-8M8.8 14.8 12 11.6l3.2 3.2"/></svg><span><b>{{ __($sfIsCv ? 'forms.file_pick_cv' : 'forms.file_pick') }}</b> {{ __('forms.file_or_drop') }}</span></label>
+                            <div class="lead-form__chosen" hidden>
+                                <ul class="lead-form__rows" role="list"></ul>
+                                <label class="lead-form__swap" for="{{ $sfId }}">{{ __('forms.file_change') }}</label>
+                            </div>
+                            <template><li class="lead-form__row"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4"/></svg><span class="lead-form__row-text"><span class="lead-form__row-name"></span><small></small></span></li></template>
+                        </div>
+                        <p class="lead-form__field-error lead-form__field-error--wrong" id="{{ $sfId }}--wrong" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg><span></span></p>
                         <p class="lead-form__hint" id="{{ $sfId }}--files">{{ $field['file_hint'] }}</p>
 @if (isset($sfLost[$field['key']]))
                         <p class="lead-form__field-error lead-form__field-error--lost" id="{{ $sfId }}--lost"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg><span>{{ __('forms.file_choose_again') }}</span></p>
@@ -322,6 +351,10 @@
 
             <div class="lead-form__actions">
                 <button type="submit" class="lead-form__submit" @if ($sfPreview)disabled @elseif ($sfAlert !== '' && $sfFirstBad === null) aria-describedby="{{ $sfFormId }}--alert" autofocus @endif>{{ __('forms.submit_button') }}</button>
+@if ($sfNeedsCv)
+                {{-- What the main button still waits for; sf-lead-files.js writes it, and it is read out when it changes. --}}
+                <p class="lead-form__need" id="{{ $sfFormId }}--need" role="status" data-both="{{ __('forms.need_cv_consent') }}" data-cv="{{ __('forms.need_cv') }}" data-consent="{{ __('forms.need_consent') }}"></p>
+@endif
                 <p class="lead-form__note">{{ $sfNoteBefore }}<span class="lead-form__required">*</span>{{ $sfNoteAfter }}</p>
             </div>
             @if (! $sfPreview)
