@@ -164,6 +164,23 @@ it('withdraws a waiting invitation, on record', function (): void {
     });
 });
 
+it('lets the browser close either question, and nothing is removed', function (): void {
+    $owner = memberCleanUpUser('owner');
+    $member = memberCleanUpUser('viewer', ['name' => 'Đỗ Thu Hà']);
+    $invitation = memberCleanUpInvite($owner, 'khach-moi@example.test');
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $member, $invitation): void {
+        $page = Livewire::actingAs($owner->fresh())->test(Index::class);
+        // Esc and a click outside write the property, they call no method
+        (clone $page)->call('askRemove', $member->ulid)->assertViewHas('cleanUp', fn (array $list): bool => $list['removeMember'] !== null)
+            ->set('confirmOpen', false)->assertOk()->assertViewHas('cleanUp', fn (array $list): bool => $list['removeMember'] === null);
+        (clone $page)->call('askRevoke', $invitation)->assertViewHas('cleanUp', fn (array $list): bool => $list['revoking'] !== null)
+            ->set('revokeOpen', false)->assertOk()->assertViewHas('cleanUp', fn (array $list): bool => $list['revoking'] === null);
+        expect($member->fresh()->roles()->pluck('name')->all())->toBe(['viewer'])
+            ->and(Invitation::query()->where('ulid', $invitation)->value('revoked_at'))->toBeNull();
+    });
+});
+
 it('says how to let someone back in as before while the plan has the screen', function (): void {
     $owner = memberCleanUpUser('owner');
     $member = memberCleanUpUser('viewer', ['name' => 'Đỗ Thu Hà']);

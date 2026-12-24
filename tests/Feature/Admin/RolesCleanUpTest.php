@@ -179,6 +179,13 @@ it('keeps only what the role holds as it is stored: anything more is refused and
         expect(fn () => app(UpdateCustomRole::class)->takeAway($owner->fresh(), $role, ['entries.view', 'entries.publish']))
             ->toThrow(RoleChangeRejectedException::class, 'only_removes');
         expect(roleCleanUpStored())->toBe($before);
+
+        // $role still has in memory what someone else took away meanwhile: the stored set decides
+        $role->load('permissions');
+        Role::findByName(ROLE_CLEAN_UP_NAME, PermissionRegistry::GUARD)->syncPermissions(['entries.view']);
+        expect(fn () => app(UpdateCustomRole::class)->takeAway($owner->fresh(), $role, ['entries.view', 'entries.approve']))
+            ->toThrow(RoleChangeRejectedException::class, 'only_removes');
+        expect(roleCleanUpStored()['permissions'])->toBe(['entries.view']);
     });
     // a role kept without what one of its permissions implies does not gain it
     roleCleanUpRole(['entries.review', 'entries.approve'], 'Thiếu quyền xem');
@@ -252,6 +259,18 @@ it('asks before a delete, which has no way back there, and moves the role to the
             ->call('confirmAsk')->assertOk()->assertSet('undoKey', '')->assertSee(__('admin.roles.clean_empty'));
         expect(roleCleanUpStored())->toBeNull()
             ->and(DB::table('audit_logs')->where('action', 'rbac.role.deleted')->exists())->toBeTrue();
+    });
+});
+
+it('lets the browser close the question and search the permissions of the open editor', function (): void {
+    $owner = roleCleanUpUser('owner');
+    roleCleanUpRole();
+
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        // Esc and a click outside write the property, they call no method
+        roleCleanUpPage($owner)->call('askDelete', ROLE_CLEAN_UP_NAME)->assertSet('asking', true)->set('asking', false)->assertOk()->assertSeeHtml('roles-clean-h');
+        roleCleanUpPage($owner)->call('openTrim', ROLE_CLEAN_UP_NAME)->set('permSearch', 'duyệt')->assertOk()->assertSet('trim', true)->assertSet('permSearch', 'duyệt');
+        expect(roleCleanUpStored())->not->toBeNull();
     });
 });
 
