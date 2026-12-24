@@ -20,18 +20,28 @@ final readonly class SignupMade
 {
     /**
      * The customer (ulid) and account (id), when the session got them (`at`), and, for a person who came back
-     * by a sign-up of their own, when that sign-up's email was proved (`proved`, which may be up to
-     * PendingSignups::PENDING_MINUTES earlier): array{customer: string, user: int, at: int, proved?: int}.
+     * (`returned`), when the email of their new sign-up was proved (`proved`, which may be up to
+     * PendingSignups::PENDING_MINUTES earlier; left out when it was proved at that moment):
+     * array{customer: string, user: int, at: int, returned?: true, proved?: int}.
      */
     public const string KEY = 'signup.made';
 
-    /** A pair given this long after its account was made is a return: step 3 gives it as the account is made. */
-    private const int RETURN_SECONDS = 60;
-
-    /** @param  int|null  $proved  when the email was proved, for a return; null when the pair is given as the account is made, or at the proof itself */
-    public static function keep(Session $session, string $customer, int $user, ?int $proved = null): void
+    /** The pair of an account and customer made just now, by this browser's sign-up. */
+    public static function keep(Session $session, string $customer, int $user): void
     {
-        $session->put(self::KEY, ['customer' => $customer, 'user' => $user, 'at' => now()->getTimestamp()] + ($proved === null ? [] : ['proved' => $proved]));
+        $session->put(self::KEY, ['customer' => $customer, 'user' => $user, 'at' => now()->getTimestamp()]);
+    }
+
+    /**
+     * The pair of a person who came back, as ReopenSignup gave it.
+     *
+     * @param  array{customer: string, user: int}  $account
+     * @param  int|null  $proved  when the email was proved; null when that was just now
+     */
+    public static function keepReturned(Session $session, array $account, ?int $proved = null): void
+    {
+        $session->put(self::KEY, ['customer' => $account['customer'], 'user' => $account['user'], 'at' => now()->getTimestamp(), 'returned' => true]
+            + ($proved === null ? [] : ['proved' => $proved]));
     }
 
     /**
@@ -39,7 +49,7 @@ final readonly class SignupMade
      * email for a return, from the moment the account was made for a first sign-up. Never when the
      * session does not say.
      *
-     * @param  array{customer: string, user: int, at: int|null, proved: int|null}  $made
+     * @param  array{customer: string, user: int, at: int|null, proved: int|null, returned: bool}  $made
      */
     public static function fresh(array $made): bool
     {
@@ -48,20 +58,20 @@ final readonly class SignupMade
         return $from !== null && $from > now()->subMinutes(SignupHandoff::ISSUE_MINUTES)->getTimestamp();
     }
 
-    /** @return array{customer: string, user: int, at: int|null, proved: int|null}|null */
+    /** @return array{customer: string, user: int, at: int|null, proved: int|null, returned: bool}|null */
     public static function read(Session $session): ?array
     {
         $made = $session->get(self::KEY);
 
         return is_array($made) && is_string($made['customer'] ?? null) && is_int($made['user'] ?? null)
-            ? ['customer' => $made['customer'], 'user' => $made['user'], 'at' => is_int($made['at'] ?? null) ? $made['at'] : null, 'proved' => is_int($made['proved'] ?? null) ? $made['proved'] : null]
+            ? ['customer' => $made['customer'], 'user' => $made['user'], 'at' => is_int($made['at'] ?? null) ? $made['at'] : null, 'proved' => is_int($made['proved'] ?? null) ? $made['proved'] : null, 'returned' => ($made['returned'] ?? null) === true]
             : null;
     }
 
     /**
      * The id of the customer the pair names, when the pair's account still owns it.
      *
-     * @param  array{customer: string, user: int, at: int|null, proved: int|null}  $made
+     * @param  array{customer: string, user: int, at: int|null, proved: int|null, returned: bool}  $made
      */
     public static function customerOf(array $made): ?int
     {
@@ -72,22 +82,23 @@ final readonly class SignupMade
 
     /**
      * The customer the pair names (its id) and what step 4 shows of its account, when that account still
-     * owns it. `returned`: the person came back to an account made earlier.
+     * owns it, as it is now. `returned`: the person came back to an account made earlier (a pair that does not
+     * say so is not a return).
      *
-     * @param  array{customer: string, user: int, at: int|null, proved: int|null}  $made
+     * @param  array{customer: string, user: int, at: int|null, proved: int|null, returned: bool}  $made
      * @return array{customer: int, email: string, passwordless: bool, returned: bool}|null
      */
     public static function owner(array $made): ?array
     {
         $row = DB::table('tenants')->join('users', 'users.id', '=', 'tenants.owner_user_id')
             ->where('tenants.ulid', $made['customer'])->where('tenants.owner_user_id', $made['user'])->whereNull('tenants.deleted_at')
-            ->first(['tenants.id', 'users.email', DB::raw("users.password = '' as passwordless"), DB::raw('extract(epoch from users.created_at)::bigint as created')]);
+            ->first(['tenants.id', 'users.email', DB::raw("users.password = '' as passwordless")]);
 
         return $row === null ? null : [
             'customer' => Cast::int($row->id),
             'email' => Cast::string($row->email),
             'passwordless' => (bool) $row->passwordless,
-            'returned' => $made['at'] !== null && $row->created !== null && $made['at'] - Cast::int($row->created) > self::RETURN_SECONDS,
+            'returned' => $made['returned'],
         ];
     }
 }

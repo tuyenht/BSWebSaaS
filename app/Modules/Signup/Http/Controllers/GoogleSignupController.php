@@ -28,7 +28,8 @@ use Throwable;
  * «Tiếp tục với Google» at step 1 of the sign-up. Every address here answers with a redirect to the
  * sign-up page, which SignupController draws: the card «Hoàn tất đăng ký» (board 1h, 1i; 1n when a
  * code follows) or why there is none (1k to 1q). One case leads to step 4 instead: Google runs the mailbox,
- * and its email has an account whose first website was never opened (ReopenSignup).
+ * and its email has an account whose first website was never opened (ReopenSignup): that Google account signs in
+ * to it from then on, in place of a password.
  *
  * Which Google account and email a sign-up has comes from Google's answer kept on the server
  * (GoogleCards), never from a form. When Google runs the mailbox itself the email is proved and step 2
@@ -176,7 +177,7 @@ final readonly class GoogleSignupController
             $elsewhere = $linked && EmailAddress::normalize(Cast::string(User::query()->whereKey($owner)->value('email'))) !== $email;
             $taken = $linked || ($account->vouched && User::query()->where('email', $email)->exists());
             // proved by Google alone when it runs the mailbox; any other address is mailed a code first
-            $again = $taken && ! $elsewhere && $account->vouched ? $this->reopen->handle($email, ReopenSignup::BY_GOOGLE) : null;
+            $again = $taken && ! $elsewhere && $account->vouched ? $this->reopen->handle($email, ReopenSignup::BY_GOOGLE, null, $account) : null;
             $trialUsed = ! $taken && $account->vouched && $this->claims->isClaimed(TrialClaimKind::Email, $email);
         } catch (Throwable $e) {
             // nothing is kept
@@ -195,7 +196,7 @@ final readonly class GoogleSignupController
             return $this->stopped($request, SignupController::GOOGLE_LINKED);
         }
         if ($again !== null) {
-            SignupMade::keep($session, $again['customer'], $again['user']);
+            SignupMade::keepReturned($session, $again);
 
             return redirect()->route('signup.progress', status: 303);
         }

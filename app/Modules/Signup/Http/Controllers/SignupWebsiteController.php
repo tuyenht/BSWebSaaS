@@ -124,7 +124,7 @@ final readonly class SignupWebsiteController
         if ($account !== null) {
             $session->forget(SignupController::VERIFIED);
             // the proof may be much older than this press: the hand-off's time counts from it
-            SignupMade::keep($session, $account['customer'], $account['user'], $provedAt);
+            SignupMade::keepReturned($session, $account, $provedAt);
 
             return redirect()->route('signup.progress', status: 303);
         }
@@ -156,7 +156,7 @@ final readonly class SignupWebsiteController
     {
         $byGoogle = $proved->google !== null && $proved->google->vouched && $proved->google->email === $proved->email;
         try {
-            return $this->reopen->handle($proved->email, $byGoogle ? ReopenSignup::BY_GOOGLE : ReopenSignup::BY_CODE);
+            return $this->reopen->handle($proved->email, $byGoogle ? ReopenSignup::BY_GOOGLE : ReopenSignup::BY_CODE, $proved->password(), $proved->google);
         } catch (Throwable $e) {
             // «email này đã có tài khoản» stays true: signing up again finds the account
             report($e);
@@ -273,7 +273,8 @@ final readonly class SignupWebsiteController
             // «Mở trang quản trị» signs in by a one-time link while one may still be issued; after that
             // (or once it was refused) it leads to the website's own sign-in page
             'handoff' => $handoff,
-            // 4k: refused, for an account made with Google (it has no password): sign in with Google instead
+            // 4k: refused, for an account that has no password now (made with Google, or come back to with
+            // it): sign in with Google instead
             'unopened' => $ready && $notice === 'handoff_refused' && $owner['passwordless'],
             'signInAt' => $ready ? 'https://'.$hostname.'/'.$prefix.'/login' : null,
             'notice' => is_string($notice) ? $notice : null,
@@ -472,7 +473,7 @@ final readonly class SignupWebsiteController
      * The address the customer's run already holds, which is not "taken" from it: only while a website
      * of theirs holds it (one another customer took meanwhile is taken again, and the form says so).
      *
-     * @param  array{customer: string, user: int, at: int|null, proved: int|null}  $made
+     * @param  array{customer: string, user: int, at: int|null, proved: int|null, returned: bool}  $made
      */
     private function ownAddress(array $made): ?string
     {
