@@ -299,13 +299,15 @@ it('refuses a page to a member limited to some categories: a page is filed under
     epeRefused(epeBeat($hoa, epeItem('page')->ulid));
 });
 
-it('judges the right to edit by nothing it has not read', function (string $what, string $vocabulary, array $rights): void {
+it('judges the right to edit by nothing it has not read', function (string $what, ?string $vocabulary, array $rights): void {
     epeProducts();
-    $category = epeCategory($vocabulary, 'Khuôn');
+    $category = $vocabulary === null ? null : epeCategory($vocabulary, 'Khuôn');
     $hoa = epeMember('Lê Hoa', $rights);
-    epeLimit($hoa, $category);
+    if ($category !== null) {
+        epeLimit($hoa, $category);
+    }
     $item = epeItem($what, category: $category);
-    if ($item instanceof Entry) {
+    if (in_array('entries.edit.own', $rights, true)) {
         app(Tenancy::class)->enter(1, fn () => $item->update(['author_id' => $hoa->id]));
     }
 
@@ -328,6 +330,8 @@ it('judges the right to edit by nothing it has not read', function (string $what
     expect($unread)->toBe([]);
 })->with([
     'their own post' => ['post', CategoryScopes::POSTS, ['entries.view', 'entries.edit.own']],
+    'anyone\'s post' => ['post', CategoryScopes::POSTS, ['entries.view', 'entries.edit.any']],
+    'anyone\'s page' => ['page', null, ['entries.view', 'entries.edit.any']],
     'a product' => ['product', CategoryScopes::PRODUCTS, ['catalog.view', 'catalog.manage']],
 ]);
 
@@ -353,7 +357,7 @@ it('costs a flat number of queries, however many people have the item open', fun
 
     expect($beat())->toBe($withOne)
         ->and($withOne)->toBeLessThanOrEqual($most);
-})->with(['a post' => ['post', CategoryScopes::POSTS, 22], 'a product' => ['product', CategoryScopes::PRODUCTS, 24]]);
+})->with(['a post' => ['post', CategoryScopes::POSTS, 15], 'a product' => ['product', CategoryScopes::PRODUCTS, 17]]);
 
 it('counts the editors of a product for whoever manages products, while the plan has them', function (): void {
     [$hoa, $minh] = [epeMember('Lê Hoa', ['catalog.view', 'catalog.manage']), epeMember('Trần Minh', ['catalog.view', 'catalog.manage'])];
