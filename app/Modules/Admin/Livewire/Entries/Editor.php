@@ -3871,28 +3871,32 @@ final class Editor extends Component
      */
     private function printsToCompare(array $stored): array
     {
+        return [
+            $this->storedPrint !== [] ? $this->printAsRead($this->storedPrint, $stored) : [],
+            $this->overwrite !== null ? $this->printAsRead($this->overwrite, $stored) : null,
+        ];
+    }
+
+    /**
+     * A print of what a form read, with the fields it did not know yet read as stored.
+     *
+     * @param  array<string, string>  $print
+     * @param  array<string, string>  $stored
+     * @return array<string, string>
+     */
+    private function printAsRead(array $print, array $stored): array
+    {
         // a form opened before «Mẫu hiển thị», «Ngày đăng hiện trên bài», «Thông tin tuyển dụng», «Từ khóa muốn lên top», «Ảnh chia sẻ» and «Loại trang» could not change them: read as stored
         $later = array_intersect_key($stored, ['template' => true, 'display_date' => true, 'job' => true, 'focus_keyword' => true, 'share' => true, 'kind' => true]);
-        /**
-         * @param  array<string, string>  $print
-         * @return array<string, string>
-         */
-        $asRead = function (array $print) use ($stored, $later): array {
-            // a form opened before «Mô tả ảnh» existed read it as empty (and so did a question it asked then)
-            $print += ['cover_alt' => md5('')] + $later;
-            // «Ảnh chia sẻ» is locked outside the default language: no save here writes it, so there is nothing to ask about
-            if ($this->sharedLocked()) {
-                $print['share'] = $stored['share'];
-            }
+        // a form opened before «Mô tả ảnh» existed read it as empty (and so did a question it asked then)
+        $print += ['cover_alt' => md5('')] + $later;
+        // «Ảnh chia sẻ» is locked outside the default language: no save here writes it, so there is nothing to ask about
+        if ($this->sharedLocked()) {
+            $print['share'] = $stored['share'];
+        }
 
-            // in the stored print's order, so a field read as stored above compares as the same print
-            return array_replace(array_intersect_key($stored, $print), $print);
-        };
-
-        return [
-            $this->storedPrint !== [] ? $asRead($this->storedPrint) : [],
-            $this->overwrite !== null ? $asRead($this->overwrite) : null,
-        ];
+        // in the stored print's order, so a field read as stored above compares as the same print
+        return array_replace(array_intersect_key($stored, $print), $print);
     }
 
     /**
