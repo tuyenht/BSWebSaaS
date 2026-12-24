@@ -7,6 +7,7 @@ use App\Modules\Admin\Notifications\DomainHelpRequestNotification;
 use App\Modules\Admin\Notifications\TrackingHelpRequestNotification;
 use App\Modules\Admin\Support\PlatformBrandSettings;
 use App\Modules\Admin\Support\PlatformSettings;
+use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SiteDomains;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
@@ -65,6 +66,7 @@ beforeEach(function (): void {
 
 afterEach(function (): void {
     pgsClear();
+    DB::connection('pgsql_admin')->table('platform_settings')->where('group_name', 'email')->delete();
     Livewire::flushState();
 });
 
@@ -75,7 +77,8 @@ function pgsClear(): void
 
 function pgsStaff(string $role = 'super_admin'): User
 {
-    $user = User::factory()->create();
+    // the console opens only to staff with an authenticator app turned on
+    $user = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole($role));
     app(PlatformAccess::class)->forgetMemo();
 
@@ -114,11 +117,31 @@ function pgsRow(): ?array
     return is_string($json) ? json_decode($json, true) : null;
 }
 
-/** The changes each audit line names. @return list<array<string, array{from: string, to: string}>> */
+/** The platform's own mail account, without which a sign-up code is not sent. */
+function pgsOutbox(): void
+{
+    config(['admin.encryption_key' => 'base64:'.base64_encode('0123456789abcdef0123456789abcdef')]);
+    app(PlatformSettings::class)->put('email', 'config', [
+        'method' => 'smtp_password',
+        'from_address' => 'khong-tra-loi@nen-tang.test',
+        'smtp' => ['host' => 'smtp.nen-tang.test', 'port' => 587, 'encryption' => 'tls', 'username' => 'relay', 'password' => SecretCipher::encrypt('pw')],
+    ]);
+}
+
+/** The changes each audit line names, keys sorted (jsonb keeps an order of its own). @return list<array<string, array{from: string, to: string}>> */
 function pgsTrail(): array
 {
     return AuditLog::query()->where('action', 'platform.brand.info_changed')->orderBy('id')->get()
-        ->map(fn (AuditLog $line): array => $line->meta['changed'])->all();
+        ->map(function (AuditLog $line): array {
+            $changed = $line->meta['changed'];
+            ksort($changed);
+
+            return array_map(function (array $change): array {
+                ksort($change);
+
+                return $change;
+            }, $changed);
+        })->all();
 }
 
 /** Stores the values as a save on the console does, and starts the next request. */
@@ -369,6 +392,7 @@ it('shows the saved name and channels everywhere people see them', function (): 
 
 it('puts the saved name in a signup mail and in the platform\'s own mails', function (): void {
     pgsStored(['name' => 'Nền Tảng Mới']);
+    pgsOutbox();
 
     $signup = (new SignupCodeNotification('Nguyễn Văn An', '123456', 10))->toMail(new AnonymousNotifiable);
     expect($signup->subject)->toContain('Nền Tảng Mới')->and((string) $signup->render())->toContain('Nền Tảng Mới')->not->toContain('Máy chủ');
@@ -445,7 +469,8 @@ it('still sends requests for help to a mailbox: the saved one, or the server\'s 
 it('draws the maintenance and database-fault pages from the last known values, asking the database nothing', function (string $fault): void {
     config(['app.debug' => false]);
     Exceptions::fake();
-    pgsStored(['name' => 'Đã lưu', 'support_email' => 'giup@nen-tang.test']);
+    // phone and Zalo hidden: the maintenance page links only the first channel, here the e-mail
+    pgsStored(['name' => 'Đã lưu', 'support_email' => 'giup@nen-tang.test', 'support_phone' => '', 'support_zalo' => '']);
     warmPlatformBrand();
     $this->travel(PlatformBrand::FRESH + 60)->seconds(); // too old for a normal page
     Route::middleware(['web', SetCurrentSite::class])->get('admin/_fault/'.$fault, fn () => $fault === 'down' ? abort(503)
@@ -454,7 +479,7 @@ it('draws the maintenance and database-fault pages from the last known values, a
 
     $html = (string) $this->get('http://a.test/admin/_fault/'.$fault)->assertStatus($fault === 'down' ? 503 : 500)->getContent();
 
-    expect($html)->toContain('Đã lưu', 'mailto:giup@nen-tang.test')->and($seen->queries)->toBe(0);
+    expect($html)->toContain('Đã lưu', 'mailto:giup@nen-tang.test')->not->toContain('href="tel:')->and($seen->queries)->toBe(0);
 })->with(['down', 'database']);
 
 it('reads the row at most once in a request that starts cold, and not at all once it is shared', function (string $page): void {
@@ -484,7 +509,7 @@ it('is not asked for by a storefront page, cold or warm', function (): void {
         StorefrontCards::product('Sản phẩm 1', 'san-pham-1', $catalog, $photo, CarbonImmutable::parse('2026-10-01 08:00', 'UTC'));
     });
     $seen = pgsCountReads();
-    foreach (['http://mau.platform.test/', 'http://mau.platform.test/tin-tuc', 'http://mau.platform.test/bai-1', 'http://mau.platform.test/san-pham-1'] as $url) {
+    foreach (['http://mau.platform.test/', 'http://mau.platform.test/tin-tuc', 'http://mau.platform.test/tin-tuc/bai-1', 'http://mau.platform.test/san-pham-1'] as $url) {
         foreach (['cold', 'warm'] as $ignored) {
             app()->forgetInstance(PlatformBrand::class);
             $this->get($url)->assertOk();
