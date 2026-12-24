@@ -200,8 +200,9 @@ it('lists leads on a flat query budget (no N+1 across rows or forms)', function 
     // +1: the top bar's bell reads the unread count (one bounded query on every admin page).
     // +1: the admin address limit, read once per site and then served from the shared cache.
     // +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day).
-    expect($cold)->toBeLessThanOrEqual(26) // +1: the account menu's security reminder (one passkey lookup on this address)
-        ->and($many)->toBe($few)->toBeLessThanOrEqual(14);
+    // +1: «Khách đến từ đâu» of the open contact (one read of its source row, lead_attributions).
+    expect($cold)->toBeLessThanOrEqual(27) // +1: the account menu's security reminder (one passkey lookup on this address)
+        ->and($many)->toBe($few)->toBeLessThanOrEqual(15);
 });
 
 it('names a form by the site default language in the inbox, its toast and the dashboard when the form has no text in the reader language', function (): void {

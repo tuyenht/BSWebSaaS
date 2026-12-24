@@ -12,23 +12,25 @@
     $pickChosen = \App\Modules\Admin\Support\Builder\CategoryPicker::chosen($pickOptions, $pickValue);
     $pickGone = is_string($pickValue) && $pickValue !== '' && $pickChosen === null;
     $pickWarn = $pickType === \App\Modules\Cms\Support\GridCategoryKey::TYPE && $pickChosen !== null && ! $pickChosen['named'];
+    // a product list speaks of product categories, an article list of article ones
+    $pickSay = $pickType === \App\Modules\Cms\Support\GridCategoryKey::TYPE ? 'entries.cat_pick_' : 'entries.cat_pick_product_';
     $pickHintId = ($idp ?? '').'cat-'.$i;
     $pickLang = \App\Modules\Admin\Support\Builder\CategoryPicker::languageName($pickLocale);
 @endphp
 <label class="flex min-w-0 flex-col gap-1.5 text-body font-medium text-text">{{ \App\Modules\Admin\Support\Builder\PropLabel::for($pickType === \App\Modules\Cms\Support\GridCategoryKey::TYPE ? 'taxonomy_slug' : 'taxonomy_key') }}
     <select wire:model.live="blocks.{{ $i }}.props.taxonomy_key" class="field block w-full rounded border border-border-input bg-surface px-3 font-normal text-text transition-colors focus:border-primary-text"@if ($pickWarn || $pickGone || $pickOptions === []) aria-describedby="{{ $pickHintId }}"@endif>
-        <option value="">{{ __('entries.cat_pick_none') }}</option>
+        <option value="">{{ __($pickSay.'none') }}</option>
         @if ($pickGone)
-            <option value="{{ $pickValue }}">{{ __('entries.cat_pick_gone') }}</option>
+            <option value="{{ $pickValue }}">{{ __($pickSay.'gone') }}</option>
         @endif
         @foreach ($pickOptions as $pickOption)
             <option value="{{ $pickOption['key'] }}">{{ $pickOption['label'] }}</option>
         @endforeach
     </select>
     @if ($pickOptions === [])
-        <span id="{{ $pickHintId }}" class="text-caption font-normal text-text-muted">{{ __('entries.cat_pick_empty') }}</span>
+        <span id="{{ $pickHintId }}" class="text-caption font-normal text-text-muted">{{ __($pickSay.'empty') }}</span>
     @elseif ($pickGone)
-        <span id="{{ $pickHintId }}" class="text-caption font-semibold text-danger-text">{{ __('entries.cat_pick_gone_hint') }}</span>
+        <span id="{{ $pickHintId }}" class="text-caption font-semibold text-danger-text">{{ __($pickSay.'gone_hint') }}</span>
     @elseif ($pickWarn)
         <span id="{{ $pickHintId }}" class="text-caption font-semibold text-danger-text">{{ __('entries.cat_pick_warn', ['lang' => $pickLang]) }}</span>
     @endif

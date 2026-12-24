@@ -71,6 +71,7 @@ use App\Modules\Cms\Queries\EntryRevisions;
 use App\Modules\Cms\Queries\PublishChecklist;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Routing\SectionResolver;
+use App\Modules\Cms\Support\AnchorHost;
 use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Cms\Support\CategoryItemCounts;
 use App\Modules\Cms\Support\CategoryScopes;
@@ -113,6 +114,7 @@ use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\SlideButtons;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
@@ -139,6 +141,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Lang;
 use Illuminate\Support\Js;
 use Illuminate\Support\MessageBag;
+use Illuminate\Support\Number;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -1690,7 +1693,7 @@ final class Editor extends Component
      * being edited in this language, every other language as it would go live (its pending change's
      * bodies when one is open).
      *
-     * @return array{state: 'ok'|'err'|'warn', title: string, badge: array{n: int, label: string, err: bool}|null, items: list<array{err: bool, tag: string, text: string, pick: int|null, href: string|null}>, print: string, shown: bool}|null
+     * @return array{state: 'ok'|'err'|'warn', title: string, parts: string, badge: array{n: int, label: string, err: bool}|null, items: list<array{err: bool, tag: string, text: string, pick: int|null, href: string|null}>, print: string, shown: bool, ask: int}|null
      */
     private function preflightPanel(?Entry $row): ?array
     {
@@ -1710,10 +1713,26 @@ final class Editor extends Component
             $builders[$lang['code']] = $lang['href'].(str_contains($lang['href'], '?') ? '&' : '?').'builder=1';
         }
 
-        $panel = PreflightPanel::view(app(PublishChecklist::class)->check($bodies), $this->locale, $builders);
+        $items = app(PublishChecklist::class)->check($bodies, $this->anchorHost());
+        $panel = PreflightPanel::view($items, $this->locale, $builders);
         $this->preflightDrawn = $panel['items'] === [] ? '' : md5((string) json_encode($panel['items']));
 
-        return $panel + ['print' => $this->preflightDrawn, 'shown' => $this->preflightDrawn !== '' && $this->preflightDrawn === $this->preflightShown];
+        return $panel + [
+            'print' => $this->preflightDrawn,
+            'shown' => $this->preflightDrawn !== '' && $this->preflightDrawn === $this->preflightShown,
+            'ask' => PreflightPanel::toAsk($items, $this->locale, PublishChecklist::enforced()),
+        ];
+    }
+
+    /** The entry as the form has it: a post with its main category, or a page of its kind. */
+    protected function anchorHost(): AnchorHost
+    {
+        $category = $this->categoryId;
+
+        // read once however many languages and panels ask
+        return $this->type === 'post'
+            ? AnchorHost::post(fn (): ?Taxonomy => once(fn (): ?Taxonomy => $category === null ? null : Taxonomy::query()->whereKey($category)->first()))
+            : AnchorHost::page(PageKind::tryFrom($this->pageKind));
     }
 
     /** The page was drawn and is on its way to the browser: from now on it holds this list. */
@@ -1935,6 +1954,43 @@ final class Editor extends Component
         return $at;
     }
 
+    /**
+     * «Ẩn / hiện với khách» on a block in «Trình dựng»: the block stays in its place, and visitors do not
+     * get it ($hide true) or get it again (false); unsaved. The wanted state is named, so the same press
+     * sent twice changes nothing more. A shared block's place is not offered the button (board 27), so it
+     * is only ever shown again here.
+     */
+    public function hideBlock(int $index, mixed $hide): void
+    {
+        $this->authorizeEditing();
+        $block = $this->prose ? null : ($this->blocks[$index] ?? null);
+        if (! is_array($block) || ! is_bool($hide) || HiddenBlocks::is($block) === $hide || ($hide && BlockReference::is($block))) {
+            return;
+        }
+        unset($block[HiddenBlocks::KEY]);
+        if ($hide) {
+            $block[HiddenBlocks::KEY] = true;
+        }
+        // the keys in the order an opened layout has them: shown again, the block is what it was
+        $block = BlockIds::keysOf($block) + $block;
+        $blocks = $this->blocks;
+        $blocks[$index] = $block;
+        if ($hide && ! $this->fitsSave($blocks)) {
+            $this->refuseTooBig();
+
+            return;
+        }
+        $this->resetErrorBag('blocks');
+        $this->blocks = $blocks;
+        $this->dispatch('bs-toast', text: Cast::string(__($hide ? 'entries.pb.hid' : 'entries.pb.shown')));
+    }
+
+    /** This screen marks a hidden block and shows it again (hideBlock). */
+    private function pasteKeepsHidden(): bool
+    {
+        return true;
+    }
+
     /** A page body is checked as its save checks it (shared blocks new to the page must be this website's). */
     private function pasteRule(): ValidPageJson
     {
@@ -2017,6 +2073,7 @@ final class Editor extends Component
             $split[$i >= $place ? $i + count($new) : $i] = $on;
         }
         $this->lookSplit = $split;
+        $this->closeProductSearch();
         $this->openBlock = $place;
 
         return $place;
@@ -2025,7 +2082,8 @@ final class Editor extends Component
     /**
      * The body as a block list, whatever its blocks are (no written-text reading). A block saved
      * without a block id gets one here (BlockIds::assign, by its place in this version), so the next
-     * save stores it; one put back by «Hoàn tác» keeps its own.
+     * save stores it; one put back by «Hoàn tác» keeps its own. `converted` is left as it is: it tells
+     * that the stored body still has to be kept as a version, which stays true until a save.
      *
      * @param  list<array{type: string, props: array<string, mixed>}>  $blocks
      */
@@ -2039,14 +2097,15 @@ final class Editor extends Component
         $this->bodyHtml = '';
         $this->proseLook = [];
         $this->proseHead = null;
-        $this->converted = false;
     }
 
     /**
      * Which editor the body opens in (EntryProseBody::read): the rich editor for a written body, the
      * block list for a layout. Nothing is written: a converted body is saved by the person's save.
      *
-     * A body loaded whole in place starts «Hoàn tác» again ($whole); one put back by «Hoàn tác» does not.
+     * A body loaded whole in place starts «Hoàn tác» again ($whole); one put back by «Hoàn tác», or a paste
+     * of «Mã trang», does not: the stored body is still the one it was, so a mark that it was shown
+     * converted stays until the save that keeps a revision of it.
      *
      * @param  list<array{type: string, props: array<string, mixed>}>  $blocks
      */
@@ -2054,6 +2113,7 @@ final class Editor extends Component
     {
         if ($whole) {
             $this->layoutEpoch++;
+            $this->converted = false;
         }
         $this->openBlock = null;
         $prose = app(EntryProseBody::class)->read($blocks);
@@ -2069,7 +2129,7 @@ final class Editor extends Component
         $this->bodyHtml = $prose['html'];
         $this->proseLook = $prose['look'];
         $this->proseHead = $this->headWithId($prose['head']);
-        $this->converted = $prose['converted'];
+        $this->converted = $this->converted || $prose['converted'];
     }
 
     /**
@@ -2179,6 +2239,7 @@ final class Editor extends Component
             $this->blocks = [];
             $this->openBlock = null;
             $this->lookSplit = [];
+            $this->closeProductSearch();
             $this->bodyHtml = $text['html'];
             $this->proseLook = $text['look'];
             $this->proseHead = $text['head'];
@@ -2216,9 +2277,7 @@ final class Editor extends Component
         if (! is_int($baseVersion) || $baseVersion !== $this->layoutVersion || $changedHere) {
             return null;
         }
-        $stored = is_string($json) && strlen($json) <= 2 * ValidPageJson::MAX_BYTES && $this->ulid !== null
-            ? app(ClientLayout::class)->restorable($json)
-            : null;
+        $stored = is_string($json) ? $this->restorable($json) : null;
         if ($stored === null) {
             return null;
         }
@@ -2231,6 +2290,7 @@ final class Editor extends Component
             $this->openLayout($layout);
         }
         $this->lookSplit = [];
+        $this->closeProductSearch();
         $this->resetErrorBag(['blocks', 'bodyHtml']);
         if ($this->prose) {
             // the writing area shows the text put back; it starts if it was not on the page
@@ -2241,6 +2301,26 @@ final class Editor extends Component
         }
 
         return $this->layoutPrint() !== $this->layoutPrintIn ? $this->layoutVersion + 1 : $this->layoutVersion;
+    }
+
+    /**
+     * The blocks of a layout the browser kept, when «Hoàn tác» / «Làm lại» may put it back; else null.
+     *
+     * @return list<array{type: string, props: array<string, mixed>, id?: string, src?: string}>|null
+     */
+    private function restorable(string $json): ?array
+    {
+        return strlen($json) <= 2 * ValidPageJson::MAX_BYTES && $this->ulid !== null
+            ? app(ClientLayout::class)->restorable($json)
+            : null;
+    }
+
+    /** Whether «Hoàn tác» would take this layout back, as it is in the form now, once something took its place. */
+    private function canComeBack(): bool
+    {
+        $json = json_encode($this->prose ? $this->proseLayout() : $this->blocks, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        return $json !== false && $this->restorable($json) !== null;
     }
 
     /**
@@ -2272,6 +2352,7 @@ final class Editor extends Component
         array_splice($blocks, $index, 1);
         $this->blocks = $blocks;
         $this->lookSplit = [];
+        $this->closeProductSearch();
         // a page that was full has room again: the reason it was refused goes
         $this->resetErrorBag('blocks');
         if ($this->openBlock !== null) {
@@ -2284,8 +2365,9 @@ final class Editor extends Component
         if (! $quiet) {
             $this->dispatch('bs-toast', text: Cast::string(__('entries.ed.block_removed')));
         }
-        // No block left, or only one formatted text: the body is written text again, in «Soạn thảo».
-        if ($blocks === [] || (count($blocks) === 1 && $blocks[0]['type'] === EntryProseBody::TYPE)) {
+        // No block left, or only one formatted text: the body is written text again, in «Soạn thảo» (one
+        // hidden from visitors stays a block: written text could not say so).
+        if ($blocks === [] || (count($blocks) === 1 && $blocks[0]['type'] === EntryProseBody::TYPE && ! HiddenBlocks::is($blocks[0]))) {
             /** @var array<string, mixed> $props */
             $props = $blocks === [] ? [] : $blocks[0]['props'];
             $html = $props['html'] ?? '';
@@ -2886,7 +2968,8 @@ final class Editor extends Component
 
     /**
      * Public-facing fields still empty on this post — said up front so the author fills them
-     * before a reviewer has to send it back. Only what the storefront actually shows for a post.
+     * before a reviewer has to send it back. Only what the storefront actually shows for a post (a
+     * layout whose blocks are all hidden shows nothing).
      *
      * @return list<string>
      */
@@ -2896,7 +2979,7 @@ final class Editor extends Component
         if ($this->coverUlid === '') {
             $missing[] = __('admin.wfb.missing_cover');
         }
-        if ($this->prose ? EntryProseBody::isBlank($this->bodyHtml) : $this->blocks === []) {
+        if ($this->prose ? EntryProseBody::isBlank($this->bodyHtml) : HiddenBlocks::visible($this->blocks) === []) {
             $missing[] = __('admin.wfb.missing_body');
         }
 
@@ -3536,7 +3619,7 @@ final class Editor extends Component
             'note' => $this->saveNote(),
             'actions' => $actions,
             'leave' => $leave = $this->leaveWords($actions, $locked),
-            'builder' => $this->builderShell($liveRow, $leave),
+            'builder' => $this->builderShell($liveRow, $leave, $actions),
             'changes' => $this->changeCount(),
             'move' => $this->moveOpen && $this->moveWhy === '' ? $this->moveDialog() : null,
             'pill' => $this->statusPill(),
@@ -3585,7 +3668,6 @@ final class Editor extends Component
                 'undo' => $this->seoUndo !== null,
             ],
             'blockImageUrls' => $this->resolveBlockImageUrls($schemas),
-            'goneProducts' => $this->goneProductKeys(),
             'looks' => $this->looks(),
             'schemeColours' => $this->schemeColours(),
             'workflow' => $workflow !== null ? $this->workflowPanel($workflow, $row) : null,
@@ -3651,7 +3733,7 @@ final class Editor extends Component
         $this->saveFailed = false;
         // A language with no saved version yet loads nothing back: start from an empty form.
         $preset = $this->ulid === null ? $this->parentLoaded : null;
-        $this->reset('title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'seoProposal', 'seoUndo', 'seoAiFailed', 'seoAiLeft', 'seoAiQuotaTip', 'focusKeyword', 'coverUlid', 'coverTouched', 'coverAlt', 'shareUlid', 'shareTouched', 'sharePick', 'templateKey', 'displayDate', 'storedDisplayDate', 'expiresAt', 'expiresLoaded', 'publishedDay', 'formToast', 'formUndo', 'tags', 'tagsLoaded', 'tagDraft', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'jobStored', 'blocks', 'bodyHtml', 'prose', 'proseLook', 'proseHead', 'converted', 'lookSplit', 'openBlock',
+        $this->reset('title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'seoProposal', 'seoUndo', 'seoAiFailed', 'seoAiLeft', 'seoAiQuotaTip', 'focusKeyword', 'coverUlid', 'coverTouched', 'coverAlt', 'shareUlid', 'shareTouched', 'sharePick', 'templateKey', 'displayDate', 'storedDisplayDate', 'expiresAt', 'expiresLoaded', 'publishedDay', 'formToast', 'formUndo', 'tags', 'tagsLoaded', 'tagDraft', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'jobStored', 'blocks', 'bodyHtml', 'prose', 'proseLook', 'proseHead', 'converted', 'lookSplit', 'productQuery', 'productOpen', 'openBlock',
             'transitionNote', 'assignTo', 'showImagePicker', 'blockImagePickerPath', 'coverToast', 'coverUndo', 'stale', 'overwrite',
             'parentUlid', 'parentLoaded', 'parentName', 'pageHome', 'kindHome', 'pageKind', 'pageKindLoaded', 'scheduleAt', 'scheduleLoaded', 'statusTo', 'autoSaved', 'slugFresh', 'slugTouched');
         $this->mount($this->ulid, $this->sectionKey, $this->locale, $preset);
@@ -5080,9 +5162,10 @@ final class Editor extends Component
      * no query), the frame's address, and the theme link for a member who may change the website's look.
      *
      * @param  array{body: string, save: string, discard: string, method: string|null}  $leave
-     * @return array{host: string, address: string, note: string|null, live: bool, save: string|null, count: int, kb: int, over: bool, maxBlocks: int, maxKb: int, preview: string|null, theme: string|null}
+     * @param  array{secondary: string|null, primary: string|null, primaryAction: string, primaryIcon: string}  $actions
+     * @return array{host: string, address: string, note: string|null, live: bool, save: string|null, main: array{label: string, action: string, icon: string, live: bool}|null, count: int, kb: string, pct: int, over: bool, maxBlocks: int, maxKb: int, preview: string|null, theme: string|null}
      */
-    private function builderShell(?Entry $liveRow, array $leave): array
+    private function builderShell(?Entry $liveRow, array $leave, array $actions): array
     {
         $body = $this->prose ? $this->proseLayout() : $this->blocks;
         $bytes = $body === [] ? 0 : strlen((string) json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
@@ -5100,13 +5183,40 @@ final class Editor extends Component
             },
             'live' => $live,
             'save' => $leave['method'],
+            'main' => $this->builderMain($actions),
             'count' => count($body),
-            'kb' => $bytes === 0 ? 0 : max(1, (int) ceil($bytes / 1024)),
+            'kb' => (string) Number::format($bytes / 1024, precision: 1, locale: app()->getLocale()),
+            'pct' => min(100, intdiv($bytes * 100, ValidPageJson::MAX_BYTES)), // 100 only once it is full
             'over' => count($body) > ValidPageJson::MAX_BLOCKS || $bytes > ValidPageJson::MAX_BYTES,
             'maxBlocks' => ValidPageJson::MAX_BLOCKS,
             'maxKb' => intdiv(ValidPageJson::MAX_BYTES, 1024),
             'preview' => $this->ulid !== null ? route('admin.entries.builder-preview', ['ulid' => $this->ulid]) : null,
             'theme' => $this->user()->can('settings.manage') ? route('admin.settings.appearance') : null,
+        ];
+    }
+
+    /**
+     * The main button of the builder's bar (board 27 «Cập nhật»): the editor's own main button, or its save
+     * when it has no other; none when the editor has none. `live`: the press itself puts this language on the
+     * website, so items to look at are named first («Vẫn đăng»). What a member may do is decided by the
+     * action, as for the editor's button.
+     *
+     * @param  array{secondary: string|null, primary: string|null, primaryAction: string, primaryIcon: string}  $actions
+     * @return array{label: string, action: string, icon: string, live: bool}|null
+     */
+    private function builderMain(array $actions): ?array
+    {
+        $label = $actions['primary'] ?? $actions['secondary'];
+        if ($label === null) {
+            return null;
+        }
+        $action = $actions['primary'] !== null ? $actions['primaryAction'] : 'save';
+
+        return [
+            'label' => $label,
+            'action' => $action,
+            'icon' => $actions['primary'] !== null ? $actions['primaryIcon'] : 'ri-save-3',
+            'live' => $action === 'publish' && $this->mayPublish,
         ];
     }
 
