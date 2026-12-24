@@ -11,13 +11,13 @@
 // - Leaving the page sends a goodbye with sendBeacon, which cannot set a header, so the form token goes
 //   in the body. A goodbye that is lost costs nothing: the 90 seconds pass.
 // - A beat that fails (no network, too many, a server fault) says nothing and what onOthers was last told
-//   stays. One that is refused (no longer a member, no longer allowed, in the trash, signed out) tells it that nobody is
-//   there: the names are not this person's to see any more. The next beat is sent as usual after either.
-//   Only the newest beat's answer counts.
+//   stays. One that is refused (no longer a member, no longer allowed, in the trash, signed out) tells it
+//   that nobody is there: the names are not this person's to see any more. The next beat is sent as
+//   usual after either. Only the newest beat's answer counts.
 
 export const BEAT_MS = 30_000;
 export const IDLE_MS = 10 * 60_000;
-const REFUSED = [401, 403, 404, 419];
+const REFUSED = [0, 401, 403, 404, 419]; // 0: sent on to another page, as the sign-in does (`redirect: 'manual'`)
 
 // What only a person does. Not `scroll` or `input`: a script causes those too (a page scrolled to a
 // field, a field filled in), and it must not pass for somebody working.
