@@ -48,7 +48,7 @@ final class PromotionCodes
         $keys = self::count($actor, $tenantId);
 
         $row = preg_match('/\A[A-Z0-9]{4,20}\z/', $code) !== 1 ? null : DB::selectOne(sprintf(<<<'SQL'
-            select p.id, p.name, p.starts_at, p.ends_at, p.decided_by is not null as decided, c.id as code_id, c.code::text as code, %s,
+            select p.id, p.name, p.starts_at, p.ends_at, p.needs_approval, p.legal_basis is not null as has_basis, c.id as code_id, c.code::text as code, %s,
                 (select json_agg(json_build_object('item', b.item_id, 'percent_bp', b.percent_bp, 'amount_vnd', b.amount_vnd) order by b.item_id)
                  from billing_promotion_benefits b where b.promotion_id = p.id) as benefits
             from billing_promotion_codes c join billing_promotions p on p.id = c.promotion_id
@@ -76,7 +76,7 @@ final class PromotionCodes
 
         return new PromotionOffer(
             Cast::int($row->id), Cast::int($row->code_id), Cast::string($row->name), Cast::string($row->code),
-            self::instant($row->starts_at), self::instant($row->ends_at), Cast::bool($row->decided), $benefits,
+            self::instant($row->starts_at), self::instant($row->ends_at), Cast::bool($row->needs_approval), Cast::bool($row->has_basis), $benefits,
         );
     }
 

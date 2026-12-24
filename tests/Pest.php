@@ -235,7 +235,8 @@ function billingPromotionsRun(string $way): void
     DB::setDefaultConnection('pgsql_admin');
     try {
         // the discount of the checkout lines reads the promotions' uses: built after their tables, taken back before
-        $files = ['2140_01_01_000000_create_billing_promotion_tables', '2141_01_01_000000_add_promotion_discount_to_billing_checkout_lines'];
+        $files = ['2140_01_01_000000_create_billing_promotion_tables', '2141_01_01_000000_add_promotion_discount_to_billing_checkout_lines',
+            '2141_01_01_000100_validate_promotion_discount_of_billing_checkout_lines'];
         $run = function () use ($files, $way): void {
             foreach ($way === 'up' ? $files : array_reverse($files) as $file) {
                 (require database_path("migrations/{$file}.php"))->{$way}();

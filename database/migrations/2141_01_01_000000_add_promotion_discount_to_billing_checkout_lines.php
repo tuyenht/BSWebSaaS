@@ -20,11 +20,12 @@ use Illuminate\Support\Facades\DB;
  *    there is to check; a line without such a discount moves no sum and costs nothing here.
  *
  * Locks, in this order (one transaction, lock_timeout 5 s in up() and down()): billing_checkout_lines ACCESS
- * EXCLUSIVE for the column, whose constant default rewrites no row, and for its CHECK, which reads the table
- * once; then billing_promotion_redemptions SHARE ROW EXCLUSIVE. Every existing line passes the CHECK: its
- * promotion discount is 0 and its tier part is within its discount already.
+ * EXCLUSIVE for the column, whose constant default rewrites no row, and for its CHECK, added NOT VALID so no
+ * line is read under that lock (every line written from here on is held to it; 2141_01_01_000100 validates the
+ * older ones); then billing_promotion_redemptions SHARE ROW EXCLUSIVE.
  *
- * PgBouncer's sessions plan again after this: restart it before the new code runs (the deploy's own step).
+ * The new code names the column in every checkout it writes, renewals too: this runs first, then PgBouncer is
+ * restarted (its sessions plan again), then the workers reload. The old code writes its lines as before.
  *
  * down() refuses, changing nothing, once a line carries a promotion's discount: the bill of a customer would no
  * longer say why it is lower. app_user inserts lines by the table's own grant; nothing more is granted.
@@ -41,7 +42,7 @@ return new class extends Migration
         DB::unprepared(<<<'SQL'
             ALTER TABLE public.billing_checkout_lines ADD COLUMN promotion_discount_vnd bigint NOT NULL DEFAULT 0,
                 ADD CONSTRAINT billing_checkout_lines_promotion_discount_check
-                    CHECK (promotion_discount_vnd >= 0 AND tier_saving_vnd + promotion_discount_vnd <= discount_vnd);
+                    CHECK (promotion_discount_vnd >= 0 AND tier_saving_vnd + promotion_discount_vnd <= discount_vnd) NOT VALID;
 
             CREATE FUNCTION public.billing_promotion_discount_guard() RETURNS trigger
                 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $fn$

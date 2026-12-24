@@ -9,8 +9,9 @@ namespace App\Modules\Billing\Support;
  * terms are fixed once it is approved, so what is read here still holds when the order is written; its state,
  * dates and limits are asked again then (PromotionUses).
  *
- * $decided: a person approved it. One approved on submission was judged by the numbers of that day, and
- * PromotionPricing holds its amounts to them.
+ * $neededApproval: it waited for a super admin and got one; false when it ran on submission. Read from what the
+ * submission recorded, not from who approved it: that name goes when the account is deleted, the price stays.
+ * $hasLegalBasis: a legal basis is on file. Both say which numbers hold its discount (PromotionPricing::mostBp()).
  */
 final readonly class PromotionOffer
 {
@@ -25,7 +26,8 @@ final readonly class PromotionOffer
         public string $code,
         public ?string $startsAt,
         public ?string $endsAt,
-        public bool $decided,
+        public bool $neededApproval,
+        public bool $hasLegalBasis,
         public array $benefits,
     ) {}
 }

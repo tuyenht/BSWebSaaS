@@ -14,7 +14,7 @@ use stdClass;
 
 /**
  * The bill of a first plan or an order of services with a promotion taken off, for opening the checkout and
- * for showing its price alike: which plan it is, what the AI in it costs, the highest an amount may take off,
+ * for showing its price alike: which plan it is, what the AI in it costs, today's numbers of the config that hold a discount,
  * then PromotionPricing. Reads at most one row; writes nothing.
  */
 final class PromotionBill
@@ -45,7 +45,7 @@ final class PromotionBill
         $price = PromotionPricing::apply(
             $offer, $quote, $plan === null ? null : ['id' => $plan['id'], 'code' => $plan['code']],
             $floor * ($cycle === 'yearly' ? self::YEAR_MONTHS : 1),
-            PromotionPricing::ceilingBp($offer->decided, Cast::int(config('billing.promotions.ceiling_bp')), Cast::int(config('billing.promotions.approval_over_bp'))),
+            Cast::int(config('billing.promotions.ceiling_bp')), Cast::int(config('billing.promotions.approval_over_bp')),
         ) ?? throw new CheckoutRefused(CheckoutRefused::PROMOTION_NOT_FOR_THIS);
         if ($price->quote->totals['amount'] === 0) {
             throw new CheckoutRefused(CheckoutRefused::ZERO_TOTAL);

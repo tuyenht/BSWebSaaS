@@ -104,6 +104,8 @@ function pcoCost(string $code, int $vnd): void
 /** A promotion with code CHAOHE, running since yesterday: 10 % off every plan unless $with says otherwise. */
 function pcoPromotion(mixed ...$with): Promotion
 {
+    $basis = array_key_exists('legalBasis', $with) ? $with['legalBasis'] : 'Căn cứ đã lưu hồ sơ';
+    unset($with['legalBasis']);
     $staff = pcoStaff();
     $ulid = app(SavePromotion::class)->handle($staff, null, PromotionTerms::from(...[
         'name' => 'Chào hè', 'startsAt' => now()->subDay(), 'budgetVnd' => 50_000_000, 'code' => 'CHAOHE',
@@ -114,7 +116,7 @@ function pcoPromotion(mixed ...$with): Promotion
     }
     app(SubmitPromotion::class)->handle($staff, $ulid, pcoRow($ulid)->updated_at);
     if (pcoRow($ulid)->status === Promotion::PENDING) {
-        app(DecidePromotion::class)->approve(pcoStaff('super_admin'), $ulid, pcoRow($ulid)->submitted_at ?? now(), 'Căn cứ đã lưu hồ sơ');
+        app(DecidePromotion::class)->approve(pcoStaff('super_admin'), $ulid, pcoRow($ulid)->submitted_at ?? now(), $basis);
     }
 
     return pcoRow($ulid);
@@ -349,6 +351,48 @@ it('holds an amount to the ceiling when a person approved it, and also to the ap
         ->and($quote('DUYET'))->toBe(239_200);
     config(['billing.promotions.approval_over_bp' => null]);
     expect(pcoRefusal(fn () => $quote('CHAOHE')))->toBe('promotion_not_for_this');
+});
+
+it('holds a percent without a legal basis to the ceiling of the day, whoever approved it, and never to the approval threshold', function (array $with): void {
+    $promotion = pcoPromotion(...$with, legalBasis: null, perAccountLimit: 9, benefits: [['item' => 'service.write', 'percent_bp' => 3_000]]);
+    $full = app(QuoteOrder::class)->handle(['service.write' => 1], null, 'vi')->totals['net'];
+    $order = function (): array {
+        $id = pcoCheckout(pcoServices(['service.write' => 1])->ulid)->id;
+
+        return json_decode(DB::table('billing_promotion_redemptions')->where('checkout_id', $id)->value('offer'), true)['items'];
+    };
+    $stored = fn (int $discount): array => [['item' => 'service.write', 'percent_bp' => 3_000, 'discount_vnd' => $discount]];
+    expect([$promotion->needs_approval, $promotion->legal_basis])->toBe([$with !== [], null])
+        ->and($full)->toBe(1_490_000)
+        ->and($order())->toEqual($stored(447_000));
+
+    config(['billing.promotions.approval_over_bp' => 1_000]);
+    expect($order())->toEqual($stored(447_000));
+    config(['billing.promotions.approval_over_bp' => null]);
+    expect($order())->toEqual($stored(447_000));
+
+    config(['billing.promotions.ceiling_bp' => 1_000]);
+    expect($order())->toEqual($stored(149_000));
+    config(['billing.promotions.ceiling_bp' => null]);
+    expect(pcoRefusal(fn () => pcoServices(['service.write' => 1])))->toBe('promotion_not_for_this')
+        ->and(pcoUses($promotion))->toBe([4, 1_490_000, 4, 0]);
+})->with([
+    'run on submission' => [[]],
+    'approved by a person' => [['budgetVnd' => 60_000_000]],
+]);
+
+it('keeps the price of an approved promotion when the account of the person who approved it is deleted', function (): void {
+    config(['billing.promotions.ceiling_bp' => 8_000]);
+    $amount = pcoPromotion(benefits: [['item' => null, 'amount_vnd' => 1_000_000]]);
+    $percent = pcoPromotion(code: 'BAYMUOI', benefits: [['item' => null, 'percent_bp' => 7_000]]);
+    $quote = fn (string $code): int => app(QuotePromotion::class)->plan(pcoStaff(), PCO_SITE, 'plan.biz', 'monthly', $code)->discountVnd;
+    $before = [$quote('CHAOHE'), $quote('BAYMUOI')];
+
+    DB::connection('pgsql_admin')->table('users')->whereIn('id', [$amount->decided_by, $percent->decided_by])->delete();
+
+    expect($before)->toBe([239_200, 209_300])
+        ->and([pcoRow($amount->ulid)->decided_by, pcoRow($percent->ulid)->decided_by])->toBe([null, null])
+        ->and([$quote('CHAOHE'), $quote('BAYMUOI')])->toBe($before);
 });
 
 it('stops at its number of uses and at its budget, to the đồng', function (): void {
