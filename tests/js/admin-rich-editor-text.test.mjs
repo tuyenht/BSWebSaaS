@@ -3,7 +3,7 @@
 // `node --test tests/js/admin-rich-editor-text.test.mjs`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { countWords, linkVerdict, moveInlineStyles, readMinutes, showBarOnAutoplay } from '../../resources/js/admin-rich-editor-text.js';
+import { countWords, linkVerdict, moveInlineStyles, quoteOf, readMinutes, showBarOnAutoplay, unquote, pointInside } from '../../resources/js/admin-rich-editor-text.js';
 
 test('counts words across spaces, tabs and new lines, and nothing as zero', () => {
     assert.equal(countWords('Câu chuyện  An\tVinh\nhai mươi năm'), 7);
@@ -67,4 +67,47 @@ test('a frame saved with autoplay and a hidden bar shows the bar, as the storefr
     const bar = wrap(yt);
     assert.equal(showBarOnAutoplay(bar, doc), bar);
     assert.equal(showBarOnAutoplay('', doc), '');
+});
+
+test('a quote is found from the text inside it, and only inside the writing area', async () => {
+    const { JSDOM } = await import('jsdom');
+    const { document } = new JSDOM('<blockquote id="out"><div id="body"><p>a</p><blockquote id="in"><p><b>c</b></p></blockquote></div></blockquote>').window;
+    const body = document.getElementById('body');
+    assert.equal(quoteOf(body.querySelector('b').firstChild, body).id, 'in');
+    assert.equal(quoteOf(body.querySelector('p').firstChild, body), null);
+    assert.equal(quoteOf(null, body), null);
+});
+
+test('a quote goes and all it held stays, bare text as a paragraph', async () => {
+    const { JSDOM } = await import('jsdom');
+    const after = (html) => {
+        const { body } = new JSDOM(`<body><blockquote>${html}</blockquote></body>`).window.document;
+        unquote(body.firstChild);
+
+        return body.innerHTML;
+    };
+    assert.equal(after('<p>a</p><p>b</p>'), '<p>a</p><p>b</p>');
+    assert.equal(after('a <b>b</b>'), '<p>a <b>b</b></p>');
+    assert.equal(after('a<p>b</p> c<hr>'), '<p>a</p><p>b</p><p> c</p><hr>');
+    assert.equal(after('<p>a</p><blockquote><p>b</p></blockquote>'), '<p>a</p><blockquote><p>b</p></blockquote>');
+    assert.equal(after(''), '<p><br></p>');
+});
+
+test('the text of a quote is moved out of it, not copied', async () => {
+    const { JSDOM } = await import('jsdom');
+    const { body } = new JSDOM('<body><blockquote>a <b>b</b></blockquote></body>').window.document;
+    const text = body.querySelector('b').firstChild;
+    unquote(body.firstChild);
+    assert.equal(body.querySelector('p b').firstChild, text);
+});
+
+test('a caret told from the quote itself is told from what the quote holds', async () => {
+    const { JSDOM } = await import('jsdom');
+    const { body } = new JSDOM('<body><blockquote>ab<b>c</b></blockquote><blockquote></blockquote></body>').window.document;
+    const [quote, empty] = body.children;
+    assert.deepEqual(pointInside(quote, quote, 0), [quote.firstChild, 0]);
+    assert.deepEqual(pointInside(quote, quote, 1), [quote.lastChild, 0]);
+    assert.deepEqual(pointInside(quote, quote, 2), [quote.lastChild, 1]);
+    assert.deepEqual(pointInside(quote, quote.firstChild, 1), [quote.firstChild, 1]);
+    assert.deepEqual(pointInside(empty, empty, 0), [empty, 0]);
 });

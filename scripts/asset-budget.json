@@ -185,7 +185,11 @@
       "css": 0
     },
     "resources/js/sf-consent.js": {
-      "js": 3411,
+      "js": 4040,
+      "css": 0
+    },
+    "resources/js/sf-ad-pixels.js": {
+      "js": 673,
       "css": 0
     },
     "resources/js/storefront.js": {

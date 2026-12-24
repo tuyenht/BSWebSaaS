@@ -7,6 +7,7 @@ use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Exceptions\ExpiredContentException;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\PublishBlockedException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\CategoryPublicCounts;
@@ -15,6 +16,7 @@ use App\Modules\Cms\Support\EntryNotifier;
 use App\Modules\Cms\Support\EntryStatusAudit;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\LegalDocumentPublication;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use App\Modules\Workflow\Services\WorkflowEngine;
@@ -57,6 +59,7 @@ final readonly class ApplyEntryWorkflowTransition
      * @throws EntryNotGovernedException no workflow governs this entry (the caller should use tier-1)
      * @throws InvalidTransitionException not a move of this flow from where the entry stands, or a missing required note
      * @throws AuthorizationException the actor lacks the move's permission, or sends an entry they may not edit
+     * @throws SectionReadOnlyException a move a section outside the website's plan does not take (SectionWrites::allowsMove())
      * @throws IncompleteLegalDocumentException a move that publishes an official document lacking something it needs on the website
      */
     public function handle(
@@ -105,6 +108,7 @@ final readonly class ApplyEntryWorkflowTransition
             // The engine knows the move's permission, not the entry: sending someone else's
             // draft along also needs the right to edit it. Judged on the locked row.
             $this->workflows->authorizeMove($workflow, $transitionKey, $entry, $actor);
+            app(SectionWrites::class)->guardMove($entry, $workflow, $transitionKey);
 
             $destination = $this->engine->apply(
                 $workflow, $transitionKey, $fromState, $actor, $entry->id, $locale, $note, $assignTo,
