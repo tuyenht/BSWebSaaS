@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Livewire\Users;
 
+use App\Modules\Admin\Livewire\Users\Concerns\CleansUpMembers;
 use App\Modules\Admin\Livewire\Users\Concerns\DrawsCategoryScopes;
 use App\Modules\Admin\Livewire\Users\Concerns\GatesMembersPlan;
 use App\Modules\Admin\Livewire\Users\Concerns\LimitsInvitationCategories;
@@ -70,7 +71,8 @@ use Livewire\Component;
  * A member without `users.manage` sees the no-permission card; nothing below is read for them, and
  * every public method checks it again (the livewire/update endpoint bypasses route middleware).
  * Then the website's plan: without the `users` module the locked card, and every later request of the
- * screen is refused before it reaches a method (GatesMembersPlan).
+ * screen is refused before it reaches a method (GatesMembersPlan), but for what the website's owner may
+ * still tidy up (CleansUpMembers).
  *
  * `users` is global identity (D6, no RLS): a member is always addressed by ulid and resolved among
  * this site's members only (siteMember()), never by a bigint from the browser.
@@ -80,6 +82,7 @@ use Livewire\Component;
 #[Layout('admin::layouts.app')]
 final class Index extends Component
 {
+    use CleansUpMembers;
     use DrawsCategoryScopes;
     use GatesMembersPlan;
     use LimitsInvitationCategories;
@@ -196,11 +199,11 @@ final class Index extends Component
 
     public function updated(string $property): void
     {
-        $this->ensureOpen();
         $name = Str::before($property, '.');
+        $this->ensureOpen(cleanUp: in_array($name, self::CLEAN_UP_VALUES, true));
         $this->clean();
         if (in_array($name, ['search', 'groups', 'per', 'tab', 'state', 'sort', 'invSort'], true)) {
-            $this->after = $this->before = '';
+            $this->after = $this->before = $this->invAfter = $this->invBefore = '';
         }
         if ($name === 'per') {
             UserPreferences::set($this->actor(), ['lists', self::PREFS, 'per'], $this->per);
@@ -230,14 +233,14 @@ final class Index extends Component
 
     public function older(string $ulid): void
     {
-        $this->ensureOpen();
+        $this->ensureOpen(cleanUp: true);
         $this->after = self::ulidOr($ulid);
         $this->before = '';
     }
 
     public function newer(string $ulid): void
     {
-        $this->ensureOpen();
+        $this->ensureOpen(cleanUp: true);
         $this->before = self::ulidOr($ulid);
         $this->after = '';
     }
@@ -434,7 +437,7 @@ final class Index extends Component
     /** Ask before removing a member (from the row's ⋮). */
     public function askRemove(string $memberUlid): void
     {
-        $this->ensureOpen();
+        $this->ensureOpen(cleanUp: true);
         if ($this->refusedLocked()) {
             return;
         }
@@ -464,7 +467,7 @@ final class Index extends Component
     /** Remove the member asked about: every role they hold on this site goes, or none does. */
     public function confirmRemove(): void
     {
-        $this->ensureOpen();
+        $this->ensureOpen(cleanUp: ! $this->removeBulk);   // the ticked members are not part of the clean-up list
         $ulid = $this->removeFor;
         $bulk = $this->removeBulk;
         $this->cancelRemove();
@@ -505,7 +508,8 @@ final class Index extends Component
         }
 
         $this->undoRoles = null;
-        $this->say(__('admin.members.removed', ['name' => $target->name]));
+        $this->say(__($this->membersInPlan() ? 'admin.members.removed' : 'admin.members.removed_off', ['name' => $target->name]));
+        $this->focusCleanUp();
     }
 
     public function openInvite(): void
@@ -665,7 +669,7 @@ final class Index extends Component
      */
     public function reloadList(): void
     {
-        $this->ensureOpen();
+        $this->ensureOpen(cleanUp: true);
         $this->picked = [];
         $this->closePanel();
         $this->closeExplain();
@@ -731,7 +735,7 @@ final class Index extends Component
             return $this->page('admin::livewire.users.noperm', $title, ['role' => RoleLabel::topOf($actor)]);
         }
         if (! $this->membersInPlan()) {
-            return $this->page('admin::livewire.users.plan', $title, []);
+            return $this->page('admin::livewire.users.plan', $title, ['cleanUp' => $this->mayCleanUp() ? $this->cleanUpView() : null]);
         }
 
         $this->clean();
@@ -1365,12 +1369,6 @@ final class Index extends Component
         return app(MembershipLock::class)->permits($this->actor(), app(CurrentSite::class)->id(), 'users.invite');
     }
 
-    /** Every public method: the member may manage members. */
-    private function ensureOpen(): void
-    {
-        abort_unless($this->open(), 403);
-    }
-
     private function actor(): User
     {
         $user = auth()->user();
@@ -1383,7 +1381,7 @@ final class Index extends Component
     private function clean(): void
     {
         $this->search = mb_substr($this->search, 0, MemberDirectory::SEARCH_MAX);
-        $this->groups = array_slice(array_values(array_unique(array_filter(Cast::strings($this->groups), fn (string $v): bool => $v !== '' && strlen($v) <= 125))), 0, 50);
+        $this->groups = array_slice(array_values(array_unique(array_filter(Cast::strings($this->groups), fn (string $v): bool => $v !== '' && mb_strlen($v) <= 125))), 0, 50);
         $this->per = in_array($this->per, MemberDirectory::PER_PAGE, true) ? $this->per : 20;
         $this->after = self::ulidOr($this->after);
         $this->before = self::ulidOr($this->before);
@@ -1416,7 +1414,8 @@ final class Index extends Component
     /**
      * Queue the invitation mail. Everything is composed here, in the request: the worker has no
      * host to build the link from and no site context to read names in. Same mail for every
-     * address — the invitation page decides whether to sign in or create the account.
+     * address — the invitation page decides whether to sign in or create the account. It leaves
+     * after the commit: a link whose invitation was rolled back would open nothing.
      *
      * @param  list<array{name: string, system: bool}>  $roles
      */
@@ -1435,6 +1434,6 @@ final class Index extends Component
         ))->validUntil($invitation->expires_at)->forCurrentSite();
 
         Notification::route('mail', $invitation->email)
-            ->notify($notification->locale(app(SiteLocale::class)->default()));
+            ->notify($notification->locale(app(SiteLocale::class)->default())->afterCommit());
     }
 }

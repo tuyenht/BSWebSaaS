@@ -10,6 +10,7 @@ use App\Modules\Identity\Models\EmailChangeReversal;
 use App\Modules\Identity\Models\SocialIdentity;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
+use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ConcurrencyError;
@@ -28,9 +29,9 @@ use Throwable;
  * «It was not me» for a changed sign-in email: for TTL_HOURS after a change, whoever holds that
  * change's token can take the account back to the address it had before, once.
  *
- * Who calls what: EmailChange::confirm() calls issue() with every change. The token it gets is not
- * handed to anyone yet, as no page exists to open it; find() is for that page when it opens (it only
- * reads) and use() for the press of its button (never for opening a link: mail scanners open links).
+ * Who calls what: EmailChange::confirm() calls issue() with every change and mails the token to the
+ * old address, as a link to the page NotMe. That page calls find() when it opens (it only reads) and
+ * use() on the press of its button (never for opening a link: mail scanners open links).
  * `email-reversals:prune` calls purge().
  *
  * What was added to the account in the LOOKBACK_HOURS before the change is as doubtful as what came
@@ -58,6 +59,13 @@ final readonly class EmailChangeReversals
 
     /** Days an expired request is kept before the daily purge removes it. */
     public const int KEEP_DAYS = 7;
+
+    /** What giveAddress() did. */
+    public const string GIVEN = 'given';
+
+    public const string HAS_ADDRESS = 'has_address';
+
+    public const string IN_USE = 'in_use';
 
     /** Hashed before the app's secret, so the stored hash matches no other hash of that secret. */
     private const string AUTHENTICATOR_PREFIX = 'email-change-authenticator|';
@@ -135,8 +143,9 @@ final readonly class EmailChangeReversals
      *    so trouble in the device index never holds the rest back;
      *  - every support session the account started as another member ends, on record, and a support
      *    link it issued before no longer opens one (SupportSignIn::staffOf());
-     *  - passkeys added from LOOKBACK_HOURS before the change on go, older ones stay. One added in the
-     *    very second of that line goes too (times are kept to the second);
+     *  - passkeys added from LOOKBACK_HOURS before the change on go, older ones stay for step two and
+     *    replace the password only after passing it again. One added in the very second of that line goes
+     *    too (times are kept to the second);
      *  - Google/Facebook links made or pointed at another profile from that line on go, older ones
      *    stay (counted to the second, as passkeys are);
      *  - the authenticator app stays when its secret is the one the account had at the change and was
@@ -183,7 +192,8 @@ final readonly class EmailChangeReversals
             $previousEmail = $user->email;
             $hadApp = $user->two_factor_confirmed_at !== null;
             $keepsApp = $this->sameAuthenticator($user, $request);
-            $staffWithoutApp = ! $keepsApp && $this->platform->isOperator($user);
+            // asked of the database now: a role given since an earlier answer in this process counts
+            $staffWithoutApp = ! $keepsApp && $this->platform->hasAnyPlatformRole($user, PermissionRegistry::platformRoleNames());
 
             EmailChangeReversal::query()
                 ->where('user_id', $user->id)
@@ -206,6 +216,7 @@ final readonly class EmailChangeReversals
             event(new PasswordChanged($user));
             $since = self::doubtfulSince($request->changed_at);
             $passkeys = $this->passkeys->removeAddedSince($user, $since);
+            $this->passkeys->requirePasswordFirst($user);
             $links = $this->removeLinkedSince($user, $since);
 
             if ($staffWithoutApp) {
@@ -245,6 +256,59 @@ final readonly class EmailChangeReversals
                 $outcome === EmailReversalOutcome::Restored ? $this->resetToken($user) : null,
             );
         });
+    }
+
+    /**
+     * Support gives an account use() left without an address one again, in one transaction and under
+     * the same lock. Whoever asks proved who they are to support, and the address counts as verified.
+     * The account is then as after use(): the password is one nobody knows, what was given out in the
+     * member's name ends with it (PasswordChanged) and no passkey replaces it, every session of the account
+     * and every support session it started ends, and every sign-in code, reset link, email change and
+     * reversal request waiting on it goes. The member sets a password with «Quên mật khẩu».
+     *
+     * $record is the audit row's context (who did it and why); the row is written or nothing is.
+     *
+     * @param  array<string, mixed>  $record
+     * @return string GIVEN, HAS_ADDRESS (it has an address by now) or IN_USE (another account holds $email);
+     *                nothing is changed but on GIVEN
+     */
+    public function giveAddress(User $account, string $email, array $record): string
+    {
+        $password = Hash::make(Str::random(64));
+
+        try {
+            return DB::transaction(function () use ($account, $email, $record, $password): string {
+                $user = User::query()->whereKey($account->getKey())->lockForUpdate()->first();
+                if (! $user instanceof User || ! $user->hasNoAddress()) {
+                    return self::HAS_ADDRESS;
+                }
+
+                $previousEmail = $user->email;
+                // first, so a refused address ends nothing outside the database either
+                $user->forceFill(['email' => $email, 'email_verified_at' => now()])->save();
+
+                // while the index still knows the password those devices signed in with
+                $this->endSessions($user);
+                $this->support->endOthers($user, null, 'staff_taken_back');
+                $user->forceFill(['password' => $password]);
+                $user->setRememberToken(Str::random(60));
+                $user->save();
+                event(new PasswordChanged($user));
+                $this->passkeys->requirePasswordFirst($user);
+
+                EmailChangeReversal::query()->where('user_id', $user->id)->whereNull('used_at')->update(['used_at' => now()]);
+                DB::table(Cast::string(config('auth.passwords.users.table'), 'password_reset_tokens'))
+                    ->whereIn('email', [$previousEmail, $email])
+                    ->delete();
+                $this->dropCodes($user);
+                DB::afterCommit(fn () => $this->dropCodes($user));
+                Audit::recordOrFail('identity.email.given_back', $record);
+
+                return self::GIVEN;
+            });
+        } catch (UniqueConstraintViolationException) {
+            return self::IN_USE;
+        }
     }
 
     /** Remove the requests that expired more than KEEP_DAYS ago, used or not. Returns how many. */

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Mcp\Actions;
 
+use App\Modules\Audit\AuditService;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passwords\PasswordReplaced;
@@ -38,9 +39,10 @@ final readonly class AllowConnection
     {
         try {
             return $this->tenancy->enter($siteId, function () use ($asked, $siteId, $user, $request): string|StopScreen {
-                // The person's row first, then the application's: a password change waits for this consent and then
-                // finds its code, or this consent waits for the change and is refused.
-                $user->lockUnderSamePassword();
+                // The person's row first, then the application's: a password change, or their removal from the
+                // platform's staff, waits for this consent and then finds its code, or this consent waits for it
+                // and is refused, as the rules are asked only now and of the row as it is now.
+                $user = $user->lockUnderSamePassword();
                 $refusal = $this->rules->refusal($asked, $siteId, $user, $request, lock: true);
                 if ($refusal !== null) {
                     return $refusal;
@@ -73,6 +75,7 @@ final readonly class AllowConnection
 
         Audit::recordOrFail($action, [
             'site_id' => $siteId,
+            AuditService::BY_PLATFORM => true,   // only the platform's staff connect an application
             'actor_id' => $user->id,
             'actor_label' => $user->email,
             'auditable_type' => McpGrant::class,

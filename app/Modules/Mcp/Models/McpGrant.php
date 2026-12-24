@@ -13,7 +13,7 @@ use Illuminate\Support\Carbon;
 use InvalidArgumentException;
 
 /**
- * An outside application (a Claude MCP client) a member let work in this website, and what it may do. The
+ * An outside application (a Claude MCP client) one of the platform's staff let work in this website, and what it may do. The
  * ulid is its public reference; the bigint id never leaves the server. An application belongs to one website
  * for good, and the database lets the app change only scopes, code_traded_at, last_used_at, revoked_at and
  * revoked_by_id and never delete a row; once revoked_at is set the row no longer changes (save() then writes 0

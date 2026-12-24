@@ -67,9 +67,9 @@
          x-transition x-cloak role="menu"
          class="absolute end-0 z-30 mt-1 w-max min-w-[min(17rem,calc(100vw-1rem))] max-w-[min(22.5rem,calc(100vw-1rem))] rounded-md border border-border bg-surface py-1 shadow-card">
         <div class="border-b border-border px-4 py-2.5">
-            <p class="text-sm font-semibold text-body-text">{{ __('admin.greeting', ['name' => $name]) }}</p>
+            <p class="text-body font-semibold text-text">{{ __('admin.greeting', ['name' => $name]) }}</p>
             @if (! empty($roleLabel))
-                <p class="mt-0.5 text-xs text-body-muted">{{ $roleLabel }}</p>
+                <p class="mt-0.5 text-caption text-text-muted">{{ $roleLabel }}</p>
             @endif
         </div>
 
@@ -100,8 +100,11 @@
                 class="flex min-h-menu-row w-full items-center gap-2.5 px-4 py-2 text-body text-text transition-colors hover:bg-surface-hover any-pointer-coarse:min-h-menu-row-touch">
             <x-bs-admin::icon name="ri-palette" class="size-4 text-text-muted" />
             {{ __('admin.appearance') }}
-            <span class="ms-auto text-caption text-text-muted"
-                  x-text="$store.adminTheme.state.scheme === 'dark' ? @js(__('admin.theme_dark')) : @js(__('admin.theme_light'))">{{ __('admin.theme_light') }}</span>
+            {{-- the scheme, a larger text size by name, and whether that size is the website's --}}
+            <span class="ms-auto text-end text-caption text-text-muted" data-look-meta
+                  x-text="($store.adminTheme.schemeAuto ? @js(__('admin.account.scheme_auto')) : ($store.adminTheme.state.scheme === 'dark' ? @js(__('admin.theme_dark')) : @js(__('admin.theme_light'))))
+                      + ({ lg: @js(' · '.__('admin.look_meta_lg')), xl: @js(' · '.__('admin.look_meta_xl')), xxl: @js(' · '.__('admin.look_meta_xxl')) }[$store.adminTheme.state.text_size] ?? '')
+                      + ($store.adminTheme.ownTextSize ? '' : @js(' '.__('admin.account.fs_site')))">{{ __('admin.theme_light') }}</span>
         </button>
 
         {{-- The admin's own language: opens the list in place (the current one is ticked). --}}

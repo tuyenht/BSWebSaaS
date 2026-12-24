@@ -25,6 +25,9 @@ const { layoutOf, ORDER } = await import('../../resources/js/admin-unsaved.js');
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const frame = () => new Promise((r) => window.requestAnimationFrame(() => r()));
 let last = null;
+// what Livewire hands a commit's `succeed`: the component drawn again, or an action that draws nothing
+const drawn = { effects: { html: '<div></div>' } };
+const notDrawn = { effects: { returns: [{}] } };
 
 // A settings page with one .blur field, its count and the dialog; `wire` answers its server calls.
 function page(count = 0, wire = {}) {
@@ -205,6 +208,21 @@ test('"Lưu và …" saves, then goes on once nothing is unsaved', async () => {
     assert.deepEqual(went, ['https://a.test/admin/settings/seo']);
 });
 
+test('a page with no save to offer is asked about without one, read when the dialog opens', async () => {
+    const { c, calls } = page(1);
+    document.getElementById('count').setAttribute('data-unsaved-nosave', '');
+    await navigate('/elsewhere');
+    assert.equal(c.open, true);
+    assert.equal(c.nosave, true);
+    await c.saveGo();
+    assert.deepEqual(calls.filter((call) => call === 'save'), []);
+    assert.equal(c.open, true);
+    c.stay();
+    document.getElementById('count').removeAttribute('data-unsaved-nosave');
+    await navigate('/elsewhere');
+    assert.equal(c.nosave, false);
+});
+
 test('a save that fails stays on the page with its errors and the typed text', async () => {
     const { c, calls } = page(1, {
         save: () => document.getElementById('f').setAttribute('aria-invalid', 'true'),
@@ -276,7 +294,7 @@ test('a round trip that carried the typed text clears it; one sent while the fie
     const f = document.getElementById('f');
     f.focus();
     f.dispatchEvent(new window.Event('input', { bubbles: true }));
-    const commit = () => hooks.forEach((h) => h({ component: { id: 'c1' }, succeed: (cb) => cb() }));
+    const commit = () => hooks.forEach((h) => h({ component: { id: 'c1' }, succeed: (cb) => cb(drawn) }));
     commit();
     assert.equal(c.dirty(), true, 'the .blur field still holds the focus: not sent yet');
     f.blur();
@@ -286,8 +304,47 @@ test('a round trip that carried the typed text clears it; one sent while the fie
     f.focus();
     f.dispatchEvent(new window.Event('input', { bubbles: true }));
     f.blur();
-    hooks.forEach((h) => h({ component: { id: 'other' }, succeed: (cb) => cb() }));
+    hooks.forEach((h) => h({ component: { id: 'other' }, succeed: (cb) => cb(drawn) }));
     assert.equal(c.dirty(), true);
+});
+
+test('a round trip that draws nothing leaves the typed text unsaved: leaving still asks', async () => {
+    const { c, calls } = page(0, { commit: (setCount) => setCount(1) });
+    const f = document.getElementById('f');
+    f.focus();
+    f.dispatchEvent(new window.Event('input', { bubbles: true }));
+    f.blur();
+    hooks.forEach((h) => h({ component: { id: 'c1' }, succeed: (cb) => cb(notDrawn) }));
+    assert.equal(c.dirty(), true);
+    assert.equal(await navigate('/admin/posts'), false);
+    await tick();
+    assert.deepEqual(calls, ['$commit']);
+    assert.equal(c.open, true, 'the server counts the text as unsaved');
+    c.stay();
+});
+
+test('the page hears that leaving is asked for before the typed text is sent, then how it ended', async () => {
+    const heard = [];
+    const hear = (e) => heard.push(e.detail);
+    window.addEventListener('bs-unsaved-question', hear);
+    const refused = { save: () => {} }; // the count stays: nothing was saved
+    for (const [wire, press, ended] of [[{}, 'stay', 'stay'], [{}, 'saveGo', 'leave'], [refused, 'saveGo', 'stay'], [{}, 'discardGo', 'leave']]) {
+        heard.length = 0;
+        const { c } = page(1, wire);
+        await navigate('/admin/posts');
+        assert.deepEqual(heard, ['ask']);
+        await c[press]();
+        assert.deepEqual(heard, ['ask', ended], press);
+    }
+    // typed text that turns out to be nothing new: heard before it is sent, and nothing is asked
+    heard.length = 0;
+    const { calls } = page(0, { commit: () => calls.push('heard ' + heard.join()) });
+    document.getElementById('f').dispatchEvent(new window.Event('input', { bubbles: true }));
+    await navigate('/admin/posts');
+    await tick();
+    assert.deepEqual(calls, ['$commit', 'heard ask']);
+    assert.deepEqual(heard, ['ask', 'leave']);
+    window.removeEventListener('bs-unsaved-question', hear);
 });
 
 test('a round trip that sends the focused field\'s text (Enter pressed "Lưu" in it) clears it too', () => {
@@ -296,7 +353,7 @@ test('a round trip that sends the focused field\'s text (Enter pressed "Lưu" in
     const name = f.getAttribute([...f.attributes].find((a) => a.name.startsWith('wire:model')).name);
     f.focus();
     f.dispatchEvent(new window.Event('input', { bubbles: true }));
-    const commit = (updates) => hooks.forEach((h) => h({ component: { id: 'c1' }, commit: { updates, calls: [] }, succeed: (cb) => cb() }));
+    const commit = (updates) => hooks.forEach((h) => h({ component: { id: 'c1' }, commit: { updates, calls: [] }, succeed: (cb) => cb(drawn) }));
     commit({ other: 'x' });
     assert.equal(c.dirty(), true, 'another field\'s value: this one is still unsent');
     commit({ [name]: 'typed' });
@@ -315,7 +372,7 @@ test('typed text not yet sent marks the root data-typed (a settings save bar on 
     f.dispatchEvent(new window.Event('input', { bubbles: true }));
     assert.equal(root.hasAttribute('data-typed'), true);
     f.blur();
-    hooks.forEach((h) => h({ component: { id: 'c1' }, succeed: (cb) => cb() }));
+    hooks.forEach((h) => h({ component: { id: 'c1' }, succeed: (cb) => cb(drawn) }));
     assert.equal(c.dirty(), false);
     assert.equal(root.hasAttribute('data-typed'), false, 'the round trip carried it: the server count decides again');
 });

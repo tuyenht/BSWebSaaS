@@ -56,7 +56,7 @@ it('measures a body that says no usable length', function (string $path, string 
 it('serves a registration, an exchange and a call of exactly the longest length', function (): void {
     $metadata = (string) json_encode(['client_name' => 'Claude Code', 'redirect_uris' => [MCP_CALLBACK]]);
     $client = mcpBody('/mcp/oauth/register', 'application/json', str_pad($metadata, McpServiceProvider::OAUTH_BODY))->assertCreated()->json('client_id');
-    $form = http_build_query(mcpCodeForm($client, mcpCode(mcpStaff(1), $client)));
+    $form = http_build_query(mcpCodeForm($client, mcpCode(mcpStaff(), $client)));
     $token = mcpBody('/mcp/oauth/token', 'application/x-www-form-urlencoded', str_pad($form, McpServiceProvider::OAUTH_BODY, '&'))->assertOk()->json('access_token');
 
     mcpBody('/mcp/sites/'.MCP_SITE_A, 'application/json', str_pad('{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}', McpServiceProvider::CALL_BODY), ['HTTP_AUTHORIZATION' => 'Bearer '.$token])

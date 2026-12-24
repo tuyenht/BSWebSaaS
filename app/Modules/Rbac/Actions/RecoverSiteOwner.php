@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace App\Modules\Rbac\Actions;
 
+use App\Modules\Audit\AuditService;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Events\SiteMembershipChanged;
 use App\Modules\Rbac\Exceptions\RoleChangeRejectedException;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Rbac\Support\PlatformStaffRoster;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Query\Builder;
@@ -39,6 +41,7 @@ final readonly class RecoverSiteOwner
     public function __construct(
         private PlatformAccess $platform,
         private CurrentSite $site,
+        private PlatformStaffRoster $roster,
     ) {}
 
     /**
@@ -62,6 +65,10 @@ final readonly class RecoverSiteOwner
         $role = $this->ownerRole();
 
         return DB::transaction(function () use ($operator, $newOwner, $reason, $siteId, $role): array {
+            $this->roster->lockPerson($newOwner);
+            if ($this->roster->roleOf($newOwner) !== null) {
+                throw new RoleChangeRejectedException('operator');   // joined the staff a moment ago
+            }
             $owners = $this->owners();
             if ($owners->contains(fn (User $owner): bool => $owner->is($newOwner))) {
                 throw new RoleChangeRejectedException('already_owner');
@@ -77,6 +84,7 @@ final readonly class RecoverSiteOwner
                 'auditable_type' => $newOwner::class,
                 'auditable_id' => $newOwner->getKey(),
                 'meta' => ['email' => $newOwner->email, 'reason' => $reason, 'role' => $role->name, 'owners_before' => $owners->count(), 'via' => 'console'],
+                AuditService::BY_PLATFORM => true,
             ]);
 
             event(new SiteMembershipChanged($newOwner, $siteId));

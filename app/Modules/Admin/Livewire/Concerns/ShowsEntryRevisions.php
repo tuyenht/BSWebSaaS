@@ -6,12 +6,14 @@ namespace App\Modules\Admin\Livewire\Concerns;
 
 use App\Modules\Admin\Support\Entries\EntryBodyLines;
 use App\Modules\Admin\Support\Entries\PageKindNames;
+use App\Modules\Admin\Support\LangName;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Cms\Actions\RestoreEntryRevision;
 use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\EntryCapReachedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RevisionRestoreRejectedException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
@@ -211,6 +213,10 @@ trait ShowsEntryRevisions
             $this->revRefusal = $full->getMessage();
 
             return false;
+        } catch (PublishBlockedException $blocked) {
+            $this->revRefusal = $blocked->getMessage();
+
+            return false;
         } catch (AuthorizationException) {
             $this->revRefusal = Cast::string(__('entries.err_update_forbidden'));
 
@@ -264,7 +270,7 @@ trait ShowsEntryRevisions
         $head = $count > 0 ? trans_choice('entries.rev.head', $count, ['count' => $count]) : __('entries.rev.head_none');
 
         return [
-            'button' => Cast::string($this->multiLocale ? __('entries.rev.btn_loc', ['code' => strtoupper($this->locale)]) : __('entries.rev.btn')),
+            'button' => Cast::string($this->multiLocale ? __('entries.rev.btn_loc', ['lang' => LangName::short($this->locale)]) : __('entries.rev.btn')),
             'head' => Cast::string($this->multiLocale ? __('entries.rev.head_loc', ['lang' => $lang, 'rest' => $head]) : $head),
             'emptyHint' => Cast::string(__('entries.rev.empty_hint', ['unit' => mb_strtolower($this->unit())])),
             'allTitle' => Cast::string($this->multiLocale ? __('entries.rev.all_title_loc', ['lang' => $lang]) : __('entries.rev.all_title')),

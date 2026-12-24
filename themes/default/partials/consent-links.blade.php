@@ -1,4 +1,4 @@
-{{-- The footer's consent links (board c-dong-y-cookie, part 4), in the last line of every footer: the
+{{-- The footer's consent links (board c-dong-y-cookie, part 4), in the copyright line of every footer: the
      website's privacy page when it has one, and «Cài đặt cookie», which opens the consent dialog with
      the visitor's saved choice (resources/js/sf-consent.js). Only where the page has the consent
      banner (ConsentBanner); elsewhere this prints nothing, so the footer keeps its bytes. --}}

@@ -34,7 +34,7 @@ afterEach(function (): void {
 });
 
 it('keeps the calls of two websites apart in one worker, refused ones between them too', function (): void {
-    $people = ['A' => mcpStaff(1), 'B' => mcpStaff(2)];
+    $people = ['A' => mcpStaff(), 'B' => mcpStaff()];
     $ulids = ['A' => MCP_SITE_A, 'B' => MCP_SITE_B];
     $tokens = [
         'A' => mcpToken($people['A'], mcpRegistered(), MCP_SITE_A, ['scope' => 'mcp:read']),

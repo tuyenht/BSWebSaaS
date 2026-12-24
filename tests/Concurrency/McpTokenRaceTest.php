@@ -2,8 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Modules\Cms\Listeners\ForgetMemberCategoryScopes;
-use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Laravel\Passport\Passport;
@@ -13,8 +11,8 @@ require_once __DIR__.'/../Feature/Mcp/helpers.php';
 
 /*
  * Two things that must not both happen, at the same moment: one refresh token or code exchanged twice, a
- * password change beside a consent or an exchange, a consent beside the end of the person's last role, and
- * their last two roles taken one each. The rival, a PHP process of its own, does one of them and holds its
+ * password change beside a consent or an exchange, and a consent or an exchange beside the person being taken
+ * off the platform's staff. The rival, a PHP process of its own, does one of them and holds its
  * transaction open just before the commit until Postgres shows ours waiting on it; ours then reads what it
  * committed. A rival nobody waited on fails, so each test also proves the lock. The last test holds the
  * person's row itself and lets a rival run into it.
@@ -30,12 +28,6 @@ const MCP_RIVAL = <<<'PHP'
     $with = json_decode($with, true);
     config(['mcp.connections.enabled' => true, 'tenancy.platform_host' => $platformHost]);
     Laravel\Passport\Passport::loadKeysFrom($keys);
-    if ($with['alone'] ?? false) {
-        $app->bind(App\Modules\Cms\Listeners\ForgetMemberCategoryScopes::class, fn () => new class
-        {
-            public function handle(object $event): void {}
-        });
-    }
     $held = $stopsAtCommit !== 'yes';
     Illuminate\Support\Facades\Event::listen(Illuminate\Database\Events\TransactionCommitting::class, function () use (&$held, $mark): void {
         if ($held) {
@@ -71,14 +63,17 @@ const MCP_RIVAL = <<<'PHP'
         }),
         'stop' => app(App\Modules\Tenancy\Context\Tenancy::class)->enter(1, fn () => app(App\Modules\Mcp\Actions\StopConnection::class)
             ->handle($with['grant'], $user(), App\Modules\Mcp\Enums\StopReason::Command)) ? 'stopped' : 'nothing',
-        'last role' => app(App\Modules\Tenancy\Context\Tenancy::class)->enter(1, function () use ($user, $with): string {
-            $owner = App\Modules\Identity\Models\User::query()->findOrFail($with['owner']);
-            auth()->setUser($owner);
-            app(App\Modules\Rbac\Actions\RevokeRole::class)->handle($owner, $user(),
-                App\Modules\Rbac\Models\Role::findByName('editor', App\Modules\Rbac\Registry\PermissionRegistry::GUARD));
+        'removal' => (function () use ($user, $with): string {
+            $actor = App\Modules\Identity\Models\User::query()->findOrFail($with['actor']);
+            app(App\Modules\Rbac\Actions\ManagePlatformStaff::class)->remove($actor, $user(), 'super_admin');
 
-            return 'taken';
-        }),
+            return 'removed';
+        })(),
+        'after a removal' => (function () use ($user): string {
+            event(new App\Modules\Rbac\Events\PlatformStaffRemoved($user()));
+
+            return 'told';
+        })(),
     };
     PHP;
 
@@ -151,7 +146,7 @@ function mcpLiveTokens(string $client): int
 
 it('gives one token for one refresh token or code, however close two exchanges are', function (string $kind, int $live): void {
     $client = mcpRegistered();
-    $code = mcpCodeForm($client, mcpCode(mcpStaff(1), $client));
+    $code = mcpCodeForm($client, mcpCode(mcpStaff(), $client));
     $form = $kind === 'code' ? $code : mcpRefreshForm($client, mcpExchange($code)->assertOk()->json('refresh_token'));
 
     $rival = mcpRival('exchange', $form);
@@ -167,7 +162,7 @@ it('gives one token for one refresh token or code, however close two exchanges a
 ]);
 
 it('refuses a consent that meets a password change on its way', function (): void {
-    $user = mcpStaff(1);
+    $user = mcpStaff();
     $client = mcpRegistered();
     $key = mcpKeyOn($this->actingAs($user)->get(mcpConsentUrl($client)));
 
@@ -181,7 +176,7 @@ it('refuses a consent that meets a password change on its way', function (): voi
 });
 
 it('ends a consent that a password change meets on its way', function (): void {
-    $user = mcpStaff(1);
+    $user = mcpStaff();
     $client = mcpRegistered();
 
     $rival = mcpRival('consent', ['user' => $user->id, 'query' => (string) parse_url(mcpConsentUrl($client), PHP_URL_QUERY)]);
@@ -195,7 +190,7 @@ it('ends a consent that a password change meets on its way', function (): void {
 });
 
 it('gives nothing for a code or refresh token that meets a password change on its way', function (string $kind): void {
-    $user = mcpStaff(1);
+    $user = mcpStaff();
     $client = mcpRegistered();
     $code = mcpCodeForm($client, mcpCode($user, $client));
     $form = $kind === 'code' ? $code : mcpRefreshForm($client, mcpExchange($code)->assertOk()->json('refresh_token'));
@@ -210,7 +205,7 @@ it('gives nothing for a code or refresh token that meets a password change on it
 })->with(['code', 'refresh token']);
 
 it('ends what an exchange gave when a password change meets it on its way', function (string $kind): void {
-    $user = mcpStaff(1);
+    $user = mcpStaff();
     $client = mcpRegistered();
     $code = mcpCodeForm($client, mcpCode($user, $client));
     $form = $kind === 'code' ? $code : mcpRefreshForm($client, mcpExchange($code)->assertOk()->json('refresh_token'));
@@ -223,58 +218,54 @@ it('ends what an exchange gave when a password change meets it on its way', func
         ->and(mcpLiveTokens($client))->toBe(0);
 })->with(['code', 'refresh token']);
 
-it('stops a connection whose consent was on its way when the last role was taken', function (): void {
-    $user = mcpStaff(1);
+it('ends a connection whose consent was on its way when the person was taken off the staff', function (): void {
+    $user = mcpStaff();
     $client = mcpRegistered();
 
     $rival = mcpRival('consent', ['user' => $user->id, 'query' => (string) parse_url(mcpConsentUrl($client), PHP_URL_QUERY)]);
-    mcpTakeRole($user);
+    mcpOffStaff($user);
     $address = mcpRivalSaid($rival);
     parse_str((string) parse_url($address, PHP_URL_QUERY), $answer);
 
-    expect($address)->toStartWith(MCP_CALLBACK.'?code=')
-        ->and(mcpGrant($client)?->revoked_at)->not->toBeNull();
+    expect($address)->toStartWith(MCP_CALLBACK.'?code=');
+    // invited back before the application traded its code
+    mcpStaffRole($user->fresh(), 'super_admin');
     mcpExchange(mcpCodeForm($client, $answer['code']))->assertUnauthorized()->assertJsonPath('error', 'invalid_client');
     expect(mcpLiveTokens($client))->toBe(0);
 });
 
-it('refuses a consent that comes while the last role is being taken', function (): void {
-    $user = mcpStaff(1);
+it('refuses a consent that comes while the person is being taken off the staff', function (): void {
+    $user = mcpStaff();
     $client = mcpRegistered();
-    $owner = mcpOwner();
     $key = mcpKeyOn($this->actingAs($user)->get(mcpConsentUrl($client)));
 
-    $rival = mcpRival('last role', ['user' => $user->id, 'owner' => $owner->id]);
+    // the request sees them as staff still, and comes to their row while the removal holds it
+    $rival = mcpRival('removal', ['user' => $user->id, 'actor' => mcpStaff()->id]);
     $ours = mcpDecide($key);
 
-    expect(mcpRivalSaid($rival))->toBe('taken')
+    expect(mcpRivalSaid($rival))->toBe('removed')
         ->and($ours->getStatusCode())->toBe(403)
+        ->and($ours->getContent())->toContain(__('mcp.stop.not_member.title'))
         ->and(mcpGrant($client))->toBeNull()
         ->and(DB::table('oauth_auth_codes')->count())->toBe(0);
 });
 
-it('stops the connections when the last two roles are taken at the same moment, one each', function (): void {
-    $user = mcpStaff(1);
-    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'author', []));
+it('ends what an exchange gave when the person is taken off the staff meanwhile', function (string $kind): void {
+    $user = mcpStaff();
     $client = mcpRegistered();
-    mcpExchange(mcpCodeForm($client, mcpCode($user, $client)))->assertOk();
-    // The category limits hold a lock of their own on the same event and hide this one: left out on both sides,
-    // so what is shown here does not lean on them.
-    app()->bind(ForgetMemberCategoryScopes::class, fn () => new class
-    {
-        public function handle(object $event): void {}
-    });
+    $code = mcpCodeForm($client, mcpCode($user, $client));
+    $form = $kind === 'code' ? $code : mcpRefreshForm($client, mcpExchange($code)->assertOk()->json('refresh_token'));
 
-    $rival = mcpRival('last role', ['user' => $user->id, 'owner' => mcpOwner()->id, 'alone' => true]);
-    mcpTakeRole($user, 'author');
+    $rival = mcpRival('exchange', $form);
+    mcpOffStaff($user);
 
-    expect(mcpRivalSaid($rival))->toBe('taken')
-        ->and(mcpGrant($client)?->revoked_at)->not->toBeNull()
+    expect(mcpRivalSaid($rival))->toBe('200')
+        ->and(DB::table('oauth_access_tokens')->where('client_id', $client)->count())->toBe($kind === 'code' ? 1 : 2)
         ->and(mcpLiveTokens($client))->toBe(0);
-});
+})->with(['code', 'refresh token']);
 
 it('waits for the person before it holds the application', function (string $act): void {
-    $user = mcpStaff(1);
+    $user = mcpStaff();
     $client = mcpRegistered();
     $code = $act === 'consent' ? [] : mcpCodeForm($client, mcpCode($user, $client));
     $with = match ($act) {
@@ -282,7 +273,7 @@ it('waits for the person before it holds the application', function (string $act
         'refresh token' => mcpRefreshForm($client, mcpExchange($code)->assertOk()->json('refresh_token')),
         'consent' => ['user' => $user->id, 'query' => (string) parse_url(mcpConsentUrl($client), PHP_URL_QUERY)],
         'stop' => ['user' => $user->id, 'grant' => mcpGrant($client)?->id],
-        'last role' => ['user' => $user->id, 'owner' => mcpOwner()->id],
+        'after a removal' => ['user' => $user->id],
     };
 
     // A password change that has the person's row and comes to the application's next: if the rival had that one
@@ -310,7 +301,7 @@ it('waits for the person before it holds the application', function (string $act
         ->and(mcpRivalSaid($rival))->toStartWith(match ($act) {
             'consent' => MCP_CALLBACK.'?code=',
             'stop' => 'stopped',
-            'last role' => 'taken',
+            'after a removal' => 'told',
             default => '200',
         });
-})->with(['code', 'refresh token', 'consent', 'stop', 'last role']);
+})->with(['code', 'refresh token', 'consent', 'stop', 'after a removal']);

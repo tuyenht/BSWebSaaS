@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
-use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Tenancy\Context\Tenancy;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
@@ -42,7 +42,7 @@ function mcpAudited(): array
 }
 
 it('shows who asks for what, on which website and as whom, and writes nothing yet', function (): void {
-    $user = mcpStaff(1);
+    $user = mcpStaff();
     $screen = $this->actingAs($user)->get(mcpConsentUrl(mcpRegistered()))->assertOk();
 
     $screen->assertSee(__('mcp.consent.title'))->assertSee('a.test')->assertSee('Nguyễn Thu Hà')->assertDontSee($user->email)
@@ -55,12 +55,12 @@ it('shows who asks for what, on which website and as whom, and writes nothing ye
 });
 
 it('lists only the scopes asked for', function (): void {
-    $this->actingAs(mcpStaff(1))->get(mcpConsentUrl(mcpRegistered(), ['scope' => 'mcp:import']))->assertOk()
+    $this->actingAs(mcpStaff())->get(mcpConsentUrl(mcpRegistered(), ['scope' => 'mcp:import']))->assertOk()
         ->assertSee(__('mcp.scope.import.name'))->assertDontSee(__('mcp.scope.read.name'))->assertDontSee(__('mcp.scope.redirects.name'));
 });
 
 it('connects the application to this website for this person, once, with a line in the website\'s log', function (): void {
-    $user = mcpStaff(1);
+    $user = mcpStaff();
     $client = mcpRegistered();
     $done = mcpDecide(mcpKeyOn($this->actingAs($user)->get(mcpConsentUrl($client, ['scope' => 'mcp:redirects mcp:read', 'state' => ' a b+&=']))->assertOk()));
 
@@ -83,7 +83,7 @@ it('connects the application to this website for this person, once, with a line 
 
 it('goes back with a refusal when the person refuses, and writes nothing', function (): void {
     $client = mcpRegistered();
-    $key = mcpKeyOn($this->actingAs(mcpStaff(1))->get(mcpConsentUrl($client)));
+    $key = mcpKeyOn($this->actingAs(mcpStaff())->get(mcpConsentUrl($client)));
     $done = mcpDecide($key, 'deny')->assertOk()->assertSee(__('mcp.done.denied.line'));
 
     expect(mcpNext($done))->toBe(MCP_CALLBACK.'?error=access_denied&state=state-1')
@@ -93,7 +93,7 @@ it('goes back with a refusal when the person refuses, and writes nothing', funct
 });
 
 it('answers a request that is not whole with a stop screen, never by sending the browser on', function (array $change, string $extra = ''): void {
-    $user = mcpStaff(1);
+    $user = mcpStaff();
 
     mcpStopped($this->actingAs($user)->get(mcpConsentUrl(mcpRegistered(), $change).$extra), 'expired', 400);
 })->with([
@@ -124,11 +124,11 @@ it('answers a request that is not whole with a stop screen, never by sending the
 ]);
 
 it('takes another port than the registered one', function (): void {
-    $this->actingAs(mcpStaff(1))->get(mcpConsentUrl(mcpRegistered(), ['redirect_uri' => 'http://localhost:51999/callback']))->assertOk();
+    $this->actingAs(mcpStaff())->get(mcpConsentUrl(mcpRegistered(), ['redirect_uri' => 'http://localhost:51999/callback']))->assertOk();
 });
 
 it('says the same of a website that is closed and of one that does not exist, naming neither', function (string $status, bool $registered): void {
-    $user = mcpStaff(1);
+    $user = mcpStaff();
     $client = $registered ? mcpRegistered() : '0190a0a0-0000-7000-8000-000000000000';
     $none = '01JZZZZZZZZZZZZZZZZZZZZZZC';
     $unknown = $this->actingAs($user)->get(mcpConsentUrl($client, ['resource' => mcpUrl('/mcp/sites/'.$none)]));
@@ -144,7 +144,7 @@ it('says the same of a website that is closed and of one that does not exist, na
 
 it('says the website takes no connection when it closed after the screen was drawn', function (): void {
     $client = mcpRegistered();
-    $key = mcpKeyOn($this->actingAs(mcpStaff(1))->get(mcpConsentUrl($client)));
+    $key = mcpKeyOn($this->actingAs(mcpStaff())->get(mcpConsentUrl($client)));
     DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'suspended']);
 
     $stop = mcpDecide($key);
@@ -153,28 +153,55 @@ it('says the website takes no connection when it closed after the screen was dra
     expect(mcpGrant($client))->toBeNull();
 });
 
-it('stops a staff member without a role on the website, a super admin too', function (string $role): void {
-    $user = mcpStaff(2);
-    app(PlatformAccess::class)->onPlatform(fn () => $user->syncRoles($role));
-    app(PlatformAccess::class)->forgetMemo();
+it('stops staff whose group may not manage websites, an older account with a role on the website too', function (string $role, bool $onWebsite): void {
+    $user = mcpStaff($role);
+    if ($onWebsite) {
+        app(Tenancy::class)->enter(1, fn () => grantRole($user, 'owner', PermissionRegistry::TENANT_PERMISSIONS));
+    }
 
-    mcpStopped($this->actingAs($user)->get(mcpConsentUrl(mcpRegistered())), 'not_member', 403);
-})->with(['support', 'super_admin']);
+    mcpStopped($this->actingAs($user->fresh())->get(mcpConsentUrl(mcpRegistered())), 'not_member', 403);
+})->with(['support', 'billing'])->with(['no role on the website' => false, 'a role on the website' => true]);
 
-it('asks again who the person is when they choose', function (Closure $change): void {
-    $user = mcpStaff(1);
+it('stops staff while the website\'s owner lets no support staff in, on that website only', function (): void {
+    $this->actingAs(mcpStaff());
+    $client = mcpRegistered();
+    mcpSupportAccess(false);
+
+    mcpStopped($this->get(mcpConsentUrl($client)), 'not_member', 403);
+    $this->get(mcpConsentUrl($client, ['resource' => mcpUrl('/mcp/sites/'.MCP_SITE_B)]))->assertOk();
+
+    mcpSupportAccess(true);
+    mcpSupportAccess(false, 2);
+    $this->get(mcpConsentUrl($client))->assertOk();
+    mcpStopped($this->get(mcpConsentUrl($client, ['resource' => mcpUrl('/mcp/sites/'.MCP_SITE_B)])), 'not_member', 403);
+});
+
+it('asks again whether the person may when they choose', function (Closure $change): void {
+    $user = mcpStaff();
     $client = mcpRegistered();
     $key = mcpKeyOn($this->actingAs($user)->get(mcpConsentUrl($client)));
-    $change($user);
-    app(PlatformAccess::class)->forgetMemo();
+    $change($user->fresh());
 
     expect(mcpDecide($key)->getStatusCode())->toBe(403)
         ->and(mcpGrant($client))->toBeNull()
         ->and(DB::table('oauth_auth_codes')->count())->toBe(0);
 })->with([
-    'no longer a member' => [fn (User $user) => app(Tenancy::class)->enter(1, fn () => $user->roles()->detach())],
-    'no longer staff' => [fn (User $user) => app(PlatformAccess::class)->onPlatform(fn () => $user->roles()->detach())],
+    'moved to support' => [fn (User $user) => mcpStaffRole($user, 'support')],
+    'moved to billing' => [fn (User $user) => mcpStaffRole($user, 'billing')],
+    'an older account of the website, moved to support' => [function (User $user): void {
+        mcpStaffRole($user, 'support');
+        app(Tenancy::class)->enter(1, fn () => grantRole($user, 'owner', PermissionRegistry::TENANT_PERMISSIONS));
+    }],
+    'no longer staff' => [fn (User $user) => mcpStaffRole($user, null)],
+    'the owner lets no support staff in any more' => [fn () => mcpSupportAccess(false)],
 ]);
+
+it('says why without naming the platform\'s brand or sending them to the website\'s administrator', function (): void {
+    foreach (['vi', 'en', 'ja', 'zh'] as $locale) {
+        $said = json_decode((string) file_get_contents(lang_path($locale.'.json')), true)['mcp.stop.not_member.text'];
+        expect($said)->toContain(':website')->toContain('Claude Code')->not->toContain('Bảo Sơn')->not->toContain('Bao Son');
+    }
+});
 
 it('sends a guest to sign in and brings them back to the same request', function (): void {
     $url = mcpConsentUrl(mcpRegistered());
@@ -191,7 +218,7 @@ it('refuses someone who is not platform staff', function (): void {
 });
 
 it('connects nothing from an address the website\'s admin is closed to, on the screen and at the choice', function (): void {
-    $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.8'])->actingAs(mcpStaff(1, 2));
+    $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.8'])->actingAs(mcpStaff());
     $client = mcpRegistered();
     $key = mcpKeyOn($this->get(mcpConsentUrl($client))->assertOk());
     mcpAdminOnlyFrom(['203.0.113.0/24']);
@@ -210,7 +237,7 @@ it('connects nothing from an address the website\'s admin is closed to, on the s
 });
 
 it('takes no choice signed in with a password that was changed since', function (): void {
-    $user = mcpStaff(1);
+    $user = mcpStaff();
     $client = mcpRegistered();
     $key = mcpKeyOn($this->actingAs($user)->get(mcpConsentUrl($client)));
     // the request has read the person already when the new password is saved
@@ -221,7 +248,7 @@ it('takes no choice signed in with a password that was changed since', function 
 });
 
 it('keeps an application to one website, without naming the other', function (): void {
-    $user = mcpStaff(1, 2);
+    $user = mcpStaff();
     $client = mcpRegistered();
     mcpCode($user, $client);
     $toB = ['resource' => mcpUrl('/mcp/sites/'.MCP_SITE_B)];
@@ -232,7 +259,7 @@ it('keeps an application to one website, without naming the other', function ():
 });
 
 it('writes nothing when only the database knows the application belongs to another website', function (): void {
-    $user = mcpStaff(1, 2);
+    $user = mcpStaff();
     $client = mcpRegistered();
     $keyB = mcpKeyOn($this->actingAs($user)->get(mcpConsentUrl($client, ['resource' => mcpUrl('/mcp/sites/'.MCP_SITE_B)])));
     mcpCode($user, $client);
@@ -246,7 +273,7 @@ it('writes nothing when only the database knows the application belongs to anoth
 });
 
 it('asks every time, and a second consent changes what the connection may do', function (): void {
-    $user = mcpStaff(1);
+    $user = mcpStaff();
     $client = mcpRegistered();
     mcpCode($user, $client);
     $first = mcpGrant($client);
@@ -262,7 +289,7 @@ it('asks every time, and a second consent changes what the connection may do', f
 });
 
 it('makes the application register again after a stop, and for another person', function (Closure $before): void {
-    $user = mcpStaff(1);
+    $user = mcpStaff();
     $client = mcpRegistered();
     mcpCode($user, $client);
     $next = $before($client) ?? $user;
@@ -275,11 +302,11 @@ it('makes the application register again after a stop, and for another person', 
     'application revoked' => [function (string $client): void {
         DB::table('oauth_clients')->where('id', $client)->update(['revoked' => true]);
     }],
-    'another person' => [fn (string $client): User => mcpStaff(1)],
+    'another person' => [fn (string $client): User => mcpStaff()],
 ]);
 
 it('takes a choice once, for ten minutes, from the person who saw the screen', function (Closure $spoil): void {
-    $user = mcpStaff(1);
+    $user = mcpStaff();
     $key = mcpKeyOn($this->actingAs($user)->get(mcpConsentUrl(mcpRegistered())));
 
     mcpStopped(mcpDecide($spoil($this, $key) ?? $key), 'expired', 400);
@@ -289,12 +316,12 @@ it('takes a choice once, for ten minutes, from the person who saw the screen', f
         $test->travel(601)->seconds();
     }],
     'another person in the same browser' => [function ($test): void {
-        $test->actingAs(mcpStaff(1));
+        $test->actingAs(mcpStaff());
     }],
 ]);
 
 it('counts a choice sent twice once, even when both requests read the same session', function (): void {
-    $user = mcpStaff(1);
+    $user = mcpStaff();
     $key = mcpKeyOn($this->actingAs($user)->get(mcpConsentUrl(mcpRegistered())));
     $session = session()->get('mcp.consents');
     mcpDecide($key)->assertOk();
@@ -305,7 +332,7 @@ it('counts a choice sent twice once, even when both requests read the same sessi
 });
 
 it('keeps the last five screens a person has open', function (): void {
-    $this->actingAs(mcpStaff(1));
+    $this->actingAs(mcpStaff());
     $client = mcpRegistered();
     $keys = array_map(fn (): string => mcpKeyOn($this->get(mcpConsentUrl($client))), range(1, 6));
 
@@ -314,7 +341,7 @@ it('keeps the last five screens a person has open', function (): void {
 
 it('changes nothing for a form that was altered', function (): void {
     $client = mcpRegistered();
-    $key = mcpKeyOn($this->actingAs(mcpStaff(1, 2))->get(mcpConsentUrl($client, ['scope' => 'mcp:read'])));
+    $key = mcpKeyOn($this->actingAs(mcpStaff())->get(mcpConsentUrl($client, ['scope' => 'mcp:read'])));
     $done = $this->post(mcpUrl('/mcp/oauth/authorize'), ['request' => $key, 'decision' => 'allow', 'scope' => 'mcp:import', 'resource' => MCP_SITE_B, 'redirect_uri' => 'http://evil.test', 'state' => 'x']);
 
     expect(mcpNext($done))->toStartWith(MCP_CALLBACK.'?')->toEndWith('state=state-1')
@@ -325,7 +352,7 @@ it('changes nothing for a form that was altered', function (): void {
 it('draws the same screen again when the choice cannot be saved, and takes it the second time', function (): void {
     Exceptions::fake();
     $client = mcpRegistered();
-    $key = mcpKeyOn($this->actingAs(mcpStaff(1))->get(mcpConsentUrl($client)));
+    $key = mcpKeyOn($this->actingAs(mcpStaff())->get(mcpConsentUrl($client)));
     AuditLog::creating(static fn (AuditLog $line) => str_starts_with($line->action, 'mcp.') ? throw new RuntimeException('no log') : null);
 
     $failed = mcpDecide($key)->assertStatus(500)->assertSee(__('mcp.consent.failed'));
@@ -339,7 +366,7 @@ it('draws the same screen again when the choice cannot be saved, and takes it th
 });
 
 it('is never framed, stored or named to another website', function (): void {
-    $user = mcpStaff(1);
+    $user = mcpStaff();
     $client = mcpRegistered();
     $screen = $this->actingAs($user)->get(mcpConsentUrl($client));
 
@@ -356,14 +383,14 @@ it('takes a choice only from its own form', function (): void {
     $route = Route::getRoutes()->getByName('mcp.oauth.decide');
 
     expect(app('router')->gatherRouteMiddleware($route))->toContain(PreventRequestForgery::class);
-    $this->actingAs(mcpStaff(1))->get(mcpConsentUrl(mcpRegistered()))->assertSee('name="_token"', false);
+    $this->actingAs(mcpStaff())->get(mcpConsentUrl(mcpRegistered()))->assertSee('name="_token"', false);
 });
 
 it('gives no code for any proof but S256, whoever asks the server', function (?string $method): void {
     $asked = new AuthorizationRequest;
     $asked->setGrantTypeId('authorization_code');
     $asked->setClient(new ClientEntity(mcpRegistered(), 'x', [MCP_CALLBACK]));
-    $asked->setUser(new UserEntity((string) mcpStaff(1)->id));
+    $asked->setUser(new UserEntity((string) mcpStaff()->id));
     $asked->setRedirectUri(MCP_CALLBACK);
     $asked->setAuthorizationApproved(true);
     if ($method !== null) {

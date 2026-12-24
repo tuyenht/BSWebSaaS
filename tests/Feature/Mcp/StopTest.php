@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Admin\Livewire\Account;
+use App\Modules\Admin\Livewire\Activity\Index;
 use App\Modules\Admin\Livewire\ResetPassword;
 use App\Modules\Admin\Support\EmailChangeReversals;
 use App\Modules\Admin\Support\EmailReversalOutcome;
@@ -11,31 +12,40 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Mcp\Actions\StopConnection;
 use App\Modules\Mcp\Enums\StopReason;
 use App\Modules\Mcp\Models\McpGrant;
-use App\Modules\Rbac\Events\SiteMembershipChanged;
+use App\Modules\Rbac\Actions\AcceptPlatformInvitation;
+use App\Modules\Rbac\Actions\InvitePlatformStaff;
+use App\Modules\Rbac\Actions\ManagePlatformStaff;
+use App\Modules\Rbac\Models\Role;
+use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Rbac\Support\PlatformStaffRoster;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Livewire\Livewire;
+use Spatie\Permission\PermissionRegistrar;
 
 require_once __DIR__.'/helpers.php';
 
 /*
- * What ends a connection: somebody stops it, the person leaves the website or loses their staff role, their
- * password changes. The next call and the next renewal are both refused.
+ * What ends a connection: somebody stops it, the person is taken off the platform's staff, their password
+ * changes. The next call and the next renewal are both refused. And what only refuses both while it lasts: the
+ * person may not manage websites, the website's owner lets no support staff in, the authenticator app is off.
  */
 
 beforeEach(function (): void {
     mcpWebsites();
     DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity cascade');
     mcpOn();
-    $this->user = mcpStaff(1, 2);
+    $this->user = mcpStaff();
     $this->a = mcpHeld($this->user, MCP_SITE_A);
     $this->b = mcpHeld($this->user, MCP_SITE_B);
 });
@@ -94,7 +104,7 @@ it('stops a connection for good, once, with one line in the website\'s log', fun
         ->and(DB::table('oauth_clients')->where('id', $this->a['client'])->value('revoked'))->toBeTrue()
         ->and(DB::table('oauth_access_tokens')->where('client_id', $this->a['client'])->where('revoked', false)->count())->toBe(0)
         ->and(DB::table('oauth_refresh_tokens')->where('revoked', false)->count())->toBe(1)
-        ->and(mcpStopLines())->toEqual([['site_id' => 1, 'actor_id' => $this->user->id, 'meta' => ['connection' => $grant->ulid, 'reason' => 'command']]]);
+        ->and(mcpStopLines())->toEqual([['site_id' => 1, 'actor_id' => $this->user->id, 'meta' => ['connection' => $grant->ulid, 'reason' => 'command', 'by_platform' => true]]]);
     mcpEnded($this->a);
     mcpWorks($this->b);
 });
@@ -115,54 +125,150 @@ it('refuses a code that was not traded yet once the connection is stopped', func
     mcpExchange(mcpCodeForm($this->a['client'], $code))->assertUnauthorized()->assertJsonPath('error', 'invalid_client');
 });
 
-it('stops the connections of a person whose last role on the website is taken, there only', function (): void {
-    $owner = mcpTakeRole($this->user);
-    $grant = mcpGrant($this->a['client']);
-
-    expect($grant->revoked_at)->not->toBeNull()
-        ->and($grant->revoked_by_id)->toBeNull()
-        ->and(mcpStopLines())->toEqual([['site_id' => 1, 'actor_id' => $owner->id, 'meta' => ['connection' => $grant->ulid, 'reason' => 'member_left']]]);
-    mcpEnded($this->a);
+it('serves a super admin who holds no role on any website', function (): void {
+    expect(DB::table('model_has_roles')->where('model_id', $this->user->id)->pluck('site_id')->all())->toBe([PermissionRegistry::PLATFORM_TEAM_ID]);
+    mcpWorks($this->a);
     mcpWorks($this->b);
-
-    app(Tenancy::class)->enter(1, fn () => $this->user->assignRole('editor'));
-    mcpEnded($this->a);
 });
 
-it('keeps the connections of a person who still holds a role on the website', function (): void {
-    app(Tenancy::class)->enter(1, fn () => grantRole($this->user, 'reviewer', []));
-    mcpTakeRole($this->user);
-
-    expect(mcpStopLines())->toBe([]);
-    mcpWorks($this->a);
-});
-
-it('refuses a former member even when nothing stopped the connection', function (): void {
-    Event::forget(SiteMembershipChanged::class);
-    mcpTakeRole($this->user);
-
-    expect(mcpGrant($this->a['client'])->revoked_at)->toBeNull();
-    mcpEnded($this->a, 'invalid_grant', 400);
-});
-
-it('takes the role and stops the connection together or not at all', function (): void {
-    Event::listen(SiteMembershipChanged::class, fn () => throw new RuntimeException('a later listener fails'));
-
-    expect(fn () => mcpTakeRole($this->user))->toThrow(RuntimeException::class);
-    expect(mcpStopLines())->toBe([]);
-    mcpWorks($this->a);
-});
-
-it('refuses a person without a staff role, and serves them again once they have it back', function (): void {
-    app(PlatformAccess::class)->onPlatform(fn () => $this->user->roles()->detach());
+it('refuses a person while they may not manage websites, and serves them again once they may', function (Closure $change): void {
+    $change($this->user->fresh());
 
     mcpEnded($this->a, 'invalid_grant', 400);
     mcpEnded($this->b, 'invalid_grant', 400);
     expect(mcpGrant($this->a['client'])->revoked_at)->toBeNull()->and(mcpStopLines())->toBe([]);
 
-    app(PlatformAccess::class)->onPlatform(fn () => $this->user->assignRole('support'));
+    mcpStaffRole($this->user->fresh(), 'super_admin');
     mcpWorks($this->a);
     mcpWorks($this->b);
+})->with([
+    'support' => [fn (User $user) => mcpStaffRole($user, 'support')],
+    'billing' => [fn (User $user) => mcpStaffRole($user, 'billing')],
+    'support, with a role on the website from before' => [function (User $user): void {
+        mcpStaffRole($user, 'support');
+        app(Tenancy::class)->enter(1, fn () => grantRole($user, 'owner', PermissionRegistry::TENANT_PERMISSIONS));
+    }],
+    'a member of the website, not staff' => [function (User $user): void {
+        mcpStaffRole($user, null);
+        app(Tenancy::class)->enter(1, fn () => grantRole($user, 'owner', PermissionRegistry::TENANT_PERMISSIONS));
+    }],
+]);
+
+it('refuses the very next call after the person is moved to a group without the right', function (): void {
+    mcpCall($this->a['token'])->assertOk();
+    app(ManagePlatformStaff::class)->changeRole(mcpStaff(), $this->user->fresh(), 'super_admin', 'support');
+
+    mcpCall($this->a['token'])->assertUnauthorized();
+});
+
+it('goes by the right to manage websites, not by the name of the group', function (): void {
+    $group = app(PlatformAccess::class)->onPlatform(fn (): Role => Role::findByName('support', PermissionRegistry::GUARD));
+    mcpStaffRole($this->user->fresh(), 'support');
+    $group->givePermissionTo('platform.sites.manage');
+    mcpWorks($this->a);
+
+    $group->revokePermissionTo('platform.sites.manage');
+    mcpEnded($this->b, 'invalid_grant', 400);
+});
+
+it('refuses, and does not break, where the right itself is not in the database', function (): void {
+    mcpStaffRole($this->user->fresh(), 'support');
+    DB::connection('pgsql_admin')->table('permissions')->where('name', 'platform.sites.manage')->delete();
+    app(PermissionRegistrar::class)->forgetCachedPermissions();
+
+    mcpEnded($this->a, 'invalid_grant', 400);
+});
+
+it('refuses while the website\'s owner lets no support staff in, there only, and serves again once they do', function (): void {
+    mcpSupportAccess(false);
+
+    mcpEnded($this->a, 'invalid_grant', 400);
+    mcpCall($this->b['token'], MCP_SITE_B)->assertOk();
+    expect(mcpGrant($this->a['client'])->revoked_at)->toBeNull()->and(mcpStopLines())->toBe([]);
+
+    mcpSupportAccess(true);
+    mcpSupportAccess(false, 2);
+    mcpWorks($this->a);
+    mcpEnded($this->b, 'invalid_grant', 400);
+});
+
+it('ends every connection of a person taken off the staff, for good, and nobody else\'s', function (): void {
+    $waiting = mcpRegistered();
+    $code = mcpCode($this->user, $waiting);
+    $other = mcpHeld(mcpStaff(), MCP_SITE_A);
+    mcpOffStaff($this->user);
+
+    // invited back: nothing of before works again
+    mcpStaffRole($this->user->fresh(), 'super_admin');
+    mcpEnded($this->a);
+    mcpEnded($this->b);
+    mcpExchange(mcpCodeForm($waiting, $code))->assertUnauthorized()->assertJsonPath('error', 'invalid_client');
+    mcpWorks($other);
+    // the websites' own rows stay as they were: no website is entered for this
+    expect(mcpGrant($this->a['client'])->revoked_at)->toBeNull();
+
+    mcpWorks(mcpHeld($this->user->fresh(), MCP_SITE_A));
+});
+
+it('keeps someone off the staff when their connections could not be ended, and says so', function (): void {
+    Exceptions::fake();
+    DB::listen(fn (QueryExecuted $query) => str_starts_with($query->sql, 'update "oauth_clients"') ? throw new RuntimeException('no answer') : null);
+    mcpOffStaff($this->user);
+
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'no answer');
+    expect(app(PlatformStaffRoster::class)->roleOf($this->user))->toBeNull()->and(DB::transactionLevel())->toBe(0);
+    mcpEnded($this->a, 'invalid_grant', 400);
+});
+
+it('ends what a failed ending left behind when the person joins the staff again', function (Closure $joins): void {
+    Exceptions::fake();
+    $fails = true;
+    DB::listen(function (QueryExecuted $query) use (&$fails): void {
+        if ($fails && str_starts_with($query->sql, 'update "oauth_clients"')) {
+            $fails = false;
+            throw new RuntimeException('no answer');
+        }
+    });
+    mcpOffStaff($this->user);
+    expect($fails)->toBeFalse();
+
+    $joins($this->user->fresh());
+    expect(app(PlatformStaffRoster::class)->roleOf($this->user->fresh()))->toBe('super_admin');
+    mcpEnded($this->a);
+    mcpEnded($this->b);
+
+    mcpWorks(mcpHeld($this->user->fresh(), MCP_SITE_A));
+})->with([
+    'by an invitation' => [fn (User $user) => app(AcceptPlatformInvitation::class)
+        ->asSignedInUser(app(InvitePlatformStaff::class)->handle(mcpStaff(), $user->email, 'super_admin')->token, $user)],
+    'on the server itself' => [fn (User $user) => test()->artisan('rbac:bootstrap-super-admin', ['--email' => $user->email, '--name' => 'Ops'])->assertSuccessful()->run()],
+]);
+
+it('shows the platform in the website\'s log, never the name of its staff', function (): void {
+    config(['admin.brand.name' => 'Nền Tảng Thử']);
+    enableMembers();
+    $form = mcpCodeForm($this->a['client'], mcpCode($this->user, $this->a['client'], ['scope' => 'mcp:read']));
+    app('auth')->forgetGuards();
+    mcpExchange($form)->assertOk();
+    mcpExchange($form)->assertStatus(400);
+    $this->artisan('mcp:revoke', ['site' => 'a.test', '--user' => $this->user->email, '--force' => true])->assertSuccessful();
+
+    // each line says it by itself: nobody was signed in for the last two
+    $said = DB::connection('pgsql_admin')->table('audit_logs')->where('site_id', 1)->where('action', 'like', 'mcp.%')->pluck('meta');
+    expect($said)->toHaveCount(4)->and($said->filter(fn (string $meta): bool => json_decode($meta, true)['by_platform'] ?? false))->toHaveCount(4);
+
+    $reader = User::factory()->create(['name' => 'Ngọc Anh']);
+    app(Tenancy::class)->enter(1, function () use ($reader): void {
+        grantRole($reader, 'reader', ['activity.view']);
+        $page = Livewire::actingAs($reader->fresh())->test(Index::class);
+        $rows = $page->viewData('rows');
+
+        expect($rows->pluck('action')->all())->toBe(['mcp.connection.stopped', 'mcp.connection.token_reused', 'mcp.connection.scopes_changed', 'mcp.connection.allowed']);
+        $page->assertSee('Nền Tảng Thử')->assertDontSee('Nguyễn Thu Hà')->assertDontSee($this->user->email);
+        foreach ($rows->pluck('ulid') as $row) {
+            $page->call('openDetail', $row)->assertSet('open', $row)->assertSee('Nền Tảng Thử')->assertDontSee('Nguyễn Thu Hà')->assertDontSee($this->user->email);
+        }
+    });
 });
 
 it('refuses a person while their authenticator app is off, and serves them again once it is on', function (): void {
@@ -198,7 +304,7 @@ it('ends every connection of a person whose password changes, and nobody else\'s
     fakePwnedVerifier();
     $waiting = mcpRegistered();
     $code = mcpCode($this->user, $waiting);
-    $other = mcpHeld(mcpStaff(1), MCP_SITE_A);
+    $other = mcpHeld(mcpStaff(), MCP_SITE_A);
     $change($this->user->fresh());
 
     expect(Hash::check('a-new-password-456', $this->user->fresh()->password))->toBeTrue();
@@ -242,7 +348,7 @@ function mcpAddressMoved(User $user, bool $ownApp): string
 }
 
 it('ends every connection of a person whose account is taken back, whether or not its earlier address returns, and nobody else\'s', function (bool $ownApp, EmailReversalOutcome $outcome): void {
-    $other = mcpHeld(mcpStaff(1), MCP_SITE_A);
+    $other = mcpHeld(mcpStaff(), MCP_SITE_A);
     $earlier = $this->user->email;
     $token = mcpAddressMoved($this->user->fresh(), $ownApp);
     mcpCall($this->a['token'])->assertOk();
@@ -268,6 +374,21 @@ it('takes nothing back when the connections could not be ended', function (): vo
         ->and(app(EmailChangeReversals::class)->find($token))->not->toBeNull();
     mcpWorks($this->a);
     mcpWorks($this->b);
+});
+
+it('ends every connection of a person support gives an address again, and nobody else\'s', function (): void {
+    $other = mcpHeld(mcpStaff(), MCP_SITE_A);
+    $this->user->fresh()->forceFill(['email' => User::unreachableEmail(), 'email_verified_at' => null])->save();
+    mcpWorks($this->a);
+
+    test()->artisan('account:give-address', [
+        'account' => $this->user->ulid, 'email' => 'again@example.test', '--by' => 'Support desk', '--reason' => 'checked on the phone', '--yes' => true,
+    ])->assertSuccessful()->run();
+
+    expect($this->user->fresh()->email)->toBe('again@example.test');
+    mcpEnded($this->a);
+    mcpEnded($this->b);
+    mcpWorks($other);
 });
 
 it('lets a person connect again after the password changed, with an application that registers anew', function (): void {
@@ -347,7 +468,7 @@ it('stops one connection from the command line, after asking', function (): void
 
 it('stops every connection of one person on that website only', function (): void {
     $second = mcpHeld($this->user, MCP_SITE_A);
-    $other = mcpHeld(mcpStaff(1), MCP_SITE_A);
+    $other = mcpHeld(mcpStaff(), MCP_SITE_A);
 
     $this->artisan('mcp:revoke', ['site' => 'a.test', '--user' => $this->user->email, '--force' => true])
         ->expectsOutputToContain('Đã thu hồi 2 kết nối của '.$this->user->email.'.')->assertSuccessful();

@@ -232,7 +232,30 @@ class User extends Authenticatable implements HasLocalePreference, MustVerifyEma
      */
     public function routeNotificationForMail(): ?string
     {
-        return str_ends_with($this->email, self::UNREACHABLE) ? null : $this->email;
+        return $this->hasNoAddress() ? null : $this->email;
+    }
+
+    /** Whether the account was left without an address of its own (unreachableEmail()). */
+    public function hasNoAddress(): bool
+    {
+        return self::isUnreachable($this->email);
+    }
+
+    /** Whether $email is an address no mail can reach, as unreachableEmail() makes. */
+    public static function isUnreachable(string $email): bool
+    {
+        return str_ends_with(Str::lower($email), self::UNREACHABLE);
+    }
+
+    /**
+     * The accounts left without an address of their own.
+     *
+     * @param  Builder<User>  $query
+     * @return Builder<User>
+     */
+    public function scopeWithoutAddress(Builder $query): Builder
+    {
+        return $query->where('email', 'like', '%'.self::UNREACHABLE);
     }
 
     /**

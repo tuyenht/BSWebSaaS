@@ -73,7 +73,7 @@ function mcpAppOn(User $user, bool $on): void
 it('stands in another language after a pick, with the same request still to be answered', function (string $code): void {
     $client = mcpRegistered();
     $url = mcpConsentUrl($client, ['state' => ' a b+&=%2F#', 'scope' => 'mcp:redirects mcp:read']);
-    $screen = $this->actingAs(mcpStaff(1))->get($url)->assertOk()->assertSee('aria-current="true"', false);
+    $screen = $this->actingAs(mcpStaff())->get($url)->assertOk()->assertSee('aria-current="true"', false);
 
     $to = mcpPickLanguage($screen, $code);
     expect($to)->toBe($url);
@@ -100,31 +100,31 @@ it('keeps a request refused through every language', function (Closure $spoil, s
 })->with([
     // the browser's address with each name kept once and put in order would be a whole request
     'a name given twice' => [function ($test): string {
-        $test->actingAs(mcpStaff(1));
+        $test->actingAs(mcpStaff());
 
         return mcpConsentUrl(mcpRegistered()).'&state=state-2';
     }, 'expired', 400],
     'a stopped connection' => [function ($test): string {
         $client = mcpRegistered();
-        mcpCode(mcpStaff(1), $client);
+        mcpCode(mcpStaff(), $client);
         app(Tenancy::class)->enter(1, fn () => DB::table('mcp_grants')->update(['revoked_at' => now()]));
         DB::connection('pgsql_admin')->table('oauth_auth_codes')->delete();
 
         return mcpConsentUrl($client);
     }, 'expired', 400],
     'a closed website' => [function ($test): string {
-        $test->actingAs(mcpStaff(1));
+        $test->actingAs(mcpStaff());
         DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'suspended']);
 
         return mcpConsentUrl(mcpRegistered());
     }, 'closed', 400],
-    'not a member' => [function ($test): string {
-        $test->actingAs(mcpStaff(2));
+    'may not manage websites' => [function ($test): string {
+        $test->actingAs(mcpStaff('support'));
 
         return mcpConsentUrl(mcpRegistered());
     }, 'not_member', 403],
     'outside the network' => [function ($test): string {
-        $test->withServerVariables(['REMOTE_ADDR' => '198.51.100.8'])->actingAs(mcpStaff(1));
+        $test->withServerVariables(['REMOTE_ADDR' => '198.51.100.8'])->actingAs(mcpStaff());
         mcpAdminOnlyFrom(['203.0.113.0/24']);
 
         return mcpConsentUrl(mcpRegistered());
@@ -132,7 +132,7 @@ it('keeps a request refused through every language', function (Closure $spoil, s
 ]);
 
 it('does not give a used key a second screen in another language', function (): void {
-    $key = mcpKeyOn($this->actingAs(mcpStaff(1))->get(mcpConsentUrl(mcpRegistered())));
+    $key = mcpKeyOn($this->actingAs(mcpStaff())->get(mcpConsentUrl(mcpRegistered())));
     mcpDecide($key, 'deny')->assertOk();
     $used = mcpDecide($key);
     mcpStopped($used, 'expired', 400);
@@ -144,7 +144,7 @@ it('does not give a used key a second screen in another language', function (): 
 });
 
 it('carries no request on from a choice that ended as used up', function (): void {
-    $user = mcpStaff(1);
+    $user = mcpStaff();
     $key = mcpKeyOn($this->actingAs($user)->get(mcpConsentUrl(mcpRegistered())));
     mcpNewPassword($user);
     $stop = mcpDecide($key);
@@ -154,7 +154,7 @@ it('carries no request on from a choice that ended as used up', function (): voi
 });
 
 it('says why again in another language when the choice itself was refused', function (): void {
-    $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.8'])->actingAs(mcpStaff(1));
+    $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.8'])->actingAs(mcpStaff());
     $key = mcpKeyOn($this->get(mcpConsentUrl(mcpRegistered(), ['state' => 'a b+&=', 'scope' => 'mcp:read'])));
     mcpAdminOnlyFrom(['203.0.113.0/24']);
     $refused = mcpDecide($key);
@@ -171,7 +171,7 @@ it('says why again in another language when the choice itself was refused', func
 it('keeps the request whole in another language after a choice that could not be saved', function (): void {
     Exceptions::fake();
     $client = mcpRegistered();
-    $key = mcpKeyOn($this->actingAs(mcpStaff(1))->get(mcpConsentUrl($client, ['state' => ' a b+&=', 'scope' => 'mcp:read'])));
+    $key = mcpKeyOn($this->actingAs(mcpStaff())->get(mcpConsentUrl($client, ['state' => ' a b+&=', 'scope' => 'mcp:read'])));
     AuditLog::creating(static fn (AuditLog $line) => str_starts_with($line->action, 'mcp.') ? throw new RuntimeException('no log') : null);
     $failed = mcpDecide($key)->assertStatus(500);
     AuditLog::flushEventListeners();
@@ -183,14 +183,14 @@ it('keeps the request whole in another language after a choice that could not be
 });
 
 it('offers no other language once the browser is on its way back to the application', function (string $decision): void {
-    $done = mcpDecide(mcpKeyOn($this->actingAs(mcpStaff(1))->get(mcpConsentUrl(mcpRegistered()))), $decision)->assertOk();
+    $done = mcpDecide(mcpKeyOn($this->actingAs(mcpStaff())->get(mcpConsentUrl(mcpRegistered()))), $decision)->assertOk();
 
     expect(mcpLanguageLink($done, 'en'))->toBe('')->and(mcpNext($done))->not->toBe('');
     $done->assertSee('auth-fs-btn', false);
 })->with(['allow', 'deny']);
 
 it('leads from the language switch to the consent screen and nowhere else', function (string $query, string $to): void {
-    $this->actingAs(mcpStaff(1))->get(mcpUrl('/locale').'?set=en&'.$query)->assertRedirect(mcpUrl('/mcp/oauth/authorize').$to);
+    $this->actingAs(mcpStaff())->get(mcpUrl('/locale').'?set=en&'.$query)->assertRedirect(mcpUrl('/mcp/oauth/authorize').$to);
 })->with([
     'another website' => ['consent=https%3A%2F%2Fevil.test', '?https://evil.test'],
     'a line break' => ['consent=a%0D%0ALocation%3A%20x', ''],
@@ -199,7 +199,7 @@ it('leads from the language switch to the consent screen and nowhere else', func
 ]);
 
 it('takes the focus only after a choice', function (): void {
-    $user = mcpStaff(1);
+    $user = mcpStaff();
     $screen = $this->actingAs($user)->get(mcpConsentUrl(mcpRegistered()))->assertDontSee('autofocus')->assertDontSee('button.focus(', false);
     $used = mcpKeyOn($screen);
     mcpDecide($used)->assertSee('button.focus(', false);
@@ -211,7 +211,7 @@ it('takes the focus only after a choice', function (): void {
 });
 
 it('explains how to turn the authenticator app on and keeps the request in this tab', function (): void {
-    $user = mcpStaff(1);
+    $user = mcpStaff();
     mcpAppOn($user, false);
     $client = mcpRegistered();
     $url = mcpConsentUrl($client, ['state' => ' a b+&=', 'scope' => 'mcp:read']);
@@ -237,7 +237,7 @@ it('explains how to turn the authenticator app on and keeps the request in this 
 });
 
 it('still takes no choice while the authenticator app is off', function (): void {
-    $user = mcpStaff(1);
+    $user = mcpStaff();
     $client = mcpRegistered();
     $key = mcpKeyOn($this->actingAs($user)->get(mcpConsentUrl($client))->assertOk());
     mcpAppOn($user, false);
@@ -267,7 +267,7 @@ it('asks for the authenticator app without a word about the website or the appli
 });
 
 it('turns a request that was never whole away after the authenticator app is on', function (): void {
-    $user = mcpStaff(1);
+    $user = mcpStaff();
     mcpAppOn($user, false);
     $asks = $this->actingAs($user)->get(mcpConsentUrl(mcpRegistered()).'&state=state-2');
     mcpAsksForApp($asks, notYet: false);
@@ -285,7 +285,7 @@ it('shows the way to the authenticator app to platform staff only', function ():
 });
 
 it('writes every state in the four languages', function (string $code): void {
-    $user = mcpStaff(1, 2);
+    $user = mcpStaff();
     $client = mcpRegistered();
     mcpCode($user, $client);
     $new = mcpRegistered();
@@ -301,7 +301,7 @@ it('writes every state in the four languages', function (string $code): void {
     $screens['outside_network'] = $this->get(mcpConsentUrl($new));
     mcpAppOn($user, false);
     $screens['authenticator'] = $this->get(mcpConsentUrl($new).'&again=1');
-    $screens['not_member'] = $this->actingAs(mcpStaff(2))->get(mcpConsentUrl($new));
+    $screens['not_member'] = $this->actingAs(mcpStaff('support'))->get(mcpConsentUrl($new));
 
     foreach ($screens as $name => $screen) {
         $words = in_array($name, ['consent', 'authenticator'], true) ? 'mcp.'.$name : 'mcp.stop.'.$name;
