@@ -12,9 +12,11 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\PlatformStaffRoster;
 use App\Modules\Tenancy\Context\Tenancy;
 use Dom\HTMLDocument;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Contracts\Notifications\Dispatcher;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
@@ -209,6 +211,23 @@ it('invites, mails after the invitation is saved, and shows everyone again', fun
     expect(PlatformInvitation::query()->sole()->role)->toBe('billing');
     Notification::assertSentOnDemandTimes(PlatformStaffInvitationNotification::class, 1);
 });
+
+it('ends the session, and sends nothing, when the account got another password while the invitation was sent', function (Closure $sends): void {
+    $invitation = staffScreenInvite('cho@example.test');
+    $invitation->forceFill(['sent_at' => now()->subHour()])->save();
+    $screen = staffScreen();
+    $came = justBeforeMemberLock(fn () => DB::table('users')->where('id', $this->ha->id)->update(['password' => Hash::make('mat-khau-khac-13579')]));
+
+    expect(fn () => $sends($screen, $invitation))->toThrow(AuthenticationException::class);
+
+    expect($came())->toBeTrue()
+        ->and(PlatformInvitation::query()->pluck('email')->all())->toBe(['cho@example.test'])
+        ->and($invitation->fresh()->sent_at->equalTo(now()->subHour()))->toBeTrue();
+    Notification::assertNothingSent();
+})->with([
+    'a new one' => [fn (Testable $screen) => $screen->call('openInvite')->set('inviteEmail', 'moi@example.test')->set('inviteRole', 'billing')->call('sendInvite')],
+    'one mailed again' => [fn (Testable $screen, PlatformInvitation $invitation) => $screen->call('resend', $invitation->ulid)],
+]);
 
 it('says what is wrong with an address at its field and sends nothing', function (string $email, string $error): void {
     staffScreenInvite('cho@example.test');

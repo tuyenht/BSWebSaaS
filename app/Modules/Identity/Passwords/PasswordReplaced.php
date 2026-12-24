@@ -6,5 +6,5 @@ namespace App\Modules\Identity\Passwords;
 
 use RuntimeException;
 
-/** The account no longer has the password a step was checked against (User::lockUnderSamePassword()): nothing was written. */
+/** The account no longer has the password a step was checked against (User::lockUnderSamePassword(), shareUnderSamePassword()): nothing was written. */
 final class PasswordReplaced extends RuntimeException {}

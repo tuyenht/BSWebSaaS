@@ -914,7 +914,7 @@ function justBeforeMemberLock(Closure $work): Closure
 {
     $done = false;
     DB::connection('pgsql')->beforeExecuting(function (string $sql) use ($work, &$done): void {
-        if ($done || preg_match('/ from "users" where .* for update$/', $sql) !== 1) {
+        if ($done || preg_match('/ from "users" where .* for (?:update|share)$/', $sql) !== 1) {
             return;
         }
         $done = true;

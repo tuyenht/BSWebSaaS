@@ -9,6 +9,7 @@ use App\Modules\Admin\Support\Staff\PlatformStaffDirectory;
 use App\Modules\Admin\Support\Staff\PlatformStaffInvitationMail;
 use App\Modules\Admin\Support\Staff\PlatformStaffWords;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passwords\PasswordReplaced;
 use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Rbac\Actions\AcceptPlatformInvitation;
 use App\Modules\Rbac\Actions\InvitePlatformStaff;
@@ -22,6 +23,7 @@ use App\Modules\Rbac\Support\PlatformStaffRoster;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteTime;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
@@ -199,6 +201,8 @@ final class Index extends Component
             $this->addError('inviteRole', __('staff.lock_above'));
 
             return;
+        } catch (PasswordReplaced) {
+            throw new AuthenticationException;   // what the next request of this session is told
         } catch (PlatformStaffRejectedException $e) {
             $this->addError($e->reason === 'unknown_role' ? 'inviteRole' : 'inviteEmail', PlatformStaffWords::refused($e->reason));
 
@@ -487,6 +491,8 @@ final class Index extends Component
             return true;
         } catch (AuthorizationException) {
             $this->notify(__('staff.lock_above'), 'error');
+        } catch (PasswordReplaced) {
+            throw new AuthenticationException;   // what the next request of this session is told
         } catch (PlatformStaffRejectedException $e) {
             $this->notify($e->reason === 'changed_meanwhile' ? __($changed) : PlatformStaffWords::refused($e->reason), 'error');
         }

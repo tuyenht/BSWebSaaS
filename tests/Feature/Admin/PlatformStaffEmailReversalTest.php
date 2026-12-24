@@ -6,7 +6,9 @@ use App\Modules\Admin\Support\SupportSessions;
 use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passwords\PasswordReplaced;
 use App\Modules\Rbac\Actions\AcceptPlatformInvitation;
+use App\Modules\Rbac\Actions\InvitePlatformStaff;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Exceptions\PlatformStaffRejectedException;
 use App\Modules\Rbac\Models\PlatformInvitation;
@@ -368,3 +370,75 @@ it('leaves an account support gives an address again with its older invitations 
     expect(pserOpenInvitations())->toBe(['older@example.test'])
         ->and(AuditLog::query()->where('action', 'platform.staff.invitation_revoked')->count())->toBe(1);
 });
+
+it('sends no invitation to the staff for a session whose account is taken back at that very moment', function (Closure $sends): void {
+    $staff = pserPerson('super_admin', 10);
+    $token = (string) pserMove($staff, pserAddress());
+    // sent before the line, so taking the account back leaves it open
+    $older = pserInvite($staff, 'older@example.test', now()->subHours(EmailChangeReversals::LOOKBACK_HOURS + 1));
+    $sentAt = $older->fresh()->sent_at;
+    $came = justBeforeMemberLock(fn () => app(EmailChangeReversals::class)->use($token));
+
+    expect(fn () => $sends($staff->fresh(), $older))->toThrow(PasswordReplaced::class);
+
+    expect($came())->toBeTrue()
+        ->and(AuditLog::query()->where('action', 'identity.email.reversed')->count())->toBe(1)
+        ->and(pserOpenInvitations())->toBe(['older@example.test'])
+        ->and($older->fresh()->sent_at->equalTo($sentAt))->toBeTrue()
+        ->and(AuditLog::query()->whereIn('action', [InvitePlatformStaff::INVITED, InvitePlatformStaff::RESENT])->exists())->toBeFalse();
+})->with([
+    'a new one' => [fn (User $staff) => app(InvitePlatformStaff::class)->handle($staff, 'moi@example.test', 'support')],
+    'one mailed again' => [fn (User $staff, PlatformInvitation $older) => app(InvitePlatformStaff::class)->resend($staff, $older->ulid)],
+]);
+
+it('waits for an invitation the account is sending at that moment, then withdraws it', function (): void {
+    $staff = pserPerson('super_admin', 10);
+    $token = (string) pserMove($staff, pserAddress());
+    $default = DB::getDefaultConnection();
+    $sending = DB::connection('pgsql_admin');
+    $waitedIn = null;
+
+    // PHP runs one statement at a time: the invitation stays open on a second connection meanwhile
+    $sending->beginTransaction();
+    try {
+        DB::setDefaultConnection('pgsql_admin');
+        app(InvitePlatformStaff::class)->handle(User::query()->findOrFail($staff->id), 'moi@example.test', 'support');
+        DB::setDefaultConnection($default);
+        try {
+            DB::transaction(function () use ($token): void {
+                DB::statement("set local lock_timeout = '300ms'");
+                app(EmailChangeReversals::class)->use($token);
+            });
+        } catch (QueryException $e) {
+            $waitedIn = [$e->getCode(), preg_match('/^select \* from "users" where .* for update$/', $e->getSql())];
+        }
+        $sending->commit();
+    } finally {
+        DB::setDefaultConnection($default);
+        $sending->transactionLevel() > 0 && $sending->rollBack();
+    }
+
+    // it waited in its first lock, holding nothing the invitation could still need
+    expect($waitedIn)->toBe(['55P03', 1])
+        ->and(pserOpenInvitations())->toBe(['moi@example.test'])
+        ->and(app(EmailChangeReversals::class)->use($token)?->outcome)->toBe(EmailReversalOutcome::Restored)
+        ->and(pserOpenInvitations())->toBe([]);
+});
+
+it('locks the sender before the invitation, as taking an account back does', function (Closure $sends): void {
+    $staff = pserPerson('super_admin', 10);
+    $older = pserInvite($staff, 'older@example.test', now()->subHour());
+    $locks = [];
+    DB::listen(function ($query) use (&$locks): void {
+        if (preg_match('/ from "(users|platform_invitations)" where .* for (update|share)$/', $query->sql, $found) === 1) {
+            $locks[] = $found[1].' '.$found[2];
+        }
+    });
+
+    $sends($staff, $older);
+
+    expect($locks)->toBe(['users share', 'platform_invitations update']);
+})->with([
+    'a new one' => [fn (User $staff) => app(InvitePlatformStaff::class)->handle($staff, 'moi@example.test', 'support')],
+    'one mailed again' => [fn (User $staff, PlatformInvitation $older) => app(InvitePlatformStaff::class)->resend($staff, $older->ulid)],
+]);
