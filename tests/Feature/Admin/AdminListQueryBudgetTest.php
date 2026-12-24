@@ -199,7 +199,7 @@ it('keeps the catalog list flat for a member who manages products, with every ro
     // the status menu, the labels, the Trash, the quick edits and the Xem button are decided from the rows already loaded: twice the products adds no query
     // (the search adds one statement, its word counts, to the list without it)
     // +1: the top bar's bell reads the unread count (one bounded query on every admin page).
-    expect($more)->toBe($count)->and($count)->toBe(19); // +1: the account menu's security reminder (one passkey lookup on this address)
+    expect($more)->toBe($count)->and($count)->toBe(20); // +1: who else has these products open, asked for whoever may change them · +1: the account menu's security reminder (one passkey lookup on this address)
 });
 
 it('keeps the catalog list flat with every filter on and a second page, whatever the number of rows and categories', function (): void {
@@ -317,14 +317,14 @@ it('keeps the catalog list flat with every cell and column drawn, on a second pa
 
     // twice the rows: not one more query, and the page still shows 10 rows
     // +1: the top bar's bell reads the unread count (one bounded query on every admin page).
-    expect($shown)->toBe(10)->and($more)->toBe($count)->and($count)->toBe(18); // +1: the account menu's security reminder (one passkey lookup on this address)
+    expect($shown)->toBe(10)->and($more)->toBe($count)->and($count)->toBe(19); // +1: who else has these products open, asked for whoever may change them · +1: the account menu's security reminder (one passkey lookup on this address)
 
     // past the cap the value counts are skipped and the page costs exactly one statement less
     config(['admin.catalog_list_cap' => 20]);
     $this->actingAs($viewer)->get($url)->assertOk();
     $past = countQueries(fn () => $this->actingAs($viewer)->get($url)->assertOk());
     // +1: the top bar's bell reads the unread count (one bounded query on every admin page).
-    expect($past)->toBe(17); // +1: the account menu's security reminder (one passkey lookup on this address)
+    expect($past)->toBe(18); // +1: the account menu's security reminder (one passkey lookup on this address); +1: who else is editing the products shown, read once for the page
 });
 
 it('reads the category chain of a full-path address in a fixed number of queries, with a three-level tree, whatever the number of rows', function (): void {
@@ -374,7 +374,7 @@ it('reads the category chain of a full-path address in a fixed number of queries
 
     // the chain adds two queries per level above the main category (the parents, then their names): two levels, four queries, for the whole page
     // +1: the top bar's bell reads the unread count (one bounded query on every admin page).
-    expect($shown)->toBe(10)->and($more)->toBe($count)->and($count)->toBe(21); // +1: the account menu's security reminder (one passkey lookup on this address)
+    expect($shown)->toBe(10)->and($more)->toBe($count)->and($count)->toBe(22); // +1: who else has these products open, asked for whoever may change them · +1: the account menu's security reminder (one passkey lookup on this address)
 });
 
 it('pages the Trash of products by cursor on the deletion time, forward and back, meeting each row once', function (): void {
