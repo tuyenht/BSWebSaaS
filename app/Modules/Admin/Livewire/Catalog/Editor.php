@@ -148,6 +148,9 @@ final class Editor extends Component
     /** The text fields a draft saving itself leaves as typed (see commit()). */
     private const array AS_TYPED = ['name', 'slug', 'summary', 'price', 'salePrice', 'stock', 'seoTitle', 'seoDescription', 'sku'];
 
+    /** What a save sets to the values just stored: a refused one, whose writes are gone, puts them back (commit()). */
+    private const array SET_BY_SAVE = ['stock', 'expiresAt', 'featured', 'bestseller', 'saleStartsAt', 'saleEndsAt', 'storedPrint'];
+
     /** The fields counted as changes, in the order the form shows them. */
     public const array TRACKED = ['name', 'slug', 'summary', 'imageMediaIds', 'price', 'stock', 'salePrice', 'saleStartsAt', 'saleEndsAt', 'description', 'seoTitle', 'seoDescription', 'categoryIds', 'sku', 'featured', 'bestseller', 'expiresAt', 'videos'];
 
@@ -223,6 +226,10 @@ final class Editor extends Component
      */
     #[Locked]
     public array $undoTyped = [];
+
+    /** The message that offers them back: it stays until closed, and comes back after another message took its place. */
+    #[Locked]
+    public string $takenMsg = '';
 
     /** The guide is printed with the first draw only (the browser keeps it; later round trips skip it). */
     private bool $guideDue = false;
@@ -702,6 +709,7 @@ final class Editor extends Component
         $this->canEdit = Gate::allows('update', $back);
         $this->mayTrash = $this->canEdit && $this->mayDelete($back);
         $this->readLangBar($back);
+        $this->offerTyped();
         if ($said) {
             $this->dispatch('bs-toast', text: Cast::string(__($asDraft ? 'catalog.ed.toast_restored' : 'catalog.toast_undone')));
         }
@@ -734,12 +742,24 @@ final class Editor extends Component
 
     private function clearToast(): void
     {
+        if ($this->undo === 'taken') {
+            $this->undoTyped = [];
+            $this->takenMsg = '';
+        }
         $this->toastMsg = '';
         $this->undo = null;
         $this->undoImage = null;
         $this->undoVideo = null;
         $this->undoExpiry = '';
-        $this->undoTyped = [];
+        $this->offerTyped();
+    }
+
+    /** What «Lấy bản mới» replaced is offered again once no other message stands in its place. */
+    private function offerTyped(): void
+    {
+        if ($this->undoTyped !== [] && $this->screen === 'form') {
+            $this->say($this->takenMsg, 'taken');
+        }
     }
 
     /**
@@ -753,7 +773,6 @@ final class Editor extends Component
         $this->undo = $undo;
         $this->undoImage = $image;
         $this->undoVideo = $video;
-        $this->undoTyped = [];
     }
 
     /**
@@ -1397,7 +1416,7 @@ final class Editor extends Component
 
     /**
      * «Lấy bản mới»: the form takes the version just saved. This editor keeps no copy on the device, so
-     * the message carries «Hoàn tác» while something was changed here.
+     * the message carries «Hoàn tác» when something was changed here, and stays until it is closed.
      */
     public function takeNewer(): void
     {
@@ -1415,10 +1434,11 @@ final class Editor extends Component
 
         $this->resetChanges();
         $this->dispatch('admin-editor-set-html', target: 'description', html: $this->description);
-        $this->say(Cast::string($name !== null
-            ? __('catalog.ed.stale_taken', ['name' => $name])
-            : __('catalog.ed.stale_taken_anon')), $typed !== [] ? 'taken' : null);
-        $this->undoTyped = $typed;
+        $said = Cast::string($name !== null ? __('catalog.ed.stale_taken', ['name' => $name]) : __('catalog.ed.stale_taken_anon'));
+        // what an earlier newer version replaced, still offered, stays with it
+        $this->undoTyped = $typed + $this->undoTyped;
+        $this->takenMsg = $this->undoTyped !== [] ? $said : '';
+        $this->say($said, $this->undoTyped !== [] ? 'taken' : null);
     }
 
     /**
@@ -2125,10 +2145,13 @@ final class Editor extends Component
         // exactly as typed: a space at the end of a word or a new line must not vanish under the
         // cursor, and a blank address keeps following the name until a button save fixes it.
         $typed = $quiet ? array_intersect_key(get_object_vars($this), array_flip(self::AS_TYPED)) : [];
+        $before = array_intersect_key(get_object_vars($this), array_flip(self::SET_BY_SAVE));
 
         try {
             $product = DB::transaction(fn (): ?Product => $this->persist($quiet));
         } catch (ExpiredContentException|LangDraftChanged|RouteConflictException|UniqueConstraintViolationException|ValidationException $e) {
+            // nothing was kept: a value shown as stored would be taken for one the member changed
+            $this->fill($before);
             if ($wasNew) {
                 // Rolled back: the form is still a create form.
                 $this->ulid = null;
@@ -2932,13 +2955,15 @@ final class Editor extends Component
         ];
         $say = $this->staleWords(array_flip($names), $mine, $theirs);
         $empty = Cast::string(__('entries.ed.stale_empty'));
+        // a stock of 0 is a number, not «(trống)»
+        $shown = static fn (string $name, mixed $value): string => ($text = $say($name, $value)) !== '' ? $text : $empty;
         $rows = [];
         foreach ($labels as $name => $label) {
             if (in_array($name, $names, true)) {
                 $rows[] = [
                     'label' => Cast::string(__($label)),
-                    'mine' => $say($name, $mine[$name] ?? null) ?: $empty,
-                    'theirs' => $say($name, $theirs[$name] ?? null) ?: $empty,
+                    'mine' => $shown($name, $mine[$name] ?? null),
+                    'theirs' => $shown($name, $theirs[$name] ?? null),
                 ];
             }
         }

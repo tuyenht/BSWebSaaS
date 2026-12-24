@@ -232,6 +232,57 @@ it('asks before writing a stock changed here over one an order lowered meanwhile
     });
 });
 
+it('shows a stock of 0 as 0, and no stock as empty', function (?int $stored, string $typed, string $mine, string $theirs): void {
+    [, $b] = pssMembers();
+
+    app(Tenancy::class)->enter(1, function () use ($b, $stored, $typed, $mine, $theirs): void {
+        $product = pssProduct();
+        $editor = pssOpen($b, $product)->set('stock', $typed);
+        DB::table('products')->where('id', $product->id)->update(['stock' => $stored]);
+
+        $editor->call('save')->assertHasNoErrors();
+        expect($editor->get('stale')['rows'] ?? null)->toBe([['label' => __('catalog.ed.stock_label'), 'mine' => $mine, 'theirs' => $theirs]]);
+        $editor->call('keepMine')->assertHasNoErrors()->assertSet('stale', null);
+        expect($product->fresh()->stock)->toBe($typed === '' ? null : (int) $typed);
+    });
+})->with([
+    'sold out meanwhile' => [0, '20', '20', '0'],
+    'sold out here' => [3, '0', '0', '3'],
+    'no longer counted meanwhile' => [null, '20', '20', fn () => __('entries.ed.stale_empty')],
+    'no longer counted here' => [0, '', fn () => __('entries.ed.stale_empty'), '0'],
+]);
+
+it('leaves the stock alone when the same number is typed again', function (): void {
+    [, $b] = pssMembers();
+
+    app(Tenancy::class)->enter(1, function () use ($b): void {
+        $product = pssProduct();
+        $mine = pssOpen($b, $product)->set('stock', '9')->set('stock', '5');
+        pssOrder($product, 2);
+
+        $mine->call('save')->assertHasNoErrors()->assertSet('stale', null)->assertSet('stock', '3');
+        expect($product->fresh()->stock)->toBe(3);
+    });
+});
+
+it('does not take a stock read by a refused save for one the member changed', function (): void {
+    [, $b] = pssMembers();
+
+    app(Tenancy::class)->enter(1, function () use ($b): void {
+        $product = pssProduct('archived');
+        $product->forceFill(['expires_at' => now()->subHour()])->save();
+        $mine = pssOpen($b, $product);
+        pssOrder($product, 2);
+
+        $mine->call('publish')->assertSet('status', 'archived')->assertSet('stock', '5');
+        expect($product->fresh()->status)->toBe('archived');
+
+        pssOrder($product, 1);
+        $mine->set('expiresAt', '')->call('publish')->assertHasNoErrors()->assertSet('stale', null)->assertSet('stock', '2');
+        expect($product->fresh()->stock)->toBe(2)->and($product->fresh()->status)->toBe('published');
+    });
+});
+
 it('raises no question for a write that changes nothing a save writes', function (Closure $write): void {
     [, $b] = pssMembers();
 
@@ -340,6 +391,34 @@ it('takes the newer version on «Lấy bản mới», and «Hoàn tác» brings 
         expect($product->fresh()->translationFor('vi')->name)->toBe('Đồ gá hàn khung')
             ->and($product->fresh()->price)->toBe(900000)
             ->and($product->fresh()->stock)->toBe(4);
+    });
+});
+
+it('keeps offering what «Lấy bản mới» replaced, also after another message, until it is closed', function (): void {
+    [$a, $b] = pssMembers();
+
+    app(Tenancy::class)->enter(1, function () use ($a, $b): void {
+        $product = pssProduct();
+        $mine = pssOpen($b, $product);
+        pssOpen($a, $product)->set('price', '900.000')->call('save')->assertHasNoErrors();
+        $this->actingAs($b);
+        $said = __('catalog.ed.stale_taken', ['name' => 'Minh Trí']);
+        $mine->set('name', 'Đồ gá hàn khung')->set('expiresAt', now()->addWeek()->format('Y-m-d\\TH:i'))->call('save')->call('takeNewer')
+            ->assertSet('toastMsg', $said)->assertSet('undo', 'taken');
+        // no timer: it holds the only copy of what was typed
+        expect($mine->html())->toContain('undoLast')->not->toContain('this.arm(');
+
+        // another message takes its place, then gives it back
+        $mine->call('trash')->assertSet('undo', 'trash')->call('undoLast')
+            ->assertSet('screen', 'form')->assertSet('toastMsg', $said)->assertSet('undo', 'taken');
+        $mine->call('undoLast')->assertSet('name', 'Đồ gá hàn khung')->assertSet('price', '900.000')
+            ->assertSet('undoTyped', [])->assertSet('toastMsg', '');
+
+        // closed: gone
+        pssOpen($a, $product)->set('price', '800.000')->call('save')->assertHasNoErrors();
+        $this->actingAs($b);
+        $mine->call('save')->call('takeNewer')->assertSet('undo', 'taken')->call('closeToast', $mine->get('toastSeq'))
+            ->assertSet('undoTyped', [])->assertSet('toastMsg', '');
     });
 });
 
