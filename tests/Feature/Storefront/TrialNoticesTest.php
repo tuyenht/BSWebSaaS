@@ -7,9 +7,12 @@ use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Storefront\EdgeCache\PageEndTime;
 use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
 use App\Modules\Tenancy\Actions\SetSitePlan;
+use App\Modules\Tenancy\Context\ResolvedHost;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Theme\Chrome\TrialNotices;
 use Carbon\CarbonImmutable;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -124,6 +127,68 @@ describe('the footer line', function (): void {
 
         expect(tnGet($this)->getContent())->toContain('<span class="sf-trl__name">Nền Tảng Thử</span>')->not->toContain('sf-trl__link');
     })->with(['', null, 'javascript:alert(1)']);
+
+    it('links to the platform’s page that reports this very website, in the page’s language', function (): void {
+        tnOn(tnPlan(true));
+
+        $html = (string) tnGet($this)->assertOk()->getContent();
+        expect($html)->toContain('Báo lạm dụng')
+            ->and(preg_match('/<a class="sf-trl__report" href="([^"]+)" rel="nofollow">/', $html, $match))->toBe(1)
+            ->and(html_entity_decode($match[1]))->toBe('https://signup.test/bao-lam-dung?website=a.test&lang=vi');
+
+        tnNewRequest();
+        $this->get(html_entity_decode($match[1]))->assertOk()->assertSee('<b>a.test</b>', false);
+    });
+
+    it('names the website by its primary address when the page is drawn off that address', function (): void {
+        tnOn(tnPlan(true));
+        app(Tenancy::class)->enter(1, function (): void {
+            app()->instance('request', Request::create('https://b.test/'));
+
+            expect(app(TrialNotices::class)->forPage()['line']['report'] ?? null)
+                ->toBe('https://signup.test/bao-lam-dung?website=a.test&lang='.app()->getLocale());
+        });
+    });
+
+    it('takes that address from the request when the page is drawn on it', function (): void {
+        tnOn(tnPlan(true));
+        app(Tenancy::class)->enter(1, function (): void {
+            $request = Request::create('https://www.a.test/');
+            $request->attributes->set(ResolvedHost::class, new ResolvedHost(1, false, true, 'www.a.test'));
+            app()->instance('request', $request);
+
+            expect(app(TrialNotices::class)->forPage()['line']['report'] ?? null)->toContain('website=www.a.test&');
+        });
+    });
+
+    it('keeps the report link while sign-up is closed, as the page it leads to stays open', function (): void {
+        tnOn(tnPlan(true));
+        config(['signup.enabled' => false]);
+
+        expect(preg_match('/<a class="sf-trl__report" href="([^"]+)"/', (string) tnGet($this)->getContent(), $match))->toBe(1);
+        tnNewRequest();
+        $this->get(html_entity_decode($match[1]))->assertOk();
+    });
+
+    it('has no report link when there is no sign-up host', function (): void {
+        tnOn(tnPlan(true));
+        config(['tenancy.signup_host' => null]);
+
+        expect(tnGet($this)->getContent())->toContain('class="sf-trl"')->not->toContain('sf-trl__report');
+    });
+
+    it('has the report link in production only when the bot check of its page has both keys', function (string $site, string $secret, bool $linked): void {
+        tnOn(tnPlan(true));
+        config(['services.turnstile.site_key' => $site, 'services.turnstile.secret_key' => $secret]);
+        app()->detectEnvironment(fn (): string => 'production');
+        try {
+            $line = app(Tenancy::class)->enter(1, fn (): ?array => app(TrialNotices::class)->forPage()['line']);
+        } finally {
+            app()->detectEnvironment(fn (): string => 'testing');
+        }
+
+        expect($line['name'] ?? null)->toBe('Nền Tảng Thử')->and(($line['report'] ?? null) !== null)->toBe($linked);
+    })->with([['site', 'secret', true], ['site', '', false], ['', 'secret', false], ['', '', false]]);
 
     it('is absent on a paid website', function (): void {
         tnOn(tnPlan(false));

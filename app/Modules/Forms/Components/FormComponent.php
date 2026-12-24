@@ -26,6 +26,18 @@ use App\Modules\Theme\Components\SectionProps;
  */
 final class FormComponent implements Component
 {
+    /** The form a block without a key shows. */
+    public const string DEFAULT_KEY = 'contact';
+
+    /** What the id of every form's block starts with. */
+    public const string ID_PREFIX = 'lf-';
+
+    /** The id a form's block prints (sections/form): the key reduced to [a-z0-9_]. */
+    public static function domId(string $key): string
+    {
+        return self::ID_PREFIX.trim((string) preg_replace('/[^a-z0-9]+/', '_', mb_strtolower($key)), '_');
+    }
+
     public function view(): string
     {
         return 'theme::sections.form';
@@ -37,7 +49,7 @@ final class FormComponent implements Component
     public function schema(): array
     {
         return [
-            'form_key' => ['type' => 'text', 'default' => 'contact', 'translate' => false],
+            'form_key' => ['type' => 'text', 'default' => self::DEFAULT_KEY, 'translate' => false],
             // The form's title on this page; empty means the form's own name.
             'heading' => ['type' => 'text'],
             // Optional, opt-in: a line under the heading, and a map that puts the form in a card beside it.
@@ -55,7 +67,7 @@ final class FormComponent implements Component
      */
     public function data(array $props): array
     {
-        $key = is_string($props['form_key'] ?? null) && $props['form_key'] !== '' ? $props['form_key'] : 'contact';
+        $key = is_string($props['form_key'] ?? null) && $props['form_key'] !== '' ? $props['form_key'] : self::DEFAULT_KEY;
 
         $form = Form::query()
             ->where('key', $key)

@@ -50,10 +50,14 @@ use App\Modules\Admin\Livewire\Settings\PlanUsageLog;
 use App\Modules\Admin\Livewire\Settings\Redirects as RedirectSettings;
 use App\Modules\Admin\Livewire\Users\Index as MembersIndex;
 use App\Modules\Admin\Livewire\WorkflowSettings;
+use App\Modules\Admin\Models\Ai\AiModelChannel;
+use App\Modules\Admin\Models\Ai\AiTaskRoute;
 use App\Modules\Admin\Support\Ai\AiAttempt;
+use App\Modules\Admin\Support\Ai\AiQuotaBook;
 use App\Modules\Admin\Support\Ai\AiUsageLedger;
 use App\Modules\Admin\Support\Ai\AiUsageLog;
 use App\Modules\Admin\Support\Ai\AiWordQuota;
+use App\Modules\Admin\Support\Ai\Console\AiConsoleAccess;
 use App\Modules\Admin\Support\Builder\BuilderClipboard;
 use App\Modules\Admin\Support\Mail\MailTemplateStore;
 use App\Modules\Admin\Support\PlatformPlans;
@@ -139,6 +143,7 @@ use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Theming\AiCrawlerCheck;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use Carbon\CarbonImmutable;
+use Database\Seeders\AiCatalogSeeder;
 use Database\Seeders\BillingCatalogSeeder;
 use Dom\HTMLDocument;
 use Illuminate\Database\QueryException;
@@ -381,6 +386,37 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
             file_put_contents($dir.'/editor-prose-empty.html', $empty);
         }
     }
+    // words typed on the page itself (board 27, .pb3-ie): one-line and several-line texts, a question, the same
+    // words twice in a list, cards the website fills by itself from one category, and words the theme says for
+    // a plan with no price, which an undrawn button's label repeats; the builder open, so its forms are drawn
+    // (scripts/admin/builder-check.mjs)
+    [$typeCategory, $typePost] = app(Tenancy::class)->enter(1, function () use ($owner): array {
+        $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
+        $category->translations()->create(['locale' => 'vi', 'name' => 'Tin xưởng', 'slug' => 'tin-xuong-go-chu']);
+        $post = Entry::query()->create(['type' => 'post', 'status' => 'published', 'author_id' => $owner->id, 'published_at' => now()->subDay()]);
+        $post->translations()->create(['locale' => 'vi', 'title' => 'Máy mới về xưởng', 'slug' => 'may-moi-ve-xuong-go-chu', 'status' => 'published', 'body' => ['blocks' => []]]);
+        $post->taxonomies()->attach($category->id, ['position' => 0, 'site_id' => 1]);
+
+        return [$category->fresh() ?? $category, $post];
+    });
+    $typeBlocks = [
+        ['type' => 'hero', 'props' => ['heading' => 'Gia công cơ khí chính xác', 'subheading' => 'Giao đúng hẹn', 'cta_label' => 'Nhận báo giá', 'cta_url' => '#a']],
+        ['type' => 'features', 'props' => ['heading' => 'Năng lực', 'items' => [
+            ['title' => 'Xem thêm', 'text' => "Phay CNC\nTiện CNC"], ['title' => 'Xem thêm', 'text' => 'Hàn TIG'],
+        ]]],
+        ['type' => 'faq', 'props' => ['heading' => 'Hỏi đáp', 'items' => [['q' => 'Bao lâu có báo giá?', 'a' => 'Trong ngày.']]]],
+        ['type' => 'entry_grid', 'props' => ['heading' => 'Bài mới', 'variant' => 'news-cards', 'taxonomy_key' => $typeCategory->ulid]],
+        ['type' => 'pricing', 'props' => ['heading' => 'Bảng giá', 'plans' => [
+            ['name' => 'Gói lẻ', 'cta_label' => (string) __('storefront.pricing_contact')], ['name' => 'Gói lô', 'price' => 500000, 'unit' => 'lô'],
+        ]]],
+    ];
+    $typed = app(Tenancy::class)->enter(1, function () use ($owner, $typeBlocks): Entry {
+        $entry = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $owner->id]);
+        $entry->translations()->create(['locale' => 'vi', 'title' => 'Gõ trên trang', 'slug' => 'go-tren-trang', 'status' => 'draft', 'body' => ['blocks' => $typeBlocks]]);
+
+        return $entry;
+    });
+
     // an «about us» page with the builder open, so the right panel's forms and the rows of «Bố cục» are drawn
     // as a member has them: a page band without a photo, figures drawn over it, texts, two lists, a call; the
     // website's contact buttons and phone bar are on, which the frame leaves out. builder-check measures both
@@ -407,6 +443,24 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         return $entry;
     });
     app('livewire')->flushState();
+    $typeHtml = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$typed->ulid.'/edit?builder=1')->assertOk()->getContent();
+    expect($typeHtml)->toContain('data-pb-forms="1"', 'data-pb-pop-source');
+    file_put_contents($dir.'/editor-type.html', $typeHtml);
+    app('livewire')->flushState();
+    $typeFrame = $this->actingAs($owner)->post('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$typed->ulid.'/builder-preview', [
+        'locale' => 'vi', 'title' => 'Gõ trên trang', 'blocks' => json_encode($typeBlocks, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'nonce' => str_repeat('0', 32),
+    ])->assertOk()->getContent();
+    expect($typeFrame)->toContain('data-pb-i="4"', 'Bao lâu có báo giá?')
+        // the list has a card to press
+        ->toMatch('/data-pb-i="3".*<li>.*Máy mới về xưởng.*data-pb-i="4"/s');
+    file_put_contents($dir.'/editor-builder-frame-'.$typed->ulid.'.html', $typeFrame);
+    // the post and its category are for these two screens only
+    app(Tenancy::class)->enter(1, function () use ($typeCategory, $typePost): void {
+        $typePost->taxonomies()->detach();
+        $typePost->forceDelete();
+        $typeCategory->delete();
+    });
+
     $aboutHtml = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$about->ulid.'/edit?builder=1')->assertOk()->getContent();
     expect($aboutHtml)->toContain('data-pb-pick="7"', 'id="pb-sel-7"', 'block-look__schemes');
     file_put_contents($dir.'/editor-builder-panel.html', $aboutHtml);
@@ -445,6 +499,18 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($picker)->not->toBeNull()
         ->and($html)->toContain('data-tpl-open');
     file_put_contents($dir.'/editor-templates.html', str_replace('</body>', $openDoc->saveHtml($picker).$iconPaths.'</body>', $html));
+    // the question a template asks on a page that has blocks (board 27), on its own, its words filled
+    // as the dialog's script fills them from the editor's numbers (here: the page's blocks, a nine-block template)
+    $ask = $openDoc->querySelector('[data-tpl-picker] [data-tpl-ask]');
+    expect($ask)->not->toBeNull()
+        ->and($openDoc->saveHtml($ask))->toContain('role="alertdialog"', 'data-tpl-append', e(__('entries.tpl.ask_append')));
+    $askWords = [':name' => 'Trang chủ', ':page' => 'Dịch vụ', ':n' => (string) count($pageBlocks), ':m' => '9'];
+    $ask->querySelector('h2')->textContent = strtr(__('entries.tpl.ask_title'), $askWords);
+    $ask->querySelector('[x-text="ask ? ask.text : \'\'"]')->textContent = strtr(__('entries.tpl.ask_text'), $askWords);
+    foreach ($ask->querySelectorAll('[role="alertdialog"] button span[x-text]') as $askOk) {
+        $askOk->textContent = strtr(__('entries.tpl.ask_replace'), $askWords);
+    }
+    file_put_contents($dir.'/editor-templates-ask.html', str_replace('</body>', $openDoc->saveHtml($ask).$iconPaths.'</body>', $html));
     // «Chọn khối để chèn» (board 27), opened from the frame's «Chèn khối vào đây»: the same way.
     $insert = $openDoc->querySelector('[data-ins-picker]');
     expect($insert)->not->toBeNull()
@@ -783,6 +849,41 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $was?->replaceWith($page->importNode($now, true));
         file_put_contents($dir.'/'.$name.'.html', $page->saveHtml());
     }
+
+    // «Điều phối AI»: no provider yet, then the starting catalog with a month of cost (the shared connection's,
+    // a provider's and what the split cannot place): each tab, and figures that did not load
+    $aiConsoleWipe = fn () => DB::connection('pgsql_admin')->statement('truncate ai_usage_holds, ai_usage_events, ai_usage_monthly, ai_usage_daily, ai_eval_runs, ai_task_routes, ai_model_prices, ai_model_channels, ai_models, ai_provider_keys, ai_providers restart identity cascade');
+    $aiConsoleShot = function (string $name, string $tab, string $expect) use ($dir, $platform, $top): void {
+        $this->flushSession();
+        $html = $this->actingAs($top)->get($platform.'/ai'.($tab === AiConsoleAccess::OVERVIEW ? '' : '?tab='.$tab))->assertOk()->getContent();
+        expect($html)->toContain(e(__($expect)));
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    };
+    $aiConsoleWipe();
+    $aiConsoleShot('ai-console-empty', AiConsoleAccess::OVERVIEW, 'admin.aic.empty_title');
+    $this->seed(AiCatalogSeeder::class);
+    $aiConsoleChannel = AiModelChannel::query()->where('model_ref', 'claude-haiku-4-5-20251001')->sole();
+    foreach ([$aiConsoleChannel->model_id, AiModelChannel::query()->where('model_ref', 'gemini-3.6-flash')->sole()->model_id] as $i => $modelId) {
+        AiTaskRoute::query()->create(['task' => 'translate', 'position' => $i + 1, 'model_id' => $modelId, 'params' => ['max_tokens' => 1000]]);
+    }
+    $aiConsoleMonth = CarbonImmutable::now(AiQuotaBook::TIMEZONE)->startOfMonth()->toDateString();
+    DB::connection('pgsql_admin')->table('ai_usage_monthly')->insert(['tenant_id' => 1, 'period' => $aiConsoleMonth, 'cost_micro_usd' => 2_000_000, 'calls' => 3, 'created_at' => now(), 'updated_at' => now()]);
+    foreach ([[AiQuotaBook::ENV_CHANNEL, 'translate', 1_200_000], [$aiConsoleChannel->id, 'seo_pair', 300_000]] as [$channelId, $task, $micro]) {
+        DB::connection('pgsql_admin')->table('ai_usage_daily')->insert(['day' => $aiConsoleMonth, 'channel_id' => $channelId, 'task' => $task, 'stripe' => 0, 'calls' => 1, 'cost_micro_usd' => $micro]);
+    }
+    $aiConsoleShot('ai-console', AiConsoleAccess::OVERVIEW, 'admin.aic.split_rest');
+    $aiConsoleShot('ai-console-providers', AiConsoleAccess::PROVIDERS, 'admin.aic.keys_note');
+    $aiConsoleShot('ai-console-models', AiConsoleAccess::MODELS, 'admin.aic.price_note');
+    $aiConsoleShot('ai-console-routes', AiConsoleAccess::ROUTES, 'admin.aic.no_eval');
+    $aiConsoleFails = true;
+    DB::connection()->beforeExecuting(function (string $query, array $bindings) use (&$aiConsoleFails): void {
+        if ($aiConsoleFails && str_contains($query, 'ai_usage_monthly')) {
+            throw new QueryException('pgsql', $query, $bindings, new PDOException('server closed the connection'));
+        }
+    });
+    $aiConsoleShot('ai-console-error', AiConsoleAccess::OVERVIEW, 'admin.aic.error_title');
+    $aiConsoleFails = false;
+    $aiConsoleWipe();
 
     // «Nhân sự vận hành»: only yourself, then with people and invitations, nobody matching, what another
     // operator reads, each dialog and the undo message; then the invitation page's roads
