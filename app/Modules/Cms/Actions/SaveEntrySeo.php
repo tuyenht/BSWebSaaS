@@ -7,6 +7,7 @@ namespace App\Modules\Cms\Actions;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Support\SectionWrites;
+use App\Modules\Cms\Support\TranslationStatus;
 use App\Modules\Identity\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -82,7 +83,9 @@ final readonly class SaveEntrySeo
             $translation->fill([
                 'seo_title' => $title !== '' ? $title : null,
                 'seo_description' => $description !== '' ? $description : null,
-            ])->save();
+            ]);
+            TranslationStatus::beforeSave($locked, $translation);
+            $translation->save();
 
             return null;
         });

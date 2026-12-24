@@ -19,6 +19,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -63,7 +64,8 @@ use Throwable;
  * request's own tenant transaction; on a section outside the plan, the platform's upgrade switch and,
  * for a member who may not see the plan, the roles of this site that may (PlanOffer). With no site (the
  * platform host, maintenance before any middleware, a 419 before the site is resolved) it reads no
- * tenant table: everything comes from config and the session.
+ * tenant table: everything comes from config, the session and the platform's own name and support
+ * channels (PlatformBrand, which leaves the database alone for a 503 or a database fault).
  */
 final class AdminErrorPages
 {
@@ -111,6 +113,12 @@ final class AdminErrorPages
         $status = $e instanceof AuthenticationException ? 419 : self::status($e);
         if (! in_array($status, self::STATUSES, true) || ($status === 500 && (bool) config('app.debug'))) {
             return null;
+        }
+
+        // Before any text is built (the platform's name and support channels are in it): with the
+        // database down, or during maintenance, they come from their last known copy.
+        if ($status === 503 || self::isDatabaseFault($e)) {
+            app(PlatformBrand::class)->stayOffDatabase();
         }
 
         try {
@@ -367,7 +375,7 @@ final class AdminErrorPages
      */
     private function addressNotAllowed(): array
     {
-        return self::page('ipblock', __('errors.ipblock.title'), __('errors.ipblock.line', ['platform' => Cast::string(config('admin.brand.name'))]), [
+        return self::page('ipblock', __('errors.ipblock.title'), __('errors.ipblock.line', ['platform' => app(PlatformBrand::class)->name()]), [
             'tone' => 'muted', 'icon' => 'ri-shield-keyhole', ...self::callSupport(),
         ]);
     }

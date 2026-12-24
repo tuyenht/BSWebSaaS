@@ -25,6 +25,12 @@ final class AiWordsShort
         return Cast::string(__(self::mayBuy() ? 'entries.ai.err_out' : 'entries.ai.err_out_ask'));
     }
 
+    /** Bought words about to run out, so not held for this job: the key of the sentence. */
+    public static function expiringKey(): string
+    {
+        return self::mayBuy() ? 'entries.ai.err_expiring' : 'entries.ai.err_expiring_ask';
+    }
+
     /**
      * Fewer words left than a job needs. Paid words are named only while some are left: without them what
      * is left is the month's alone.

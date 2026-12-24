@@ -217,6 +217,7 @@ final class EmailTemplates extends Component
 
         app(MailTemplateStore::class)->put($key, $this->lang, $plain, (string) $clean);
         $this->version++;
+        $this->dispatch('email-tpl-stored', key: $key, lang: $this->lang);   // what the page still says of an AI run
         $this->notify(__('admin.mt_saved', ['name' => __('admin.mt_n_'.$key)]));
 
         return true;
@@ -327,9 +328,11 @@ final class EmailTemplates extends Component
         if ($key === '*') {
             $n = MailTemplate::query()->whereIn('template_key', $keys)->distinct()->count('template_key');
             $store->forgetAll($keys);
+            $this->dispatch('email-tpl-stored', key: $key, lang: null);
             $this->notify(__('admin.mt_reset_all_done', ['n' => $n]));
         } elseif (in_array($key, $keys, true)) {
             $store->forget($key);
+            $this->dispatch('email-tpl-stored', key: $key, lang: null);
             $this->notify(__('admin.mt_reset_done', ['name' => __('admin.mt_n_'.$key)]));
         }
         $this->version++;
@@ -341,6 +344,7 @@ final class EmailTemplates extends Component
         // The website's edited copies and the platform's: which template and language each holds (one query each).
         $copies = MailTemplateCopies::read();
         $off = app(MailTemplates::class)->offKeys();
+        $unchecked = app(MailTemplates::class)->unchecked();
         $locales = app(SiteLocale::class);
         $enabled = $locales->enabled();
         $default = $locales->default();
@@ -361,6 +365,8 @@ final class EmailTemplates extends Component
                 'group' => $t['group'],
                 'on' => ! in_array($key, $off, true),
                 'edited' => $copies->edited($key),
+                // its languages an AI wrote that nobody saved since; a mark without its copy counts for nothing
+                'ai' => array_values(array_filter($this->languagesOf($key), static fn (string $code): bool => in_array($code, $unchecked[$key] ?? [], true) && $copies->own($key, $code))),
                 // what turning it off stops besides its mail
                 'note' => in_array($key, MailTemplateCatalog::NEEDED, true) ? Cast::string(__('admin.mt_needed_'.$key)) : null,
                 'langs' => $t['i18n'] && count($enabled) <= 1 ? [] : $langs,
@@ -410,7 +416,7 @@ final class EmailTemplates extends Component
      * out with today (the website's copy, the platform's, the default language's when that language
      * has none, or the wording in code), the variables, and the switches.
      *
-     * @param  array{key: string, name: string, when: string, icon: string, kind: string, group: string, on: bool, edited: bool, note: string|null, langs: list<array{code: string, done: bool}>}  $row
+     * @param  array{key: string, name: string, when: string, icon: string, kind: string, group: string, on: bool, edited: bool, ai: list<string>, note: string|null, langs: list<array{code: string, done: bool}>}  $row
      * @return array<string, mixed>
      */
     private function editorView(array $row, MailTemplateCopies $copies, string $default): array
@@ -448,6 +454,7 @@ final class EmailTemplates extends Component
         }
 
         $platformSent = in_array($key, MailTemplateCatalog::PLATFORM_SENT, true);
+        $ai = $this->aiEditorButton($copies, $key, $this->lang);
 
         return [
             ...$row,
@@ -460,7 +467,9 @@ final class EmailTemplates extends Component
             'fromAddress' => $platformSent && $this->platformFromAddress !== '' ? $this->platformFromAddress : $this->fromAddress,
             'i18n' => $t['i18n'],
             'languages' => $languages,
-            'ai' => $this->aiEditorButton($copies, $key, $this->lang),
+            'aiMark' => in_array($this->lang, $row['ai'], true),
+            'ai' => $ai,
+            'langNote' => $this->langNote($copies, $progress, $key, $this->lang, $ai),
             'langName' => Locales::label($this->lang),
             'defaultName' => Locales::label($default),
             'vars' => $vars,

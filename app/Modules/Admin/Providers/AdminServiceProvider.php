@@ -73,6 +73,7 @@ use App\Modules\Admin\Livewire\Platform\Plans\Edit as PlatformPlansEdit;
 use App\Modules\Admin\Livewire\Platform\Plans\Index as PlatformPlansIndex;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PlatformPricingIndex;
 use App\Modules\Admin\Livewire\Platform\SearchResults as PlatformSearchResults;
+use App\Modules\Admin\Livewire\Platform\Settings\General as PlatformGeneralSettings;
 use App\Modules\Admin\Livewire\Platform\Sites\Detail as PlatformSitesDetail;
 use App\Modules\Admin\Livewire\Platform\Sites\Index as PlatformSitesIndex;
 use App\Modules\Admin\Livewire\Platform\Sites\ReopenDialog as PlatformSiteReopenDialog;
@@ -88,6 +89,7 @@ use App\Modules\Admin\Livewire\Roles\Index as RolesIndex;
 use App\Modules\Admin\Livewire\SocialSettings;
 use App\Modules\Admin\Livewire\TwoFactorChallenge;
 use App\Modules\Admin\Livewire\Users\Index as UsersIndex;
+use App\Modules\Admin\Models\PlatformSetting;
 use App\Modules\Admin\Navigation\AdminNav;
 use App\Modules\Admin\Navigation\PlatformNav;
 use App\Modules\Admin\Support\AdminAddressLimit;
@@ -127,6 +129,7 @@ use App\Modules\Shared\Contracts\SecretBox;
 use App\Modules\Shared\Contracts\SignedInSession;
 use App\Modules\Shared\Contracts\TenantMailConfigurator;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Events\DomainMadePrimary;
 use App\Modules\Tenancy\Events\DomainNeedsAttention;
@@ -264,6 +267,15 @@ final class AdminServiceProvider extends ServiceProvider
         SiteSetting::saved($forgetAddresses);
         SiteSetting::deleted($forgetAddresses);
 
+        // The platform's name and support channels are kept in the shared cache as well (PlatformBrand).
+        $forgetBrand = function (PlatformSetting $setting): void {
+            if ($setting->group_name === PlatformBrand::GROUP && $setting->key === PlatformBrand::KEY) {
+                app(PlatformBrand::class)->forget();
+            }
+        };
+        PlatformSetting::saved($forgetBrand);
+        PlatformSetting::deleted($forgetBrand);
+
         SiteSetting::deleted(function (SiteSetting $setting): void {
             if ($setting->group_name === LayoutSlots::SETTING_GROUP && $setting->key === LayoutSlots::SETTING_KEY) {
                 app(BlockMediaUsage::class)->forget('site_setting', [Cast::int($setting->getKey())]);
@@ -328,6 +340,7 @@ final class AdminServiceProvider extends ServiceProvider
         Livewire::component('admin.blocks.library', BlockLibrary::class);
         Livewire::component('admin.blocks.editor', BlockEditor::class);
         Livewire::component('admin.categories.index', CategoriesIndex::class);
+        Livewire::component('admin.platform.settings.general', PlatformGeneralSettings::class);
         Livewire::component('admin.platform.tenants.index', PlatformTenantsIndex::class);
         Livewire::component('admin.platform.tenants.detail', PlatformTenantsDetail::class);
         Livewire::component('admin.platform.tenants.change-plan-dialog', PlatformChangePlanDialog::class);

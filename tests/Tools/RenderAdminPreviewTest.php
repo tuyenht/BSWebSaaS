@@ -962,6 +962,11 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $html = $this->actingAs($top)->get($platform.'/settings/social')->assertOk()->getContent();
     expect($html)->toContain(e(__('admin.sl.providers_platform')))->not->toContain('GOCSPX-preview-only');
     file_put_contents($dir.'/system-social.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    // the platform's «Thông tin»
+    $this->flushSession();
+    $html = $this->actingAs($top)->get($platform.'/settings/general')->assertOk()->getContent();
+    expect($html)->toContain('id="platform-sidebar"', 'data-guide-support');
+    file_put_contents($dir.'/system-info.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
     // the console's «Email hệ thống»: the console frame, its own wording
     $this->flushSession();
     $html = $this->actingAs($top)->get($platform.'/settings/email')->assertOk()->getContent();
@@ -1117,38 +1122,14 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $tplPage = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/email?tab=tpl')->assertOk()->getContent();
     expect($tplPage)->toContain(e(__('admin.mt_n_pwchanged')))->toContain(e(__('admin.mt_b_edited')));
     file_put_contents($dir.'/email-tpl.html', $tplPage);
-    // the same tab on a website in two languages with AI on, words left and used up: the chip and «Dịch N mẫu còn thiếu»
-    $tplDb = DB::connection('pgsql_admin');
-    $tplPlans = [$tplDb->table('tenants')->where('id', 1)->value('plan_id'), $tplDb->table('sites')->where('tenant_id', 1)->pluck('plan_id', 'id')->all()];
-    $tplKey = config('ai.providers.anthropic.key');
-    $tplEnglish = $tplDb->table('site_locales')->where('site_id', 1)->where('locale', 'en')->doesntExist();
-    try {
-        if ($tplEnglish) {
-            $tplDb->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
-        }
-        app(Tenancy::class)->enter(1, fn () => app(App\Modules\Tenancy\Context\SiteLocale::class)->forget());
-        config(['ai.providers.anthropic.key' => 'preview-not-a-key']);
-        foreach (['email-tpl-ai' => 20000, 'email-tpl-ai-out' => 0] as $shot => $words) {
-            aiWordsPlan($words);
-            $aiPage = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/email?tab=tpl')->assertOk()->getContent();
-            expect($aiPage)->toContain(e(__($words > 0 ? 'entries.ai.quota' : 'entries.ai.quota_out', ['left' => number_format($words, 0, ',', '.')])))->toContain('data-mt-ai');
-            file_put_contents($dir.'/'.$shot.'.html', $aiPage);
-        }
-    } finally {
-        config(['ai.providers.anthropic.key' => $tplKey]);
-        $tplDb->table('tenants')->where('id', 1)->update(['plan_id' => $tplPlans[0]]);
-        foreach ($tplPlans[1] as $siteId => $planId) {
-            $tplDb->table('sites')->where('id', $siteId)->update(['plan_id' => $planId]);
-        }
-        $tplDb->table('plans')->where('name', 'like', 'AI words %')->delete();
-        if ($tplEnglish) {
-            $tplDb->table('site_locales')->where('site_id', 1)->where('locale', 'en')->delete();
-        }
-        app(Tenancy::class)->enter(1, fn () => app(App\Modules\Tenancy\Context\SiteLocale::class)->forget());
-    }
-    foreach (['email-tpl-edit' => 'pwchanged', 'email-tpl-system' => 'ntf_contact'] as $shot => $key) {
-        $lw = app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(EmailTemplates::class, ['fromName' => 'Công ty Demo', 'fromAddress' => 'hop@congtydemo.vn'])
-            ->call('open', $key)->assertSet('editing', $key));
+    // a template open in the editor (in $lang when given), put in place of the page's own list
+    $tplEditor = function (string $shot, string $key, ?string $lang = null) use ($owner, $dir, $tplPage): string {
+        $lw = app(Tenancy::class)->enter(1, function () use ($owner, $key, $lang) {
+            $c = Livewire::actingAs($owner)->test(EmailTemplates::class, ['fromName' => 'Công ty Demo', 'fromAddress' => 'hop@congtydemo.vn'])
+                ->call('open', $key)->assertSet('editing', $key);
+
+            return $lang === null ? $c : $c->call('pickLang', $lang)->assertSet('lang', $lang);
+        });
         $snapshot = (fn () => $this->lastState->getSnapshot())->call($lw);
         $root = (string) preg_replace('/^<div wire:id="([^"]+)"/', '<div wire:snapshot="'.e(is_string($snapshot) ? $snapshot : (string) json_encode($snapshot)).'" wire:effects="[]" wire:id="$1"', $lw->html(), 1);
         expect($root)->toContain('wire:snapshot=')->toContain('data-bs-lazy="bsEmailTpl"');
@@ -1166,6 +1147,78 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         }
         expect($to)->not->toBeNull();
         file_put_contents($dir.'/'.$shot.'.html', substr($tplPage, 0, $from).$root.substr($tplPage, (int) $to));
+
+        return $root;
+    };
+    // the same tab on a website in two languages with AI on, words left and used up: the chip and «Dịch N mẫu còn thiếu»
+    $tplDb = DB::connection('pgsql_admin');
+    $tplPlans = [$tplDb->table('tenants')->where('id', 1)->value('plan_id'), $tplDb->table('sites')->where('tenant_id', 1)->pluck('plan_id', 'id')->all()];
+    $tplKey = config('ai.providers.anthropic.key');
+    $tplEnglish = $tplDb->table('site_locales')->where('site_id', 1)->where('locale', 'en')->doesntExist();
+    try {
+        if ($tplEnglish) {
+            $tplDb->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
+        }
+        app(Tenancy::class)->enter(1, fn () => app(App\Modules\Tenancy\Context\SiteLocale::class)->forget());
+        config(['ai.providers.anthropic.key' => 'preview-not-a-key']);
+        foreach (['email-tpl-ai' => 20000, 'email-tpl-ai-out' => 0] as $shot => $words) {
+            aiWordsPlan($words);
+            $aiPage = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/email?tab=tpl')->assertOk()->getContent();
+            expect($aiPage)->toContain(e(__($words > 0 ? 'entries.ai.quota' : 'entries.ai.quota_out', ['left' => number_format($words, 0, ',', '.')])))->toContain('data-mt-ai');
+            file_put_contents($dir.'/'.$shot.'.html', $aiPage);
+        }
+        // one mail lacks its English copy: the button off with the reason under it, the run on its way, what it could
+        // not save (the browser's own states, set where the page starts them), then the copy an AI wrote, marked
+        app(Tenancy::class)->enter(1, fn () => app(MailTemplateStore::class)->put('contact', 'vi', 'Cảm ơn {customer_name}', '<p>Chào {customer_name}, chúng tôi đã nhận được lời nhắn.</p>'));
+        $tplList = fn (): string => (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/email?tab=tpl')->assertOk()->getContent();
+        $tplState = function (string $page, string $state): string {
+            $start = 'aiBusy: false, aiStop: false, aiDone: 0, aiTotal: 0, aiRes: null,';
+            expect(substr_count($page, $start))->toBe(1);
+
+            return str_replace($start, $state, $page);
+        };
+        aiWordsPlan(0);
+        $blocked = $tplList();
+        expect($blocked)->toContain(e(__('admin.mt_ai_fill', ['count' => 1])))->toMatch('/id="mt-ai-tip"[^>]*x-show[^>]*>'.preg_quote(e(__('admin.mt_ai_out')), '/').'/');
+        file_put_contents($dir.'/email-tpl-ai-blocked.html', $blocked);
+        aiWordsPlan(20000);
+        $ready = $tplList();
+        file_put_contents($dir.'/email-tpl-ai-running.html', $tplState($ready, 'aiBusy: true, aiStop: false, aiDone: 3, aiTotal: 8, aiRes: null,'));
+        $lines = array_map(fn (string $line, string $key): string => (string) __('admin.'.$line, ['name' => __('admin.mt_n_'.$key), 'lang' => 'English']), ['mt_ai_lost', 'mt_ai_same'], ['contact', 'welcome']);
+        file_put_contents($dir.'/email-tpl-ai-result.html', $tplState($ready, 'aiBusy: false, aiStop: false, aiDone: 0, aiTotal: 0, aiRes: '.e((string) json_encode([
+            'kind' => 'warn', 'title' => __('admin.mt_ai_res_done', ['count' => 6, 'words' => '720']).' '.__('admin.mt_ai_res_missing', ['count' => 2]), 'lines' => $lines,
+        ], JSON_UNESCAPED_UNICODE)).','));
+        // the same row stands above a mail that has no translate button of its own
+        expect($tplEditor('email-tpl-ai-running-system', 'reset'))->toContain('data-mt-ai-stop')->not->toMatch('/\sdata-mt-ai(?=[\s=])/');
+        $opened = $dir.'/email-tpl-ai-running-system.html';
+        file_put_contents($opened, $tplState((string) file_get_contents($opened), 'aiBusy: true, aiStop: false, aiDone: 3, aiTotal: 8, aiRes: null,'));
+        // the same run started from the template's own editor: its note under the languages, on the way and when it is done
+        foreach (['email-tpl-ai-note-run' => ['aiBusy: true, aiStop: false, aiDone: 0, aiTotal: 1, aiRes: null,', 'null'], 'email-tpl-ai-note-done' => ['aiBusy: false, aiStop: false, aiDone: 0, aiTotal: 0, aiRes: null,', e((string) json_encode([
+            'kind' => 'ok', 'title' => __('admin.mt_ai_ed_done', ['count' => 1, 'words' => '120', 'left' => '19.880']), 'lines' => [], 'version' => 1,
+        ], JSON_UNESCAPED_UNICODE))]] as $shot => [$state, $note]) {
+            expect($tplEditor($shot, 'contact'))->toContain('data-mt-ai-note')->toContain('data-mt-ai-ed-stop')->toContain('aiKey: null, aiNote: null, aiParts: 0,');
+            $opened = $dir.'/'.$shot.'.html';
+            file_put_contents($opened, str_replace('aiKey: null, aiNote: null, aiParts: 0,', "aiKey: 'contact', aiNote: ".$note.', aiParts: 1,', $tplState((string) file_get_contents($opened), $state)));
+        }
+        app(Tenancy::class)->enter(1, fn () => app(MailTemplateStore::class)->add('contact', 'en', 'Thank you {customer_name}', '<p>Hello {customer_name}, we received your message.</p>', true));
+        $marked = $tplList();
+        expect($marked)->toContain('data-mt-ai-mark');
+        file_put_contents($dir.'/email-tpl-ai-mark.html', $marked);
+        expect($tplEditor('email-tpl-ai-mark-edit', 'contact', 'en'))->toContain('data-mt-ai-mark')->toContain('data-mt-lang-note');
+    } finally {
+        config(['ai.providers.anthropic.key' => $tplKey]);
+        $tplDb->table('tenants')->where('id', 1)->update(['plan_id' => $tplPlans[0]]);
+        foreach ($tplPlans[1] as $siteId => $planId) {
+            $tplDb->table('sites')->where('id', $siteId)->update(['plan_id' => $planId]);
+        }
+        $tplDb->table('plans')->where('name', 'like', 'AI words %')->delete();
+        if ($tplEnglish) {
+            $tplDb->table('site_locales')->where('site_id', 1)->where('locale', 'en')->delete();
+        }
+        app(Tenancy::class)->enter(1, fn () => app(App\Modules\Tenancy\Context\SiteLocale::class)->forget());
+    }
+    foreach (['email-tpl-edit' => 'pwchanged', 'email-tpl-system' => 'ntf_contact'] as $shot => $key) {
+        $tplEditor($shot, $key);
     }
     DB::connection('pgsql_admin')->table('mail_templates')->delete();
     DB::connection('pgsql_admin')->table('site_settings')->where('group_name', 'email')->delete();

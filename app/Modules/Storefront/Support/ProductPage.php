@@ -9,6 +9,7 @@ use App\Modules\Catalog\Models\ProductTranslation;
 use App\Modules\Catalog\Support\ContactPageSetting;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Support\ReusableBlockExpander;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Theme\Rendering\PageRenderer;
 use App\Modules\Theme\Theming\StorefrontSettings;
 use Illuminate\Database\Eloquent\Builder;
@@ -43,6 +44,9 @@ final readonly class ProductPage
      */
     public function published(int $id, string $locale): ?Product
     {
+        if (! app(PlanWrites::class)->productsShown()) {
+            return null;   // the website's plan has no products
+        }
         $product = $this->query($locale)->whereKey($id)->where('status', 'published')->first();
 
         return $product !== null && ($product->expires_at === null || $product->expires_at > now()) ? $product : null;
