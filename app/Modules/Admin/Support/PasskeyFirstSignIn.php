@@ -25,12 +25,13 @@ use Webauthn\PublicKeyCredentialRequestOptions;
  * therefore not offered here; it keeps working at step two.
  *
  * The caller (Livewire\Concerns\PasskeyInsteadOfPassword) checks the switch, the ceilings and the bot
- * check first, as the password form does, takes the challenge and counts the try. Here, in the password form's order and with its answers:
+ * check first, as the password form does, takes the challenge and counts the try. Here, in the password
+ * form's order and with its answers:
  * - on the console, whoever is not platform staff is refused like a wrong passkey, on record as there;
  * - on a website, platform staff are refused like a wrong passkey;
  * - platform staff with a passkey that may be copied to another device are told so;
- * - a passkey that has not passed step two under the account's current password is told to use the
- *   password first (PasskeyService::requirePasswordFirst());
+ * - a passkey that has not passed step two since the account got its password is told to sign in the
+ *   ordinary way first (PasskeyService::requirePasswordFirst());
  * - the ceilings are cleared only after those four;
  * - an email not verified yet signs nobody in (PasskeyFirstResult::EmailUnverified).
  * Wrong codes at step two (SecondFactorGuesses) neither pause this way, as a passkey cannot be guessed,

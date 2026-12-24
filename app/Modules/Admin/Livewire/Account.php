@@ -467,6 +467,7 @@ final class Account extends Component
         // A new session id with the new password: an id copied before the change is worth nothing.
         session()->regenerate(true);
         session()->put('password_hash_'.Cast::string(config('auth.defaults.guard')), $user->getAuthPassword());
+        AccountPasskeys::dropStarted();
         Audit::record('auth.password.changed', ['actor_id' => $user->getKey(), 'actor_label' => $user->email]);
 
         $this->reset('current_password', 'password', 'password_confirmation');

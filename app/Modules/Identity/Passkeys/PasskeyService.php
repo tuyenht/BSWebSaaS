@@ -306,10 +306,10 @@ final readonly class PasskeyService
     }
 
     /**
-     * Checks the browser's answer to $options (takePrimaryChallenge()) and says whose passkey on THIS host signed THIS
-     * challenge. The member comes from the passkey on record; the answer must also carry their user
-     * handle. The caller decides whether that member may sign in here, and with this passkey alone
-     * (PasskeyProof::$firstFactor).
+     * Checks the browser's answer to $options (takePrimaryChallenge()) and says whose passkey on THIS
+     * host signed THIS challenge. The member comes from the passkey on record; the answer must also carry
+     * their user handle. The caller decides whether that member may sign in here, and with this passkey
+     * alone (PasskeyProof::$firstFactor).
      *
      * That mark is read under the passkey's row lock, and the member after it: a change of the password
      * sets the mark back before it commits, so it either is seen here or waits, and the member returned

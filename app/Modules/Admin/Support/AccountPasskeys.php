@@ -60,6 +60,12 @@ final readonly class AccountPasskeys
         ]);
     }
 
+    /** Another password was set in this session: an adding begun under the one before is over, in either way. */
+    public static function dropStarted(): void
+    {
+        session()->forget([self::FRESH_GRANT, PasskeyService::REGISTER]);
+    }
+
     /** The options for navigator.credentials.create() once the password is right, else why not. */
     public function options(User $user, string $password): string|IdentityCheck
     {

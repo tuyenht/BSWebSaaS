@@ -48,7 +48,8 @@ enum PasskeyFirstResult: string
 
     /**
      * The passkey was right, but has not passed step two since the account got its password: the person
-     * signs in with the password and this passkey at step two once, and it works alone again after that.
+     * signs in once with the password, or with Google or Facebook, and this passkey at step two, and it
+     * works alone again after that.
      */
     case NeedsPassword = 'needs_password';
 

@@ -23,8 +23,8 @@ use Illuminate\Support\Facades\Auth;
  * check, then the try is counted before the passkey is checked. Only a try whose challenge is still good
  * is counted, and it takes that challenge first: with no challenge nothing can be checked, and of two
  * requests with the same one a single one gets to the check, counted. A session somebody is signed in on
- * is refused by both calls, uncounted: this way never puts another member in their place. The email counted is the one kept with
- * the challenge, never one sent along with the answer.
+ * is refused by both calls, uncounted: this way never puts another member in their place. The email
+ * counted is the one kept with the challenge, never one sent along with the answer.
  */
 trait PasskeyInsteadOfPassword
 {

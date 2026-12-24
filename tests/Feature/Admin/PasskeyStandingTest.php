@@ -248,6 +248,34 @@ it('lets a passkey replace the password that was made after a fresh check of the
     expect(pstMarks($user))->toBe([true]);
 })->with(['the password typed again' => false, 'a code of step two just before' => true]);
 
+it('ends an adding begun before the member changed the password', function (bool $afterSignIn, bool $changed): void {
+    $user = User::factory()->create();
+    $key = new SoftPasskey(PST_A);
+    $options = pstOn(PST_A, function () use ($afterSignIn, $user): ?string {
+        if ($afterSignIn) {
+            AccountPasskeys::grantAfterSignIn($user);
+
+            return null;
+        }
+
+        return (string) app(AccountPasskeys::class)->options($user, 'password');
+    });
+    $changed
+        ? pstNewPassword('changed on the account page', $user)
+        : pstOn(PST_A, fn () => Livewire::actingAs($user)->test(Account::class)->set('tab', 'security'));
+
+    $made = pstOn(PST_A, function () use ($afterSignIn, $user, $key, $options): ?Passkey {
+        $passkeys = app(AccountPasskeys::class);
+        $options ??= $passkeys->optionsAfterSignIn($user->fresh());
+
+        return $options === null ? null : $passkeys->add($user->fresh(), $key->create($options), afterSignIn: $afterSignIn);
+    });
+
+    expect($made === null)->toBe($changed)
+        ->and(pstMarks($user))->toBe($changed ? [] : [true]);
+})->with(['the password typed again' => false, 'a code of step two just before' => true])
+    ->with(['the password changed' => true, 'the password as it was' => false]);
+
 it('is set by no form data', function (): void {
     expect((new Passkey)->isFillable('is_first_factor'))->toBeFalse();
 });
