@@ -225,7 +225,7 @@ jobs:
         # worked out in the lane step; nothing else changes when either number does.
         shard: [1, 2, 3, 4, 5, 6, arch]
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
 
     services:
       postgres:
