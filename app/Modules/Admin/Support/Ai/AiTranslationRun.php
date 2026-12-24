@@ -394,7 +394,7 @@ final readonly class AiTranslationRun
      * that ends without a charge, or throws, lets its slot and its hold go.
      *
      * @param  Closure(): (Result|null)  $ready
-     * @param  Closure(AiSlot, bool, bool): Result  $work  sets its second argument once the AI is called, its third when under PARTIAL_MIN_PERCENT of the words held came back
+     * @param  Closure(AiSlot, bool &$reached, bool &$partial): Result  $work  sets its second argument once the AI is called, its third when under PARTIAL_MIN_PERCENT of the words held came back
      * @return Result
      */
     private function guarded(string $job, Closure $ready, Closure $work): array
@@ -423,6 +423,8 @@ final readonly class AiTranslationRun
                 return $refused;
             }
             $result = DB::transaction(function () use ($work, $slot, &$reached, &$partial): array {
+                /** @var bool $reached */
+                /** @var bool $partial */
                 return $work($slot, $reached, $partial);
             });
             $written = $result['ok'];

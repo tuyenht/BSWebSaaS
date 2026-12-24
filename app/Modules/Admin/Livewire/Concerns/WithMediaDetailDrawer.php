@@ -471,6 +471,7 @@ trait WithMediaDetailDrawer
             : null;
     }
 
+    /** @param  array<string, string>  $texts */
     private function aiFormFilled(string $code, array $texts): void
     {
         $this->detailAi[$code] = $texts;
