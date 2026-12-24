@@ -153,7 +153,16 @@
     }
 }
 
-/* «Thêm khối vào cuối trang» is always there: a dashed box 14px in from the page's sides, under the last block */
+/* the room the bridge leaves in the page's flow under the last block, as tall as the box below */
+.pbx-gap {
+    display: block;
+    height: calc(74px * var(--pbx-i, 1));
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+/* «Thêm khối vào cuối trang» is always there: a dashed box 14px in from the page's sides, in the room left under the last block, never over the footer */
 .pbx-end {
     height: calc(74px * var(--pbx-i, 1));
     margin-top: 0;

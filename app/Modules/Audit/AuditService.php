@@ -46,6 +46,16 @@ final class AuditService
     public const string SUPPORT_SESSION_ENDED = 'support.session.ended';
 
     /**
+     * In `meta`, true: the platform's staff did this to a website from the console. Said when the row is
+     * written, because it stays true after the person leaves the staff: the website's own log then still
+     * names the platform and not the person. Nobody but staff is ever signed in on the console's host;
+     * a command that acts for a staff member says it with the context key of this name.
+     * Never taken from a caller's `meta`, which may hold what somebody typed.
+     * Not said on a support session's rows: the website is told who that was.
+     */
+    public const string BY_PLATFORM = 'by_platform';
+
+    /**
      * Tries the app refused: record() keeps these rows when the transaction they were written in rolls
      * back. The other mails that could not be sent are recorded after the commit or by the queue worker.
      */
@@ -66,6 +76,7 @@ final class AuditService
     /**
      * @param  array<string, mixed>  $context  optional overrides: site_id, actor_id,
      *                                         actor_label, auditable_type, auditable_id, meta,
+     *                                         by_platform (BY_PLATFORM: true from a command run by staff),
      *                                         support_session_ulid (read only on SUPPORT_SESSION_ISSUED,
      *                                         and on SUPPORT_SESSION_ENDED outside a support session)
      */
@@ -171,11 +182,21 @@ final class AuditService
         $request = request();
         // Signed in as a member for support: the member is the actor, the staff member stands behind.
         $support = app(SupportSession::class)->current();
+        // A caller that names the site (even none) is taken at its word; only an unnamed one
+        // falls back to the site of the request.
+        $siteId = array_key_exists('site_id', $context) ? $context['site_id'] : ($current->hasId() ? $current->id() : null);
+        $actorId = $context['actor_id'] ?? $user?->getAuthIdentifier();
+        $meta = is_array($context['meta'] ?? null) ? $context['meta'] : [];
+        unset($meta[self::BY_PLATFORM]);
+        $byStaff = $user !== null && $actorId === $user->getAuthIdentifier() && $request->getHost() === config('tenancy.platform_host');
+        if ($siteId !== null && $support === null && ! str_starts_with($action, 'support.') && ($byStaff || ($context[self::BY_PLATFORM] ?? false) === true)) {
+            $meta[self::BY_PLATFORM] = true;
+        }
 
         return new AuditLog([
             // Kept only when it looks like one (uuid, ray id…): it comes from the client.
             'request_id' => RequestId::accept($request->headers->get(RequestId::HEADER)),
-            'actor_id' => $context['actor_id'] ?? $user?->getAuthIdentifier(),
+            'actor_id' => $actorId,
             'actor_label' => $context['actor_label'] ?? ($user instanceof User ? $user->email : null),
             'impersonator_id' => $support['staff_id'] ?? null,
             'impersonator_label' => $support['staff_label'] ?? null,
@@ -187,15 +208,13 @@ final class AuditService
                 $action === self::SUPPORT_SESSION_ENDED && $support === null => $context['support_session_ulid'] ?? null,
                 default => $support['session_ulid'] ?? null,
             },
-            // A caller that names the site (even none) is taken at its word; only an unnamed one
-            // falls back to the site of the request.
-            'site_id' => array_key_exists('site_id', $context) ? $context['site_id'] : ($current->hasId() ? $current->id() : null),
+            'site_id' => $siteId,
             'action' => $action,
             'auditable_type' => $context['auditable_type'] ?? null,
             'auditable_id' => $context['auditable_id'] ?? null,
             'ip_address' => $request->ip(),
             'user_agent' => $request->userAgent(),
-            'meta' => $context['meta'] ?? [],
+            'meta' => $meta,
             'created_at' => now(),
         ]);
     }
