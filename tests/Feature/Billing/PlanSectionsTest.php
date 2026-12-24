@@ -262,9 +262,10 @@ describe('what decides', function (): void {
 
     it('tells a member who may not edit the post nothing of its section when they add a language', function (): void {
         $post = pscPost($this->news);
+        $reader = pscMember(['entries.view']);
         $before = pscStored();
 
-        expect(fn () => pscIn(fn () => pscWrites()['one more language']($post, pscMember(['entries.view']))))
+        expect(fn () => pscIn(fn () => pscWrites()['one more language']($post, $reader)))
             ->toThrow(AuthorizationException::class, __('entries.err_update_forbidden'))
             ->and(pscStored())->toBe($before);
     });
