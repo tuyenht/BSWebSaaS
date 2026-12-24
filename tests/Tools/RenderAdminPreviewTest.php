@@ -448,6 +448,32 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         // the list has a card to press
         ->toMatch('/data-pb-i="3".*<li>.*Máy mới về xưởng.*data-pb-i="4"/s');
     file_put_contents($dir.'/editor-builder-frame-'.$typed->ulid.'.html', $typeFrame);
+    // a page of blocks with something to add on the page itself: banners with no picture and no second button, a
+    // slider, places for a picture with none in them, plans with room for more lines, a block hidden from visitors
+    $addBlocks = [
+        ['type' => 'hero', 'props' => ['heading' => 'Gia công cơ khí chính xác', 'subheading' => 'Giao đúng hẹn', 'cta_label' => 'Nhận báo giá', 'cta_url' => '/bao-gia']],
+        ['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'Máy phay 5 trục', 'subheading' => 'Dung sai nhỏ'], ['heading' => 'Tiện CNC', 'cta_label' => 'Xem máy', 'cta_url' => '/may']]]],
+        ['type' => 'page_header', 'props' => ['title' => 'Giới thiệu công ty', 'subtitle' => 'Thiết kế, chế tạo đồ gá và gia công CNC']],
+        ['type' => 'about', 'props' => ['heading' => 'Về chúng tôi', 'paragraphs' => ['Xưởng cơ khí chính xác phục vụ các nhà máy phía Bắc.']]],
+        ['type' => 'team', 'props' => ['heading' => 'Đội ngũ', 'members' => [['name' => 'Nguyễn Lan', 'role' => 'Kỹ sư'], ['name' => 'Trần Minh', 'role' => 'Quản đốc']]]],
+        ['type' => 'testimonial', 'props' => ['heading' => 'Khách nói', 'items' => [['quote' => 'Giao đúng hẹn, đúng bản vẽ.', 'name' => 'Anh Hải']]]],
+        ['type' => 'pricing', 'props' => ['heading' => 'Bảng giá', 'plans' => [
+            ['name' => 'Gói lẻ', 'features' => "Một chi tiết\nBáo giá trong ngày", 'cta_label' => 'Chọn gói', 'cta_url' => '/lien-he'], ['name' => 'Gói lô', 'price' => 500000],
+        ]]],
+        ['type' => 'hero', 'disabled' => true, 'props' => ['heading' => 'Băng đang ẩn']],
+    ];
+    $adds = app(Tenancy::class)->enter(1, function () use ($owner, $addBlocks): Entry {
+        $entry = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $owner->id]);
+        $entry->translations()->create(['locale' => 'vi', 'title' => 'Thêm trên trang', 'slug' => 'them-tren-trang', 'status' => 'draft', 'body' => ['blocks' => $addBlocks]]);
+
+        return $entry;
+    });
+    app('livewire')->flushState();
+    file_put_contents($dir.'/editor-add.html', $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$adds->ulid.'/edit?builder=1')->assertOk()->getContent());
+    app('livewire')->flushState();
+    file_put_contents($dir.'/editor-builder-frame-'.$adds->ulid.'.html', $this->actingAs($owner)->post('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$adds->ulid.'/builder-preview', [
+        'locale' => 'vi', 'title' => 'Thêm trên trang', 'blocks' => json_encode($addBlocks, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'nonce' => str_repeat('0', 32),
+    ])->assertOk()->getContent());
     // the post and its category are for these two screens only
     app(Tenancy::class)->enter(1, function () use ($typeCategory, $typePost): void {
         $typePost->taxonomies()->detach();

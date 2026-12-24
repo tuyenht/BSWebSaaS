@@ -23,6 +23,7 @@
 
 import { mainParts } from './admin-builder-main.js';
 import { frame, panelParts } from './admin-builder-panel.js';
+import { addParts, addShape } from './admin-builder-add.js';
 import { typeParts, typeShape } from './admin-builder-type.js';
 
 export const WIDTHS = { desktop: 1080, tablet: 834, phone: 390 };
@@ -31,7 +32,7 @@ export const DEBOUNCE = 600;
 export const GAP = 2000;
 export const TIMEOUT = 8000;
 const SLOW = 300;
-const TYPES = ['ready', 'rects', 'select', 'insert', 'scroll', 'key', 'error', 'slide', 'text', 'typed', 'done', 'notype'];
+const TYPES = ['ready', 'rects', 'select', 'insert', 'scroll', 'key', 'error', 'slide', 'text', 'typed', 'done', 'notype', 'add'];
 const MAX_SLIDES = 100;
 const KEEP = 'bswebsaas:pb:device';
 const MAX_PX = 10_000_000;
@@ -119,6 +120,8 @@ export function trusted(event, { origin, frames, count }) {
             return typeShape(d, count) ? d : null;
         case 'notype':
             return d;
+        case 'add':
+            return addShape(d, count) ? d : null;
         case 'insert':
             return whole(d.at, 0, count) ? d : null;
         case 'slide':
@@ -588,6 +591,7 @@ export function builder(cfg) {
     return {
         // typing on the page itself (admin-builder-type.js)
         ...typeParts({ mark: { hint: markHint, item: markItem } }),
+        ...addParts({ on: cfg.adds?.on === true, pics: cfg.adds?.pics === true, max: cfg.adds?.max ?? 0 }),
         typeCfg: cfg.texts ?? {},
         open: false,
         drawer: null,
@@ -1328,6 +1332,7 @@ export function builder(cfg) {
                         }
                     });
                 }
+                this.addStart();
             } else if (d.type === 'error') {
                 this.failed(d.code, d.retry);
             } else if (d.type === 'scroll') {
@@ -1342,6 +1347,8 @@ export function builder(cfg) {
                 });
             } else if (d.type === 'typed' || d.type === 'done') {
                 this.typeSay(d);
+            } else if (d.type === 'add') {
+                this.addPress(d);
             } else if (d.type === 'notype') {
                 this.typeOff();
             } else if (d.type === 'key' && d.key === 'Escape') {

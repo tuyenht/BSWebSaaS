@@ -282,6 +282,20 @@ export function typing({ layer, send, press, field }) {
         }, opt);
     };
 
+    // the words just added to block i, drawn from field `path`: asked about as a click on them is, all of
+    // them chosen once they open, so the first letter takes their place. The last line of a field of lines
+    // carries its name, so a line just added is the one
+    const start = (i, path) => {
+        const root = Array.from(document.querySelectorAll(`[data-pb-i="${i}"]`));
+        const node = root.flatMap(words).findLast((n) => field(n) === path);
+        const text = node ? clean(node.data) : '';
+        if (on || text === '' || text.length > ASK) {
+            return;
+        }
+        want = { ask: ++asked, i, node, text, all: true };
+        send({ type: 'text', i, ask: asked, text, path, of: Math.max(1, times(i, text)), card: false, y: Math.round(node.parentElement.getBoundingClientRect().top) });
+    };
+
     // the editor's answer: these words may be typed in. Checked again here; what cannot be opened is said
     // at once, so the editor never waits for a text box that is not there
     const edit = (d) => {
@@ -351,7 +365,13 @@ export function typing({ layer, send, press, field }) {
             }
         }, { ...opt, capture: true });
         el.focus({ preventScroll: true });
-        if (on) {
+        if (on && w.all) {
+            document.getSelection()?.selectAllChildren(el);
+            const r = el.getBoundingClientRect();
+            if (r.top < 0 || r.bottom > window.innerHeight) {
+                el.scrollIntoView({ block: 'center', behavior: 'instant' });
+            }
+        } else if (on) {
             caret(el, w.x, w.y);
         }
     };
@@ -380,6 +400,7 @@ export function typing({ layer, send, press, field }) {
 
     return {
         about,
+        start,
         edit,
         hover,
         stop: (d) => {
