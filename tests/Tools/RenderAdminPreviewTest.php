@@ -930,7 +930,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $names[] = $site;
         $admin->table('site_near_limits')->insert(['site_id' => $site, 'feature_key' => 'media.storage_mb', 'used' => 1600 + 20 * $i, 'limit_value' => 2000]);
     }
-    expect($overviewShot('overview-near-many'))->toContain('data-ov-group="near"')->toContain('Hoàng Long Miền Trung');
+    expect($overviewShot('overview-near-many'))->toContain('data-ov-group="near"')->toContain('data-ov-meta')->toContain('Hoàng Long Miền Trung');
     $admin->table('sites')->whereIn('id', $names)->delete();
     $ownNames = $admin->table('domains')->where('kind', 'custom')->get()->map(fn (object $row): array => (array) $row)->all();
     $admin->table('domains')->where('kind', 'custom')->delete();

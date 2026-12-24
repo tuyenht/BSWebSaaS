@@ -207,6 +207,19 @@ it('goes on with the other websites when one fails, keeps what that one had, and
     expect($at)->not->toBeNull()->and(nearMeasuredAt())->not->toBe($at);
     expect(nearRows())->toBe([1 => ['media.storage_mb' => [900, 1000]], 2 => ['media.storage_mb' => [850, 1000]]]);
 
+    // no website measured at all: the time stays
+    DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['deleted_at' => now()]);
+    $at = nearMeasuredAt();
+    $this->travel(1)->days();
+    $this->artisan('sites:measure-limits')->assertFailed();
+    expect(nearMeasuredAt())->toBe($at);
+
+    // a first measuring with a failure gives no time: the one that failed was never looked at
+    DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['deleted_at' => null]);
+    DB::connection('pgsql_admin')->table('platform_settings')->where('group_name', 'site_limits')->delete();
+    $this->artisan('sites:measure-limits')->assertFailed();
+    expect(nearMeasuredAt())->toBeNull();
+
     $broken = false;
     nearMeasure();
     expect(nearRows()[1])->toBe(['media.storage_mb' => [950, 1000]])->and(nearMeasuredAt())->not->toBe($at);

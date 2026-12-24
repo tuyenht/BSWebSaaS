@@ -109,7 +109,7 @@ final readonly class PlatformOverview
                     from domains
                     where kind = 'custom' and not is_redirect and (verified_at is null or failing_since is not null)
                 ) as d
-                order by d.site_id, d.urgency, d.since, d.id
+                order by d.site_id, d.urgency, case when d.state = 'stopped' then d.since end desc, d.since, d.id
             ), ranked as (
                 select n.state, n.host, n.since, s.ulid, s.name as site, s.tenant_id,
                     row_number() over (partition by n.state order by case when n.state = 'stopped' then n.since end desc, n.since, n.site_id) as place,

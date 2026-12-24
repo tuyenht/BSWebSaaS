@@ -153,6 +153,7 @@ it('refuses a website member who is not staff, on the page, the component and a 
 });
 
 it('shows each role only the parts whose screen it may open', function (): void {
+    platOverviewMeasured();
     platOverviewName(2, 'cho.example', null, null, now()->subDays(2)->toDateTimeString());
 
     $super = platOverviewPage($this, platOverviewAs('super_admin'));
@@ -211,6 +212,7 @@ it('counts customers and websites by status, and the websites of the last 30 day
 });
 
 it('lists a website once under its most urgent name, with its customer, its days and the way to its «Tên miền» tab', function (): void {
+    platOverviewMeasured();
     $day = fn (int $n): string => now()->subDays($n)->subHour()->toDateTimeString();
     // A: a waiting name beside a failing one: broken only; a redirecting spelling says nothing
     platOverviewName(1, 'cho-a.example', null, null, $day(9));
@@ -229,12 +231,13 @@ it('lists a website once under its most urgent name, with its customer, its days
         ->and((string) $dom->querySelector('[data-ov-group="wait"] li')?->textContent)->toContain("cho-b.example\u{00A0}· T1");
 
     // no longer served comes before everything else; a website in the trash is not listed
+    platOverviewName(1, 'ngung-cu-a.example', null, $day(60));
     platOverviewName(1, 'ngung-a.example', null, $day(31));
     DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['deleted_at' => now()]);
     platOverviewForget();
     $dom = platOverviewPage($this, platOverviewAs('support'));
     expect(platOverviewNames($dom, 'data-ov-group'))->toBe(['stopped', 'mail'])
-        ->and(platOverviewText($dom, '[data-ov-group="stopped"] li'))->toContain(__('admin.overview.stopped_why'));
+        ->and(platOverviewText($dom, '[data-ov-group="stopped"] li'))->toContain('A ngung-a.example')->toContain(__('admin.overview.stopped_why'));
 });
 
 it('lists the websites near a limit between the domain names and the system email, each role with the way it may go', function (): void {
@@ -312,6 +315,7 @@ it('shows a platform with no customer the first step, its button only for who ma
 });
 
 it('keeps the parts it could read, says the rest could not be loaded, and reads again on «Thử lại»', function (): void {
+    platOverviewMeasured();
     $super = platOverviewAs('super_admin');
     // the reads run in order: customers, websites, domain names, websites near a limit, system email
     platOverviewBreak([2, 3]);

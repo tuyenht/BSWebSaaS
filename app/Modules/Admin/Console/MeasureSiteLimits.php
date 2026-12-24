@@ -22,7 +22,7 @@ use Throwable;
  * and the command then exits non-zero. Safe to run again at any time.
  * With --minutes the run stops on time and the next one goes on with the websites left (SiteTurns).
  * The end of a run that measured any website is kept as the time of measuring. The very first one counts
- * only once it has been to every website: before that nobody can say none of the others is near a limit.
+ * only once every website is measured, none failing: before that nobody can say the others are not near a limit.
  */
 final class MeasureSiteLimits extends Command
 {
@@ -59,7 +59,7 @@ final class MeasureSiteLimits extends Command
 
         $this->info("Measured {$sites} site(s); {$near} near a limit.".$turns->note());
         $kept = $platform->get(SiteNearLimits::MEASURED_GROUP, SiteNearLimits::MEASURED_KEY) !== null;
-        if ($sites > $failed && ($kept || ! $turns->stoppedEarly())) {
+        if ($kept ? $sites > $failed : $failed === 0 && ! $turns->stoppedEarly()) {
             $platform->put(SiteNearLimits::MEASURED_GROUP, SiteNearLimits::MEASURED_KEY, ['at' => now()->toIso8601String()]);
         }
         if ($failed > 0) {
