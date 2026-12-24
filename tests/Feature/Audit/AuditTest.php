@@ -18,7 +18,7 @@ use Illuminate\Support\Str;
 /*
  * P0.7 — audit trail (design.md §29). Records sensitive actions with a ulid + action
  * taxonomy + context, and is BEST-EFFORT: a failure must never bubble to the caller — except a
- * concurrency error, which has aborted the caller's transaction and is the caller's to handle.
+ * concurrency error inside a transaction, which is the caller's to handle.
  */
 
 beforeEach(fn () => DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity cascade'));

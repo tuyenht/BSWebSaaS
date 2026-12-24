@@ -12,9 +12,10 @@ use PDOException;
 use Throwable;
 
 /**
- * Tells whether a failure is a lock conflict (or its aftermath), which best-effort code and per-row
- * loops hand to whoever owns the transaction instead of counting it as one failed item: the conflict
- * is momentary, and the whole unit can be run again.
+ * Tells whether a failure is for whoever owns the transaction, so that best-effort code and per-row
+ * loops hand it on instead of counting it as one failed item: a lock conflict, which is momentary and
+ * no fault of the item, or a statement refused because an earlier failure of any kind aborted the
+ * transaction, in which nothing more can run.
  *
  * Every tenant request and per-site sweep runs in one transaction (Tenancy::enter), and work inside
  * it runs in savepoints (DB::transaction at level > 1). On a deadlock or serialization failure

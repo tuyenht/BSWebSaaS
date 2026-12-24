@@ -50,8 +50,8 @@ use Throwable;
  * transaction per tenant-context entry, so "per item" here means failure-isolated, not
  * independently durable: a bad item rolls back to its own savepoint and is reported as failed,
  * without discarding items already processed in the same run). A concurrency error
- * (Shared\Support\ConcurrencyError) is not isolated: it leaves the caller's transaction aborted,
- * so it is rethrown and the whole run rolls back — the command is re-run. Idempotent: a post already
+ * (Shared\Support\ConcurrencyError) is not isolated: it is no fault of that post, so it is
+ * rethrown and the whole run rolls back — the command is re-run. Idempotent: a post already
  * promoted no longer matches the source query (it is trashed), and a Product that already
  * exists at the target slug is updated in place rather than duplicated.
  *

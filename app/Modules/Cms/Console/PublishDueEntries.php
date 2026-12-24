@@ -24,11 +24,10 @@ use Throwable;
  * (a CLI has no site context otherwise) — the same shape as media:purge-trash. Scheduled every
  * minute so a page goes live within a minute of its slot.
  *
- * A lock conflict (deadlock, serialization failure, or a statement refused because one already
- * aborted the transaction — Shared\Support\ConcurrencyError) ends that site's batch: it is momentary,
- * so it is not counted against one entry. The site is rolled back as
- * one and its entries stay due, so the next minute's run publishes them; the sites after it are
- * swept as usual. Any other fault outside one entry's work (the read of the due rows, the commit, a step
+ * A lock conflict (deadlock, serialization failure) ends that site's batch: it is momentary, so it is
+ * not counted against one entry. So does a statement refused because an earlier failure aborted the
+ * transaction: nothing more can run in it (both: Shared\Support\ConcurrencyError). The site is rolled back
+ * as one and its entries stay due for the next minute's run; the sites after it are swept as usual. Any other fault outside one entry's work (the read of the due rows, the commit, a step
  * after it) costs that site only too, but is a failure: reported with the site's id, and the run ends with
  * a failure code (Tenancy::eachSite).
  *

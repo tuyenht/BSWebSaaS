@@ -15,8 +15,8 @@ use Throwable;
 
 /**
  * Audit trail (design.md §29). Best-effort: records every sensitive action
- * (role/permission/entitlement/domain/billing) and never lets its own failure break the
- * business flow. Actor + site + request-id are resolved from context, and during a
+ * (role/permission/entitlement/domain/billing) and does not let its own failure break the
+ * business flow, but for the one case below. Actor + site + request-id are resolved from context, and during a
  * support session the staff member behind the member's account (impersonator_*) and the
  * session's code (support_session_ulid).
  *
@@ -27,8 +27,8 @@ use Throwable;
  * The one failure it does not swallow inside a transaction is a concurrency error (deadlock,
  * serialization failure, a transaction already aborted — Shared\Support\ConcurrencyError). A lock
  * conflict on the insert is rolled back to the savepoint, so the caller's transaction could go on,
- * but it is momentary: rethrown, the owner of the transaction can run the whole unit again and write
- * the change together with its row, where swallowing would keep the change with no row. An aborted
+ * but swallowing it would keep the change with no row. Rethrown, neither stays: a scheduled sweep takes
+ * the unit up again on its next run, and in a web request the person sees a fault and tries again. An aborted
  * transaction was aborted before the insert, and hiding that would let the caller report success
  * with nothing to commit.
  *
@@ -91,9 +91,9 @@ final class AuditService
             }
             $entry->getConnection()->transaction(fn (): bool => $entry->save());
         } catch (Throwable $e) {
-            // Inside a transaction its owner hears of a lock conflict, to run the change and its row
-            // again together, and of a transaction already aborted. At level 0 there is nothing to
-            // run again with the insert: stay best-effort there.
+            // Inside a transaction its owner hears of a lock conflict, so that no change is kept without
+            // its row, and of a transaction already aborted. At level 0 no change waits on the insert:
+            // stay best-effort there.
             if (ConcurrencyError::is($e) && (new AuditLog)->getConnection()->transactionLevel() > 0) {
                 throw $e;
             }

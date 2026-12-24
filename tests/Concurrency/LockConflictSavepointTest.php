@@ -9,7 +9,7 @@ use PgSql\Connection;
 
 /*
  * What a lock conflict inside a savepoint (a nested DB::transaction) leaves behind, on real
- * PostgreSQL through the pooler: Laravel rolls back to the savepoint before it throws, so the outer
+ * PostgreSQL and the app's own connection (the pooler, where there is one): Laravel rolls back to the savepoint before it throws, so the outer
  * transaction runs on and commits. A statement refused with no savepoint of its own leaves it aborted.
  */
 beforeEach(function (): void {
