@@ -136,7 +136,7 @@ export function bsPasskeyFirst(lifetime) {
                 if (got.result !== 'ready') {
                     this.offeredAt = 0;
                     if (got.result === 'switched_off') {
-                        this.gone(false);
+                        this.gone(false, 'switched_off');
                     }
                     return;
                 }
@@ -227,7 +227,7 @@ export function bsPasskeyFirst(lifetime) {
             }
             this.idle();
             if (result === 'switched_off') {
-                this.gone(true);
+                this.gone(true, result);
                 return;
             }
             this.pk.msg = result === 'removed_key' ? 'refused' : result;
@@ -242,13 +242,17 @@ export function bsPasskeyFirst(lifetime) {
             this.trying = false;
             this.pk.busy = this.pk.want = false;
         },
-        /** The button goes away: the focus it has, or lost while it could not be pressed, goes to the password. */
-        gone(pressed) {
+        /**
+         * The button goes away: the focus it has, or lost while it could not be pressed, goes to the password.
+         * `why` names the line that tells the person, '' where there is none (a browser without passkeys).
+         */
+        gone(pressed, why = '') {
             const at = document.activeElement;
             if (at === this.$refs.passkey || (pressed && at === document.body)) {
                 document.getElementById('password')?.focus();
             }
             this.pk.on = this.pk.busy = this.pk.want = false;
+            this.pk.msg = why;
         },
         /** The call to the server was lost (the admin's own notice says so): the button can be pressed again. */
         lost(turn) {

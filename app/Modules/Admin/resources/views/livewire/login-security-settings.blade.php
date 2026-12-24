@@ -32,6 +32,6 @@
     ])
     @include('admin::partials.passkey-switch-ask', [
         'lead' => __('admin.passkey_console.ask_lead'),
-        'points' => [__('admin.passkey_console.ask_device'), __('admin.passkey_console.ask_once'), __('admin.adv.pw.ask_off')],
+        'points' => [__('admin.passkey_console.ask_device'), __('admin.passkey_console.ask_once'), __('admin.passkey_console.ask_synced'), __('admin.adv.pw.ask_off')],
     ])
 </x-bs-admin::settings-shell>

@@ -543,7 +543,7 @@
                                 @endif
                             </div>
                             <div class="ac-cb">
-                                <p class="ac-rule text-text">{{ $t($passkeyAlone ? 'pk_intro_first' : 'pk_intro') }}</p>
+                                <p class="ac-rule text-text">{{ $t(! $passkeyAlone ? 'pk_intro' : ($platform ? 'pk_intro_first_console' : 'pk_intro_first')) }}</p>
                                 <p class="ac-rule flex items-start gap-1.5"><x-bs-admin::icon name="ri-global" class="mt-0.5 {{ $small }}" /><span>{!! str_replace(':host', '<b>'.e($passkeyHost).'</b>', e($t('pk_host'))) !!}</span></p>
                                 @if ($passkeyNoStep)
                                     <div class="ac-al" data-k="warning"><x-bs-admin::icon name="ri-information" class="mt-0.5 {{ $glyph }}" /><span>{{ $t('pk_no_step') }}</span></div>

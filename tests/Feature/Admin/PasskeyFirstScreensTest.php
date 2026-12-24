@@ -16,6 +16,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\URL;
@@ -87,15 +88,29 @@ it('shows the button, the browser’s own offer and every line where the switch 
 
     preg_match_all('/data-pk-line="([a-z_]+)"/', $html, $lines);
     // each answer of the server has its line, but the ones that show none
-    $silent = ['ready', 'signed_in', 'switched_off', 'removed_key', ...($host === PFS_CONSOLE ? [] : ['synced_key'])];
+    $silent = ['ready', 'signed_in', 'removed_key', ...($host === PFS_CONSOLE ? [] : ['synced_key'])];
     $expected = array_diff(array_column(PasskeyFirstResult::cases(), 'value'), $silent);
 
     expect($lines[1])->toEqualCanonicalizing(['cancel', ...$expected])
         ->and($html)->toContain('autocomplete="username webauthn"')->toContain('data-bs-lazy="bsPasskeyFirst"')
         ->toContain('Đăng nhập bằng khóa truy cập')->toContain('Đang chờ khóa truy cập…')->toContain(e(__('auth.step2_pk_hint_wait')))
         ->toContain('Khóa vừa chọn không dùng được cho tài khoản này trên '.$host.'.')
-        ->and(substr_count($html, 'Nhập mật khẩu</button>'))->toBe($host === PFS_CONSOLE ? 6 : 5);
+        ->and(substr_count($html, 'Nhập mật khẩu</button>'))->toBe($host === PFS_CONSOLE ? 5 : 4);
 })->with(['a website' => ['a.test'], 'the console' => [PFS_CONSOLE]]);
+
+it('sends nobody to a password field that is paused too, and says why when the button goes away', function (): void {
+    pfsStore(true);
+    $html = pfsOn('a.test', fn (): string => Livewire::test(Login::class)->html());
+    $line = fn (string $name): string => (string) preg_replace('/^.*(<div [^>]*data-pk-line="'.$name.'".*?<\/div>).*$/s', '$1', $html);
+    $drawn = fn (string $name, string $tone, string $text): string => '<div class="auth-alert auth-alert--'.$tone.'" role="alert" x-show="pk.msg === \''.$name.'\'" x-cloak data-pk-line="'.$name.'"><span>'.$text.'</span></div>';
+    $squeeze = fn (string $markup): string => (string) preg_replace('/<!--.*?-->/s', '', $markup);
+
+    expect($squeeze($line('too_many_tries')))->toBe($drawn('too_many_tries', 'error', 'Đã thử sai quá nhiều lần nên tạm khóa đăng nhập bằng khóa truy cập. Đợi một lát rồi thử lại. Nếu không phải bạn thử, hãy đổi mật khẩu ngay khi vào được.'))
+        ->and($squeeze($line('expired')))->toBe($drawn('expired', 'info', 'Lượt hỏi khóa đã hết hạn. Bấm lại nút để thử lần nữa.'))
+        ->and($squeeze($line('switched_off')))->toBe($drawn('switched_off', 'info', 'Website này vừa tắt đăng nhập bằng khóa. Hãy nhập mật khẩu.'))
+        // «Thử lại khóa truy cập» only after a passkey that did not work
+        ->and(substr_count($html, "['cancel', 'refused'].includes(pk.msg)"))->toBe(2);
+});
 
 it('shows none of it where the switch is off, whatever the other switches say', function (): void {
     pfsStore(true, PFS_CONSOLE);
@@ -132,11 +147,11 @@ it('draws the same card whoever’s address was typed', function (): void {
 it('has every sentence in the four languages', function (): void {
     $texts = array_map(fn (string $locale): array => array_filter(
         json_decode((string) file_get_contents(lang_path($locale.'.json')), true),
-        fn (string $key): bool => preg_match('/^(auth\.pk_first_|admin\.adv\.pw\.|admin\.passkey_console\.|.*_intro_first$|admin\.adv\.help\.[qa]5$)/', $key) === 1,
+        fn (string $key): bool => preg_match('/^(auth\.pk_first_|admin\.adv\.pw\.|admin\.passkey_console\.|.*_intro_first(_console)?$|admin\.adv\.help\.[qa]5$)/', $key) === 1,
         ARRAY_FILTER_USE_KEY,
     ), ['vi' => 'vi', 'en' => 'en', 'ja' => 'ja', 'zh' => 'zh']);
 
-    expect($texts['vi'])->toHaveCount(27);
+    expect($texts['vi'])->toHaveCount(31);
     foreach ($texts['vi'] as $key => $vi) {
         $all = array_column($texts, $key);
         expect(array_unique($all))->toHaveCount(4, $key);
@@ -155,9 +170,15 @@ it('asks before the owner turns a website’s switch on, saves it with the save 
     app(Tenancy::class)->enter(1, function () use ($owner): void {
         app(SettingsRepository::class)->put(AdminAddressLimit::GROUP, AdminAddressLimit::KEY, ['on' => false, 'entries' => []]);
         Livewire::actingAs($owner)->test(AdvancedSettings::class)
-            ->assertSeeHtml('data-passkey-chip="off"')->assertSee(__('admin.adv.pw.lead'))->assertSee(__('admin.adv.pw.hint'))
+            ->assertSeeHtml('data-passkey-chip="off"')->assertSee(__('admin.adv.pw.lead'))
+            ->assertSee('Khóa đã thêm từ trước, hoặc sau khi đổi mật khẩu: đăng nhập bằng mật khẩu một lần rồi mới dùng khóa một mình được. Áp dụng cho trang quản trị của website này')
             ->call('togglePasskey')->assertSet('askPasskey', true)->assertSet('passkeyOn', false)
-            ->assertSee(__('admin.adv.pw.ask_title'))->assertSee(__('admin.adv.pw.ask_once'))
+            ->assertSee(__('admin.adv.pw.ask_title'))->assertSeeHtmlInOrder([
+                'Thành viên có khóa truy cập sẽ vào trang quản trị chỉ bằng vân tay, khuôn mặt hoặc mã PIN trên máy của họ.',
+                'Ai mở được máy của thành viên thì vào được tài khoản đó.',
+                'Khóa đã thêm từ trước, hoặc sau khi đổi mật khẩu: thành viên đăng nhập bằng mật khẩu một lần rồi mới dùng khóa một mình được.',
+                'Tắt công tắc này bất cứ lúc nào: khóa trở về chỉ dùng ở bước 2.',
+            ])->assertDontSee(__('admin.passkey_console.ask_synced'))
             ->set('askPasskey', false)->assertSet('passkeyOn', false) // «Hủy»
             ->call('togglePasskey')->call('allowPasskey')->assertSet('askPasskey', false)->assertSet('passkeyOn', true)
             ->assertSeeHtml('data-passkey-chip="off"'); // nothing is saved yet
@@ -214,7 +235,13 @@ it('asks before a super admin turns the console’s switch on, and records only 
     pfsOn(PFS_CONSOLE, function () use ($admin): void {
         Livewire::actingAs($admin)->test(LoginSecuritySettings::class)
             ->assertSee(__('admin.passkey_console.lead'))->assertSeeHtml('data-passkey-chip="off"')
-            ->call('togglePasskey')->assertSet('askPasskey', true)->assertSet('passkeyOn', false)->assertSee(__('admin.passkey_console.ask_lead'))
+            ->call('togglePasskey')->assertSet('askPasskey', true)->assertSet('passkeyOn', false)->assertSeeHtmlInOrder([
+                'Nhân viên nền tảng có khóa lưu trên chính máy hoặc khóa bảo mật USB sẽ vào bảng điều khiển chỉ bằng vân tay, khuôn mặt hoặc mã PIN.',
+                'Ai mở được máy của nhân viên nền tảng thì vào được bảng điều khiển bằng tài khoản đó. Nhắc nhân viên khóa máy khi rời đi.',
+                'Khóa đã thêm từ trước, hoặc sau khi đổi mật khẩu: nhân viên đăng nhập bằng mật khẩu một lần rồi mới dùng khóa một mình được.',
+                'Khóa đồng bộ qua tài khoản Google hay Apple vẫn chỉ dùng ở bước 2.',
+                'Tắt công tắc này bất cứ lúc nào: khóa trở về chỉ dùng ở bước 2.',
+            ])
             ->call('allowPasskey')->assertSet('passkeyOn', true)->assertSeeHtml('data-passkey-chip="off"')
             ->call('save')->assertHasNoErrors()->assertSeeHtml('data-passkey-chip="on"');
         expect(app(PasskeyFirstSwitch::class)->onConsole())->toBeTrue()
@@ -265,9 +292,45 @@ it('says on the account page and in the mail what a passkey is for, by the websi
     });
 
     Notification::assertSentTo($member, function (TwoFactorDisabledNotification $notice) use ($member, $on): bool {
-        $intro = $notice->toMail($member)->introLines[0];
+        $lines = $notice->toMail($member)->introLines;
 
-        return str_contains($intro, 'Từ nay khóa này đăng nhập thẳng trên a.test, không cần mật khẩu.') === $on
-            && str_contains($intro, 'dùng được ở bước 2') === ! $on;
+        return str_ends_with($lines[0], $on ? 'Từ nay khóa này đăng nhập thẳng trên a.test, không cần mật khẩu.' : 'Từ nay khóa này dùng được ở bước 2 khi đăng nhập trên a.test.')
+            && substr_count(implode(' ', $lines), 'Nếu không phải bạn') === 1;
     });
 })->with(['switched on' => [true], 'switched off' => [false]]);
+
+it('tells platform staff what a passkey is for by the console’s switch and the passkey they added', function (bool $on, bool $synced): void {
+    Notification::fake();
+    $staff = pfsSuperAdmin();
+    pfsStore($on, PFS_CONSOLE);
+    pfsStore(true); // a website's switch says nothing about the console
+    $key = new SoftPasskey(PFS_CONSOLE, backupEligible: $synced);
+
+    pfsOn(PFS_CONSOLE, function () use ($staff, $on, $key): void {
+        $direct = 'Đăng nhập thẳng bảng điều khiển bằng vân tay, khuôn mặt hoặc mã PIN của máy, không cần mật khẩu hay mã 6 số: bấm «Đăng nhập bằng khóa truy cập» ở trang đăng nhập. '
+            .'Khóa đồng bộ qua tài khoản Google hay Apple chỉ dùng ở bước 2. Khóa đã thêm từ trước, hoặc sau khi đổi mật khẩu: đăng nhập bằng mật khẩu một lần rồi mới dùng khóa một mình được.';
+        [$shown, $not] = $on ? [$direct, __('admin.account.pk_intro')] : [__('admin.account.pk_intro'), $direct];
+        Livewire::actingAs($staff)->test(Account::class)->set('tab', 'security')
+            ->assertSee($shown)->assertDontSee($not)->assertDontSee(__('admin.account.pk_intro_first'))->assertSee(__('admin.account.pk_plat_rule'));
+
+        expect(app(AccountPasskeys::class)->add($staff, $key->create((string) app(AccountPasskeys::class)->options($staff, 'password')), 'Máy bàn'))->not->toBeNull();
+    });
+
+    Notification::assertSentTo($staff, function (TwoFactorDisabledNotification $notice) use ($staff, $on, $synced): bool {
+        $lines = unserialize(serialize($notice))->toMail($staff)->introLines; // as the worker reads it, on no host
+
+        return str_ends_with($lines[0], $on && ! $synced ? 'Từ nay khóa này đăng nhập thẳng bảng điều khiển, không cần mật khẩu.' : 'Từ nay khóa này dùng được ở bước 2 khi đăng nhập trên '.PFS_CONSOLE.'.')
+            && substr_count(implode(' ', $lines), 'Nếu không phải bạn') === 1;
+    });
+
+    // what the mail said is what the sign-in does
+    pfsOn(PFS_CONSOLE, function () use ($on, $synced, $key): void {
+        Auth::logout();
+        $got = Livewire::test(Login::class)->call('passkeyFirstOptions')->effects['returns'][0];
+        expect($got['result'])->toBe($on ? 'ready' : 'switched_off');
+        if ($on) {
+            $answer = Livewire::test(Login::class)->call('passkeyFirstVerify', $key->get($got['options']))->effects['returns'][0];
+            expect($answer['result'])->toBe($synced ? 'synced_key' : 'signed_in');
+        }
+    });
+})->with(['on, kept on the device' => [true, false], 'on, synced' => [true, true], 'off, kept on the device' => [false, false]]);

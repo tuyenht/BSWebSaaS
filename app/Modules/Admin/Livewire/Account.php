@@ -1678,8 +1678,8 @@ final class Account extends Component
         $twoFactorSince = $twoFactorOn ? app(SiteTime::class)->forDisplay($user->two_factor_confirmed_at)?->format('d/m/Y') : null;
 
         $view = view('admin::livewire.account', [
-            // on a website whose switch is on, the passkey card says a passkey signs in alone
-            'passkeyAlone' => $this->tab === 'security' && ! $platform && app(PasskeyFirstSwitch::class)->on(),
+            // where the switch of this website, or of the console, is on, the passkey card says a passkey signs in alone
+            'passkeyAlone' => $this->tab === 'security' && app(PasskeyFirstSwitch::class)->on(),
             'user' => $user,
             'platform' => $platform,
             'platformName' => $platform ? Cast::string(config('admin.brand.name')) : '',

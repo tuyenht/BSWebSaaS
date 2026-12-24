@@ -172,8 +172,19 @@ test('tells a used-up ceiling before any prompt, and takes the button away once 
     el.start();
     await wait();
     assert.equal(el.pk.on, false);
-    assert.equal(el.pk.msg, '');
+    assert.equal(el.pk.msg, 'switched_off', 'the line says why the button went');
     assert.equal(gets.length, 0);
+});
+
+test('says why the button went when the switch goes off between the prompt and its answer', async () => {
+    const el = card({ verify: [{ result: 'switched_off' }] });
+    el.start();
+    await wait();
+    gets[0].answer(CRED);
+    await wait();
+    assert.deepEqual(el.pk, { on: false, busy: false, want: false, msg: 'switched_off', tried: true });
+    assert.deepEqual(log.at(-1), ['password']);
+    assert.equal(gets.length, 1, 'no new offer');
 });
 
 test('keeps the form\'s own error away once a passkey was tried, until the form is answered again', async () => {
@@ -211,6 +222,7 @@ test('moves the focus to the password when the button that had it goes away, and
         go(el);
         await wait();
         assert.equal(el.pk.on, false);
+        assert.equal(el.pk.msg, globalThis.PublicKeyCredential ? 'switched_off' : '');
         return log.some(([what]) => what === 'password');
     };
     assert.equal(await gone(document.body, (el) => el.start()), true, 'pressed: it lost the focus while it waited');
