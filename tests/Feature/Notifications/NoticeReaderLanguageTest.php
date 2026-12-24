@@ -75,7 +75,8 @@ it('words a role change in the reader\'s language, whatever language the manager
     expect($notice->summary())->toBe(__('notifications.member.role_changed', ['actor' => $owner->name, 'roles' => $label.', Kho vận']))
         ->and($notice->summary())->not->toContain(__('rbac.role.editor', locale: $actorLocale))
         ->and(readerFinds($member, $label))->toBeTrue()
-        ->and(readerFinds($member, 'kho van'))->toBeTrue();
+        ->and(readerFinds($member, 'kho van'))->toBeTrue()
+        ->and(readerFinds($member, $label.', Kho vận'))->toBeTrue(); // as the notice shows them
 })->with([['en', 'vi'], ['vi', 'en'], ['vi', 'ja'], ['en', 'zh']]);
 
 it('finds a built-in role in every language beside long roles of the website\'s own, and leaves the language as it was', function (): void {

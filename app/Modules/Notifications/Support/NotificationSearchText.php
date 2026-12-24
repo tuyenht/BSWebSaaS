@@ -74,7 +74,9 @@ final class NotificationSearchText
         $plain = preg_replace('/[\x00-\x1F\x7F]/u', ' ', mb_substr($query, 0, self::QUERY_MAX)) ?? '';
         $folded = VietnameseFold::text($plain);
         $words = preg_split('/\s+/u', trim($folded), -1, PREG_SPLIT_NO_EMPTY);
+        // a list copied from a notice ("Biên tập, Kho vận") is searched without the commas between its items
+        $words = array_filter(array_map(static fn (string $word): string => trim($word, ','), $words === false ? [] : $words), static fn (string $word): bool => $word !== '');
 
-        return array_slice(array_values(array_unique($words === false ? [] : $words)), 0, self::WORDS_MAX);
+        return array_slice(array_values(array_unique($words)), 0, self::WORDS_MAX);
     }
 }
