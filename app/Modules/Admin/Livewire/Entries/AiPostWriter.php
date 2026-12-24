@@ -226,7 +226,8 @@ class AiPostWriter extends Component
             ! $this->shown || $this->asks || $this->refusal !== '' || $this->ask !== '' => null,
             $this->step === 'brief' => $this->start($at),
             $this->step === 'outline' => $this->write($at),
-            default => $this->insert(),
+            $this->isShown($at) => $this->insert(),
+            default => $this->say(AiPostDrafts::sentence(AiPostDrafts::parted(is_array($at) ? $at : null, $this->seen))),
         };
     }
 

@@ -175,7 +175,7 @@ final readonly class AiPostDrafts
 
         return $this->alone($user, function () use ($user, $brief, $entryId, $saw): array {
             $draft = $this->find($user, $entryId, $brief->language, lock: true);
-            if (self::state($draft === null ? null : $this->view($draft)) !== self::state($saw)) {
+            if ($draft?->isBusy() !== true && self::state($draft === null ? null : $this->view($draft)) !== self::state($saw)) {
                 return $this->changed($draft, $saw);
             }
             if ($draft?->isBusy() === true || $this->writesAnother($user, $draft)) {

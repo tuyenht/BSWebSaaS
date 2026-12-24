@@ -34,7 +34,8 @@
                 <ul class="m-0 flex list-none flex-col gap-1.5 px-2.5 pb-2.5 min-[600px]:ps-9">
                     @foreach ($points[$key] as $i => $point)
                         <li wire:key="aw-p-{{ $key }}-{{ $i }}" class="flex items-center gap-1.5">
-                            <div class="min-w-0 flex-1"><x-bs-admin::input wire:model="rows.{{ $key }}.points.{{ $i }}" wire:change="keepOutline" :disabled="! $editable" :aria-label="__('entries.write_ai.point_n', ['n' => $i + 1])" :aria-describedby="$wrongAt === 'points' ? 'aw-e-'.$key : null" /></div>
+                            <div class="min-w-0 flex-1"><x-bs-admin::input wire:model="rows.{{ $key }}.points.{{ $i }}" wire:change="keepOutline" :disabled="! $editable" :aria-label="__('entries.write_ai.point_n', ['n' => $i + 1])" :aria-describedby="$wrongAt === 'points' ? 'aw-e-'.$key : null"
+                                :aria-invalid="$wrongAt === 'points' && ($i >= \App\Modules\Shared\Ai\Writing\PostBriefLimits::POINTS || mb_strlen($point) > \App\Modules\Shared\Ai\Writing\PostBriefLimits::POINT) ? 'true' : null" /></div>
                             @if ($editable)<x-bs-admin::button variant="ghost" color="danger" size="sm" icon wire:click="removePoint('{{ $key }}', {{ $i }})" :title="__('entries.write_ai.point_drop')" :aria-label="__('entries.write_ai.point_drop').': '.($point !== '' ? $point : $i + 1)"><x-bs-admin::icon name="ri-close" class="size-(--icon-sm)" /></x-bs-admin::button>@endif
                         </li>
                     @endforeach

@@ -20,10 +20,13 @@
      that took the focused button away, or turned it off, leaves the focus in the panel. land(): the focus that comes
      into the panel as it opens goes on to the topic, where there is one. drawn(): the state of the draft shown at
      this moment, as a copy (an answer still on its way changes $wire.seen in place); every press that spends words
-     sends it along. --}}
+     sends it along. aim(): a pointer's press names the state shown as the button goes down, not as it comes up. --}}
 <div x-data="{
          wide: false, rules: false, opening: false,
-         drawn() { return JSON.parse(JSON.stringify($wire.seen ?? null)); },
+         aimed: null,
+         state() { return JSON.parse(JSON.stringify($wire.seen ?? null)); },
+         aim(event) { this.aimed = event.target.closest('button') ? { at: this.state() } : null; },
+         drawn() { return this.aimed === null ? this.state() : this.aimed.at; },
          land() {
              if (! this.opening || ! document.activeElement?.closest('[aria-modal=true]') || ! this.$root.querySelector('[aria-current=step]')) return;
              this.opening = false;
@@ -43,6 +46,8 @@
      }" data-ai-writer
      x-init="$wire.$hook('morphed', () => $nextTick(() => { refocus(); land(); }))"
      x-on:ai-writer-open.window="opening = true" x-on:focusin="land()"
+     x-on:pointerdown.capture="aim($event)" x-on:pointercancel.window="aimed = null" x-on:keydown.window.capture="aimed = null"
+     x-on:pointerup.window="const aim = aimed; setTimeout(() => { if (aimed === aim) aimed = null; }, 400)"
      x-on:keydown.window="if ($event.key === 'Enter' && ($event.ctrlKey || $event.metaKey) && ! $event.isComposing && ! $event.repeat && $wire.shown && ! rules && $wire.ask === '') { $event.preventDefault(); $wire.runStep(drawn()); }">
     <x-bs-admin::modal work model="shown" dismiss="shut" hold="leaving()" :title="__('entries.write_ai.title')"
                        :subtitle="__('entries.write_ai.context', ['title' => trim($title) !== '' ? $title : __('entries.write_ai.new_post')])"

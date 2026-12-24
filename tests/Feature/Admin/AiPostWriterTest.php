@@ -419,6 +419,39 @@ it('writes at once after the person\'s own edits, though each of them raised the
     expect(awpHeadings()[1])->toBe('Của tôi')->and(awpRow())->status->toBe('queued')->run->toBe($pressed['run'] + 3);
 })->with(['one request', 'two requests']);
 
+it('puts nothing into the post at a main key pressed at an outline that was written out meanwhile', function (): void {
+    $panel = awpOutlined($this->user);
+    $pressed = $panel->get('seen');
+    awpOn(fn () => $panel->call('write', $pressed));
+    awpWork();
+    awpOn(fn () => $panel->call('poll')->assertSet('step', 'draft'));
+
+    awpOn(fn () => $panel->call('runStep', $pressed)->assertNotDispatched('ai-writer-insert')->assertSet('inserted', [])->assertNotSet('notice', ''));
+    awpOn(fn () => $panel->call('runStep', $panel->get('seen'))->assertDispatched('ai-writer-insert'));
+});
+
+it('says another draft is being written, not that it ended, while the old one still is', function (): void {
+    $panel = awpOutlined($this->user);
+    awpOn(fn () => $panel->call('write', $panel->get('seen')));
+    $seen = $panel->get('seen');
+    awpOn(fn () => $panel->call('startOver'));
+    // the step moved on since the panel read it: no longer waiting, not ended either
+    DB::connection('pgsql_admin')->table('ai_post_drafts')->update(['status' => 'writing']);
+    awpOn(fn () => $panel->set('form.topic', 'Bài khác')->call('start', $seen)
+        ->assertSet('notice', __('entries.write_ai.err_one'))->assertSet('form.topic', 'Bài khác'));
+    expect(awpRow())->status->toBe('writing')->run->toBe($seen['run']);
+});
+
+it('marks the sub-points that are too long, and no other', function (): void {
+    $panel = awpOutlined($this->user);
+    $key = $panel->get('order')[1];
+    $html = awpOn(fn (): string => $panel->set("rows.{$key}.points", ['Vừa phải', str_repeat('a', 201)])->call('keepOutline')->html());
+    preg_match_all('/<input[^>]*points\.(\d)[^>]*>/', $html, $boxes);
+    $marked = array_map(fn (string $box): bool => str_contains($box, 'aria-invalid="true"'), array_combine($boxes[1], $boxes[0]));
+
+    expect($boxes[0])->not->toBeEmpty()->and(array_filter($marked))->toBe([1 => true]);
+});
+
 it('starts nothing for a press that names no state, or another one', function (): void {
     $panel = awpOutlined($this->user);
     $seen = $panel->get('seen');
