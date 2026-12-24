@@ -715,7 +715,7 @@ it('names no search group, page title or left address after a section that is of
         ->and(str_contains($found, 'nhom-van-ban'))->toBe($on)
         ->and(str_contains($offered, 'c:van-ban'))->toBe($on)
         // the group's own page holds it only while the group has that name
-        ->and(str_contains((string) lpGet('/tim-kiem?q=nha+may&nhom=van-ban')->getContent(), '/nha-may-moi'))->toBe($on)
+        ->and(str_contains((string) lpGet('/tim-kiem?q=nha+may&nhom=van-ban')->assertOk()->getContent(), '/nha-may-moi'))->toBe($on)
         // the list's own search box still finds it
         ->and((string) lpGet('/nghi-dinh?q=nha+may')->assertOk()->getContent())->toContain('/nha-may-moi');
 
