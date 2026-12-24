@@ -5,9 +5,9 @@ namespace App\Modules\Admin\Support;
 use App\Modules\Identity\Models\User;
 
 /**
- * The language a member reads the admin in, as SetLocale picks it, for a notice sent while they are still
- * signing in: SetLocale did not know them then, or does not run on that host (a console link ends on the
- * callback's).
+ * The language a member reads the admin in, as SetLocale picks it, for a notice that may leave where
+ * SetLocale did not know them: on the sign-in page, or on the callback's host, where a console link ends
+ * and it does not run.
  */
 final class ReaderLocale
 {
