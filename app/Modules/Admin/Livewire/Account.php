@@ -464,12 +464,13 @@ final class Account extends Component
         try {
             [$others, $changed] = DB::transaction(function () use ($user, $hash): array {
                 $changed = $user->lockUnderSamePassword();
+                // before anyone is signed out: a line that undoes the change leaves the other devices as they were
+                Audit::record('auth.password.changed', ['actor_id' => $user->getKey(), 'actor_label' => $user->email]);
                 // Counted while the index still knows the old password; then the new one is saved.
                 $others = $this->signOutOthersQuietly($user);
                 $changed->forceFill(['password' => $hash])->save();
                 app(PasskeyService::class)->requirePasswordFirst($changed);
                 event(new PasswordChanged($changed));
-                Audit::record('auth.password.changed', ['actor_id' => $user->getKey(), 'actor_label' => $user->email]);
 
                 return [$others, $changed];
             });
@@ -479,7 +480,8 @@ final class Account extends Component
             return;
         }
         // Only now the signed-in member: this browser's session takes their password at the end of the request
-        // (AuthenticateSession), and one that was undone would sign it out.
+        // (AuthenticateSession), and one that was undone would sign it out, as it still does on a website when
+        // the request's own transaction fails later.
         $user->setRawAttributes($changed->getAttributes(), sync: true);
         // A new session id with the new password: an id copied before the change is worth nothing.
         session()->regenerate(true);

@@ -622,14 +622,14 @@ it('changes the password even when signing the other devices out meets a lock co
     Exceptions::assertReported(DeadlockException::class);
 });
 
-it('neither changes the password nor says that anything was done when the connection is lost on the way', function (string $button, string $lostAt): void {
+it('neither changes the password, signs anyone out nor says so when the change is undone on the way', function (string $button, Closure $fault, string $at): void {
     $user = dvMember();
     dvThisSession();
     $code = dvSupportCode($user, 1);
     $device = dvOtherDevice($user, DV_WINDOWS, 1, ['site_id' => 1, 'session_ulid' => $code]);
     $before = $user->fresh()->password;
     $here = session()->getId();
-    $met = connectionLostOnce('insert into "audit_logs"', [$lostAt]);
+    $met = $fault('insert into "audit_logs"', [$at]);
 
     // a fault the person sees, not a success for something that was undone
     expect(fn () => app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($user)->withQueryParams(['tab' => 'security'])->test(Account::class)
@@ -643,12 +643,13 @@ it('neither changes the password nor says that anything was done when the connec
         // this browser goes on with the session it had, under the password it signed in with
         ->and(session()->getId())->toBe($here)
         ->and(auth()->user()?->getAuthPassword())->toBe($before)
-        ->and(dvAlive($device))->toBe($lostAt === SupportSessions::ENDED)->and(dvEndRows($code))->toBe([])
+        ->and(dvAlive($device))->toBeTrue()->and(dvEndRows($code))->toBe([])
         ->and(AuditLog::query()->whereIn('action', ['auth.password.changed', 'auth.session.signed_out'])->where('actor_id', $user->id)->exists())->toBeFalse();
 })->with([
-    'a new password, while a support session ends' => ['changePassword', SupportSessions::ENDED],
-    'a new password, while its line in the log is written' => ['changePassword', 'auth.password.changed'],
-    'the button for every other device' => ['signOutOtherDevices', SupportSessions::ENDED],
+    'a new password, the connection lost while a support session ends' => ['changePassword', connectionLostOnce(...), SupportSessions::ENDED],
+    'a new password, the connection lost at its line in the log' => ['changePassword', connectionLostOnce(...), 'auth.password.changed'],
+    'a new password, a lock conflict at its line in the log' => ['changePassword', lockConflictOnce(...), 'auth.password.changed'],
+    'the button for every other device, the connection lost' => ['signOutOtherDevices', connectionLostOnce(...), SupportSessions::ENDED],
 ]);
 
 it('leaves no support session on record as ended when the connection is lost while one is', function (bool $newPassword): void {
