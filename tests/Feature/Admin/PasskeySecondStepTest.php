@@ -20,6 +20,7 @@ use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\TwoFactor\TwoFactorService;
 use App\Modules\Notifications\Channels\SiteDatabaseChannel;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Rbac\Support\PlatformStaffRoster;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
@@ -837,4 +838,24 @@ it('tells the member in the bell and by mail, and puts after_sign_in on record, 
             && $notice->toMail($user)->subject === 'Đã thêm khóa truy cập'
             && $notice->via($user) === [SiteDatabaseChannel::class, 'mail'];
     });
+});
+
+it('stops a passkey sign-in on the console once the person is off the staff', function (): void {
+    truncateRbac();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    $roster = app(PlatformStaffRoster::class);
+    $person = User::factory()->create();
+    $roster->setRole($person, 'support');
+    [, $key] = pkEnrolled($person, (string) config('tenancy.platform_host'));
+    pkStage($person);
+    $options = (string) app(PasskeySignIn::class)->options();
+    $roster->setRole($person, null);   // while they wait at step two, the answer already asked for
+
+    expect($options)->not->toBe('')
+        ->and(app(PasskeySignIn::class)->attempt($key->get($options)))->toBe(PasskeySignInResult::NotStaged)
+        ->and(Auth::check())->toBeFalse();
+
+    pkStage($person);
+    expect(app(PasskeySignIn::class)->options())->toBeNull()
+        ->and(app(PasskeySignIn::class)->available($person))->toBeFalse();
 });

@@ -6,6 +6,7 @@ namespace App\Modules\Rbac\Providers;
 
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Console\BootstrapSuperAdmin;
+use App\Modules\Rbac\Console\PrunePlatformInvitations;
 use App\Modules\Rbac\Console\SyncRbac;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Listeners\SyncPermissionCache;
@@ -82,6 +83,7 @@ final class RbacServiceProvider extends ServiceProvider
             $this->commands([
                 SyncRbac::class,
                 BootstrapSuperAdmin::class,
+                PrunePlatformInvitations::class,
             ]);
         }
     }

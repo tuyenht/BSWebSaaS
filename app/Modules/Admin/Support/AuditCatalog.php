@@ -34,6 +34,10 @@ final class AuditCatalog
             'cms.category_scopes.changed', 'cms.category_scopes.cleared', 'cms.category_scopes.invited', 'identity.profile.updated',
             'rbac.owner.recovered',
         ],
+        'platform_staff' => [
+            'platform.staff.invited', 'platform.staff.invitation_resent', 'platform.staff.invitation_revoked', 'platform.staff.invitation_send_failed',
+            'platform.staff.joined', 'platform.staff.role_changed', 'platform.staff.removed',
+        ],
         'content' => [
             'entries.status.changed', 'entries.change.applied', 'entries.change.discarded', 'entries.change.folded',
             'entries.revision.restored', 'entries.entry.purged', 'catalog.product.purged',
@@ -232,6 +236,14 @@ final class AuditCatalog
         'auth.password.forgot_throttled',
         'auth.password.reset_send_failed',
         'auth.social.facebook_deletion',
+        // who works for the platform: never a website's business
+        'platform.staff.invited',
+        'platform.staff.invitation_resent',
+        'platform.staff.invitation_revoked',
+        'platform.staff.invitation_send_failed',
+        'platform.staff.joined',
+        'platform.staff.role_changed',
+        'platform.staff.removed',
         'identity.email.change_locked',
         'identity.email.code_throttled',
         'identity.email.code_send_failed',
