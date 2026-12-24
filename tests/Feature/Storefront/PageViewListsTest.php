@@ -19,8 +19,8 @@ use Tests\Fixtures\StorefrontCards;
  * A website's page views per day also count its category pages, post and product lists, tag pages and
  * products: each names POST /_view in <meta name="sf-view">, and a post to it adds one to the day of the
  * host's website and to nothing else. A page or post keeps its own address. A missing page, a search's
- * results and a website that is being set up, suspended or archived name none; during maintenance only the
- * page of a signed-in member or of the platform's staff does; a crawler, a visitor past the limit the two
+ * results and a website that is being set up, suspended, paused or archived name none; during maintenance only
+ * the page of a signed-in member or of the platform's super admin does; a crawler, a visitor past the limit the two
  * addresses share and a post another website sends are not counted.
  */
 
