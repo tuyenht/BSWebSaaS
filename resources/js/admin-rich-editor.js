@@ -27,7 +27,7 @@
 
 import { Jodit } from 'jodit';
 import 'jodit/es2021/jodit.min.css';
-import { countWords, linkVerdict, moveInlineStyles, quoteOf, readMinutes, showBarOnAutoplay, unquote, pointInside } from './admin-rich-editor-text.js';
+import { clearText, countWords, linkVerdict, moveInlineStyles, quoteOf, readMinutes, showBarOnAutoplay, unquote, pointInside } from './admin-rich-editor-text.js';
 import { applyImage, buildImageSheet, fileName, imageHtml, linkOk as imageLinkOk, readImage, removeImage } from './admin-rich-editor-image.js';
 // The bare `jodit` entry (esm/index.js → esm/plugins/index.js) ships only the "essential"
 // plugins. Every tool whose command lives outside that set must import its plugin here, or the
@@ -837,11 +837,17 @@ function mountFrame(wrap) {
         outdent: () => shift('outdent'),
         indent: () => shift('indent'),
         eraser: () => {
+            if (editor.getMode() !== Jodit.constants.MODE_WYSIWYG) {
+                return;
+            }
             frame.restore();
-            const marked = liveRange()?.collapsed === false;
-            run('removeFormat');
-            if (marked) {
+            if (liveRange()?.collapsed === false) {
+                run('removeFormat');
                 toast(words.cleared);
+            } else {
+                const word = clearText(editor, body, liveRange());
+                frame.save();
+                toast(words[word]);
             }
         },
         table,

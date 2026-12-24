@@ -349,6 +349,8 @@
     "admin.rte.spec_done": "Đã chèn bảng thông số ở cuối mô tả — điền giá trị vào từng ô.",
     "admin.rte.pasted": "Đã dán và làm sạch định dạng thừa",
     "admin.rte.cleared": "Đã xóa định dạng đoạn đã chọn",
+    "admin.rte.cleared_all": "Đã xóa định dạng toàn bài. Muốn lấy lại, bấm «Hoàn tác» (Ctrl+Z).",
+    "admin.rte.clear_none": "Không có định dạng nào để xóa.",
     "admin.rte.indent_none": "Hãy đặt con trỏ vào đoạn cần thụt lề trước.",
     "admin.rte.quote_none": "Hãy đặt con trỏ vào đoạn cần chuyển thành trích dẫn.",
     "admin.rte.quote_on": "Đã chuyển thành khối trích dẫn.",
