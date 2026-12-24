@@ -31,7 +31,7 @@ use Throwable;
  * mailed one by one; a mail that is lost gives its place to no other. A day is a calendar day of the
  * platform's staff (monitoring.timezone).
  *
- * is_mailed on the row: a mail of its own was queued. False when the day had its share of mails, when there is
+ * is_mailed on the row: a mail of its own was queued. False past the day's first reports, when there is
  * no address or no outbox to send from, when the queue took no mail, and again once a queued mail failed all
  * its tries (keepAsUnmailed()). The next morning's one mail tells of all of these
  * (Signup\Console\SendAbuseReportDigest). What nothing here sees is a mail that is lost without failing: the
@@ -225,7 +225,7 @@ final readonly class AbuseReports
 
             SignupStore::repository()->put($same, $report->ulid, self::SAME_MINUTES * 60);
 
-            return ['report' => $report, 'kept' => $kept + 1, 'last' => $isMailed && $kept + 1 === $this->mailsPerDay(), 'mails_ended' => $canMail && $kept === $this->mailsPerDay()];
+            return ['report' => $report, 'kept' => $kept + 1, 'last' => $isMailed && $kept + 1 === $this->mailsPerDay(), 'mails_ended' => $kept === $this->mailsPerDay()];
         });
     }
 

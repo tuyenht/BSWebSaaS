@@ -28,7 +28,7 @@ use Illuminate\Testing\TestResponse;
 
 /*
  * «Báo lạm dụng» on the sign-up host: anyone reports a free-trial website; the report is stored first and
- * mailed to the platform's support mailbox, as long as the website had fewer mails that day than its share
+ * mailed to the platform's support mailbox when it is one of the website's first reports of that day
  * (AbuseReportDigestTest: the mail about the others). The network's limits and the bot check come before
  * both. The website's owner is told nothing.
  */
@@ -368,6 +368,20 @@ describe('limits', function (): void {
         Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context): bool => str_contains($message, 'without a mail of their own')
             && $context['report'] === DB::table('abuse_reports')->where('description', 'Lần 3')->value('ulid'))->once();
         Log::shouldHaveReceived('warning')->once();
+    });
+
+    it('mails none past the first reports of the day, though the address was set only then, and says so once', function (): void {
+        config(['signup.report.mails_per_website_per_day' => 1, 'support.mailbox' => '', 'mail.from.address' => '']);
+        Log::spy();
+        arReport(['description' => 'Lần 1']);
+        arReport(['description' => 'Lần 2']);
+        config(['support.mailbox' => 'hotro@platform.test']);
+        arReport(['description' => 'Lần 3']);
+
+        expect(DB::table('abuse_reports')->pluck('is_mailed')->all())->toBe([false, false, false]);
+        Notification::assertNothingSent();
+        Log::shouldHaveReceived('warning')->withArgs(fn (string $message): bool => str_contains($message, 'without a mail of their own'))->once();
+        Log::shouldHaveReceived('warning')->withArgs(fn (string $message): bool => str_contains($message, 'no support address or no outbox'))->once();
     });
 
     it('counts the form posts of a network a minute with the sign-up ones, and keeps what was typed', function (): void {
