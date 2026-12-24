@@ -1497,7 +1497,7 @@ label.text-base {
   }
 }
 
-/* The control sits in the language row (top right from 960px, on a line of its own above the logo below that) */
+/* The control sits in the language row (top right from 1024px, on a line of its own above the logo below that) */
 .auth-lang {
   flex-wrap: wrap;
   align-items: center;
@@ -1657,11 +1657,11 @@ label.text-base {
   }
 }
 
-/* 768-959px: in the top right corner the row (about 316px wide with 44px buttons) covers the end of
-   the logo when the window is low, so it stands on a line of its own, centred, above the logo, as on
-   a phone. From 960px the corner is clear of the logo in Vietnamese, English and Chinese at every text
-   size; the longer Japanese label still reaches it up to about 985px at the largest size. */
-@media (min-width: 768px) and (max-width: 959.98px) {
+/* 768-1023px: in the top right corner the row (about 316px wide with 44px buttons, more with the longer
+   Japanese label or larger text) can cover the end of the logo when the window is low, so it stands on a
+   line of its own, centred, above the logo, as on a phone. From 1024px the corner is clear of the logo in
+   every language at every text size. */
+@media (min-width: 768px) and (max-width: 1023.98px) {
   .auth-lang {
     position: relative;
     top: auto;

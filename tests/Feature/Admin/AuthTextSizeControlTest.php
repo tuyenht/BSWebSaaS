@@ -54,12 +54,12 @@ it('has the text-size labels in every admin language', function (): void {
     }
 });
 
-it('keeps the language row off the logo on a tablet-wide window: a line of its own up to 959px', function (): void {
+it('keeps the language row off the logo on a tablet-wide window: a line of its own up to 1023px', function (): void {
     $css = (string) file_get_contents(public_path('assets/css/auth.css'));
 
     $corner = strpos($css, "@media (min-width: 768px) {\n  .auth-lang {\n    position: absolute;");
     $own = strpos($css, <<<'CSS'
-        @media (min-width: 768px) and (max-width: 959.98px) {
+        @media (min-width: 768px) and (max-width: 1023.98px) {
           .auth-lang {
             position: relative;
             top: auto;
