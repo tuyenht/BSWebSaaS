@@ -95,6 +95,20 @@ final class HiddenSections
     }
 
     /**
+     * postsSql() for a bounded read of a table that only names the entry (a category pivot, the search words):
+     * a row of a hidden post takes no place in it; empty while no post is hidden.
+     *
+     * @param  'c.entry_id'|'p.entry_id'|'w.entry_id'  $entry  that table's column
+     * @return array{0: literal-string, 1: list<int|string>}
+     */
+    public function filedSql(string $entry): array
+    {
+        [$shown, $bindings] = $this->postsSql();
+
+        return $shown === '' ? ['', []] : [" and exists (select 1 from entries e where e.site_id = ? and e.id = {$entry}{$shown})", [$this->current->id(), ...$bindings]];
+    }
+
+    /**
      * Leaves the hidden categories out of a query that holds their id in $column.
      *
      * @template TModel of Model

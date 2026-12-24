@@ -519,6 +519,69 @@ it('finds the open posts and pages behind more newer hidden posts than one searc
         ->and(phwGet('/tim-kiem/goi-y?q=gamma'))->toContain('/trang-gamma"');
 });
 
+/** @return list<int> the ids of the group $key, its first rows and every «Xem thêm» after them */
+function phwAllPages(string $word, string $key, int $most = 200): array
+{
+    return phwIn(function () use ($word, $key, $most): array {
+        $search = app(SiteSearch::class);
+        $q = SearchText::from($word);
+        $group = collect($search->overview($q, 'vi')->groups)->firstWhere('key', $key);
+        $ids = [];
+        while ($group !== null) {
+            array_push($ids, ...array_map(static fn ($hit): int => $hit->id, $group->hits));
+            if (! $group->more || count($ids) >= $most) {
+                break;
+            }
+            $group = $search->more($q, 'vi', $key, $group->cursor ?? $group->hits[count($group->hits) - 1]->ulid)->groups[0] ?? null;
+        }
+
+        return $ids;
+    });
+}
+
+it('finds old open posts holding a word that is common only among hidden ones, on every page', function (): void {
+    phwPlan(PHW_NO_NEWS);
+    [$news, $services, $old] = phwIn(function (): array {
+        $news = phwCategory('Tin kinzz', 'tin-kinzz', section: 'posts');
+        $services = phwCategory('Dịch vụ mở', 'dich-vu-mo', section: 'services');
+        $old = [];
+        foreach (range(1, 15) as $n) {
+            $old[] = $id = phwPost("Bài gamma cũ {$n}", "bai-cu-{$n}", [$services])->id;
+            DB::table('entries')->where('id', $id)->update(['published_at' => now()->subYear()->subDays($n)]);
+        }
+
+        return [$news, $services, $old];
+    });
+    phwCrowd(SiteSearch::GATHER + 100, $news, 'Gamma kinzz', ['gamma'], now()->subMinute());
+    // more newer open posts without the word than one search walks
+    phwCrowd(SiteSearch::EXAMINE + 10, $services, 'Tin khác', ['khac'], now()->subHour());
+
+    expect(phwAllPages('gamma', 'c'.$services->id))->toBe($old)
+        ->and(phwIn(fn (): array => app(SiteSearch::class)->countUpTo(SearchText::from('gamma'), 'vi', 51)))->toBe(['count' => 15, 'lower' => false])
+        ->and(phwGet('/tim-kiem?q=gamma'))->toContain('/bai-cu-1"')->not->toContain(PHW_MARK)
+        ->and(phwGet('/tim-kiem/goi-y?q=gamma'))->toContain('/bai-cu-5"')->not->toContain(PHW_MARK);
+});
+
+it('walks a word common among open posts too past the newer hidden ones, page after page', function (): void {
+    phwPlan(PHW_NO_NEWS);
+    [$news, $services, $newest] = phwIn(function (): array {
+        $news = phwCategory('Tin kinzz', 'tin-kinzz', section: 'posts');
+        $services = phwCategory('Dịch vụ mở', 'dich-vu-mo', section: 'services');
+
+        return [$news, $services, phwPost('Bài gamma mở', 'bai-mo', [$services])->id];
+    });
+    phwCrowd(SiteSearch::EXAMINE + 100, $news, 'Gamma kinzz', ['gamma'], now()->subMinute());
+    phwCrowd(SiteSearch::GATHER + 5, $services, 'Gamma mở', ['gamma'], now()->subDay());
+    $open = phwIn(fn (): array => DB::table('entry_taxonomies')->join('entries', 'entries.id', '=', 'entry_taxonomies.entry_id')
+        ->where('entry_taxonomies.taxonomy_id', $services->id)->orderByDesc('entries.published_at')->orderByDesc('entries.id')->limit(33)->pluck('entries.id')->all());
+
+    // the first rows and three «Xem thêm»: newest first, none twice, none passed over
+    expect($open[0])->toBe($newest)
+        ->and(phwAllPages('gamma', 'c'.$services->id, 33))->toBe($open)
+        ->and(phwIn(fn (): array => app(SiteSearch::class)->countUpTo(SearchText::from('gamma'), 'vi', 51)))->toBe(['count' => 51, 'lower' => true])
+        ->and(phwGet('/tim-kiem/goi-y?q=gamma'))->toContain('/bai-mo"')->not->toContain(PHW_MARK);
+});
+
 it('finds the open posts of a matched category behind more hidden ones filed there too', function (): void {
     phwPlan(PHW_NO_NEWS);
     [$news, $services] = phwIn(function (): array {
@@ -715,7 +778,7 @@ it('asks nothing and draws the same page while the switch is off, and reads the 
         // the plan's one read, then the closed sections' categories: what they cover, the tree below it (one
         // read a level) and which section takes each
         ->and($closed - $off)->toBeLessThanOrEqual(PHW_EXTRA);
-})->with(['/trang-khoi', '/dich-vu-mo', '/bai-mo', '/tim-kiem?q=gamma', '/sitemap.xml']);
+})->with(['/trang-khoi', '/dich-vu-mo', '/bai-mo', '/tim-kiem?q=gamma', '/tim-kiem/goi-y?q=gamma', '/sitemap.xml']);
 
 /** The most reads a page of a website with a closed section adds: the plan (1) and the closed categories (7). */
 const PHW_EXTRA = 8;

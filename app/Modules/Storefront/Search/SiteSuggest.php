@@ -29,7 +29,8 @@ use Illuminate\Support\Facades\DB;
  * - A product whose code starts with what was typed (its letters and digits run together, as the code's
  *   words were stored) comes before the other products; a walk orders the newest ones it saw that way.
  *
- * Four statements at most (the word counts with the categories, the posts and pages, the products), each
+ * Four statements at most (the word counts with the categories, the posts and pages, the products), one
+ * more while the plan hides posts and the rarest word is over SiteSearch::GATHER, each
  * naming the site (`site_id = ?`) besides RLS, each bounded; a row brings its title, its stored address
  * and the storage key of its picture (a post's or page's cover, a product's first photo: read with the
  * few rows found, never a query of its own), never an id that leaves the server.
@@ -121,6 +122,18 @@ final readonly class SiteSuggest
             $plan['products'][] = Cast::int($row["p{$i}"] ?? 0);
         }
 
+        // as SiteSearch::plan(): posts the plan hides do not make a word common
+        [$open, $openBindings] = app(HiddenSections::class)->filedSql('w.entry_id');
+        if ($open !== '' && $plan['entries'] !== [] && min($plan['entries']) > SiteSearch::GATHER) {
+            $rarest = (int) array_search(min($plan['entries']), $plan['entries'], true);
+            [$cond, $values] = self::match('w.word', $q, $rarest);
+            $row = (array) DB::selectOne(
+                "select count(*) as n from (select 1 from entry_search_words w where w.site_id = ? and w.locale = ? and {$cond}{$open} order by w.word, w.entry_id limit ?) as bounded",
+                [$site, $locale, ...$values, ...$openBindings, SiteSearch::GATHER + 1],
+            );
+            $plan['entries'] = array_values(array_replace($plan['entries'], [$rarest => Cast::int($row['n'] ?? 0)]));
+        }
+
         return $plan;
     }
 
@@ -155,8 +168,9 @@ final readonly class SiteSuggest
             $order = 'c.published_at desc nulls last, c.id desc';
         } else {
             [$cond, $values] = self::match('w.word', $q, $rarest);
-            $source = "(select distinct w.entry_id as id from entry_search_words w where w.site_id = ? and w.locale = ? and {$cond} and w.weight = 1) as c";
-            $b = [...$b, $site, $locale, ...$values];
+            [$filed, $filedBindings] = app(HiddenSections::class)->filedSql('w.entry_id');
+            $source = "(select distinct w.entry_id as id from entry_search_words w where w.site_id = ? and w.locale = ? and {$cond} and w.weight = 1{$filed}) as c";
+            $b = [...$b, $site, $locale, ...$values, ...$filedBindings];
             $order = 'e.published_at desc nulls last, e.id desc';
         }
 

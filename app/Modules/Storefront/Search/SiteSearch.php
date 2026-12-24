@@ -244,11 +244,12 @@ final class SiteSearch
             $parts = [];
             if ($byWords) {
                 [$cond, $values] = $this->match('w.word', $q, $rarest);
-                $parts[] = "(select w.{$own} as id from {$words} w where w.site_id = ? and w.locale = ? and {$cond})";
-                $sb = [...$sb, $site, $locale, ...$values];
+                [$open, $openBindings] = $entries ? app(HiddenSections::class)->filedSql('w.entry_id') : ['', []];
+                $parts[] = "(select w.{$own} as id from {$words} w where w.site_id = ? and w.locale = ? and {$cond}{$open})";
+                $sb = [...$sb, $site, $locale, ...$values, ...$openBindings];
             }
             if ($cats !== []) {
-                [$open, $openBindings] = $this->filedOpen('c.entry_id', $shown, $shownBindings);
+                [$open, $openBindings] = $entries ? app(HiddenSections::class)->filedSql('c.entry_id') : ['', []];
                 $parts[] = "(select c.{$own} as id from {$pivot} c where c.site_id = ? and c.taxonomy_id = any (?::bigint[]){$open} order by c.{$own} desc limit ?)";
                 $sb = [...$sb, $site, self::pgInts($cats), ...$openBindings, self::GATHER];
             }
@@ -289,7 +290,9 @@ final class SiteSearch
 
     /**
      * How many rows each word has in each table (up to GATHER + 1), and the categories (with their
-     * subcategories) whose own words hold every word typed, in one statement.
+     * subcategories) whose own words hold every word typed, in one statement. While the plan hides posts, a
+     * rarest word over GATHER in the posts' table is counted once more over the open items only (one more
+     * statement): the road is chosen by what may be found, the same on the first page and on every next one.
      *
      * @return array{entries: list<int>, products: list<int>, categories: list<int>}
      */
@@ -335,6 +338,17 @@ final class SiteSearch
         foreach (array_keys($q->words) as $i) {
             $plan['entries'][] = Cast::int($row["e{$i}"] ?? 0);
             $plan['products'][] = Cast::int($row["p{$i}"] ?? 0);
+        }
+
+        [$open, $openBindings] = app(HiddenSections::class)->filedSql('w.entry_id');
+        if ($open !== '' && $plan['entries'] !== [] && min($plan['entries']) > self::GATHER) {
+            $rarest = (int) array_search(min($plan['entries']), $plan['entries'], true);
+            [$cond, $values] = $this->match('w.word', $q, $rarest);
+            $row = (array) DB::selectOne(
+                "select count(*) as n from (select 1 from entry_search_words w where w.site_id = ? and w.locale = ? and {$cond}{$open} order by w.word, w.entry_id limit ?) as bounded",
+                [$site, $locale, ...$values, ...$openBindings, self::GATHER + 1],
+            );
+            $plan['entries'] = array_values(array_replace($plan['entries'], [$rarest => Cast::int($row['n'] ?? 0)]));
         }
 
         return $plan;
@@ -393,12 +407,13 @@ final class SiteSearch
             $parts = [];
             if ($byWords) {
                 [$cond, $values] = $this->match('w.word', $q, $rarest);
-                $parts[] = "(select w.entry_id as id from entry_search_words w where w.site_id = ? and w.locale = ? and {$cond})";
-                $b = [...$b, $site, $locale, ...$values];
+                [$open, $openBindings] = app(HiddenSections::class)->filedSql('w.entry_id');
+                $parts[] = "(select w.entry_id as id from entry_search_words w where w.site_id = ? and w.locale = ? and {$cond}{$open})";
+                $b = [...$b, $site, $locale, ...$values, ...$openBindings];
             }
             if ($cats !== []) {
                 // the newest-made first, so the same rows are gathered on every page (no repeat, no skip)
-                [$open, $openBindings] = $this->filedOpen('p.entry_id', $shown, $shownBindings);
+                [$open, $openBindings] = app(HiddenSections::class)->filedSql('p.entry_id');
                 $parts[] = "(select p.entry_id as id from entry_taxonomies p where p.site_id = ? and p.taxonomy_id = any (?::bigint[]){$open} order by p.entry_id desc limit ?)";
                 $b = [...$b, $site, self::pgInts($cats), ...$openBindings, self::GATHER];
             }
@@ -567,19 +582,6 @@ final class SiteSearch
         }
 
         return $this->groups(DB::select($sql, $b), $walk, $overview, fn (int $rootId): string => self::PRODUCTS, $overview ? null : self::PRODUCTS);
-    }
-
-    /**
-     * The condition that keeps the hidden posts out of a bounded read of a category pivot, from the one on the
-     * entries table ($shown, HiddenSections::postsSql()); empty while no post is hidden.
-     *
-     * @param  'c.entry_id'|'p.entry_id'  $entry  the pivot's column
-     * @param  list<int|string>  $bindings
-     * @return array{0: string, 1: list<int|string>}
-     */
-    private function filedOpen(string $entry, string $shown, array $bindings): array
-    {
-        return $shown === '' ? ['', []] : [" and exists (select 1 from entries e where e.site_id = ? and e.id = {$entry}{$shown})", [$this->current->id(), ...$bindings]];
     }
 
     /**
