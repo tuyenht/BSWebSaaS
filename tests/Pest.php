@@ -21,6 +21,7 @@ use App\Modules\Storefront\EdgeCache\EdgePurgeLine;
 use App\Modules\Storefront\EdgeCache\EdgePurgePace;
 use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
 use App\Modules\Tenancy\Context\Tenancy;
+use Dom\HTMLDocument;
 use Illuminate\Bus\UniqueLock;
 use Illuminate\Contracts\Validation\UncompromisedVerifier;
 use Illuminate\Http\Request;
@@ -31,6 +32,7 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 use Livewire\Features\SupportTesting\Testable;
 use PHPUnit\Framework\Assert;
 use PragmaRX\Google2FA\Google2FA;
@@ -419,6 +421,35 @@ function enableMembers(int $siteId = 1): void
     DB::connection('pgsql_admin')->table('site_modules')->insertOrIgnore([
         ['site_id' => $siteId, 'module_key' => 'users', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()],
     ]);
+}
+
+/** Gives website $siteId the `roles` module, as enableMembers() gives it `users`: without it «Nhóm quyền» is locked. */
+function enableRoles(int $siteId = 1): void
+{
+    DB::connection('pgsql_admin')->table('site_modules')->insertOrIgnore([
+        ['site_id' => $siteId, 'module_key' => 'roles', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()],
+    ]);
+}
+
+/** The snapshot the page $html carries for the Livewire component $name, as the browser sends it back. */
+function screenSnapshot(string $html, string $name): string
+{
+    foreach (HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelectorAll('[wire\\:snapshot]') as $root) {
+        $snapshot = (string) $root->getAttribute('wire:snapshot');
+        if (data_get(json_decode($snapshot, true), 'memo.name') === $name) {
+            return $snapshot;
+        }
+    }
+
+    throw new RuntimeException("The page has no component [{$name}].");
+}
+
+/** What the browser posts for one call on a component of the page it has open, straight to the update address $url. */
+function postLivewire(string $url, string $snapshot, string $method, array $params = []): TestResponse
+{
+    return test()->call('POST', $url, server: ['CONTENT_TYPE' => 'application/json', 'HTTP_X_LIVEWIRE' => '1'], content: (string) json_encode([
+        'components' => [['snapshot' => $snapshot, 'updates' => [], 'calls' => [['method' => $method, 'params' => $params, 'metadata' => []]]]],
+    ]));
 }
 
 /**

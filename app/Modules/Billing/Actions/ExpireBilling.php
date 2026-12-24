@@ -73,7 +73,8 @@ final readonly class ExpireBilling
     /**
      * How many days after a checkout's time to pay ended the bank may still receive its money (an order of
      * services, a first plan's: which the platform cancels, with its subscription, CONFIRM_DAYS later), and
-     * after how many a plan change's is cancelled. An unpaid renewal's plan is kept as long after the day its customer was told (RollPeriod::STAFF_DAYS).
+     * after how many a plan change's is cancelled. An unpaid renewal's plan is kept as long
+     * after the day its customer was told (RollPeriod::STAFF_DAYS).
      */
     public const int LATE_DAYS = 7;
 

@@ -138,6 +138,10 @@ Schedule::command('billing:roll')->everyFifteenMinutes()->withoutOverlapping(30)
 // 20:45 UTC is 03:45 in Vietnam, after the category re-count.
 Schedule::command('catalog:search-words --recent=500 --rolling=10000')->dailyAt('20:45')->timezone('UTC')->withoutOverlapping(720);
 
+// Tell each website that has used 80 % or 95 % of its storage, once per mark. 21:35 UTC is 04:35 in
+// Vietnam: after the recount of 20:20 has had its hour, so it reads corrected totals.
+Schedule::command('storage:notify-near-limit --minutes=60')->dailyAt('21:35')->timezone('UTC')->withoutOverlapping(720);
+
 // Check the storefront search words of the next 10,000 posts/pages, products and categories of each
 // site after where the previous night stopped, and write again the ones that differ (one warning per
 // site and kind that had any). 21:00 UTC is 04:00 in Vietnam, after the admin product words.
@@ -185,6 +189,10 @@ Schedule::command('notifications:prune')->daily()->withoutOverlapping(720);
 // removes older ones past cms.revisions.days (entry_revisions).
 Schedule::command('cms:prune-revisions')->daily()->withoutOverlapping(720);
 
+// Delete what people who left an editor without closing it left behind, a day old (edit_sessions).
+// 18:33 UTC is 01:33 in Vietnam, a minute only the every-minute tasks share.
+Schedule::command('presence:purge')->dailyAt('18:33')->timezone('UTC')->withoutOverlapping(720);
+
 // Check the platform's shared Google/Facebook sign-in apps with their providers: refused keys hide
 // that sign-in button on every website using the shared app (the password still works); a network
 // fault keeps the last status (CheckSocialApps).
@@ -225,6 +233,10 @@ Schedule::command('ai:usage-prune')->dailyAt('03:40')->timezone('UTC')->withoutO
 // Retention: a request to undo a sign-in email change is kept 7 days after it expired, then removed
 // (email_change_reversals holds email addresses).
 Schedule::command('email-reversals:prune')->dailyAt('03:50')->timezone('UTC')->withoutOverlapping(720);
+
+// Invitations to the platform's staff hold a name and an address: gone 90 days after they were answered,
+// withdrawn or ran out.
+Schedule::command('staff:prune-invitations')->dailyAt('03:55')->timezone('UTC')->withoutOverlapping(720);
 
 // Failed jobs are kept 30 days: time enough to retry one, and the data of the people named in it does not
 // stay on the server for good. Expired password links are left alone on purpose: auth:clear-resets would
