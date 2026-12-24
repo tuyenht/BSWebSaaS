@@ -2274,13 +2274,13 @@ final class Account extends Component
         ]);
     }
 
-    /** Whether the hourly caps that refused the last code mail are still full, as far as the dialog was told. */
     /** No code was mailed in this step, and one can be again now: there is nothing to type yet. */
     private function emailNoCode(): bool
     {
         return $this->emailCap === 'entry' && ! $this->emailCapHolds();
     }
 
+    /** Whether the hourly caps that refused the last code mail are still full, as far as the dialog was told. */
     private function emailCapHolds(): bool
     {
         return $this->emailCap !== '' && now()->getTimestamp() < $this->emailCapUntil;

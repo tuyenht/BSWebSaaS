@@ -3,16 +3,19 @@
 use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
 use App\Modules\Admin\Livewire\NotMe;
 use App\Modules\Admin\Livewire\ResetPassword;
+use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
 use App\Modules\Admin\Support\AccountRecoveryPages;
 use App\Modules\Admin\Support\AdminAddressLimit;
 use App\Modules\Admin\Support\EmailChangeReversals;
 use App\Modules\Admin\Support\SignedInDevices;
+use App\Modules\Admin\Support\SupportSessions;
 use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\EmailChangeReversal;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Shared\Support\ClientAddress;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Http\Middleware\EnsureSiteActive;
 use App\Modules\Tenancy\Models\Site;
@@ -26,9 +29,11 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Livewire\Mechanisms\HandleComponents\CorruptComponentPayloadException;
 
 /*
  * The two pages where a person gets their own account back with a mailed link («Không phải tôi», «Đặt mật
@@ -190,6 +195,26 @@ function rpLimit(array $addresses): void
     ));
 }
 
+/** A browser in which platform staff is signed in as a member of website 1 for support: its session id. */
+function rpSupporting(object $test): string
+{
+    $token = app(SupportSignIn::class)->issue(rpPerson('nhanvien', 'support'), Site::query()->findOrFail(1), blockLibraryUser(1, 'owner'), 'Khách cần giúp', 15, RP_UA);
+    rpForget();
+
+    return rpNextSid($test->withHeader('User-Agent', RP_UA)->get('http://a.test/admin/support/enter?token='.$token)->assertStatus(303));
+}
+
+/** The words «Gửi liên kết mới» answers $ip with under a dead link of $email, the address blanked. */
+function rpResend(object $test, string $email, string $ip): string
+{
+    $sid = Str::random(40);
+    $url = 'http://a.test/admin/reset-password?'.http_build_query(['token' => 'abc', 'email' => $email]);
+    $html = (string) rpPress($test, $sid, rpGet($test, $sid, $url, $ip)->assertSee('Gửi liên kết mới'), $url, 'resend', ip: $ip)
+        ->assertOk()->json('components.0.effects.html');
+
+    return trim((string) preg_replace(['/\s+/', '/\S+\*\*\*@/u'], [' ', '***@'], strip_tags($html)));
+}
+
 /** From the open page to the new password: press, land on the reset page, set it. Returns the last answer. */
 function rpTakeBack(object $test, string $sid, string $plane, string $token, string $ip = '203.0.113.5'): TestResponse
 {
@@ -296,17 +321,43 @@ it('keeps the language of the page after the sign-in is gone', function (): void
 });
 
 it('ends a support session in this browser on record, once', function (): void {
-    $staff = rpPerson('nhanvien', 'support');
-    $owner = blockLibraryUser(1, 'owner');
-    $token = app(SupportSignIn::class)->issue($staff, Site::query()->findOrFail(1), $owner, 'Khách cần giúp', 15, RP_UA);
-    rpForget();
-    $entered = $this->withHeader('User-Agent', RP_UA)->get('http://a.test/admin/support/enter?token='.$token)->assertStatus(303);
+    $sid = rpSupporting($this);
 
-    rpTakeBack($this, rpNextSid($entered), 'website', rpMoved(rpPerson('quan')));
+    rpTakeBack($this, $sid, 'website', rpMoved(rpPerson('quan')));
 
     $end = AuditLog::query()->where('action', 'support.session.ended')->sole();
     expect($end->meta)->toBe(['why' => 'logged_out'])->and($end->site_id)->toBe(1);
 });
+
+it('keeps the account taken back when the support session cannot be closed on record', function (string $verb, string $action): void {
+    $sid = rpSupporting($this);
+    $member = rpPerson('quan');
+    $url = rpUrl('website', '/email/not-me?token='.rpMoved($member));
+    // the old address is somebody else's by now: the outcome after which the page asks the database nothing more
+    User::factory()->create(['email' => 'quan@recovery.example.com']);
+    $page = rpGet($this, $sid, $url);
+    $code = AuditLog::query()->where('action', SupportSessions::ENTERED)->sole()->support_session_ulid;
+
+    $armed = true;
+    DB::beforeExecuting(function (string $query, array $bindings) use (&$armed, $verb, $action, $code): void {
+        if ($armed && str_starts_with($query, $verb) && in_array($action, $bindings, true) && in_array($code, $bindings, true)) {
+            $armed = false;
+            // a statement PostgreSQL itself refuses: it aborts the transaction it runs in, as a timeout would
+            DB::select('select 1 / 0');
+        }
+    });
+    $pressed = rpPress($this, $sid, $page, $url, 'block');
+
+    expect($armed)->toBeFalse()
+        ->and(rpState($pressed))->toBe('address_taken')
+        // what the page says is what is stored
+        ->and($member->fresh()->hasNoAddress())->toBeTrue()
+        ->and(EmailChangeReversal::query()->whereNull('used_at')->count())->toBe(0)
+        ->and(rpStored($sid))->toBe('');
+})->with([
+    'reading its entry fails' => ['select', SupportSessions::ENTERED],
+    'writing its end fails' => ['insert', SupportSessions::ENDED],
+]);
 
 it('sets the password of a mailed reset link in a browser signed in under the old password', function (): void {
     $member = rpPerson('quan');
@@ -341,6 +392,7 @@ it('answers from an address the website\'s limit refuses, and leaves the rest be
 });
 
 it('refuses from there an update of any other page, alone or beside a recovery page', function (): void {
+    config(['app.debug' => false]); // Livewire answers a broken checksum with its own status, as in production
     $sid = Str::random(40);
     $login = rpSnapshot(rpGet($this, $sid, 'http://a.test/admin/login'));
     $recovery = rpSnapshot(rpGet($this, $sid, 'http://a.test/admin/email/not-me'));
@@ -354,9 +406,12 @@ it('refuses from there an update of any other page, alone or beside a recovery p
         ->and($status([$recovery, $login]))->toBe(403)
         ->and($status([$login, $recovery]))->toBe(403)
         ->and($status([]))->toBe(403)
-        ->and($renamed)->not->toBe($login)
-        // past the limit by its name, then refused by Livewire's own checksum
-        ->and($status([$renamed]))->toBeGreaterThanOrEqual(400);
+        ->and($renamed)->not->toBe($login);
+
+    // past the limit by its name, then refused by Livewire's own checksum
+    $refused = rpPress($this, $sid, [$renamed], 'http://a.test/admin', '$refresh', ip: RP_OUTSIDE);
+    expect($refused->exception)->toBeInstanceOf(CorruptComponentPayloadException::class)
+        ->and($refused->status())->toBe(419);
 });
 
 it('answers on a website that is not open, and opens nothing else there', function (string $status): void {
@@ -371,6 +426,35 @@ it('answers on a website that is not open, and opens nothing else there', functi
         rpGet($this, rpNextSid($done), 'http://a.test/admin/login')->assertForbidden();
     }
 })->with(['paused', 'suspended']);
+
+it('mails a new reset link from a refused address and on a closed website: to a member only, within the hourly caps, with one answer', function (Closure $close): void {
+    $member = rpPerson('quan');
+    $outsider = User::factory()->create(['email' => 'ngoai@recovery.example.com']);
+    $close();
+    $source = ClientAddress::bucket(RP_OUTSIDE);
+    $perAddress = fn (string $email): string => 'admin-forgot:'.sha1($email.'|'.$source);
+
+    $answer = rpResend($this, $member->email, RP_OUTSIDE);
+    expect($answer)->toContain('Kiểm tra hộp thư')
+        ->and(rpResend($this, $outsider->email, RP_OUTSIDE))->toBe($answer)
+        ->and(rpResend($this, 'khongco@recovery.example.com', RP_OUTSIDE))->toBe($answer)
+        // every ask counts, whoever the address belongs to
+        ->and((int) RateLimiter::attempts('admin-forgot-ip:'.sha1($source)))->toBe(3)
+        ->and((int) RateLimiter::attempts($perAddress($member->email)))->toBe(1)
+        ->and((int) RateLimiter::attempts($perAddress('khongco@recovery.example.com')))->toBe(1);
+    Notification::assertSentToTimes($member, ResetPasswordLinkNotification::class, 1);
+    Notification::assertCount(1);
+
+    // past the cap: the same answer, no mail
+    $other = rpPerson('lan');
+    RateLimiter::increment($perAddress($other->email), 3600, 5);
+    expect(rpResend($this, $other->email, RP_OUTSIDE))->toBe($answer)
+        ->and(AuditLog::query()->where('action', 'auth.password.forgot_throttled')->count())->toBe(1);
+    Notification::assertCount(1);
+})->with([
+    'an address the limit refuses' => [fn () => rpLimit(['203.0.113.0/24'])],
+    'a suspended website' => [fn () => DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'suspended'])],
+]);
 
 it('shows a visitor without a valid token the same from outside the limit as from inside', function (string $query): void {
     rpPerson('quan');

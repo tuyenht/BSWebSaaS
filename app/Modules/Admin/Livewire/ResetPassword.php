@@ -320,6 +320,7 @@ final class ResetPassword extends Component
     private function linkGoneOnSubmit(string $reason): void
     {
         $this->linkValid = false;
+        $this->takenBack = false;
         $this->deadReason = $reason;
         $this->addError('email', __('auth.reset_failed'));
         $this->resendWait = $this->mayOfferResend() ? self::waitMinutes(self::resendKey($this->email), 1) : 0;

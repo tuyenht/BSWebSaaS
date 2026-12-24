@@ -219,6 +219,22 @@ it('never puts «Đã chặn xong» over a dead link, nor over a link of another
         ->assertSet('linkValid', true)->assertDontSee('Đã chặn xong');
 });
 
+it('takes «Đã chặn xong» away with the form when the reset link dies while the page is open', function (Closure $dies): void {
+    [, $token] = nmMoved();
+    parse_str((string) parse_url((string) (nmOpen($token)->call('block')->effects['redirect'] ?? ''), PHP_URL_QUERY), $query);
+    $page = Livewire::withQueryParams($query)->test(ResetPassword::class)->assertSet('linkValid', true)->assertSee('Đã chặn xong');
+    $dies();
+
+    $page->set('password', 'Mot-mat-khau-moi-2468')->set('password_confirmation', 'Mot-mat-khau-moi-2468')->call('resetPassword')
+        ->assertSet('linkValid', false)
+        ->assertSee('Chưa đặt lại được mật khẩu')->assertDontSee('Đã chặn xong')
+        // nor does it come back above the answer to a new link
+        ->call('resend')->assertSet('sent', true)->assertDontSee('Đã chặn xong');
+})->with([
+    'it ran out' => [fn () => test()->travel((int) config('auth.passwords.users.expire') + 1)->minutes()],
+    'it was used in another tab' => [fn () => DB::table('password_reset_tokens')->delete()],
+]);
+
 it('does nothing on a second press while the browser is on its way to the reset page', function (): void {
     [$user, $token] = nmMoved();
     $page = nmOpen($token)->call('block')->assertRedirect();
