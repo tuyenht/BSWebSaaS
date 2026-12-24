@@ -72,6 +72,12 @@ it('seeds the measurement page and the news card grid', function (): void {
     expect($post)->toMatch('#<section class="slot-categories[^"]*".*?aria-current="page"><span class="slot-categories__name">Tin công ty</span>#s');
     $this->get('http://cwv.platform.test'.SeedMeasurementSite::PRODUCT_PATH)->assertOk()->assertSee('Đồ gá kiểm bảng táp-lô');
 
+    // The list of official documents and one document's page, on the section switched on for this site.
+    $documents = $this->get('http://cwv.platform.test'.SeedMeasurementSite::DOCUMENTS_PATH)->assertOk()->getContent();
+    expect($documents)->toContain('href="'.SeedMeasurementSite::DOCUMENT_PATH.'"')
+        ->and(substr_count($documents, '<li class="sf-legal__card">'))->toBe(4);
+    $this->get('http://cwv.platform.test'.SeedMeasurementSite::DOCUMENT_PATH)->assertOk()->assertSee('15/2026/QĐ-TP');
+
     // The main menu has a parent with two sub-links: the phone-menu contrast pass needs them (tap-check.mjs).
     $home = $this->get('http://cwv.platform.test/')->assertOk()->getContent();
     expect($home)->toMatch('#<div class="sf-nav__panel" id="msm-\\d+">.*?<a class="sf-nav__sublink"\\s+href="/thiet-ke-do-ga"\\s*>(?:<span class="sf-nav__t">)?Thiết kế đồ gá(?:</span>)?</a>.*?<a class="sf-nav__sublink"\\s+href="/gia-cong-cnc"\\s*>(?:<span class="sf-nav__t">)?Gia công CNC(?:</span>)?</a>#s');

@@ -48,6 +48,10 @@
     $sfCols = $sfHasAside || $sfRail || ($sfWide && $sfToc !== []);
     $sfAfter = trim((string) (($slotHtml ?? [])['after_post'] ?? ''));
 @endphp
+@if (isset($legalDocument))
+{{-- an official document prints its own page --}}
+@include('theme::partials.legal-document')
+@else
 <!doctype html>
 <html lang="{{ $lang ?? 'vi' }}"{!! ($dir ?? 'ltr') === 'rtl' ? ' dir="rtl"' : '' !!}>
 <head>
@@ -210,3 +214,4 @@
 @include('theme::partials.embed-code', ['embedSlot' => 'foot'])
 </body>
 </html>
+@endif

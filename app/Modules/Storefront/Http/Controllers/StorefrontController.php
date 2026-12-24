@@ -25,6 +25,8 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Storefront\EdgeCache\PageEndTime;
+use App\Modules\Storefront\Legal\LegalDocumentListPage;
+use App\Modules\Storefront\Legal\LegalDocumentPages;
 use App\Modules\Storefront\Rendering\EntryPage;
 use App\Modules\Storefront\Rendering\EntryPreviewPage;
 use App\Modules\Storefront\Search\SearchHit;
@@ -138,6 +140,10 @@ final readonly class StorefrontController
         }
 
         $resolved = $this->resolver->resolve($locale, $path);
+        // the «Văn bản» section of a website whose plan leaves it out: as if there were no such address
+        if (app(LegalDocumentPages::class)->hides($resolved)) {
+            $resolved = null;
+        }
 
         if ($resolved === null) {
             $followed = $this->follow($this->resolver->redirect($locale, $path), $locale);
@@ -361,6 +367,9 @@ final readonly class StorefrontController
         if ($taxonomy->vocabulary === Taxonomy::TAG) {
             return $this->renderTag($resolved, $locale, $path, $chrome);
         }
+        if (app(LegalDocumentPages::class)->holds($taxonomy)) {
+            return $this->renderLegalDocuments($resolved, $locale, $path, $chrome);
+        }
         // The real list layout, with "follow the parent" already turned into a layout name or null.
         $listTemplate = $this->categoryTemplates->list($taxonomy);
         // Asked through ProductIndexLink, which remembers both for the request: a page showing the
@@ -451,6 +460,37 @@ final readonly class StorefrontController
         }
 
         return $this->listResponse($resolved, $locale, $path, $position, $more, $last, $posts, $extra, $listTemplate);
+    }
+
+    /**
+     * The list of official documents (LegalDocumentListPage), on the list page every category has: the
+     * same canonical, breadcrumb and slots. A filter or a search makes it `noindex,follow` with the plain
+     * list as canonical; an address that goes on after no document of the list, or names no such filter
+     * value, shows the empty page with a 404.
+     *
+     * @param  array<string, mixed>  $chrome  page chrome (menu, lang, hreflang)
+     */
+    private function renderLegalDocuments(ResolvedCategory $resolved, string $locale, string $path, array $chrome): Response
+    {
+        $request = request();
+        if (SearchText::from($request->query('q'))->text !== '') {
+            // one count with the search page, as a news list's own search
+            $wait = VisitorLimit::wait($request, 'site-search:'.$resolved->taxonomy->site_id.'|', SearchController::MAX_PER_MINUTE);
+            if ($wait > 0) {
+                return app(SearchBusyPage::class)->respond($chrome, $this->paths->publicUrl($path, $locale), $wait);
+            }
+        }
+
+        // asked for at the call: it reads the request's site
+        $list = app(LegalDocumentListPage::class)->read($request, $resolved, $locale, $path);
+        $extra = $chrome;
+        $extra['legalDocuments'] = $list['view'] + ['lead' => trim((string) $resolved->translation->description)];
+        $extra['listSearch'] = ['on' => $list['filtered'] || ! $list['found']];
+        $extra['listLinks'] = $list['links'];
+
+        $response = $this->listResponse($resolved, $locale, $path, ['page' => 1, 'after' => $list['after']], false, null, [], $extra, null);
+
+        return $list['found'] ? $response : $response->setStatusCode(Response::HTTP_NOT_FOUND);
     }
 
     /**
@@ -616,7 +656,11 @@ final readonly class StorefrontController
         $extra['slotBlocks'] = app(ReusableBlockExpander::class)->expand([], $this->slots->blocks(SlotContext::LIST_SLOTS, $locale, $resolved->taxonomy), $locale)['slots'];
         $extra['slotContext'] = $this->slots->context($extra['slotBlocks'], $resolved->taxonomy, $locale, is_array($extra['brand'] ?? null) ? $extra['brand'] : null);
 
-        if ($searching) {
+        if (is_array($extra['listLinks'] ?? null)) {
+            // a list that pages by a cursor of its own names both neighbours itself
+            $own = $extra['listLinks'];
+            $links = ['prevUrl' => Cast::stringOrNull($own['prevUrl'] ?? null), 'nextUrl' => Cast::stringOrNull($own['nextUrl'] ?? null)];
+        } elseif ($searching) {
             // the next results keep the words; a page after the first leads back to the first results
             $words = ['q' => Cast::string($listSearch['q'] ?? '')];
             $links = ['prevUrl' => null, 'nextUrl' => $more && $lastUlid !== null ? request()->url().'?'.http_build_query([...$words, 'sau' => $lastUlid]) : null];

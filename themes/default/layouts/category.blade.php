@@ -1,3 +1,7 @@
+@if (isset($legalDocuments))
+{{-- the «Văn bản» section prints its own list page --}}
+@include('theme::partials.legal-documents')
+@else
 <!doctype html>
 <html lang="{{ $lang ?? 'vi' }}"{!! ($dir ?? 'ltr') === 'rtl' ? ' dir="rtl"' : '' !!}>
 <head>
@@ -51,3 +55,4 @@
 @include('theme::partials.embed-code', ['embedSlot' => 'foot'])
 </body>
 </html>
+@endif

@@ -1,0 +1,94 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Storefront\Legal;
+
+use App\Modules\Cms\Data\LegalDocumentData;
+use App\Modules\Storefront\Search\SearchText;
+use Illuminate\Http\Request;
+
+/**
+ * What the address of the documents list asks for, read once and checked: the words typed (`q`), a kind
+ * of document by its address (`loai`), the year issued (`nam`), the issuer (`co_quan`), the state
+ * (`hieu_luc`) and the document the page goes on after (`sau`, a ulid). An empty value, which the plain
+ * form sends for every field left alone, asks for nothing. A value that is no such thing (`invalid`)
+ * matches no document; it is never shown again on the page.
+ */
+final readonly class LegalDocumentFilters
+{
+    public const array KEYS = ['q', 'loai', 'nam', 'co_quan', 'hieu_luc'];
+
+    /**
+     * @param  string  $text  the words typed, spaces squeezed and cut to the field's length
+     * @param  bool  $asked  the address names a filter, set or empty: it is not the plain list's own address
+     */
+    private function __construct(
+        public string $text,
+        public ?string $kind,
+        public ?int $year,
+        public ?string $issuer,
+        public ?LegalDocumentState $state,
+        public ?string $after,
+        public bool $asked,
+        public bool $invalid,
+    ) {}
+
+    public static function from(Request $request): self
+    {
+        $invalid = false;
+        $raw = [];
+        foreach ([...self::KEYS, 'sau'] as $key) {
+            $value = $request->query($key);
+            if ($value !== null && (! is_string($value) || preg_match('//u', $value) !== 1)) {
+                $invalid = true;
+                $value = null;
+            }
+            $raw[$key] = trim((string) $value);
+        }
+
+        $kind = preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*$/', $raw['loai']) === 1 && strlen($raw['loai']) <= 255 ? $raw['loai'] : null;
+        $year = preg_match('/^[1-9][0-9]{3}$/', $raw['nam']) === 1 && (int) $raw['nam'] < 9999 ? (int) $raw['nam'] : null;
+        $issuer = $raw['co_quan'] !== '' && mb_strlen($raw['co_quan']) <= 255 && ! str_contains($raw['co_quan'], "\0") ? LegalDocumentData::normalized($raw['co_quan']) : null;
+        $state = LegalDocumentState::tryFrom($raw['hieu_luc']);
+        $after = preg_match('/^[0-9A-HJKMNP-TV-Z]{26}$/i', $raw['sau']) === 1 ? strtoupper($raw['sau']) : null;
+        foreach (['loai' => $kind, 'nam' => $year, 'co_quan' => $issuer, 'hieu_luc' => $state, 'sau' => $after] as $key => $read) {
+            $invalid = $invalid || ($raw[$key] !== '' && $read === null);
+        }
+
+        return new self(
+            str_replace("\0", '', SearchText::from($raw['q'])->text),
+            $kind, $year, $issuer, $state, $after,
+            array_intersect(self::KEYS, array_map('strval', array_keys($request->query->all()))) !== [],
+            $invalid,
+        );
+    }
+
+    /** Whether anything narrows the list. */
+    public function on(): bool
+    {
+        return $this->text !== '' || $this->kind !== null || $this->year !== null || $this->issuer !== null || $this->state !== null;
+    }
+
+    /** Whether one of the four choices behind «Lọc» is set. */
+    public function chosen(): bool
+    {
+        return $this->kind !== null || $this->year !== null || $this->issuer !== null || $this->state !== null;
+    }
+
+    /**
+     * The filters as address parameters, for the paging links.
+     *
+     * @return array<string, int|string>
+     */
+    public function parameters(): array
+    {
+        return array_filter([
+            'q' => $this->text,
+            'loai' => $this->kind,
+            'nam' => $this->year,
+            'co_quan' => $this->issuer,
+            'hieu_luc' => $this->state?->value,
+        ], static fn (int|string|null $value): bool => $value !== null && $value !== '');
+    }
+}

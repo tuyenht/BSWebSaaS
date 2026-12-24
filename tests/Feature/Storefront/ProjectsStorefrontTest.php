@@ -107,7 +107,7 @@ it('lists the services at /dich-vu within budget', function (): void {
             ->toContain('href="/dich-vu/thiet-ke-jig-do-ga"');
     });
 
-    expect($count)->toBeLessThanOrEqual(19); // +1 catalog-index probe, +1 card-route eager-load for preset-correct hrefs
+    expect($count)->toBeLessThanOrEqual(20); // +1 catalog-index probe, +1 the look for the «Văn bản» section, +1 card-route eager-load for preset-correct hrefs
 });
 
 it('renders a service detail page with breadcrumb', function (): void {

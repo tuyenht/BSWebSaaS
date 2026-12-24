@@ -11,12 +11,14 @@ use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Storefront\Legal\LegalDocumentPages;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use Carbon\CarbonInterface;
 use Closure;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -398,8 +400,15 @@ final readonly class SitemapRoutes
     {
         // A form's thank-you page is sent with noindex: one lookup of the cached set, never a query per row.
         $thankYou = $this->thankYou->all();
+        // A website whose plan leaves the «Văn bản» section out answers 404 on its pages: none is listed.
+        $hidden = app(LegalDocumentPages::class)->hiddenCategories();
 
         return SiteRoute::query()
+            ->when($hidden !== [], static fn (Builder $routes) => $routes
+                ->where(static fn (Builder $kept) => $kept->whereNull('routes.taxonomy_id')->orWhereNotIn('routes.taxonomy_id', $hidden))
+                ->whereNotExists(static fn (QueryBuilder $filed) => $filed->selectRaw('1')->from('entry_taxonomies as filed')
+                    ->whereColumn('filed.site_id', 'routes.site_id')->whereColumn('filed.entry_id', 'routes.entry_id')
+                    ->where('filed.position', 0)->whereIntegerInRaw('filed.taxonomy_id', $hidden)))
             ->whereIn('locale', $this->locales->public())
             ->where(function (Builder $query) use ($thankYou): void {
                 $query->whereHas('entry', fn (Builder $entry) => $entry

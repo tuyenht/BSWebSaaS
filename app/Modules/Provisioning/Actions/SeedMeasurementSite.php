@@ -4,11 +4,13 @@ namespace App\Modules\Provisioning\Actions;
 
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductTranslation;
+use App\Modules\Cms\Enums\LegalDocumentValidity;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\ContentBlockTranslation;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Models\LegalDocumentDetail;
 use App\Modules\Cms\Models\Menu;
 use App\Modules\Cms\Models\MenuAssignment;
 use App\Modules\Cms\Models\MenuItem;
@@ -17,6 +19,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\EnsureMediaFromKey;
@@ -26,6 +29,7 @@ use App\Modules\Storefront\Tracking\GoogleTag;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Storefront\Tracking\SiteIntegrations;
 use App\Modules\Storefront\Tracking\TrackingProviders;
+use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
@@ -41,7 +45,8 @@ use Carbon\CarbonImmutable;
  * job's tap check needs on a phone, top-rule features, a rounded call to action, contact cards) and
  * `/ban-tin`, a news card grid with two child categories, and a "Dịch vụ" main-menu item with two
  * sub-items (so the job's phone-menu pass measures parent rows, their arrows and sub-links). The
- * provisioned `/tin-tuc` list is left as it is. The about page also places a published shared block
+ * provisioned `/tin-tuc` list is left as it is. `/van-ban` is a list of official documents in three
+ * states, each with its page (the «Văn bản» section, switched on for this site). The about page also places a published shared block
  * (Khối dùng chung), so the job measures a page whose blocks come partly from the block library.
  *
  * White-label: neutral sample text, no brand. Idempotent: rows are looked up by slug, storage key,
@@ -81,6 +86,11 @@ final readonly class SeedMeasurementSite
     public const string COMMERCE_PATH = '/do-kiem-thuong-mai';
 
     /** A Google Ads id in the documented form; nothing is ever sent to it (no consent is given in CI). */
+    /** The list of official documents (the «Văn bản» section's own category), and one document's page. */
+    public const string DOCUMENTS_PATH = '/van-ban';
+
+    public const string DOCUMENT_PATH = '/quyet-dinh-15-2026-qd-tp';
+
     public const string CONSENT_TOOL_ID = 'AW-123456789';
 
     public function __construct(
@@ -126,6 +136,7 @@ final readonly class SeedMeasurementSite
         $services = $this->seedServices($locale);
         $this->seedProducts($locale, $photos);
         $this->seedNews($locale, $photos);
+        $this->seedLegalDocuments($locale);
         $this->seedPage($locale, $photos);
 
         $ids = array_map(static fn (Media $media): int => (int) $media->id, $photos);
@@ -543,6 +554,36 @@ final readonly class SeedMeasurementSite
     }
 
     /** A category found by its localized slug, else created with its path (and its route). */
+    /**
+     * The «Văn bản» section with two kinds and four documents: in force, not yet, partly and no longer in
+     * force. Published before the news, so no list of the newest posts changes.
+     */
+    private function seedLegalDocuments(string $locale): void
+    {
+        SiteFeature::query()->updateOrCreate(['feature_key' => LegalDocumentSection::FEATURE], ['value' => true]);
+        $all = $this->category($locale, 'Văn bản', ltrim(self::DOCUMENTS_PATH, '/'), 'post_cat', null, 5);
+        $all->translations()->where('locale', $locale)->update(['description' => 'Quyết định và thông báo mẫu cho trang đo tốc độ.']);
+        if (! ContentSection::query()->where('key', LegalDocumentSection::KEY)->exists()) {
+            ContentSection::query()->create(['key' => LegalDocumentSection::KEY, 'label' => 'Văn bản', 'entry_type' => 'post', 'taxonomy_id' => $all->id, 'permission_prefix' => 'entries', 'sort_order' => 9]);
+        }
+        $decision = $this->category($locale, 'Quyết định', 'quyet-dinh', 'post_cat', $all, 1);
+        $notice = $this->category($locale, 'Thông báo', 'thong-bao', 'post_cat', $all, 2);
+
+        $at = CarbonImmutable::parse('2026-09-01 08:00', 'UTC');
+        foreach ([
+            [$decision, 'Ban hành nội quy an toàn xưởng', ltrim(self::DOCUMENT_PATH, '/'), '15/2026/QĐ-TP', '2026-08-12', '2126-01-01', LegalDocumentValidity::InForce],
+            [$decision, 'Quy chế sử dụng máy đo', 'quyet-dinh-11-2026-qd-tp', '11/2026/QĐ-TP', '2026-07-02', null, LegalDocumentValidity::InForce],
+            [$notice, 'Lịch bảo trì nhà xưởng', 'thong-bao-04-2026-tb-tp', '04/2026/TB-TP', '2026-04-20', null, LegalDocumentValidity::Partial],
+            [$notice, 'Giờ giao nhận hàng', 'thong-bao-02-2025-tb-tp', '02/2025/TB-TP', '2025-03-05', null, LegalDocumentValidity::Expired],
+        ] as $n => [$kind, $title, $slug, $number, $issued, $effective, $validity]) {
+            $this->post($locale, $kind, $title, $slug, 'document', $title, $at->subDays($n));
+            $id = EntryTranslation::query()->where('locale', $locale)->where('slug', $slug)->value('entry_id');
+            if (is_numeric($id) && ! LegalDocumentDetail::query()->whereKey((int) $id)->exists()) {
+                LegalDocumentDetail::query()->create(['entry_id' => (int) $id, 'doc_number' => $number, 'issued_on' => $issued, 'effective_on' => $effective, 'issuer' => 'Giám đốc công ty', 'validity' => $validity]);
+            }
+        }
+    }
+
     private function category(string $locale, string $name, string $slug, string $vocabulary, ?Taxonomy $parent = null, int $position = 0, ?string $listTemplate = null, bool $route = true): Taxonomy
     {
         $existing = TaxonomyTranslation::query()->where('locale', $locale)->where('slug', $slug)->value('taxonomy_id');
