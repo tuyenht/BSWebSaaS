@@ -34,6 +34,10 @@ beforeEach(function (): void {
         'admin.encryption_key' => 'base64:'.base64_encode('0123456789abcdef0123456789abcdef'),
         'admin.brand.name' => 'Nền Tảng',
         'signup.sign_in_url' => 'https://nen-tang.test/admin/login',
+        'support.phone' => null,
+        'support.zalo' => null,
+        'support.mailbox' => 'ho-tro@nen-tang.test',
+        'mail.from.address' => null,
     ]);
     DB::connection('pgsql_admin')->statement('truncate platform_settings restart identity cascade');
     app(PlatformSettings::class)->put('email', 'config', [
@@ -167,22 +171,48 @@ it('finishes the sign-up and queues the website when the welcome mail cannot be 
     Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'queue down');
 });
 
-it('words the welcome in the reader\'s language, with the sign-in button', function (string $locale, string $subject): void {
+it('words the welcome in the reader\'s language, with no button and no link to sign in', function (string $locale, string $subject, string $card): void {
     app()->setLocale($locale);
 
     $mail = (new SignupWelcomeNotification('Lan'))->toMail(new AnonymousNotifiable);
 
     expect($mail->subject)->toBe($subject)
         ->and($mail->greeting)->toBe(__('signup.code_mail.greeting', ['name' => 'Lan']))
-        ->and($mail->introLines)->toBe([__('signup.welcome_mail.account'), __('signup.welcome_mail.website_follows')])
-        ->and($mail->actionText)->toBe(__('signup.welcome_mail.action'))
-        ->and($mail->actionUrl)->toBe('https://nen-tang.test/admin/login');
+        ->and($mail->introLines)->toBe([__('signup.welcome_mail.account'), __('signup.welcome_mail.website_follows'), __('signup.welcome_mail.footer_help')])
+        ->and($mail->introLines[2])->toContain($card)
+        ->and($mail->actionText)->toBeNull()
+        ->and($mail->actionUrl)->toBeNull()
+        ->and((string) $mail->render())->not->toContain('nen-tang.test/admin/login')
+        ->not->toContain('signup.welcome_mail');
 })->with([
-    ['vi', 'Chào mừng bạn đến với Nền Tảng'],
-    ['en', 'Welcome to Nền Tảng'],
-    ['ja', 'Nền Tảng へようこそ'],
-    ['zh', '欢迎使用 Nền Tảng'],
+    ['vi', 'Chào mừng bạn đến với Nền Tảng', '«Cần giúp?»'],
+    ['en', 'Welcome to Nền Tảng', '“Need help?”'],
+    ['ja', 'Nền Tảng へようこそ', '「お困りですか？」'],
+    ['zh', '欢迎使用 Nền Tảng', '“需要帮助？”'],
 ]);
+
+it('points at the help card when the platform has any one support channel', function (string $key, string $value): void {
+    config(['support.mailbox' => null, $key => $value]);
+
+    $mail = (new SignupWelcomeNotification('Lan'))->toMail(new AnonymousNotifiable);
+
+    expect($mail->introLines[2])->toBe(__('signup.welcome_mail.footer_help'));
+})->with([
+    ['support.phone', '0900 000 000'],
+    ['support.zalo', '0900 000 000'],
+    ['support.mailbox', 'ho-tro@nen-tang.test'],
+]);
+
+it('says nothing about help when the platform has no support channel', function (string $locale): void {
+    app()->setLocale($locale);
+    config(['support.mailbox' => null]);
+
+    $mail = (new SignupWelcomeNotification('Lan'))->toMail(new AnonymousNotifiable);
+
+    expect($mail->introLines[2])->toBe(__('signup.welcome_mail.footer'))
+        ->and(__('signup.welcome_mail.footer_help'))->toEndWith(__('signup.welcome_mail.footer'))
+        ->not->toBe(__('signup.welcome_mail.footer'));
+})->with(['vi', 'en', 'ja', 'zh']);
 
 it('greets plainly when the typed name could carry a link or markup', function (string $name): void {
     $mail = (new SignupWelcomeNotification($name))->toMail(new AnonymousNotifiable);
@@ -190,12 +220,6 @@ it('greets plainly when the typed name could carry a link or markup', function (
     expect($mail->greeting)->toBe(__('signup.code_mail.greeting_plain'))
         ->and((string) $mail->render())->not->toContain('evil');
 })->with(['https://evil.test', 'evil.test', '[evil](x)', '<b>evil</b>']);
-
-it('has no button when no sign-in address is set', function (?string $url): void {
-    config(['signup.sign_in_url' => $url]);
-
-    expect((new SignupWelcomeNotification('Lan'))->toMail(new AnonymousNotifiable)->actionUrl)->toBeNull();
-})->with([null, '', '/admin/login', 'javascript:alert(1)']);
 
 it('says under the ready mail\'s button where it leads and that no password is ever asked by mail', function (string $locale, string $words): void {
     app()->setLocale($locale);
