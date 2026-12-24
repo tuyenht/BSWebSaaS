@@ -560,7 +560,8 @@ it('lists posts for a limited member on a flat query budget', function (): void 
     // send for review — one query for both, at most 20 roles, whatever the number of rows (the
     // workflow it words is the one the role card already read).
     // +1: why a draft or waiting row of the page did not go up on schedule, read once for them all.
-    expect($unlimited)->toBeLessThanOrEqual(23) // +1: the account menu's security reminder (one passkey lookup on this address)
+    // +1: who else has a row of the page open in the editor, read once for them all.
+    expect($unlimited)->toBeLessThanOrEqual(24) // +1: the account menu's security reminder (one passkey lookup on this address)
         ->and($limited)->toBeLessThanOrEqual($unlimited + 4);
 });
 

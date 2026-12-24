@@ -19,7 +19,7 @@
         <x-bs-admin::list.menu-item icon="ri-delete-bin" danger
             x-on:click="$bsConfirm({ icon: 'trash-danger', text: {{ $Js::from(__('entries.force_delete_confirm', ['noun' => $noun])) }}, confirm: {{ $Js::from(__('entries.action_destroy')) }}, cancel: {{ $Js::from(__('admin.cancel')) }} }).then(ok => ok && $wire.forceDelete({{ $Js::from($v['u']) }}))">{{ __('entries.action_destroy') }}</x-bs-admin::list.menu-item>
         @break
-    {{-- outside the member's limits: every item locked, with the reason --}}
+    {{-- outside the member's limits: every item locked, with the reason; the moves of a row somebody else has open too --}}
     @case('oQuick')
         <x-bs-admin::list.menu-item icon="ri-pencil" :why="$v['ow']" x-on:click="$bsToast({{ $lockToast($v['o']) }})">{{ __('entries.quick_edit_title') }}</x-bs-admin::list.menu-item>
         @break
@@ -30,13 +30,13 @@
         <x-bs-admin::list.menu-item icon="ri-file-copy" :why="$v['ow']" x-on:click="$bsToast({{ $lockToast($v['o']) }})">{{ __('entries.action_duplicate') }}</x-bs-admin::list.menu-item>
         @break
     @case('oUp')
-        <x-bs-admin::list.menu-item icon="ri-arrow-up" :why="$v['ow']" x-on:click="$bsToast({{ $lockToast($v['o']) }})">{{ __('entries.row_move_up') }}</x-bs-admin::list.menu-item>
+        <x-bs-admin::list.menu-item icon="ri-arrow-up" :why="$v['ow']" :aria-describedby="'why-'.$v['u'].'-up'" x-on:click="$bsToast({{ $lockToast($v['o']) }})">{{ __('entries.row_move_up') }}</x-bs-admin::list.menu-item>
         @break
     @case('oDown')
-        <x-bs-admin::list.menu-item icon="ri-arrow-down" :why="$v['ow']" x-on:click="$bsToast({{ $lockToast($v['o']) }})">{{ __('entries.row_move_down') }}</x-bs-admin::list.menu-item>
+        <x-bs-admin::list.menu-item icon="ri-arrow-down" :why="$v['ow']" :aria-describedby="'why-'.$v['u'].'-down'" x-on:click="$bsToast({{ $lockToast($v['o']) }})">{{ __('entries.row_move_down') }}</x-bs-admin::list.menu-item>
         @break
     @case('oTo')
-        <x-bs-admin::list.menu-item icon="ri-drag-move-2" :why="$v['ow']" x-on:click="$bsToast({{ $lockToast($v['o']) }})">{{ __('entries.row_move_to') }}</x-bs-admin::list.menu-item>
+        <x-bs-admin::list.menu-item icon="ri-drag-move-2" :why="$v['ow']" :aria-describedby="'why-'.$v['u'].'-to'" x-on:click="$bsToast({{ $lockToast($v['o']) }})">{{ __('entries.row_move_to') }}</x-bs-admin::list.menu-item>
         @break
     @case('oTrash')
         <x-bs-admin::list.menu-sep />
@@ -88,10 +88,10 @@
     @case('moveTo')
         <x-bs-admin::list.menu-item icon="ri-drag-move-2" data-move="to" x-on:click="$dispatch('entries-mv', { ulid: {{ $Js::from($v['u']) }}, name: {{ $Js::from($v['t']) }} })">{{ __('entries.row_move_to') }}</x-bs-admin::list.menu-item>
         @break
-    {{-- locked (the Home page; a colleague's record for a member who may remove only their own), with the reason --}}
+    {{-- locked (the Home page; a colleague's record for a member who may remove only their own; a row somebody else has open), with the reason --}}
     @case('trashLock')
         <x-bs-admin::list.menu-sep data-xm="xt" />
-        <x-bs-admin::list.menu-item icon="ri-delete-bin" danger data-xm="xt" :why="$v['tl']" x-on:click="$bsToast({{ $lockToast($v['tl']) }})">{{ __('entries.action_trash') }}</x-bs-admin::list.menu-item>
+        <x-bs-admin::list.menu-item icon="ri-delete-bin" danger data-xm="xt" :why="$v['tl']" :aria-describedby="'why-'.$v['u'].'-trash'" x-on:click="$bsToast({{ $lockToast($v['tl']) }})">{{ __('entries.action_trash') }}</x-bs-admin::list.menu-item>
         @break
     {{-- at once, with «Hoàn tác» on the message; the server asks first for a page with sub-pages --}}
     @case('trash')
