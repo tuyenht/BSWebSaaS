@@ -578,6 +578,9 @@ it('folds an open change into an entry leaving the website, skipping content tha
         expect($folded)->toBeTrue()
             ->and($entry->fresh()->translationFor('vi')->title)->toBe('Gộp vào bài')
             ->and($entry->fresh()->translationFor('en')->title)->toBe('Bản tin en')
+            // the folded text was never on the website; the other language's still is the one that was
+            ->and($entry->fresh()->translationFor('vi')->status)->toBe('draft')
+            ->and($entry->fresh()->translationFor('en')->status)->toBe('published')
             ->and(changeOf($entry))->toBeNull()
             ->and(EntryRevision::query()->count())->toBe($revisions)
             ->and(AuditLog::query()->where('action', EntryDraftAudit::FOLDED)->sole()->meta)
