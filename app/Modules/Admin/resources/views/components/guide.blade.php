@@ -22,6 +22,11 @@
                 <span data-i="{{ $key }}"><x-bs-admin::icon :name="$name" /></span>
             @endforeach
         </template>
+        @php($help = \App\Modules\Admin\Errors\SupportChannels::all())
+        @if ($help['tel'] !== '' || $help['zaloHref'] !== '' || $help['mailto'] !== '')
+            {{-- The end of the drawer: how to reach the support desk; no channel set, no heading. --}}
+            <template data-guide-support><h3>{{ __('errors.support') }}</h3><div class="flex flex-col gap-1.5"><x-bs-admin::support-rows :help="$help" /></div></template>
+        @endif
     @endif
 </div>
 @endif

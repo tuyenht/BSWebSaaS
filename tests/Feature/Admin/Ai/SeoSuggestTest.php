@@ -249,7 +249,7 @@ it('keeps the button off on a page whose blocks hold no text, as the run refuses
         $c = ssgOpen($member, $page)->assertSet('prose', false)->assertSet('seoAi.blank', true)
             ->assertSeeHtml('aria-describedby="entry-seo-ai-why"')
             ->call('suggestSeo')->assertSet('seoProposal', null)->assertSet('seoAiFailed', false)
-            ->assertDispatched('bs-toast', text: __('entries.seo_ai.no_body', ['doc' => __('entries.ed.doc_page')]), icon: 'error', stay: true);
+            ->assertDispatched('bs-toast', text: __('entries.seo_ai.no_body', ['doc' => __('entries.ed.doc_page')]), icon: 'error', stay: true, close: __('admin.close'));
         expect($this->asked)->toBe(0)->and(ssgEvents())->toBe([]);
 
         // a block with words lights it, as the run reads them
@@ -275,7 +275,7 @@ it('keeps the button off on a written page whose band holds only a picture and w
         // the body emptied: the band's picture says nothing, so the button is off and a click is refused
         $c->set('bodyHtml', '<p>&nbsp;</p>')->assertSet('seoAi.blank', true)->assertSeeHtml('aria-describedby="entry-seo-ai-why"')
             ->call('suggestSeo')->assertSet('seoProposal', null)->assertSet('seoAiFailed', false)
-            ->assertDispatched('bs-toast', text: __('entries.seo_ai.no_body', ['doc' => __('entries.ed.doc_page')]), icon: 'error', stay: true);
+            ->assertDispatched('bs-toast', text: __('entries.seo_ai.no_body', ['doc' => __('entries.ed.doc_page')]), icon: 'error', stay: true, close: __('admin.close'));
         expect($this->asked)->toBe(0)->and(ssgUsed())->toBe(0)->and(ssgEvents())->toBe([]);
 
         // text in the body lights it again
@@ -414,7 +414,7 @@ it('charges nothing and lets the slot go when the words cannot be held, keeping 
         });
     }
     $site(fn () => $c->call('suggestSeo')->assertSet('seoProposal.title', SSG_TITLE)->assertSet('seoAiFailed', false)
-        ->assertDispatched('bs-toast', text: __("entries.seo_ai.err_{$why}"), icon: 'error', stay: true));
+        ->assertDispatched('bs-toast', text: __("entries.seo_ai.err_{$why}"), icon: 'error', stay: true, close: __('admin.close')));
 
     // nothing sent, charged or recorded, no hold of this website left, and no pause counted
     expect($this->asked)->toBe(1)->and(ssgUsed())->toBe(22)->and(count(ssgEvents()))->toBe(1)
@@ -445,7 +445,7 @@ it('runs one suggestion at a time for a page not saved yet by one member, never 
         $running = app(AiGateway::class)->acquire(AiTask::SeoPair, 1, 'new-'.$member->id.':vi');
         expect($running)->not->toBeNull();
         $mine->call('suggestSeo')->assertSet('seoProposal', null)
-            ->assertDispatched('bs-toast', text: __('entries.seo_ai.err_busy'), icon: 'error', stay: true);
+            ->assertDispatched('bs-toast', text: __('entries.seo_ai.err_busy'), icon: 'error', stay: true, close: __('admin.close'));
         expect($this->asked)->toBe(0)->and(ssgEvents())->toBe([]);
 
         $draft($other)->call('suggestSeo')->assertSet('seoProposal.title', SSG_TITLE);

@@ -26,6 +26,7 @@ use Illuminate\Support\Collection;
  * or deleted since: where a file may have been refused as a CV of a kind the field still takes, or its
  * field is gone or takes no files now, the row only says it was not kept. A kept file with a keeping period (a CV) also gives the day it goes, on the
  * website's calendar, and its months, both from its own row: a form changed since says nothing about it.
+ * A refused CV has a period too, after which its row is no longer listed; no day is said of it.
  */
 final class LeadFileRows
 {
@@ -38,7 +39,7 @@ final class LeadFileRows
     /**
      * @param  Collection<int, FormSubmissionFile>  $files  the lead's files, in the order they came, as
      *                                                      FormSubmission::files() reads them: none past its keeping period
-     * @return list<array{ulid: string, name: string, meta: string, icon: string, bad: bool, reason: string, purge: string, months: int}> purge '' and months 0 on a file without a period
+     * @return list<array{ulid: string, name: string, meta: string, icon: string, bad: bool, reason: string, purge: string, months: int}> purge '' and months 0 on a file without a period and on a refused one
      */
     public static function of(Collection $files, ?Form $form, string $locale): array
     {

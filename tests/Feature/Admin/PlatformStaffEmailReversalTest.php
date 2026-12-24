@@ -232,3 +232,13 @@ it('lets no other request of a staff account hand over what was withheld', funct
         ->and($staff->fresh()->email)->toEndWith('@account.invalid')
         ->and($reversals->find($others))->not->toBeNull();
 });
+
+it('decides about staff by the role the account has now, not by an earlier answer', function (): void {
+    $user = pserPerson(null);
+    $platform = app(PlatformAccess::class);
+    expect($platform->isOperator($user))->toBeFalse();
+    $token = pserMove($user, pserAddress());
+    $platform->onPlatform(fn () => $user->fresh()->assignRole('support'));
+
+    expect(app(EmailChangeReversals::class)->use((string) $token)?->outcome)->toBe(EmailReversalOutcome::StaffWithoutApp);
+});

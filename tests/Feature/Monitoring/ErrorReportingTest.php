@@ -8,10 +8,12 @@ use App\Modules\Monitoring\Jobs\SendErrorNotice;
 use App\Modules\Monitoring\Support\DayWindow;
 use App\Modules\Monitoring\Support\ErrorCounter;
 use App\Modules\Monitoring\Support\ErrorEvent;
+use App\Modules\Monitoring\Support\EventCapture;
 use App\Modules\Monitoring\Support\ReportScope;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Contracts\Debug\ExceptionHandler;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -87,6 +89,26 @@ it('groups errors by where they happen, not by their message', function (): void
 
     expect(monitoringMails())->toHaveCount(2)
         ->and(array_values(monitoringCounts()))->toEqualCanonicalizing([3, 1]);
+});
+
+it('places a failed query at the line that sent it, so two different ones are two errors', function (): void {
+    $faults = [];
+    foreach ([
+        fn () => DB::select('select 1/0'),
+        fn () => DB::statement('select 1 from no_such_table'),
+    ] as $query) {
+        try {
+            $query();
+        } catch (QueryException $e) {
+            $faults[] = app(EventCapture::class)->fromThrowable($e, null, null);
+        }
+    }
+
+    expect($faults)->toHaveCount(2)
+        ->and($faults[0]->location)->toStartWith('tests/Feature/Monitoring/ErrorReportingTest.php:')
+        ->and($faults[1]->location)->toStartWith('tests/Feature/Monitoring/ErrorReportingTest.php:')
+        ->and($faults[0]->location)->not->toBe($faults[1]->location)
+        ->and($faults[0]->fingerprint)->not->toBe($faults[1]->fingerprint);
 });
 
 it('mails the first sighting once and remembers it for 24 hours', function (): void {

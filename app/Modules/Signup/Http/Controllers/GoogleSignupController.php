@@ -10,10 +10,12 @@ use App\Modules\Billing\Support\TrialClaims;
 use App\Modules\Identity\Models\SocialIdentity;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Signup\Actions\ReopenSignup;
 use App\Modules\Signup\Data\GoogleAccount;
 use App\Modules\Signup\Support\DisposableEmail;
 use App\Modules\Signup\Support\GoogleCards;
 use App\Modules\Signup\Support\PendingSignups;
+use App\Modules\Signup\Support\SignupMade;
 use App\Modules\Signup\Support\SignupRefusal;
 use App\Modules\Tenancy\Support\EmailAddress;
 use Illuminate\Http\RedirectResponse;
@@ -25,7 +27,9 @@ use Throwable;
 /**
  * «Tiếp tục với Google» at step 1 of the sign-up. Every address here answers with a redirect to the
  * sign-up page, which SignupController draws: the card «Hoàn tất đăng ký» (board 1h, 1i; 1n when a
- * code follows) or why there is none (1k to 1q).
+ * code follows) or why there is none (1k to 1q). One case leads to step 4 instead: Google runs the mailbox,
+ * and its email has an account whose first website was never opened (ReopenSignup): that Google account signs in
+ * to it from then on, in place of a password.
  *
  * Which Google account and email a sign-up has comes from Google's answer kept on the server
  * (GoogleCards), never from a form. When Google runs the mailbox itself the email is proved and step 2
@@ -49,6 +53,7 @@ final readonly class GoogleSignupController
         private PendingSignups $signups,
         private DisposableEmail $disposable,
         private TrialClaims $claims,
+        private ReopenSignup $reopen,
     ) {}
 
     /** The button: to Google, unless this network started its sign-ups of the hour. */
@@ -156,14 +161,15 @@ final readonly class GoogleSignupController
         return $this->page();
     }
 
-    /** @param  array{sub: string, email: string, name: string, vouched: bool}  $answer */
+    /** @param  array{sub: string, email: string, name: string, vouched: bool, at: int}  $answer */
     private function received(Request $request, array $answer): RedirectResponse
     {
         $email = EmailAddress::normalize($answer['email']);
-        if ($email === null) {
+        // an answer nobody can date proves nothing (GoogleAccount::fromArray says the same of a card)
+        if ($email === null || $answer['at'] <= 0) {
             return $this->stopped($request, SignupController::GOOGLE_FAILED);
         }
-        $account = new GoogleAccount($answer['sub'], $email, $answer['vouched'], mb_substr(trim($answer['name']), 0, SignupController::MAX_NAME));
+        $account = new GoogleAccount($answer['sub'], $email, $answer['vouched'], $answer['at'], mb_substr(trim($answer['name']), 0, SignupController::MAX_NAME));
 
         try {
             $owner = SocialIdentity::query()->where('provider', SocialSignup::PROVIDER)->where('sub', $account->sub)->value('user_id');
@@ -171,6 +177,8 @@ final readonly class GoogleSignupController
             // to the account of this very email: that email has an account, as below
             $elsewhere = $linked && EmailAddress::normalize(Cast::string(User::query()->whereKey($owner)->value('email'))) !== $email;
             $taken = $linked || ($account->vouched && User::query()->where('email', $email)->exists());
+            // proved by Google alone when it runs the mailbox; any other address is mailed a code first
+            $again = $taken && ! $elsewhere && $account->vouched ? $this->reopen->handle($email, ReopenSignup::BY_GOOGLE, $account->at, null, $account) : null;
             $trialUsed = ! $taken && $account->vouched && $this->claims->isClaimed(TrialClaimKind::Email, $email);
         } catch (Throwable $e) {
             // nothing is kept
@@ -187,6 +195,11 @@ final readonly class GoogleSignupController
 
         if ($elsewhere) {
             return $this->stopped($request, SignupController::GOOGLE_LINKED);
+        }
+        if ($again !== null) {
+            SignupMade::keepReturned($session, $again, $account->at);
+
+            return redirect()->route('signup.progress', status: 303);
         }
         if ($taken) {
             return $this->stopped($request, SignupController::GOOGLE_TAKEN, $email);

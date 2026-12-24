@@ -7,6 +7,7 @@ use App\Modules\Catalog\Providers\CatalogServiceProvider;
 use App\Modules\Cms\Providers\CmsServiceProvider;
 use App\Modules\Forms\Providers\FormsServiceProvider;
 use App\Modules\Identity\Providers\IdentityServiceProvider;
+use App\Modules\Mcp\Providers\McpServiceProvider;
 use App\Modules\Media\Providers\MediaServiceProvider;
 use App\Modules\Monitoring\Providers\MonitoringServiceProvider;
 use App\Modules\Notifications\Providers\NotificationsServiceProvider;
@@ -40,4 +41,5 @@ return [
     AdminServiceProvider::class,
     SignupServiceProvider::class,
     MonitoringServiceProvider::class,
+    McpServiceProvider::class,
 ];

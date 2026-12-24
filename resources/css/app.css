@@ -49,8 +49,11 @@
 @source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
 @source '../../storage/framework/views/*.php';
 
-/* docs/ holds design exports and handoffs full of prototype classes the app never renders. */
+/* Not pages of the app: docs/ holds design exports and handoffs full of prototype classes, tests/ and
+   .claude/ quote class names to check or explain them. What a page draws is in app/, themes/ and resources/. */
 @source not '../../docs';
+@source not '../../tests';
+@source not '../../.claude';
 
 /*
  | Admin design tokens — names follow docs/notes/design-tokens.md: tier 1 source values, tier 2

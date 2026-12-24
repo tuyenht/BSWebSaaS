@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\Support;
 
+use App\Modules\Cms\Support\HiddenSections;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
@@ -54,6 +56,8 @@ final class TitleDisambiguator
             ->where('taxonomy_translations.site_id', $site)
             ->where('taxonomy_translations.locale', $locale)
             ->whereRaw('lower(taxonomy_translations.name) = lower(?)', [$name])
+            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptCategories($query))
+            ->whereRaw(...app(LegalDocumentSection::class)->openCategory('taxonomies.id'))
             ->when($taxonomyId !== null, fn (Builder $query) => $query->where('taxonomies.id', '<>', $taxonomyId));
 
         $pages = DB::table('entries')

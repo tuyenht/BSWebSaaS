@@ -7,6 +7,9 @@ namespace App\Modules\Tenancy\Database;
 use Closure;
 use Illuminate\Database\PostgresConnection;
 use Illuminate\Database\QueryException;
+use PDO;
+use PDOException;
+use WeakReference;
 
 /**
  * The PostgreSQL connection every `pgsql` connection resolves to (TenancyServiceProvider): Laravel's
@@ -34,6 +37,39 @@ final class TrackedPostgresConnection extends PostgresConnection implements Coun
     public function lastFailureState(): ?string
     {
         return $this->lastFailureState;
+    }
+
+    /**
+     * The database session in use, only to compare with a later one (===): when Laravel finds the
+     * connection lost it drops the handle, and the next statement quietly opens a new one. Null while none
+     * is open. A weak reference, so it neither keeps a session open nor matches a later one.
+     *
+     * @return WeakReference<object>|null
+     */
+    public function session(): ?WeakReference
+    {
+        $handle = $this->getRawPdo();
+
+        return $handle instanceof PDO ? WeakReference::create($handle) : null;
+    }
+
+    /**
+     * Rolls back a transaction the database still holds though Laravel counts none: a listener that faults
+     * just before a COMMIT makes Laravel count it as ended and send no ROLLBACK. Null when there was none,
+     * else whether it is gone.
+     */
+    public function endUncounted(): ?bool
+    {
+        $handle = $this->getRawPdo();
+        if ($this->transactionLevel() > 0 || ! $handle instanceof PDO || ! $handle->inTransaction()) {
+            return null;
+        }
+
+        try {
+            return $handle->rollBack();
+        } catch (PDOException) {
+            return false;
+        }
     }
 
     /**

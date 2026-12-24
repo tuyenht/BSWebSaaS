@@ -40,7 +40,7 @@ it('puts the text-size button and its radiogroup on every auth-layout screen', f
     expect($head)->toContain("localStorage.getItem('bs-ui')")
         ->toContain("html.style.setProperty('--auth-zoom'")
         ->toContain("var ZOOM = { md: '1', lg: '1.15', xl: '1.3', xxl: '1.45' };")
-        ->toContain('auth.css?v=21');
+        ->toContain('auth.css?v=24');
 })->with([
     'sign-in' => '/login',
     'forgot password' => '/forgot-password',
@@ -76,14 +76,15 @@ it('keeps the language row off the logo on a tablet-wide window: a line of its o
     expect($corner)->toBeInt()->and($own)->toBeInt()->toBeGreaterThan((int) $corner);
 });
 
-it('gives the language buttons a full touch target on a laptop with a touch screen', function (): void {
+it('keeps the language buttons slim on a laptop with a touch screen, with a taller unseen tap area', function (): void {
     $css = (string) file_get_contents(public_path('assets/css/auth.css'));
 
-    // Such a laptop matches both rules (its touchpad is the fine pointer), so the touch rule must come last.
-    $mouse = strpos($css, "@media (min-width: 768px) and (pointer: fine) {\n  .auth-lang-btn {\n    width: 32px;\n    height: 32px;");
-    $touch = strpos($css, "@media (min-width: 768px) and (any-pointer: coarse) {\n  .auth-lang-btn {\n    width: 44px;\n    height: 44px;");
+    // Its touchpad is the fine pointer: the slim look is the last word on the size of the buttons there.
+    $slim = strpos($css, "@media (min-width: 768px) and (pointer: fine) {\n  .auth-lang-btn {\n    width: 32px;\n    height: 32px;");
+    // 32px and 6px above and below: 44px high; 2px on each side meets the next button's half of the 4px gap.
+    $tap = strpos($css, "@media (min-width: 768px) and (pointer: fine) and (any-pointer: coarse) {\n  .auth-lang-btn::before {\n    content: '';\n    position: absolute;\n    inset: -6px -2px;\n  }\n}");
 
-    expect($mouse)->toBeInt()
-        ->and($touch)->toBeInt()->toBeGreaterThan((int) $mouse)
-        ->and(strrpos($css, "\n  .auth-lang-btn {"))->toBe((int) strpos($css, "\n  .auth-lang-btn {", (int) $touch));
+    expect($slim)->toBeInt()
+        ->and($tap)->toBeInt()->toBeGreaterThan((int) $slim)
+        ->and(strrpos($css, "\n  .auth-lang-btn {"))->toBe((int) strpos($css, "\n  .auth-lang-btn {", (int) $slim));
 });

@@ -21,6 +21,7 @@ use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteDirectory;
 use Carbon\CarbonImmutable;
@@ -654,7 +655,7 @@ trait PasskeySecondStep
             'pkFallback' => $this->pkFallback,
             'planeName' => AdminPlane::isPlatform()
                 ? __('auth.step2_plane_platform')
-                : (app(SiteDirectory::class)->nameForHost($host) ?? Cast::string(config('admin.brand.name'))),
+                : (app(SiteDirectory::class)->nameForHost($host) ?? app(PlatformBrand::class)->name()),
             'host' => $host,
             'locked' => $this->lockedNow(),
             'pkReady' => $this->passkeyReady(),

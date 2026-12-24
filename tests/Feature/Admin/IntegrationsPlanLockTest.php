@@ -40,9 +40,12 @@ const IPL_GA4 = 'G-8XY2AVML7Q';
 
 /**
  * The statements opening the screen runs, the plan's answer among them, website 2's tools saved, the
- * cookie notice panel's own among them (its version, its notices, the Home page its preview opens).
+ * cookie notice panel's own among them (its version, its notices, the Home page its preview opens). Two of
+ * them read the website's main address for a saved pixel: a browser's request already names it, this
+ * component test has no request host. With a measuring or advertising tool on, one more looks for the
+ * privacy page it may have to correct.
  */
-const IPL_PAGE_QUERIES = 21;
+const IPL_PAGE_QUERIES = 24;
 
 beforeEach(function (): void {
     truncateRbac();
@@ -514,10 +517,10 @@ it('marks every saved tool as paused on a plan without the tools and leaves them
         expect(iplRow($page->html(), 'server'))->toContain('data-paused-chip')->not->toContain(e(__('admin.int.server_badge_title')));
 
         $board = $page->viewData('board');
-        expect([$board['kb'], $board['cats'], $board['origins'], $board['marketingOn'], $board['hint']])->toBe([0, [], [], false, null]);
+        expect([$board['kb'], $board['cats'], $board['origins'], $board['hint']])->toBe([0, [], [], null]);
 
-        // asking is off while a marketing tool is saved: never the green «asks first»
-        $page->assertSee(__('admin.int.sec_consent_off'))->assertDontSee(__('admin.int.sec_consent_on'));
+        // asking is off and the plan lets no tool run: nothing to warn of
+        $page->assertSee(__('admin.int.sec_consent_none'))->assertDontSee(__('admin.int.consent_ga_unasked'))->assertDontSee(__('admin.int.sec_consent_on'));
 
         // the ownership code is not tied to the plan
         $page->assertSee(__('admin.int.status_added'));
@@ -565,6 +568,7 @@ it('changes nothing on the page of a plan with the tools, and reads the plan wit
     iplTrialAndPaid();
     iplSavedForPage(2);
     $admin = iplAdmin(2);
+    warmPlatformBrand(); // in production a request of the last minute has filled the shared copy of the platform's name
 
     app(Tenancy::class)->enter(2, function () use ($admin): void {
         DB::flushQueryLog();

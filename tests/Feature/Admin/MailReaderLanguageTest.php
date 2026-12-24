@@ -9,6 +9,7 @@ use App\Modules\Admin\Notifications\SupportSignInNotification;
 use App\Modules\Admin\Notifications\TrackingHelpRequestNotification;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
 use App\Modules\Admin\Support\AccountPasskeys;
+use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -86,7 +87,7 @@ it('writes a notice about one’s own account in the language of the screen, wha
     app()->setLocale('zh');
 
     app(Tenancy::class)->enter(1, function () use ($user): void {
-        (new ReflectionMethod(AccountPasskeys::class, 'tell'))->invoke(app(AccountPasskeys::class), $user, true, 'site-a.test');
+        (new ReflectionMethod(AccountPasskeys::class, 'tell'))->invoke(app(AccountPasskeys::class), $user, true, (new Passkey)->forceFill(['rp_id' => 'site-a.test']));
     });
     $user->sendEmailVerificationNotification();
 

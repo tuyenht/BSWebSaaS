@@ -26,8 +26,8 @@ use Spatie\Permission\PermissionRegistrar;
  * is PlatformSearchTest's; the shared page's own states are SearchResultsPageTest's.
  */
 
-/** The page opened with words, a cold request on warm caches (measured, see the budget tests below). */
-const PSP_BUDGET_GET = 7;
+/** The page opened with words, a cold request on warm caches (measured, see the budget tests below): 7, and the bell's unread count. */
+const PSP_BUDGET_GET = 8;
 
 /** One «Xem thêm»: the operator's roles, the cursor's row, the next rows, their count. */
 const PSP_BUDGET_MORE = 5;
@@ -271,7 +271,7 @@ it('shows a website\'s status in the board\'s words, and none on a customer or a
 
     expect(array_column($groups['sites']['rows'], 'statusText', 'title'))->toEqualCanonicalizing([
         'Web Lò Hơi 1' => 'Đang chạy', 'Lò Hơi tạm' => 'Tạm ngưng', 'Lò Hơi đang tạo' => 'Đang chuẩn bị', 'Lò Hơi cũ' => 'Lưu trữ',
-        'Lò Hơi nghỉ' => 'Tạm dừng (lâu không dùng)',
+        'Lò Hơi nghỉ' => 'Tạm dừng',
     ])->and(array_column($groups['customers']['rows'], 'statusText'))->toBe([null]);
     $dom = HTMLDocument::createFromString((string) $page->html(), LIBXML_NOERROR);
     expect($dom->querySelectorAll('[data-ks-row] [data-s]'))->toHaveCount(5)

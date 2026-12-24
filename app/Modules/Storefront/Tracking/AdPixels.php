@@ -98,16 +98,33 @@ final class AdPixels
 
     /**
      * runsOn() for the main address of the website in context, where its visitors land; false when it has none
-     * verified. $here, what the request's own host resolved to, already names that address when it is this
-     * website's: no query then.
+     * verified. $here, what the request's own host resolved to (read from the request when not given),
+     * already names that address when it is this website's: no query then.
      */
     public static function runsOnMainAddress(?ResolvedHost $here = null): bool
     {
         $sites = app(SiteResolver::class);
         $siteId = app(CurrentSite::class)->id();
+        $request = request()->attributes->get(ResolvedHost::class);
+        $here ??= $request instanceof ResolvedHost ? $request : null;
         $host = $here?->siteId === $siteId ? $here->primaryHost : $sites->primaryHostFor($siteId);
 
         return $host !== null && self::runsOn($sites->resolve($host), $host);
+    }
+
+    /**
+     * Why a saved pixel does not run for the visitors of the website in context: `domain` (runsOnMainAddress()
+     * says no, asked through $ownDomain), `consent` (the website does not ask them, so nothing loads), or null.
+     *
+     * @param  callable(): bool  $ownDomain
+     */
+    public static function waitsFor(mixed $consentMode, callable $ownDomain): ?string
+    {
+        return match (true) {
+            ! $ownDomain() => 'domain',
+            $consentMode === 'off' => 'consent',
+            default => null,
+        };
     }
 
     /**

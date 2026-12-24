@@ -189,7 +189,7 @@ it('reads at most a thousand rows of each table a list starts from', function ()
     $reads = [];
     foreach (array_column(DB::getQueryLog(), 'query') as $query) {
         if (str_contains($query, 'as "candidates"')) {
-            preg_match('/from "(entries|taxonomies|products)".*?(?:type = \'(\w+)\'|$)/', $query, $list);
+            preg_match('/from "(entries|taxonomies|products)".*?(?:type = \'(\w+)\'|$)/s', $query, $list);
             $reads[$list[2] ?? $list[1]] = substr_count($query, 'limit 1000');
         }
     }

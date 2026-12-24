@@ -105,18 +105,21 @@ class LegalDocumentDetail extends Model
     /**
      * Narrows a query to the documents in one state: `not_yet` (notYetInForce()), `in_force` (marked in
      * force and not `not_yet`, one with neither day included), `partial` or `expired`. Any other value
-     * matches nothing.
+     * matches nothing. $table is the name the facts go by in $query.
      *
-     * @param  Builder<self>  $query
+     * @template TModel of Model
+     *
+     * @param  Builder<TModel>  $query
+     * @param  'legal_document_details'|'ld'  $table
      */
-    public static function whereState(Builder $query, string $state): void
+    public static function whereState(Builder $query, string $state, string $table = 'legal_document_details'): void
     {
-        $from = 'coalesce(effective_on, issued_on)';
+        $from = "coalesce({$table}.effective_on, {$table}.issued_on)";
         match ($state) {
-            'not_yet' => $query->where('validity', LegalDocumentValidity::InForce->value)->whereRaw("{$from} > ?", [self::today()]),
-            'in_force' => $query->where('validity', LegalDocumentValidity::InForce->value)
+            'not_yet' => $query->where($table.'.validity', LegalDocumentValidity::InForce->value)->whereRaw("{$from} > ?", [self::today()]),
+            'in_force' => $query->where($table.'.validity', LegalDocumentValidity::InForce->value)
                 ->where(static fn (Builder $q) => $q->whereRaw("{$from} is null")->orWhereRaw("{$from} <= ?", [self::today()])),
-            LegalDocumentValidity::Partial->value, LegalDocumentValidity::Expired->value => $query->where('validity', $state),
+            LegalDocumentValidity::Partial->value, LegalDocumentValidity::Expired->value => $query->where($table.'.validity', $state),
             default => $query->whereRaw('false'),
         };
     }

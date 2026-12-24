@@ -134,7 +134,7 @@ it('shows the locked card in the words of the platform’s upgrade invitation', 
 ]);
 
 it('prints and reads nothing of a member, a role or an invitation, whatever the address asks for', function (): void {
-    $owner = planGateMember('owner');
+    $owner = planGateMember('admin');   // the website's owner alone keeps the clean-up list
     $member = planGateMember('viewer', ['name' => 'Đỗ Thu Hà', 'email' => 'thu-ha@example.test']);
     planGateInvite($owner, 'khach-moi@example.test');
 
@@ -158,7 +158,7 @@ it('prints and reads nothing of a member, a role or an invitation, whatever the 
 });
 
 it('refuses every public method of the screen, and any value sent to it', function (): void {
-    $owner = planGateMember('owner');
+    $owner = planGateMember('admin');   // the website's owner alone keeps the clean-up list
     $member = planGateMember('viewer');
     planGateInvite($owner, 'khach-moi@example.test');
     planGateModule(true);
@@ -193,7 +193,7 @@ it('refuses every public method of the screen, and any value sent to it', functi
 });
 
 it('writes nothing for a change prepared before the plan lost the module, and the same change goes through with it', function (string $call, Closure $prepare): void {
-    $owner = planGateMember('owner');
+    $owner = planGateMember('admin');   // the website's owner alone keeps the clean-up list
     planGateMember('editor');
     $member = planGateMember('viewer');
     planGateInvite($owner, 'khach-moi@example.test');

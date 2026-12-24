@@ -21,15 +21,15 @@
         <p class="rp-sub">{{ $sub }}</p>
     @endif
     @if ($okHead !== '')
-        <div class="auth-alert auth-alert--success rp-alert" role="status">
-            <x-bs-admin::icon :name="$okIcon" />
-            <div><b>{{ $okHead }}</b><span>{{ $okText }}</span></div>
-        </div>
+        <x-bs-admin::auth-alert tone="success" :icon="$okIcon" :head="$okHead">{{ $okText }}</x-bs-admin::auth-alert>
+    @endif
+    @if ($takenBack)
+        <x-bs-admin::auth-alert tone="success" icon="ri-shield-check" :head="__('auth.not_me_done_head')" style="margin-bottom:16px" wire:key="rp-taken-back">{{ __('auth.not_me_done_text', ['email' => $masked]) }}</x-bs-admin::auth-alert>
     @endif
 
     @if ($state === 'form')
         @error('email')
-            <div class="auth-alert auth-alert--error" role="alert" style="margin-bottom:14px">{{ $message }}</div>
+            <x-bs-admin::auth-alert style="margin-bottom:14px">{{ $message }}</x-bs-admin::auth-alert>
         @enderror
 
         <form wire:submit="resetPassword" class="auth-form" novalidate>
@@ -113,10 +113,7 @@
                 default => [__('auth.reset_broken_head'), __('auth.reset_failed').' '.__('auth.reset_broken_hint')],
             };
         @endphp
-        <div class="auth-alert auth-alert--error rp-alert" role="alert">
-            <x-bs-admin::icon name="ri-link-unlink-m" />
-            <div><b>{{ $head }}</b><span>{{ $text }}</span></div>
-        </div>
+        <x-bs-admin::auth-alert icon="ri-link-unlink-m" :head="$head">{{ $text }}</x-bs-admin::auth-alert>
         <div class="rp-acts">
             @if ($offerResend)
                 @if ($resendWait > 0)

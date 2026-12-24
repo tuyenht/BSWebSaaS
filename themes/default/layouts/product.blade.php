@@ -28,6 +28,9 @@
     $sfBefore = trim((string) ($sfSlots['product_before_action'] ?? ''));
     $sfAfter = trim((string) ($sfSlots['product_after_action'] ?? ''));
     $sfParts = $parts ?? [];
+    // The price and stock the site shows (CatalogMode::offer); null = none, and the page says the price is on request.
+    $sfOffer = is_array($sfInfo['offer'] ?? null) ? $sfInfo['offer'] : null;
+    $sfPriced = ($sfOffer['price'] ?? '') !== '';
 @endphp
 <!doctype html>
 <html lang="{{ $lang ?? 'vi' }}"{!! ($dir ?? 'ltr') === 'rtl' ? ' dir="rtl"' : '' !!}>
@@ -95,17 +98,22 @@
 @if (($sfInfo['summary'] ?? '') !== '')
                     <p class="product__summary">{{ $sfInfo['summary'] }}</p>
 @endif
+@if ($sfOffer !== null)
+                    <div class="product__offer">
+@include('theme::partials.sf-offer', ['offer' => $sfOffer, 'base' => 'product__offer-'])
+                    </div>
+@endif
 @if ($sfContact !== null || ($sfInfo['quote'] ?? null) !== null || $sfBefore !== '')
                     <div class="product__contact">
 @if ($sfBefore !== '')
                         <div class="product__lead">{!! $sfBefore !!}</div>
-@else
+@elseif (! $sfPriced)
                         <p class="product__price">{{ __('storefront.price_on_request') }}</p>
 @endif
 @if (($sfInfo['quote'] ?? null) !== null || ($sfContact !== null && $sfContact['call'] !== null))
                         <div class="product__actions">
 @if (($sfInfo['quote'] ?? null) !== null)
-                            <a class="product__quote" href="{{ $sfInfo['quote'] }}">{{ __('storefront.request_quote') }}</a>
+                            <a class="product__quote" href="{{ $sfInfo['quote'] }}">{{ $sfInfo['quoteLabel'] ?? __('storefront.request_quote') }}</a>
 @endif
 @if ($sfContact !== null && $sfContact['call'] !== null)
                             <a class="product__call" href="{{ $sfContact['call'] }}">{{ __('storefront.call_number', ['phone' => $sfContact['number']]) }}</a>

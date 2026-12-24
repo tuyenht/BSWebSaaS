@@ -1,0 +1,341 @@
+<?php
+
+use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\CatalogMode;
+use App\Modules\Catalog\Support\ContactPageSetting;
+use App\Modules\Catalog\Support\ProductIndexLink;
+use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\SiteRoute;
+use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Routing\PathBuilder;
+use App\Modules\Cms\Routing\RouteSync;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteLocale;
+use App\Modules\Tenancy\Models\SiteSetting;
+use Carbon\CarbonImmutable;
+use Tests\Fixtures\StorefrontCards;
+
+/*
+ * What visitors see of a product's price, stock and contact button follows the site's product settings
+ * (CatalogMode) everywhere: its page, the category list, the blocks, the related products, the search,
+ * the structured data, the Markdown reading, the sitemap and llms.txt. Nothing saved = no price, no
+ * stock, the standard button.
+ */
+
+beforeEach(function (): void {
+    StorefrontCards::reset();
+    StorefrontCards::pinMediaConfig();
+});
+
+/** The next request starts as Octane starts one: no scoped instance and no cached controller carried over. */
+function offerFresh(): void
+{
+    app()->forgetScopedInstances();
+    foreach (app('router')->getRoutes() as $route) {
+        $route->flushController();
+    }
+}
+
+/** A site with one category page, a page of product blocks and three products: 12 left, none left, not tracked. */
+function offerSite(string $host = 'mau.platform.test', string $name = 'Xưởng Mẫu'): int
+{
+    $siteId = StorefrontCards::site($name, $host);
+    app(Tenancy::class)->enter($siteId, function (): void {
+        $at = fn (int $day): CarbonImmutable => CarbonImmutable::parse('2026-10-01 08:00', 'UTC')->addDays($day);
+        $catalog = StorefrontCards::category('Sản phẩm', 'san-pham', null, 'grid-product');
+        StorefrontCards::catalog($catalog);
+        StorefrontCards::product('Khuôn còn hàng', 'khuon-con', $catalog, null, $at(3), 'Mô tả còn.')->update(['price' => 1250000, 'stock' => 12, 'sku' => 'KH-001']);
+        StorefrontCards::product('Khuôn hết hàng', 'khuon-het', $catalog, null, $at(4), 'Mô tả hết.')->update(['price' => 90000, 'stock' => 0, 'sku' => 'KH-002']);
+        StorefrontCards::product('Khuôn đặt làm', 'khuon-dat', $catalog, null, $at(2), 'Mô tả đặt.');
+        StorefrontCards::page('/khoi', 'Khối', [
+            ['type' => 'product_grid', 'props' => ['heading' => 'Lưới', 'limit' => 6]],
+            ['type' => 'product_grid', 'props' => ['heading' => 'Ảnh', 'limit' => 6, 'variant' => 'overlay']],
+        ]);
+    });
+
+    return $siteId;
+}
+
+/** @param array<string, mixed> $display */
+function offerSettings(int $siteId, ?string $mode, array $display = []): void
+{
+    app(Tenancy::class)->enter($siteId, function () use ($mode, $display): void {
+        if ($mode !== null) {
+            SiteSetting::query()->updateOrCreate(['group_name' => 'catalog', 'key' => 'mode'], ['value' => ['value' => $mode]]);
+        }
+        if ($display !== []) {
+            SiteSetting::query()->updateOrCreate(['group_name' => 'catalog', 'key' => CatalogMode::DISPLAY], ['value' => $display]);
+        }
+    });
+    offerFresh();
+}
+
+function offerGet(string $path, string $host = 'mau.platform.test'): string
+{
+    offerFresh();
+
+    return (string) test()->get("http://{$host}{$path}")->assertOk()->getContent();
+}
+
+/** @return array<string, mixed> the page's Product JSON-LD */
+function offerLd(string $html): array
+{
+    preg_match_all('#<script type="application/ld\+json"[^>]*>(.*?)</script>#s', $html, $found);
+    foreach ($found[1] as $json) {
+        $data = json_decode($json, true);
+        foreach (is_array($data) ? [$data, ...($data['@graph'] ?? [])] : [] as $node) {
+            if (is_array($node) && ($node['@type'] ?? null) === 'Product') {
+                return $node;
+            }
+        }
+    }
+
+    return [];
+}
+
+it('leaves the product page, the list and the blocks as they were with nothing saved', function (): void {
+    $site = offerSite();
+    $priced = [offerGet('/khuon-con'), offerGet('/san-pham'), offerGet('/khoi')];
+
+    // the contact box, to the byte
+    expect($priced[0])->toContain(<<<'HTML'
+                        <div class="product__contact">
+                            <p class="product__price">Giá theo yêu cầu – liên hệ để được báo giá.</p>
+                            <div class="product__actions">
+                                <a class="product__quote" href="/lien-he">Yêu cầu báo giá</a>
+                            </div>
+                        </div>
+    HTML)
+        ->and($priced[1])->toContain('Khuôn hết hàng')
+        ->and($priced[1])->toMatch('#<h2 class="sf-card__title"><a class="sf-card__link" href="/khuon-con">Khuôn còn hàng</a></h2>\n        <span class="sf-card__foot"#')
+        ->and($priced[2])->toMatch('#Khuôn còn hàng</a>\s*</h3>\n +<p class="entry-grid__outcome">#');
+    foreach ($priced as $html) {
+        expect($html)->not->toContain('₫')->not->toContain('__stock')->not->toContain('Hết hàng<')->not->toContain('product__offer');
+    }
+    expect(offerLd($priced[0]))->toHaveKey('name')->not->toHaveKey('offers');
+
+    // the stored amounts change nothing a visitor is sent
+    app(Tenancy::class)->enter($site, fn () => Product::query()->toBase()->update(['price' => null, 'stock' => null]));
+    expect([offerGet('/khuon-con'), offerGet('/san-pham'), offerGet('/khoi')])->toBe($priced);
+});
+
+it('shows the reference price of a presenting site and keeps the contact button, with no stock', function (): void {
+    $site = offerSite();
+    offerSettings($site, 'brochure', ['reference_price' => true, 'stock_count' => true, 'out_of_stock' => 'hide']);
+
+    $page = offerGet('/khuon-con');
+    expect($page)->toContain("<p class=\"product__offer-price\">1.250.000\u{00A0}₫</p>")
+        ->toContain('>Yêu cầu báo giá</a>')
+        ->not->toContain('Giá theo yêu cầu')
+        ->not->toContain('product__offer-stock')
+        ->and(offerLd($page)['offers'] ?? null)->toMatchArray(['@type' => 'Offer', 'price' => 1250000, 'priceCurrency' => 'VND'])
+        ->and(offerLd($page)['offers'])->not->toHaveKey('availability')
+        // the choices of the selling mode do nothing here: the product with none left stays listed
+        ->and(offerGet('/san-pham'))->toContain("<p class=\"sf-card__price\">90.000\u{00A0}₫</p>")->toContain('Khuôn hết hàng')->not->toContain('sf-card__stock')
+        ->and(offerGet('/khoi'))->toContain('entry-grid__price')->toContain('sf-card__price');
+
+    // a product without a price keeps the line that says so, and offers nothing in its data
+    $asked = offerGet('/khuon-dat');
+    expect($asked)->toContain('Giá theo yêu cầu')->not->toContain('product__offer')
+        ->and(offerLd($asked))->not->toHaveKey('offers');
+});
+
+it('shows price and stock when selling, the number left only when asked', function (): void {
+    $site = offerSite();
+    offerSettings($site, 'commerce');
+
+    $in = offerGet('/khuon-con');
+    $out = offerGet('/khuon-het');
+    expect($in)->toContain('<p class="product__offer-stock">Còn hàng</p>')
+        ->and(offerLd($in)['offers']['availability'] ?? null)->toBe('https://schema.org/InStock')
+        ->and($out)->toContain('<p class="product__offer-stock">Hết hàng</p>')
+        ->and(offerLd($out)['offers']['availability'] ?? null)->toBe('https://schema.org/OutOfStock')
+        ->and(offerGet('/khuon-dat'))->not->toContain('product__offer')
+        ->and(offerGet('/san-pham'))->toContain('<p class="sf-card__stock">Hết hàng</p>')->toContain('<p class="sf-card__stock">Còn hàng</p>')
+        ->and(offerGet('/khuon-con?format=markdown'))->toContain('1.250.000 ₫')->toContain('Còn hàng');
+
+    offerSettings($site, null, ['stock_count' => true]);
+    expect(offerGet('/khuon-con'))->toContain('<p class="product__offer-stock">Còn 12 sản phẩm</p>')
+        ->and(offerGet('/khuon-het'))->toContain('<p class="product__offer-stock">Hết hàng</p>')
+        ->and(offerGet('/khoi'))->toContain('<p class="entry-grid__stock">Còn 12 sản phẩm</p>')->toContain('<p class="sf-card__stock">Còn 12 sản phẩm</p>');
+});
+
+it('shows a running sale with the earlier price struck out, and lets the edge keep the page only until it ends', function (): void {
+    $site = offerSite();
+    offerSettings($site, 'commerce');
+    $this->travelTo(CarbonImmutable::parse('2026-10-20 02:00', 'UTC'));
+    app(Tenancy::class)->enter($site, fn () => Product::query()->where('sku', 'KH-001')->first()?->update(['sale_price' => 990000, 'sale_ends_at' => now()->addMinutes(2)]));
+
+    foreach (['/khuon-con', '/san-pham', '/khoi'] as $path) {
+        offerFresh();
+        $response = $this->get('http://mau.platform.test'.$path)->assertOk();
+        expect((string) $response->getContent())->toContain("990.000\u{00A0}₫")->toContain("<span class=\"sr-only\">Giá gốc </span>1.250.000\u{00A0}₫</s>");
+        preg_match('/s-maxage=(\d+)/', (string) $response->headers->get('Cache-Control'), $kept);
+        expect((int) ($kept[1] ?? 0))->toBeGreaterThan(0)->toBeLessThanOrEqual(120);
+    }
+    expect(offerLd(offerGet('/khuon-con'))['offers']['price'] ?? null)->toBe(990000)
+        ->and(offerGet('/khuon-con?format=markdown'))->toContain('1.250.000 ₫~~');
+
+    $this->travel(3)->minutes();
+    expect(offerGet('/khuon-con'))->not->toContain('990.000')->toContain("<p class=\"product__offer-price\">1.250.000\u{00A0}₫</p>");
+});
+
+it('takes a product out of stock off every list, block, search and sitemap when asked, and still answers on its own page', function (): void {
+    $site = offerSite();
+    offerSettings($site, 'commerce', ['out_of_stock' => 'hide']);
+
+    $lists = ['/san-pham', '/khoi', '/khuon-con', '/tim-kiem?q=khuon', '/sitemap.xml', '/llms.txt'];
+    foreach ($lists as $path) {
+        expect(offerGet($path))->not->toContain('khuon-het')->toContain('khuon-dat');
+    }
+    $suggest = (string) $this->getJson('http://mau.platform.test'.PathBuilder::SUGGEST_PATH.'?q=khuon')->getContent();
+    expect($suggest)->not->toContain('khuon-het')
+        ->and(offerGet('/khuon-het'))->toContain('Hết hàng')->toContain('<h1 class="product__title">Khuôn hết hàng</h1>');
+
+    // listed again once some are left
+    app(Tenancy::class)->enter($site, fn () => Product::query()->where('sku', 'KH-002')->first()?->update(['stock' => 1]));
+    foreach ($lists as $path) {
+        expect(offerGet($path))->toContain('khuon-het');
+    }
+});
+
+it('counts no products beside a category in the suggestions while the sold out ones are hidden', function (): void {
+    $site = offerSite();
+    app(Tenancy::class)->enter($site, function (): void {
+        // the category of the products section is a post category here, with one of each kind below it; the last lists posts
+        $catalog = Taxonomy::query()->whereHas('translations', fn ($q) => $q->where('slug', 'san-pham'))->firstOrFail();
+        $below = StorefrontCards::category('Jig hàn', 'jig-han', $catalog);
+        StorefrontCards::product('Jig một', 'jig-mot', $below);
+        $typed = StorefrontCards::category('Dao phay', 'dao-phay', $catalog, vocabulary: 'product_cat');
+        StorefrontCards::product('Dao một', 'dao-mot', $typed);
+        StorefrontCards::post(StorefrontCards::category('Tin xưởng', 'tin-xuong'), 'Tin một', 'tin-mot');
+    });
+    $meta = fn (string $typed): mixed => collect((array) $this->getJson('http://mau.platform.test'.PathBuilder::SUGGEST_PATH.'?q='.urlencode($typed))->json('items'))->firstWhere('label', $typed)['meta'] ?? null;
+    $all = fn (): array => array_map($meta, ['Sản phẩm', 'Jig hàn', 'Dao phay', 'Tin xưởng']);
+    offerSettings($site, 'commerce', ['out_of_stock' => 'show']);
+    expect($all())->toBe(['Bài viết · 5 mục', 'Bài viết · 1 mục', 'Sản phẩm · 1 mục', 'Bài viết · 1 mục']);
+
+    offerSettings($site, 'commerce', ['out_of_stock' => 'hide']);
+    expect($all())->toBe(['Bài viết', 'Bài viết', 'Sản phẩm', 'Bài viết · 1 mục']);
+});
+
+it('fills a list page and its next page past the hidden products', function (): void {
+    $site = offerSite();
+    app(Tenancy::class)->enter($site, function (): void {
+        $catalog = Taxonomy::query()->whereHas('translations', fn ($q) => $q->where('slug', 'san-pham'))->firstOrFail();
+        foreach (range(1, 30) as $n) {
+            // every other one has none left: 15 listed, plus the two of the site itself
+            StorefrontCards::product("Hàng {$n}", "hang-{$n}", $catalog, null, CarbonImmutable::parse('2026-10-10', 'UTC')->addHours($n))->update(['stock' => $n % 2]);
+        }
+    });
+    offerSettings($site, 'commerce', ['out_of_stock' => 'hide']);
+
+    $count = fn (string $html): int => substr_count($html, '<article class="sf-card');
+    $first = offerGet('/san-pham');
+    $second = offerGet('/san-pham?page=2');
+    expect($count($first))->toBe(12)->and($first)->toContain('?page=2')
+        ->and($count($second))->toBe(5)->and($second)->not->toContain('?page=3');
+});
+
+it('prints the contact button in the words of each language, escaped, else the standard ones', function (): void {
+    $site = offerSite();
+    app(Tenancy::class)->enter($site, function (): void {
+        SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+    });
+    offerSettings($site, null, ['contact_label' => ['vi' => 'Hỏi giá <b>& mẫu', 'en' => '']]);
+
+    expect(offerGet('/khuon-con'))->toContain('>Hỏi giá &lt;b&gt;&amp; mẫu</a>');
+    app(Tenancy::class)->enter($site, function (): void {
+        expect(app(CatalogMode::class)->contactLabel('en'))->toBeNull()
+            ->and(app(CatalogMode::class)->contactLabel('vi'))->toBe('Hỏi giá <b>& mẫu');
+    });
+});
+
+it('reads a broken setting as nothing chosen', function (): void {
+    $site = offerSite();
+    offerSettings($site, 'commerce', ['reference_price' => 'yes', 'stock_count' => 1, 'out_of_stock' => 'gone', 'contact_label' => 'x']);
+
+    app(Tenancy::class)->enter($site, function (): void {
+        expect(app(CatalogMode::class)->display())->toBe(['reference_price' => false, 'stock_count' => false, 'out_of_stock' => 'show', 'contact_label' => []]);
+    });
+});
+
+it('keeps one website\'s choices to itself', function (): void {
+    $one = offerSite();
+    offerSite('khac.platform.test', 'Xưởng Khác');
+    offerSettings($one, 'commerce', ['out_of_stock' => 'hide', 'contact_label' => ['vi' => 'Gọi cho xưởng']]);
+
+    expect(offerGet('/san-pham'))->not->toContain('khuon-het')->toContain('sf-card__price')
+        ->and(offerGet('/san-pham', 'khac.platform.test'))->toContain('khuon-het')->not->toContain('sf-card__price')
+        ->and(offerGet('/khuon-con', 'khac.platform.test'))->toContain('>Yêu cầu báo giá</a>')->not->toContain('Gọi cho xưởng');
+});
+
+it('adds no query to a product page, a list or a block, whatever is chosen', function (): void {
+    $site = offerSite();
+    $cost = function (string $path): int {
+        offerGet($path);
+        offerFresh();
+
+        return countQueries(fn () => test()->get('http://mau.platform.test'.$path)->assertOk());
+    };
+    $paths = ['/khuon-con', '/san-pham', '/khoi', '/tim-kiem?q=khuon'];
+    $before = array_map($cost, $paths);
+    offerSettings($site, 'commerce', ['stock_count' => true, 'contact_label' => ['vi' => 'Hỏi giá']]);
+
+    expect(array_map($cost, $paths))->toBe($before);
+});
+
+it('lets the edge keep a page only until a sale that has not started yet begins', function (): void {
+    $site = offerSite();
+    offerSettings($site, 'commerce');
+    $this->travelTo(CarbonImmutable::parse('2026-10-20 02:00', 'UTC'));
+    app(Tenancy::class)->enter($site, fn () => Product::query()->where('sku', 'KH-001')->first()?->update(['sale_price' => 990000, 'sale_starts_at' => now()->addMinutes(2)]));
+
+    foreach (['/khuon-con', '/san-pham', '/khoi'] as $path) {
+        offerFresh();
+        $response = $this->get('http://mau.platform.test'.$path)->assertOk();
+        expect((string) $response->getContent())->not->toContain('990.000');
+        preg_match('/s-maxage=(\d+)/', (string) $response->headers->get('Cache-Control'), $kept);
+        expect((int) ($kept[1] ?? 0))->toBeGreaterThan(0)->toBeLessThanOrEqual(120);
+    }
+
+    $this->travel(3)->minutes();
+    expect(offerGet('/khuon-con'))->toContain("990.000\u{00A0}₫");
+});
+
+it('prints the second language\'s own button words on that language\'s page', function (): void {
+    $site = offerSite();
+    app(Tenancy::class)->enter($site, function (): void {
+        SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+        $product = Product::query()->where('sku', 'KH-001')->firstOrFail();
+        $product->translations()->create(['locale' => 'en', 'name' => 'Mould in stock', 'slug' => 'mould-in']);
+        app(RouteSync::class)->syncProduct($product->id, null, 'en', 'mould-in');
+        // the button leads to the contact page, so that page has an address in the language too
+        $setting = SiteSetting::query()->where('group_name', ContactPageSetting::GROUP)->where('key', ContactPageSetting::KEY)->firstOrFail();
+        $contact = Entry::query()->where('ulid', ContactPageSetting::ulid($setting->value))->firstOrFail();
+        $contact->translations()->create(['locale' => 'en', 'title' => 'Contact', 'slug' => 'contact', 'status' => 'published', 'body' => ['blocks' => []]]);
+        SiteRoute::query()->create(['locale' => 'en', 'path' => '/contact', 'entry_id' => $contact->id]);
+    });
+    offerSettings($site, null, ['contact_label' => ['vi' => 'Hỏi giá', 'en' => 'Ask us']]);
+
+    expect(offerGet('/en/mould-in'))->toContain('>Ask us</a>')->not->toContain('Hỏi giá')
+        ->and(offerGet('/khuon-con'))->toContain('>Hỏi giá</a>')->not->toContain('Ask us');
+});
+
+it('gives no link to a product list that would be empty, and the list itself says it has no products', function (): void {
+    $site = offerSite();
+    app(Tenancy::class)->enter($site, function (): void {
+        Product::query()->update(['stock' => 0]);
+        StorefrontCards::category('Khuôn dập', 'khuon-dap', Taxonomy::query()->whereHas('translations', fn ($q) => $q->where('slug', 'san-pham'))->firstOrFail());
+    });
+    $link = fn (): ?string => app(Tenancy::class)->enter($site, fn (): ?string => app(ProductIndexLink::class)->for('vi'));
+    offerSettings($site, 'commerce', ['out_of_stock' => 'show']);
+    expect($link())->toEndWith('/san-pham');
+
+    offerSettings($site, null, ['out_of_stock' => 'hide']);
+    expect($link())->toBeNull();
+    foreach (['/san-pham', '/khuon-dap'] as $path) {
+        expect(offerGet($path))->toContain(__('storefront.no_products'))
+            ->not->toContain('<article class="sf-card')->not->toContain(__('storefront.empty_category_title'));
+    }
+});

@@ -25,7 +25,7 @@ use Symfony\Component\HttpFoundation\Response;
  * `site.active`.
  *
  * An active site its owner has put under maintenance (SiteMaintenance) answers with the maintenance
- * page too, except to a signed-in member of the site (or a platform operator), who sees it as usual
+ * page too, except to a signed-in member of the site (or the platform's super admin), who sees it as usual
  * to check the work. Only a request that brought the session cookie has a session here
  * (StorefrontSession: its answer is then `private, no-store`, so the page a member sees is never
  * kept for anyone else); a bare or forged cookie with no signed-in member behind it is a visitor.
@@ -70,7 +70,7 @@ final readonly class ShowSiteStatePage
         return $this->page->render($request, $state);
     }
 
-    /** A signed-in member of this site (a role on it), or a platform operator, on a request with a session the admin would still let on. */
+    /** A signed-in member of this site (a role on it), or the platform's super admin, on a request with a session the admin would still let on. */
     private function isMember(Request $request): bool
     {
         if (! $request->hasSession()) {

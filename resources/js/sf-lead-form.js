@@ -7,7 +7,8 @@ document.addEventListener('submit', (e) => {
     if (!note) {
         return;
     }
-    if (e.target.querySelector('.lead-form__submit[aria-disabled="true"]')) {
+    // data-label is there only while a send is going; the button may look off for another reason (sf-lead-files.js).
+    if (e.target.querySelector('.lead-form__submit[data-label]')) {
         e.preventDefault();
         e.stopImmediatePropagation();
         return;
@@ -35,6 +36,14 @@ document.addEventListener('submit', (e) => {
         note.hidden = true;
     }
 }, true);
+
+// The drop frame, the chosen files and the check of them, only on a page with a file field. Without its answer the
+// browser's own file box stays, and the form sends as it is.
+let files;
+if (document.querySelector('.lead-form__form[action] .lead-form__pick')) {
+    files = import('./sf-lead-files.js');
+    files.catch(() => {});
+}
 
 // The first touch of a form starts the background check of the send (page-check.js, fetched only then); a later one
 // renews it before it runs out. Nothing here waits for it: a send goes out the same with or without its answer.
@@ -106,6 +115,7 @@ function giveBack(send) {
         (failed?.querySelector('button') ?? send).focus({ preventScroll: true });
     }
     delete send.dataset.focus;
+    files?.then((m) => m.refresh(form)).catch(() => {});
     // what went out with the send is used up: a second send needs an answer of its own
     check?.then((m) => m.spent(form.elements._check)).catch(() => {});
 }

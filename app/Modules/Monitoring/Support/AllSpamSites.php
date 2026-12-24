@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace App\Modules\Monitoring\Support;
 
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\SitesFailed;
 use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
-use Throwable;
 
 /**
  * Websites whose newest LEADS are all spam: the last LAST leads (not in the Trash) of a website are
@@ -21,6 +21,9 @@ use Throwable;
  * the explicit `site_id = ?` pick that website's rows only (no privileged connection). Per site one
  * statement reads the newest rows until it has LAST that are not held, off form_submissions_kept_created_idx
  * (site_id, created_at DESC, ulid DESC) WHERE deleted_at IS NULL: no count over the table.
+ *
+ * A website that could not be read is missing from the answer and its fault is in the log: the operator
+ * still hears of the others.
  */
 final readonly class AllSpamSites
 {
@@ -37,19 +40,18 @@ final readonly class AllSpamSites
     {
         $found = [];
 
-        $this->tenancy->eachSite(function (int $siteId) use ($since, &$found): void {
-            try {
-                $entry = $this->read($siteId, $since);
-            } catch (Throwable $e) {
-                report($e);
-
-                return;
-            }
-
-            if ($entry !== null) {
-                $found[] = $entry;
-            }
-        });
+        try {
+            $this->tenancy->eachSite(
+                fn (int $siteId): ?array => $this->read($siteId, $since),
+                kept: static function (?array $entry) use (&$found): void {
+                    if ($entry !== null) {
+                        $found[] = $entry;
+                    }
+                },
+            );
+        } catch (SitesFailed) {
+            // each fault is reported already
+        }
 
         return $found;
     }

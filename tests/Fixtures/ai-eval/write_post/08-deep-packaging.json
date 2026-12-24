@@ -1,0 +1,17 @@
+{
+    "topic": "Bao bì giấy thay bao bì nhựa trong ngành thực phẩm: khi nào nên chuyển",
+    "kind": "deep",
+    "language": "vi",
+    "length": "short",
+    "brand": "Bao Bì Ví Dụ H",
+    "notes": "Khách hay hỏi về khả năng chống thấm và chi phí. Xưởng làm giấy kraft định lượng 250 đến 350 gsm, phủ PE hoặc phủ gốc nước.",
+    "references": [
+        "Bao bì giấy phủ gốc nước chịu ẩm kém hơn giấy phủ PE nhưng dễ tái chế hơn. Với thực phẩm khô, giấy không phủ là đủ. Với món có nước sốt, cần thử rò rỉ trước khi đặt số lượng lớn."
+    ],
+    "links": [
+        {
+            "title": "Tài liệu về giấy tiếp xúc thực phẩm",
+            "url": "https://example.org/giay-thuc-pham"
+        }
+    ]
+}

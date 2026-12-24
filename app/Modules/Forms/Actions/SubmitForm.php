@@ -62,7 +62,7 @@ use Throwable;
  * be written (the disk is down) is reported and left out while the lead and the other files stay:
  * a file never costs the visitor their lead. A CV is kept for the smaller of the period its sender was shown
  * and the field's own (CvKeepingPeriod::agreed), the shortest when the form has several; sent from a page that showed none, it is recorded as
- * refused, and so is a file from a page that showed one for a field that takes no CV any more. A spam or held lead keeps no file at all. The lead comes back
+ * refused, and so is a file from a page that showed one for a field that takes no CV any more; the row of a refused CV ends too (StoreLeadFile). A spam or held lead keeps no file at all. The lead comes back
  * with the rows written as its `files` relation, and the email says how many came.
  */
 final readonly class SubmitForm
@@ -219,7 +219,8 @@ final readonly class SubmitForm
 
     /**
      * A field that no longer takes CVs keeps no file from a page that said how long it keeps them: such a
-     * file would have no end.
+     * file would have no end. It was sent as a CV, so it is refused as one. A file from a page drawn before
+     * the field took CVs is refused as a CV too: it may be one, and nobody told its sender how long.
      *
      * @param  array<string, list<UploadedFile>>  $files
      * @param  array<string, int|null>  $cvMonths
@@ -235,16 +236,18 @@ final readonly class SubmitForm
                 continue;
             }
             $kind = FormFieldTypes::fileKind($field);
-            $max = $kind !== CvKeepingPeriod::KIND && CvKeepingPeriod::months($shownMonths[$field->key] ?? null) !== null
-                ? 0
-                : FormFieldTypes::maxFiles($field);
+            $max = FormFieldTypes::maxFiles($field);
+            if ($kind !== CvKeepingPeriod::KIND && CvKeepingPeriod::months($shownMonths[$field->key] ?? null) !== null) {
+                [$kind, $max] = [CvKeepingPeriod::KIND, 0];
+            }
+            $months = $cvMonths[$field->key] ?? null;
             $i = 0;
             foreach ($files[$field->key] ?? [] as $file) {
                 $i++;
                 try {
                     $row = DB::transaction(fn (): ?FormSubmissionFile => $i <= $max
-                        ? $this->storeFile->handle($lead, $field->key, $kind, $file, $cvMonths[$field->key] ?? null)
-                        : $this->storeFile->refuse($lead, $field->key, $file));
+                        ? $this->storeFile->handle($lead, $field->key, $kind, $file, $months)
+                        : $this->storeFile->refuse($lead, $field->key, $kind, $file, $months));
                 } catch (Throwable $e) {
                     if (DB::transactionLevel() < $level) {
                         throw $e;   // the connection dropped, and the lead with it

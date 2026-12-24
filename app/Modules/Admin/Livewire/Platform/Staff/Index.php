@@ -10,6 +10,7 @@ use App\Modules\Admin\Support\Staff\PlatformStaffInvitationMail;
 use App\Modules\Admin\Support\Staff\PlatformStaffWords;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\UserPreferences;
+use App\Modules\Rbac\Actions\AcceptPlatformInvitation;
 use App\Modules\Rbac\Actions\InvitePlatformStaff;
 use App\Modules\Rbac\Actions\ManagePlatformStaff;
 use App\Modules\Rbac\Exceptions\PlatformStaffRejectedException;
@@ -85,6 +86,10 @@ final class Index extends Component
 
     #[Locked]
     public string $targetRole = '';
+
+    /** The address, when that row is an invitation nobody has answered; '' for one of the staff. */
+    #[Locked]
+    public string $targetEmail = '';
 
     /** Why the change in the open group dialog was refused. */
     #[Locked]
@@ -269,7 +274,7 @@ final class Index extends Component
         }
         $now = $this->target($ulid);
         if ($now === null) {
-            $this->notify(__('staff.undo_late'), 'error');
+            $this->notify($this->answered($ulid) ?? __('staff.undo_late'), 'error');
 
             return;
         }
@@ -289,11 +294,11 @@ final class Index extends Component
         $this->closeDialogs();
     }
 
-    /** «Gỡ quyền»: a person leaves the staff; an invitation is withdrawn. */
+    /** «Gỡ quyền»: a person leaves the staff. «Rút lời mời»: an invitation is withdrawn. */
     public function remove(): void
     {
         $user = $this->authorized();
-        [$ulid, $name, $from] = [$this->target, $this->targetName, $this->targetRole];
+        [$ulid, $name, $from, $email] = [$this->target, $this->targetName, $this->targetRole, $this->targetEmail];
         $this->closeDialogs();
         if ($ulid === '') {
             return;
@@ -305,7 +310,7 @@ final class Index extends Component
                 ? app(InvitePlatformStaff::class)->revoke($user, $ulid)
                 : app(ManagePlatformStaff::class)->remove($user, $person, $from);
         })) {
-            $this->notify(__('staff.removed_toast', ['name' => $name]));
+            $this->notify($email === '' ? __('staff.removed_toast', ['name' => $name]) : __('staff.revoked_toast', ['email' => $email]));
         }
     }
 
@@ -325,11 +330,13 @@ final class Index extends Component
         $allowed = $roster->mayManage($user);
         $data = null;
         $sole = null;
+        $groupSubtitle = null;
         if ($allowed) {
             try {
                 $data = app(PlatformStaffDirectory::class)->page($user, $this->tab, $this->role, $this->search, $this->pageNo, $this->per);
                 $sole = $roster->soleAdministrator();
                 $this->pageNo = $data->page;
+                $groupSubtitle = $this->groupSubtitle();
             } catch (QueryException $e) {
                 report($e);
             }
@@ -340,6 +347,7 @@ final class Index extends Component
             'allowed' => $allowed,
             'data' => $data,
             'sole' => $sole,
+            'groupSubtitle' => $groupSubtitle,
             'above' => PlatformStaffWords::above($own),
             'ownGroup' => PlatformStaffWords::group($own),
             'siteTime' => app(SiteTime::class),
@@ -373,7 +381,7 @@ final class Index extends Component
         $this->closeDialogs();
         $row = $this->target($ulid);
         if ($row === null) {
-            $this->notify(PlatformStaffWords::refused('not_staff'), 'error');
+            $this->notify($this->answered($ulid) ?? PlatformStaffWords::refused('not_staff'), 'error');
 
             return;
         }
@@ -389,13 +397,14 @@ final class Index extends Component
         $this->target = $ulid;
         $this->targetName = $row['name'];
         $this->targetRole = $this->newRole = $row['role'];
+        $this->targetEmail = $row['invitedEmail'];
         $kind === 'change' ? $this->groupOpen = true : $this->removeOpen = true;
     }
 
     /**
      * Who or what a row's ulid names now: one of the staff, or an open invitation.
      *
-     * @return array{name: string, role: string}|null
+     * @return array{name: string, role: string, invitedEmail: string}|null
      */
     private function target(string $ulid): ?array
     {
@@ -403,17 +412,58 @@ final class Index extends Component
         if ($person !== null) {
             $role = app(PlatformStaffRoster::class)->roleOf($person);
 
-            return $role === null ? null : ['name' => $person->name, 'role' => $role];
+            return $role === null ? null : ['name' => $person->name, 'role' => $role, 'invitedEmail' => ''];
         }
-        $invitation = Str::isUlid($ulid) ? PlatformInvitation::query()->where('ulid', $ulid)->first() : null;
+        $invitation = $this->invitation($ulid);
 
         return $invitation === null || ! $invitation->isOpen() ? null
-            : ['name' => $invitation->name ?? Str::before($invitation->email, '@'), 'role' => $invitation->role];
+            : ['name' => $invitation->name ?? Str::before($invitation->email, '@'), 'role' => $invitation->role, 'invitedEmail' => $invitation->email];
     }
 
     private function person(string $ulid): ?User
     {
         return Str::isUlid($ulid) ? User::query()->where('ulid', $ulid)->first() : null;
+    }
+
+    private function invitation(string $ulid): ?PlatformInvitation
+    {
+        return Str::isUlid($ulid) ? PlatformInvitation::query()->where('ulid', $ulid)->first() : null;
+    }
+
+    /** What became of an invitation that is no longer open; null when $ulid does not name such a one. */
+    private function answered(string $ulid): ?string
+    {
+        $invitation = $this->invitation($ulid);
+
+        return match (true) {
+            $invitation === null || $invitation->isOpen() => null,
+            default => PlatformStaffWords::refused($invitation->accepted_at !== null ? 'used' : 'revoked'),
+        };
+    }
+
+    /**
+     * The line under the title of the open group dialog. An invitation is read again each time, since
+     * it can be answered, withdrawn or run out while the dialog is open: that its link works is said
+     * only while accepting it would succeed (the same check as on accepting) and no refusal is shown;
+     * once it is no longer open there is nothing left to say.
+     */
+    private function groupSubtitle(): ?string
+    {
+        if (! $this->groupOpen || $this->targetRole === '') {
+            return null;
+        }
+        $key = 'staff.group_sub';
+        if ($this->targetEmail !== '') {
+            $invitation = $this->invitation($this->target);
+            if ($invitation === null || ! $invitation->isOpen()) {
+                return null;
+            }
+            $works = $this->groupError === '' && ! $invitation->isExpired()
+                && app(AcceptPlatformInvitation::class)->inviterMayStill($invitation);
+            $key = $works ? 'staff.group_sub_invite' : 'staff.group_sub_expired';
+        }
+
+        return __($key, ['group' => PlatformStaffWords::group($this->targetRole)]);
     }
 
     /**
@@ -479,7 +529,7 @@ final class Index extends Component
     private function closeDialogs(): void
     {
         $this->inviteOpen = $this->groupOpen = $this->removeOpen = false;
-        $this->target = $this->targetName = $this->targetRole = $this->newRole = $this->groupError = '';
+        $this->target = $this->targetName = $this->targetRole = $this->targetEmail = $this->newRole = $this->groupError = '';
     }
 
     private function clearToast(): void

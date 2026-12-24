@@ -98,6 +98,8 @@ return [
 
     'waits' => [
         'redis:default' => 60,
+        // a row takes a minute or two, and every website's next step waits its turn behind the others'
+        'redis-ai:ai' => 900,
     ],
 
     /*
@@ -256,6 +258,24 @@ return [
             'timeout' => 40,
             'nice' => 0,
         ],
+
+        // `ai`: the steps of a post written by AI (Admin\Jobs\WritePostStep), each one long call to the provider.
+        // On a connection of its own (`redis-ai`, config/queue.php), whose retry_after is longer than this
+        // timeout, which is longer than a step's slot lasts (AiGateway::lockSeconds). Two processes, as many as
+        // the platform's slots: a third would only wait for one.
+        'supervisor-ai' => [
+            'connection' => 'redis-ai',
+            'queue' => ['ai'],
+            'balance' => 'auto',
+            'autoScalingStrategy' => 'time',
+            'maxProcesses' => 1,
+            'maxTime' => 3600,
+            'maxJobs' => 0,
+            'memory' => 128,
+            'tries' => 1,
+            'timeout' => 300,
+            'nice' => 0,
+        ],
     ],
 
     'environments' => [
@@ -268,6 +288,9 @@ return [
             'supervisor-tracking' => [
                 'maxProcesses' => 2,
             ],
+            'supervisor-ai' => [
+                'maxProcesses' => 2,
+            ],
         ],
 
         'local' => [
@@ -275,6 +298,9 @@ return [
                 'maxProcesses' => 3,
             ],
             'supervisor-tracking' => [
+                'maxProcesses' => 1,
+            ],
+            'supervisor-ai' => [
                 'maxProcesses' => 1,
             ],
         ],

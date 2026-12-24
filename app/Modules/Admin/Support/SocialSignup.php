@@ -107,6 +107,7 @@ final readonly class SocialSignup
                 'email' => $email,
                 'name' => Cast::string($info['name'] ?? null),
                 'vouched' => ProviderMailbox::runs($info, self::PROVIDER),
+                'at' => now()->getTimestamp(),
             ],
         ]));
     }
@@ -134,7 +135,7 @@ final readonly class SocialSignup
      * browser holds the nonce it began with. The cookie, when there is one, goes out with the response: the
      * nonce is spent whatever follows.
      *
-     * @return array{answer: array{sub: string, email: string, name: string, vouched: bool}|null, cookie: Cookie|null}
+     * @return array{answer: array{sub: string, email: string, name: string, vouched: bool, at: int}|null, cookie: Cookie|null}
      */
     public function take(Request $request): array
     {
@@ -151,6 +152,7 @@ final readonly class SocialSignup
             'email' => Cast::string($answer['email'] ?? null),
             'name' => Cast::string($answer['name'] ?? null),
             'vouched' => ($answer['vouched'] ?? false) === true,
+            'at' => Cast::int($answer['at'] ?? null),
         ]];
     }
 

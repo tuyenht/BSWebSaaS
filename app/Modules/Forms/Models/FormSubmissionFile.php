@@ -6,6 +6,7 @@ namespace App\Modules\Forms\Models;
 
 use App\Modules\Shared\Concerns\HasUlidColumn;
 use App\Modules\Tenancy\Concerns\BelongsToSite;
+use DateTimeInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -19,7 +20,7 @@ use Illuminate\Support\Carbon;
  * when a member deletes it alone (DeleteLeadFile); forms:sweep-files then deletes the object, then the
  * row. From the moment `delete_after` is reached a member no longer sees or takes the file, swept or not:
  * every read for a screen goes through FormSubmission::files() or unexpired(). Addressed outside by its
- * ulid only (D2).
+ * ulid only (D2). A refused CV has a period like a kept one: its row holds its sender's file name.
  *
  * @property int $id
  * @property int $site_id
@@ -65,9 +66,9 @@ final class FormSubmissionFile extends Model
      *
      * @param  Builder<FormSubmissionFile>  $query
      */
-    public function scopeUnexpired(Builder $query): void
+    public function scopeUnexpired(Builder $query, ?DateTimeInterface $at = null): void
     {
-        $query->where(fn (Builder $q) => $q->whereNull('delete_after')->orWhere('delete_after', '>', now()));
+        $query->where(fn (Builder $q) => $q->whereNull('delete_after')->orWhere('delete_after', '>', $at ?? now()));
     }
 
     /** @return BelongsTo<FormSubmission, $this> */

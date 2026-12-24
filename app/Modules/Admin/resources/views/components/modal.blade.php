@@ -51,6 +51,10 @@
             ." init() { this.\$watch('open', (v) => { if (v) { this.opener = document.activeElement; return; }"
             ." const back = this.opener; this.opener = null; this.\$nextTick(() => { if (back && back.isConnected) back.focus(); }); }); } }"
         : '{ open: false, opener: null, show() { this.opener = document.activeElement; this.open = true; }, hide() { this.open = false; this.opener?.focus(); } }');
+    // The page behind scrolls again once no dialog is open, also when the host takes this one out of the
+    // page while it is open. Backticks: a quote in an attribute costs five more bytes, on every dialog.
+    $state = substr($state, 0, -1).', unlock() { requestAnimationFrame(() => { if (! [...document.querySelectorAll(`[data-bs-modal]`)].some((m) => Alpine.$data(m).open)) { document.body.style.overflow = ``; } }); },'
+        .' destroy() { if (this.open) { this.unlock(); } } }';
     $form = $model !== null || $alpine;
     // `compact`: the sheet below 600px stops at 90% of the screen's height (default 92%). `alert`: the
     // dialog is a question that must be answered or dismissed, so it is an alertdialog. `describedby`
@@ -63,7 +67,7 @@
      until the last open dialog closes. A root whose aria-busy is "true" (wire:loading.attr) is not
      closed while it works. --}}
 <div x-data="{{ $state }}" data-bs-modal
-     x-effect="if (open) { document.body.style.overflow = 'hidden'; } else { requestAnimationFrame(() => { if (! [...document.querySelectorAll('[data-bs-modal]')].some((m) => window.Alpine.$data(m).open)) { document.body.style.overflow = ''; } }); }"
+     x-effect="if (open) { document.body.style.overflow = 'hidden'; } else { unlock(); }"
      @keydown.escape.window="if (open) { const up = [...document.querySelectorAll('[aria-modal=true]')].filter((d) => d.getClientRects().length > 0); if (up.length === 0 || $el.contains(up[up.length - 1])) { hide(); } }"
      {{ $attributes }}>
     @isset($trigger)

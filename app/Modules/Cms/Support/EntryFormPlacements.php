@@ -8,6 +8,7 @@ use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormPlacement;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Theme\Components\HiddenBlocks;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -24,7 +25,7 @@ final class EntryFormPlacements
     public const string BLOCK_TYPE = 'form';
 
     /**
-     * The keys of the forms a page body's blocks show, sorted, each once.
+     * The keys of the forms a page body's blocks show to visitors (HiddenBlocks), sorted, each once.
      *
      * @return list<string>
      */
@@ -36,7 +37,7 @@ final class EntryFormPlacements
         }
 
         $keys = [];
-        foreach ($blocks as $block) {
+        foreach (HiddenBlocks::visible($blocks) as $block) {
             if (! is_array($block) || ($block['type'] ?? null) !== self::BLOCK_TYPE) {
                 continue;
             }
@@ -118,8 +119,8 @@ final class EntryFormPlacements
     public static function formCreated(Form $form): void
     {
         $match = $form->key === Form::SYSTEM_KEY
-            ? '$.blocks[*] ? (@.type.type() == "string" && @.type == "form" && !(@.props.type() == "object" && @.props.form_key.type() == "string" && @.props.form_key != "" && @.props.form_key != $key))'
-            : '$.blocks[*] ? (@.type.type() == "string" && @.type == "form" && @.props.type() == "object" && @.props.form_key.type() == "string" && @.props.form_key == $key)';
+            ? '$.blocks[*] ? (@.type.type() == "string" && @.type == "form" && !(@.disabled == true) && !(@.props.type() == "object" && @.props.form_key.type() == "string" && @.props.form_key != "" && @.props.form_key != $key))'
+            : '$.blocks[*] ? (@.type.type() == "string" && @.type == "form" && !(@.disabled == true) && @.props.type() == "object" && @.props.form_key.type() == "string" && @.props.form_key == $key)';
         $rows = EntryTranslation::query()->where('site_id', $form->site_id)
             ->whereRaw('jsonb_path_exists(body, ?::jsonpath, jsonb_build_object(\'key\', ?::text))', [$match, $form->key])
             ->get(['entry_id', 'locale']);

@@ -138,6 +138,7 @@ it('keeps the library route within one query of its budget with the meter on', f
         }
     });
 
+    warmPlatformBrand(); // in production a request of the last minute has filled the shared copy of the platform's name
     $html = '';
     $count = countQueries(function () use ($viewer, &$html): void {
         $html = (string) $this->actingAs($viewer)->get('http://a.test/admin/media')->assertOk()->getContent();

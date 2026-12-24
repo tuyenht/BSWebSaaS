@@ -161,6 +161,7 @@ it('writes the AI translation as a draft of the empty language, charging once, n
         expect($c->get('aiBar')['targets'])->toBe(['en', 'ja'])
             ->and($c->get('aiBar')['label'])->toBe('Dịch sang 2 ngôn ngữ')
             ->and($c->get('aiBar')['locked'])->toBeFalse()
+            ->and($c->get('aiBar')['privacy'])->toEndWith('Bản dịch có thể sai — kiểm tra trước khi đăng.')
             ->and($c->get('aiBar')['tip'])->toBe(__('catalog.ai.tip', ['source' => 'Tiếng Việt']));
 
         $c = paitOpen($member, $product, 'en');
