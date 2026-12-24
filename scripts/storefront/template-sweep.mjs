@@ -231,10 +231,6 @@ const MEASURE = String.raw`(async () => {
 
 const page = await connect().catch(async (e) => { console.error(String(e)); await cleanUp(); process.exit(2); });
 const { send, evaluate } = page;
-await send('Page.enable');
-await send('Runtime.enable');
-await send('Log.enable');
-await send('Network.enable');
 let current = { console: [], failed: [] };
 page.on((m) => {
     if (m.method === 'Runtime.exceptionThrown') {
@@ -255,49 +251,53 @@ const shot = async (file, clip) => {
     writeFileSync(join(out, file), Buffer.from(r.data, 'base64'));
 };
 
-// blocks that draw nothing on a new website: they list its branches, its posts or products, or play a video whose link is still empty
-const waitsForData = (b) => ['branches', 'entry_grid', 'product_grid'].includes(b.type) || (b.type === 'video' && !b.props.url);
+// blocks that draw nothing on a new website: it has no branches yet, and a video's link may still be empty
+// (lists of posts and products always draw their section, with a line saying it is empty)
+const waitsForData = (b) => b.type === 'branches' || (b.type === 'video' && !b.props.url);
 
 const rows = [];
 let flagged = 0;
-const sweep = async () => { for (const { slug, blocks } of index) {
-    for (const [width, height] of [[1440, 900], [375, 812]]) {
-        current = { console: [], failed: [] };
-        await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 768 });
-        await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-        await send('Page.navigate', { url: 'about:blank' });
-        await send('Page.navigate', { url: `http://127.0.0.1:${port}/p/${slug}.html` });
-        for (let i = 0; i < 100 && (await evaluate('document.readyState').catch(() => '')) !== 'complete'; i++) { await sleep(100); }
-        await evaluate('document.fonts.ready.then(() => true)');
-        await sleep(250);
-        const m = await evaluate(MEASURE.replace('DRAWN', JSON.stringify(drawn)));
-        // expectations from the template itself
-        const body = templates[slug] ?? [];
-        const zeroPlans = body.filter((b) => b.type === 'pricing').flatMap((b) => b.props.plans ?? []).filter((p) => !(Number(p.price) > 0)).map((p) => p.name);
-        const priceWrong = m.plans.filter((p) => zeroPlans.includes(p.name) && (p.amount !== 'Liên hệ' || p.unit !== null)).map((p) => p.name);
-        const years = body.filter((b) => b.type === 'stats' || b.type === 'cta').flatMap((b) => b.props.items ?? b.props.side_items ?? []).filter((i) => i.kind === 'years');
-        const yearsWrong = years.filter((y) => !m.stats.some((s) => s.label === y.label && s.text === `${thisYear - y.value}+`)).map((y) => `${y.label}: want ${thisYear - y.value}+ got ${m.stats.find((s) => s.label === y.label)?.text ?? 'none'}`);
-        const missing = m.blocks.length < blocks.length ? blocks.length - m.blocks.length : 0;
-        const row = { slug, width, overflow: m.scrollWidth > m.clientWidth, wide: m.wide, broken: m.broken, failed: current.failed, console: current.console,
-            overlap: m.overlap, zeroPlans: zeroPlans.length, priceWrong, yearsChecked: years.length, yearsWrong, empty: m.empty, clipped: m.clipped,
-            blocks: blocks.length, drawn: m.blocks.length, grids: m.blocks.map((b) => ({ el: b.el, ...b.grid })), missing, flatBlocks: m.blocks.filter((b) => b.h < 8).map((b) => b.el), height: m.height };
-        const bad = row.overflow || row.broken.length || row.failed.length || row.console.length || row.overlap.length || row.priceWrong.length || row.yearsWrong.length || row.empty.length
-            || row.clipped.length || row.flatBlocks.length || row.missing > body.filter(waitsForData).length;
-        row.flagged = Boolean(bad);
-        flagged += bad ? 1 : 0;
-        rows.push(row);
-        if (flag('shots')) { await shot(`${slug}-${width}.png`); }
-        if (blockShots.includes(slug)) {
-            const boxes = await evaluate(`[...document.querySelector('main').children].filter((e) => !e.matches('h1.page__title, .sr-only, script, style')).map((e) => { const b = e.getBoundingClientRect(); return { x: 0, y: b.top + scrollY, width: innerWidth, height: Math.max(1, b.height), cls: e.className.split(' ')[0] }; })`);
-            for (const [i, b] of boxes.entries()) {
-                if (b.height > 1) { await shot(`${slug}-${width}-b${String(i + 1).padStart(2, '0')}-${b.cls || 'block'}.png`, { x: b.x, y: b.y, width: b.width, height: Math.min(b.height, 3000) }); }
+const sweep = async () => {
+    for (const domain of ['Page', 'Runtime', 'Log', 'Network']) { await send(`${domain}.enable`); }
+    for (const { slug, blocks } of index) {
+        for (const [width, height] of [[1440, 900], [375, 812]]) {
+            current = { console: [], failed: [] };
+            await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 768 });
+            await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+            await send('Page.navigate', { url: 'about:blank' });
+            await send('Page.navigate', { url: `http://127.0.0.1:${port}/p/${slug}.html` });
+            for (let i = 0; i < 100 && (await evaluate('document.readyState').catch(() => '')) !== 'complete'; i++) { await sleep(100); }
+            await evaluate('document.fonts.ready.then(() => true)');
+            await sleep(250);
+            const m = await evaluate(MEASURE.replace('DRAWN', JSON.stringify(drawn)));
+            // expectations from the template itself
+            const body = templates[slug] ?? [];
+            const zeroPlans = body.filter((b) => b.type === 'pricing').flatMap((b) => b.props.plans ?? []).filter((p) => !(Number(p.price) > 0)).map((p) => p.name);
+            const priceWrong = m.plans.filter((p) => zeroPlans.includes(p.name) && (p.amount !== 'Liên hệ' || p.unit !== null)).map((p) => p.name);
+            const years = body.filter((b) => b.type === 'stats' || b.type === 'cta').flatMap((b) => b.props.items ?? b.props.side_items ?? []).filter((i) => i.kind === 'years');
+            const yearsWrong = years.filter((y) => !m.stats.some((s) => s.label === y.label && s.text === `${thisYear - y.value}+`)).map((y) => `${y.label}: want ${thisYear - y.value}+ got ${m.stats.find((s) => s.label === y.label)?.text ?? 'none'}`);
+            const missing = m.blocks.length < blocks.length ? blocks.length - m.blocks.length : 0;
+            const row = { slug, width, overflow: m.scrollWidth > m.clientWidth, wide: m.wide, broken: m.broken, failed: current.failed, console: current.console,
+                overlap: m.overlap, zeroPlans: zeroPlans.length, priceWrong, yearsChecked: years.length, yearsWrong, empty: m.empty, clipped: m.clipped,
+                blocks: blocks.length, drawn: m.blocks.length, grids: m.blocks.map((b) => ({ el: b.el, ...b.grid })), missing, flatBlocks: m.blocks.filter((b) => b.h < 8).map((b) => b.el), height: m.height };
+            const bad = row.overflow || row.broken.length || row.failed.length || row.console.length || row.overlap.length || row.priceWrong.length || row.yearsWrong.length || row.empty.length
+                || row.clipped.length || row.flatBlocks.length || row.missing > body.filter(waitsForData).length;
+            row.flagged = Boolean(bad);
+            flagged += bad ? 1 : 0;
+            rows.push(row);
+            if (flag('shots')) { await shot(`${slug}-${width}.png`); }
+            if (blockShots.includes(slug)) {
+                const boxes = await evaluate(`[...document.querySelector('main').children].filter((e) => !e.matches('h1.page__title, .sr-only, script, style')).map((e) => { const b = e.getBoundingClientRect(); return { x: 0, y: b.top + scrollY, width: innerWidth, height: Math.max(1, b.height), cls: e.className.split(' ')[0] }; })`);
+                for (const [i, b] of boxes.entries()) {
+                    if (b.height > 1) { await shot(`${slug}-${width}-b${String(i + 1).padStart(2, '0')}-${b.cls || 'block'}.png`, { x: b.x, y: b.y, width: b.width, height: Math.min(b.height, 3000) }); }
+                }
             }
         }
     }
-} };
+    writeFileSync(join(out, 'sweep.json'), JSON.stringify({ year: thisYear, pages: rows.length, flagged, rows }, null, 1));
+};
 await sweep().catch(async (e) => { console.error(String(e)); await cleanUp(); process.exit(2); });
 
-writeFileSync(join(out, 'sweep.json'), JSON.stringify({ year: thisYear, pages: rows.length, flagged, rows }, null, 1));
 console.log(`${rows.length} page×width rows, ${flagged} flagged → ${join(out, 'sweep.json')}`);
 await cleanUp();
 process.exit(flagged ? 1 : 0);
