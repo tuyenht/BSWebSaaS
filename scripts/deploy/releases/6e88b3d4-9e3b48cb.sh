@@ -102,8 +102,8 @@
 #     again hides them again, except where the page was saved meanwhile.
 #   - What a website chose for its products (catalog/display) stays stored and unread: no price shows, a hidden product is
 #     listed again, the contact button has its standard words.
-#   - New choices of a block stay stored, and the old code does not read them: news cards whose category or excerpt was
-#     switched off show both to visitors again.
+#   - New choices of a block stay stored, and the old code does not read them: news cards that show their
+#     category or excerpt by a choice made in the new builder lose both until going up again.
 #   - A saved version with a hidden block, restored on the old code, shows the block. The rollback counts such versions.
 #   - A mail of a new kind still queued fails in Horizon and is listed there. A step of an AI post would wait on its own
 #     queue, which the old Horizon does not read; that part is off.
@@ -175,7 +175,7 @@ REL_TRIAL_SQL="select count(*) from sites s join tenants t on t.id = s.tenant_id
 # the names of the four switches that a settings file turns on, never a value: written with or without `export`, spaces,
 # quotes and a remark behind; false, null, empty, 0 and nothing are off, as the code reads them
 REL_ENV_ON='s/^[[:space:]]*(export[[:space:]]+)?(MCP_CONNECTIONS_ENABLED|PRICE_PAGE_ENABLED|AI_WRITE_POST_ENABLED|TRIAL_IDLE_PAUSE_ENABLED)[[:space:]]*=[[:space:]]*/\2=/; t on; d; :on
-s/=#.*$/=/; s/[[:space:]]+#.*$//; s/[[:space:]]+$//; s/=(["\x27])(.*)\1$/=\2/; /=(\(?(false|null|empty)\)?|0|)$/Id; s/=.*$//; p'
+s/=#.*$/=/; s/[[:space:]]+#.*$//; s/[[:space:]]+$//; s/^([A-Z_]+)=(["\x27])(.*)\2$/\1=\3/I; /^[A-Z_]+=(\((false|null|empty)\)|false|null|empty|0|)$/Id; s/=.*$//; p'
 # rows that hold a hidden block, by the condition of cms:hidden-blocks: texts of pages and posts, changes not yet published,
 # shared blocks, a website's own blocks around its lists, posts and products, a category's
 REL_HIDDEN_AT="'\$.** ? (@.disabled == true)'"
@@ -292,6 +292,11 @@ rel_switches() { # steps 0 and 5, while the old code serves: each was judged for
     s=$(rel_config trial.idle_pause_enabled) || die "không đọc được trial.idle_pause_enabled"
     [ "$s" = false ] || die "việc tự tạm dừng website dùng thử lâu không ai vào (trial.idle_pause_enabled) là '${s:-không đọc được}', trong khi bản này được duyệt cho lúc nó tắt: từ bản này chủ website nhận thư khi website bị dừng. Website vẫn chạy bản cũ. Nhắn AI: anh quyết tắt rồi chạy lại từ bước này, hay làm tệp khai báo cho lúc nó bật"
     echo "OK   việc tự tạm dừng website dùng thử đang tắt: không có thư nào gửi đi vì việc đó"
+    # names only, never a value. The file is read itself, since a line added after the last reload is not in the
+    # configuration the old code runs on, and step 7 would switch it on
+    s=$(sed -nE "$REL_ENV_ON" "$PROD/.env" | paste -sd' ') || die "không đọc được tên các khóa trong .env"
+    [ -z "$s" ] || die ".env trên máy chủ có dòng $s không phải false, 0 hay để trống, trong khi bản này được duyệt cho lúc các phần đó tắt. Website vẫn chạy bản cũ. Anh bỏ dòng đó khỏi .env rồi chạy lại từ bước này; hoặc nhắn AI làm tệp khai báo cho lúc nó bật"
+    echo "OK   kết nối ứng dụng ngoài, trang bảng giá, AI viết bài và việc tự tạm dừng website dùng thử sẽ tắt (.env không bật phần nào)"
 }
 
 # ------------------------------------------------------------------------------------------------------- hooks
@@ -318,14 +323,9 @@ release_before() { # read-only, step 0, old code serving: a stop here leaves pro
     if [ -s "$STATE/s3-ok" ]; then note "bỏ qua kiểm «chưa có phần mới trong cơ sở dữ liệu»: bước 3 đã qua lúc $(cat "$STATE/s3-ok")"
     else rel_nothing_there; fi
     rel_switches
-    # names only, never a value. The file is read itself, since a line added
-    # after the last reload is not in the configuration the old code runs on, and step 7 would switch it on
-    s=$(sed -nE "$REL_ENV_ON" "$PROD/.env" | paste -sd' ') || die "không đọc được tên các khóa trong .env"
-    [ -z "$s" ] || die ".env trên máy chủ đang bật $s, trong khi bản này được duyệt cho lúc các phần đó tắt. Website vẫn chạy bản cũ. Anh bỏ dòng đó khỏi .env rồi chạy lại từ bước 0; hoặc nhắn AI làm tệp khai báo cho lúc nó bật"
-    echo "OK   kết nối ứng dụng ngoài, trang bảng giá, AI viết bài và việc tự tạm dừng website dùng thử sẽ tắt (.env không bật phần nào)"
     n=$(rel_count "chỗ có khối mang dấu ẩn" "$REL_HIDDEN_SQL") || die "không đếm được chỗ có khối mang dấu ẩn"
-    note "chỗ có khối mang dấu ẩn (bản cũ vẫn hiện, bản mới ẩn khỏi trang; bản cũ không ghi dấu này nên phải là 0): $n"
-    [ "$n" = 0 ] || note "!! nhắn AI xem các chỗ đó trước khi chạy tiếp: khối sẽ biến khỏi trang ngay khi nạp lại"
+    note "chỗ có khối mang dấu ẩn (bản cũ vẫn hiện, bản mới ẩn khỏi trang; lên lần đầu thì là 0, vì bản cũ không ghi dấu này): $n"
+    [ "$n" = 0 ] || note "!! các khối đó sẽ ẩn khỏi trang ngay khi nạp lại ở bước 7; nhắn AI xem lại các chỗ đó sau khi lên xong"
     s=$(rel_config signup.enabled) || die "không đọc được signup.enabled"
     note "khách tự đăng ký (signup.enabled; false là đang đóng): ${s:-không đọc được}"
     n=$(rel_count "website có dòng dùng thử" "$REL_TRIAL_SQL") || die "không đếm được website có dòng dùng thử"
@@ -460,7 +460,7 @@ release_rollback() { # after the engine has put 6e88b3d4 back
     else printf 'LƯU Ý %s chỗ có khối đã được ẩn trong trình dựng trang: bản cũ HIỆN các khối đó nếu trang đang mở cho khách, và lưu trang ở bản cũ là mất dấu ẩn. Nhắn AI ngay: tìm các chỗ đó để gỡ khối, hoặc lên lại.\n' "${n:-Không đếm được}"; fi
     n=$(q "$REL_HIDDEN_KEPT_SQL") || n=
     [ "$n" = 0 ] || printf 'LƯU Ý %s bản lưu trong lịch sử có khối đã ẩn: khôi phục một bản như vậy ở bản cũ thì khối hiện ra.\n' "${n:-Không đếm được}"
-    note "Thẻ tin đã tắt tên chuyên mục hoặc đoạn tóm tắt sẽ hiện lại cả hai cho khách xem."
+    note "Thẻ tin được chọn hiện tên chuyên mục hoặc đoạn tóm tắt trong trình dựng trang mới sẽ mất cả hai cho tới khi lên lại."
     note "Bản cũ chạy đủ trên cơ sở dữ liệu hiện tại; hai bảng và cột mới để yên: bản cũ không đọc tới."
     note "Cách hiện giá, tồn kho và chữ trên nút liên hệ mà website đã chọn vẫn được giữ, nhưng bản cũ không dùng: không hiện giá, nút có chữ mặc định, sản phẩm hết hàng đã giấu lại hiện trong danh sách."
     note "Thư báo lạm dụng còn trong hàng đợi thì không gửi được (Horizon ghi là lỗi); báo cáo đã nhận vẫn được giữ."
