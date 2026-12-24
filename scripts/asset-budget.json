@@ -184,6 +184,10 @@
       "js": 167,
       "css": 0
     },
+    "resources/js/sf-legal.js": {
+      "js": 522,
+      "css": 0
+    },
     "resources/js/sf-search-suggest.js": {
       "js": 3960,
       "css": 0
