@@ -660,18 +660,23 @@ it('sends no reset link and no sign-in code to anyone for an account left withou
             $mailed[] = $to->getAddress();
         }
     });
-    app(Tenancy::class)->enter(1, function () use ($user, $holder, $old, $new, $locked, &$mailed): void {
+    // a mail leaves once its request commits, so each request ends before its mails are counted
+    app(Tenancy::class)->enter(1, function () use ($user, $new, $locked): void {
         foreach ([$new, $locked] as $address) {
             ForgotPassword::sendLink($address);
         }
-        expect(app(EmailOtp::class)->send($user->fresh()))->toBeTrue()
-            ->and($mailed)->toBe([]);
+        expect(app(EmailOtp::class)->send($user->fresh()))->toBeTrue();
+    });
+    expect($mailed)->toBe([]);
 
-        // the earlier address reaches the account that holds it, and a code of that one its mailbox
+    // the earlier address reaches the account that holds it, and a code of that one its mailbox
+    app(Tenancy::class)->enter(1, function () use ($holder, $old): void {
         ForgotPassword::sendLink($old);
         app(EmailOtp::class)->send($holder->fresh());
-        expect($mailed)->toBe([$old, $old])
-            ->and(DB::table('password_reset_tokens')->where('email', $new)->exists())->toBeFalse()
+    });
+    expect($mailed)->toBe([$old, $old]);
+    app(Tenancy::class)->enter(1, function () use ($user, $new): void {
+        expect(DB::table('password_reset_tokens')->where('email', $new)->exists())->toBeFalse()
             ->and(erResetBroker()->tokenExists($user->fresh(), 'anything'))->toBeFalse();
     });
 });

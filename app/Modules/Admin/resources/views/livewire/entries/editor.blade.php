@@ -757,7 +757,7 @@
                                         <li wire:key="tag-{{ $i }}-{{ md5($tagName) }}" class="inline-flex max-w-full items-center gap-1 rounded-full bg-surface-hover py-0.5 ps-2 pe-1 text-caption font-semibold text-text">
                                             <span class="min-w-0 [overflow-wrap:anywhere]">{{ $tagName }}</span>
                                             @unless ($tagsHeld)
-                                                <button type="button" wire:click="removeTag({{ $i }})" aria-label="{{ __('entries.ed.tag_remove', ['name' => $tagName]) }}" title="{{ __('entries.ed.tag_remove', ['name' => $tagName]) }}"
+                                                <button type="button" wire:click="removeTag({{ \Illuminate\Support\Js::from($i) }})" aria-label="{{ __('entries.ed.tag_remove', ['name' => $tagName]) }}" title="{{ __('entries.ed.tag_remove', ['name' => $tagName]) }}"
                                                         class="inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded-full text-text-muted transition-colors hover:bg-surface hover:text-text any-pointer-coarse:min-h-hit any-pointer-coarse:min-w-hit">
                                                     <x-bs-admin::icon name="ri-close" :class="$glyph" />
                                                 </button>
