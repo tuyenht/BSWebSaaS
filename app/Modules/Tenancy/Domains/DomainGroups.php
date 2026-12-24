@@ -74,7 +74,7 @@ final readonly class DomainGroups
     public function used(int $siteId): int
     {
         return Cast::int(Domain::query()->where('site_id', $siteId)->where('kind', 'custom')
-            ->selectRaw('count(distinct '.DomainName::PAIR_KEY_SQL.') as used')->value('used'));
+            ->selectRaw('count(distinct '.DomainName::pairKeySql('hostname').') as used')->value('used'));
     }
 
     /**

@@ -79,7 +79,8 @@ final readonly class AiUsageLog
     /**
      * One page of the log, newest first, by keyset on (created_at, id), so charges of the same instant are
      * neither repeated nor skipped. The cursor is a charge's ulid: $older reads what came before it, $newer
-     * what came after. One that is not a charge of this website reads the first page.
+     * what came after. One that is not a charge of this website, or that has nothing on its side (an address
+     * kept from another filter), reads the first page: an empty page always means there is no charge.
      *
      * @param  string|null  $kind  one of KINDS; null: every kind
      * @return array{rows: list<Charge>, older: string|null, newer: string|null}
@@ -100,18 +101,18 @@ final readonly class AiUsageLog
             $from = null;
         }
 
-        $query = $this->newestFirst($list());
-        if ($from !== null) {
-            $query->whereRaw('(created_at, id) < (?::timestamptz, ?)', $from);
+        $rows = $from === null ? [] : self::rows($this->newestFirst($list())->whereRaw('(created_at, id) < (?::timestamptz, ?)', $from)->limit(self::PAGE + 1));
+        if ($rows === []) {
+            $from = null;
+            $rows = self::rows($this->newestFirst($list())->limit(self::PAGE + 1));
         }
-        $rows = self::rows($query->limit(self::PAGE + 1));
         $more = count($rows) > self::PAGE;
         $rows = array_slice($rows, 0, self::PAGE);
 
         return [
             'rows' => $rows,
             'older' => $more ? $rows[self::PAGE - 1]['ulid'] : null,
-            'newer' => $from !== null && $rows !== [] ? $rows[0]['ulid'] : null,
+            'newer' => $from !== null ? $rows[0]['ulid'] : null,
         ];
     }
 

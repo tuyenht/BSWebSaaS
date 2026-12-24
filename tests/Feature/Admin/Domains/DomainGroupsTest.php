@@ -7,6 +7,7 @@ use App\Modules\Tenancy\Domains\PointingRecords;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 
 /*
  * What the Domains screen shows for each of a site's names (design.md §28), read from the columns
@@ -132,6 +133,12 @@ it('counts every name of the site in one statement, however many, by the rule th
         ->and($used)->toBe(count(array_unique(array_map(DomainName::pairKey(...), $names))))
         ->and($queries)->toBe(1)
         ->and(app(DomainGroups::class)->used(2))->toBe(1);
+});
+
+it('writes the rule that drops the www. in SQL in one place only', function (): void {
+    $written = collect(File::allFiles(app_path()))->sum(static fn (SplFileInfo $file): int => substr_count((string) file_get_contents($file->getPathname()), "'^www[.]'"));
+
+    expect($written)->toBe(1);
 });
 
 it('marks the other spelling optional while the name is live without it', function (): void {

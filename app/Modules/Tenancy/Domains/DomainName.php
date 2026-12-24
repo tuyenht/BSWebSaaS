@@ -14,9 +14,6 @@ use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
  */
 final class DomainName
 {
-    /** pairKey() of the stored `domains.hostname`, in SQL: one leading `www.` off, compared byte by byte. */
-    public const string PAIR_KEY_SQL = "regexp_replace(hostname::text, '^www[.]', '')";
-
     /**
      * Endings sold as one: a name under them is registered at the third label (`tencongty.com.vn`,
      * `shop.hanoi.vn`). Vietnam's whole list (the generic ones and each province's), and the

@@ -14,22 +14,32 @@ use Illuminate\Support\Facades\DB;
  * price a new buyer pays now, before tax. Never a cost, a floor price, a tier or what anyone paid.
  *
  * A plan is listed while it is on sale (plans.is_active, its one source) or announced (`soon`). A paid plan
- * with no price in force is left out: there would be nothing to say. Four queries, whatever the catalog holds.
+ * with no price in force is left out: there would be nothing to say. The website's own plan is named by the
+ * same text whether it is listed or not, so one plan never has two names on a screen. Four queries, whatever
+ * the catalog holds.
  *
  * @phpstan-type PlanOnSale array{plan_id: int, name: string, fit: string, words: int, images: int, vnd: int, yearly_months: int|null, taxed: bool, free: bool, soon: bool}
  */
 final class PlansOnSale
 {
-    /** @return list<PlanOnSale> */
-    public static function list(string $locale): array
+    /**
+     * The plans listed, and `own`: the name of the plan $current in $locale (null: no such plan, or the
+     * catalog has no item for it).
+     *
+     * @return array{plans: list<PlanOnSale>, own: string|null}
+     */
+    public static function read(string $locale, ?int $current): array
     {
         $items = DB::table('billing_items as i')
             ->join('plans as p', 'p.id', '=', 'i.plan_id')
             ->where('i.kind', 'plan')
-            ->where('i.is_composition', false)
-            ->where(fn (Builder $q): Builder => $q->where('p.is_active', true)->orWhere('i.is_coming_soon', true))
+            ->where(fn (Builder $q): Builder => $q
+                ->where(fn (Builder $q): Builder => $q->where('i.is_composition', false)
+                    ->where(fn (Builder $q): Builder => $q->where('p.is_active', true)->orWhere('i.is_coming_soon', true)))
+                // the website's own plan too, for its name: listed below only when it is on sale like any other
+                ->when($current !== null, fn (Builder $q): Builder => $q->orWhere('i.plan_id', $current)))
             ->orderBy('i.sort_order')->orderBy('i.id')
-            ->get(['i.id', 'i.plan_id', 'i.is_coming_soon', 'i.ai_words_monthly', 'i.ai_images_monthly', 'p.name', 'p.is_free']);
+            ->get(['i.id', 'i.plan_id', 'i.is_coming_soon', 'i.is_composition', 'i.ai_words_monthly', 'i.ai_images_monthly', 'p.name', 'p.is_free', 'p.is_active']);
 
         $ids = [];
         foreach ($items as $item) {
@@ -39,9 +49,17 @@ final class PlansOnSale
         $texts = self::texts($ids, $locale);
 
         $plans = [];
+        $own = null;
         foreach ($items as $item) {
             $r = (array) $item;
             $id = Cast::int($r['id']);
+            $name = $texts[$id]['name'] ?? trim(Cast::string($r['name']));
+            if ($current !== null && Cast::int($r['plan_id']) === $current) {
+                $own = $name === '' ? null : $name;
+            }
+            if (Cast::bool($r['is_composition']) || ! (Cast::bool($r['is_active']) || Cast::bool($r['is_coming_soon']))) {
+                continue;
+            }
             $free = Cast::bool($r['is_free']);
             $price = $free ? null : ($prices[$id] ?? null); // a free plan has no price, whatever the catalog holds
             if ($price === null && ! $free) {
@@ -50,7 +68,7 @@ final class PlansOnSale
             $months = $price['yearly_months'] ?? null;
             $plans[] = [
                 'plan_id' => Cast::int($r['plan_id']),
-                'name' => $texts[$id]['name'] ?? trim(Cast::string($r['name'])),
+                'name' => $name,
                 'fit' => $texts[$id]['fit'] ?? '',
                 'words' => Cast::int($r['ai_words_monthly']),
                 'images' => Cast::int($r['ai_images_monthly']),
@@ -62,7 +80,7 @@ final class PlansOnSale
             ];
         }
 
-        return $plans;
+        return ['plans' => $plans, 'own' => $own];
     }
 
     /**

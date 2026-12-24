@@ -21,13 +21,18 @@
     $muted = 'm-0 flex items-start gap-2 border-b border-border bg-surface-muted px-4 py-2.5 text-small text-text-muted';
     $wordsStand = is_array($words);
     $failed = static fn (string $key, string $name): array => ['key' => 'failed-'.$key, 'tone' => 'warn', 'icon' => 'ri-error-warning', 'title' => __('admin.pu.fail', ['name' => $name]),
-        'text' => ($wordsStand && $key !== 'plan' ? __('admin.pu.fail_words_ok').' ' : '').__('admin.pu.fail_again'), 'retry' => 'load'];
+        'text' => ($wordsStand && $key !== 'plan' ? __('admin.pu.fail_words_ok').' ' : '').__('admin.pu.fail_again'), 'retry' => "load('{$key}')"];
     $plansListed = is_array($sold) && $sold['plans'] !== [];
-    $plansOpen = $plansListed && $sold['open'];
+    // asking for a plan is writing or calling support: with no way to reach it, nothing sends the reader to the table
+    $plansOpen = $plansListed && $sold['open'] && $contact !== '';
+    // read out once the blocks after the first paint, or the one asked for again, are there; a block that
+    // could not be read speaks for itself (its card is an alert)
+    $live = $loaded && ! in_array(false, [$plan, $words, $spent, $latest, $sold], true) ? __('admin.pu.live_loaded') : '';
     $limitChip = ['none' => ['mute', 'ri-lock-2'], 'low' => ['warn', 'ri-alarm-warning'], 'full' => ['warn', 'ri-error-warning']];
 @endphp
-<div>
+<div x-data x-on:pu-focus.window="$nextTick(() => document.getElementById($event.detail.id)?.focus())">
     <x-bs-admin::settings-shell active="quota" card="none">
+        <x-bs-admin::sr-live data-pu-live>{{ $live }}</x-bs-admin::sr-live>
         <div class="flex flex-col gap-4">
             @if (($plan !== false && $plan['name'] !== null) || $aiOn)
                 <div class="flex flex-wrap items-center justify-end gap-2">
@@ -60,7 +65,7 @@
             <section class="{{ $card }}" aria-labelledby="pu-plan-h">
                 <div class="{{ $head }}">
                     <x-bs-admin::icon name="ri-vip-diamond" :class="$glyph.' text-primary-text'" />
-                    <h2 id="pu-plan-h" class="m-0 min-w-0 flex-[1_1_12.5rem] text-body font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $plan['name'] !== null ? __('admin.pu.plan', ['name' => $plan['name']]) : __('admin.wf.plan_none') }}</h2>
+                    <h2 id="pu-plan-h" tabindex="-1" class="m-0 min-w-0 flex-[1_1_12.5rem] text-body font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $plan['name'] !== null ? __('admin.pu.plan', ['name' => $plan['name']]) : __('admin.wf.plan_none') }}</h2>
                     @if ($plan['name'] !== null)
                         <span class="text-small text-text-muted">{{ __('admin.pu.plan_note') }}</span>
                     @endif
@@ -106,7 +111,7 @@
                 <section class="{{ $card }}" aria-labelledby="pu-words-h" data-pu-words="{{ $words['state'] }}">
                     <div class="{{ $head }}">
                         <x-bs-admin::icon name="ri-sparkling-2" :class="$glyph.' text-primary-text'" />
-                        <h2 id="pu-words-h" class="m-0 text-body font-semibold text-text-strong">{{ __('admin.pu.words') }}</h2>
+                        <h2 id="pu-words-h" tabindex="-1" class="m-0 text-body font-semibold text-text-strong">{{ __('admin.pu.words') }}</h2>
                         <span class="{{ $chip }} {{ $tone[['ok' => 'ok', 'low' => 'warn', 'out' => 'danger', 'none' => 'mute'][$words['state']]] }}">{{ __(['ok' => 'admin.pu.words_ok', 'low' => 'admin.pu.state.low', 'out' => 'admin.pu.words_out', 'none' => 'admin.pu.state.none'][$words['state']]) }}</span>
                     </div>
                     <div class="flex flex-col gap-3 px-4 py-3.5">
@@ -128,7 +133,7 @@
                             <span class="inline-flex items-center gap-1.5"><span class="size-[9px] shrink-0 rounded-xs bg-text-faint" aria-hidden="true"></span><span data-pu-lots-line>{{ $words['lots'] !== null ? __('admin.pu.words_lots', ['left' => $words['lots_left'], 'total' => $words['lots']]) : __('admin.pu.words_lots_none') }}</span></span>
                         </div>
                         @if ($words['state'] !== 'none')
-                            <p data-pu-enough class="m-0 text-small text-text">{{ $words['state'] === 'out' ? __('admin.pu.enough_none') : __($words['own'] ? 'admin.pu.enough_own' : 'admin.pu.enough', ['n' => $words['enough'], 'words' => $words['left']]) }}</p>
+                            <p data-pu-enough class="m-0 text-small text-text">{{ match (true) { $words['state'] === 'out' => __('admin.pu.enough_none'), $words['enough'] === null => __('admin.pu.enough_words', ['words' => $words['left']]), default => __($words['own'] ? 'admin.pu.enough_own' : 'admin.pu.enough', ['n' => $words['enough'], 'words' => $words['left']]) } }}</p>
                         @endif
                         <p class="m-0 flex items-start gap-1.5 text-small text-text-muted">
                             <x-bs-admin::icon name="ri-calendar-close" :class="$glyph.' mt-px'" />
@@ -138,7 +143,7 @@
                     @if ($words['state'] === 'out')
                         <p data-pu-note class="m-0 flex items-start gap-2 border-t border-border bg-danger/7 px-4 py-2.5 text-small text-danger-text">
                             <x-bs-admin::icon name="ri-error-warning" :class="$glyph.' mt-px'" />
-                            <span>{{ __('admin.pu.words_note_out') }}</span>
+                            <span>{{ __($words['monthly'] ? 'admin.pu.words_note_out' : 'admin.pu.words_note_spent') }}</span>
                         </p>
                     @elseif ($words['days'] !== null)
                         <p data-pu-note class="m-0 flex items-start gap-2 border-t border-border bg-warning/10 px-4 py-2.5 text-small text-warning-text">
@@ -173,7 +178,7 @@
                     <section class="{{ $card }} @container" aria-labelledby="pu-uses-h" data-pu-uses>
                         <div class="{{ $head }}">
                             <x-bs-admin::icon name="ri-bar-chart-2" :class="$glyph.' text-primary-text'" />
-                            <h2 id="pu-uses-h" class="m-0 min-w-0 flex-[1_1_9rem] text-body font-semibold text-text-strong">{{ __('admin.pu.uses') }}</h2>
+                            <h2 id="pu-uses-h" tabindex="-1" class="m-0 min-w-0 flex-[1_1_9rem] text-body font-semibold text-text-strong">{{ __('admin.pu.uses') }}</h2>
                             <span data-pu-uses-total class="ms-auto text-small text-text-muted">{{ $spent['total'] }}</span>
                         </div>
                         <p class="{{ $muted }}">
@@ -201,7 +206,7 @@
                     <section class="{{ $card }}" aria-labelledby="pu-latest-h" data-pu-latest>
                         <div class="{{ $head }}">
                             <x-bs-admin::icon name="ri-history" :class="$glyph.' text-primary-text'" />
-                            <h2 id="pu-latest-h" class="m-0 min-w-0 flex-[1_1_9rem] text-body font-semibold text-text-strong">{{ __('admin.pu.latest') }}</h2>
+                            <h2 id="pu-latest-h" tabindex="-1" class="m-0 min-w-0 flex-[1_1_9rem] text-body font-semibold text-text-strong">{{ __('admin.pu.latest') }}</h2>
                             <x-bs-admin::button variant="outline" color="neutral" class="ms-auto" :href="route('admin.settings.plan-usage.log')">{{ __('admin.pu.latest_all') }}</x-bs-admin::button>
                         </div>
                         @if ($latest === [])
@@ -239,11 +244,12 @@
             @if ($sold === false)
                 @include('admin::livewire.settings.partials.plan-usage-notice', $failed('plans', __('admin.pu.upgrade')))
             @elseif ($plansListed)
-                {{-- how the plans are paid is the reader's own view: kept in the browser, untouched by a redraw --}}
-                <section id="pu-plans" class="{{ $card }} @container scroll-mt-4" aria-labelledby="pu-plans-h" data-pu-plans wire:key="pu-plans" x-data="{ year: false }">
+                {{-- how the plans are paid is the reader's own view: kept in the browser, untouched by a redraw; drawn anew
+                     only once a plan that could not be read is known, for its row says so and has no price --}}
+                <section id="pu-plans" class="{{ $card }} @container scroll-mt-4" aria-labelledby="pu-plans-h" data-pu-plans wire:key="pu-plans-{{ $plan === false ? 'any' : 'own' }}" x-data="{ year: false }">
                     <div class="{{ $head }}">
                         <x-bs-admin::icon name="ri-vip-crown" :class="$glyph.' text-primary-text'" />
-                        <h2 id="pu-plans-h" class="m-0 min-w-0 flex-[1_1_12.5rem] text-body font-semibold text-text-strong">{{ __('admin.pu.plans') }}</h2>
+                        <h2 id="pu-plans-h" tabindex="-1" class="m-0 min-w-0 flex-[1_1_12.5rem] text-body font-semibold text-text-strong">{{ __('admin.pu.plans') }}</h2>
                         @if ($sold['off'] !== null)
                             <span role="radiogroup" aria-label="{{ __('admin.pu.pay') }}" class="ms-auto flex max-w-full flex-wrap items-center gap-2" wire:ignore
                                   x-on:keydown="if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes($event.key)) { $event.preventDefault(); year = ! year; $nextTick(() => $el.querySelector('[aria-checked=true]').focus()) }">
@@ -279,6 +285,8 @@
                                         <span>{{ __('admin.pu.sold_images', ['n' => $x['images']]) }}</span>
                                     @endif
                                 </div>
+                                {{-- the reader's own plan: no price, for the list price is a new buyer's and this customer may pay another --}}
+                                @if (! $x['current'])
                                 <div class="flex min-w-0 flex-col gap-0.5 @[32.5rem]:text-end">
                                     @if ($x['free'])
                                         <span class="text-body font-semibold text-text">0 ₫</span>
@@ -293,14 +301,13 @@
                                 </div>
                                 <div class="min-w-0 @[32.5rem]:col-span-2 @[56.25rem]:col-span-1">{{ $x['fit'] }}</div>
                                 <div class="flex min-w-0 @[32.5rem]:col-span-2 @[56.25rem]:col-span-1 @[56.25rem]:justify-end">
-                                    @if ($x['current'])
-                                        <span class="{{ $chip }} {{ $tone['mute'] }}">{{ __('admin.pu.sold_using') }}</span>
-                                    @elseif ($x['soon'])
+                                    @if ($x['soon'])
                                         <span class="{{ $chip }} {{ $tone['mute'] }}" title="{{ __('admin.pu.sold_soon_tip') }}">{{ __('admin.pu.sold_soon') }}</span>
                                     @elseif (! $x['free'] && $contact !== '')
                                         <x-bs-admin::button variant="outline" color="neutral" :href="$contact" aria-label="{{ __('admin.pu.contact') }}: {{ $x['name'] }}" data-pu-ask>{{ __('admin.pu.contact') }}</x-bs-admin::button>
                                     @endif
                                 </div>
+                                @endif
                             </li>
                         @endforeach
                     </ul>

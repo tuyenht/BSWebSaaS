@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Livewire\Settings;
 
 use App\Modules\Admin\Support\Ai\AiUsageLog;
+use App\Modules\Shared\Support\Cast;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
@@ -18,6 +19,9 @@ use Throwable;
  * «Nhật ký sử dụng»: every charge of AI words of the current website, newest first, a page at a time, for a
  * member who may open «Gói & mức dùng». The kind and the cursor (a charge's ulid, never its id) live in the
  * address; whatever arrives there is read as «every kind» and «the first page» when it is not a real one.
+ *
+ * What is shown after a filter, a page or a retry is said in one line for a screen reader; the focus goes to
+ * the list's heading when the button pressed may be gone or switched off after it.
  */
 #[Layout('admin::layouts.app')]
 final class PlanUsageLog extends Component
@@ -49,12 +53,21 @@ final class PlanUsageLog extends Component
     public function older(string $cursor): void
     {
         [$this->before, $this->after] = [mb_substr($cursor, 0, 26), ''];
+        $this->toHeading();
     }
 
     #[Authorize('settings.manage')]
     public function newer(string $cursor): void
     {
         [$this->before, $this->after] = ['', mb_substr($cursor, 0, 26)];
+        $this->toHeading();
+    }
+
+    /** «Tải lại» of a log that could not be read. */
+    #[Authorize('settings.manage')]
+    public function reload(): void
+    {
+        $this->toHeading();
     }
 
     public function render(): View
@@ -72,15 +85,38 @@ final class PlanUsageLog extends Component
             $page = null;
         }
 
+        $lines = $page === null ? null : AiUsageLog::lines($page['rows']);
         $view = view('admin::livewire.settings.plan-usage-log', [
             'picked' => $kind,
             'kinds' => AiUsageLog::KINDS,
-            'rows' => $page === null ? null : AiUsageLog::lines($page['rows']),
+            'rows' => $lines,
+            'live' => $lines === null ? '' : self::live($kind, $lines),
             'older' => $page['older'] ?? null,
             'newer' => $page['newer'] ?? null,
         ]);
         $view->title(__('admin.pu.log'));
 
         return $view;
+    }
+
+    private function toHeading(): void
+    {
+        $this->dispatch('pu-focus', id: 'pu-log-h');
+    }
+
+    /**
+     * What the list shows now: the filter, how many charges and from when to when, so each page reads
+     * differently from the one before it.
+     *
+     * @param  list<array{key: string, at: string, what: string, amount: string}>  $lines
+     */
+    private static function live(string $kind, array $lines): string
+    {
+        $name = Cast::string(__($kind === '' ? 'admin.pu.log_all' : 'admin.pu.kind.'.$kind));
+        if ($lines === []) {
+            return $name.': '.Cast::string(__('admin.pu.log_empty'));
+        }
+
+        return Cast::string(__('admin.pu.live_log', ['kind' => $name, 'n' => count($lines), 'from' => $lines[0]['at'], 'to' => $lines[count($lines) - 1]['at']]));
     }
 }

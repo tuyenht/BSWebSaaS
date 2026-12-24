@@ -397,6 +397,8 @@ it('reads the words meter in each state', function (int $limit, int $used, ?arra
     'only bought words' => [0, 0, [400], ['ok', '400', 'Gói tháng: 0/0 từ', 'Đã mua thêm: 400/400 từ', null]],
     'the allowance and a part-spent lot' => [1000, 600, [500, 450], ['ok', '850', 'Gói tháng: 400/1.000 từ', 'Đã mua thêm: 450/500 từ', null]],
     'a lot spent in an earlier month does not make this one low' => [1000, 0, [4000, 0], ['ok', '1.000', 'Gói tháng: 1.000/1.000 từ', 'Đã mua thêm: 0/4.000 từ', null]],
+    // the plan gives no words, so the 1st brings none either: nothing says «until the 1st»
+    'only bought words, all spent' => [0, 0, [400, 0], ['out', '0', 'Gói tháng: 0/0 từ', 'Đã mua thêm: 0/400 từ', 'Việc dịch và viết tiêu đề, mô tả Google đang tạm dừng. Cần thêm, hãy liên hệ hỗ trợ. Bài đã viết vẫn còn nguyên.']],
     // 700 of the 1,700 words came from the lot: 300 left of the 2,000 the month had
     'low counts the bought words this month spent' => [1000, 1700, [1000], ['low', '300', 'Gói tháng: 0/1.000 từ', 'Đã mua thêm: 300/1.000 từ', 'Với nhịp hiện tại, phần còn lại đủ khoảng 2 ngày.']],
     'low with nothing used this month: no pace to speak of' => [0, 0, [1000, 40], ['low', '40', 'Gói tháng: 0/0 từ', 'Đã mua thêm: 40/1.000 từ', null]],
@@ -612,7 +614,7 @@ it('refuses the log and every Livewire call of both screens without the right to
     app(Tenancy::class)->enter(1, function () use ($author): void {
         Livewire::actingAs($author)->test(PlanUsageLog::class)->assertForbidden();
     });
-    foreach ([[PlanUsage::class, 'load', []], [PlanUsageLog::class, 'pick', ['translate']], [PlanUsageLog::class, 'older', ['x']], [PlanUsageLog::class, 'newer', ['x']]] as [$class, $method, $arguments]) {
+    foreach ([[PlanUsage::class, 'load', []], [PlanUsageLog::class, 'pick', ['translate']], [PlanUsageLog::class, 'older', ['x']], [PlanUsageLog::class, 'newer', ['x']], [PlanUsageLog::class, 'reload', []]] as [$class, $method, $arguments]) {
         $member = pusMember();
         app(Tenancy::class)->enter(1, function () use ($member, $author, $class, $method, $arguments): void {
             $screen = Livewire::actingAs($member)->test($class)->assertOk();
@@ -717,7 +719,7 @@ it('says a plan has no AI images only while its words work, and never beside ima
     expect(pusText(pusHtml(pusMember()), '[data-pu-notice="no-images"]') !== null)->toBe($said);
 })->with(['none' => [1000, 0, true], 'some' => [1000, 5, false], 'no words either' => [0, 0, false]]);
 
-it('says a month is past the allowance of a smaller plan, with the real figures', function (?int $lot, string $left): void {
+it('says a month’s use is past the plan’s allowance, with the real figures and no guess at why', function (?int $lot, string $left): void {
     if ($lot !== null) {
         pusLot($lot);
     }
@@ -725,11 +727,20 @@ it('says a month is past the allowance of a smaller plan, with the real figures'
     pusPlan(['ai.words_monthly' => 500]);
     $html = pusHtml(pusMember());
 
-    expect(pusText($html, '[data-pu-notice="over"]'))->toStartWith('Tháng này đã dùng nhiều hơn mức của gói mới Bạn vừa chuyển sang gói thấp hơn.')->toEndWith('Liên hệ hỗ trợ')
+    expect(pusText($html, '[data-pu-notice="over"]'))->toBe('Tháng này đã dùng nhiều hơn mức của gói Số từ đã dùng trong tháng lớn hơn mức gói hiện tại cho. Bài đã viết không mất. '
+        // true with bought words left and without: neither «paused» nor «nothing more is charged» is said flatly
+        .'Việc dịch và viết tiêu đề, mô tả Google dùng từ mua thêm nếu còn, nếu không thì tạm dừng tới ngày 1 tháng sau. Liên hệ hỗ trợ')
         ->and(pusText($html, '[data-pu-left]'))->toBe($left)
         ->and(pusText($html, '[data-pu-plan-line]'))->toBe('Gói tháng: 0/500 từ')
         ->and(pusTexts($html, '[data-pu-notice]'))->toHaveCount(1);
 })->with(['nothing left' => [null, '0'], 'bought words left' => [300, '300']]);
+
+it('does not speak of an allowance passed on a plan that gives no words', function (): void {
+    pusCharge(100);
+    pusPlan(['ai.words_monthly' => 0]);
+
+    expect(pusHtml(pusMember()))->toContain('data-pu-words="none"')->not->toContain('data-pu-notice="over"');
+});
 
 it('does not call a month used to the last word past the allowance', function (): void {
     pusCharge(1000);
@@ -782,7 +793,7 @@ it('lists the plans on sale at their public price, month by month or a year ahea
 
     expect($rows)->toHaveCount(4)
         ->and($rows[0])->toBe('Dùng thử 20.000 từ AI mỗi tháng 0 ₫ không cần thẻ Hợp với Dùng thử')
-        ->and($rows[1])->toStartWith('Khởi nghiệp Gói hiện tại 20.000 từ AI mỗi tháng 290.000 ₫ mỗi tháng')->toEndWith('Đang dùng')
+        ->and($rows[1])->toBe('Khởi nghiệp Gói hiện tại 20.000 từ AI mỗi tháng')
         ->and($rows[2])->toContain('50.000 từ AI mỗi tháng 12 lượt tạo ảnh AI mỗi tháng, dùng khi tính năng tạo ảnh mở')
         ->toContain('399.000 ₫ mỗi tháng thanh toán mỗi tháng · chưa gồm VAT')
         // ten months of twelve: the total is exact, the month's share rounded to the thousand
@@ -888,4 +899,174 @@ it('reads both screens in a fixed number of queries, whatever the charges and th
     fwrite(STDERR, "\nplan-usage queries (page twice, log, log after a cursor): ".implode(', ', $before)."\n");
     expect($counts())->toBe($before);
     unset($GLOBALS['pusCursor']);
+});
+
+it('says the plan still fits only when 30 days take at most four fifths of what it gives a month', function (int $limit, int $spent, ?int $lot, ?string $said): void {
+    $now = pusLaterClock();
+    pusPlan(['ai.words_monthly' => $limit]);
+    pusSold('Doanh nghiệp', 290_000);
+    if ($lot !== null) {
+        pusLot($lot);
+    }
+    // spent last month: the running month has used nothing, so the words themselves are «ok» in every case
+    pusEvent($now->subDays(25), $spent);
+    $html = pusLoaded(pusMember());
+
+    expect($html)->toContain('data-pu-words="ok"')
+        ->and(pusText($html, '[data-pu-fits]'))->toBe($said);
+})->with([
+    'four fifths' => [1000, 800, null, 'Với mức dùng 30 ngày qua (800 từ), gói Khởi nghiệp vẫn vừa.'],
+    'one word more' => [1000, 801, null, null],
+    'the month just turned, the last one used up' => [1000, 1000, null, null],
+    'a small plan and a large live lot' => [1000, 1200, 5000, null],
+    'bought words only' => [0, 100, 5000, null],
+]);
+
+it('prints no price on the customer’s own plan, where a new buyer’s price may differ from what it pays', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    $own = (int) $admin->table('sites')->where('id', 1)->value('plan_id');
+    pusSold('Khởi nghiệp', 290_000, plan: $own);
+    $item = $admin->table('billing_items')->where('plan_id', $own)->value('id');
+    $admin->table('billing_item_prices')->insert(['item_id' => $item, 'effective_from' => now()->subDay(), 'price_vnd' => 399_000, 'yearly_months' => 10, 'apply_to' => 'new_only']);
+    $member = pusMember();
+
+    $html = pusHtml($member);
+    expect(pusTexts($html, '[data-pu-sold]'))->toBe(['Khởi nghiệp Gói hiện tại 20.000 từ AI mỗi tháng'])
+        ->and(pusText($html, '[data-pu-plans]'))->not->toContain('₫')
+        // the only plan listed has no price here, so no yearly saving is offered on it
+        ->and($html)->not->toContain('data-pu-pay')->not->toContain('399.000')->not->toContain('290.000')->not->toContain('3.990.000');
+
+    $trial = pusSold('Dùng thử', null, free: true, order: 1);
+    $admin->table('sites')->where('id', 1)->update(['plan_id' => $trial]);
+    expect(pusTexts(pusHtml($member), '[data-pu-sold]'))->toContain('Dùng thử Gói hiện tại 20.000 từ AI mỗi tháng');
+});
+
+it('counts only the words that can still be translated when a title and description would be refused', function (): void {
+    // 40 bought words left, nothing used this month; this website’s own average is 30 words a run
+    pusPlan(['ai.words_monthly' => 0]);
+    pusLot(1000, 40);
+    pusEvent(now(), 30, 'seo_pair');
+    $member = pusMember();
+    $text = 'Còn dịch được 40 từ bản gốc. Chưa đủ cho một lần viết tiêu đề và mô tả Google.';
+
+    expect(pusText(pusHtml($member), '[data-pu-enough]'))->toBe($text)
+        ->and($html = pusLoaded($member))->toContain('data-pu-use="seo_pair"')->not->toContain('Mọi câu “đủ khoảng')
+        ->and(pusText($html, '[data-pu-enough]'))->toBe($text);
+
+    // at exactly what the job asks for, one run is counted
+    pusLot(5);
+    expect(pusText(pusLoaded($member), '[data-pu-enough]'))->toStartWith('Đủ khoảng 1 lần viết tiêu đề và mô tả Google, hoặc dịch 45 từ');
+});
+
+it('gives the customer’s plan one name everywhere, on sale or not: the approved text, else the source', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    $now = pusLaterClock();
+    pusEvent($now->subDays(2), 100);
+    $own = (int) $admin->table('sites')->where('id', 1)->value('plan_id');
+    pusSold('Khởi nghiệp mới', 290_000, plan: $own);
+    pusSold('Doanh nghiệp', 590_000, order: 1);
+    $item = $admin->table('billing_items')->where('plan_id', $own)->value('id');
+    $member = pusMember();
+    $names = static function () use ($member): array {
+        app()->setLocale('en');
+        $html = pusLoaded($member);
+
+        return [pusText($html, '[data-pu-plan]'), pusText($html, '#pu-plan-h'), pusText($html, '[data-pu-fits]'), pusText($html, '[data-pu-sold]:has([data-pu-current])')];
+    };
+
+    // the item’s source text, not the plan’s own column
+    expect(array_slice($names(), 0, 2))->toBe(['Khởi nghiệp mới plan', 'Khởi nghiệp mới plan']);
+    $admin->table('billing_item_translations')->insert(['item_id' => $item, 'locale' => 'en', 'name' => 'Startup', 'fit' => 'For a start', 'status' => 'approved']);
+    expect($names())->toBe(['Startup plan', 'Startup plan', 'At the last 30 days’ use (100 words), the Startup plan still fits.', 'Startup Current plan 20,000 AI words a month']);
+
+    // no longer sold: not in the table, the same name above it
+    $admin->table('plans')->where('id', $own)->update(['is_active' => false]);
+    expect($names())->toBe(['Startup plan', 'Startup plan', 'At the last 30 days’ use (100 words), the Startup plan still fits.', null]);
+
+    // no item in the catalog: the plan’s own column
+    pusPlan(['ai.words_monthly' => 1000], name: 'Riêng');
+    expect($names()[0])->toBe('Riêng plan');
+});
+
+it('sends nobody to the plan table when the only other plan is the free one, or support cannot be reached', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    $own = (int) $admin->table('sites')->where('id', 1)->value('plan_id');
+    pusSold('Khởi nghiệp', 290_000, plan: $own);
+    pusSold('Dùng thử', null, free: true, order: 1);
+    $member = pusMember();
+    expect(pusHtml($member))->toContain('data-pu-plans')->not->toContain('data-pu-upgrade');
+
+    $admin->table('sites')->where('tenant_id', 1)->update(['plan_id' => null]);
+    $admin->table('tenants')->where('id', 1)->update(['plan_id' => null]);
+    $admin->table('plans')->where('id', $own)->update(['is_active' => false]);
+    $html = pusHtml($member);
+    expect(pusTexts($html, '[data-pu-sold]'))->toHaveCount(1)
+        ->and(pusText($html, '[data-pu-notice="none"]'))->not->toContain('Chọn một gói ở bảng dưới')
+        ->and($html)->not->toContain('href="#pu-plans"');
+
+    // a plan to ask for, first with a way to ask, then with none
+    $admin->table('plans')->where('id', $own)->update(['is_active' => true]);
+    expect(pusHtml($member))->toContain('href="#pu-plans"');
+    config(['support.mailbox' => '', 'mail.from.address' => '', 'support.phone' => '']);
+    expect(pusHtml($member))->toContain('data-pu-plans')->not->toContain('href="#pu-plans"');
+});
+
+it('reads out that the use is there, and takes the focus to the block asked for again', function (): void {
+    $member = pusMember();
+    pusEvent(now(), 12);
+    expect(pusText(pusHtml($member), '[data-pu-live][role="status"][aria-live="polite"]'))->toBe('')
+        ->and(pusText($html = pusLoaded($member), '[data-pu-live]'))->toBe('Đã tải xong mức dùng.')
+        ->and(HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelector('#pu-uses-h')?->getAttribute('tabindex'))->toBe('-1');
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        Livewire::actingAs($member)->test(PlanUsage::class)
+            ->call('load')->assertNotDispatched('pu-focus')
+            ->call('load', 'x')->assertNotDispatched('pu-focus')
+            ->call('load', 'uses')->assertDispatched('pu-focus', id: 'pu-uses-h');
+    });
+
+    // while a block cannot be read its alert speaks, not this line, and its button asks for that block
+    app()->bind(AiUsageLog::class, fn (): array => DB::select('select 1 / 0'));
+    $html = pusLoaded($member);
+    expect(pusText($html, '[data-pu-live]'))->toBe('')
+        ->and(HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelector('[data-pu-notice="failed-uses"] button')?->getAttribute('wire:click'))->toBe("load('uses')")
+        ->and(HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelector('[data-pu-notice="failed-uses"] button')?->getAttribute('wire:target'))->toBe('load');
+});
+
+it('reads out what the log shows after a filter or a page, and takes the focus to its heading after a page', function (): void {
+    $now = pusLaterClock(); // 15:00 in Ho Chi Minh City
+    foreach (range(1, 23) as $n) {
+        $ulids[$n] = pusEvent($now->subMinutes($n), $n);
+    }
+    pusEvent($now->subMinutes(30), 41, 'seo_pair');
+    $member = pusMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member, $ulids): void {
+        $said = static fn ($screen): ?string => pusText($screen->html(), '[data-pu-live][role="status"][aria-live="polite"]');
+        $screen = Livewire::actingAs($member)->test(PlanUsageLog::class);
+        expect($said($screen))->toBe('Tất cả: đang hiện 20 lần trừ, từ Hôm nay 14:59 về đến Hôm nay 14:40.')
+            ->and(HTMLDocument::createFromString($screen->html(), LIBXML_NOERROR)->querySelector('#pu-log-h')?->getAttribute('tabindex'))->toBe('-1');
+        $screen->call('older', $ulids[20])->assertDispatched('pu-focus', id: 'pu-log-h');
+        expect($said($screen))->toBe('Tất cả: đang hiện 4 lần trừ, từ Hôm nay 14:39 về đến Hôm nay 14:30.');
+        $screen->call('newer', $ulids[21])->assertDispatched('pu-focus', id: 'pu-log-h');
+        // the pressed filter stays where it is, and so does the focus
+        $screen->call('pick', 'seo_pair')->assertNotDispatched('pu-focus');
+        expect($said($screen))->toBe('Viết tiêu đề và mô tả Google: đang hiện 1 lần trừ, từ Hôm nay 14:30 về đến Hôm nay 14:30.');
+        $screen->call('reload')->assertDispatched('pu-focus', id: 'pu-log-h');
+    });
+});
+
+it('reads the first page when nothing lies past the address’s charge, so a log with charges never looks empty', function (): void {
+    $now = pusLaterClock();
+    $oldest = pusEvent($now->subDays(5), 700);
+    pusEvent($now->subDays(2), 31, 'seo_pair');
+    pusEvent($now->subDay(), 32, 'seo_pair');
+    $member = pusMember();
+    $first = pusTexts(pusLog($member, ['viec' => 'seo_pair']), '[data-pu-charge]');
+
+    $html = pusLog($member, ['viec' => 'seo_pair', 'truoc' => $oldest]);
+    expect($first)->toHaveCount(2)
+        ->and(pusTexts($html, '[data-pu-charge]'))->toBe($first)
+        ->and($html)->not->toContain('data-pu-empty')->not->toContain('data-pu-newer')
+        ->and(pusTexts(pusLog($member, ['truoc' => $oldest]), '[data-pu-charge]'))->toHaveCount(3);
 });

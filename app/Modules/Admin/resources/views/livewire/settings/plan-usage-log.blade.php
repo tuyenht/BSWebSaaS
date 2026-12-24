@@ -5,12 +5,14 @@
     $glyph = 'size-ic shrink-0';
     $pill = 'hit-area inline-flex min-h-control max-w-full min-w-0 items-center rounded-full border px-3 py-1.5 text-start text-small [overflow-wrap:anywhere] any-pointer-coarse:min-h-hit';
 @endphp
-<div>
+<div x-data x-on:pu-focus.window="$nextTick(() => document.getElementById($event.detail.id)?.focus())">
     <x-bs-admin::settings-shell active="quota" card="none">
+        {{-- one live region, always there: what the list shows after a filter, a page or a retry --}}
+        <x-bs-admin::sr-live data-pu-live>{{ $live }}</x-bs-admin::sr-live>
         <section class="flex min-w-0 flex-col rounded-md border border-border bg-surface shadow-card" aria-labelledby="pu-log-h">
             <div class="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
                 <x-bs-admin::icon name="ri-file-list-3" :class="$glyph.' text-primary-text'" />
-                <h2 id="pu-log-h" class="m-0 min-w-0 flex-[1_1_9rem] text-body font-semibold text-text-strong">{{ __('admin.pu.log') }}</h2>
+                <h2 id="pu-log-h" tabindex="-1" class="m-0 min-w-0 flex-[1_1_9rem] text-body font-semibold text-text-strong">{{ __('admin.pu.log') }}</h2>
                 <x-bs-admin::button variant="outline" color="neutral" class="ms-auto" :href="route('admin.settings.plan-usage')" data-pu-back>
                     <x-bs-admin::icon name="ri-arrow-left" :class="$glyph" />
                     <span>{{ __('admin.pu.log_back') }}</span>
@@ -31,7 +33,7 @@
             </p>
             @if ($rows === null)
                 <div class="p-4">
-                    @include('admin::livewire.settings.partials.plan-usage-notice', ['key' => 'failed-log', 'tone' => 'warn', 'icon' => 'ri-error-warning', 'title' => __('admin.pu.fail', ['name' => __('admin.pu.log')]), 'text' => __('admin.pu.fail_again'), 'retry' => '$refresh'])
+                    @include('admin::livewire.settings.partials.plan-usage-notice', ['key' => 'failed-log', 'tone' => 'warn', 'icon' => 'ri-error-warning', 'title' => __('admin.pu.fail', ['name' => __('admin.pu.log')]), 'text' => __('admin.pu.fail_again'), 'retry' => 'reload'])
                 </div>
             @elseif ($rows === [])
                 <x-bs-admin::state-card state="empty" icon="ri-inbox" :title="__('admin.pu.log_empty')" class="border-0! py-7! shadow-none!" data-pu-empty>

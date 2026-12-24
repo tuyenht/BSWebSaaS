@@ -46,6 +46,9 @@ final class PlanUsage extends Component
 {
     private const int LATEST = 5;
 
+    /** The heading of each block that can say «Tải lại», by the key its notice carries. */
+    private const array HEADINGS = ['plan' => 'pu-plan-h', 'words' => 'pu-words-h', 'uses' => 'pu-uses-h', 'latest' => 'pu-latest-h', 'plans' => 'pu-plans-h'];
+
     /** Set by load() for the one draw that follows it. */
     protected bool $loaded = false;
 
@@ -55,11 +58,17 @@ final class PlanUsage extends Component
         abort_unless(Gate::allows('settings.manage'), 403);
     }
 
-    /** The blocks read after the first paint (wire:init), and «Tải lại» of any block. */
+    /**
+     * The blocks read after the first paint (wire:init), and «Tải lại» of the block $retry: once that block is
+     * there its button is gone, so the focus goes to its heading.
+     */
     #[Authorize('settings.manage')]
-    public function load(): void
+    public function load(string $retry = ''): void
     {
         $this->loaded = true;
+        if (isset(self::HEADINGS[$retry])) {
+            $this->dispatch('pu-focus', id: self::HEADINGS[$retry]);
+        }
     }
 
     public function render(): View
@@ -70,12 +79,14 @@ final class PlanUsage extends Component
 
         $plan = self::block(static fn (): array => app(WebsitePlanUsage::class)->read($billing));
         $meter = $aiOn ? self::block(static fn (): array => app(AiBookMeter::class)->meter('words')) : null;
-        $sold = self::block(static fn (): array => PlansOnSale::list(app()->getLocale()));
+        $current = is_array($plan) ? $plan['current'] : null;
+        $sold = self::block(static fn (): array => PlansOnSale::read(app()->getLocale(), $current));
         $spent = $aiOn && $this->loaded ? self::block(static fn (): array => app(AiUsageLog::class)->spent()) : null;
         $latest = $aiOn && $this->loaded ? self::block(static fn (): array => AiUsageLog::lines(app(AiUsageLog::class)->latest(self::LATEST))) : null;
 
         $words = is_array($meter) ? self::words($meter, is_array($spent) ? $spent : null) : $meter;
-        $name = is_array($plan) ? $plan['plan'] : null;
+        // the plan table's own name for it, so the page never calls one plan by two names
+        $name = is_array($plan) && $plan['plan'] !== null ? (is_array($sold) ? $sold['own'] : null) ?? $plan['plan'] : null;
 
         $view = view('admin::livewire.settings.plan-usage', [
             'aiOn' => $aiOn,
@@ -86,9 +97,11 @@ final class PlanUsage extends Component
             'loaded' => $this->loaded,
             'spent' => is_array($spent) ? self::spent($spent) : $spent,
             'latest' => $latest,
-            'sold' => is_array($sold) ? self::sold($sold, is_array($plan) ? $plan['current'] : null) : false,
-            // «the plan still fits» is said only when it does: words enough, and this website spent some
-            'fits' => $name !== null && is_array($words) && $words['state'] === 'ok' && is_array($spent) && $spent['units'] > 0
+            'sold' => is_array($sold) ? self::sold($sold['plans'], $current) : false,
+            // «the plan still fits» is said only when it does: words enough now, and the 30 days take at most
+            // four fifths of what the plan gives in a month (never counting the bought words)
+            'fits' => $name !== null && is_array($meter) && $words['state'] === 'ok'
+                && is_array($spent) && $spent['units'] > 0 && $spent['units'] * 5 <= $meter['limit'] * 4
                 ? Cast::string(__('admin.pu.fits', ['n' => PlanFeatureText::number($spent['units']), 'name' => $name])) : null,
             'charge' => ['min' => PlanFeatureText::number(AiSeoRun::MIN_CHARGE), 'max' => PlanFeatureText::number(AiSeoRun::units())],
             'contact' => $support['mailto'] !== '' ? $support['mailto'] : $support['tel'],
@@ -119,7 +132,7 @@ final class PlanUsage extends Component
     }
 
     /**
-     * The one notice above the plan: no plan, a month's use past the allowance of a smaller plan, or a plan
+     * The one notice above the plan: no plan, a month's use past the plan's allowance, or a plan
      * with no AI images (said only while the words it speaks of do work).
      *
      * @param  array{state: string, over: bool}|false|null  $words
@@ -167,13 +180,18 @@ final class PlanUsage extends Component
     /**
      * The plans on sale as the table prints them. Paid 12 months ahead, a plan costs `yearly_months` months:
      * the total is exact, the month's share rounded to the thousand. `off`: the smallest saving any plan
-     * gives, null when none sells a year. `open`: some plan can be asked for now, not only «Sắp có» ones.
+     * gives, null when none sells a year. `open`: some plan can be asked for now, not only «Sắp có» ones and
+     * the free one, which has nothing to ask for.
+     *
+     * The website's own plan has no price here: the list price is what a new buyer pays, and this customer
+     * may renew at another. The yearly saving is likewise counted on the plans whose price is printed.
      *
      * @param  list<PlanOnSale>  $plans
-     * @return array{off: int|null, months: int|null, open: bool, plans: list<array{name: string, fit: string, words: string|null, images: string|null, price: string, price_year: string|null, total_year: string|null, taxed: bool, free: bool, soon: bool, current: bool}>}
+     * @return array{off: int|null, months: int|null, open: bool, plans: list<array{name: string, fit: string, words: string|null, images: string|null, price: string|null, price_year: string|null, total_year: string|null, taxed: bool, free: bool, soon: bool, current: bool}>}
      */
     private static function sold(array $plans, ?int $current): array
     {
+        $plans = array_map(static fn (array $p): array => $p['plan_id'] === $current ? [...$p, 'vnd' => null, 'yearly_months' => null] : $p, $plans);
         $months = array_values(array_filter(array_map(static fn (array $p): ?int => $p['yearly_months'], $plans), is_int(...)));
         $most = $months === [] ? null : max($months);
 
@@ -181,15 +199,15 @@ final class PlanUsage extends Component
             'off' => $most === null ? null : (int) round((12 - $most) * 100 / 12),
             // named only when every plan sold by the year asks for the same number of months
             'months' => $most !== null && min($months) === $most ? $most : null,
-            'open' => array_any($plans, static fn (array $p): bool => ! $p['soon'] && $p['plan_id'] !== $current),
+            'open' => array_any($plans, static fn (array $p): bool => ! $p['soon'] && ! $p['free'] && $p['plan_id'] !== $current),
             'plans' => array_map(static fn (array $p): array => [
                 'name' => $p['name'],
                 'fit' => $p['fit'],
                 'words' => $p['words'] > 0 ? PlanFeatureText::number($p['words']) : null,
                 'images' => $p['images'] > 0 ? PlanFeatureText::number($p['images']) : null,
-                'price' => PlanFeatureText::number($p['vnd']),
-                'price_year' => $p['yearly_months'] === null ? null : PlanFeatureText::number(intdiv($p['vnd'] * $p['yearly_months'] + 6000, 12000) * 1000),
-                'total_year' => $p['yearly_months'] === null ? null : PlanFeatureText::number($p['vnd'] * $p['yearly_months']),
+                'price' => $p['vnd'] === null ? null : PlanFeatureText::number($p['vnd']),
+                'price_year' => $p['vnd'] === null || $p['yearly_months'] === null ? null : PlanFeatureText::number(intdiv($p['vnd'] * $p['yearly_months'] + 6000, 12000) * 1000),
+                'total_year' => $p['vnd'] === null || $p['yearly_months'] === null ? null : PlanFeatureText::number($p['vnd'] * $p['yearly_months']),
                 'taxed' => $p['taxed'],
                 'free' => $p['free'],
                 'soon' => $p['soon'],
@@ -200,9 +218,11 @@ final class PlanUsage extends Component
 
     /**
      * The «Nội dung chữ» card from the customer's meter. `state`: ok, low (low()), out, or none (no
-     * allowance and no lot: nothing ran out, there was none). `over`: the allowance itself was passed, which happens
-     * when it is lowered below the month's use. `enough`: what is left in runs of that job, at this
-     * website's own average of the last 30 days once it is known (`own`), else at the most a run takes.
+     * allowance and no lot: nothing ran out, there was none). `monthly`: the 1st brings new words. `over`: the
+     * month's use passed the allowance, which happens when it is lowered: this website's plan, a sibling's, or
+     * a sibling gone; the figures do not say which. `enough`: what is left in runs of that job, at this
+     * website's own average of the last 30 days once it is known (`own`), else at the most a run takes; null
+     * when less is left than the job asks for before it starts, whatever it takes on average.
      * `pace` and `main`: this website's 30 days and the kind it mostly spent them on, for the note of a
      * meter with room. `days`:
      * how long what is left lasts at this month's pace, only while low, once something was used, and when it
@@ -210,7 +230,7 @@ final class PlanUsage extends Component
      *
      * @param  array{used: int, limit: int, left: int, from_lots: int, lots_left: int, lots_total: int}  $m
      * @param  array{units: int, kinds: list<array{kind: string, units: int, runs: int}>}|null  $spent
-     * @return array{state: 'ok'|'low'|'out'|'none', over: bool, enough: string, own: bool, pace: string|null, main: string|null, left: string, total: string, plan_left: string, plan: string, lots_left: string, lots: string|null, plan_pct: int, lots_pct: int, days: string|null}
+     * @return array{state: 'ok'|'low'|'out'|'none', monthly: bool, over: bool, enough: string|null, own: bool, pace: string|null, main: string|null, left: string, total: string, plan_left: string, plan: string, lots_left: string, lots: string|null, plan_pct: int, lots_pct: int, days: string|null}
      */
     private static function words(array $m, ?array $spent): array
     {
@@ -230,12 +250,14 @@ final class PlanUsage extends Component
             $seo = $kind['kind'] === AiTask::SeoPair->value ? max(1, (int) round($kind['units'] / max(1, $kind['runs']))) : $seo;
         }
         $main = $spent['kinds'][0]['kind'] ?? null;
+        $runs = $m['left'] >= AiSeoRun::units();
 
         return [
             'state' => $state,
-            'over' => $m['limit'] < $m['used'] - $m['from_lots'],
-            'enough' => PlanFeatureText::number(intdiv($m['left'], $seo ?? AiSeoRun::units())),
-            'own' => $seo !== null,
+            'monthly' => $m['limit'] > 0,
+            'over' => $m['limit'] > 0 && $m['limit'] < $m['used'] - $m['from_lots'],
+            'enough' => $runs ? PlanFeatureText::number(intdiv($m['left'], $seo ?? AiSeoRun::units())) : null,
+            'own' => $runs && $seo !== null,
             'pace' => $spent !== null && $spent['units'] > 0 ? PlanFeatureText::number($spent['units']) : null,
             'main' => $main === AiUsageLog::OTHER ? null : $main,
             'left' => PlanFeatureText::number($m['left']),
