@@ -247,9 +247,24 @@ export function start(w, { wait = WAIT } = {}) {
     const kept = () => {
         const now = `${c.t} ${choice()}`;
         if (yes === now) return true;
-        if (!yes?.startsWith(`${c.t} `) || /=v\d\.00/.test(now)) return false;
-        say(); // another choice than a refusal: a refusal after this one counts again
-        return true;
+        if (yes?.startsWith(`${c.t} `) && !/=v\d\.00/.test(now)) {
+            say(); // another choice than a refusal: a refusal after this one counts again
+            return true;
+        }
+        yes = null; // ended for good: no later choice brings it back
+        try {
+            w.sessionStorage.removeItem(KEY);
+        } catch {
+            // nothing was kept
+        }
+        return false;
+    };
+    /** Opens the chat for a visitor whose yes holds; anybody else reads the sentence first. */
+    const go = () => {
+        if (kept()) return open();
+        panel(ask);
+        // on a short screen the panel scrolls: the visitor starts at the sentence, not below it
+        (ask.scrollHeight > ask.clientHeight ? ask : ask.querySelector('button')).focus({ preventScroll: true });
     };
     kept();
     d.addEventListener('click', kept, true); // before the press that may change the cookie choice
@@ -258,18 +273,12 @@ export function start(w, { wait = WAIT } = {}) {
         if (state !== 'idle') return;
         if (!ask.hidden || !failed.hidden) {
             panel(null);
-        } else if (kept()) {
-            open();
-        } else {
-            panel(ask);
-            // on a short screen the panel scrolls: the visitor starts at the sentence, not below it
-            (ask.scrollHeight > ask.clientHeight ? ask : ask.querySelector('button')).focus({ preventScroll: true });
-        }
+        } else go();
     });
     el.addEventListener('click', (e) => {
         const act = e.target.closest('[data-sf-chat-do]')?.getAttribute('data-sf-chat-do');
         if (act === 'agree') say();
-        if (act) open();
+        if (act) go();
     });
     el.addEventListener('keydown', (e) => {
         if (e.key === 'Escape' && !(ask.hidden && failed.hidden)) {

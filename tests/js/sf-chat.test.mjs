@@ -171,6 +171,33 @@ test('a yes to cookies given after the sentence keeps the yes; a refusal chosen 
     assert.equal(p.scripts().length, 1);
 });
 
+test('a yes that ended at a refusal stays ended, whatever the visitor allows afterwards, on this page and the next', () => {
+    const p = page(TAWK, { cookie: own(YES), visits: { 'sf-chat-ok': `tawk __Host-bs_consent=${YES}` } });
+    const answer = (value) => {
+        const b = p.d.body.appendChild(p.d.createElement('button'));
+        b.addEventListener('click', () => (p.d.cookie = own(value)));
+        b.click();
+    };
+    answer(NO);
+    answer('v2.100.vi:n1');
+    assert.equal(p.w.sessionStorage.getItem('sf-chat-ok'), null);
+    p.press();
+    assert.equal(p.ask.hidden, false);
+    assert.equal(p.scripts().length, 0);
+});
+
+test('«Thử lại» after a refusal chosen while the failure was shown reads the sentence first', () => {
+    const p = page(TAWK, said(TAWK));
+    p.press();
+    p.fire(p.scripts()[0], 'error');
+    p.d.cookie = own(NO);
+    p.d.getElementById('retry').click();
+    assert.equal(p.ask.hidden, false);
+    assert.equal(p.failed.hidden, true);
+    assert.equal(p.scripts().length, 0);
+    assert.equal(p.d.activeElement, p.d.getElementById('agree'));
+});
+
 test('a sentence that has to scroll takes the focus itself, so it is read from its start; Esc still closes it', () => {
     const p = page(TAWK);
     p.ask.tabIndex = -1;
@@ -309,6 +336,7 @@ test('Zalo OA: its box names the account and a width, its frame says that it ope
     Object.defineProperty(p.d.documentElement, 'clientWidth', { value: 1366 });
     p.press();
     const box = p.d.querySelector('.zalo-chat-widget');
+    assert.equal(box.classList.contains('sf-chat__zalo'), true, 'sf-chat.css keeps its frame within the screen');
     assert.deepEqual([box.dataset.oaid, box.dataset.autopopup, box.dataset.width, box.dataset.height], ['1234567890', '1', '350', '470']);
     assert.deepEqual(p.scripts().map((s) => s.src), [ZALO.s]);
     const did = [];

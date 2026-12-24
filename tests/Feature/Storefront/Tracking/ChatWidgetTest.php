@@ -148,7 +148,7 @@ it('allows the provider’s own hosts on that website’s pages alone, and nothi
         'img-src' => ['https://*.tawk.to'], 'connect-src' => ['https://*.tawk.to', 'wss://*.tawk.to'], 'frame-src' => ['https://*.tawk.to'],
     ]],
     'Zalo OA' => ['zalo_oa', CW_ZALO, [
-        'script-src' => ['https://sp.zalo.me'], 'frame-src' => ['https://page.widget.zalo.me'],
+        'script-src' => ['https://sp.zalo.me/plugins/sdk.js'], 'frame-src' => ['https://page.widget.zalo.me'],
     ]],
 ]);
 
@@ -162,7 +162,7 @@ it('allows Zalo its script and its one frame, and not its pictures, its reports 
     $zalo = array_filter($rules, static fn (string $sources): bool => str_contains($sources, 'zalo') || str_contains($sources, 'zdn.vn'));
 
     expect(array_keys($zalo))->toEqualCanonicalizing(['script-src', 'frame-src'])
-        ->and($rules['script-src'])->toContain('https://sp.zalo.me')->not->toContain('widget.zalo.me')->not->toContain('zdn.vn')
+        ->and($rules['script-src'])->toContain('https://sp.zalo.me/plugins/sdk.js')->not->toContain('widget.zalo.me')->not->toContain('zdn.vn')
         ->and($rules['frame-src'])->toContain('https://page.widget.zalo.me')->not->toContain('sp.zalo.me');
 });
 

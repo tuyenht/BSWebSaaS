@@ -100,7 +100,7 @@ final class TrackingProviders
      * Tawk.to's embed script (embed.tawk.to) draws its window in frames of this page, so its styles, fonts
      * and sounds are asked for under this page's policy; its messages go through *.tawk.to over https and a
      * socket (`https:` never covers `wss:`). It also names shared code hosts (cdn.jsdelivr.net for emoji,
-     * fonts.googleapis.com): not allowed, as anyone can publish there. Zalo's script (sp.zalo.me)
+     * fonts.googleapis.com): not allowed, as anyone can publish there. Zalo's script (one file)
      * opens one frame (page.widget.zalo.me) and, for a chat, asks for nothing else but its own statistics
      * script (za.zdn.vn), which stays refused: the chat opens without it (its script run on 25/12/2026).
      */
@@ -139,7 +139,7 @@ final class TrackingProviders
             'frame-src' => ['https://*.tawk.to'],
         ],
         'zalo_oa' => [
-            'script-src' => ['https://sp.zalo.me'],
+            'script-src' => ['https://sp.zalo.me/plugins/sdk.js'],
             'frame-src' => ['https://page.widget.zalo.me'],
         ],
     ];
