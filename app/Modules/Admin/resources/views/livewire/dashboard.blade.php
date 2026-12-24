@@ -138,6 +138,15 @@
         :desc="$headDesc"
         :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('dashboard', __('admin.dashboard'), $guideSteps, $guideWorkflows)" />
 
+    {{-- The member's sign-in opened the paused website again (SiteReopenedNotice): said on one visit, until «Đã hiểu». --}}
+    @if ($reopened)
+        <x-bs-admin::alert color="success" role="status" data-state="site-reopened" class="border border-success-base/25"><div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <x-bs-admin::icon name="ri-checkbox-circle" class="size-ic shrink-0" />
+            <span class="min-w-0 flex-[1_1_15rem]"><b>{{ __('dash.reopened') }}</b> {{ __('dash.reopened_text') }}@if ($reopenedIdleDays !== null) {{ __('dash.reopened_idle', ['days' => $reopenedIdleDays]) }}@endif</span>
+            <x-bs-admin::button variant="outline" color="neutral" wire:click="ackReopened" class="max-w-full shrink-0"><span>{{ __('admin.hint.ok') }}</span></x-bs-admin::button>
+        </div></x-bs-admin::alert>
+    @endif
+
     {{-- The free trial near or at a limit (Support\Dashboard\TrialRoom). Every meter the member may see, each with its own state. --}}
     @if ($room !== null)
         @php
@@ -157,9 +166,8 @@
                 <div class="grid w-full grid-cols-[repeat(auto-fit,minmax(min(100%,12.5rem),1fr))] gap-x-5 gap-y-3">
                     @foreach ($room['rows'] as $row)
                         @php
-                            $unit = $row['key'] === 'storage' ? '_mb' : '';
-                            $rowValue = __('dash.tr_value'.$unit, ['used' => $row['used'], 'limit' => $row['limit']]);
-                            $rowSay = $row['state'] === 'full' ? __('dash.tr_row_full') : __('dash.tr_left'.$unit, ['left' => $row['left']]);
+                            $rowValue = __('dash.tr_value', ['used' => $row['used'], 'limit' => $row['limit']]);
+                            $rowSay = $row['state'] === 'full' ? __('dash.tr_row_full') : __($row['key'] === 'storage' ? 'dash.tr_left_size' : 'dash.tr_left', ['left' => $row['left']]);
                         @endphp
                         <div class="flex min-w-0 flex-col gap-1.5" data-meter="{{ $row['key'] }}" data-k="{{ $row['state'] }}">
                             <div class="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-body">
@@ -260,7 +268,7 @@
     @if ($ggOn && ! $ggAway)
         @include('admin::partials.google-steps', [
             'gg' => $google['data'], 'ggId' => 'tq-h-gg', 'ggHidMsg' => __('admin.gsteps.hidden_text_dash'),
-            'ggSeoUrl' => route('admin.settings.seo'), 'ggDomainUrl' => $google['domains'], 'ggRestoreHere' => false,
+            'ggSeoUrl' => route('admin.settings.seo'), 'ggSitemapUrl' => route('admin.settings.seo', ['open' => 'sitemap']), 'ggDomainUrl' => $google['domains'], 'ggRestoreHere' => false,
         ])
     @endif
 

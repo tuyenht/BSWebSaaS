@@ -61,6 +61,8 @@ final class EdgeCachePurges
         'form_submission_files', 'form_submissions', 'lead_attributions', 'lead_search_terms', 'lead_spam_seen',
         // an import's own record, its runs and the pages and files each one brought: read by the admin only
         'import_items', 'import_runs',
+        // the outside applications members let work in the website: read by the connection check only
+        'mcp_grants',
         // admin members: invitations, their roles, the categories a member may edit
         'invitation_category_scopes', 'invitation_roles', 'invitations', 'member_category_scopes',
         // the website's mail log, its day counts and its mail templates: the admin's email settings
@@ -86,6 +88,7 @@ final class EdgeCachePurges
         private readonly CurrentSite $current,
         private readonly EdgeCache $edge,
         private readonly EdgeCachePause $pause,
+        private readonly EdgePurgeLine $line,
     ) {}
 
     /**
@@ -143,7 +146,7 @@ final class EdgeCachePurges
 
         DB::afterCommit(function () use ($siteId): void {
             unset($this->marked[$siteId]);
-            PurgeSiteEdgeCache::dispatch($siteId);
+            $this->line->queue($siteId);
         });
     }
 

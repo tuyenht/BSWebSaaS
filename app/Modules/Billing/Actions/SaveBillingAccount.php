@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Actions;
 
 use App\Modules\Billing\Exceptions\BillingAccountRefused;
+use App\Modules\Billing\Exceptions\CheckoutRefused;
 use App\Modules\Billing\Support\BillingAccess;
 use App\Modules\Billing\Support\Catalog;
 use App\Modules\Identity\Models\User;
@@ -23,13 +24,14 @@ use LogicException;
 /**
  * A customer's invoice details at the bound payment gateway (billing_accounts, billing-pricing-spec §2.2 e,
  * §13.3): who the e-invoices are made out to — a person, or a company with its tax code and address — and
- * the e-mail they go to. Today for platform staff holding `platform.billing.manage`; the customer's own
- * form comes with its screen.
+ * the e-mail they go to. handle() is for platform staff holding `platform.billing.manage`; forCustomer() for
+ * the account owner of the customer, from one of its websites. One account serves every website of the
+ * customer, so what is saved here is on the later invoices of all of them. Both save the same way:
  *
  *  1. Each field is checked first and every refusal is said in the user's language, field by field: a
  *     name (or a company's address) of nothing but spaces, no-break spaces, zero-width or other invisible
  *     characters is no name; a tax code is 10 digits, 10-3 for a branch, or 12; the invoice e-mail has
- *     the shape name@domain.tld in plain ASCII.
+ *     the shape name@domain.tld in plain ASCII, one a mail can be sent to (filter_var).
  *  2. The buyer is built with BillingCustomer::forEntry() and only its values are written (the text in
  *     one spelling), never what was typed: the one way typed buyer data reaches billing_accounts
  *     (tests/Arch/BillingAccountWriterTest.php).
@@ -70,7 +72,7 @@ final readonly class SaveBillingAccount
     /** A character a reader sees: not a space of any kind, not a control, format (zero-width) or combining mark. */
     private const string VISIBLE = '/[^\s\p{Z}\p{Cc}\p{Cf}\p{M}]/u';
 
-    public function __construct(private BillingAccess $access, private BillingGateway $gateway) {}
+    public function __construct(private BillingAccess $access, private BillingGateway $gateway, private OpenCheckout $checkout) {}
 
     /**
      * @param  array<string, mixed>  $input  buyer_kind (person|company), buyer_name, tax_code, address, invoice_email
@@ -83,16 +85,63 @@ final readonly class SaveBillingAccount
     public function handle(User $actor, string $tenantUlid, array $input): array
     {
         $this->access->authorize($actor);
-
-        if (DB::transactionLevel() > 0) {
-            throw new LogicException('Saving a billing account asks the payment gateway: call it outside any database transaction.');
-        }
+        self::outsideTransaction();
 
         $tenantId = DB::table('tenants')->where('ulid', $tenantUlid)->whereNull('deleted_at')->value('id');
         if (! is_numeric($tenantId)) {
             throw new BillingAccountRefused(BillingAccountRefused::CUSTOMER_NOT_FOUND);
         }
 
+        return $this->save($actor, (int) $tenantId, $tenantUlid, $input);
+    }
+
+    /**
+     * The same details saved by the customer itself, from its website $siteUlid: whoever may pay for that
+     * website (OpenCheckout::authorizedSite: never in a support session; `billing.manage` on the website and
+     * the platform switch on, neither asked of platform billing staff) AND is the account owner of the customer
+     * (tenants.owner_user_id), asked of everyone. A member the owner gave `billing.manage` pays and reads but
+     * does not change who the invoices are made out to, and staff who are not the account owner use handle().
+     * The customer is the website's, never named by the caller.
+     *
+     * The owner is read again, under a lock, in the transaction that writes: someone who stops being the
+     * account owner while the gateway is asked saves nothing.
+     *
+     * The support session is read from the request, which a queued job does not have: a caller that queues this
+     * refuses the support session itself, before queueing.
+     *
+     * @param  array<string, mixed>  $input  as handle()
+     * @return array{created: bool, changed: list<string>} as handle()
+     *
+     * @throws AuthorizationException
+     * @throws CheckoutRefused checkout_off · site_not_found (staff)
+     * @throws ValidationException a field refused, with its reason
+     * @throws BillingAccountRefused gateway_unavailable · gateway_conflict · invalid (textForCustomer())
+     */
+    public function forCustomer(User $actor, string $siteUlid, array $input): array
+    {
+        // first: the authorization enters the website's tenancy, which would clear a caller's own
+        self::outsideTransaction();
+        $site = $this->checkout->authorizedSite($actor, $siteUlid);
+
+        $customer = DB::table('tenants')->where('id', $site['tenant'])->where('owner_user_id', $actor->getKey())->whereNull('deleted_at')->value('ulid');
+        if (! is_string($customer)) {
+            throw new AuthorizationException;
+        }
+
+        return $this->save($actor, $site['tenant'], $customer, $input, asOwner: true);
+    }
+
+    /**
+     * Steps 1 to 4 of the class, once $actor may save the details of customer $tenantId; $asOwner when that is
+     * for being its account owner, which must still hold when the details are written.
+     *
+     * @param  array<string, mixed>  $input
+     * @return array{created: bool, changed: list<string>}
+     *
+     * @throws AuthorizationException $asOwner, and the actor is the account owner no more
+     */
+    private function save(User $actor, int $tenantId, string $tenantUlid, array $input, bool $asOwner = false): array
+    {
         $customer = self::buyer($tenantUlid, $input);
 
         try {
@@ -102,7 +151,7 @@ final readonly class SaveBillingAccount
         }
 
         try {
-            return DB::transaction(fn (): array => $this->write($actor, (int) $tenantId, $tenantUlid, $clientRef, $customer));
+            return DB::transaction(fn (): array => $this->write($actor, $tenantId, $tenantUlid, $clientRef, $customer, $asOwner));
         } catch (QueryException $e) {
             if (($e->errorInfo[0] ?? null) === '23514') {
                 throw new BillingAccountRefused(BillingAccountRefused::INVALID, $e);
@@ -165,7 +214,7 @@ final readonly class SaveBillingAccount
             $errors['invoice_email'] = __('billing.account.email_required');
         } elseif (strlen($email) > self::EMAIL_MAX) {
             $errors['invoice_email'] = __('billing.account.email_too_long', ['max' => self::EMAIL_MAX]);
-        } elseif (preg_match(self::EMAIL, $email) !== 1) {
+        } elseif (preg_match(self::EMAIL, $email) !== 1 || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
             $errors['invoice_email'] = __('billing.account.email_shape');
         }
 
@@ -185,13 +234,20 @@ final readonly class SaveBillingAccount
      * Adds the account, or changes the existing one's buyer fields, inside the caller's transaction.
      *
      * @return array{created: bool, changed: list<string>}
+     *
+     * @throws AuthorizationException $asOwner, and the actor is the account owner no more
      */
-    private function write(User $actor, int $tenantId, string $tenantUlid, string $clientRef, BillingCustomer $customer): array
+    private function write(User $actor, int $tenantId, string $tenantUlid, string $clientRef, BillingCustomer $customer, bool $asOwner): array
     {
         // ON CONFLICT and the lock below rely on each statement seeing what others committed before it
         $isolation = Cast::string(DB::scalar("select current_setting('transaction_isolation')"));
         if ($isolation !== 'read committed') {
             throw new LogicException("Billing writes run at READ COMMITTED, not {$isolation}.");
+        }
+
+        // FOR SHARE: the owner stays who it is until the details are written
+        if ($asOwner && DB::selectOne('select 1 as owner from tenants where id = ? and owner_user_id = ? and deleted_at is null for share', [$tenantId, Cast::int($actor->getKey())]) === null) {
+            throw new AuthorizationException;
         }
 
         $gateway = $this->gateway->key();
@@ -252,6 +308,13 @@ final readonly class SaveBillingAccount
         Catalog::audit($actor, 'billing.account.updated', ['customer' => $tenantUlid, 'gateway' => $gateway, 'fields' => $changed]);
 
         return ['created' => false, 'changed' => $changed];
+    }
+
+    private static function outsideTransaction(): void
+    {
+        if (DB::transactionLevel() > 0) {
+            throw new LogicException('Saving a billing account asks the payment gateway: call it outside any database transaction.');
+        }
     }
 
     /** $value in the spelling BillingCustomer keeps (each run of control characters one space, no space at either end); blank or not text is null. */

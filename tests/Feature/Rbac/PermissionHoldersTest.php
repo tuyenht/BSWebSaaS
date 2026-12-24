@@ -180,12 +180,13 @@ it('keeps every recipient lookup flat as sites are added — notices, domain war
     expect($widths())->toBe($few);
 });
 
-it('reaches the same recipients through Notify in one query, without loading every site\'s roles first', function (): void {
+it('reaches the same recipients through Notify in one query and one for the website\'s languages, without loading every site\'s roles first', function (): void {
     Notification::fake();
     $tenancy = app(Tenancy::class);
-    [$manager, $actor, $viewer] = User::factory()->count(3)->create()->all();
-    $tenancy->enter(1, function () use ($manager, $actor, $viewer): void {
+    [$manager, $second, $actor, $viewer] = User::factory()->count(4)->create()->all();
+    $tenancy->enter(1, function () use ($manager, $second, $actor, $viewer): void {
         grantRole($manager, 'manager', ['domains.manage']);
+        grantRole($second, 'manager', ['domains.manage']);
         grantRole($actor, 'manager', ['domains.manage']);
         grantRole($viewer, 'viewer', ['entries.view']);
     });
@@ -197,7 +198,8 @@ it('reaches the same recipients through Notify in one query, without loading eve
         fn () => Notify::holdersOf('domains.manage', 'lead.new', [], except: $actor),
     ));
 
-    Notification::assertSentTo($manager, SiteNotice::class);
+    Notification::assertSentTo([$manager, $second], SiteNotice::class);
     Notification::assertNotSentTo([$actor, $viewer], SiteNotice::class);
-    expect($queries)->toBe(1);
+    // the recipients, then the languages once for all of them (each reads the notice in their own)
+    expect($queries)->toBe(2);
 });
