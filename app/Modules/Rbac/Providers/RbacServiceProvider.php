@@ -35,7 +35,7 @@ final class RbacServiceProvider extends ServiceProvider
 
         // Singleton so the per-request isSuperAdmin memo (see PlatformAccess) survives
         // all Gate::before calls within one request. FlushRbacTeamContext resets the memo
-        // at RequestTerminated / TaskTerminated / TickTerminated (Octane hygiene).
+        // at RequestTerminated / TaskTerminated / TickTerminated / WorkerErrorOccurred (Octane hygiene).
         $this->app->singleton(PlatformAccess::class);
 
         // The package's registrar, made to see role and permission changes other workers make
