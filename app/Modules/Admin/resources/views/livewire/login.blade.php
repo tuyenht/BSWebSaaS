@@ -3,7 +3,7 @@
     // is off, so the page is then exactly the page without it.
     // `pk` is what the card shows; admin-passkey-first.js drives it.
     $pkForm = ! $passkeyFirst ? '' : ' x-data="{ pk: { on: !!(window.PublicKeyCredential &amp;&amp; navigator.credentials &amp;&amp; navigator.credentials.get), busy: false, want: false, msg: \'\', tried: false } }"'
-        .' x-on:submit="pk.msg = \'\'; $dispatch(\'passkey-first-stop\')" x-on:bs-lazy-failed="if (document.activeElement === $refs.passkey || (pk.want &amp;&amp; document.activeElement === document.body)) document.getElementById(\'password\').focus(); pk.on = pk.busy = pk.want = false"';
+        .' x-on:submit="pk.msg = \'\'; pk.busy = pk.want = false; $dispatch(\'passkey-first-stop\')" x-on:bs-lazy-failed="if (document.activeElement === $refs.passkey || (pk.want &amp;&amp; document.activeElement === document.body)) document.getElementById(\'password\').focus(); pk.on = pk.busy = pk.want = false"';
     $pkHide = ! $passkeyFirst ? '' : ' x-show="! (pk.msg || pk.busy || pk.tried)"'; // one message at a time; an old one never comes back
     $pkLines = ! $passkeyFirst ? '' : view('admin::partials.passkey-first-lines');
     $pkButton = ! $passkeyFirst ? '' : view('admin::partials.passkey-first-button');

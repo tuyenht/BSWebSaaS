@@ -299,21 +299,28 @@ it('says on the account page and in the mail what a passkey is for, by the websi
     });
 })->with(['switched on' => [true], 'switched off' => [false]]);
 
-it('does not write that a key signs in alone when it asked for no fingerprint, face or PIN', function (): void {
+it('does not write that a key signs in alone when it asked for no fingerprint, face or PIN', function (string $host): void {
     Notification::fake();
-    $member = blockLibraryUser(1, 'owner');
-    pfsStore(true);
+    $member = $host === PFS_CONSOLE ? pfsSuperAdmin() : blockLibraryUser(1, 'owner');
+    pfsStore(true, $host);
 
-    pfsOn('a.test', function () use ($member): void {
-        $key = new SoftPasskey('a.test');
+    pfsOn($host, function () use ($member, $host): void {
+        $key = new SoftPasskey($host);
         $answer = $key->create((string) app(AccountPasskeys::class)->options($member, 'password'), userVerified: false);
         expect(app(AccountPasskeys::class)->add($member, $answer, 'Khóa USB'))->not->toBeNull();
     });
 
     Notification::assertSentTo($member, fn (TwoFactorDisabledNotification $notice): bool => str_ends_with(
         $notice->toMail($member)->introLines[0],
-        'Từ nay khóa này dùng được ở bước 2 khi đăng nhập trên a.test.',
+        'Từ nay khóa này dùng được ở bước 2 khi đăng nhập trên '.$host.'.',
     ));
+})->with(['a website' => ['a.test'], 'the console' => [PFS_CONSOLE]]);
+
+it('lets a press on the passkey button go when the password form is sent, also before the part has arrived', function (): void {
+    pfsStore(true);
+
+    $this->get('http://a.test/admin/login')->assertOk()
+        ->assertSee('x-on:submit="pk.msg = \'\'; pk.busy = pk.want = false; $dispatch(\'passkey-first-stop\')"', false);
 });
 
 it('tells platform staff what a passkey is for by the console’s switch and the passkey they added', function (bool $on, bool $synced): void {
