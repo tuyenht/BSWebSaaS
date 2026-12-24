@@ -4,10 +4,11 @@ use Illuminate\Support\Facades\File;
 
 /*
  * A website carries a copy of its customer's plan (sites.plan_id next to tenants.plan_id), and the two
- * must never disagree but for a website paying for a plan of its own. They do not as long as only these
- * write either column: ChangeCustomerPlan (the customer's plan and, in the same transaction, every
- * website's but those paying for their own or waiting to), SetSitePlan (one website's paid plan, or back
- * to its customer's or the free one, under the customer's lock), ProvisionSite (a new website gets its
+ * must never disagree but for a website that stands apart: paying for a plan of its own, or on the free one
+ * until it is paid for (SitePlanHolder::sitesApart()). They do not as long as only these write either
+ * column: ChangeCustomerPlan (the customer's plan and, in the same transaction, every website's but those
+ * standing apart), SetSitePlan (one website's paid plan, or back to its customer's or the free one, under
+ * the customer's lock), ProvisionSite (a new website gets its
  * customer's plan, read under the customer's lock, or the free plan when it is one still to be paid for,
  * which SetSitePlan then takes to the plan it pays for; a new customer starts on the plan on sale it is
  * made with, before it has a website) and `tenancy:backfill-site-plans` (fills the empty

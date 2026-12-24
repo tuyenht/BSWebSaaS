@@ -5,13 +5,19 @@ declare(strict_types=1);
 namespace App\Modules\Shared\Contracts;
 
 /**
- * Which websites of a customer pay for a plan of their own now: a plan subscription active or past due
- * (one waiting for its first payment does not count, paidSiteIds()); and how many count toward the
- * customer's `sites.max` (unsubscribedSiteCount(), Tenancy\Entitlement\SiteLimit: one paid up or waiting
- * for its first payment is left out, one past due counts). Such a website carries the plan it pays for in
- * `sites.plan_id`, written by Tenancy\Actions\SetSitePlan, and a staff change of the customer's plan
- * (Tenancy\Actions\ChangeCustomerPlan) leaves it there; so it does the plan of a website that waits for its
- * first payment (waitingSiteIds()), which gets no paid plan before it is paid for.
+ * Which websites stand apart from their customer's plan, and how many count toward the customer's
+ * `sites.max` (unsubscribedSiteCount(), Tenancy\Entitlement\SiteLimit: one paid up or waiting for its
+ * first payment is left out, one past due counts).
+ *
+ * A website carries its customer's plan in `sites.plan_id`, but for one that stands apart (sitesApart()):
+ *  - `paid`: it pays for a plan of its own now, a plan subscription active or past due, and carries that one;
+ *  - `free`: it carries the free plan, and either it was made as a website to be paid for by itself, or its
+ *    customer's plan is not a free one (no plan is not a free one), which is where the end of its own paid
+ *    plan past the customer's limit left it.
+ * A change of the customer's plan (Tenancy\Actions\ChangeCustomerPlan) and `tenancy:backfill-site-plans
+ * --resync` leave both where they are: a website gets no paid plan nobody pays for. Every other website
+ * follows its customer's plan, one with an order still to be paid included. Only
+ * Tenancy\Actions\SetSitePlan moves a website that stands apart.
  *
  * In Shared\Contracts because the subscriptions belong to Billing, which depends on Tenancy: Tenancy asks
  * through this seam and never names a Billing table.
@@ -19,34 +25,19 @@ namespace App\Modules\Shared\Contracts;
 interface SitePlanHolder
 {
     /**
-     * The ids of the customer's websites paying for a plan now, ascending; one query.
+     * The ids of the customer's websites that stand apart from its plan as it is stored now (a change of that
+     * plan asks before it writes it), those in the trash included, ascending, each once; one query.
      *
-     * @return list<int>
+     * @return array{paid: list<int>, free: list<int>}
      */
-    public function paidSiteIds(int $customerId): array;
+    public function sitesApart(int $customerId): array;
 
     /**
-     * The ids of the websites, whoever their customer, with an id from $fromSiteId to $toSiteId paying for a
-     * plan now, ascending; one query (a range of the subscriptions' website index).
+     * sitesApart() of the websites, whoever their customer, with an id from $fromSiteId to $toSiteId.
      *
-     * @return list<int>
+     * @return array{paid: list<int>, free: list<int>}
      */
-    public function paidSiteIdsBetween(int $fromSiteId, int $toSiteId): array;
-
-    /**
-     * The ids of the customer's websites that wait for the first payment of a plan and carry a plan
-     * meanwhile (one that carries none is left out: it takes its customer's), ascending; one query.
-     *
-     * @return list<int>
-     */
-    public function waitingSiteIds(int $customerId): array;
-
-    /**
-     * waitingSiteIds() of the websites, whoever their customer, with an id from $fromSiteId to $toSiteId.
-     *
-     * @return list<int>
-     */
-    public function waitingSiteIdsBetween(int $fromSiteId, int $toSiteId): array;
+    public function sitesApartBetween(int $fromSiteId, int $toSiteId): array;
 
     /**
      * How many of the customer's websites not in the trash count toward its limit; one query. A website

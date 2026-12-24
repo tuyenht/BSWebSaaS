@@ -6,17 +6,18 @@ namespace App\Modules\Billing\Support;
 
 use App\Modules\Shared\Contracts\SitePlanHolder;
 use App\Modules\Shared\Support\Cast;
-use Illuminate\Database\Query\Builder;
+use App\Modules\Tenancy\Models\TenantHistory;
 use Illuminate\Support\Facades\DB;
+use stdClass;
 
 /**
- * The websites of a customer with a plan subscription active or past due (PAID), and how many count
- * toward its limit (all but those paid up or waiting for a first payment, OUTSIDE_LIMIT; the trial guard
- * leaves out only those paid up, OUTSIDE_TRIAL_GUARD) (SitePlanHolder). held() is the one SQL form of
- * these rules, which TrialSiteGuard reads too. Read without a lock in the caller's transaction: the
- * customer's plan change holds the customer row, and the payment that starts a website's plan puts the
- * plan on the website through SetSitePlan, which waits for that row, so whichever commits last writes the
- * website's plan last.
+ * The websites that stand apart from their customer's plan (sitesApart(): paying for their own, PAID, or
+ * left on the free plan), and how many count toward its limit (all but those paid up or waiting for a first
+ * payment, OUTSIDE_LIMIT; the trial guard leaves out only those paid up, OUTSIDE_TRIAL_GUARD)
+ * (SitePlanHolder). held() is the one SQL form of holding a plan subscription, which TrialSiteGuard reads
+ * too. Read without a lock in the caller's transaction: the customer's plan change holds the customer row,
+ * and what puts a website on or off a plan of its own goes through SetSitePlan, which waits for that row, so
+ * whichever commits last writes the website's plan last.
  */
 final class PaidSitePlans implements SitePlanHolder
 {
@@ -40,24 +41,14 @@ final class PaidSitePlans implements SitePlanHolder
      */
     public const array OUTSIDE_TRIAL_GUARD = ['active'];
 
-    public function paidSiteIds(int $customerId): array
+    public function sitesApart(int $customerId): array
     {
-        return self::ids(DB::table('subscriptions')->where('tenant_id', $customerId)->whereNotNull('site_id'));
+        return self::apart('s.tenant_id = ?', [$customerId]);
     }
 
-    public function paidSiteIdsBetween(int $fromSiteId, int $toSiteId): array
+    public function sitesApartBetween(int $fromSiteId, int $toSiteId): array
     {
-        return self::ids(DB::table('subscriptions')->whereBetween('site_id', [$fromSiteId, $toSiteId]));
-    }
-
-    public function waitingSiteIds(int $customerId): array
-    {
-        return self::ids(self::carryingAPlan(DB::table('subscriptions')->where('tenant_id', $customerId)), ['pending']);
-    }
-
-    public function waitingSiteIdsBetween(int $fromSiteId, int $toSiteId): array
-    {
-        return self::ids(self::carryingAPlan(DB::table('subscriptions')->whereBetween('site_id', [$fromSiteId, $toSiteId])), ['pending']);
+        return self::apart('s.id between ? and ?', [$fromSiteId, $toSiteId]);
     }
 
     /** Whether website $siteId ever had a plan of its own paid for: a first order paid, or a period begun. */
@@ -99,24 +90,39 @@ final class PaidSitePlans implements SitePlanHolder
         return "exists (select 1 from subscriptions x where x.site_id = {$site}.id and x.kind = 'plan' and x.status in ({$in}))";
     }
 
-    private static function carryingAPlan(Builder $subscriptions): Builder
-    {
-        return $subscriptions->whereExists(static fn (Builder $site): Builder => $site->from('sites')
-            ->whereColumn('sites.id', 'subscriptions.site_id')->whereNotNull('sites.plan_id'));
-    }
-
     /**
-     * @param  list<string>  $statuses
-     * @return list<int> the websites of $subscriptions' plan subscriptions in $statuses (paid for now), ascending
+     * The rule of sitesApart() over the `sites` rows (named s) that $which takes. How a website was made is
+     * read once, and only for the customers it can matter for: those on a free plan with a website on it.
+     *
+     * @param  literal-string  $which
+     * @param  list<int>  $bindings
+     * @return array{paid: list<int>, free: list<int>}
      */
-    private static function ids(Builder $subscriptions, array $statuses = self::PAID): array
+    private static function apart(string $which, array $bindings): array
     {
-        return array_values(array_map(static fn (mixed $id): int => Cast::int($id), $subscriptions
-            ->where('kind', 'plan')
-            ->whereIn('status', $statuses)
-            ->orderBy('site_id')
-            ->distinct()
-            ->pluck('site_id')
-            ->all()));
+        $paid = self::held('s', self::PAID);
+        [$created, $awaits] = [TenantHistory::KIND_SITE_CREATED, TenantHistory::AWAITS_PAYMENT];
+        $apart = ['paid' => [], 'free' => []];
+        foreach (DB::select(<<<SQL
+            with w as materialized (
+                select s.id, s.tenant_id, s.ulid::text as ulid, {$paid} as paid,
+                    exists (select 1 from plans p where p.id = t.plan_id and p.is_free) as customer_on_free
+                from sites s join tenants t on t.id = s.tenant_id
+                where {$which} and ({$paid} or exists (select 1 from plans p where p.id = s.plan_id and p.is_free))
+            )
+            select w.id, w.paid from w
+            where w.paid or not w.customer_on_free or w.ulid in (
+                select h.meta->>'site' from tenant_history h
+                where h.tenant_id in (select f.tenant_id from w f where f.customer_on_free and not f.paid)
+                    and h.kind = '{$created}' and h.meta->>'{$awaits}' = 'true' and h.meta->>'site' is not null
+            )
+            order by w.id
+            SQL, $bindings) as $row) {
+            if ($row instanceof stdClass) {
+                $apart[Cast::bool($row->paid) ? 'paid' : 'free'][] = Cast::int($row->id);
+            }
+        }
+
+        return $apart;
     }
 }

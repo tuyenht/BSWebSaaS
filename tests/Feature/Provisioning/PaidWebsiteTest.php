@@ -598,18 +598,31 @@ describe('an unpaid website', function (): void {
         Queue::assertPushed(MakePaidWebsite::class, 1);
     });
 
-    it('keeps the free plan, paused, when staff change the customer\'s plan, and is no drift', function (): void {
+    it('keeps the free plan, paused, whatever plan staff put the customer on, a free one in between included, and is no drift', function (bool $open): void {
         pwPausedOrder($this->owner);
-        $free = (int) DB::table('plans')->where('key', 'free')->value('id');
+        $site = pwSite();
+        if (! $open) {
+            pwEndUnpaid((int) $site?->id);
+        }
+        $free = Plan::query()->where('key', 'free')->firstOrFail();
         $biz = Plan::query()->where('key', 'biz')->firstOrFail();
 
-        app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail(1), $biz, 'Nâng gói');
-        $this->artisan('tenancy:backfill-site-plans', ['--resync' => true])->assertSuccessful();
+        foreach (['Nâng gói' => $biz, 'Hết hợp đồng' => $free, 'Ký lại' => $biz] as $reason => $plan) {
+            $change = app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail(1), $plan, $reason);
+            $this->artisan('tenancy:backfill-site-plans')->assertSuccessful();
+            $this->artisan('tenancy:backfill-site-plans', ['--resync' => true])
+                ->expectsOutput("Resynced 0 website(s) to their customer's plan; drift 0.")
+                ->assertSuccessful();
 
-        expect(pwSite()?->plan_id)->toBe($free)
-            ->and(pwSite()?->status)->toBe('paused')
-            ->and(DB::table('sites')->whereIn('id', [1, 2])->pluck('plan_id')->unique()->all())->toBe([$biz->id]);
-    });
+            expect($change->freeSites)->toBe([$site?->ulid])
+                ->and($change->keptSites)->toBe([])
+                ->and(pwSite()?->plan_id)->toBe($free->id)
+                ->and(pwSite()?->status)->toBe('paused')
+                // its free time does not start again
+                ->and(pwSite()?->last_admin_seen_at)->toBe($site?->last_admin_seen_at)
+                ->and(DB::table('sites')->whereIn('id', [1, 2])->pluck('plan_id')->unique()->all())->toBe([$plan->id]);
+        }
+    })->with(['its order open' => true, 'its order run out' => false]);
 });
 
 it('pauses the extra website when its paid plan ends past the customer\'s limit, and leaves one within it as it was', function (int $max): void {
@@ -738,6 +751,52 @@ describe('the job', function (): void {
         'its setup not done' => ['insert into "site_profiles"', 'paused'],
         'its setup done' => ["set status = 'active'", 'active'],
     ])->with(['its record lost' => false, 'another run in its place' => true]);
+
+    it('leaves the website to the run in its place for the same address, which finishes it', function (Closure $late): void {
+        $run = pwPress($this->owner)->ulid;
+        pwOnce('insert into "site_profiles"', fn () => throw new RuntimeException('it breaks here'));
+        pwWorkThrows(pwJob($run));
+        $this->travel(PaidWebsiteRuns::STALE_MINUTES + 1)->minutes();
+        $again = pwPress($this->owner)->ulid;
+        expect(pwJob($again)->site)->toBe(pwJob($run)->site);
+
+        $late(pwJob($run));
+        expect(pwSite()?->status)->toBe('provisioning')
+            ->and(DB::table('audit_logs')->where('action', 'billing.site.paused_unpaid')->count())->toBe(0);
+
+        $this->travelBack();
+        pwWork(pwJob($again));
+        expect(pwSite()?->status)->toBe('active');
+        pwExpectOneOfEach((string) pwRead($this->owner, $again)?->order);
+    })->with([
+        'tried again' => [fn (MakePaidWebsite $job) => pwWork($job)],
+        'its tries spent' => [fn (MakePaidWebsite $job) => $job->failed(new RuntimeException('it breaks here'))],
+    ]);
+
+    it('settles the website when the run in its place for the same address is lost too', function (): void {
+        $run = pwPress($this->owner)->ulid;
+        pwOnce('insert into "site_profiles"', fn () => throw new RuntimeException('it breaks here'));
+        pwWorkThrows(pwJob($run));
+        $this->travel(PaidWebsiteRuns::STALE_MINUTES + 1)->minutes();
+        pwPress($this->owner);
+        $this->travel(PaidWebsiteRuns::STALE_MINUTES + 1)->minutes();
+        pwWork(pwJob($run));
+        $this->travelBack();
+
+        expect(pwSite()?->status)->toBe('paused');
+    });
+
+    it('stops where it is, ordering nothing, when another run for the same address takes its place meanwhile', function (): void {
+        $run = pwPress($this->owner)->ulid;
+        $job = pwJob($run);
+        $other = (string) Str::ulid();
+        pwOnce('insert into "site_profiles"', fn () => app(PaidWebsiteRuns::class)->start($other, $job->customer, $job->site, PW_HOST, 'pressed again'));
+        pwWork($job);
+
+        expect(pwSite()?->status)->toBe('provisioning')
+            ->and(DB::table('billing_checkouts')->count())->toBe(0)
+            ->and(app(PaidWebsiteRuns::class)->find($other)['state'] ?? null)->toBe(PaidWebsiteRun::WAITING);
+    });
 
     it('settles no website but its own', function (): void {
         $run = pwPress($this->owner)->ulid;

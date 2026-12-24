@@ -79,6 +79,17 @@ final readonly class PaidWebsiteRuns
         return $record !== null && ! self::ended($record) && $this->store()->get(self::customerKey($record['customer'])) === $run;
     }
 
+    /**
+     * Whether another run of customer $customer, its current one and under way, makes the website with code
+     * $site that run $run was making: what becomes of that website is then the other run's to say.
+     */
+    public function takenOver(string $run, string $customer, string $site): bool
+    {
+        $current = $this->current($customer);
+
+        return $current !== null && $current['run'] !== $run && $current['site'] === $site && self::underWay($current);
+    }
+
     public function move(string $run, string $state): void
     {
         $this->change($run, ['state' => $state]);

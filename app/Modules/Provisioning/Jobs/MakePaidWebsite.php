@@ -63,7 +63,8 @@ use Throwable;
  * not made or judged again, and an order already open is the answer. So there is never a second website,
  * address or order, and a run that ends without its order leaves a website that is open or paused. So does one
  * that may not go on (its record lost, or another run in its place): it settles the website with its own code,
- * if it made one, and does nothing else.
+ * if it made one, and does nothing else; not even that while the customer's current run is under way for the
+ * same code, which would find its website paused in the middle of its setup.
  *
  * What no new try can change ends the run as failed with its reason; anything else is thrown and tried again
  * (3 tries), and failed() ends the run once the tries are spent. The invoice details are personal data: the
@@ -123,7 +124,7 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
             // ended, no longer kept, or another run of the customer took its place: nobody else is sure to come
             // back for a website this one made and left half way
             try {
-                $this->settle($guard);
+                $this->settle($runs, $guard);
             } catch (PaidWebsiteRefused) {
                 // the website at the address has another code: not this run's
             }
@@ -151,7 +152,9 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
                 }
                 $this->make($provision, $owner, $customer);
             }
-            $this->settle($guard);
+            if (! $this->settle($runs, $guard)) {
+                return;   // the run in its place opens it and orders for it
+            }
 
             $runs->move($this->run, PaidWebsiteRun::ORDERING);
             $this->saveBuyer($accounts, $owner);
@@ -188,7 +191,7 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
         $order = null;
         try {
             try {
-                $this->settle($guard);
+                $this->settle($runs, $guard);
             } catch (PaidWebsiteRefused $e) {
                 throw $e;
             } catch (Throwable $e) {
@@ -319,15 +322,19 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
     /**
      * This run's website, while still at `provisioning`, is opened as a free trial when its setup is done and
      * TrialSiteGuard lets it be one, else paused; any other is left as it is. Judged and written in one
-     * transaction, under the customer's lock.
+     * transaction, under the customer's lock. False, nothing done, when another run under way has taken the
+     * website over (PaidWebsiteRuns::takenOver()).
      *
      * @throws PaidWebsiteRefused address_taken
      */
-    private function settle(TrialSiteGuard $guard): void
+    private function settle(PaidWebsiteRuns $runs, TrialSiteGuard $guard): bool
     {
+        if ($runs->takenOver($this->run, $this->customer, $this->site)) {
+            return false;
+        }
         $made = $this->website();
         if ($made === null || $made['status'] !== 'provisioning') {
-            return;
+            return true;
         }
         ['id' => $siteId, 'whole' => $whole] = $made;
         DB::transaction(static function () use ($guard, $siteId, $whole): void {
@@ -341,6 +348,8 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
                 event(new PublicSiteChanged($siteId));
             }
         });
+
+        return true;
     }
 
     private function pauseUnjudged(TrialSiteGuard $guard): void

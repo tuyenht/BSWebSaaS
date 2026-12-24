@@ -44,7 +44,7 @@ use Throwable;
  *    what it already holds beyond them is kept, not hidden. It is a trial again only as
  *    TrialSiteGuard::fallBack() allows (the customer's other open trial websites under `sites.max`, the
  *    owner's trial claim free or the customer's), paused otherwise, in the same transaction; what was
- *    judged goes in the audit line (trial, claim). When the customer's websites are then past its limit,
+ *    judged goes in the audit line (trial, claim). When its other open websites already fill that limit,
  *    the website goes on the free plan whatever plan the customer has, and is held to the same rule.
  *  - Its next period paid (a renewal order paid for the period from this current_period_end, on the item,
  *    cycle and set the subscription still waits for): the period moves on by its cycle, kept on the day of

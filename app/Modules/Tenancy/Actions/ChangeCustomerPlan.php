@@ -28,11 +28,12 @@ use Illuminate\Support\Facades\DB;
  *
  * Each website of the customer (trashed ones too) keeps a copy of the plan in `sites.plan_id`,
  * written here in the same transaction as the customer's; Entitlement reads a website's features from it.
- * A website that pays for a plan of its own (SitePlanHolder: a plan subscription active or past due) keeps
- * the plan it pays for: a staff change of the customer's plan never overwrites it, and the result names
- * it. Its plan is SetSitePlan's to write. So is that of a website that waits for its first payment
- * (SitePlanHolder::waitingSiteIds()): it keeps the plan it carries until it is paid for, or it would get the
- * customer's paid plan, and be opened, without paying; the result does not name it.
+ * A website that stands apart from the plan the customer leaves (SitePlanHolder::sitesApart()) keeps its own,
+ * and the result names it with the reason: one that pays for a plan of its own keeps the plan it pays for;
+ * one on the free plan that was made to be paid for by itself, or that the end of its own paid plan left
+ * there, stays on it (and paused, when it is), or it would get the customer's paid plan, and be opened,
+ * without paying. Its plan is SetSitePlan's to write. Every other website follows at once, one with an
+ * order still to be paid included.
  *
  * The free trial's idle pause follows the plan in the same transaction: moving the customer onto the free
  * plan starts the idle days of each website that comes onto it (sites.last_admin_seen_at = now), and
@@ -52,7 +53,7 @@ final readonly class ChangeCustomerPlan
     /**
      * @param  string  $reason  why, as staff gave it; the history row keeps it
      * @param  int|null  $actorUserId  who made the change; null from the console
-     * @return CustomerPlanChange the plan the customer was on, and the websites left on the plan they pay for
+     * @return CustomerPlanChange the plan the customer was on, and the websites left on their own
      *
      * @throws PlanChangeRejectedException plan_not_sold
      */
@@ -78,10 +79,11 @@ final readonly class ChangeCustomerPlan
             Site::query()->withTrashed()->where('tenant_id', $customer->id)->orderBy('id')->lock('for no key update')->pluck('id');
 
             // read under the customer's lock: a payment putting a plan on a website waits for it (SetSitePlan)
-            $holder = app()->bound(SitePlanHolder::class) ? app(SitePlanHolder::class) : null;
-            $paid = $holder?->paidSiteIds($customer->id) ?? [];
-            // every website whose plan is not the customer's: paying for its own, or waiting for its first payment
-            $apart = [...$paid, ...($holder?->waitingSiteIds($customer->id) ?? [])];
+            // and before the customer's plan is written: which websites stand apart is told from the plan it leaves
+            ['paid' => $paid, 'free' => $onFree] = app()->bound(SitePlanHolder::class)
+                ? app(SitePlanHolder::class)->sitesApart($customer->id)
+                : ['paid' => [], 'free' => []];
+            $apart = [...$paid, ...$onFree];
 
             // a website coming onto the free trial starts its idle days now (read before its plan is
             // written: the plan it carried, else the customer's old one, was not the free one)
@@ -94,8 +96,8 @@ final readonly class ChangeCustomerPlan
 
             Tenant::query()->withTrashed()->whereKey($customer->id)->update(['plan_id' => $to]);
             // every website of the customer, trashed ones too, carries its plan: same transaction, so
-            // the two never disagree (the websites' own updated_at is left as it was); a website paying
-            // for a plan of its own, or waiting for its first payment, keeps it
+            // the two never disagree (the websites' own updated_at is left as it was); a website standing
+            // apart keeps its own
             Site::query()->withTrashed()->where('tenant_id', $customer->id)->whereNotIn('id', $apart)->toBase()->update(['plan_id' => $to]);
 
             TenantHistory::query()->create([
@@ -107,7 +109,8 @@ final readonly class ChangeCustomerPlan
                 'actor_user_id' => $actorUserId,
             ]);
 
-            // only a free trial is ever paused: a paused website of the customer now off it opens again (audited)
+            // only a free trial is ever paused: a paused website of the customer now off it opens again (audited);
+            // one that stands apart on the free plan is still on it, so it stays paused
             if (! $toTrial && app()->bound(PausedSiteReopener::class)) {
                 app(PausedSiteReopener::class)->reopenCustomerSites($customer->id);
             }
@@ -122,14 +125,21 @@ final readonly class ChangeCustomerPlan
                 event(new PublicSiteChanged(Cast::int($siteId)));
             }
 
-            $kept = $paid === [] ? [] : array_values(array_map(static fn (mixed $ulid): string => Cast::string($ulid),
-                Site::query()->withTrashed()->whereIn('id', $paid)->orderBy('id')->pluck('ulid')->all()));
-
-            return new CustomerPlanChange($was, $kept);
+            return new CustomerPlanChange($was, self::ulids($paid), self::ulids($onFree));
         });
 
         $customer->forceFill(['plan_id' => $to])->syncOriginalAttribute('plan_id');
 
         return $change;
+    }
+
+    /**
+     * @param  list<int>  $siteIds
+     * @return list<string> their references, ascending by website; no query for none
+     */
+    private static function ulids(array $siteIds): array
+    {
+        return $siteIds === [] ? [] : array_values(array_map(static fn (mixed $ulid): string => Cast::string($ulid),
+            Site::query()->withTrashed()->whereIn('id', $siteIds)->orderBy('id')->pluck('ulid')->all()));
     }
 }

@@ -23,9 +23,10 @@ use Illuminate\Support\Facades\DB;
  * a change to «no plan» it waited for. The order, customer then website, is the plan change's.
  *
  * Prints how many websites were filled, how many already had a plan, how many have none (their
- * customer has none), and the drift: websites whose plan is not their customer's after the run. A
- * real run that leaves drift exits non-zero. `--dry-run` writes nothing and ends with one line, the
- * number of websites a real run would fill (what the release step compares).
+ * customer has none), and the drift: websites whose plan is not their customer's after the run and that do
+ * not stand apart from it; on a line of their own, how many do. A real run that leaves drift exits
+ * non-zero. `--dry-run` writes nothing and ends with one line, the number of websites a real run would fill
+ * (what the release step compares).
  *
  * `--resync` repairs drift instead: every website whose plan is not its customer's (a stale plan, a
  * plan its customer no longer has, or none) is put on its customer's, trashed ones included, in the
@@ -33,14 +34,13 @@ use Illuminate\Support\Facades\DB;
  * code from before the column, then a redeploy). Each batch takes the same share lock as a fill. A
  * second run changes 0. With `--dry-run` it only counts, ending with that number.
  *
- * A website paying for a plan of its own (Shared\Contracts\SitePlanHolder) carries that plan, not its
- * customer's: it is never drift, and --resync never moves it; nor is one waiting for its first payment on
- * the plan it carries meanwhile. A payment putting the plan on a website
- * (SetSitePlan) only share-locks the customer, so the customers' lock alone does not order the two: a
- * resync batch also locks its websites, in id order after the customers (the order SetSitePlan takes
- * them in), and only then reads which of them pay. A payment already holding a website commits first
- * (the batch then reads it as paying and leaves it); one that comes later waits for the batch, then
- * writes its plan last. FOR NO KEY UPDATE still waits for SetSitePlan's FOR UPDATE, but not for content
+ * A website that stands apart from its customer's plan (Shared\Contracts\SitePlanHolder: it pays for its
+ * own, or is on the free plan with nobody paying for it) is never drift, and --resync never moves it. A
+ * payment putting the plan on a website (SetSitePlan) only share-locks the customer, so the customers' lock
+ * alone does not order the two: a resync batch also locks its websites, in id order after the customers
+ * (the order SetSitePlan takes them in), and only then reads which of them stand apart. A payment already
+ * holding a website commits first (the batch then reads it as paying and leaves it); one that comes later
+ * waits for the batch, then writes its plan last. FOR NO KEY UPDATE still waits for SetSitePlan's FOR UPDATE, but not for content
  * being added under a website (a foreign key check's FOR KEY SHARE).
  */
 final class BackfillSitePlans extends Command
@@ -76,6 +76,7 @@ final class BackfillSitePlans extends Command
             $counts['none'],
             $drift,
         ));
+        $this->tellApart($counts);
 
         if ($dry) {
             $this->line((string) $filled);
@@ -115,8 +116,10 @@ final class BackfillSitePlans extends Command
     private function resync(bool $dry): int
     {
         if ($dry) {
-            $drift = $this->counts()['drift'];
+            $counts = $this->counts();
+            $drift = $counts['drift'];
             $this->line(sprintf("Would resync %d website(s) to their customer's plan.", $drift));
+            $this->tellApart($counts);
             $this->line((string) $drift);
 
             return self::SUCCESS;
@@ -126,20 +129,23 @@ final class BackfillSitePlans extends Command
         foreach ($this->batches() as [$from, $to]) {
             $resynced += DB::transaction(static function () use ($from, $to): int {
                 self::lockCustomers($from, $to);
-                // the websites too, before reading which pay: a payment holding one (SetSitePlan) commits first
+                // the websites too, before reading which stand apart: a payment holding one (SetSitePlan) commits first
                 DB::select('select id from sites where id between ? and ? order by id for no key update', [$from, $to]);
+                $apart = self::apartBetween($from, $to);
 
                 return DB::update(
                     'update sites s set plan_id = t.plan_id from tenants t
                      where t.id = s.tenant_id and s.plan_id is distinct from t.plan_id and s.id between ? and ?
                        and s.id <> all(?::bigint[])',
-                    [$from, $to, self::pgArray(self::apartBetween($from, $to))],
+                    [$from, $to, self::pgArray([...$apart['paid'], ...$apart['free']])],
                 );
             });
         }
 
-        $drift = $this->counts()['drift'];
+        $counts = $this->counts();
+        $drift = $counts['drift'];
         $this->line(sprintf("Resynced %d website(s) to their customer's plan; drift %d.", $resynced, $drift));
+        $this->tellApart($counts);
         if ($drift > 0) {
             $this->error("{$drift} website(s) are on a plan that is not their customer's.");
 
@@ -193,46 +199,59 @@ final class BackfillSitePlans extends Command
 
     /**
      * Every website (trashed ones too): with a plan of its own, with none (and neither has its
-     * customer), and whose plan is not its customer's (one paying for its own, or waiting to, is not),
-     * counted batch by batch.
+     * customer), whose plan is not its customer's (drift), and standing apart from that plan, which is no
+     * drift (paid, free: SitePlanHolder::sitesApart()), counted batch by batch.
      *
-     * @return array{set: int, none: int, drift: int}
+     * @return array{set: int, none: int, drift: int, paid: int, free: int}
      */
     private function counts(): array
     {
-        $counts = ['set' => 0, 'none' => 0, 'drift' => 0];
+        $counts = ['set' => 0, 'none' => 0, 'drift' => 0, 'paid' => 0, 'free' => 0];
         foreach ($this->batches() as [$from, $to]) {
+            $apart = self::apartBetween($from, $to);
             $row = DB::selectOne(
                 'select count(*) filter (where s.plan_id is not null) as with_plan,
                         count(*) filter (where s.plan_id is null and t.plan_id is null) as without_plan,
                         count(*) filter (where s.plan_id is distinct from t.plan_id and s.id <> all(?::bigint[])) as drift
                  from sites s join tenants t on t.id = s.tenant_id
                  where s.id between ? and ?',
-                [self::pgArray(self::apartBetween($from, $to)), $from, $to],
+                [self::pgArray([...$apart['paid'], ...$apart['free']]), $from, $to],
             );
             $fields = is_object($row) ? get_object_vars($row) : [];
             $counts['set'] += Cast::int($fields['with_plan'] ?? 0);
             $counts['none'] += Cast::int($fields['without_plan'] ?? 0);
             $counts['drift'] += Cast::int($fields['drift'] ?? 0);
+            $counts['paid'] += count($apart['paid']);
+            $counts['free'] += count($apart['free']);
         }
 
         return $counts;
     }
 
+    /** @param  array{set: int, none: int, drift: int, paid: int, free: int}  $counts */
+    private function tellApart(array $counts): void
+    {
+        $this->line(sprintf(
+            "%d website(s) stand apart from their customer's plan: %d pay for their own, %d on the free plan until paid for.",
+            $counts['paid'] + $counts['free'],
+            $counts['paid'],
+            $counts['free'],
+        ));
+    }
+
     /**
-     * The websites with an id from $from to $to whose plan is not their customer's: paying for one of their
-     * own, or waiting for its first payment (none while no module tells).
+     * The websites with an id from $from to $to that stand apart from their customer's plan (none while no
+     * module tells).
      *
-     * @return list<int>
+     * @return array{paid: list<int>, free: list<int>}
      */
     private static function apartBetween(int $from, int $to): array
     {
         if (! app()->bound(SitePlanHolder::class)) {
-            return [];
+            return ['paid' => [], 'free' => []];
         }
-        $holder = app(SitePlanHolder::class);
 
-        return [...$holder->paidSiteIdsBetween($from, $to), ...$holder->waitingSiteIdsBetween($from, $to)];
+        return app(SitePlanHolder::class)->sitesApartBetween($from, $to);
     }
 
     /** @param list<int> $ids a Postgres array literal of them, bound as one parameter */

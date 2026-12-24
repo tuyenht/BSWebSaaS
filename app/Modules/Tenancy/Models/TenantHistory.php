@@ -38,7 +38,11 @@ final class TenantHistory extends Model
 
     public const string KIND_RESUMED = 'resumed';
 
-    /** In the meta of a `site_created` row: the website was made to be paid for (it waits for its first payment). */
+    /**
+     * In the meta of a `site_created` row: the website was made to be paid for by itself. Read back: such a
+     * website, while on the free plan, does not follow its customer's (Shared\Contracts\SitePlanHolder), and
+     * its customer's next press knows it again (Provisioning\Support\PaidWebsites).
+     */
     public const string AWAITS_PAYMENT = 'awaits_payment';
 
     /** Every kind the table's CHECK takes. */
