@@ -523,8 +523,8 @@ final class Index extends Component
         if ($ask === 'leave') {
             $this->closeEditor();
         } elseif ($ask === 'inuse') {
-            if (! $this->inPlan('users')) {
-                return;   // Thành viên would only show its locked card; the dialog offers no way there
+            if (! $this->inPlan('users') && ! $this->mayCleanUp()) {
+                return;   // Thành viên would only show its locked card; for the owner it still has the clean-up list
             }
             $this->redirectRoute('admin.users.index', ['nhom' => [$name]], navigate: true);
         } elseif ($ask === 'delete' || $ask === 'delete_kept') {
@@ -975,15 +975,21 @@ final class Index extends Component
             $words = ['role' => $this->askRole, 'members' => trans_choice('admin.members.x_members', $m, ['n' => $m]),
                 'invites' => trans_choice('admin.roles.invites_waiting', $i, ['n' => $i])];
 
+            // without Thành viên in the plan, only the owner still frees the role there (CleansUpMembers)
             $membersOn = $this->inPlan('users');
-            $text = $membersOn ? 'admin.roles.inuse_text' : 'admin.roles.inuse_off_text';
+            $wayOut = $membersOn || $this->mayCleanUp();
+            $text = $membersOn ? 'admin.roles.inuse_text' : ($wayOut ? 'admin.roles.inuse_off_owner' : 'admin.roles.inuse_off_other');
 
             return ['title' => __('admin.roles.inuse_title'), 'lines' => [__($i > 0 ? $text.'_inv' : $text, $words)],
-                'ok' => $membersOn ? Cast::string(__('admin.roles.inuse_ok')) : false, 'cancel' => __('admin.close'), 'danger' => false, 'icon' => 'ri-error-warning'];
+                'ok' => $wayOut ? Cast::string(__('admin.roles.inuse_ok')) : false, 'cancel' => __('admin.close'), 'danger' => false, 'icon' => 'ri-error-warning'];
         }
 
         return ['title' => __('admin.roles.delete_off_title', ['role' => $this->askRole]),
-            'lines' => [__($this->ask === 'delete_kept' ? 'admin.roles.delete_kept_text' : 'admin.roles.delete_off_text')],
+            'lines' => [__(match (true) {
+                $this->ask === 'delete_kept' => 'admin.roles.delete_kept_text',
+                ! $this->inPlan('roles') => 'admin.roles.delete_locked_text',
+                default => 'admin.roles.delete_off_text',
+            })],
             'ok' => __('admin.roles.delete_off_ok'), 'cancel' => __('admin.cancel'), 'danger' => true, 'icon' => 'ri-delete-bin'];
     }
 
@@ -1072,7 +1078,7 @@ final class Index extends Component
             default => __('admin.roles.pv_affect', ['members' => trans_choice('admin.members.x_members', $m, ['n' => $m])]),
         };
 
-        $choices = $this->levelChoices();
+        $choices = $this->trim ? [$this->init['level']] : $this->levelChoices();   // «Bớt quyền» keeps the level: only that one is shown
         $probe = new Role;
         $levels = array_map(function (int $level) use ($probe, $roles): array {
             $probe->forceFill(['level' => $level, 'is_system' => false]);

@@ -141,8 +141,9 @@ it('removes a member as the screen does: their roles go and the removal is on re
         Livewire::actingAs($owner->fresh())->test(Index::class)
             ->call('askRemove', $member->ulid)->assertSet('confirmOpen', true)
             ->assertSee(__('admin.members.rm_title', ['name' => 'Đỗ Thu Hà']))
+            ->assertSee('Việc này không vào Thùng rác. Muốn mời lại, website cần gói có Thành viên.')->assertDontSee(__('admin.members.rm_l3'))
             ->call('confirmRemove')->assertOk()
-            ->assertSee(__('admin.members.removed', ['name' => 'Đỗ Thu Hà']))->assertSee(__('admin.members.clean_empty'));
+            ->assertSee('Đã gỡ Đỗ Thu Hà khỏi website. Muốn mời lại, website cần gói có Thành viên.')->assertDontSee('Mời thành viên')->assertSee(__('admin.members.clean_empty'));
         expect(DB::table('model_has_roles')->where('site_id', 1)->where('model_id', $member->id)->exists())->toBeFalse()
             ->and(DB::table('audit_logs')->where('action', 'rbac.role.revoked')->exists())->toBeTrue();
     });
@@ -156,9 +157,43 @@ it('withdraws a waiting invitation, on record', function (): void {
     app(Tenancy::class)->enter(1, function () use ($owner, $invitation): void {
         Livewire::actingAs($owner->fresh())->test(Index::class)
             ->call('askRevoke', $invitation)->assertSee(__('admin.members.rv_title', ['email' => 'khach-moi@example.test']))
+            ->assertSee('Không hoàn tác được. Muốn mời lại, website cần gói có Thành viên.')->assertDontSee(__('admin.members.rv_body'))
             ->call('confirmRevoke')->assertOk()->assertSee(__('admin.members.inv_revoked', ['email' => 'khach-moi@example.test']));
         expect(Invitation::query()->where('ulid', $invitation)->value('revoked_at'))->not->toBeNull()
             ->and(DB::table('audit_logs')->where('action', 'rbac.invitation.revoked')->exists())->toBeTrue();
+    });
+});
+
+it('says how to let someone back in as before while the plan has the screen', function (): void {
+    $owner = memberCleanUpUser('owner');
+    $member = memberCleanUpUser('viewer', ['name' => 'Đỗ Thu Hà']);
+    $invitation = memberCleanUpInvite($owner, 'khach-moi@example.test');
+    memberCleanUpModule(true);
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $member, $invitation): void {
+        Livewire::actingAs($owner->fresh())->test(Index::class)
+            ->call('askRevoke', $invitation)->assertSee(__('admin.members.rv_body'))->call('cancelRevoke')
+            ->call('askRemove', $member->ulid)->assertSee(__('admin.members.rm_l3'))
+            ->call('confirmRemove')->assertSee(__('admin.members.removed', ['name' => 'Đỗ Thu Hà']));
+    });
+});
+
+it('keeps to the holders of the role the roles screen asks about, until none is left', function (): void {
+    $owner = memberCleanUpUser('owner', ['name' => 'Trần Chủ']);
+    memberCleanUpUser('viewer', ['name' => 'Đỗ Thu Hà']);
+    $editor = memberCleanUpUser('editor', ['name' => 'Lê Biên Tập']);
+    $invitation = memberCleanUpInvite($owner, 'khach-moi@example.test');
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $editor, $invitation): void {
+        $names = fn ($page): array => array_column($page->viewData('cleanUp')['members'], 'name');
+        $page = Livewire::withQueryParams(['nhom' => ['editor']])->actingAs($owner->fresh())->test(Index::class);
+        expect($names($page))->toBe(['Lê Biên Tập'])->and($page->viewData('cleanUp')['total'])->toBe(1)->and($page->viewData('cleanUp')['invitations'])->toBe([]);
+        $page->assertDontSeeHtml('id="members-clean-i"')   // a part with nothing in it is not drawn
+            ->call('askRemove', $editor->ulid)->call('confirmRemove')->assertSet('groups', [])->assertDontSee(__('admin.members.clean_empty'));
+        expect($names($page))->toBe(['Trần Chủ', 'Đỗ Thu Hà'])->and($page->viewData('cleanUp')['invTotal'])->toBe(1);
+
+        $viewers = Livewire::withQueryParams(['nhom' => ['viewer']])->actingAs($owner->fresh())->test(Index::class);
+        expect($names($viewers))->toBe(['Đỗ Thu Hà'])->and(array_column($viewers->viewData('cleanUp')['invitations'], 'ulid'))->toBe([$invitation]);
     });
 });
 
@@ -211,7 +246,7 @@ it('refuses the owner everything else, and any other value', function (): void {
             }, array_filter($method->getParameters(), fn (ReflectionParameter $p): bool => ! $p->isOptional()));
             (clone $page)->call($method->getName(), ...$args)->assertForbidden();
         }
-        foreach (['search' => 'a', 'tab' => 'loi-moi', 'panelFor' => $member->ulid, 'removeFor' => $member->ulid, 'removeBulk' => true, 'inviteOpen' => true, 'undoRoles' => ['ulid' => $member->ulid, 'roles' => ['owner']]] as $property => $value) {
+        foreach (['search' => 'a', 'per' => 50, 'groups' => ['viewer'], 'tab' => 'loi-moi', 'panelFor' => $member->ulid, 'removeFor' => $member->ulid, 'removeBulk' => true, 'inviteOpen' => true, 'undoRoles' => ['ulid' => $member->ulid, 'roles' => ['owner']]] as $property => $value) {
             (clone $page)->set($property, $value)->assertForbidden();
         }
         expect($member->fresh()->roles()->pluck('name')->all())->toBe(['viewer']);
@@ -256,11 +291,15 @@ it('reads the members and the invitations page by page on a flat query budget', 
     app(Tenancy::class)->enter(1, function () use ($owner): void {
         $page = Livewire::actingAs($owner->fresh())->test(Index::class);
         $view = $page->viewData('cleanUp');
-        expect($view['members'])->toHaveCount(20)->and($view['invitations'])->toHaveCount(20)
+        expect($view['members'])->toHaveCount(10)->and($view['invitations'])->toHaveCount(10)
             ->and($view['older'])->not->toBeNull()->and($view['invOlder'])->not->toBeNull();
-        $next = $page->call('older', $view['older'])->call('olderInvitations', $view['invOlder'])->viewData('cleanUp');
-        expect($next['members'])->toHaveCount(5)->and($next['invitations'])->toHaveCount(4)
+        $page->assertSeeHtmlInOrder(['1–10 / 25', '1–10 / 24'])->assertSeeHtml(['aria-label="Phân trang thành viên"', 'aria-label="Phân trang lời mời"'])->assertDontSeeHtml('wire:model.live="per"');
+        $next = $page->call('older', $view['older'])->call('olderInvitations', $view['invOlder'])->assertSeeHtmlInOrder(['11–20 / 25', '11–20 / 24'])->viewData('cleanUp');
+        expect($next['members'])->toHaveCount(10)->and($next['invitations'])->toHaveCount(10)
             ->and(array_intersect(array_column($view['members'], 'ulid'), array_column($next['members'], 'ulid')))->toBe([])
             ->and($next['newer'])->not->toBeNull()->and($next['invNewer'])->not->toBeNull();
+        $last = $page->call('older', $next['older'])->call('olderInvitations', $next['invOlder'])->assertSeeHtmlInOrder(['21–25 / 25', '21–24 / 24'])->viewData('cleanUp');
+        expect($last['older'])->toBeNull()->and($last['invOlder'])->toBeNull();
+        $page->call('newer', $last['newer'])->call('newerInvitations', $last['invNewer'])->assertSeeHtmlInOrder(['11–20 / 25', '11–20 / 24']);
     });
 });

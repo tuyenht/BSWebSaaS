@@ -508,7 +508,7 @@ final class Index extends Component
         }
 
         $this->undoRoles = null;
-        $this->say(__('admin.members.removed', ['name' => $target->name]));
+        $this->say(__($this->membersInPlan() ? 'admin.members.removed' : 'admin.members.removed_off', ['name' => $target->name]));
         $this->focusCleanUp();
     }
 

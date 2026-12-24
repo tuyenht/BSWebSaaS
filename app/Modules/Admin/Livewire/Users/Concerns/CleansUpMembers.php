@@ -12,21 +12,27 @@ use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Support\RoleHierarchyGuard;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 
 /**
  * «Việc dọn dẹp còn làm được»: what the website's owner still does on the members screen while the
  * plan does not have it — remove a member, withdraw a waiting invitation. Both are the screen's own
  * askRemove()/confirmRemove() and askRevoke()/confirmRevoke(), with the same rules, questions and
- * audit lines; only the list is drawn here, under the locked card. Members and invitations are each
- * read page by page from a cursor, as in the screen's two tables.
+ * audit lines; only the list is drawn here, under the locked card, in two parts: the members and the
+ * waiting invitations, each read page by page from a cursor, as in the screen's two tables. The roles
+ * screen leads here with one role chosen (?nhom=…): the list then keeps to its holders, and once none
+ * of them is left it is the whole list again.
  *
  * GatesMembersPlan decides who gets it; everyone else sees the locked card and nothing is read.
  */
 trait CleansUpMembers
 {
-    /** The values the browser may change while only the clean-up is open: the two questions closing, and the page size. */
-    private const array CLEAN_UP_VALUES = ['confirmOpen', 'revokeOpen', 'per'];
+    /** The values the browser may change while only the clean-up is open: the two questions closing. */
+    private const array CLEAN_UP_VALUES = ['confirmOpen', 'revokeOpen'];
+
+    /** Rows on a page of each part. */
+    private const int CLEAN_UP_PER = 10;
 
     /** The page of waiting invitations under the members (an invitation's ulid). */
     public string $invAfter = '';
@@ -50,7 +56,7 @@ trait CleansUpMembers
     /**
      * The list and its open question.
      *
-     * @return array{members: list<array{ulid: string, name: string, sub: string, why: string|null}>, invitations: list<array{ulid: string, name: string, sub: string, why: string|null}>, older: string|null, newer: string|null, invOlder: string|null, invNewer: string|null, empty: bool, removeMember: User|null, revoking: Invitation|null}
+     * @return array{members: list<array{ulid: string, name: string, sub: string, why: string|null}>, invitations: list<array{ulid: string, name: string, sub: string, why: string|null}>, older: string|null, newer: string|null, from: int, total: int, invOlder: string|null, invNewer: string|null, invFrom: int, invTotal: int, empty: bool, removeMember: User|null, revoking: Invitation|null}
      */
     private function cleanUpView(): array
     {
@@ -62,16 +68,14 @@ trait CleansUpMembers
         $guard = app(RoleHierarchyGuard::class);
         $actor = $this->actor();
 
-        $page = $directory->page('', [], $this->per, $this->after, $this->before);
-        if ($page['rows']->isEmpty() && $this->after.$this->before !== '') {
-            // the last ones of that page were just removed
-            $this->after = $this->before = '';
-            $page = $directory->page('', [], $this->per, '', '');
-        }
-        $waiting = $invitations->page('pending', '', [], $this->per, $this->invAfter, $this->invBefore);
-        if ($waiting['rows']->isEmpty() && $this->invAfter.$this->invBefore !== '') {
-            $this->invAfter = $this->invBefore = '';
-            $waiting = $invitations->page('pending', '', [], $this->per, '', '');
+        [$page, $waiting] = $this->cleanUpPages($directory, $invitations);
+        $alone = self::onlyThemselves($page, $actor) && $waiting['rows']->isEmpty();
+        if ($alone && $this->groups !== []) {
+            // nobody is left in the role the roles screen asked about: the whole list again
+            $this->groups = [];
+            $this->after = $this->before = $this->invAfter = $this->invBefore = '';
+            [$page, $waiting] = $this->cleanUpPages($directory, $invitations);
+            $alone = self::onlyThemselves($page, $actor) && $waiting['rows']->isEmpty();
         }
 
         $ceiling = $guard->levelCeiling($actor);
@@ -101,19 +105,54 @@ trait CleansUpMembers
                 ];
             }
         }
-        $alone = $members === [] || (count($members) === 1 && $page['older'] === null && $page['newer'] === null && $page['rows']->first()?->id === $actor->id);
 
         return [
             'members' => $members,
             'invitations' => $rows,
             'older' => $page['older'],
             'newer' => $page['newer'],
+            'from' => $page['newer'] === null ? 1 : $directory->countBefore($page['newer'], $this->groups) + 1,
+            'total' => $directory->matchCount('', $this->groups),
             'invOlder' => $waiting['older'],
             'invNewer' => $waiting['newer'],
-            'empty' => $alone && $rows === [],
+            'invFrom' => $waiting['newer'] === null ? 1 : $invitations->countBefore('pending', $waiting['newer'], $this->groups) + 1,
+            'invTotal' => $invitations->matchCount('pending', '', $this->groups),
+            'empty' => $alone,
             'removeMember' => $this->confirmOpen && ! $this->removeBulk ? $this->siteMember($this->removeFor) : null,
             'revoking' => $this->revokeOpen ? $this->siteInvitation($this->revokeFor) : null,
         ];
+    }
+
+    /**
+     * The page of members and the page of waiting invitations in view; a page whose last rows were just removed gives way to the first.
+     *
+     * @return array{0: array{rows: Collection<int, User>, older: ?string, newer: ?string}, 1: array{rows: Collection<int, Invitation>, older: ?string, newer: ?string}}
+     */
+    private function cleanUpPages(MemberDirectory $directory, InvitationDirectory $invitations): array
+    {
+        $page = $directory->page('', $this->groups, self::CLEAN_UP_PER, $this->after, $this->before);
+        if ($page['rows']->isEmpty() && $this->after.$this->before !== '') {
+            $this->after = $this->before = '';
+            $page = $directory->page('', $this->groups, self::CLEAN_UP_PER, '', '');
+        }
+        $waiting = $invitations->page('pending', '', $this->groups, self::CLEAN_UP_PER, $this->invAfter, $this->invBefore);
+        if ($waiting['rows']->isEmpty() && $this->invAfter.$this->invBefore !== '') {
+            $this->invAfter = $this->invBefore = '';
+            $waiting = $invitations->page('pending', '', $this->groups, self::CLEAN_UP_PER, '', '');
+        }
+
+        return [$page, $waiting];
+    }
+
+    /**
+     * No member on the list but, at most, the one reading it.
+     *
+     * @param  array{rows: Collection<int, User>, older: ?string, newer: ?string}  $page
+     */
+    private static function onlyThemselves(array $page, User $actor): bool
+    {
+        return $page['rows']->isEmpty()
+            || ($page['rows']->count() === 1 && $page['older'] === null && $page['newer'] === null && $page['rows']->first()->id === $actor->id);
     }
 
     /** After a removal or a withdrawal the row and its button are gone: the focus goes to the list's heading. */

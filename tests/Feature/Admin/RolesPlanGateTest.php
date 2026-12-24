@@ -268,17 +268,24 @@ it('leads nowhere from the member counts while the plan has no members screen', 
     });
 });
 
-it('says why a role in use stays, without a way to a members screen the plan does not have', function (): void {
+it('says why a role in use stays while the plan has no members screen, and leads only the owner to what can still be done there', function (): void {
     $owner = rolesGateMember('owner');
+    $admin = rolesGateMember('admin');
     rolesGateCustom('Duyệt tin');
     app(Tenancy::class)->enter(1, fn () => User::factory()->create()->assignRole('Duyệt tin'));
     rolesGateModule(true);
 
-    app(Tenancy::class)->enter(1, function () use ($owner): void {
-        $page = Livewire::actingAs($owner->fresh())->test(Index::class)
+    app(Tenancy::class)->enter(1, function () use ($owner, $admin): void {
+        Livewire::actingAs($owner->fresh())->test(Index::class)
+            ->call('askDelete', 'Duyệt tin')->assertSet('ask', 'inuse')
+            ->assertSee('Nhóm “Duyệt tin” còn 1 thành viên. Gói hiện tại không gồm Thành viên nên không chuyển họ sang nhóm khác được. Gỡ họ khỏi website hoặc hủy lời mời ở màn Thành viên (mục «Việc dọn dẹp còn làm được»), rồi quay lại xóa nhóm. Trong lúc chờ, nhóm vẫn có hiệu lực với những người này.')
+            ->assertSee(__('admin.roles.inuse_ok'))->assertSeeHtml('wire:click="confirmAsk"')
+            ->call('confirmAsk')->assertRedirect(route('admin.users.index', ['nhom' => ['Duyệt tin']]));
+
+        $page = Livewire::actingAs($admin->fresh())->test(Index::class)
             ->call('askDelete', 'Duyệt tin')->assertSet('ask', 'inuse')
             ->assertSee(__('admin.roles.inuse_title'))
-            ->assertSee('Nhóm “Duyệt tin” còn 1 thành viên. Gói hiện tại không gồm Thành viên nên chưa chuyển họ sang nhóm khác hay hủy lời mời được.')->assertSee(__('admin.close'))
+            ->assertSee('Nhóm “Duyệt tin” còn 1 thành viên. Gói hiện tại không gồm Thành viên nên không chuyển họ sang nhóm khác được. Chủ website gỡ được họ hoặc hủy lời mời ở màn Thành viên; xong việc đó mới xóa được nhóm. Trong lúc chờ, nhóm vẫn có hiệu lực với những người này.')->assertSee(__('admin.close'))
             ->assertDontSee(__('admin.roles.inuse_ok'))->assertDontSeeHtml('wire:click="confirmAsk"');
         $page->call('confirmAsk')->assertNoRedirect()->assertSet('ask', '')->assertSet('asking', false);
     });

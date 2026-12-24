@@ -141,7 +141,9 @@ it('takes permissions away and leaves the name and the level, on record', functi
     app(Tenancy::class)->enter(1, function () use ($owner): void {
         roleCleanUpPage($owner)->call('openTrim', ROLE_CLEAN_UP_NAME)
             ->assertSee('Bớt quyền: Duyệt tin')->assertSee(__('admin.roles.trim_desc'))
-            ->assertSeeHtml('readonly')->assertDontSeeHtml('wire:click="pickLevel')
+            ->assertSeeHtml('readonly aria-readonly="true"')->assertSee('Không đổi tên khi bớt quyền.')->assertDontSee(__('admin.roles.name_hint'))
+            ->assertDontSeeHtml('wire:click="pickLevel')->assertViewHas('editor', fn (array $editor): bool => array_column($editor['levels'], 'level') === [40])
+            ->assertSee('Vị trí cấp giữ nguyên khi bớt quyền. Gói hiện tại không gồm mục này nên chỉ bỏ bớt quyền được.')
             ->call('toggle', 'entries.approve')->call('save')->assertOk()
             ->assertSet('mode', '')->assertSet('trim', false)->assertSeeHtml('roles-clean-h');
         expect(roleCleanUpStored())->toBe(['name' => ROLE_CLEAN_UP_NAME, 'level' => 40, 'permissions' => ['entries.review', 'entries.view']]);
@@ -183,6 +185,24 @@ it('keeps only what the role holds as it is stored: anything more is refused and
     app(Tenancy::class)->enter(1, function () use ($owner): void {
         app(UpdateCustomRole::class)->takeAway($owner->fresh(), Role::findByName('Thiếu quyền xem', PermissionRegistry::GUARD), ['entries.review']);
         expect(roleCleanUpStored('Thiếu quyền xem')['permissions'])->toBe(['entries.review']);
+    });
+});
+
+it('drops with the save what belongs to an area the plan has switched off, and says so before it', function (): void {
+    $owner = roleCleanUpUser('owner');
+    roleCleanUpModule(false, 'contacts');
+    roleCleanUpRole(['entries.view', 'entries.review', 'forms.view']);
+
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        roleCleanUpPage($owner)->call('openTrim', ROLE_CLEAN_UP_NAME)
+            ->assertViewHas('editor', fn (array $editor): bool => $editor['pv']['drop'] === __('admin.members.perm.forms.view') && $editor['pv']['rem'] === '')
+            ->assertSee(__('admin.roles.pv_drop_text', ['list' => __('admin.members.perm.forms.view')]))
+            ->call('toggle', 'entries.review')
+            ->assertViewHas('editor', fn (array $editor): bool => $editor['pv']['drop'] === __('admin.members.perm.forms.view') && $editor['pv']['rem'] === __('admin.members.perm.entries.review'))
+            ->call('save')->assertOk()->assertSet('trim', false);
+        expect(roleCleanUpStored()['permissions'])->toBe(['entries.view']);
+        $meta = json_decode((string) DB::table('audit_logs')->where('action', 'rbac.role.updated')->value('meta'), true);
+        expect($meta['removed'])->toEqualCanonicalizing(['entries.review', 'forms.view'])->and($meta['added'])->toBe([]);
     });
 });
 
@@ -228,6 +248,7 @@ it('asks before a delete, which has no way back there, and moves the role to the
     app(Tenancy::class)->enter(1, function () use ($owner): void {
         roleCleanUpPage($owner)->call('askDelete', ROLE_CLEAN_UP_NAME)->assertSet('ask', 'delete')
             ->assertSee(__('admin.roles.delete_off_title', ['role' => ROLE_CLEAN_UP_NAME]))
+            ->assertSee('Gói hiện tại không gồm Nhóm quyền nên không khôi phục được nhóm này sau khi xóa.')->assertDontSee(__('admin.roles.delete_off_text'))
             ->call('confirmAsk')->assertOk()->assertSet('undoKey', '')->assertSee(__('admin.roles.clean_empty'));
         expect(roleCleanUpStored())->toBeNull()
             ->and(DB::table('audit_logs')->where('action', 'rbac.role.deleted')->exists())->toBeTrue();

@@ -2027,6 +2027,30 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $cleanUp = $without('users', $open($owner, '/admin/users'));
     expect($cleanUp)->toContain('members-clean-h', e(__('admin.members.clean_remove')), e(__('admin.members.rv_ok')));
     file_put_contents($dir.'/members-cleanup.html', $cleanUp);
+    // more members and invitations than one page of each part holds, and the question before a removal there
+    [$long, $remove] = json_decode($without('users', fn (): string => app(Tenancy::class)->enter(1, function () use ($owner, $manager, $withSnapshot): string {
+        DB::beginTransaction();
+        try {
+            $viewer = Role::findByName('viewer', PermissionRegistry::GUARD);
+            foreach (['Nguyễn Văn An', 'Trần Thị Bích', 'Lê Minh Châu', 'Phạm Quốc Dũng', 'Hoàng Thu Hà', 'Vũ Đức Khánh', 'Đặng Thảo Linh', 'Bùi Ngọc Mai', 'Đỗ Tuấn Nam', 'Ngô Phương Oanh', 'Dương Hữu Phúc'] as $n => $name) {
+                $member = User::factory()->create(['name' => $name]);
+                DB::table('model_has_roles')->insert(['role_id' => $viewer->getKey(), 'model_type' => User::class, 'model_id' => $member->id, 'site_id' => 1]);
+                Invitation::query()->create(['email' => "ctv{$n}@congty.vn", 'token_hash' => hash('sha256', "ctv{$n}"), 'invited_by' => $manager->id, 'sent_at' => now(), 'expires_at' => now()->addDays(7)])
+                    ->roles()->attach($viewer->getKey(), ['site_id' => 1]);
+            }
+            $page = Livewire::actingAs($owner)->test(MembersIndex::class);
+            $long = $withSnapshot($page);
+            $member = collect($page->viewData('cleanUp')['members'])->firstWhere('why', null)['ulid'];
+
+            return json_encode([$long, $withSnapshot($page->call('askRemove', $member))], JSON_THROW_ON_ERROR);
+        } finally {
+            DB::rollBack();
+        }
+    })), true, flags: JSON_THROW_ON_ERROR);
+    expect($long)->toContain('members-clean-m', 'members-clean-i', '1–10 / ')
+        ->and($remove)->toContain(e(__('admin.members.rm_l3_off')), 'wire:click="confirmRemove"');
+    file_put_contents($dir.'/members-cleanup-long.html', $swap($cleanUp, $long, 'admin\\.users\\.index'));
+    file_put_contents($dir.'/members-cleanup-remove.html', $swap($cleanUp, $remove, 'admin\\.users\\.index'));
     // the same website with its owner alone, for this one page
     $alone = $without('users', fn (): string => app(Tenancy::class)->enter(1, function () use ($owner, $withSnapshot): string {
         DB::beginTransaction();
@@ -2075,16 +2099,23 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $trim = $without('roles', fn (): string => app(Tenancy::class)->enter(1, fn (): string => $withSnapshot(Livewire::actingAs($owner)->test(RolesIndex::class)->call('openTrim', $ownName))));
     expect($trim)->toContain(e(__('admin.roles.trim_title', ['role' => $ownName])), 'readonly');
     file_put_contents($dir.'/roles-trim.html', $swap($cleanUp, $trim, 'admin\\.roles\\.index'));
-    // the plan without the members screen: a role someone holds stays, and the dialog only closes
+    // the plan without the members screen: a role someone holds stays; the owner is led to the clean-up list, a manager only closes
     $holder = User::factory()->create();
-    $inUse = $without('users', fn (): string => app(Tenancy::class)->enter(1, function () use ($holder, $owner, $ownName, $withSnapshot): string {
+    app(Tenancy::class)->enter(1, function () use ($holder, $manager, $ownName): void {
         $holder->assignRole($ownName);
-
-        return $withSnapshot(Livewire::actingAs($owner)->test(RolesIndex::class)->call('askDelete', $ownName));
-    }));
-    app(Tenancy::class)->enter(1, fn () => $holder->syncRoles([]));
-    expect($inUse)->toContain(e(__('admin.roles.inuse_title')))->not->toContain('wire:click="confirmAsk"');
-    file_put_contents($dir.'/roles-delete-nomembers.html', $swap((string) file_get_contents($dir.'/roles.html'), $inUse, 'admin\\.roles\\.index'));
+        $manager->syncRoles(['admin']);
+    });
+    $inUse = fn (User $as): string => $without('users', fn (): string => app(Tenancy::class)->enter(1, fn (): string => $withSnapshot(Livewire::actingAs($as->fresh())->test(RolesIndex::class)->call('askDelete', $ownName))));
+    $forOwner = $inUse($owner);
+    $forManager = $inUse($manager);
+    app(Tenancy::class)->enter(1, function () use ($holder, $manager): void {
+        $holder->syncRoles([]);
+        $manager->syncRoles([]);
+    });
+    expect($forOwner)->toContain(e(__('admin.roles.inuse_title')), 'wire:click="confirmAsk"')
+        ->and($forManager)->toContain(e(__('admin.roles.inuse_title')))->not->toContain('wire:click="confirmAsk"');
+    file_put_contents($dir.'/roles-delete-nomembers.html', $swap((string) file_get_contents($dir.'/roles.html'), $forOwner, 'admin\\.roles\\.index'));
+    file_put_contents($dir.'/roles-delete-nomembers-manager.html', $swap((string) file_get_contents($dir.'/roles.html'), $forManager, 'admin\\.roles\\.index'));
     app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->updateOrCreate(['feature_key' => 'rbac.custom_roles'], ['value' => true]));
     $this->flushSession();
     $new = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/roles?nhom=editor&che=moi')->assertOk()->getContent();
@@ -2529,5 +2560,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 248);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 251);
 });
