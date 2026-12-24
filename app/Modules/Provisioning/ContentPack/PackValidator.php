@@ -26,6 +26,7 @@ use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\SchemaHtml;
 use App\Modules\Theme\Components\SchemaImages;
+use App\Modules\Theme\Components\SlideButtons;
 use App\Modules\Theme\Rendering\LayoutSlots;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use App\Modules\Theme\Theming\ThemeResolver;
@@ -576,6 +577,8 @@ final readonly class PackValidator
                 } elseif (self::slotsIn($blocks) !== [] || self::documentsIn($blocks) !== []) {
                     $errors[] = "{$where}: an image reference is not supported inside a block slot.";
                 } else {
+                    // checked as it is stored: each slide of a slider holding its own buttons
+                    $blocks = SlideButtons::moveAll($blocks)['blocks'];
                     $check = Validator::make(['blocks' => $blocks], ['blocks' => [$this->pageJson->forSlots()]]);
                     foreach ($check->errors()->all() as $message) {
                         $errors[] = "{$where}: {$message}";
@@ -978,6 +981,8 @@ final readonly class PackValidator
 
                 continue;
             }
+            // checked as it is stored: each slide of a slider holding its own buttons
+            $blocks = is_array($blocks) ? SlideButtons::moveAll($blocks)['blocks'] : $blocks;
             $check = Validator::make(['body' => self::withPlaceholderMedia($blocks)], ['body' => [$this->pageJson]]);
             foreach ($check->errors()->all() as $message) {
                 $errors[] = "{$item->key}: body ({$locale}): {$message}";

@@ -226,6 +226,22 @@ Rollback (any step): `sed -i '/^DB_ADMIN_PASSWORD=/d' /opt/bswebsaas/prod/.env &
   3. Remove data the old code cannot render (whatever the deploy's post-reload commands added).
   4. If a migration broke data, restore the pre-deploy dump.
 
+### Reading the background bot check
+
+The lead forms, the sign-in and the reset request ask the visitor's browser for a small calculation and only count
+the answers (`config/botcheck.php`, `Shared\Support\BotCheck`); nobody is refused because of them. The daily summary,
+when it is sent, carries one line about it if there were checks. The detail comes from:
+
+```bash
+docker exec bsweb_prod_app php artisan bot-check:rates --days=7 --sites=50
+```
+
+It reads counters only. The sums are kept 35 days, the numbers per website 14. Days before every kept page was drawn
+again by the new code (`storefront:purge-edge --all`, step 5) count forms that could not ask yet: leave them out. To
+stop the check, set `driver` to `off` in `config/botcheck.php` and deploy: the server gives out and judges nothing
+more (the pages still ask and are told there is none), and the lead forms, the sign-in and the reset request
+work as they did before.
+
 ## Giving a sign-in address back to an account
 
 An account that was taken back after an email change can be left without an address: its earlier one belongs to another account by now, or it is platform staff without an authenticator app. Nobody can sign in to it with an address, and the person sees a page that sends them to support. Check who they are first, over a channel you already had (the phone number on the contract, a paper in hand), never by the mail they write from alone.

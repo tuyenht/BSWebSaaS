@@ -1,0 +1,76 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Admin\Support;
+
+use App\Modules\Admin\Errors\AdminErrorPages;
+use App\Modules\Notifications\Contracts\NoticeWording;
+use App\Modules\Rbac\Support\RoleLabel;
+use App\Modules\Shared\Support\Cast;
+use Illuminate\Support\Traits\Localizable;
+
+/**
+ * The admin's words for coded notice facts: `roles` (list of role name + whether built in),
+ * `screen_route` (read as `:screen`, the name the menu gives it) and an empty `staff` (support staff
+ * with no name). A built-in role reads its translated label, a site's own role its own name; a screen
+ * that no longer has a name reads "this item".
+ */
+final class NoticeWords implements NoticeWording
+{
+    use Localizable;
+
+    #[\Override]
+    public function words(array $data): array
+    {
+        return array_map(static fn (array $labels): string => implode(', ', $labels), $this->labels($data));
+    }
+
+    #[\Override]
+    public function wordsInEveryLanguage(array $data): array
+    {
+        if ($this->labels($data) === []) {
+            return []; // most notices hold text only: no language files are listed for them
+        }
+
+        // each label once: a site's own role is the same word in every language, and the line is cut short
+        $all = [];
+        foreach (Locales::codes() as $code) {
+            foreach ($this->withLocale($code, fn (): array => $this->labels($data)) as $key => $labels) {
+                $all[$key] = array_values(array_unique([...$all[$key] ?? [], ...$labels]));
+            }
+        }
+
+        return array_map(static fn (array $labels): string => implode(' ', $labels), $all);
+    }
+
+    /**
+     * The coded facts of $data, each as its labels in the current language.
+     *
+     * @param  array<array-key, mixed>  $data
+     * @return array<string, list<string>>
+     */
+    private function labels(array $data): array
+    {
+        $facts = [];
+        $roles = $data['roles'] ?? null;
+        if (is_array($roles)) {
+            $labels = [];
+            foreach ($roles as $role) {
+                if (is_array($role) && is_string($role['name'] ?? null)) {
+                    $labels[] = RoleLabel::forName($role['name'], ($role['system'] ?? false) === true);
+                }
+            }
+            $facts['roles'] = $labels;
+        }
+        $route = $data['screen_route'] ?? null;
+        if (is_string($route)) {
+            $facts['screen'] = [AdminErrorPages::screenTitleOf($route) ?? Cast::string(__('errors.this_item'))];
+        }
+        if (($data['staff'] ?? null) === '') {
+            $facts['staff'] = [Cast::string(__('admin.support.staff'))];
+        }
+
+        return $facts;
+    }
+}
