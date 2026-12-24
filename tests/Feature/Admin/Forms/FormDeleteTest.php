@@ -17,6 +17,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -813,6 +814,7 @@ it('deletes from the editor\'s ⋮ with the list\'s question and message, unsave
     app(Tenancy::class)->enter(1, function () use ($manager, $form): void {
         Livewire::actingAs($manager)->test(FormEditor::class, ['ulid' => $form->ulid])
             ->assertSee(__('admin.list.more_for', ['name' => __('form_builder.editing_form')]))
+            ->assertSee(__('form_builder.more_aria', ['name' => 'Yêu cầu báo giá'])) // the menu's own title, as on the list
             ->assertSee(__('form_builder.place_on_page'))
             ->assertSee('askDelete(', false)
             ->set('name', 'Tên chưa lưu')
@@ -887,7 +889,7 @@ it('deletes only the form the editor has open, never the system form, and leaves
         app(DeleteForm::class)->handle($form);
         $page->call('askDelete', $form->ulid)
             ->assertSet('confirmOpen', false)
-            ->assertJs(leftForList(['text' => __('form_builder.toast_gone'), 'stay' => true, 'close' => __('admin.close')]));
+            ->assertJs(leftForList(['text' => __('form_builder.toast_gone'), 'icon' => Blade::render('<x-bs-admin::icon name="ri-error-warning" class="size-4" />'), 'stay' => true, 'close' => __('admin.close')]));
     });
 
     expect(formRowsLeft($other)['forms'])->toBe(1)
@@ -915,6 +917,19 @@ it('keeps «Hoàn tác» in the editor to what the message on the screen says', 
         expect($status())->toBe('disabled')->and($page->instance()->changeCount())->toBe(0);
         $page->call('undoLast')->assertSet('active', false);
         expect($status())->toBe('active')->and($page->instance()->changeCount())->toBe(1);
+
+        // turned on by hand after «Tắt biểu mẫu»: it stays on
+        $page = Livewire::actingAs($manager)->test(FormEditor::class, ['ulid' => $form->ulid])
+            ->set('active', false)->call('askDelete', $form->ulid)->call('switchOffInstead')
+            ->set('active', true)->call('undoLast')->assertSet('active', true);
+        expect($page->instance()->changeCount())->toBe(0);
+
+        // turned on by a colleague after the editor opened: the member's draft never touched the switch
+        Form::query()->whereKey($form->id)->update(['status' => 'disabled']);
+        $page = Livewire::actingAs($manager)->test(FormEditor::class, ['ulid' => $form->ulid])->assertSet('active', false);
+        Form::query()->whereKey($form->id)->update(['status' => 'active']);
+        $page->call('askDelete', $form->ulid)->call('switchOffInstead')->call('undoLast')->assertSet('active', true);
+        expect($status())->toBe('active')->and($page->instance()->changeCount())->toBe(0);
 
         // turned off by a colleague while the question was open: nothing was switched, nothing to undo
         $page = Livewire::actingAs($manager)->test(FormEditor::class, ['ulid' => $form->ulid])

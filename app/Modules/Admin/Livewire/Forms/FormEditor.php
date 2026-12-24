@@ -31,6 +31,7 @@ use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Theme\Chrome\StorefrontChrome;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Js;
 use Illuminate\View\View;
@@ -149,7 +150,7 @@ final class FormEditor extends Component
     #[Locked]
     public int $saidSeq = 0;
 
-    /** After «Tắt biểu mẫu»: the draft's own switch before it, which «Hoàn tác» puts back with the form turned on again. */
+    /** After «Tắt biểu mẫu»: what «Hoàn tác» sets the draft's switch to, with the form turned on again. */
     #[Locked]
     public ?bool $switchUndo = null;
 
@@ -405,11 +406,12 @@ final class FormEditor extends Component
     public function undoLast(): void
     {
         if ($this->switchUndo !== null) {
-            $drawn = $this->switchUndo;
+            // the switch set by hand since then stays as the member set it
+            $draft = $this->active === $this->saved['active'] ? $this->switchUndo : $this->active;
             $this->switchUndo = null;
             $this->toastMsg = '';
             if ($this->setStatus((string) $this->ulid, true) !== null) {
-                $this->active = $drawn;
+                $this->active = $draft;
             }
 
             return;
@@ -1118,7 +1120,10 @@ final class FormEditor extends Component
 
     private function formGone(): void
     {
-        $this->leaveForList(['text' => (string) __('form_builder.toast_gone')] + $this->untilClosed());
+        $this->leaveForList([
+            'text' => (string) __('form_builder.toast_gone'),
+            'icon' => Blade::render('<x-bs-admin::icon name="ri-error-warning" class="size-4" />'),
+        ] + $this->untilClosed());
     }
 
     /** @return array{stay: true, close: string} a message on the next screen that stays until it is closed */
@@ -1131,7 +1136,7 @@ final class FormEditor extends Component
      * To the list, where the message is shown. The draft goes with the form, so the unsaved-changes
      * guard lets go (bsLeaveTo).
      *
-     * @param  array{text: string, stay?: bool, close?: string}  $toast
+     * @param  array{text: string, icon?: string, stay?: bool, close?: string}  $toast
      */
     private function leaveForList(array $toast): void
     {
@@ -1141,9 +1146,10 @@ final class FormEditor extends Component
 
     private function switchOff(string $ulid): void
     {
-        $drawn = $this->active;
+        // a switch the member had not touched comes back on; an unsaved one comes back as it was drawn
+        $draft = $this->active === $this->saved['active'] || $this->active;
         if ($this->setStatus($ulid, false) === true) {
-            $this->switchUndo = $drawn;
+            $this->switchUndo = $draft;
         }
     }
 
