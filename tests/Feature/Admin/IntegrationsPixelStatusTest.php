@@ -119,7 +119,8 @@ it('asks no query for the website’s address when the request came to it', func
     $with = $open();
     app(Tenancy::class)->enter(1, fn () => SiteIntegration::query()->update(['enabled' => false]));
 
-    expect($with)->toBe($open());
+    // the one more looks for the privacy page a running tool may ask to correct
+    expect($with)->toBe($open() + 1);
 });
 
 /** The drawing of one admin icon, to tell which icon a line carries. */
