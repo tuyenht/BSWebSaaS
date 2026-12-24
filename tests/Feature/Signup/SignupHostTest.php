@@ -57,6 +57,8 @@ it('serves no Livewire endpoint on its host: the sign-up pages are plain forms',
 
 it('reads no table at all on the sign-up host (no tenant context)', function (): void {
     config(['signup.enabled' => true]);
+    // whether Google may be offered is asked once a minute, for every visitor
+    $this->get('https://signup.test/dang-ky')->assertOk();
 
     $queries = countQueries(fn () => $this->get('https://signup.test/dang-ky')->assertOk());
 
