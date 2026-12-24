@@ -14,7 +14,8 @@ namespace App\Modules\Shared\Ai;
  *
  * Another language may put a sentence's links in another order, so among the tags of one kind each tag
  * of the answer takes the source tag it is (pairs()): the words of a link keep the address the AI gave
- * them, never the one that stood in that place in the source.
+ * them, not the one that stood in that place in the source. An address the AI gave more often than the
+ * source has it, or one the source does not have, is put right: no link of the source is lost.
  *
  * Applied only when the answer has the source's tags in the same order (same names, opening and
  * closing): otherwise the answer is returned as it is, for the caller's own checks (the sanitizer, the
@@ -92,9 +93,10 @@ final class TranslatedMarkup
     /**
      * pairs() for the tags of one kind, as many on both sides. When the answer holds the source's tags
      * in any order, each takes its own: the one with its attributes, else (an attribute changed) the one
-     * with its address. Otherwise a link whose address is one of the source's keeps it, even one given
-     * twice, so the caller's checks see that the other was lost; a link whose address the source does not
-     * have takes, in order, those no other took; and the tags of any other kind go by place.
+     * with its address. Otherwise each link takes the first of these it can: the source's link in its place,
+     * when the address is that one; another of the source's links with its address, not taken yet; the link
+     * of its own place, whatever its address; then, in order, those no other took. The tags of any other
+     * kind go by place.
      *
      * @param  list<string>  $source
      * @param  list<string>  $answer
@@ -115,13 +117,22 @@ final class TranslatedMarkup
         if ($kind !== 'a') {
             return array_keys($answer);
         }
-        $left = array_values(array_diff(array_keys($source), $pairs));
+        $pairs = [];
         foreach ($gives as $i => $address) {
-            if (isset($pairs[$i])) {
-                continue;
+            if ($address === $has[$i]) {
+                $pairs[$i] = $i;
             }
-            $at = $address === '' ? false : array_search($address, $has, true);
-            $pairs[$i] = $at === false ? (int) array_shift($left) : $at;
+        }
+        $pairs += self::matched(array_diff_key($has, $pairs), array_diff_key($gives, $pairs));
+        $left = array_diff(array_keys($source), $pairs);
+        foreach (array_keys(array_diff_key($gives, $pairs)) as $i) {
+            if (isset($left[$i])) {
+                $pairs[$i] = $i;
+                unset($left[$i]);
+            }
+        }
+        foreach (array_keys(array_diff_key($gives, $pairs)) as $i) {
+            $pairs[$i] = (int) array_shift($left);
         }
 
         return $pairs;
@@ -130,8 +141,8 @@ final class TranslatedMarkup
     /**
      * The first place in $has, not taken yet, of each value of $gives; a value with none is left out.
      *
-     * @param  list<string>  $has
-     * @param  list<string>  $gives
+     * @param  array<int, string>  $has
+     * @param  array<int, string>  $gives
      * @return array<int, int>
      */
     private static function matched(array $has, array $gives): array

@@ -65,14 +65,30 @@ it('gives each link the address its words had when the answer orders the sentenc
         ->toBe('<p><a href="{account_url}">account</a> <a href="{site_url}" title="Trang chủ">website</a> <a href="/x?a=1&amp;b=2">prices</a></p>');
 });
 
-it('never points a doubled link\'s words elsewhere, and leaves an answer that dropped a link as it came', function (): void {
+it('gives a link the answer pointed at another\'s address its own back, and leaves an answer that dropped a link as it came', function (): void {
     $source = '<p><a href="/a" class="k">một</a> và <a href="/b">hai</a></p>';
 
-    // both keep the address the answer gave them, with the source\'s attributes: the caller sees /b is gone
     expect(TranslatedMarkup::keep($source, '<p><a href="/a">one</a> and <a href="/a">two</a></p>'))
-        ->toBe('<p><a href="/a" class="k">one</a> and <a href="/a" class="k">two</a></p>')
+        ->toBe('<p><a href="/a" class="k">one</a> and <a href="/b">two</a></p>')
+        // the one standing in its source place keeps the address, not the first one
+        ->and(TranslatedMarkup::keep($source, '<p><a href="/b">one</a> and <a href="/b">two</a></p>'))
+        ->toBe('<p><a href="/a" class="k">one</a> and <a href="/b">two</a></p>')
         ->and(TranslatedMarkup::keep($source, '<p><a href="/b">two</a> and one</p>'))->toBe('<p><a href="/b">two</a> and one</p>');
 });
+
+it('loses no link of the source, whatever addresses the answer gives', function (array $source, array $answer, array $kept): void {
+    $links = static fn (array $addresses): string => implode(' ', array_map(static fn (string $address, int $i): string => "<a href=\"{$address}\">{$i}</a>", $addresses, array_keys($addresses)));
+
+    expect(TranslatedMarkup::keep($links($source), $links($answer)))->toBe($links($kept));
+})->with([
+    'one twice, one unknown' => [['/a', '/b', '/c'], ['/a', '/a', '/zz'], ['/a', '/b', '/c']],
+    'the last one twice' => [['/a', '/b', '/c'], ['/c', '/b', '/c'], ['/a', '/b', '/c']],
+    'one three times' => [['/a', '/b', '/c'], ['/b', '/b', '/b'], ['/a', '/b', '/c']],
+    'one moved, one twice and in neither place its own' => [['/a', '/b', '/c'], ['/c', '/c', '/a'], ['/c', '/b', '/a']],
+    'one moved, one unknown' => [['/a', '/b', '/c'], ['/b', '/zz', '/a'], ['/b', '/c', '/a']],
+    'twice in the source, three times in the answer' => [['/a', '/a', '/b'], ['/a', '/a', '/a'], ['/a', '/a', '/b']],
+    'each once, in another order' => [['/a', '/b', '/c'], ['/c', '/a', '/b'], ['/c', '/a', '/b']],
+]);
 
 it('gives every other kind of tag its own attributes when the answer moved it, and goes by place when it changed them', function (): void {
     $pictures = '<img data-media-id="5" data-size="md" alt="Máy"> <img data-media-id="6" alt="Đồ gá">';
