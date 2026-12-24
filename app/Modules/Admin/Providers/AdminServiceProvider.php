@@ -488,8 +488,8 @@ final class AdminServiceProvider extends ServiceProvider
         // runs. So no list of screens is kept here: the sign-in pages let a paused website through, the account
         // recovery pages and the console have neither check.
         // The page is the one the server wrote into the component's snapshot (memo: path, method, host, route) when
-        // it drew it. The browser sends the snapshot back, but the checksum over all of it (keyed with the app key)
-        // is verified first, so naming another page is refused as a corrupt payload. A real snapshot of a page
+        // it drew it. The browser sends the snapshot back, but the checksum over it (all but its list of child
+        // components, keyed with the app key) is verified first, so naming another page is refused as corrupt. A real snapshot of a page
         // without the checks can be sent at any time, and then runs that page's own component and nothing else;
         // beside one of another page, each is judged by its own. Another host's snapshot is not found.
         // Livewire skips the checks for a component drawn on the same page as the one before it, and remembers that

@@ -7,7 +7,8 @@ namespace App\Modules\Admin\Support;
 use Illuminate\Http\Request;
 
 /**
- * What a Livewire update is for, read by the middleware of /livewire/update before Livewire itself runs.
+ * What a Livewire update is for, read by the middleware of /livewire/update before Livewire itself runs, and
+ * whether one is being served, asked by a page's own middleware that Livewire runs again.
  */
 final class LivewireUpdate
 {
