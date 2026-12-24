@@ -14,6 +14,7 @@ use App\Modules\Cms\Support\DisplayDate;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\JobFacts;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Tenancy\Context\SiteTime;
 use Illuminate\Database\Eloquent\Builder;
@@ -219,6 +220,7 @@ final readonly class ListPage
         $routes = SiteRoute::query()
             ->whereIn('taxonomy_id', [$chipParentId, ...$children->pluck('id')->all()])
             ->where('locale', $locale)
+            ->whereRaw(...app(LegalDocumentSection::class)->openCategory('routes.taxonomy_id'))
             ->pluck('path', 'taxonomy_id');
 
         $chips = [];

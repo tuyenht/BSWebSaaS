@@ -11,6 +11,7 @@ use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\GridCategoryKey;
 use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\JobFacts;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Shared\Contracts\Component;
@@ -104,13 +105,16 @@ final readonly class EntryGridComponent implements Component
         // Without a valid key, by its localized slug (an old block). Unknown/empty slug → empty grid.
         // Slugs are stored lower case; read as text the column compares with a leakproof operator,
         // which RLS lets the (site_id, locale, (slug::text)) index serve (a citext `=` it does not).
+        // A category of the «Văn bản» section the website's plan leaves out reads as an unknown one.
+        $open = app(LegalDocumentSection::class)->openCategory('taxonomy_translations.taxonomy_id');
         $taxonomyTranslation = match (true) {
             $key !== null => TaxonomyTranslation::query()
                 ->join('taxonomies', 'taxonomies.id', '=', 'taxonomy_translations.taxonomy_id')
                 ->where('taxonomies.ulid', $key)
                 ->where('taxonomy_translations.locale', $locale)
+                ->whereRaw(...$open)
                 ->first(['taxonomy_translations.*']),
-            $slug !== '' => TaxonomyTranslation::query()->where('locale', $locale)->whereRaw('slug::text = ?', [mb_strtolower($slug)])->first(),
+            $slug !== '' => TaxonomyTranslation::query()->where('locale', $locale)->whereRaw('slug::text = ?', [mb_strtolower($slug)])->whereRaw(...$open)->first(),
             default => null,
         };
 
@@ -141,6 +145,7 @@ final readonly class EntryGridComponent implements Component
             ->where('type', 'post')
             ->where('status', 'published')
             ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))
+            ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'))
             ->whereHas('taxonomies', fn (Builder $query) => $query->whereKey($taxonomyId))
             ->with(['translations', 'routes', 'sectors.translations'])
             // nulls last: a backward walk of the posts list index
@@ -204,6 +209,7 @@ final readonly class EntryGridComponent implements Component
             ->join('taxonomies', 'taxonomies.id', '=', 'taxonomy_translations.taxonomy_id')
             ->where('taxonomies.parent_id', $taxonomyId)
             ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptCategories($query))
+            ->whereRaw(...app(LegalDocumentSection::class)->openCategory('taxonomies.id'))
             ->where('taxonomy_translations.locale', $locale)
             ->orderBy('taxonomies.position')
             ->orderBy('taxonomies.id')
@@ -228,6 +234,7 @@ final readonly class EntryGridComponent implements Component
         // language still counts and shows. Only the chips need a name, so only named ones get a chip.
         $childIds = Taxonomy::query()->where('parent_id', $taxonomyId)
             ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptCategories($query))
+            ->whereRaw(...app(LegalDocumentSection::class)->openCategory('taxonomies.id'))
             ->orderBy('position')->orderBy('id')->limit(self::TAB_CHILDREN_READ)->pluck('id')->map(fn (mixed $id): int => Cast::int($id))->all();
         $names = $childIds === [] ? [] : TaxonomyTranslation::query()->where('locale', $locale)->whereIn('taxonomy_id', $childIds)->pluck('name', 'taxonomy_id')->all();
         $ids = [$taxonomyId, ...$childIds];
@@ -235,6 +242,7 @@ final readonly class EntryGridComponent implements Component
             ->where('type', 'post')
             ->where('status', 'published')
             ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))
+            ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'))
             ->whereHas('taxonomies', fn (Builder $query) => $query->whereIn('taxonomies.id', $ids));
 
         $entries = $branch()
@@ -352,6 +360,7 @@ final readonly class EntryGridComponent implements Component
             ->where('entries.type', 'post')
             ->where('entries.status', 'published')
             ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))
+            ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'))
             ->whereIn('entry_taxonomies.taxonomy_id', $taxonomyIds)
             ->select(['entries.id as entry_id', 'entry_taxonomies.taxonomy_id'])
             ->selectRaw('row_number() over (partition by entry_taxonomies.taxonomy_id order by entries.published_at desc nulls last, entries.id desc) as tab_rank');

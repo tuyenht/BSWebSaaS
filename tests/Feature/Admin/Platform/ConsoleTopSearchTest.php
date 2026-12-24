@@ -83,7 +83,7 @@ it('speaks of what the console searches: customers, websites and screens', funct
 
     $words = json_decode((string) ctsOne($dom, '[x-data="bsTopSearch"]')->getAttribute('data-quick-text'), true);
     expect($words['sites'])->toBe([
-        'active' => 'Đang chạy', 'provisioning' => 'Đang chuẩn bị', 'suspended' => 'Tạm ngưng', 'archived' => 'Đã đóng', 'paused' => __('admin.psites.status_paused', [], 'vi'),
+        'active' => 'Đang chạy', 'provisioning' => 'Đang chuẩn bị', 'suspended' => 'Tạm ngưng', 'archived' => 'Lưu trữ', 'paused' => __('admin.psites.status_paused', [], 'vi'),
     ])->and($words)->toHaveKeys(['found', 'none', 'error', 'wait'])
         // no website content is searched here, so none of its words is sent
         ->and($words)->not->toHaveKey('status')->not->toHaveKey('post');

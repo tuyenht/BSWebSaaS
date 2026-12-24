@@ -20,6 +20,7 @@ use App\Modules\Storefront\EdgeCache\NullEdgeCache;
 use App\Modules\Storefront\EdgeCache\PageEndTime;
 use App\Modules\Storefront\EdgeCache\PurgeOnPublicChange;
 use App\Modules\Storefront\IndexNow\IndexNowNotices;
+use App\Modules\Storefront\Legal\LegalDocumentPages;
 use App\Modules\Storefront\Search\SiteSearch;
 use App\Modules\Storefront\Support\DrawerProducts;
 use App\Modules\Storefront\Support\PrivacyPolicyLink;
@@ -78,6 +79,8 @@ final class StorefrontServiceProvider extends ServiceProvider
         $this->app->scoped(PageEndTime::class);
         // The word counts of one request's search, asked by the suggestions and by their total.
         $this->app->scoped(SiteSearch::class);
+        // Per request: which categories belong to the «Văn bản» section, asked by the gate and the page.
+        $this->app->scoped(LegalDocumentPages::class);
         // The webhook sender's lookup: stateless, the system resolver (tests swap in a fixed answer).
         $this->app->bind(HostResolver::class, SystemHostResolver::class);
     }

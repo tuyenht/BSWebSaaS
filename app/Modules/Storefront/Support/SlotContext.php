@@ -9,6 +9,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\LayoutSlotBlocks;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Theme\Components\ButtonLink;
@@ -175,6 +176,7 @@ final readonly class SlotContext
             ->select(['taxonomies.id', 'taxonomies.path', 'taxonomies.position'])
             ->where('vocabulary', $category->vocabulary)
             ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptCategories($query))
+            ->whereRaw(...app(LegalDocumentSection::class)->openCategory('taxonomies.id'))
             ->where(fn (Builder $branch) => $branch
                 ->whereKey($rootId)
                 ->orWhereRaw('taxonomies.path <@ (select root.path from taxonomies root where root.id = ?)', [$rootId]))

@@ -65,8 +65,8 @@
                 </div>
             @endif
         </div>
-        <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $isOn ? 'true' : 'false' }}" wire:click="toggle('{{ $key }}')"
-                aria-label="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}" title="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}"></button>
+        <x-bs-admin::switch :checked="$isOn" wire:click="toggle('{{ $key }}')"
+            aria-label="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}" title="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}" />
     </div>
 
     @if ($isOn)

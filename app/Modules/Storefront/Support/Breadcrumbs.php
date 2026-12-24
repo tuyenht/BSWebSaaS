@@ -9,6 +9,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Support\HiddenSections;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Facades\DB;
 
@@ -16,8 +17,9 @@ use Illuminate\Support\Facades\DB;
  * The breadcrumb trail of a storefront page: "Home / … / current". One trail feeds both the page's
  * BreadcrumbList JSON-LD (`url`, absolute) and the visible breadcrumb (`href`, the site path), so
  * the two always list the same levels. A category's levels come from its tree path (ids, root
- * first), a page's from its parent pages; a level with no name in the page's language, or a parent
- * page that is not published, is left out rather than linked to a page that does not open.
+ * first), a page's from its parent pages; a level with no name in the page's language, a category of a
+ * section the website may not show, or a parent page that is not published, is left out rather than
+ * linked to a page that does not open.
  *
  * A top-level category or page costs no query; a nested category costs one read for its
  * ancestors' names, a nested page one walk up its parents plus one read each for those pages,
@@ -87,6 +89,7 @@ final readonly class Breadcrumbs
             $names = TaxonomyTranslation::query()
                 ->whereIn('taxonomy_id', $ancestors)
                 ->where('locale', $locale)
+                ->whereRaw(...app(LegalDocumentSection::class)->openCategory('taxonomy_translations.taxonomy_id'))
                 ->get(['taxonomy_id', 'name', 'slug'])
                 ->keyBy('taxonomy_id');
             foreach ($ancestors as $id) {

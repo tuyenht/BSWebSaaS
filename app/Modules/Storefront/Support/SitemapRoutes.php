@@ -15,6 +15,7 @@ use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryShareImage;
 use App\Modules\Cms\Support\HiddenSections;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -566,19 +567,24 @@ final readonly class SitemapRoutes
         $hidden = app(HiddenSections::class);
         [$shown, $shownBindings] = $hidden->postsSql();
         $products = app(PlanWrites::class)->productsShown();
+        // A website whose plan leaves the «Văn bản» section out answers 404 on its pages: none is listed.
+        $section = app(LegalDocumentSection::class);
+        [$openPost, $openBindings] = $section->openEntry('e.id');
 
         return SiteRoute::query()
             ->whereIn('locale', $this->locales->public())
-            ->where(function (Builder $query) use ($thankYou, $hidden, $shown, $shownBindings, $products): void {
+            ->where(function (Builder $query) use ($thankYou, $hidden, $shown, $shownBindings, $products, $section, $openPost, $openBindings): void {
                 $query->whereHas('entry', fn (Builder $entry) => $entry
                     ->where('status', 'published')
                     ->whereNotIn('entries.ulid', $thankYou)
                     ->tap(static fn (Builder $visible) => $hidden->exceptPosts($visible))
+                    ->whereRaw(...$section->openEntry('entries.id'))
                     ->whereHas('translations', fn (Builder $translation) => $translation
                         ->whereColumn('entry_translations.locale', 'routes.locale')
                         ->where('entry_translations.status', 'published')))
                     ->orWhereHas('taxonomy', fn (Builder $taxonomy) => $taxonomy
                         ->tap(static fn (Builder $visible) => $hidden->exceptCategories($visible))
+                        ->whereRaw(...$section->openCategory('taxonomies.id'))
                         ->whereHas('translations', fn (Builder $translation) => $translation
                             ->whereColumn('taxonomy_translations.locale', 'routes.locale'))
                         // a tag page is listed once it holds two posts published in the route's language
@@ -587,10 +593,10 @@ final readonly class SitemapRoutes
                             ->orWhereRaw('cardinality(array(select 1 from entry_taxonomies et
                                 join entries e on e.site_id = et.site_id and e.id = et.entry_id
                                     and e.type = \'post\' and e.status = \'published\' and e.deleted_at is null
-                                where et.site_id = taxonomies.site_id and et.taxonomy_id = taxonomies.id and et.position >= ?
+                                where et.site_id = taxonomies.site_id and et.taxonomy_id = taxonomies.id and et.position >= ? and '.$openPost.'
                                     and exists (select 1 from entry_translations t where t.site_id = e.site_id and t.entry_id = e.id
                                         and t.locale = routes.locale and t.status = \'published\')'.$shown.'
-                                limit 2)) = 2', [Entry::FACET_POSITION_BASE, ...$shownBindings])))
+                                limit 2)) = 2', [Entry::FACET_POSITION_BASE, ...$openBindings, ...$shownBindings])))
                     ->when($products, fn (Builder $query) => $query->orWhereIn('product_id', Product::query()
                         ->select('products.id')
                         ->where('status', 'published')

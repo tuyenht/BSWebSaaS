@@ -137,6 +137,11 @@ final class ScreenGuide
             'faq' => 2,
             'list' => ['search', 'support'],
         ],
+        'staff' => [
+            'perms' => [['platform.users.manage', 'p1']],
+            'steps' => ['add' => 'add', 'more' => 'row-more'],
+            'faq' => 2,
+        ],
         // a website's own log
         'activity' => [
             'perms' => [['activity.view', 'p1']],

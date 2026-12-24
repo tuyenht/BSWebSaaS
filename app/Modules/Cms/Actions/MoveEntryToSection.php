@@ -65,8 +65,9 @@ use Illuminate\Support\Facades\Gate;
  * the post's), so the other languages cannot be sent alongside.
  *
  * What the move dialog offers is read from this class too, so it offers only what the move takes:
- * refusalFor() (the checks on the post and the member that no target changes) and openSections() (the
- * sections the move takes this post into, from this member) are the same checks handle() makes.
+ * refusalFor() (the checks on the post and the member that no target changes) and sectionsFor() (the
+ * sections the move takes this post into, from this member, and those it refuses for a reason of the
+ * post's own state) are the same checks handle() makes.
  */
 final readonly class MoveEntryToSection
 {
@@ -137,19 +138,26 @@ final readonly class MoveEntryToSection
     }
 
     /**
-     * The keys of the sections that take this post moved by this member (the section the post is in
-     * not left out: the dialog leaves it out): post sections this website has and shows, and where an
-     * approval workflow governs one, only with a send-for-review move the member's role holds and none
-     * of governed()'s refusals. The website's sections are read once, one workflow per section, the
-     * post's languages once when a section is governed. Reads only.
+     * How this website's post sections stand to this post moved by this member, keys in menu order (the
+     * section the post is in not left out: the dialog leaves it out).
+     *
+     * open: they take it — post sections this website has and shows, and where an approval workflow
+     * governs one, only with a send-for-review move the member's role holds and none of governed()'s
+     * refusals. refused: an approval workflow governs them and the member's role holds a send move
+     * there, but governed() refuses, for the reason in refusal (one for all of them; null when none).
+     * A section left out for any other reason is in neither list.
+     *
+     * The website's sections are read once, one workflow per section, the post's languages once when a
+     * section is governed. Reads only.
      *
      * @param  string  $locale  the language the member works in (handle()'s)
-     * @return list<string>
+     * @return array{open: list<string>, refused: list<string>, refusal: ?string}
      */
-    public function openSections(Entry $entry, User $actor, string $locale): array
+    public function sectionsFor(Entry $entry, User $actor, string $locale): array
     {
         $governedRefusal = null;
         $open = [];
+        $refused = [];
         foreach ($this->sections->postSectionKeys() as $key) {
             if ($this->legal->hides($key) || app(SectionWrites::class)->closed($key)) {
                 continue;
@@ -161,13 +169,15 @@ final readonly class MoveEntryToSection
                 }
                 $governedRefusal ??= [$this->governed($entry, $actor, $locale)['refusal']];
                 if ($governedRefusal[0] !== null) {
+                    $refused[] = $key;
+
                     continue;
                 }
             }
             $open[] = $key;
         }
 
-        return $open;
+        return ['open' => $open, 'refused' => $refused, 'refusal' => $governedRefusal[0] ?? null];
     }
 
     /**
@@ -216,7 +226,7 @@ final readonly class MoveEntryToSection
             $this->assertMovable($entry, $actor);
             $this->authorizeTarget($category, $actor);
             app(SectionWrites::class)->guardFiling($entry, [$category->id]);   // out of a section the plan does not give, never into one
-            // the category's section is $sectionKey (assertTarget): the workflow openSections() reads
+            // the category's section is $sectionKey (assertTarget): the workflow sectionsFor() reads
             $workflow = $this->engine->activeFor($sectionKey);
             $send = $workflow !== null
                 ? ($this->sendMoveFor($workflow, $actor) ?? throw new EntryMoveRejectedException('target_forbidden'))
@@ -297,7 +307,7 @@ final readonly class MoveEntryToSection
     /**
      * At a governed section, judged before anything is written: why it may not take this post from this
      * member (refusal, null when it may), and the language the move sends for review (sent, null when it
-     * sends none). The one source of both for handle() and openSections(). Reads the post's languages once.
+     * sends none). The one source of both for handle() and sectionsFor(). Reads the post's languages once.
      *
      * sent: a post the move leaves a draft (a draft, or one it takes off the website) sends one language:
      * the only one standing (published or waiting) when exactly one does, else the member's (sendLocale).
