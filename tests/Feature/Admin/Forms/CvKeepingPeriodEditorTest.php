@@ -145,6 +145,17 @@ it('takes no period but the four, and none for a field the form does not have', 
     });
 })->with(['empty' => '', 'not offered' => 2, 'text' => 'mãi mãi', 'a list' => [[3]]]);
 
+it('brings a removed CV field back with its period, and counts no change', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $page = ckeOpen(['ulid' => ckeForm()->ulid]);
+        $before = $page->get('fields');
+
+        $page->call('removeField', 'cv')->assertDontSee(CvKeepingPeriod::sentence(6))
+            ->call('undoLast')->assertSet('fields', $before)->assertSet('fields.1.keep_months', 6)
+            ->assertSee(CvKeepingPeriod::sentence(6))->assertViewHas('changes', 0);
+    });
+});
+
 it('says a changed period is for CVs received from the save on, until it is set back or saved', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $note = __('form_builder.cv_keep_changed');

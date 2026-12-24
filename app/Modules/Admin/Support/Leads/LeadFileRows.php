@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support\Leads;
 
 use App\Modules\Forms\Models\Form;
+use App\Modules\Forms\Models\FormField;
 use App\Modules\Forms\Models\FormSubmissionFile;
+use App\Modules\Forms\Support\CvKeepingPeriod;
 use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Forms\Support\LeadFileKinds;
 use App\Modules\Forms\Support\LeadFileStorage;
@@ -20,7 +22,8 @@ use Illuminate\Support\Collection;
  * not kept why, as far as its row tells: over the field's number of files (the files past it), larger
  * than the limit, else not of the kind the field takes (a wrong or disguised file, or one the
  * browser could not send whole). The reasons are read against today's limits (the field's number of
- * files, the size limit): a row keeps no reason of its own. A kept file with a keeping period (a CV)
+ * files, the size limit): a row keeps no reason of its own. In a field that takes CVs a file can leave
+ * alone, so the places move up: a file of a kind the field takes then only says it was not kept. A kept file with a keeping period (a CV)
  * also gives the day it goes, on the website's calendar, and its months, both from its own row: a form
  * changed since says nothing about it.
  */
@@ -58,6 +61,7 @@ final class LeadFileRows
                 'reason' => ! $bad ? '' : Cast::string(match (true) {
                     $field !== null && $field->type === FormFieldTypes::FILE && $n > FormFieldTypes::maxFiles($field) => __('leads.file_over', ['n' => FormFieldTypes::maxFiles($field)]),
                     $file->size_bytes > LeadFileStorage::maxBytes() => __('leads.file_too_big', ['mb' => intdiv(LeadFileStorage::maxBytes(), 1024 * 1024)]),
+                    $field !== null && self::mayBeCv($field, $extension) => __('leads.file_refused'),
                     default => __('leads.file_bad'),
                 }),
                 'purge' => $ends?->format('d/m/Y') ?? '',
@@ -72,6 +76,13 @@ final class LeadFileRows
     public static function size(int $bytes, string $locale): string
     {
         return Bytes::size($bytes, $locale);
+    }
+
+    /** Whether $field takes CVs and $extension is one a CV may have. */
+    private static function mayBeCv(FormField $field, ?string $extension): bool
+    {
+        return (Cast::arr($field->options)['accept'] ?? null) === CvKeepingPeriod::KIND
+            && in_array($extension, LeadFileKinds::KINDS[CvKeepingPeriod::KIND], true);
     }
 
     private static function type(?string $extension): string

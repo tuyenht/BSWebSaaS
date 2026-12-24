@@ -3278,6 +3278,7 @@
     "leads.file_bad": "Không nhận: tệp không đúng loại đã khai",
     "leads.file_too_big": "Không nhận: tệp lớn hơn :mb MB",
     "leads.file_over": "Không nhận: ô này chỉ nhận :n tệp",
+    "leads.file_refused": "Không nhận tệp này",
     "leads.file_no_perm": "Bạn chưa có quyền tải tệp này",
     "leads.file_download": "Tải về",
     "leads.file_download_aria": "Tải về tệp :name",

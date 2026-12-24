@@ -3278,6 +3278,7 @@
     "leads.file_bad": "未接收：文件不是该字段接收的类型",
     "leads.file_too_big": "未接收：文件超过 :mb MB",
     "leads.file_over": "未接收：该字段最多接收 :n 个文件",
+    "leads.file_refused": "未接收此文件",
     "leads.file_no_perm": "您没有下载此文件的权限",
     "leads.file_download": "下载",
     "leads.file_download_aria": "下载文件 :name",

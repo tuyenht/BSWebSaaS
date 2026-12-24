@@ -244,3 +244,21 @@ it('reads as many rows for a lead with CVs as for one with another file', functi
 
     expect($open($cvs))->toBe($open($plain));
 });
+
+it('gives a refused file no false reason once the CV before it is gone', function (): void {
+    $lead = lcdLead('Trần Văn Bình', ['cv-binh.pdf' => 6]);
+    $member = lcdMember();
+    app(Tenancy::class)->enter(1, function () use ($member, $lead): void {
+        Form::query()->where('key', 'ung-tuyen')->firstOrFail()->fields()->where('key', 'cv')->update(['validation' => json_encode(['max_files' => 1, 'keep_months' => 6])]);
+        app(StoreLeadFile::class)->refuse($lead, 'cv', UploadedFile::fake()->createWithContent('thu.pdf', "%PDF-1.4\n"));
+        app(StoreLeadFile::class)->refuse($lead, 'cv', UploadedFile::fake()->createWithContent('anh.exe', 'MZ'));
+
+        lcdOpen($member, $lead)->assertSee(__('leads.file_over', ['n' => 1]))->assertDontSee(__('leads.file_refused'))
+            ->call('deleteFile', lcdFile($lead, 'cv-binh.pdf'))
+            ->assertSee('thu.pdf')->assertSee(__('leads.file_refused'))->assertDontSee(__('leads.file_bad'));
+
+        // alone in the field, a kind it does not take is still said to be the wrong one
+        $lead->files()->where('original_name', 'thu.pdf')->delete();
+        lcdOpen($member, $lead)->assertSee('anh.exe')->assertSee(__('leads.file_bad'))->assertDontSee(__('leads.file_refused'));
+    });
+});

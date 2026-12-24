@@ -3278,6 +3278,7 @@
     "leads.file_bad": "Not accepted: the file is not of the kind this field takes",
     "leads.file_too_big": "Not accepted: the file is larger than :mb MB",
     "leads.file_over": "Not accepted: this field takes only :n files",
+    "leads.file_refused": "This file was not accepted",
     "leads.file_no_perm": "You do not have permission to download this file",
     "leads.file_download": "Download",
     "leads.file_download_aria": "Download file :name",

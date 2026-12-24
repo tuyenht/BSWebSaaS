@@ -3278,6 +3278,7 @@
     "leads.file_bad": "受け付けませんでした：指定された種類のファイルではありません",
     "leads.file_too_big": "受け付けませんでした：:mb MB を超えるファイルです",
     "leads.file_over": "受け付けませんでした：この項目は :n ファイルまでです",
+    "leads.file_refused": "このファイルは受け付けませんでした",
     "leads.file_no_perm": "このファイルをダウンロードする権限がありません",
     "leads.file_download": "ダウンロード",
     "leads.file_download_aria": "ファイル :name をダウンロード",
