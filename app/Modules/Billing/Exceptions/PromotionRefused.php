@@ -95,6 +95,9 @@ final class PromotionRefused extends RuntimeException
     /** Its list of customers cannot change while it waits for a decision, once rejected or once stopped. */
     public const string LIST_FIXED = 'list_fixed';
 
+    /** It is approved with neither a number of uses nor a budget: its list is its only limit. */
+    public const string LIST_IS_THE_LIMIT = 'list_is_the_limit';
+
     /** No customer chosen, or more than 200 at once. */
     public const string CUSTOMERS_INVALID = 'customers_invalid';
 

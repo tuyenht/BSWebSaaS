@@ -17,7 +17,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * Put customers on the list of a promotion that is for a list of customers, while it is a draft or once it
  * is approved. All or none: one customer unknown (or removed) and nobody is added. One already on the list
- * stays as it is. A change of the list is a change of the promotion (Promotions::listChanged()).
+ * stays as it is. One approved with neither a number of uses nor a budget takes nobody more: its list is the
+ * only limit it was approved with. A change of the list is a change of the promotion (Promotions::listChanged()).
  */
 final readonly class AddPromotionAccounts
 {
@@ -31,7 +32,7 @@ final readonly class AddPromotionAccounts
      * @return int how many were added
      *
      * @throws AuthorizationException
-     * @throws PromotionRefused customers_invalid · not_found · for_everyone · list_fixed · customer_not_found
+     * @throws PromotionRefused customers_invalid · not_found · for_everyone · list_fixed · list_is_the_limit · customer_not_found
      */
     public function handle(User $actor, string $ulid, array $customers): int
     {
@@ -49,6 +50,9 @@ final readonly class AddPromotionAccounts
             }
             if ($promotion->audience !== Promotion::ACCOUNTS) {
                 throw new PromotionRefused(PromotionRefused::FOR_EVERYONE);
+            }
+            if ($promotion->status === Promotion::APPROVED && $promotion->max_uses === null && $promotion->budget_vnd === null) {
+                throw new PromotionRefused(PromotionRefused::LIST_IS_THE_LIMIT);
             }
             $found = DB::table('tenants')->whereIn('ulid', $customers)->whereNull('deleted_at')->orderBy('id')->pluck('ulid', 'id')->all();
             if (count($found) !== count($customers)) {

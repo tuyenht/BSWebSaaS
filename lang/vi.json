@@ -11742,6 +11742,7 @@
     "billing.promotion.refusal.not_approved": "Chỉ dừng được chương trình đã duyệt. Vui lòng tải lại trang để xem trạng thái mới.",
     "billing.promotion.refusal.for_everyone": "Chương trình này dành cho mọi khách hàng nên không có danh sách khách hàng.",
     "billing.promotion.refusal.list_fixed": "Chỉ đổi được danh sách khách hàng khi chương trình là bản nháp hoặc đã duyệt.",
+    "billing.promotion.refusal.list_is_the_limit": "Chương trình đã duyệt này không đặt số lượt dùng hay ngân sách nên không thêm khách hàng được nữa. Vui lòng tạo chương trình mới; muốn thêm được khách về sau, hãy đặt số lượt dùng hoặc ngân sách trước khi gửi duyệt.",
     "billing.promotion.refusal.customers_invalid": "Vui lòng chọn từ 1 đến 200 khách hàng mỗi lần.",
     "billing.promotion.refusal.customer_not_found": "Có khách hàng không còn trên hệ thống nên chưa thêm ai. Vui lòng tải lại trang và chọn lại.",
     "billing.promotion.refusal.customer_has_used": "Khách hàng này đã dùng chương trình nên phải giữ trong danh sách.",

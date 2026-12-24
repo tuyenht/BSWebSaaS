@@ -346,6 +346,32 @@ it('lists customers while a draft or approved: all of a call or none, each once'
     expect(praRefusal(fn () => $add->handle($staff, praSave($staff, null, code: 'MOINGUOI'), [$a])))->toBe('for_everyone');
 });
 
+it('adds nobody to an approved promotion whose list is its only limit, and says what to do', function (?int $maxUses, ?int $budget, bool $adds): void {
+    [$staff, $super] = [praStaff(), praStaff('super_admin')];
+    [$a, $b] = ['TENANT0000000000000000001', praCustomer('Khách B')];
+    $ulid = praSave($staff, audience: Promotion::ACCOUNTS, maxUses: $maxUses, budgetVnd: $budget);
+    $add = app(AddPromotionAccounts::class);
+    expect($add->handle($staff, $ulid, [$a]))->toBe(1);                                                 // a draft takes customers either way
+    if (praSubmit($staff, $ulid) === 'pending') {
+        app(DecidePromotion::class)->approve($super, $ulid, praRow($ulid)->submitted_at);
+    }
+    $lines = count(praAudits());
+
+    expect(praRow($ulid)->status)->toBe('approved')
+        ->and(praRefusal(fn () => $add->handle($staff, $ulid, [$b])))->toBe($adds ? null : 'list_is_the_limit')
+        ->and(DB::table('billing_promotion_accounts')->count())->toBe($adds ? 2 : 1)
+        ->and(count(praAudits()) - $lines)->toBe($adds ? 1 : 0)
+        ->and(app(RemovePromotionAccount::class)->handle($staff, $ulid, $a))->toBeTrue();               // taking one off stays possible
+    foreach (['vi', 'en', 'ja', 'zh'] as $locale) {
+        app()->setLocale($locale);
+        expect((new PromotionRefused(PromotionRefused::LIST_IS_THE_LIMIT))->text())->not->toContain('billing.promotion');
+    }
+})->with([
+    'neither uses nor a budget' => [null, null, false],
+    'a number of uses' => [10, null, true],
+    'a budget' => [null, 1_000_000, true],
+]);
+
 it('keeps on the list a customer whose use stands, until that use is released', function (): void {
     $staff = praStaff();
     [$user, $other] = ['TENANT0000000000000000001', praCustomer('Khách khác')];

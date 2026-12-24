@@ -468,6 +468,17 @@ it('lists customers only while a draft or approved, and keeps one whose use stan
         ->and(prsFailure($add($waiting)))->toContain('takes customers only');
     prsSet($listed, prsSubmission($by, true))();
     expect(prsFailure($remove($listed)))->toContain('loses customers only');
+    // once approved with neither uses nor a budget its list is its only limit: nobody more, taking off still goes
+    $super = prsUser('super_admin');
+    prsSet($listed, ['status' => 'approved', 'decided_by' => $super, 'decided_at' => now()])();
+    expect(prsFailure($remove($listed)))->toBeNull()
+        ->and(prsFailure($add($listed)))->toContain('takes no more customers');
+    $counted = prsDraft($by, ['budget_vnd' => null, 'max_uses' => 5, 'audience' => 'accounts']);
+    $add($counted)();
+    prsSet($counted, prsSubmission($by, true))();
+    prsSet($counted, ['status' => 'approved', 'decided_by' => $super, 'decided_at' => now()])();
+    expect(prsFailure($remove($counted)))->toBeNull()
+        ->and(prsFailure($add($counted)))->toBeNull();
 
     $live = prsDraft($by, ['audience' => 'accounts']);
     $add($live)();

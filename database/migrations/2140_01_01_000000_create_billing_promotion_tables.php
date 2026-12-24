@@ -35,13 +35,15 @@ use Illuminate\Support\Facades\DB;
  *    else. Its terms change only in a draft (or in the update that puts it back to one). It leaves the draft
  *    with a submitter, a start, at least one benefit, exactly one code, for `accounts` at least one customer,
  *    and no plan that is not on sale (the custom plan aside). One that needs approval is decided by a super
- *    admin of the platform who neither created nor submitted it nor last set its terms. Who did what is cleared only once that
- *    account is gone (the foreign key's SET NULL); the rest of the record stays as written.
+ *    admin of the platform who neither created nor submitted it nor last set its terms. Who did what is
+ *    cleared only once that account is gone (the foreign key's SET NULL); the rest of the record stays as
+ *    written.
  *  - billing_promotion_code_guard, billing_promotion_benefit_guard: a code and a benefit are written only
  *    while the programme is a draft. A benefit never names an AI pack or a feature.
- *  - billing_promotion_account_guard: a customer is added only to a draft or an approved programme, and
- *    removed only from one of these while no use of theirs stands (one not released). The removal locks the
- *    programme FOR UPDATE and a use being written holds it FOR KEY SHARE, so the two run one after the other.
+ *  - billing_promotion_account_guard: a customer is added only to a draft or an approved programme, never to an
+ *    approved one with neither a number of uses nor a budget (its list is the only limit it has), and removed
+ *    only from one of these while no use of theirs stands (one not released). The removal locks the programme
+ *    FOR UPDATE and a use being written holds it FOR KEY SHARE, so the two run one after the other.
  *  - billing_promotion_redemption_guard: a use is of an approved programme, by its own code, for an open
  *    checkout of that customer that buys a first plan or a service, and for `accounts` by a customer listed.
  *  - billing_promotion_reversal_guard: the rules of `released` and `taken_back` above. It locks the checkout
@@ -54,7 +56,8 @@ use Illuminate\Support\Facades\DB;
  *
  * Rules for the Billing Actions that write these tables: lock the programme's row FOR UPDATE before
  * reading what is decided on; take a use by one conditional UPDATE of the programme's counters that repeats
- * its state, dates and limits; lock a checkout before the programme, never after.
+ * its state, dates and limits; lock no item, subscription or checkout after an approved programme
+ * (BillingLocks holds the whole order).
  *
  * app_user: SELECT and INSERT on all six; on programmes UPDATE of the terms, the state, its record and the
  * counters; on codes UPDATE of the code; on benefits and accounts DELETE; nothing else.
@@ -66,7 +69,8 @@ use Illuminate\Support\Facades\DB;
  * New, empty tables, indexed inside this migration's transaction. The foreign keys take a brief SHARE ROW
  * EXCLUSIVE lock on users, tenants, billing_items and billing_checkouts (their writers wait, their readers
  * do not); lock_timeout 5 s, in down() too. No existing table, function or path changes. down() drops these
- * tables and functions only: it is for a release whose promotions were never used.
+ * tables and functions only, whatever they hold, as the subscription and checkout tables' down() does: it is
+ * for a release whose promotions were never used.
  */
 return new class extends Migration
 {
@@ -389,6 +393,12 @@ return new class extends Migration
                     PERFORM 1 FROM public.billing_promotions p WHERE p.id = NEW.promotion_id AND p.status IN ('draft', 'approved') FOR KEY SHARE;
                     IF NOT FOUND THEN
                         RAISE EXCEPTION 'billing: promotion % takes customers only as a draft or once approved', NEW.promotion_id USING ERRCODE = 'check_violation';
+                    END IF;
+                    IF EXISTS (
+                        SELECT 1 FROM public.billing_promotions p
+                        WHERE p.id = NEW.promotion_id AND p.status = 'approved' AND p.max_uses IS NULL AND p.budget_vnd IS NULL
+                    ) THEN
+                        RAISE EXCEPTION 'billing: promotion % has no limit but its list, it takes no more customers', NEW.promotion_id USING ERRCODE = 'check_violation';
                     END IF;
                     RETURN NEW;
                 END IF;

@@ -113,6 +113,21 @@ it('looks at the largest percent of all its benefits, and lets an amount run wit
     expect($states)->toBe(['pending', 'approved']);
 });
 
+it('counts an amount as the ceiling, the most it can take off, when it judges whether a second person decides', function (?int $ceiling, int $over, string $status): void {
+    config(['billing.promotions' => ['approval_over_bp' => $over, 'approval_over_budget_vnd' => 50_000_000, 'ceiling_bp' => $ceiling]]);
+    $staff = prvStaff();
+    $ulid = prvSave($staff, null, benefits: [['item' => null, 'amount_vnd' => 1_000_000_000_000]]);
+
+    expect(prvSubmit($staff, $ulid))->toBe($status)
+        ->and(prvRow($ulid)->only(['needs_approval', 'over_ceiling']))->toBe(['needs_approval' => $status === 'pending', 'over_ceiling' => false]);
+})->with([
+    'a ceiling at the percent that needs nobody' => [5_000, 5_000, 'approved'],
+    'a ceiling under it' => [4_000, 5_000, 'approved'],
+    'a ceiling just above it' => [5_001, 5_000, 'pending'],
+    'no ceiling left but the whole price' => [10_000, 5_000, 'pending'],
+    'no ceiling in the config' => [null, 5_000, 'pending'],
+]);
+
 it('makes everything wait when the numbers are missing from the config, and separates the two percents', function (): void {
     $staff = prvStaff();
     config(['billing.promotions' => null]);

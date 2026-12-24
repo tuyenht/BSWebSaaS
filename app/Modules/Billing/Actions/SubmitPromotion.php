@@ -15,12 +15,14 @@ use App\Modules\Shared\Support\Cast;
 use DateTimeInterface;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
+use stdClass;
 
 /**
  * Submit a draft promotion. It is approved at once, with nobody named as having decided it, unless it needs
- * a super admin's decision: a benefit of more than `billing.promotions.approval_over_bp`, a budget above
- * `approval_over_budget_vnd`, or no budget at all. A percent above `ceiling_bp` (what the law allows a
- * discount to reach) is marked, always waits, and is approved only with its legal basis (DecidePromotion).
+ * a super admin's decision: a benefit of more than `billing.promotions.approval_over_bp` (an amount counts as
+ * `ceiling_bp`, the most it can take off), a budget above `approval_over_budget_vnd`, or no budget at all. A
+ * percent above `ceiling_bp` (what the law allows a discount to reach) is marked, always waits, and is
+ * approved only with its legal basis (DecidePromotion).
  * The answer is worked out here, under the promotion's lock, and kept on it. A limit missing from the config
  * reads as 0, so everything then waits.
  *
@@ -56,10 +58,11 @@ final readonly class SubmitPromotion
             }
             Promotions::unchanged($promotion, $asRead);
             $now = Catalog::now();
-            $percent = $this->complete($promotion, Catalog::at($now));
+            $ceiling = $this->limit('ceiling_bp');
+            $percent = $this->complete($promotion, Catalog::at($now), $ceiling);
 
-            $over = $percent > $this->limit('ceiling_bp');
-            $needs = $over || $percent > $this->limit('approval_over_bp')
+            $over = $percent > $ceiling;
+            $needs = $over || $ceiling < 1 || $percent > $this->limit('approval_over_bp')
                 || $promotion->budget_vnd === null || $promotion->budget_vnd > $this->limit('approval_over_budget_vnd');
             $status = $needs ? Promotion::PENDING : Promotion::APPROVED;
             $at = Catalog::at($now);
@@ -76,12 +79,12 @@ final readonly class SubmitPromotion
     }
 
     /**
-     * The largest percent among the benefits, in basis points (0: amounts only), once the promotion is
-     * complete. $now is written as Catalog::at() writes an instant, so the texts compare as the instants do.
+     * The largest percent among the benefits, in basis points, once the promotion is complete. An amount counts
+     * as $ceiling: how much of a price it takes off is known only at the order, where it stops there. $now is written as Catalog::at() writes an instant, so the texts compare as the instants do.
      *
      * @throws PromotionRefused
      */
-    private function complete(Promotion $promotion, string $now): int
+    private function complete(Promotion $promotion, string $now, int $ceiling): int
     {
         if ($promotion->starts_at === null) {
             throw new PromotionRefused(PromotionRefused::START_REQUIRED);
@@ -107,7 +110,7 @@ final readonly class SubmitPromotion
             }
         }
 
-        return Cast::int($benefits->max('percent_bp'));
+        return Cast::int($benefits->max(static fn (stdClass $benefit): int => $benefit->percent_bp === null ? $ceiling : Cast::int($benefit->percent_bp)));
     }
 
     private function limit(string $key): int

@@ -11742,6 +11742,7 @@
     "billing.promotion.refusal.not_approved": "停止できるのは承認済みのキャンペーンだけです。ページを再読み込みして最新の状態を確認してください。",
     "billing.promotion.refusal.for_everyone": "このキャンペーンはすべてのお客様が対象のため、お客様リストはありません。",
     "billing.promotion.refusal.list_fixed": "お客様リストを変更できるのは、キャンペーンが下書きまたは承認済みのときだけです。",
+    "billing.promotion.refusal.list_is_the_limit": "承認済みのこのキャンペーンには利用回数も予算も設定されていないため、これ以上お客様を追加できません。新しいキャンペーンを作成してください。後からお客様を追加するには、申請の前に利用回数または予算を設定してください。",
     "billing.promotion.refusal.customers_invalid": "一度に選べるお客様は1〜200名です。",
     "billing.promotion.refusal.customer_not_found": "登録のないお客様が含まれているため、誰も追加されませんでした。ページを再読み込みして選び直してください。",
     "billing.promotion.refusal.customer_has_used": "このお客様はすでにキャンペーンを利用しているため、リストから外せません。",

@@ -11742,6 +11742,7 @@
     "billing.promotion.refusal.not_approved": "只能停止已批准的促销活动。请刷新页面查看最新状态。",
     "billing.promotion.refusal.for_everyone": "该促销活动面向所有客户，因此没有客户名单。",
     "billing.promotion.refusal.list_fixed": "只有在促销活动为草稿或已批准时才能更改客户名单。",
+    "billing.promotion.refusal.list_is_the_limit": "该已批准的促销活动既未设置使用次数，也未设置预算，因此不能再添加客户。请新建一个促销活动；如需日后添加客户，请在提交审批前设置使用次数或预算。",
     "billing.promotion.refusal.customers_invalid": "每次请选择 1 到 200 位客户。",
     "billing.promotion.refusal.customer_not_found": "有客户已不在系统中，因此未添加任何客户。请刷新页面后重新选择。",
     "billing.promotion.refusal.customer_has_used": "该客户已使用过此促销活动，因此须保留在名单中。",

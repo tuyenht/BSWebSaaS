@@ -11742,6 +11742,7 @@
     "billing.promotion.refusal.not_approved": "Only an approved promotion can be stopped. Please reload the page to see its current state.",
     "billing.promotion.refusal.for_everyone": "This promotion is for every customer, so it has no list of customers.",
     "billing.promotion.refusal.list_fixed": "The list of customers can change only while the promotion is a draft or approved.",
+    "billing.promotion.refusal.list_is_the_limit": "This approved promotion has neither a number of uses nor a budget, so no customer can be added any more. Please make a new promotion; to be able to add customers later, set a number of uses or a budget before you submit it.",
     "billing.promotion.refusal.customers_invalid": "Please choose from 1 to 200 customers at a time.",
     "billing.promotion.refusal.customer_not_found": "A customer is no longer on the platform, so nobody was added. Please reload the page and choose again.",
     "billing.promotion.refusal.customer_has_used": "This customer has used the promotion, so they stay on its list.",
