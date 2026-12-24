@@ -357,7 +357,7 @@ it('shows the Trash on a flat query budget (no N+1 across rows)', function (): v
         }
     };
     $seed(3);
-    warmPlatformBrand(); // in production another request has already filled the shared copy of the platform
+    warmPlatformBrand(); // in production another request has already filled the shared copy of the platform's name
     $cold = countQueries(fn () => $this->actingAs($viewer)->get('http://a.test/admin/forms?status=trash')->assertOk());
     $few = countQueries(fn () => $this->actingAs($viewer)->get('http://a.test/admin/forms?status=trash')->assertOk());
     $seed(14);

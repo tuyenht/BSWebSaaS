@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Livewire\Dashboard;
 use App\Modules\Admin\Livewire\IntegrationsSettings;
 use App\Modules\Admin\Livewire\Platform\Settings\General;
 use App\Modules\Admin\Notifications\DomainHelpRequestNotification;
@@ -386,7 +387,7 @@ it('writes no empty e-mail link anywhere once the support e-mail is hidden', fun
     foreach (['/admin', '/admin/media'] as $path) {
         $html = (string) $this->actingAs($owner)->get('http://a.test'.$path)->assertOk()->getContent();
         // one call per word: `not` with several passes as soon as one of them is absent
-        foreach (['mailto:', 'href="tel:', 'zalo.me/', 'data-guide-support', e(__('dash.help_text'))] as $absent) {
+        foreach (['mailto:', 'href="tel:', 'zalo.me/', 'data-guide-support', 'dash-help', e(__('dash.help_text'))] as $absent) {
             expect($html)->not->toContain($absent);
         }
     }
@@ -394,6 +395,33 @@ it('writes no empty e-mail link anywhere once the support e-mail is hidden', fun
 
     config(['media.storage_enforce' => true]);
     expect((string) $this->actingAs($owner)->get('http://a.test/admin/media')->assertOk()->getContent())->toContain('id="tv-full"')->not->toContain('mailto:');
+});
+
+it('keeps the help card for its «show again» button alone once every support channel is hidden', function (): void {
+    pgsStored(['support_email' => '', 'support_phone' => '', 'support_zalo' => '']);
+    $owner = pgsOwner();
+
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        Livewire::actingAs($owner)->test(Dashboard::class)
+            ->call('hideStart')
+            ->assertSee(__('dash.start_show'))
+            ->assertDontSee(__('dash.help_text'));
+    });
+
+    $html = (string) $this->actingAs($owner->fresh())->get('http://a.test/admin')->assertOk()->getContent();
+    // the button stays, and the guide names no help part
+    expect($html)->toContain(e(__('dash.start_show')))->not->toContain('dash-help');
+});
+
+it('draws no empty row for a member with neither a shortcut nor a help card', function (): void {
+    $row = 'minmax(min(100%,16.25rem),1fr))] items-start gap-4';
+    $member = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($member, 'viewer', ['entries.view']));
+
+    expect((string) $this->actingAs($member->fresh())->get('http://a.test/admin')->assertOk()->getContent())->toContain($row);
+
+    pgsStored(['support_email' => '', 'support_phone' => '', 'support_zalo' => '']);
+    expect((string) $this->actingAs($member->fresh())->get('http://a.test/admin')->assertOk()->getContent())->not->toContain($row);
 });
 
 it('still sends requests for help to a mailbox: the saved one, or the server\'s while the address is hidden', function (string $saved, string $to): void {

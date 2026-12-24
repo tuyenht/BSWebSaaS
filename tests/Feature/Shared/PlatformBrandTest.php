@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Support\PlatformSettings;
+use App\Modules\Monitoring\Support\NoticeMailer;
 use App\Modules\Shared\Support\PlatformBrand;
 use Illuminate\Cache\Repository;
 use Illuminate\Contracts\Cache\Store;
@@ -233,10 +234,11 @@ it('names the sender of an error notice without asking the database, which may b
     $prefix = enableMonitoring();
     config(['mail.mailers.monitoring.from.name' => '']);
     pbElsewhere('{"name":"Đã lưu"}');
+    Cache::forget(PB_CACHE);
     pbNext();
-    pbBreakDatabase();
 
     try {
+        // the database answers here, so a reader that asked it would show the saved name
         report(new RuntimeException('the database does not answer'));
         sendMonitoringNotices();
         expect(monitoringMails()[0]->getFrom()[0]->getName())->toBe('Máy chủ')->and($this->reads)->toBe(0);
@@ -245,7 +247,23 @@ it('names the sender of an error notice without asking the database, which may b
         app()->forgetScopedInstances();
         report(new LogicException('another fault'));
         sendMonitoringNotices();
-        expect(monitoringMails()[1]->getFrom()[0]->getName())->toBe('Đã lưu');
+        expect(monitoringMails()[1]->getFrom()[0]->getName())->toBe('Đã lưu')->and($this->reads)->toBe(0);
+    } finally {
+        forgetMonitoringKeys($prefix);
+    }
+});
+
+it('leaves the rest of the unit of work its stored name after a notice sent inline', function (): void {
+    $prefix = enableMonitoring();
+    config(['mail.mailers.monitoring.from.name' => '']);
+    pbElsewhere('{"name":"Đã lưu"}');
+    Cache::forget(PB_CACHE);
+    pbNext();
+
+    try {
+        app(NoticeMailer::class)->sendPlain('Thư', 'Nội dung');
+        expect(monitoringMails()[0]->getFrom()[0]->getName())->toBe('Máy chủ')
+            ->and(app(PlatformBrand::class)->name())->toBe('Đã lưu');
     } finally {
         forgetMonitoringKeys($prefix);
     }

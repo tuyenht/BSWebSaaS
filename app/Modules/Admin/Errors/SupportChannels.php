@@ -36,6 +36,16 @@ final class SupportChannels
     }
 
     /**
+     * Whether there is any way to reach the support desk: without one, nothing sends a member there.
+     *
+     * @param  array{tel: string, zaloHref: string, mailto: string}  $channels  all()
+     */
+    public static function any(array $channels): bool
+    {
+        return $channels['tel'] !== '' || $channels['zaloHref'] !== '' || $channels['mailto'] !== '';
+    }
+
+    /**
      * The channels as links, in the design's order: call, Zalo, email.
      *
      * @return list<array{icon: string, label: string, href: string}>

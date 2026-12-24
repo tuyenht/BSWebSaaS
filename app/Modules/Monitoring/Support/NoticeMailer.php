@@ -162,7 +162,8 @@ final readonly class NoticeMailer
         $name = Cast::string(config("mail.mailers.{$mailer}.from.name"));
         if ($name === '') {
             // the notice may be about the database itself: never wait for it to learn a name
-            $brand = app(PlatformBrand::class);
+            // a copy for this notice only: the rest of the unit of work still reads the stored row
+            $brand = clone app(PlatformBrand::class);
             $brand->stayOffDatabase();
             $name = $brand->name() ?: Cast::string(config('app.name'));
         }

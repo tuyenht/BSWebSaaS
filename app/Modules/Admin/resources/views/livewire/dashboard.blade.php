@@ -106,6 +106,9 @@
     // (a brand-new website finds «Gắn tên miền riêng» there first); put away, «Cần giúp?» brings it back.
     $ggOn = $google !== null && ! $startShow;
     $ggAway = $ggOn && $google['data'] !== null && $google['data']['put_away'];
+    // With no support channel set «Cần giúp?» promises none: it stays only for its «show again» buttons.
+    $helpSet = \App\Modules\Admin\Errors\SupportChannels::any($help);
+    $helpCard = $helpSet || ($start !== null && $startHidden) || $ggAway;
     $ringC = 2 * M_PI * 26;
     $ringDash = $steps === [] ? 0 : $ringC * $stepsDone / count($steps);
 
@@ -122,10 +125,10 @@
     $tileTone = ['draft' => '', 'pending' => 'warn', 'scheduled' => 'info', 'published' => 'ok'];
     $tileIcon = ['draft' => 'ri-draft', 'pending' => 'ri-inbox-unarchive', 'scheduled' => 'ri-calendar-schedule', 'published' => 'ri-global'];
 
-    // The guide's steps: the cards this member sees (the help card always), so it never names a hidden one.
+    // The guide's steps: the cards this member sees (help only with a way to reach it), so it never names a hidden one.
     $guideSteps = array_keys(array_filter([
         'todo' => $todoItems !== [] || $todoFailed, 'start' => $startShow, 'review' => $review !== null,
-        'returned' => $wr !== null && $wr['returned'] !== [], 'mine' => $mine !== null, 'quick' => $quick !== [], 'help' => true,
+        'returned' => $wr !== null && $wr['returned'] !== [], 'mine' => $mine !== null, 'quick' => $quick !== [], 'help' => $helpSet,
     ]));
 
     // The line under the name: today's picture of the website, its name in bold.
@@ -419,6 +422,7 @@
     @endif
 
     {{-- Làm nhanh · Cần giúp? --}}
+    @if ($quick !== [] || $helpCard)
     <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16.25rem),1fr))] items-start gap-4">
         @if ($quick !== [])
             <section class="{{ $card }}" aria-labelledby="tq-h-quick" data-guide="dash-quick">
@@ -432,12 +436,8 @@
                 </div>
             </section>
         @endif
-        {{-- With no support channel set the card promises none; it stays only for its «show again» buttons. --}}
-        @php
-            $helpSet = $help['tel'] !== '' || $help['zaloHref'] !== '' || $help['mailto'] !== '';
-        @endphp
-        @if ($helpSet || ($start !== null && $startHidden) || $ggAway)
-        <section class="{{ $card }}" aria-labelledby="tq-h-help" data-guide="dash-help">
+        @if ($helpCard)
+        <section class="{{ $card }}" aria-labelledby="tq-h-help" @if ($helpSet) data-guide="dash-help" @endif>
             <div class="{{ $ch }}"><h2 id="tq-h-help" class="{{ $h2 }}">{{ __('dash.help_title') }}</h2></div>
             <div class="flex min-w-0 flex-col gap-2 p-4">
                 @if ($helpSet)
@@ -456,6 +456,7 @@
         </section>
         @endif
     </div>
+    @endif
 
     {{-- Duyệt bài · Bài của tôi · Nội dung gần đây --}}
     @if ($review !== null || $mine !== null || $recent !== null)
