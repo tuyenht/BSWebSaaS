@@ -794,6 +794,36 @@ function stageSecondStep(User $user, ?string $host = null): void
 }
 
 /**
+ * Has $work happen, committed, at the worst moment: once, on a second connection (the default one
+ * meanwhile), right before the app connection next locks a member's row. The closure returned says
+ * whether that moment came.
+ */
+function justBeforeMemberLock(Closure $work): Closure
+{
+    $done = false;
+    DB::connection('pgsql')->beforeExecuting(function (string $sql) use ($work, &$done): void {
+        if ($done || preg_match('/ from "users" where .* for update$/', $sql) !== 1) {
+            return;
+        }
+        $done = true;
+        $default = DB::getDefaultConnection();
+        DB::setDefaultConnection('pgsql_admin');
+        // never waits forever on a row the app connection already holds
+        DB::statement("set lock_timeout = '3s'");
+        try {
+            $work();
+        } finally {
+            DB::statement('reset lock_timeout');
+            DB::setDefaultConnection($default);
+        }
+    });
+
+    return static function () use (&$done): bool {
+        return $done;
+    };
+}
+
+/**
  * Whether $code fits one of the steps the app's window accepts now (±2 steps, as TwoFactorService
  * checks), remembering nothing: for fixtures that need a code the service would refuse. The service
  * itself only checks a code by taking it.

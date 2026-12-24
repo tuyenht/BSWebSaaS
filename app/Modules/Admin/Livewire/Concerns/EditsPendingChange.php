@@ -13,6 +13,7 @@ use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryTranslation;
@@ -20,6 +21,7 @@ use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Cms\Support\DisplayDate;
 use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\EntryShareImage;
 use App\Modules\Cms\Support\EntryTags;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Identity\Models\User;
@@ -140,7 +142,7 @@ trait EditsPendingChange
      * this language when it holds some, its picture and its main category, filed with the stored
      * others as the applier will file it (EntryDraft::filingUnder). Returns the change's main category.
      */
-    private function openPendingChange(EntryDraft $change): ?int
+    private function openPendingChange(Entry $entry, EntryDraft $change): ?int
     {
         $this->changeSeen = $change->version();
         $text = $change->content['locales'][$this->locale] ?? null;
@@ -158,9 +160,12 @@ trait EditsPendingChange
                 $this->focusKeyword = Cast::string($text['focus_keyword']);
             }
         }
-        // «Ảnh chia sẻ» is every language's, held in the default language's text (Editor::shareToStore)
-        $shareText = $change->content['locales'][app(SiteLocale::class)->default()] ?? null;
-        if (is_array($shareText) && array_key_exists('og_image_id', $shareText)) {
+        // «Ảnh chia sẻ» is every language's, held in the text of the language applying writes it from
+        // (EntryShareImage::setBy); a change that leaves it alone keeps what the website shows
+        $setBy = EntryShareImage::setBy($change);
+        $shareText = $setBy !== null ? ($change->content['locales'][$setBy] ?? null) : null;
+        if (is_array($shareText) && array_key_exists('og_image_id', $shareText)
+            && (is_string($change->content['shared']['share_from'] ?? null) || MediaRefs::id($shareText['og_image_id']) !== MediaRefs::id($entry->translationFor((string) $setBy)?->og_image_id))) {
             $this->loadShare($shareText['og_image_id']);
         }
         $shared = $change->content['shared'] ?? [];
@@ -259,6 +264,9 @@ trait EditsPendingChange
         [$coverId, $meta] = $cover;
         $text['cover_alt'] = ($coverId !== null || EntryCover::metaValue($meta) !== '') && $this->coverAlt !== '' ? $this->coverAlt : null;
         $shared = ['cover_media_id' => $coverId, 'meta' => $meta] + ($this->type === 'post' && $filing !== [] ? ['primary_category_id' => $filing[0]] : []);
+        if (array_key_exists('og_image_id', $this->shareWrite)) {
+            $shared['share_from'] = $this->locale;
+        }
         // «Thuộc tính bài» goes into the change too, from the website's default language (every language's)
         if ($this->type === 'post' && ! $this->sharedLocked() && $this->postPropsRead) {
             $before = $change !== null && array_key_exists('template_override', $change->content['shared'] ?? []) ? $change->content['shared']['template_override'] : $entry->template_override;
@@ -314,8 +322,10 @@ trait EditsPendingChange
                 return false;
             }
         }
-        // the share picture only when this save writes it (the form changed it)
-        if (array_key_exists('og_image_id', $text) && MediaRefs::id($live->getAttribute('og_image_id')) !== MediaRefs::id($text['og_image_id'])) {
+        // the share picture only when this save writes it (the form changed it); another version holding its own
+        // would lose it, so that is a change too
+        if (array_key_exists('og_image_id', $text) && (MediaRefs::id($this->shareHeld($entry, $live)) !== MediaRefs::id($text['og_image_id'])
+            || EntryShareImage::othersHold($entry, $this->locale))) {
             return false;
         }
 
@@ -439,8 +449,8 @@ trait EditsPendingChange
                 $this->addError('workflow', $full->getMessage());
 
                 return;
-            } catch (AuthorizationException) {
-                $this->addError('workflow', Cast::string(__('admin.wfb.err_forbidden')));
+            } catch (AuthorizationException $refused) {
+                $this->addError('workflow', SectionReadOnlyException::said($refused) ?? Cast::string(__('admin.wfb.err_forbidden')));
 
                 return;
             }
@@ -586,8 +596,8 @@ trait EditsPendingChange
             $this->addError('workflow', $full->getMessage());
 
             return false;
-        } catch (AuthorizationException) {
-            $this->addError('workflow', Cast::string(__('admin.wfb.err_forbidden')));
+        } catch (AuthorizationException $refused) {
+            $this->addError('workflow', SectionReadOnlyException::said($refused) ?? Cast::string(__('admin.wfb.err_forbidden')));
 
             return false;
         } catch (EntryNotGovernedException) {
@@ -976,15 +986,17 @@ trait EditsPendingChange
      */
     private function changeDiff(Entry $entry, EntryDraft $change): array
     {
-        $locales = array_map('strval', array_keys($change->content['locales']));
+        // every language, not only the change's: a share picture set here also drops the others' own
         /** @var Collection<string, EntryTranslation> $live */
-        $live = EntryTranslation::query()->where('entry_id', $entry->id)->whereIn('locale', $locales)->get()->keyBy('locale');
+        $live = EntryTranslation::query()->where('entry_id', $entry->id)->get()->keyBy('locale');
         $livePrimary = $this->type === 'post' ? ($this->storedCategories($entry)[0] ?? null) : null;
         $names = static fn (array $ids): array => array_map(Cast::string(...), TaxonomyTranslation::query()->whereIn('taxonomy_id', $ids)
             ->where('locale', app(SiteLocale::class)->default())->pluck('name', 'taxonomy_id')->all());
 
         // the covers named by id (a read only when one is)
-        $covers = MediaRefs::rows([$change->content['shared']['cover_media_id'] ?? null, $entry->cover_media_id]);
+        $covers = MediaRefs::rows([$change->content['shared']['cover_media_id'] ?? null, $entry->cover_media_id,
+            ...array_values($live->map(static fn (EntryTranslation $t): ?int => $t->og_image_id)->all()),
+            ...array_values(array_map(static fn (array $text): mixed => $text['og_image_id'] ?? null, $change->content['locales']))]);
 
         return app(PendingChangeDiff::class)->between($entry, $change, $live, $livePrimary, $names, app(SiteLocale::class)->enabled(), $covers);
     }

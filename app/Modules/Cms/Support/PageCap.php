@@ -12,6 +12,7 @@ use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteSettings;
 use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Tenancy\Entitlement\TrialRules;
+use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
@@ -46,11 +47,11 @@ final readonly class PageCap
      * Why one more page of kind $kind may not be written, or null when it fits. Takes EntryCap's lock on
      * a website with a limit, so call it before any other lock the write takes. A write that already holds
      * rows passes $wait false: it never waits (a writer holding the lock may be waiting for those rows),
-     * and is told to try again when another page is being made at that moment.
+     * and is told to try again when another page is being made at that moment. $planned: EntryCap::refusal().
      */
-    public function refusal(?PageKind $kind = null, bool $wait = true): ?string
+    public function refusal(?PageKind $kind = null, bool $wait = true, int $planned = 0): ?string
     {
-        return $this->say($this->fits($kind, $wait));
+        return $this->say($this->fits($kind, $wait, planned: $planned));
     }
 
     /** What a member reads for fits()'s answer; null when it fits. */
@@ -66,7 +67,7 @@ final readonly class PageCap
     /** Why $entry may not become a page of kind $to: refusal() when it is a legal text now and would no longer be one. */
     public function refusalOfKind(Entry $entry, ?PageKind $to): ?string
     {
-        return self::leavesLegal($entry, $to) ? $this->say($this->fits($to, wait: false, wasLegal: true)) : null;
+        return self::leavesLegal($entry, $to) ? $this->say($this->fits($to, wait: false, leaves: $entry)) : null;
     }
 
     /**
@@ -78,7 +79,7 @@ final readonly class PageCap
      */
     public function staysLegal(Entry $entry, ?PageKind $to): bool
     {
-        return self::leavesLegal($entry, $to) && $this->fits($to, wait: false, wasLegal: true) === false;
+        return self::leavesLegal($entry, $to) && $this->fits($to, wait: false, leaves: $entry) === false;
     }
 
     private static function leavesLegal(Entry $entry, ?PageKind $to): bool
@@ -88,9 +89,10 @@ final readonly class PageCap
 
     /**
      * Whether one more page of kind $kind fits; null when that cannot be told now ($wait false, another page
-     * being made). $wasLegal: the page is a legal text the website already holds.
+     * being made). $leaves: the legal text the website already holds that would be this page. $planned: pages
+     * of no kind counted beside the stored ones.
      */
-    private function fits(?PageKind $kind, bool $wait, bool $wasLegal = false): ?bool
+    private function fits(?PageKind $kind, bool $wait, ?Entry $leaves = null, int $planned = 0): ?bool
     {
         $max = $this->plan->pagesMax();
         if ($max === null) {
@@ -99,30 +101,40 @@ final readonly class PageCap
         if (! $this->trial->lock(TrialRules::ENTRIES, $wait)) {
             return null;
         }
-        $legal = $this->count(true, self::LEGAL_FREE + $max);
-        // a legal text beside the number takes no place, and one that counts already keeps the place it has
-        if ($kind === PageKind::Legal ? $legal < self::LEGAL_FREE : $wasLegal && $legal > self::LEGAL_FREE) {
+        ['legal' => $legal, 'other' => $other, 'beside' => $beside] = $this->counts($max, $leaves);
+        // a legal text beside the number takes no place, one that counts already keeps the place it has, and
+        // the Home page or the contact page never took one, whatever its label
+        if ($kind === PageKind::Legal ? $legal < self::LEGAL_FREE : $leaves !== null && ($beside || $legal > self::LEGAL_FREE)) {
             return true;
         }
 
-        return max(0, $legal - self::LEGAL_FREE) + $this->count(false, $max) < $max;
+        return $planned + max(0, $legal - self::LEGAL_FREE) + $other < $max;
     }
 
-    /** The website's legal texts, or its other pages, without the Home page and the contact page; never counted past $cap. */
-    private function count(bool $legal, int $cap): int
+    /**
+     * The website's legal texts and its other pages, without the Home page and the contact page, and whether
+     * $leaves is one of those two: one statement. Neither is counted further than the answer needs: one legal
+     * text past LEGAL_FREE even when the number is 0, so a text that counts is seen to.
+     *
+     * @return array{legal: int, other: int, beside: bool}
+     */
+    private function counts(int $max, ?Entry $leaves): array
     {
         // the setting Catalog's ContactPageSetting names (this module does not know that one)
-        $contact = $this->settings->value('catalog', 'contact_page');
-        $pages = Entry::withTrashed()->select('id')->where('type', 'page')
-            ->when(
-                $legal,
-                static fn (Builder $page): Builder => $page->where('page_kind', PageKind::Legal->value),
-                static fn (Builder $page): Builder => $page->where(static fn (Builder $kind): Builder => $kind->whereNull('page_kind')->orWhere('page_kind', '<>', PageKind::Legal->value)),
-            )
-            ->whereNotIn('id', SiteRoute::query()->select('entry_id')->where('locale', $this->locales->default())->where('path', '/')->whereNotNull('entry_id'))
-            ->where('ulid', '<>', Cast::string($contact['entry'] ?? ''))
-            ->limit($cap);
+        $contact = Cast::string($this->settings->value('catalog', 'contact_page')['entry'] ?? '');
+        $home = SiteRoute::query()->select('entry_id')->where('locale', $this->locales->default())->where('path', '/')->whereNotNull('entry_id');
+        $held = static fn (Closure $kind, int $cap): Builder => Entry::withTrashed()->select('id')->where('type', 'page')
+            ->where($kind)->whereNotIn('id', $home->clone())->where('ulid', '<>', $contact)->limit($cap);
+        $row = DB::query()
+            ->selectSub(DB::query()->selectRaw('count(*)')->fromSub($held(static fn (Builder $page): Builder => $page->where('page_kind', PageKind::Legal->value), self::LEGAL_FREE + max(1, $max)), 'legal'), 'legal')
+            ->selectSub(DB::query()->selectRaw('count(*)')->fromSub($held(static fn (Builder $page): Builder => $page->whereNull('page_kind')->orWhere('page_kind', '<>', PageKind::Legal->value), $max), 'other'), 'other')
+            ->selectSub($home->clone()->toBase()->select(DB::raw('count(*)'))->where('entry_id', $leaves->id ?? 0), 'home')
+            ->first();
 
-        return DB::query()->fromSub($pages, 'held')->count();
+        return [
+            'legal' => Cast::int($row->legal ?? 0),
+            'other' => Cast::int($row->other ?? 0),
+            'beside' => $leaves !== null && ($leaves->ulid === $contact || Cast::int($row->home ?? 0) > 0),
+        ];
     }
 }

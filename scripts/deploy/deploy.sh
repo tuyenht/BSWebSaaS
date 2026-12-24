@@ -798,7 +798,9 @@ s7() {
             || die "migration mới nhất trên prod ($x) không có tệp trong bản $TARGET"
     else expect "migration mới nhất đã chạy" "$(q "SELECT max(migration COLLATE \"C\") FROM migrations")" "$(cat "$STATE/prev-migration")"; fi
     if has_class permission; then
-        if [ -s "$STATE/rbac-ok" ]; then echo "Bỏ qua rbac:sync: đã chạy"; else art rbac:sync; date '+%F %T' > "$STATE/rbac-ok"; fi
+        # rbac-back while it runs: a sync that stops half-way has already changed rights, which a rollback syncs back
+        if [ -s "$STATE/rbac-ok" ]; then echo "Bỏ qua rbac:sync: đã chạy"
+        else date '+%F %T' > "$STATE/rbac-back"; art rbac:sync; mv -f "$STATE/rbac-back" "$STATE/rbac-ok"; fi
         # Each worker keeps the permission list it loaded first in its own memory (the package's Octane
         # reset listener is off), so a worker that started before the sync would keep the old list until it
         # retires: reload once more, now that the new code serves alone. Horizon's workers never retire either.
@@ -867,6 +869,9 @@ rollback() { # CODE only: the schema stays (expand-only migrations; step 4 prove
     [ -z "$(git -C "$PROD" status --porcelain --untracked-files=no)" ] || die "cây prod có tệp sửa tay"
     need_state laravel-version 0; need_state classes 1
     head=$(git -C "$PROD" rev-parse HEAD)
+    # step 8 judges the new code, and text the old code saves meanwhile is cleaned again: neither mark outlives a
+    # rollback, not even one that stops half-way
+    rm -f "$STATE/data-ok" "$STATE/resanitize-ok"
     case "$head" in
         "$TARGET") MIXED=1; git -C "$PROD" reset -q --hard "$OLD" ;;
         "$OLD") echo "Code đã ở bản cũ: cài, build và nạp lại."; MIXED=1 ;;
@@ -876,9 +881,13 @@ rollback() { # CODE only: the schema stays (expand-only migrations; step 4 prove
     build
     reload
     MIXED=
-    if has_class permission && [ -s "$STATE/rbac-ok" ]; then
-        # the sync of step 7 may have removed grants the old code still uses: sync back to the old list
+    if has_class permission && { [ -s "$STATE/rbac-ok" ] || [ -s "$STATE/rbac-back" ]; }; then
+        # the sync of step 7 may have removed grants the old code still uses: sync back to the old list. The mark
+        # goes first: going forward again must sync the new list again, also when this stops half-way; its other
+        # name lets a second rollback finish the sync back
+        [ ! -s "$STATE/rbac-ok" ] || mv -f "$STATE/rbac-ok" "$STATE/rbac-back"
         art rbac:sync; art octane:reload; docker restart "${PREFIX}horizon"; wait_up
+        rm -f "$STATE/rbac-back"
     fi
     for p in / /admin/login; do expect "trang $p" "$(code "$p" '%{http_code}')" "200"; done
     pending; expect "migration còn chờ" "${PENDING:-không}" "không"

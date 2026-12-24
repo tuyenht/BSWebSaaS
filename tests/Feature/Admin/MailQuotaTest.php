@@ -40,7 +40,7 @@ use Symfony\Component\Mailer\Transport\AbstractTransport;
  * ten times the limit (or at once with a limit of 0) or while the platform's own ceiling is reached,
  * waits for the next day as the same queued mail. Security mails and contact-form notices always
  * leave, and mail through the website's own outbox is never limited. An invitation has no outbox but
- * the shared one, so a limit of 0 does not stop it: the default limit's ceiling does.
+ * the shared one, so its ceiling comes from the larger of the website's limit and the default one.
  *
  * Each queued mail is caught by a queue fake and then run through its own job middleware, as the
  * worker does; the shared outbox's server is an array transport (nothing leaves the box).
@@ -205,14 +205,14 @@ it('counts a security mail once after it left', function (): void {
 });
 
 it('holds an ordinary mail past ten times the limit and queues the same mail for the next day', function (): void {
-    mqLimit(1); // ceiling 10
-    mqSetSent(10);
+    mqLimit(40); // ceiling 400
+    mqSetSent(400);
     $job = mqQueue(mqInvite());
 
     mqRun($job);
 
     expect($this->mqTransport->messages())->toHaveCount(0)
-        ->and(mqDay()->sent)->toBe(10)
+        ->and(mqDay()->sent)->toBe(400)
         ->and(mqDay()->held)->toBe(1)
         ->and(mqLogs())->toHaveCount(0);
 
@@ -236,7 +236,7 @@ it('holds an ordinary mail past ten times the limit and queues the same mail for
         ->and($copy->delay->getTimestamp())->toBeLessThanOrEqual($midnight->getTimestamp() + 900);
 
     Event::assertDispatchedTimes(MailQuotaReached::class, 1);
-    Event::assertDispatched(MailQuotaReached::class, fn (MailQuotaReached $e): bool => $e->threshold === 'site_abuse' && $e->siteId === 1 && $e->limit === 1);
+    Event::assertDispatched(MailQuotaReached::class, fn (MailQuotaReached $e): bool => $e->threshold === 'site_abuse' && $e->siteId === 1 && $e->limit === 40);
 
     // A second held mail the same day: held again, the operator is not told twice.
     mqRun(mqQueue(mqInvite()));
@@ -245,8 +245,8 @@ it('holds an ordinary mail past ten times the limit and queues the same mail for
 });
 
 it('runs the held copy later through the same limit', function (): void {
-    mqLimit(1);
-    mqSetSent(10);
+    mqLimit(40);
+    mqSetSent(400);
     mqRun(mqQueue(mqInvite()));
     $copy = Queue::pushed(SendQueuedNotifications::class)->last();
 
@@ -270,9 +270,9 @@ it('holds an ordinary mail at once when the limit is 0', function (): void {
         ->and(Queue::pushed(SendQueuedNotifications::class, fn (SendQueuedNotifications $job): bool => $job->channels === ['mail']))->toHaveCount(2);
 });
 
-it('lets an invitation leave with a limit of 0, up to the ceiling of the default limit', function (): void {
-    // It leaves through the shared outbox only, so holding it at 0 would never let anyone be invited.
-    mqLimit(0);
+it('lets an invitation leave with a limit under the default one, up to the ceiling of the default limit', function (int $limit): void {
+    // It leaves through the shared outbox only: a small limit must not keep people from being invited.
+    mqLimit($limit);
     mqOwnOutbox();
 
     mqRun(mqQueue(mqInvite()));
@@ -287,11 +287,67 @@ it('lets an invitation leave with a limit of 0, up to the ceiling of the default
     expect($this->mqTransport->messages())->toHaveCount(1)
         ->and(mqDay()->held)->toBe(1);
 
-    // The operator is told the limit that ceiling was made from, not the 0 no ceiling comes from.
-    Event::assertDispatchedTimes(MailQuotaReached::class, 1);
+    // One place under it: the last one of the day.
+    DB::connection('pgsql_admin')->table('mail_daily')->where('site_id', 1)->update(['sent' => $ceiling - 1]);
+    mqRun(mqQueue(mqInvite()));
+    expect($this->mqTransport->messages())->toHaveCount(2)
+        ->and(mqDay()->sent)->toBe($ceiling);
+
+    // The operator is told once, with the limit that ceiling was made from, not the website's own.
+    expect(Event::dispatched(MailQuotaReached::class, fn (MailQuotaReached $e): bool => $e->threshold === 'site_abuse'))->toHaveCount(1);
     Event::assertDispatched(MailQuotaReached::class, fn (MailQuotaReached $e): bool => $e->threshold === 'site_abuse'
         && $e->count === $ceiling
         && $e->limit === (int) FeatureRegistry::default(MailQuotaGate::FEATURE));
+})->with([0, 1, 29]);
+
+it('keeps the ceiling of the website\'s own limit for an ordinary mail that may use its own outbox', function (): void {
+    mqLimit(1); // ceiling 10
+    mqSetSent(10);
+
+    mqRun(mqQueueNotice());
+
+    expect($this->mqTransport->messages())->toHaveCount(0)
+        ->and(mqDay()->held)->toBe(1);
+    Event::assertDispatched(MailQuotaReached::class, fn (MailQuotaReached $e): bool => $e->threshold === 'site_abuse' && $e->count === 10 && $e->limit === 1);
+
+    // The same day, an invitation of the same website still leaves.
+    mqRun(mqQueue(mqInvite()));
+    expect($this->mqTransport->messages())->toHaveCount(1)
+        ->and(mqDay()->sent)->toBe(11);
+});
+
+it('tells the operator how many mails the day really counts, once for each ceiling', function (): void {
+    mqLimit(1); // ordinary ceiling 10, the invitations' 300
+    mqSetSent(200);
+    $sent = fn (int $n) => DB::connection('pgsql_admin')->table('mail_daily')->where('site_id', 1)->where('via', 'platform')->update(['sent' => $n]);
+    $told = fn (): array => Event::dispatched(MailQuotaReached::class, fn (MailQuotaReached $e): bool => $e->threshold === 'site_abuse')
+        ->map(fn (array $args): array => [$args[0]->count, $args[0]->limit])->values()->all();
+
+    mqRun(mqQueueNotice());
+    expect($told())->toBe([[200, 1]]);
+
+    $sent(305); // security mails go on past the ceiling
+    mqRun(mqQueue(mqInvite()));
+    expect($told())->toBe([[200, 1], [305, 30]]);
+
+    mqRun(mqQueueNotice());
+    mqRun(mqQueue(mqInvite()));
+    expect($told())->toHaveCount(2)
+        ->and($this->mqTransport->messages())->toHaveCount(0)
+        ->and(mqDay()->held)->toBe(4);
+});
+
+it('tells the operator once where an invitation and an ordinary mail share one ceiling', function (): void {
+    mqLimit(40);
+    mqSetSent(412);
+
+    mqRun(mqQueue(mqInvite()));
+    mqRun(mqQueueNotice());
+
+    $told = Event::dispatched(MailQuotaReached::class, fn (MailQuotaReached $e): bool => $e->threshold === 'site_abuse');
+    expect($told)->toHaveCount(1)
+        ->and($told->first()[0]->count)->toBe(412)
+        ->and($told->first()[0]->limit)->toBe(40);
 });
 
 it('never holds a security mail past the ceiling', function (): void {
