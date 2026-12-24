@@ -2545,7 +2545,7 @@
      {
       "type": "form",
       "props": {
-       "form_key": "tuyen-dung",
+       "form_key": "contact",
        "heading": "Ứng tuyển ngay"
       }
      }
