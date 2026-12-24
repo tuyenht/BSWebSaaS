@@ -45,4 +45,5 @@
         <button type="submit" class="su-btn su-btn--f">{{ __('signup.page.change.submit') }}</button>
     </div>
 </form>
+@include('signup::partials.restart')
 @endsection
