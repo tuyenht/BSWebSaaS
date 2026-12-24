@@ -67,9 +67,9 @@
          x-transition x-cloak role="menu"
          class="absolute end-0 z-30 mt-1 w-max min-w-[min(17rem,calc(100vw-1rem))] max-w-[min(22.5rem,calc(100vw-1rem))] rounded-md border border-border bg-surface py-1 shadow-card">
         <div class="border-b border-border px-4 py-2.5">
-            <p class="text-sm font-semibold text-body-text">{{ __('admin.greeting', ['name' => $name]) }}</p>
+            <p class="text-body font-semibold text-text">{{ __('admin.greeting', ['name' => $name]) }}</p>
             @if (! empty($roleLabel))
-                <p class="mt-0.5 text-xs text-body-muted">{{ $roleLabel }}</p>
+                <p class="mt-0.5 text-caption text-text-muted">{{ $roleLabel }}</p>
             @endif
         </div>
 

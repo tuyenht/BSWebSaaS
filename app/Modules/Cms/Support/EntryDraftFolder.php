@@ -23,7 +23,7 @@ use LogicException;
  * Called by the roads that take an entry offline, inside their transaction and after they set the
  * new status — writing while the entry is still published would move live routes. Content that no
  * longer passes the editor's checks (a language whose layout uses a retired block, a category that
- * would leave the approval workflow or lies in a section the plan does not give), and a page's kind the
+ * would leave the approval workflow or lies in another section the plan does not give), and a page's kind the
  * plan's number of pages has no room for, is skipped rather than blocking the entry from going offline.
  * The audit line names the skipped languages and kind; a skipped category is not named. No revision
  * is recorded: nothing new reached visitors.

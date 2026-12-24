@@ -28,6 +28,7 @@ use App\Modules\Workflow\Models\Workflow;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -633,6 +634,34 @@ it('writes no first version of a page scheduled while the AI was working, for a 
         $c = artOpen($writer, $page)->call('aiTranslate', 'en');
         expect(artReturned($c)['ok'])->toBeFalse()
             ->and(artReturned($c)['message'])->toBe(__('entries.err_scheduled_later'))
+            ->and($page->translations()->where('locale', 'en')->exists())->toBeFalse()
+            ->and(artUsed())->toBe(0);
+    });
+});
+
+it('asks again once it holds the job, so a page scheduled just before the AI is called is neither sent nor charged', function (): void {
+    $writer = artMember(['entries.view', 'entries.create', 'entries.edit.own']);
+
+    app(Tenancy::class)->enter(1, function () use ($writer): void {
+        artEnglish();
+        $page = artPage($writer);
+        $page->translations()->where('locale', 'en')->delete();
+        $calls = artCounted();
+        $c = artOpen($writer, $page);
+        // the pause is read after the first check and before the job is taken
+        $scheduled = false;
+        RateLimiter::partialMock()->shouldReceive('tooManyAttempts')->andReturnUsing(function () use ($page, &$scheduled): bool {
+            Entry::query()->whereKey($page->id)->update(['status' => 'scheduled', 'published_at' => now()->addDay()]);
+            $scheduled = true;
+
+            return false;
+        });
+
+        $c->call('aiTranslate', 'en');
+        expect($scheduled)->toBeTrue()
+            ->and(artReturned($c)['ok'])->toBeFalse()
+            ->and(artReturned($c)['message'])->toBe(__('entries.err_scheduled_later'))
+            ->and($calls->n)->toBe(0)
             ->and($page->translations()->where('locale', 'en')->exists())->toBeFalse()
             ->and(artUsed())->toBe(0);
     });
