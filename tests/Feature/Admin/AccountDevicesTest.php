@@ -652,6 +652,24 @@ it('neither changes the password, signs anyone out nor says so when the change i
     'the button for every other device, the connection lost' => ['signOutOtherDevices', connectionLostOnce(...), SupportSessions::ENDED],
 ]);
 
+it('keeps this browser signed in when a new password is undone after it was saved', function (): void {
+    $user = dvMember();
+    dvThisSession();
+    $before = $user->fresh()->password;
+    $met = connectionLostOnce('update "user_passkeys" set "is_first_factor"');
+
+    expect(fn () => app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($user)->withQueryParams(['tab' => 'security'])->test(Account::class)
+        ->set('current_password', 'old-password-123')
+        ->set('password', 'mua-ca-phe-luc-7-gio')
+        ->set('password_confirmation', 'mua-ca-phe-luc-7-gio')
+        ->call('changePassword')))->toThrow(PDOException::class);
+
+    // the session takes the member's password at the end of the request: the one that stands
+    expect($met())->toBeTrue()
+        ->and($user->fresh()->password)->toBe($before)
+        ->and(auth()->user()?->getAuthPassword())->toBe($before);
+});
+
 it('leaves no support session on record as ended when the connection is lost while one is', function (bool $newPassword): void {
     $user = dvMember();
     $codes = [dvSupportCode($user, 1), dvSupportCode($user, 1)];
