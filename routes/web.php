@@ -26,6 +26,7 @@ use App\Modules\Admin\Http\Middleware\SetLocale;
 use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
 use App\Modules\Admin\Livewire\AcceptInvitation;
 use App\Modules\Admin\Livewire\Account;
+use App\Modules\Admin\Livewire\Activity\Index as ActivityIndex;
 use App\Modules\Admin\Livewire\AdminUiSettings;
 use App\Modules\Admin\Livewire\AdvancedSettings;
 use App\Modules\Admin\Livewire\Blocks\Editor as BlockEditor;
@@ -353,6 +354,13 @@ Route::prefix(config('admin.prefix', 'admin'))
         // centralized callback — see the global oauth.callback route below.
         Route::get('/oauth/finish', [OAuthController::class, 'finish'])->name('admin.oauth.finish');
 
+        // Linking a sign-in account or connecting the site's mailbox ends here, on the website's own
+        // host, after the same checks of the signed-in session as its start: the controller stores the
+        // provider's answer only for the member and the browser that began.
+        Route::get('/oauth/return', [OAuthController::class, 'finishOnSite'])
+            ->middleware(['auth.session', TrackSignedInDevice::class, 'throttle:30,1,oauth-return'])
+            ->name('admin.oauth.return');
+
         // Support sign-in: the console's single-use link lands here (a GET — CSP form-action 'self'
         // forbids a cross-host form post) and signs the staff member in as the chosen member.
         // Not behind the address limit: the link is single-use, bound to this website and to the
@@ -481,6 +489,12 @@ Route::prefix(config('admin.prefix', 'admin'))
         // member without roles.manage sees the screen's own no-permission card.
         Route::get('/roles', RolesIndex::class)->name('admin.roles.index');
 
+        // «Nhật ký hoạt động»: who did what on this website. No `can:` here either: a member without
+        // activity.view sees the screen's own no-permission card, and the component asks again on every
+        // later request. Its file (CSV) asks activity.view and "not a support session" itself.
+        Route::get('/activity', ActivityIndex::class)->name('admin.activity.index');
+        Route::get('/activity/export', [AuditExportController::class, 'site'])->middleware('throttle:10,1')->name('admin.activity.export');
+
         // Dev-only design-system showcase (component mount() aborts in production).
         Route::get('/_gallery', ComponentGallery::class)->name('admin.gallery');
 
@@ -594,7 +608,8 @@ Route::prefix(config('admin.prefix', 'admin'))
 
 // Centralized OAuth2 callback — the ONE canonical redirect URI (project main domain) shared
 // by all tenants + the platform. No tenant context: the controller resolves the origin from
-// single-use state, enters that tenant, then stores (email) or bounces back to log in (social).
+// single-use state, enters that tenant, exchanges the code and bounces back to the website, which
+// finishes there (a console link is finished here: the console is this host).
 Route::get('/oauth/callback', [OAuthController::class, 'callback'])
     ->middleware('web')
     ->name('oauth.callback');
