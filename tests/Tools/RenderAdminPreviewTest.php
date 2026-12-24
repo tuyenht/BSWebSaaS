@@ -54,6 +54,7 @@ use App\Modules\Admin\Support\Settings\SetBrandImages;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Billing\Actions\PauseIdleTrialSites;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\ProductIndexLink;
 use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
@@ -501,6 +502,43 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
                 ->and($html)->toContain('data-meter="products"', 'data-meter="storage"', 'data-plan-lock-cta');
             file_put_contents($dir.'/'.$name.'.html', $html);
         }
+        // The same trial website paused (board 02 «Tạm dừng»): its owner while another trial of theirs is open,
+        // another member, its owner when it cannot be opened, then «Tổng quan» once it is open again.
+        $admin->table('site_features')->where('site_id', 1)->where('feature_key', 'trial.entries_max')->delete();
+        $customer = $admin->table('tenants')->where('id', $admin->table('sites')->where('id', 1)->value('tenant_id'))->first(['id', 'owner_user_id']);
+        $sibling = (int) $admin->table('sites')->insertGetId(['ulid' => (string) str()->ulid(), 'tenant_id' => $customer->id, 'plan_id' => $trialPlan, 'name' => 'Website dùng thử khác', 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
+        $pause = AuditLog::query()->create(['action' => PauseIdleTrialSites::AUDIT, 'actor_label' => 'console', 'site_id' => 1]);
+        $member = User::factory()->create(['name' => 'Phạm Biên Tập']);
+        app(Tenancy::class)->enter(1, fn () => grantRole($member, 'preview-paused-member', ['entries.view']));
+        $claimKeys = config('billing.trial_claim_keys');
+        $phone = config('support.phone');
+        config(['support.phone' => '0900 000 111']);
+        $admin->table('sites')->where('id', 1)->update(['status' => 'paused']);
+        $admin->table('tenants')->where('id', $customer->id)->update(['owner_user_id' => $owner->id]);
+        foreach (['error-paused-trial' => [$owner, 'paused-trial'], 'error-paused-member' => [$member, 'paused-member'], 'error-paused-failed' => [$owner, 'paused-failed']] as $name => [$who, $key]) {
+            if ($key === 'paused-failed') {
+                $admin->table('sites')->where('id', $sibling)->delete();
+                config(['billing.trial_claim_keys' => ['current' => ['version' => 1, 'key' => 'short'], 'previous' => ['version' => 0, 'key' => '']]]);
+            }
+            $this->flushSession();
+            $html = (string) $this->actingAs($who)->get('http://'.ADMIN_PREVIEW_HOST.'/admin')->assertForbidden()->getContent();
+            expect($html)->toContain('data-te-page="'.$key.'"', 'href="tel:0900000111"', 'bsSession(');
+            if ($key === 'paused-trial') {
+                expect($html)->toContain(e(__('errors.paused.other_owner', ['max' => 1])));
+            }
+            file_put_contents($dir.'/'.$name.'.html', $html);
+        }
+        $admin->table('sites')->where('id', 1)->update(['status' => 'active']);
+        $this->flushSession();
+        $html = (string) $this->actingAs($owner)->withSession(['admin.site_reopened.1' => true])->get('http://'.ADMIN_PREVIEW_HOST.'/admin')->assertOk()->getContent();
+        expect($html)->toContain('data-state="site-reopened"', e(__('dash.reopened_idle', ['days' => 60])));
+        file_put_contents($dir.'/dashboard-reopened.html', $html);
+        config(['billing.trial_claim_keys' => $claimKeys, 'support.phone' => $phone]);
+        $admin->table('tenants')->where('id', $customer->id)->update(['owner_user_id' => $customer->owner_user_id]);
+        $admin->table('audit_logs')->where('id', $pause->id)->delete();
+        $admin->table('model_has_roles')->where('model_type', User::class)->where('model_id', $member->id)->delete();
+        $admin->table('roles')->where('site_id', 1)->where('name', 'preview-paused-member')->delete();
+        $admin->table('users')->where('id', $member->id)->delete();
     } finally {
         $admin->table('site_features')->where('site_id', 1)->whereIn('feature_key', ['trial.form_submissions_monthly', 'trial.entries_max'])->delete();
         $admin->table('sites')->where('id', 1)->update(['plan_id' => $sitePlan]);
@@ -590,6 +628,18 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         // served by serve.mjs like the other screens, which rewrites only the preview host
         file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
     }
+
+    // The website's own log over the same rows: the list, a row's panel, and the card of a member without the right.
+    $reader = User::factory()->create(['name' => 'Đỗ Minh Khôi']);
+    app(Tenancy::class)->enter(1, fn () => $reader->assignRole(Role::findByName('viewer', PermissionRegistry::GUARD)));
+    foreach (['activity' => [$owner, ''], 'activity-detail' => [$owner, '?open='.$support->ulid], 'activity-noperm' => [$reader, '']] as $name => [$who, $query]) {
+        $this->flushSession();
+        $html = $this->actingAs($who)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/activity'.$query)->assertOk()->getContent();
+        expect($html)->toContain(__($name === 'activity-noperm' ? 'admin.activity.noperm_title' : 'admin.activity.title'));
+        file_put_contents($dir.'/'.$name.'.html', $html);
+    }
+    $this->flushSession();
+    app(Tenancy::class)->enter(1, fn () => $reader->removeRole('viewer')); // leaves the plan's places to the people below
 
     // The same log as the platform super-admin, who also gets "Dọn nhật ký" in the tool row.
     $top = User::factory()->withAuthenticatorApp()->create(['name' => 'Trần Thu Hà']);
@@ -2415,5 +2465,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 235);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 242);
 });

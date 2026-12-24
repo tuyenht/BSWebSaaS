@@ -17,7 +17,7 @@ use Throwable;
  *  - connection: the server could not be reached or stopped answering.
  *  - rejected: any other 5xx answer (an address or the message refused).
  *  - refused_host / config: no exception — the website's own server is not allowed, or nothing could
- *    be set up, and the mail went to the log mailer (TenantMailer::apply(), MailSendContext).
+ *    be set up, and the mail was not sent (the log mailer: TenantMailer::apply(), MailSendContext).
  *    A stored secret that no longer decrypts or an unusable setting thrown at send time is `config`.
  *  - other: anything else.
  */

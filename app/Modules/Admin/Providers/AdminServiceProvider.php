@@ -32,6 +32,7 @@ use App\Modules\Admin\Listeners\SendLeadAcknowledgement;
 use App\Modules\Admin\Listeners\SetTenantReplyTo;
 use App\Modules\Admin\Listeners\TellSiteAboutDomain;
 use App\Modules\Admin\Livewire\Account;
+use App\Modules\Admin\Livewire\Activity\Index as ActivityIndex;
 use App\Modules\Admin\Livewire\AdminUiSettings;
 use App\Modules\Admin\Livewire\Blocks\Editor as BlockEditor;
 use App\Modules\Admin\Livewire\Blocks\Library as BlockLibrary;
@@ -88,6 +89,7 @@ use App\Modules\Admin\Support\Mail\MailSendContext;
 use App\Modules\Admin\Support\Mail\MailTemplateMail;
 use App\Modules\Admin\Support\Mail\MailTemplates;
 use App\Modules\Admin\Support\Mail\SiteSmtpTransport;
+use App\Modules\Admin\Support\Mail\UnsentTransport;
 use App\Modules\Admin\Support\SecretCipherBox;
 use App\Modules\Admin\Support\SecurityReminder;
 use App\Modules\Admin\Support\Settings\BranchList;
@@ -99,6 +101,7 @@ use App\Modules\Admin\Theme\AdminChromeResolver;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Forms\Events\LeadReceived;
 use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Contracts\AiUsageBook;
 use App\Modules\Shared\Contracts\MailFailureRecorder;
@@ -119,10 +122,12 @@ use Illuminate\Contracts\View\View as ViewContract;
 use Illuminate\Http\Request;
 use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Mail\Events\MessageSent;
+use Illuminate\Mail\Transport\LogTransport;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
@@ -132,6 +137,7 @@ use Livewire\Blaze\Blaze;
 use Livewire\Livewire;
 use Symfony\Component\Mailer\Transport\Smtp\Auth\XOAuth2Authenticator;
 use Symfony\Component\Mailer\Transport\Smtp\EsmtpTransport;
+use Symfony\Component\Mailer\Transport\TransportInterface;
 
 use function Livewire\on;
 
@@ -290,6 +296,7 @@ final class AdminServiceProvider extends ServiceProvider
         Livewire::component('admin.entries.review-changes', ReviewChanges::class);
         Livewire::component('admin.users.index', UsersIndex::class);
         Livewire::component('admin.roles.index', RolesIndex::class);
+        Livewire::component('admin.activity.index', ActivityIndex::class);
         Livewire::component('admin.menus.index', MenusIndex::class);
         Livewire::component('admin.blocks.library', BlockLibrary::class);
         Livewire::component('admin.blocks.editor', BlockEditor::class);
@@ -362,6 +369,17 @@ final class AdminServiceProvider extends ServiceProvider
         // The server a website typed in, reached only at the address TenantMailer checked.
         Mail::extend('site_smtp', fn (array $config): SiteSmtpTransport => SiteSmtpTransport::fromConfig($config));
 
+        // The mailer of a mail no outbox could be set up for (TenantMailer): it sends nothing and writes
+        // nothing the mail says to any log. A developer's machine keeps the framework's log transport,
+        // so mails can be read in the application log there.
+        Mail::extend('log', function (array $config): TransportInterface {
+            $channel = $config['channel'] ?? null;
+
+            return app()->environment('local')
+                ? new LogTransport(Log::channel(is_string($channel) ? $channel : null))
+                : new UnsentTransport;
+        });
+
         // Stamp the tenant's reply-to onto outgoing mail so replies reach the customer, not the
         // shared platform inbox (stateless per-message — no Octane reply-to leak).
         Event::listen(MessageSending::class, SetTenantReplyTo::class);
@@ -387,7 +405,12 @@ final class AdminServiceProvider extends ServiceProvider
 
         // Operator console nav (platform plane) — data-driven by platform permissions.
         View::composer('admin::layouts.platform', function (ViewContract $view): void {
-            $view->with('platformNav', app(PlatformNav::class)->sections(Auth::user(), Route::currentRouteName()));
+            $user = Auth::user();
+            $view->with('platformNav', app(PlatformNav::class)->sections($user, Route::currentRouteName()));
+            // The top-bar search shows to whoever the results page (platform.search) lets in: an operator
+            // with the authenticator app on. Both answers are already known here (no query of their own).
+            $view->with('consoleSearch', $user instanceof User && $user->two_factor_confirmed_at !== null
+                && app(PlatformAccess::class)->isOperator($user));
         });
 
         // Resolved admin-chrome theme (app → site → user) as <html data-*> attributes,

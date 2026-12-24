@@ -20,10 +20,12 @@ use App\Modules\Tenancy\Models\SiteLocale;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Cache\ArrayLock;
 use Illuminate\Cache\ArrayStore;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
 use PragmaRX\Google2FA\Google2FA;
@@ -579,6 +581,53 @@ it('counts the search itself in the time a file has', function (): void {
         ->and(json_decode((string) exportAudits('forms.leads.export_finished')[0]->meta, true))->toBe(['rows' => 0, 'complete' => false]);
 });
 
+it('calls a search that finds nobody whole even when its time ran out', function (): void {
+    $manager = exportManager();
+    exportLead(1, 'Đinh Gia Huy');
+    $response = $this->actingAs($manager)->get('http://a.test'.exportPath($manager, 'password', ['search' => 'thanh']))->assertOk();
+    // the time runs out in the first read, which gathers the search
+    DB::listen(function ($query): void {
+        if (str_contains($query->sql, "set_config('statement_timeout'") && ! Carbon::hasTestNow()) {
+            Carbon::setTestNow(now()->addSeconds(LeadCsvExport::MAX_SECONDS));
+        }
+    });
+
+    $lines = exportRows($response->streamedContent());
+
+    expect(Carbon::hasTestNow())->toBeTrue()
+        ->and($lines)->toHaveCount(1)
+        ->and(json_decode((string) exportAudits('forms.leads.export_finished')[0]->meta, true))->toBe(['rows' => 0, 'complete' => true]);
+});
+
+it('ends the file as unfinished when the database cancels a statement that runs past the time left', function (): void {
+    Exceptions::fake();
+    $manager = exportManager();
+    $token = LeadExportTicket::issue($manager, 1, ['tab' => 'all', 'search' => '', 'forms' => [], 'when' => '', 'from' => '', 'to' => '']);
+    $response = $this->actingAs($manager)->get('http://a.test/admin/forms/export/'.$token)->assertOk();
+    $slow = false;
+    DB::connection()->beforeExecuting(function (string $sql) use (&$slow): void {
+        // the time is over once the first read is done, so the read of the leads gets the one second every
+        // statement is given; the list is empty, so only a cancelled statement can end it as unfinished
+        if (! $slow && str_contains($sql, 'from "form_submissions"') && str_contains($sql, '"created_at" is null')) {
+            $slow = true;
+            DB::select('select pg_sleep(3)');
+        }
+    });
+    DB::listen(function ($query): void {
+        if (str_contains($query->sql, 'from "forms"') && ! Carbon::hasTestNow()) {
+            Carbon::setTestNow(now()->addSeconds(LeadCsvExport::MAX_SECONDS));
+        }
+    });
+
+    $lines = exportRows($response->streamedContent());
+
+    expect($slow)->toBeTrue()
+        ->and(end($lines))->toBe([__('leads.csv_unfinished')])
+        ->and(json_decode((string) exportAudits('forms.leads.export_finished')[0]->meta, true))->toBe(['rows' => 0, 'complete' => false])
+        ->and(exportLocksFree($manager))->toBeTrue();
+    Exceptions::assertReported(fn (QueryException $e): bool => $e->getCode() === '57014');
+});
+
 it('streams a large list by keyset chunks of 1,000, each read in its own tenant transaction, never by OFFSET', function (): void {
     $manager = exportManager();
     $form = app(Tenancy::class)->enter(1, fn (): Form => Form::query()->firstOrCreate(['key' => 'contact'], ['name' => ['vi' => 'Liên hệ'], 'status' => 'active']));
@@ -613,13 +662,13 @@ it('streams a large list by keyset chunks of 1,000, each read in its own tenant 
     }
     expect(collect($reads)->filter(fn (array $q): bool => str_contains($q['query'], '(created_at, ulid) < ('))->count())->toBe(2);
     // the first read and each chunk may run for the time the file has left, and no longer
-    $limits = array_values(array_filter($log, fn (array $q): bool => str_contains($q['query'], "set_config('statement_timeout'")));
+    $limits = array_values(array_filter($log, fn (array $q): bool => str_contains($q['query'], "set_config('statement_timeout', ?, true)")));
     expect($limits)->toHaveCount(5);
     foreach ($limits as $limit) {
         expect((int) $limit['bindings'][0])->toBeGreaterThan(0)->toBeLessThanOrEqual(LeadCsvExport::MAX_SECONDS * 1000);
     }
     // every read entered the site first: SET LOCAL and the assertion, once per chunk (plus the forms read)
-    $entered = array_filter($log, fn (array $q): bool => str_contains($q['query'], 'set_config'));
+    $entered = array_filter($log, fn (array $q): bool => str_contains($q['query'], 'set_config(?, ?, true)') && $q['bindings'] === ['app.current_site_id', '1']);
     expect(count($entered))->toBeGreaterThanOrEqual(5);
 });
 

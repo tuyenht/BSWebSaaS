@@ -38,6 +38,7 @@ use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\PageMoveRejectedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\SchedulePastException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Exceptions\WorkflowGovernedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
@@ -58,6 +59,7 @@ use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\HomePages;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\PageRules;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\UserPreferences;
@@ -71,7 +73,6 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
-use App\Modules\Tenancy\Entitlement\TrialRules;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
@@ -731,8 +732,8 @@ final class Index extends Component
             $this->refuse($refused->getMessage());   // past its end time: the end time is moved or cleared first
 
             return;
-        } catch (AuthorizationException) {
-            $this->refuse($this->refusalFor($entry, 'status'));
+        } catch (AuthorizationException $refused) {
+            $this->refuse(SectionReadOnlyException::said($refused) ?? $this->refusalFor($entry, 'status'));
 
             return;
         }
@@ -792,8 +793,8 @@ final class Index extends Component
             $this->refuse($refused->getMessage());   // past its end time: the end time is moved or cleared first
 
             return;
-        } catch (AuthorizationException) {
-            $this->refuse($this->refusalFor($entry, 'status'));
+        } catch (AuthorizationException $refused) {
+            $this->refuse(SectionReadOnlyException::said($refused) ?? $this->refusalFor($entry, 'status'));
 
             return;
         } catch (RouteConflictException) {
@@ -889,8 +890,8 @@ final class Index extends Component
             $this->refuse($refused->getMessage());   // past its end time: the end time is moved or cleared first
 
             return null;
-        } catch (AuthorizationException) {
-            $this->refuse($this->refusalFor($entry, 'status'));
+        } catch (AuthorizationException $refused) {
+            $this->refuse(SectionReadOnlyException::said($refused) ?? $this->refusalFor($entry, 'status'));
 
             return null;
         }
@@ -924,8 +925,8 @@ final class Index extends Component
             $this->refuse($refused->getMessage());   // past its end time: the end time is moved or cleared first
 
             return;
-        } catch (AuthorizationException) {
-            $this->refuse($this->refusalFor($entry, 'status'));
+        } catch (AuthorizationException $refused) {
+            $this->refuse(SectionReadOnlyException::said($refused) ?? $this->refusalFor($entry, 'status'));
 
             return;
         }
@@ -968,6 +969,12 @@ final class Index extends Component
         $entry->setRawAttributes($locked->getAttributes(), true);
         if ($entry->approvedForLater()) {
             $this->refuse(Cast::string(__('entries.err_approved_later')));
+
+            return;
+        }
+        $closed = app(SectionWrites::class)->refusal($entry);
+        if ($closed !== null) {
+            $this->refuse($closed);
 
             return;
         }
@@ -1030,6 +1037,12 @@ final class Index extends Component
         $entry->setRawAttributes($locked->getAttributes(), true);
         if ($entry->approvedForLater()) {
             $this->refuse(Cast::string(__('entries.err_approved_later')));
+
+            return;
+        }
+        $closed = app(SectionWrites::class)->refusal($entry);
+        if ($closed !== null) {
+            $this->refuse($closed);
 
             return;
         }
@@ -1260,9 +1273,14 @@ final class Index extends Component
         }
 
         $back = count($run['done']);
-        $back === 0
-            ? $this->toastStaleRow()
-            : $this->say(Cast::string(__('entries.undo_trash_done', ['count' => $back, 'noun' => __('entries.noun_'.$this->entryType)])));
+        $said = $back === 0 ? [] : [Cast::string(__('entries.undo_trash_done', ['count' => $back, 'noun' => __('entries.noun_'.$this->entryType)]))];
+        if ($this->capWords !== []) {
+            // a section the plan does not give takes no post back: why, after how many others came back
+            $this->refuse(implode(' · ', [...$said, ...array_keys($this->capWords)]));
+
+            return;
+        }
+        $said === [] ? $this->toastStaleRow() : $this->say($said[0]);
     }
 
     /**
@@ -1707,12 +1725,18 @@ final class Index extends Component
             return;
         }
         // a page comes back under the site's page-tree lock, taken first as a move takes it, then read again
-        $back = DB::transaction(function () use ($entry): bool {
-            $this->lockPageTree();
-            $trashed = Entry::onlyTrashed()->whereKey($entry->id)->first();
+        try {
+            $back = DB::transaction(function () use ($entry): bool {
+                $this->lockPageTree();
+                $trashed = Entry::onlyTrashed()->whereKey($entry->id)->first();
 
-            return $trashed !== null && $trashed->restore();
-        });
+                return $trashed !== null && $trashed->restore();
+            });
+        } catch (SectionReadOnlyException $refused) {
+            $this->refuse($refused->getMessage());
+
+            return;
+        }
         if (! $back) {
             $this->toastStaleRow();
 
@@ -1809,6 +1833,9 @@ final class Index extends Component
         ), 'entries.bulk_drafted', 'entries.bulk_skipped', $homes !== []);
     }
 
+    /** @var array<string, true> why the plan refused rows in this request's bulk run, each sentence once */
+    private array $capWords = [];
+
     public function bulkDuplicate(): void
     {
         $user = $this->actingUser();
@@ -1827,7 +1854,7 @@ final class Index extends Component
             // The cap's lock before any row lock, as the editor's first save takes it: else a first
             // save under a selected row and this run could each wait on the other's lock.
             first: static function (): void {
-                app(EntryCap::class)->refusal();
+                app(EntryCap::class)->refusal('page');
             },
         ), 'entries.bulk_duplicated', 'entries.bulk_skipped');
     }
@@ -2164,7 +2191,7 @@ final class Index extends Component
         }
         // rows the plan's cap refused (a copy is a new entry): its own sentence, the same as the editor's
         if ($tally['entries.err_cap_full'] > 0) {
-            $parts[] = Cast::string(__('entries.err_cap_full', ['max' => app(TrialRules::class)->entriesMax()]));
+            array_push($parts, ...array_keys($this->capWords));
         }
         if ($homeAmong && $tally[$skippedKey] > 0) {
             $parts[] = Cast::string(__('entries.skip_home_note'));
@@ -2351,8 +2378,10 @@ final class Index extends Component
             return 'entries.bulk_expired';    // past its end time: it would come down again at once
         } catch (IncompleteLegalDocumentException) {
             return 'entries.bulk_document_incomplete'; // an official document without all its facts
-        } catch (EntryCapReachedException) {
-            return 'entries.err_cap_full';    // the plan holds no more pages and posts: said once, in the plan's words
+        } catch (EntryCapReachedException|SectionReadOnlyException $full) {
+            $this->capWords[$full->getMessage()] = true;
+
+            return 'entries.err_cap_full';    // the plan takes no more pages and posts, or none in this section: said once, in the plan's words
         } catch (AuthorizationException) {
             return $skippedKey;               // not theirs to change: an expected answer, not a fault
         } catch (RouteConflictException) {
