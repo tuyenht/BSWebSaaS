@@ -488,7 +488,14 @@ it('leads the undo back to the person\'s own texts, however many AI texts went o
     ]));
     eawAnswered(eawInsert($c, $draft, $parts(1, $second)), ['title', 'excerpt', 'body'])
         ->assertSet('title', 'Tựa <i>hai</i>')->assertSet('excerpt', 'Mô tả viết lại');
-    expect($c->get('bodyHtml').json_encode($c->get('blocks'), JSON_UNESCAPED_UNICODE))->toContain('Dòng viết lại');
+    $shown = fn (): string => $c->get('bodyHtml').json_encode($c->get('blocks'), JSON_UNESCAPED_UNICODE);
+    expect($shown())->toContain('Dòng viết lại');
+    // the same text once more, now in the place of all: what stands above it goes, whoever wrote it
+    if ($second === 'append') {
+        eawAnswered(eawInsert($c, $draft, ['body' => ['mode' => 'replace']]), ['body']);
+        expect(substr_count($shown(), 'Dòng viết lại'))->toBe(1)->and($shown())->not->toContain('Chữ của tôi')
+            ->and($layout ? count($c->get('blocks')) : 1)->toBe(1);
+    }
     eawOn(fn () => $c->call('undoAiInsert', 'title')->call('undoAiInsert', 'excerpt')->call('undoAiInsert', 'body')
         ->assertSet('title', 'Tiêu đề cũ')->assertSet('excerpt', 'Mô tả của tôi'));
     expect($c->get('bodyHtml'))->toBe($body)->and($c->get('blocks'))->toEqual($blocks);

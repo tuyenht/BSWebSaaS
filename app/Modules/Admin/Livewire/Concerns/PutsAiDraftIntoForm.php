@@ -42,7 +42,7 @@ use Throwable;
  *    A second AI text over one that still stands keeps the first one's way back: the undo leads to the person's own.
  *  - A post not saved yet: its first save takes the draft its own panel shows along ($writerDraft), once.
  *
- * @phpstan-type Writer array{offer: string, at: string, lure: bool, filed: array{of: string|null, ulid: string|null, why: string}, on: bool, undo: array<string, array{was: mixed, put: string, of: string}>}
+ * @phpstan-type Writer array{offer: string, at: string, lure: bool, filed: array{of: string|null, ulid: string|null, why: string}, on: bool, undo: array<string, array{was: mixed, put: string, of: string, under: bool}>}
  */
 trait PutsAiDraftIntoForm
 {
@@ -340,7 +340,7 @@ trait PutsAiDraftIntoForm
             return 'kept';
         }
         $was = $this->aiPartStands($field) ? ($this->writer['undo'][$field]['was'] ?? $now) : $now;
-        $this->writer['undo'][$field] = ['was' => $was, 'put' => md5($text), 'of' => ''];
+        $this->writer['undo'][$field] = ['was' => $was, 'put' => md5($text), 'of' => '', 'under' => false];
         if ($field === 'title') {
             $this->title = $text;
             $this->updatedTitle();
@@ -367,9 +367,8 @@ trait PutsAiDraftIntoForm
         $mark = $this->aiPartMarks()['body'];
         $under = $under && $mark !== '';
         $last = $this->aiPartStands('body') ? ($writer['undo']['body'] ?? null) : null;
-        $appended = is_int($last['was'] ?? null);
         $there = $last !== null && $last['of'] === md5($html);
-        if (($there && ($under || ! $appended)) || (! $under && $this->prose && $this->bodyHtml === $html)) {
+        if (($there && ($under || ! $last['under'])) || (! $under && $this->prose && $this->bodyHtml === $html)) {
             return 'same';
         }
         if (! $under && ! in_array($mark, ['', $saw], true)) {
@@ -399,7 +398,7 @@ trait PutsAiDraftIntoForm
             $this->placeBlocks([$block], null);
             $this->openBlock = null;
         }
-        $writer['undo']['body'] = ['was' => $was, 'put' => $this->aiBodyPrint(), 'of' => md5($html)];
+        $writer['undo']['body'] = ['was' => $was, 'put' => $this->aiBodyPrint(), 'of' => md5($html), 'under' => $under];
         $this->writer = $writer;
         $this->resetErrorBag(['bodyHtml', 'blocks']);
 
