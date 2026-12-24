@@ -36,8 +36,10 @@ final class CustomerBillingPolicy
         // roles() and permissions() build a new query filtered by the team as it is now
         $named = static fn (Builder $query): Builder => $query->where('name', self::PERMISSION);
 
-        return $user->roles()->whereHas('permissions', $named)->exists()
-            || $user->permissions()->where('name', self::PERMISSION)->exists();
+        // through a role or given directly, asked in one statement: an admin page may ask it on every load
+        return $user->roles()->whereHas('permissions', $named)->toBase()->selectRaw('1')
+            ->unionAll($user->permissions()->where('name', self::PERMISSION)->toBase()->selectRaw('1'))
+            ->exists();
     }
 
     /**
