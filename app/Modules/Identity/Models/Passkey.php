@@ -81,6 +81,12 @@ class Passkey extends Model
         return ($this->credential['backupEligible'] ?? null) === true;
     }
 
+    /** Whether the device asked the person (fingerprint, face or PIN) when the passkey was made; a USB key without a PIN does not. */
+    public function askedThePerson(): bool
+    {
+        return ($this->credential['uvInitialized'] ?? null) === true;
+    }
+
     /**
      * @return BelongsTo<User, $this>
      */

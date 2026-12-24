@@ -10,6 +10,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Actions\AttachDomain;
 use App\Modules\Tenancy\Actions\CheckDomain;
 use App\Modules\Tenancy\Actions\ChoosePointingMethod;
@@ -337,7 +338,7 @@ final readonly class SiteDomains
                 // The rows the owner sees: `@` by the server's address when they chose to point it so.
                 PointingRecords::for($group->runs, $group->alt, $group->byNumber ? PointingRecords::serverIp() : null),
             );
-            $mailbox = Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address'));
+            $mailbox = app(PlatformBrand::class)->helpMailbox();
 
             Notification::route('mail', $mailbox)->notify(new DomainHelpRequestNotification(
                 Cast::string(Site::query()->whereKey($siteId)->value('name')),
