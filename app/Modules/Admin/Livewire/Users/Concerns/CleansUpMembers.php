@@ -83,7 +83,7 @@ trait CleansUpMembers
         $filterRoles = $this->siteRoles($this->groups);
         if ($this->groups !== []) {
             $this->groups = array_slice(array_values(array_intersect($this->groups, Cast::strings($filterRoles->pluck('name')->all()))), 0, 1);
-            $filterRoles = $filterRoles->whereIn('name', $this->groups);
+            $filterRoles = $filterRoles->whereInStrict('name', $this->groups);
         }
         $filtered = $this->groups !== [];
         [$page, $waiting] = $this->cleanUpPages($directory, $invitations);

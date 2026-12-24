@@ -220,9 +220,9 @@ it('keeps to the holders of the role the roles screen asks about, says so and co
         expect((string) json_encode($viewers->effects['xjs'] ?? []))->toContain('members-clean-h')   // the button is gone: the focus goes to the heading
             ->and($names($viewers))->toBe(['Trần Chủ', 'Lê Biên Tập', 'Đỗ Thu Hà']);
 
-        $two = Livewire::withQueryParams(['nhom' => ['khong-co', 'editor', 'viewer']])->actingAs($owner->fresh())->test(Index::class)
-            ->assertSet('groups', ['editor'])->assertSee('Đang lọc theo nhóm “'.__('rbac.role.editor').'”');
-        expect($names($two))->toBe(['Lê Biên Tập']);
+        $two = Livewire::withQueryParams(['nhom' => ['khong-co', 'viewer', 'editor']])->actingAs($owner->fresh())->test(Index::class)
+            ->assertSet('groups', ['viewer'])->assertSee('Đang lọc theo nhóm “'.__('rbac.role.viewer').'”');
+        expect($names($two))->toBe(['Đỗ Thu Hà']);
     });
 });
 
