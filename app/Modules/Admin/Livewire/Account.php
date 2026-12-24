@@ -1191,7 +1191,8 @@ final class Account extends Component
     /**
      * The browser made a passkey (its JSON answer): kept under its suggested name, the member told
      * in the bell and by mail (AccountPasskeys), then step 3 names it. A refused answer (the
-     * challenge ran out, another add filled the ten) reads as a prompt that ended too late.
+     * challenge ran out, the password or address changed since, another add filled the ten) reads as a
+     * prompt that ended too late.
      */
     public function passkeyCreated(string $response): void
     {
