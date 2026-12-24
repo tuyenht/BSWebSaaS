@@ -615,6 +615,38 @@
     flex: none;
 }
 
+/* The send carried a file, which the browser does not keep: choose it again (in the banner and under the box). */
+.lead-form__fail-files,
+.lead-form__field-error--lost {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    font-weight: 600;
+}
+
+.lead-form__fail-files svg,
+.lead-form__field-error--lost svg {
+    flex: none;
+    width: 1.15em;
+    height: 1.15em;
+    margin-top: 0.175em;
+}
+
+.lead-form__fail-files svg {
+    color: var(--lf-bad);
+}
+
+/* It prints the field's label, which may be one long word. */
+.lead-form__fail-files span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+/* The line under the box goes with the banner: hidden while a send is going or the device is offline. */
+.lead-form__fail[hidden] ~ .lead-form__field .lead-form__field-error--lost {
+    display: none;
+}
+
 .lead-form__fail-retry {
     display: inline-flex;
     align-items: center;

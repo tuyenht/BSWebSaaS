@@ -3,6 +3,7 @@
 namespace App\Modules\Admin\Livewire\Concerns;
 
 use App\Modules\Admin\Support\LangBar;
+use App\Modules\Admin\Support\Media\MediaAiTexts;
 use App\Modules\Admin\Support\MediaDeleteRights;
 use App\Modules\Admin\Support\MediaUsageLocator;
 use App\Modules\Identity\Models\User;
@@ -46,11 +47,16 @@ use RuntimeException;
  * to change: the server refuses a save for any other file, as the drawer draws no fields for it.
  * «Tải xuống» is a plain link to the admin route that hands out the file (MediaFileDownloadController).
  *
+ * «Dịch» (FillsFormWithAi) puts the AI's words in the empty fields of the drawer only: they are stored
+ * by «Lưu», which leaves out one nobody touched when somebody else filled that field meanwhile.
+ *
  * The page (Library) supplies the move / Trash / purge dialogs, which act on the open file while
  * $single is set (targets()), and its toast (say()).
  */
 trait WithMediaDetailDrawer
 {
+    use FillsFormWithAi;
+
     /** @var array<string, string> the picture description being edited, by website language */
     public array $detailAlt = [];
 
@@ -65,6 +71,14 @@ trait WithMediaDetailDrawer
      */
     #[Locked]
     public array $detailBase = ['alt' => [], 'title' => []];
+
+    /**
+     * The words the AI gave for the open file since the drawer was filled, by language.
+     *
+     * @var array<string, array<string, string>>
+     */
+    #[Locked]
+    public array $detailAi = [];
 
     /** The words of the open file were just saved (the footer's «Đã lưu»). */
     #[Locked]
@@ -93,6 +107,7 @@ trait WithMediaDetailDrawer
         $this->pickerDetailUlid = null;
         $this->detailAlt = [];
         $this->detailTitle = [];
+        $this->detailAi = [];
         $this->detailSaved = false;
         $this->single = false;
         $this->resetErrorBag();
@@ -113,7 +128,8 @@ trait WithMediaDetailDrawer
 
         $this->resetErrorBag();
         $wrong = null;
-        $media = DB::transaction(function () use ($ulid, &$wrong): ?Media {
+        $theirs = [];
+        $media = DB::transaction(function () use ($ulid, &$wrong, &$theirs): ?Media {
             // the row as stored now, held until the write: a save racing this one waits for it
             $media = Media::query()->where('ulid', $ulid)->lockForUpdate()->first();
             if ($media === null) {
@@ -136,6 +152,14 @@ trait WithMediaDetailDrawer
                 }
                 if ($wrong !== null) {
                     continue;
+                }
+                // the AI's words, not touched since, never take the place of what somebody stored meanwhile
+                $keepAlt = $this->aiOverTheirs('alt', $code, $a, $media->alt);
+                $keepTitle = $this->aiOverTheirs('title', $code, $t, $media->title);
+                if ($keepAlt || $keepTitle) {
+                    $theirs[] = LangBar::name($code);
+                    $a = $keepAlt ? null : $a;
+                    $t = $keepTitle ? null : $t;
                 }
                 // per-locale JSON: an emptied language drops its key; an unchanged language, and a
                 // language no longer on the website, keep the words stored now
@@ -161,6 +185,9 @@ trait WithMediaDetailDrawer
 
         $this->fillDetail($media);
         $this->detailSaved = true;
+        if ($theirs !== []) {
+            $this->say(__('media.drw.ai_theirs', ['names' => implode(', ', $theirs)]), 'info');
+        }
         $this->dispatch('media-detail-saved', ok: true, lang: '');
     }
 
@@ -418,12 +445,36 @@ trait WithMediaDetailDrawer
             'left' => $left,
             'changes' => $changes,
             'canEdit' => ! $trashed && $image && Gate::allows('media.upload'),
+            // «Dịch»: for a picture whose words this person may change, on a website in several languages
+            'ai' => ! $trashed && $image && count($codes) > 1 && Gate::allows('media.upload') ? $this->aiFormBar() : null,
             'canUpload' => Gate::allows('media.upload'),
             'canPurge' => $trashed && Gate::allows('media.purge'),
             // support staff signed in for a member: «Xóa vĩnh viễn» stays, greyed, with why (the server refuses it too)
             'support' => app(SupportSession::class)->active(),
             'manage' => Gate::allows('settings.manage') ? route('admin.settings.languages') : null,
         ];
+    }
+
+    /** «Dịch» changes the open file's words once saved: the right «Lưu» asks. */
+    private function aiFormAuthorize(): void
+    {
+        abort_unless(Gate::allows('media.upload'), 403);
+    }
+
+    private function aiFormTexts(string $item): ?MediaAiTexts
+    {
+        $open = $item !== '' && $item === $this->pickerDetailUlid
+            && Media::query()->where('ulid', $item)->where('mime', 'like', 'image/%')->exists();
+
+        return $open
+            ? new MediaAiTexts($item, app(SiteLocale::class)->default(), ['alt' => $this->detailAlt, 'title' => $this->detailTitle], $this->detailBase)
+            : null;
+    }
+
+    /** @param  array<string, string>  $texts */
+    private function aiFormFilled(string $code, array $texts): void
+    {
+        $this->detailAi[$code] = [...($this->detailAi[$code] ?? []), ...$texts];
     }
 
     /** The open file: live, or trashed when this person sees it in the Trash. */
@@ -446,6 +497,7 @@ trait WithMediaDetailDrawer
         $this->detailAlt = [];
         $this->detailTitle = [];
         $this->detailBase = ['alt' => [], 'title' => []];
+        $this->detailAi = [];
         foreach (app(SiteLocale::class)->enabled() as $code) {
             $this->detailAlt[$code] = $this->detailBase['alt'][$code] = $media->alt[$code] ?? '';
             $this->detailTitle[$code] = $this->detailBase['title'][$code] = $media->title[$code] ?? '';
@@ -474,6 +526,18 @@ trait WithMediaDetailDrawer
         $text = trim($value);
 
         return $text === ($this->detailBase[$field][$code] ?? '') ? null : $text;
+    }
+
+    /**
+     * Whether a draft is still the text the AI gave while somebody else stored words of their own there.
+     *
+     * @param  'alt'|'title'  $field
+     * @param  array<string, string>  $stored
+     */
+    private function aiOverTheirs(string $field, string $code, string|false|null $draft, array $stored): bool
+    {
+        return is_string($draft) && $draft === ($this->detailAi[$code][$field] ?? null)
+            && MediaAiTexts::filledSince($stored[$code] ?? '', $this->detailBase[$field][$code] ?? '');
     }
 
     /**
