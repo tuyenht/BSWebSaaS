@@ -1,7 +1,7 @@
 {{--
     Step 4, the first website being made (board 4a «Đang tạo website», 4b «Website đã sẵn sàng», 4c
     «Chưa tạo xong website»), drawn for the state of its run ($state: queued, running, ready, failed,
-    or unknown when the record is gone). While it runs, signup.js asks this same address for the state
+    or unknown when there is no website and no run to tell of: SignupStage). While it runs, signup.js asks this same address for the state
     (JSON) until it changes, with no time limit, then draws the page again; without a script the page
     offers to load it again.
 
@@ -15,21 +15,25 @@
     Two failures have a card of their own, with the account's email in the header: 4d, the email had a
     trial website elsewhere meanwhile, and 4h, the account no longer manages the website.
 
-    Not here yet, as they have no address to lead to: 4d's «Chọn gói trả phí cho website này» and the
-    header's «Đăng xuất» of 4d and 4h; and a page for a person who closed the browser before the website
-    was ready and signs in again (4e–4g).
+    A person who came back ($back) before the website was ever opened gets 4e (being made), 4f (not finished:
+    «Tạo lại website», and «Sửa tên hoặc địa chỉ trước khi tạo» while both can still change, $editable) and
+    4g (no website yet). 4d to 4h carry the account's email and «Đăng xuất» in the header.
+
+    Not here yet, as it has no address to lead to: 4d's «Chọn gói trả phí cho website này».
 --}}
 @php
     $retryable ??= false;
+    // 4f: a returning person's run that failed for no reason of theirs
+    $unfinished = $back && $state === 'failed' && $reason === 'error';
     $title = match ($state) {
         'queued', 'running' => isset($input['name']) ? __('signup.page.progress.making', ['name' => $input['name']]) : __('signup.page.progress.making_plain'),
         'ready' => __($unopened ? 'signup.page.progress.unopened' : 'signup.page.progress.ready'),
         'failed' => match ($reason) {
             'trial_used' => __('signup.page.progress.failed_trial'),
             'account_gone' => __('signup.page.progress.failed_access'),
-            default => __('signup.page.progress.failed'),
+            default => __($unfinished ? 'signup.page.progress.back_failed' : 'signup.page.progress.failed'),
         },
-        default => __('signup.page.progress.failed'),
+        default => __('signup.page.progress.none'),
     };
 @endphp
 @extends('signup::layout', ['title' => $title])
@@ -38,7 +42,7 @@
 @if (in_array($state, ['queued', 'running'], true))
     <div data-su-poll="{{ route('signup.progress') }}" data-state="{{ $state }}">
         <h1 class="su-h" id="su-progress-h">{{ $title }}</h1>
-        <p class="su-ld">{{ __('signup.page.progress.lead') }}</p>
+        <p class="su-ld">{{ __($back ? 'signup.page.progress.back_lead' : 'signup.page.progress.lead') }}</p>
         <div class="su-prog" role="progressbar" aria-labelledby="su-progress-h"><i></i></div>
         @if ($hostname !== null)
             <p class="su-dnl" role="status">@include('signup::partials.icon', ['name' => 'loader'])<span>{{ __('signup.page.progress.preparing', ['host' => $hostname]) }}</span></p>
@@ -77,21 +81,32 @@
         $why = match ($reason) {
             'address' => __('signup.page.progress.reason.address', ['host' => $input['hostname'] ?? $hostname ?? '']),
             'over_limit', 'unchecked', 'paused', 'trial_used', 'account_gone' => __('signup.page.progress.reason.'.$reason),
-            default => __('signup.page.progress.reason.error'),
+            default => __($unfinished ? 'signup.page.progress.back_error' : 'signup.page.progress.reason.error'),
         };
         $fieldError = $errors->first('name') ?: $errors->first('type');
         $showAddress = $retryable && ($reason === 'address' || $errors->has('slug'));
     @endphp
     <h1 class="su-h">{{ $title }}</h1>
+    @if ($none)
+        <p class="su-ld">{{ __('signup.page.progress.none_lead') }}</p>
+    @elseif ($unfinished && isset($input['name'], $input['hostname']))
+        <p class="su-ld">{{ __('signup.page.progress.back_site', ['name' => $input['name'], 'host' => $input['hostname']]) }}</p>
+    @endif
     @if ($errors->has('form'))
         <div class="su-al su-al--bad" role="alert">@include('signup::partials.icon', ['name' => 'alert'])<span>{{ $errors->first('form') }}</span></div>
     @elseif ($notice === 'throttled' || $notice === 'refused')
         <div class="su-al su-al--bad" role="alert">@include('signup::partials.icon', ['name' => 'alert'])<span>{{ __('signup.page.progress.notice.'.$notice) }}</span></div>
     @endif
-    @if ($reason === 'trial_used')
+    @if ($none)
+        <a class="su-btn su-btn--f" href="{{ route('signup.progress', [\App\Modules\Signup\Http\Controllers\SignupWebsiteController::EDITING => 1]) }}">{{ __('signup.page.progress.make_first') }}</a>
+    @elseif ($reason === 'trial_used')
         <div class="su-al su-al--inf" role="alert">@include('signup::partials.icon', ['name' => 'info'])<span>{{ $why }}</span></div>
-        @if ($accountSignInUrl !== null)
-            <a class="su-btn su-btn--o" href="{{ $accountSignInUrl }}">{{ __('signup.page.progress.other_account') }}</a>
+        @if ($otherAccount)
+            <form method="post" action="{{ route('signup.leave') }}">
+                @csrf
+                <input type="hidden" name="{{ \App\Modules\Signup\Http\Controllers\SignupWebsiteController::OTHER_ACCOUNT }}" value="1">
+                <button type="submit" class="su-btn su-btn--o">{{ __('signup.page.progress.other_account') }}</button>
+            </form>
         @endif
     @elseif ($reason === 'account_gone')
         <div class="su-al su-al--warn" role="alert">@include('signup::partials.icon', ['name' => 'lock'])<span>{{ $why }}</span></div>
@@ -102,21 +117,27 @@
     @if ($retryable)
         <form method="post" action="{{ route('signup.retry') }}" novalidate data-su-once>
             @csrf
-            <input type="hidden" name="name" value="{{ old('name', $input['name']) }}">
-            <input type="hidden" name="type" value="{{ old('type', $input['type']) }}">
-            @if ($input['template'] !== null)
-                <input type="hidden" name="template" value="{{ old('template', $input['template']) }}">
+            {{-- a website left half made is finished under its own name and address: nothing is sent --}}
+            @if ($recorded)
+                <input type="hidden" name="name" value="{{ old('name', $input['name']) }}">
+                <input type="hidden" name="type" value="{{ old('type', $input['type']) }}">
+                @if ($input['template'] !== null)
+                    <input type="hidden" name="template" value="{{ old('template', $input['template']) }}">
+                @endif
             @endif
             @if ($fieldError !== '')
                 <p class="su-err">@include('signup::partials.icon', ['name' => 'alert'])<span>{{ $fieldError }}</span></p>
             @endif
             @if ($showAddress)
                 @include('signup::partials.address', ['value' => (string) old('slug', $input['slug']), 'bad' => $errors->has('slug') || $reason === 'address', 'focus' => true])
-            @else
+            @elseif ($recorded)
                 <input type="hidden" name="slug" value="{{ old('slug', $input['slug']) }}">
             @endif
-            <div class="su-go"><button type="submit" class="su-btn su-btn--f">{{ __('signup.page.progress.retry') }}</button></div>
+            <div class="su-go"><button type="submit" class="su-btn su-btn--f">{{ __($unfinished ? 'signup.page.progress.make_again' : 'signup.page.progress.retry') }}</button></div>
         </form>
+        @if ($unfinished && $editable)
+            <div class="su-lnks"><a class="su-lk" href="{{ route('signup.progress', [\App\Modules\Signup\Http\Controllers\SignupWebsiteController::EDITING => 1]) }}">{{ __('signup.page.progress.edit_first') }}</a></div>
+        @endif
     @endif
 
     @if ($supportTel !== null || $supportUrl !== null)

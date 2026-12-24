@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Signup\Http\Middleware;
 
 use App\Modules\Signup\Http\Controllers\SignupController;
+use App\Modules\Signup\Http\Controllers\SignupWebsiteController;
 use App\Modules\Signup\Support\PendingSignups;
 use App\Modules\Signup\Support\SignupMade;
 use Closure;
@@ -31,9 +32,11 @@ final readonly class ThrottleSignupPosts
             $made = SignupMade::read($request->session());
             $page = $made !== null && SignupMade::customerOf($made) !== null ? 'signup.progress' : 'signup.start';
 
-            $back = $page === 'signup.start' && $request->routeIs('signup.change-email')
-                ? redirect()->route($page, [SignupController::CHANGING => 1], 303)->withInput(SignupController::kept($request, ['email']))
-                : redirect()->route($page, status: 303);
+            $back = match (true) {
+                $page === 'signup.start' && $request->routeIs('signup.change-email') => redirect()->route($page, [SignupController::CHANGING => 1], 303)->withInput(SignupController::kept($request, ['email'])),
+                $page === 'signup.progress' && $request->has(SignupWebsiteController::EDITING) => SignupWebsiteController::backToForm($request),
+                default => redirect()->route($page, status: 303),
+            };
 
             return $back->withErrors(['form' => __('signup.page.error.too_fast')]);
         }

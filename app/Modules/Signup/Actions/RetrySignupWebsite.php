@@ -4,24 +4,29 @@ declare(strict_types=1);
 
 namespace App\Modules\Signup\Actions;
 
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Signup\Data\SignupWebsite;
 use App\Modules\Signup\Jobs\ProvisionSignupWebsite;
 use App\Modules\Signup\Support\PendingSignups;
 use App\Modules\Signup\Support\SignupProgress;
+use App\Modules\Signup\Support\SignupStage;
 use App\Modules\Signup\Support\SignupStore;
 use Illuminate\Bus\UniqueLock;
 use Illuminate\Contracts\Cache\Repository as Cache;
 use Illuminate\Support\Facades\DB;
 
 /**
- * «Thử lại» on step 4c: queues the first website of a customer made at sign-up again.
+ * «Thử lại» on step 4c, «Tạo lại website» on 4f and the form 4g leads to: queues the first website of a
+ * customer made at sign-up again.
  *
  * Only for the account that owns the customer (the caller passes the pair its session made; the ownership
  * is read again here), and then:
  *
  *  - while the customer has a website (the run made it, then failed): only for a reason a new run may get
  *    past (SignupProgress::RETRYABLE), and with what step 3 asked for, kept in the progress record: the
- *    website keeps its address, whatever the form now says, so a retry never makes a second one;
+ *    website keeps its address, whatever the form now says, so a retry never makes a second one. Once the
+ *    record is gone, a website left half made is finished under its own name and address
+ *    (SignupStage::halfMade);
  *  - while it has none: when the run failed (whatever the reason: an address taken meanwhile is tried
  *    with a new one), when the record is gone (it lapsed, or was never written), or when the run has been
  *    queued or running for SignupProgress::STALE_MINUTES (lost on the way). The input comes from the
@@ -88,11 +93,11 @@ final readonly class RetrySignupWebsite
         }
 
         if (DB::table('sites')->where('tenant_id', $customerId)->whereNull('deleted_at')->exists()) {
-            if ($record === null || $kept === null || $record['state'] !== SignupProgress::FAILED
-                || ! in_array($record['reason'], SignupProgress::RETRYABLE, true)) {
+            $input = $record === null ? SignupStage::halfMade(Cast::int($customerId), $userId) : $kept;
+            if ($input === null || ($record !== null && ($record['state'] !== SignupProgress::FAILED
+                || ! in_array($record['reason'], SignupProgress::RETRYABLE, true)))) {
                 return self::REFUSED;
             }
-            $input = $kept;
         } else {
             $stale = $this->progress->stale($customer);
             if ($record !== null && $record['state'] !== SignupProgress::FAILED && ! $stale) {

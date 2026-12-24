@@ -12,6 +12,7 @@ use App\Modules\Billing\Support\TrialClaims;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SafeLink;
+use App\Modules\Signup\Actions\ReopenSignup;
 use App\Modules\Signup\Http\Middleware\GuardSignupHost;
 use App\Modules\Signup\Support\DisposableEmail;
 use App\Modules\Signup\Support\GoogleCards;
@@ -49,7 +50,8 @@ use Throwable;
  *
  * What a new and an already-used email are answered at step 1 is the same (a code is mailed either
  * way), so the form tells nobody whether an address has an account. Only whoever proves the code —
- * the owner of the mailbox — learns it, at step 2.
+ * the owner of the mailbox — learns it, at step 2: they are told so, or, when the account's first website was
+ * never opened, step 4 opens again for it (ReopenSignup) and what was typed this time is dropped.
  *
  * Every step here that mails a code (step 1, «Gửi lại mã» and «Gửi mã tới email mới») passes the bot check
  * first, failing closed (SignupTurnstile); Google's card mails its first code without one
@@ -131,6 +133,7 @@ final readonly class SignupController
         private SiteWizard $wizard,
         private GoogleCards $cards,
         private SocialSignup $google,
+        private ReopenSignup $reopen,
     ) {}
 
     public function show(Request $request): Response|RedirectResponse
@@ -400,6 +403,7 @@ final readonly class SignupController
         // (PendingSignups::proved), so pressing «Xác minh» again finishes it; nothing has to be redone.
         try {
             $taken = User::query()->where('email', $result->email)->exists();
+            $account = $taken ? $this->reopen->handle($result->email, ReopenSignup::BY_CODE) : null;
             $trialUsed = ! $taken && $this->claims->isClaimed(TrialClaimKind::Email, $result->email);
         } catch (Throwable $e) {
             report($e);
@@ -408,6 +412,14 @@ final readonly class SignupController
         }
 
         $session->forget([self::TOKEN, self::UNSENT]);
+
+        if ($account !== null) {
+            $this->signups->forget($token);
+            $session->forget(self::VERIFIED);
+            SignupMade::keep($session, $account['customer'], $account['user']);
+
+            return redirect()->route('signup.progress', status: 303);
+        }
 
         if ($taken) {
             $this->signups->forget($token);

@@ -1022,3 +1022,44 @@ it('names its purpose in the provider settings of Google alone', function (): vo
         expect(in_array(SocialSignup::PURPOSE, $provider['supports'], true))->toBe($name === 'google');
     }
 });
+
+it('opens step 4 again for an account without a website once Google proves its mailbox, and keeps the account as it was', function (): void {
+    $done = spComplete(spProved('an.nguyen@gmail.com'));
+    $this->travel(5)->minutes();
+
+    sgGoogle();
+    sgSend('GET', sgCallback(sgBegin()))->assertRedirect('https://signup.test/dang-ky/tien-do');
+
+    $user = User::query()->sole();
+    expect(sgAt(SignupWebsiteController::MADE))->toBe(['customer' => $done->customer, 'user' => $user->id, 'at' => now()->getTimestamp()])
+        ->and(Hash::check(SP_PASSWORD, $user->password))->toBeTrue()
+        // no Google link is made by it
+        ->and(SocialIdentity::query()->count())->toBe(0)
+        ->and(sgText(sgSend('GET', '/dang-ky/tien-do')->assertOk()))->toContain(__('signup.page.progress.back_lead'))
+        ->and(DB::table('audit_logs')->where('action', 'signup.account.returned')->sole()->meta)->toBe('{"proof": "google"}');
+});
+
+it('takes a Google account that signs in to that very account back to step 4 too', function (): void {
+    sgReturn();
+    sgSend('POST', '/dang-ky/google/hoan-tat', SG_CARD);
+    sgWebsite()->assertRedirect(route('signup.progress'));
+    $customer = sgAt(SignupWebsiteController::MADE.'.customer');
+    $this->travel(5)->minutes();
+    $GLOBALS['sgJar'] = [];
+
+    sgGoogle();
+    sgSend('GET', sgCallback(sgBegin()))->assertRedirect('https://signup.test/dang-ky/tien-do');
+    expect(sgAt(SignupWebsiteController::MADE.'.customer'))->toBe($customer);
+});
+
+it('opens nothing for a mailbox Google does not run: its code is asked for', function (): void {
+    $email = spEmail();
+    spComplete(spProved($email));
+    $this->travel(5)->minutes();
+
+    $page = sgReturn(['email' => $email]);
+
+    expect(sgAt(SignupWebsiteController::MADE))->toBeNull()
+        ->and(sgText($page))->not->toContain(__('signup.page.progress.back_lead'))
+        ->and(DB::table('audit_logs')->where('action', 'signup.account.returned')->count())->toBe(0);
+});

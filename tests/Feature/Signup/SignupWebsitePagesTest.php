@@ -222,7 +222,7 @@ it('says why the website is not made yet for every reason a run fails, and offer
 
     expect($html)->toContain('<h1 class="su-h">'.$title.'</h1>')
         // the account's email in the header of those two cards only
-        ->and(str_contains($html, '<span class="su-hd__r su-hd__t">'.e($user->email).'</span>'))->toBe(in_array($reason, ['trial_used', 'account_gone'], true))
+        ->and(str_contains($html, '<span class="su-hd__t">'.e($user->email).'</span>'))->toBe(in_array($reason, ['trial_used', 'account_gone'], true))
         ->and($html)
         ->toContain('role="alert"')
         ->and(wpText($page))->toContain($why)
@@ -259,7 +259,12 @@ it('offers another account to an email that had its trial, where the sign-in pag
     config(['signup.sign_in_url' => 'https://dang-nhap.example.vn']);
     app(SignupProgress::class)->failed(wpMade(), 'trial_used');
 
-    expect(wpPage()->getContent())->toContain('href="https://dang-nhap.example.vn">'.__('signup.page.progress.other_account').'</a>');
+    // the button leaves this account first, then goes to that page
+    $page = wpPage();
+    expect($page->getContent())->toContain('<button type="submit" class="su-btn su-btn--o">'.__('signup.page.progress.other_account').'</button>')
+        ->and((string) $page->headers->get('Content-Security-Policy'))->toContain("form-action 'self' https://dang-nhap.example.vn");
+    wpSend('POST', '/dang-ky/dang-xuat', [SignupWebsiteController::OTHER_ACCOUNT => '1'])->assertStatus(303)->assertRedirect('https://dang-nhap.example.vn');
+    wpSend('GET', '/dang-ky/tien-do')->assertNotFound();
 });
 
 it('hides a support or sign-in link that is not a web address, and a phone with no digits', function (string $url): void {
@@ -349,8 +354,10 @@ it('offers the one-time sign-in only on 4b, and the website’s own sign-in page
     app(SignupProgress::class)->failed($customer, 'error');
     expect(wpPage()->getContent())->not->toContain(__('signup.page.progress.open_admin'));
 
-    // 4b, then refused (the website named is not the customer's): the message, and a plain link
-    app(SignupProgress::class)->ready($customer, 'SITEA000000000000000000001', 'tanphat.platform.test');
+    // 4b, then refused (the account's one link was used elsewhere): the message, and a plain link
+    app(SignupProgress::class)->queue($customer, spWebsite()->input(User::query()->sole()->id, 'vi'));
+    spRun(spJob($customer));
+    app(SignupHandoff::class)->claim(User::query()->sole());
     expect(wpPage()->getContent())->toContain('action="'.route('signup.handoff').'"');
     wpSend('POST', '/dang-ky/vao-quan-tri')->assertRedirect(route('signup.progress'));
     $refused = wpPage();
@@ -507,8 +514,8 @@ it('keeps steps 3 and 4 within their query budgets', function (): void {
     // 4a, page and JSON: the ownership of the customer
     expect(countQueries(fn () => wpPage()))->toBeLessThanOrEqual(1);
     expect(countQueries(fn () => wpSend('GET', '/dang-ky/tien-do', json: true)->assertOk()))->toBeLessThanOrEqual(1);
-    // 4b: and the account's email
-    app(SignupProgress::class)->ready($customer, 'SITEA000000000000000000001', 'tanphat.platform.test');
+    // 4b: and that the website is the customer's and open
+    spRun(spJob($customer));
     expect(countQueries(fn () => wpPage()))->toBeLessThanOrEqual(2);
     // 4c
     app(SignupProgress::class)->forget($customer);
