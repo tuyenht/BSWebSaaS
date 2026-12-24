@@ -185,7 +185,7 @@ trait TranslatesMailTemplates
             'blocked' => $why !== null,
             'tip' => match (true) {
                 ! $ask => Cast::string(__($why ?? 'admin.mt_ai_tip', $numbers)),
-                $left <= 0 => AiWordsShort::out(),
+                $left <= 0 => Cast::string(__('entries.ai.err_out_ask')),
                 default => AiWordsShort::tooFew($words, $state),
             },
             'words' => $words,
