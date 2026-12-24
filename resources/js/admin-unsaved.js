@@ -230,6 +230,8 @@ export function unsavedDialog(cfg) {
         // an editor's own sentence and save button, as the page last drew them
         body: '',
         saveText: '',
+        // the page has no save to offer now (content locked for this member)
+        nosave: false,
         discardText: '',
         own: false,
 
@@ -325,6 +327,7 @@ export function unsavedDialog(cfg) {
             this.own = !!link;
             this.body = (link && link.getAttribute('data-ud-body')) || (words && words.getAttribute('data-unsaved-body')) || '';
             this.saveText = (link && link.getAttribute('data-ud-save')) || (words && words.getAttribute('data-unsaved-save')) || '';
+            this.nosave = !!words && words.hasAttribute('data-unsaved-nosave');
             this.discardText = (link && link.getAttribute('data-ud-discard')) || '';
             this.section = !link && !!target && (cfg.sections || []).includes(target.pathname);
             this.open = true;
@@ -398,7 +401,7 @@ export function unsavedDialog(cfg) {
         },
 
         async saveGo() {
-            if (this.busy) {
+            if (this.busy || this.nosave) {
                 return;
             }
             this.busy = true;

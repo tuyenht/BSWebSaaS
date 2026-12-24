@@ -3,7 +3,10 @@
 use App\Modules\Admin\Livewire\EmailOtpChallenge;
 use App\Modules\Admin\Livewire\Login;
 use App\Modules\Admin\Notifications\EmailOtpNotification;
+use App\Modules\Admin\Support\AccountPasskeys;
 use App\Modules\Admin\Support\EmailOtp;
+use App\Modules\Admin\Support\PassedFirstStep;
+use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Support\ClientAddress;
@@ -14,6 +17,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
 use Livewire\Livewire;
+use Tests\Fixtures\SoftPasskey;
 
 /*
  * The code screen says a code was mailed only when one was. While an hourly cap holds the code back it
@@ -56,6 +60,27 @@ function ccFill(string $cap, User $user): void
 function ccMember(): User
 {
     return User::factory()->create(['password' => Hash::make('mat-khau-dung-2026')]);
+}
+
+/** A member with a passkey for this host, waiting at step two: no code goes out until they ask. The account's cap is full for ten minutes. */
+function ccKeyHolder(): User
+{
+    app()->instance('request', Request::create('https://a.test/admin/otp/challenge'));
+    $user = ccMember();
+    $passkeys = app(AccountPasskeys::class);
+    $made = (new SoftPasskey('a.test'))->create((string) $passkeys->options($user, 'mat-khau-dung-2026'));
+    expect($passkeys->add($user, $made, 'Điện thoại'))->not->toBeNull();
+    stageSecondStep($user);
+    foreach (range(1, 6) as $ignored) {
+        RateLimiter::hit(ccCapKey('account', $user), 600);
+    }
+
+    return $user;
+}
+
+function ccTries(User $user): int
+{
+    return RateLimiter::attempts('email-otp-verify:'.$user->id);
 }
 
 function ccPassPassword(User $user, string $password = 'mat-khau-dung-2026'): mixed
@@ -169,4 +194,131 @@ it('answers a wrong password the same whether the account\'s cap is full, free, 
             ->assertSee(__('auth.invalid_credentials'))->assertDontSee('trong một giờ qua');
         expect(session()->has('2fa'))->toBeFalse();
     }
+});
+
+it('keeps the cap\'s line over a wrong code while a code already mailed still works', function (): void {
+    $user = ccMember();
+    ccPassPassword($user);
+    $page = Livewire::test(EmailOtpChallenge::class);
+    $this->travel(2)->minutes();
+    ccFill('account', $user);
+
+    // the hour runs from the first code, mailed at 10:00
+    $page->call('resend')->assertSee(ccText('stands', '11:00', 58));
+    $page->set('code', '000000')->call('verify')->assertSee(ccText('stands', '11:00', 58))->assertSee(__('auth.step2_err_email'));
+});
+
+it('tells someone who types nothing, with no code mailed, how to get one', function (bool $lifted): void {
+    $user = ccMember();
+    ccFill('account', $user);
+    $this->travel(50)->minutes();
+    ccPassPassword($user);
+    $page = Livewire::test(EmailOtpChallenge::class);
+    if ($lifted) {
+        $this->travel(11)->minutes();
+    }
+
+    $page->set('code', '')->call('verify')->assertHasErrors('code')->assertSeeHtml('aria-invalid="true"');
+    expect($page->errors()->first('code'))->toBe(__('auth.step2_hint_email_none'));
+    // fewer than six digits are no code: the answer is the form of one
+    $page->set('code', '12')->call('verify');
+    expect($page->errors()->first('code'))->toBe(__('auth.step2_err_format'));
+})->with(['the cap holds' => [false], 'the cap lifted' => [true]]);
+
+it('asks for six digits as before when a code was mailed', function (): void {
+    ccPassPassword(ccMember());
+    $page = Livewire::test(EmailOtpChallenge::class)->set('code', '')->call('verify');
+    expect($page->errors()->first('code'))->toBe(__('auth.step2_err_format'));
+});
+
+it('answers «Gửi lại mã» pressed under a full cap with the time as it is now', function (): void {
+    $user = ccMember();
+    ccFill('account', $user);
+    ccPassPassword($user);
+    $page = Livewire::test(EmailOtpChallenge::class)->assertSee(ccText('none', '11:00', 60));
+
+    $this->travel(5)->minutes();
+    $page->call('resend')->assertDispatched('bs-toast', text: ccText('none', '11:00', 55))->assertSee(ccText('none', '11:00', 55))
+        ->assertDispatched('auth-focus', field: 'code');
+    Notification::assertNothingSent();
+});
+
+it('sends a passkey holder back to the send button when a code went out elsewhere after the cap lifted', function (): void {
+    $user = ccKeyHolder();
+    $page = Livewire::test(EmailOtpChallenge::class)->call('useMethod', 'code')->call('sendCode')
+        ->assertSet('codeSent', false)->assertSeeHtml('id="code"')->assertDontSeeHtml('id="step2-send"');
+
+    // the cap lifts, and the same member asks for a code on another device
+    $this->travel(11)->minutes();
+    expect(app(EmailOtp::class)->send($user))->toBeTrue();
+
+    $page->call('resend')->assertSet('resent', 'wait')->assertSee(__('auth.otp_resend_wait'))
+        ->assertSeeHtml('id="step2-send"')->assertDontSeeHtml('id="code"')
+        ->assertDispatched('auth-focus', field: 'step2-send')->assertNotDispatched('auth-focus', field: 'code');
+    Notification::assertSentToTimes($user, EmailOtpNotification::class, 1);
+});
+
+it('keeps a passkey holder on the send button when the cap lifts while it refuses the code', function (): void {
+    $user = ccKeyHolder();
+    $page = Livewire::test(EmailOtpChallenge::class)->call('useMethod', 'code');
+    // five seconds before the cap lifts; the refusal goes on record, and by then it has lifted
+    $this->travel(595)->seconds();
+    AuditLog::creating(function (AuditLog $row): void {
+        if ($row->action === 'auth.otp.throttled') {
+            $this->travel(10)->seconds();
+        }
+    });
+
+    $page->call('sendCode')->assertSet('codeSent', false)->assertSet('capUntil', 0)->assertSet('resent', 'wait')
+        ->assertSeeHtml('id="step2-send"')->assertDontSeeHtml('id="code"')
+        ->assertDispatched('auth-focus', field: 'step2-send')->assertNotDispatched('auth-focus', field: 'code');
+    Notification::assertNotSentTo($user, EmailOtpNotification::class);
+});
+
+it('answers six digits with how to get a code, and counts no try, while none exists', function (bool $lifted): void {
+    $user = ccMember();
+    ccFill('account', $user);
+    $this->travel(50)->minutes();
+    ccPassPassword($user);
+    $page = Livewire::test(EmailOtpChallenge::class);
+    if ($lifted) {
+        $this->travel(11)->minutes();
+    }
+
+    foreach (range(1, 6) as $ignored) {
+        $page->set('code', '123 456')->call('verify')->assertNoRedirect()->assertDispatched('auth-focus', field: 'code');
+        expect($page->errors()->first('code'))->toBe(__('auth.step2_hint_email_none'));
+    }
+    expect(ccTries($user))->toBe(0);
+    $this->assertGuest();
+})->with(['the cap holds' => [false], 'the cap lifted' => [true]]);
+
+it('counts every try while a code exists, under a full cap too', function (): void {
+    $user = ccMember();
+    ccPassPassword($user);
+    $page = Livewire::test(EmailOtpChallenge::class);
+    $this->travel(2)->minutes();
+    ccFill('account', $user);
+    $page->call('resend')->assertSet('resent', 'cap');
+
+    foreach (range(1, 5) as $try) {
+        $page->set('code', '000000')->call('verify');
+        expect($page->errors()->first('code'))->toBe(__('auth.step2_err_email'))->and(ccTries($user))->toBe($try);
+    }
+    // the sixth burns the code; with none left the wait still stands, not the way to a new code
+    foreach (range(1, 2) as $ignored) {
+        $page->set('code', '000000')->call('verify');
+        expect($page->errors()->first('code'))->toBe(__('auth.otp_locked', ['seconds' => 600]))
+            ->and(app(EmailOtp::class)->outstanding($user))->toBeFalse();
+    }
+});
+
+it('says nothing of codes to someone whose first step is over', function (): void {
+    $user = ccMember();
+    ccFill('account', $user);
+    ccPassPassword($user);
+    $page = Livewire::test(EmailOtpChallenge::class);
+
+    PassedFirstStep::end();
+    $page->set('code', '123456')->call('verify')->assertHasNoErrors()->assertRedirect(route('admin.login'));
 });
