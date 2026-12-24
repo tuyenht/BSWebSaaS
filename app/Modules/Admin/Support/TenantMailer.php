@@ -109,7 +109,8 @@ final readonly class TenantMailer implements TenantMailConfigurator
      * and the server are the platform's. No platform outbox → the log mailer (sent nowhere), never the
      * website's own. Nor does it carry the website's Reply-To (MailSendContext::$accountMail, read by
      * SetTenantReplyTo). False with MailSendContext::$setUpFailed: an outbox is stored, but could not be
-     * used just now.
+     * used just now, for the reason in $setUpFault. That fault is reported here, unless the caller throws
+     * it on ($faultCarried).
      */
     public function applyPlatform(): bool
     {
@@ -409,7 +410,11 @@ final readonly class TenantMailer implements TenantMailConfigurator
             try {
                 $tokens = app(OAuthFlow::class)->refreshToken($provider, $refreshToken, $clientId, $clientSecret);
             } catch (Throwable $e) {
-                report($e);
+                $context = app(MailSendContext::class);
+                $context->setUpFault = $e;
+                if (! $context->faultCarried) {
+                    report($e);
+                }
 
                 return null;
             }

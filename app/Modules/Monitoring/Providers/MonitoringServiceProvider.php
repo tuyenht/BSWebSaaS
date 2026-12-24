@@ -40,7 +40,7 @@ final class MonitoringServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
-        Queue::createPayloadUsing(static fn (?string $connection, ?string $queue, array $payload): array => ErrorReporter::siteBesideCommand($payload));
+        Queue::createPayloadUsing(static fn (mixed $connection, mixed $queue, array $payload): array => ErrorReporter::siteBesideCommand($payload));
 
         Queue::failing(fn (JobFailed $event) => self::reporter(fn (ErrorReporter $reporter) => $reporter->jobFailed($event)));
 

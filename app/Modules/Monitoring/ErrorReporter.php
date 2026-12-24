@@ -184,12 +184,31 @@ final readonly class ErrorReporter
     /**
      * What every queued job carries beside its command (Queue::createPayloadUsing): the id of the site
      * it runs for, so a failure is told under that site when the command itself is encrypted. The id
-     * only, and nothing at all for a job of no site.
+     * only, and nothing at all for a job of no site. It runs on every push, so it never stops one: a fault
+     * in here is reported and the job is queued without the id.
      *
      * @param  array<array-key, mixed>  $payload  as it is before the command is serialized
      * @return array{siteId?: int}
      */
     public static function siteBesideCommand(array $payload): array
+    {
+        try {
+            $siteId = self::siteOfCommand($payload);
+        } catch (Throwable $e) {
+            try {
+                report($e);
+            } catch (Throwable) {
+                // the log itself is unavailable: the job still has to be queued
+            }
+
+            return [];
+        }
+
+        return $siteId === null ? [] : ['siteId' => $siteId];
+    }
+
+    /** @param  array<array-key, mixed>  $payload */
+    private static function siteOfCommand(array $payload): ?int
     {
         $data = $payload['data'] ?? null;
         $command = is_array($data) ? ($data['command'] ?? null) : null;
@@ -197,13 +216,13 @@ final readonly class ErrorReporter
             $command = $command->notification;
         }
         if (! is_object($command)) {
-            return [];
+            return null;
         }
 
         $public = get_object_vars($command);
         $siteId = $public['siteId'] ?? $public['tenantSiteId'] ?? null;
 
-        return is_int($siteId) ? ['siteId' => $siteId] : [];
+        return is_int($siteId) ? $siteId : null;
     }
 
     /**

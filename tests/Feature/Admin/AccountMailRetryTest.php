@@ -11,19 +11,28 @@ use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
 use App\Modules\Admin\Notifications\SiteOwnerInvitationNotification;
 use App\Modules\Admin\Notifications\SupportSignInNotification;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
-use App\Modules\Admin\Support\Mail\MailExpired;
 use App\Modules\Admin\Support\Mail\PlatformOutboxNotReady;
 use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
+use App\Modules\Admin\Support\TenantMailer;
+use App\Modules\Monitoring\Jobs\SendErrorNotice;
+use App\Modules\Monitoring\Support\DayWindow;
+use App\Modules\Monitoring\Support\ErrorCounter;
+use App\Modules\Signup\Notifications\SignupCodeNotification;
+use App\Modules\Signup\Notifications\WebsiteReadyNotification;
 use Illuminate\Http\Client\Request;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Mail\Transport\ArrayTransport;
+use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Notifications\Notification;
 use Illuminate\Notifications\SendQueuedNotifications;
 use Illuminate\Queue\Connectors\ConnectorInterface;
+use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\RedisQueue;
 use Illuminate\Queue\WorkerOptions;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification as Notifications;
@@ -35,7 +44,9 @@ use Illuminate\Support\Str;
  * An account mail leaves through the platform's outbox only. When that outbox is set up but cannot be
  * used at the moment of sending (its access is being renewed), the queue tries the mail again: it is
  * sent once, or recorded as failed once, when its tries end. With no outbox set up at all it is recorded
- * as not sent at once. A code or link that has stopped working by the time of a try is not sent.
+ * as not sent at once. A code or link that has stopped working by the time of a try is not sent: the mail
+ * is recorded as failed once and ends there. The operator hears of a fault once per mail, when its last try
+ * fails, and never of one a later try got past or of a mail past its end.
  *
  * The mails go through a real Valkey queue of their own and the framework's worker, one try at a time.
  */
@@ -58,6 +69,9 @@ beforeEach(function (): void {
         'queue.connections.account-mail-probe' => ['driver' => 'account-mail-probe', 'queue' => $this->amrQueue],
     ]);
 
+    // Kept, since a queue fake (enableMonitoring()) stands in front of the connections later on.
+    app()->instance('amr.queue', Queue::connection('account-mail-probe'));
+
     // The platform's outbox signs in with a token renewed at the provider, answering $amrRenewal.
     $this->amrTransport = new ArrayTransport;
     $transport = $this->amrTransport;
@@ -72,7 +86,7 @@ beforeEach(function (): void {
 });
 
 afterEach(function (): void {
-    $name = Queue::connection('account-mail-probe')->getQueue(null);
+    $name = app('amr.queue')->getQueue(null);
     Redis::connection('default')->del([$name, $name.':delayed', $name.':reserved', $name.':notify']);
     DB::connection('pgsql_admin')->statement('truncate site_settings, platform_settings, mail_logs restart identity cascade');
 });
@@ -92,17 +106,19 @@ function amrPlatformOutbox(): void
 /** Queues $note for site 1 (null = the platform console), its mail only. */
 function amrQueue(Notification $note, ?int $site = 1): void
 {
-    $note->tenantSiteId = $site;
+    if (property_exists($note, 'tenantSiteId')) {
+        $note->tenantSiteId = $site; // a sign-up mail belongs to no website
+    }
     $note->id = (string) Str::uuid();
     $to = Notifications::route('mail', 'nguoi-nhan@example.test');
-    Queue::push((new SendQueuedNotifications($to, $note, ['mail']))->through($note->middleware($to, 'mail')));
+    Queue::push((new SendQueuedNotifications($to, $note, ['mail']))->through(method_exists($note, 'middleware') ? $note->middleware($to, 'mail') : []));
 }
 
-/** One try as the worker runs it, in a fresh scope: what it threw, or null; false = nothing was due. */
+/** One try as the worker runs it, in a fresh scope: what it threw (reported, as the worker does), or null; false = nothing was due. */
 function amrTry(): Throwable|false|null
 {
     app()->forgetScopedInstances();
-    $job = Queue::connection('account-mail-probe')->pop();
+    $job = app('amr.queue')->pop();
     if ($job === null) {
         return false;
     }
@@ -110,6 +126,8 @@ function amrTry(): Throwable|false|null
     try {
         app('queue.worker')->process('account-mail-probe', $job, new WorkerOptions);
     } catch (Throwable $e) {
+        report($e);
+
         return $e;
     } finally {
         app()->forgetScopedInstances();
@@ -122,6 +140,19 @@ function amrTry(): Throwable|false|null
 function amrLogs(): Collection
 {
     return DB::connection('pgsql_admin')->table('mail_logs')->orderBy('id')->get();
+}
+
+/** @return list<array{exception: string, job: ?string, siteId: ?int}> the faults counted for the operator, one each time */
+function amrToldOperator(): array
+{
+    $window = app(ErrorCounter::class)->window(app(DayWindow::class)->id(now()));
+    $told = array_map(
+        fn (SendErrorNotice $job): array => ['exception' => $job->event['exception'], 'job' => $job->event['job'], 'siteId' => $job->event['siteId']],
+        queuedMonitoringNotices(),
+    );
+    expect(array_sum($window['counts']))->toBe(count($told)); // every count is the first of its kind here
+
+    return $told;
 }
 
 dataset('account mails', [
@@ -208,10 +239,20 @@ it('does not send a code or link that has stopped working by the time of the try
     // The outbox is back, but only once the code or link is past its 10 minutes.
     $this->amrRenewal->works = true;
     $this->travel(10)->minutes();
-    expect(amrTry())->toBeInstanceOf(MailExpired::class);
-    $this->travel(1)->minutes();
-    expect(amrTry())->toBeInstanceOf(MailExpired::class)
-        ->and(amrTry())->toBeFalse()
+    $failedJobs = 0;
+    Event::listen(JobFailed::class, function () use (&$failedJobs): void {
+        $failedJobs++;
+    });
+    $prefix = enableMonitoring();
+    try {
+        expect(amrTry())->toBeNull()
+            ->and(amrToldOperator())->toBe([]);
+    } finally {
+        forgetMonitoringKeys($prefix);
+    }
+    $this->travel(5)->minutes();
+    expect(amrTry())->toBeFalse()
+        ->and($failedJobs)->toBe(0)
         ->and($this->amrTransport->messages())->toHaveCount(0)
         ->and(amrLogs()->sole())->toMatchObject(['status' => 'failed', 'reason_code' => 'other']);
 })->with([
@@ -251,4 +292,65 @@ it('takes no place on the website\'s day for a try that sent nothing', function 
     $this->travel(6)->seconds();
     amrTry();
     expect((int) DB::connection('pgsql_admin')->table('mail_daily')->where('site_id', 1)->sole()->sent)->toBe(1);
+});
+
+dataset('mails of the platform outbox', [
+    'a website\'s account mail' => [fn () => new TwoFactorDisabledNotification('10:31 17/12/2026'), 1],
+    'sign-up code' => [fn () => new SignupCodeNotification('An', '739154', 10), null],
+    'website ready' => [fn () => new WebsiteReadyNotification('An', 'Shop A', 'a.test'), null],
+]);
+
+it('tells the operator nothing of a fault that a later try gets past', function (Closure $make): void {
+    amrPlatformOutbox();
+    $prefix = enableMonitoring();
+
+    try {
+        amrQueue($make());
+        $first = amrTry();
+        $this->amrRenewal->works = true;
+        $this->travel(1)->minutes();
+
+        // The fault itself stays in the error log, behind the try's own exception.
+        expect($first)->toBeInstanceOf(PlatformOutboxNotReady::class)
+            ->and($first->getPrevious())->toBeInstanceOf(RequestException::class)
+            ->and(amrTry())->toBeNull()
+            ->and($this->amrTransport->messages())->toHaveCount(1)
+            ->and(amrToldOperator())->toBe([]);
+    } finally {
+        forgetMonitoringKeys($prefix);
+    }
+})->with('mails of the platform outbox');
+
+it('tells the operator of a lasting fault once, when the last try fails', function (Closure $make, ?int $site): void {
+    amrPlatformOutbox();
+    $prefix = enableMonitoring();
+
+    try {
+        $note = $make();
+        amrQueue($note);
+        foreach (range(1, 3) as $try) {
+            expect(amrToldOperator())->toBe([])
+                ->and(amrTry())->toBeInstanceOf(PlatformOutboxNotReady::class);
+            $this->travel(3)->minutes();
+        }
+
+        expect(amrTry())->toBeFalse()
+            ->and(amrToldOperator())->toBe([['exception' => PlatformOutboxNotReady::class, 'job' => $note::class, 'siteId' => $site]]);
+    } finally {
+        forgetMonitoringKeys($prefix);
+    }
+})->with('mails of the platform outbox');
+
+it('still reports the fault itself where the outbox is set up outside such a mail, also right after one', function (): void {
+    amrPlatformOutbox();
+    $prefix = enableMonitoring();
+
+    try {
+        expect(fn () => (new SignupCodeNotification('An', '739154', 10))->toMail(new AnonymousNotifiable))->toThrow(PlatformOutboxNotReady::class)
+            ->and(amrToldOperator())->toBe([])
+            ->and(app(TenantMailer::class)->applyPlatform())->toBeFalse()
+            ->and(amrToldOperator())->toBe([['exception' => RequestException::class, 'job' => null, 'siteId' => null]]);
+    } finally {
+        forgetMonitoringKeys($prefix);
+    }
 });

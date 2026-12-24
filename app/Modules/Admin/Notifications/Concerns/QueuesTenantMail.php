@@ -7,12 +7,10 @@ namespace App\Modules\Admin\Notifications\Concerns;
 use App\Modules\Admin\Support\Mail\MailExpired;
 use App\Modules\Admin\Support\Mail\MailLogWriter;
 use App\Modules\Admin\Support\Mail\MailQuota;
-use App\Modules\Admin\Support\Mail\MailSendContext;
 use App\Modules\Admin\Support\Mail\PlatformOutboxNotReady;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Jobs\WithinSite;
-use DateTimeInterface;
 use Throwable;
 
 /**
@@ -34,6 +32,8 @@ use Throwable;
  */
 trait QueuesTenantMail
 {
+    use PlatformOutboxMail;
+
     /** Site this mail is sent for; null on the platform plane (operator console). */
     public ?int $tenantSiteId = null;
 
@@ -45,20 +45,6 @@ trait QueuesTenantMail
     {
         $current = app(CurrentSite::class);
         $this->tenantSiteId = $current->hasId() ? $current->id() : null;
-
-        return $this;
-    }
-
-    /**
-     * When the code or link this mail carries stops working (Unix time): from then on the mail is not
-     * sent (applyPlatformMailer()). Null for a mail that carries none, or one queued before it was noted.
-     */
-    public ?int $validUntil = null;
-
-    /** Notes when the mail's code or link stops working. Fluent, for dispatch. */
-    public function validUntil(DateTimeInterface $end): static
-    {
-        $this->validUntil = $end->getTimestamp();
 
         return $this;
     }
@@ -76,7 +62,8 @@ trait QueuesTenantMail
      * isolation an HTTP request gets (transaction + SET LOCAL app.current_site_id +
      * CurrentSite), and on the mail channel MailQuota (after it, inside the site) may hold an
      * ordinary mail back to the next day when the website's shared-outbox ceiling is reached.
-     * No site (platform plane) → no middleware → platform-default mailer.
+     * No site (platform plane) → none of these → platform-default mailer. Around them all, a mail whose
+     * code or link has an end finishes at once past it (EndExpiredMail).
      *
      * @return array<int, object>
      */
@@ -86,12 +73,13 @@ trait QueuesTenantMail
             $this->queuedChannel = $channel;
         }
 
+        $end = $channel === 'mail' ? $this->endMiddleware() : [];
         if ($this->tenantSiteId === null) {
-            return [];
+            return $end;
         }
 
         return $channel === 'mail'
-            ? [new WithinSite($this->tenantSiteId), new MailQuota]
+            ? [...$end, new WithinSite($this->tenantSiteId), new MailQuota]
             : [new WithinSite($this->tenantSiteId)];
     }
 
@@ -142,12 +130,6 @@ trait QueuesTenantMail
      */
     protected function applyPlatformMailer(): void
     {
-        if ($this->validUntil !== null && now()->getTimestamp() >= $this->validUntil) {
-            throw new MailExpired;
-        }
-
-        if (! app(TenantMailer::class)->applyPlatform() && app(MailSendContext::class)->setUpFailed) {
-            throw new PlatformOutboxNotReady;
-        }
+        $this->setUpPlatformOutbox();
     }
 }

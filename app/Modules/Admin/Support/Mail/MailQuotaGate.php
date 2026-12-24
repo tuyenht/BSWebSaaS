@@ -36,7 +36,8 @@ use Throwable;
  * Security mails, the contact-form notice and mail through the website's own outbox are never held.
  *
  * Thresholds are told once per day each (MailQuotaReached, after the count commits): 80% and 100% of
- * the website's limit, its abuse ceiling, and 90% of the platform's ceiling.
+ * the website's limit, its abuse ceiling (the invitations' own one apart, where it differs), and 90%
+ * of the platform's ceiling.
  */
 final readonly class MailQuotaGate
 {
@@ -104,7 +105,7 @@ final readonly class MailQuotaGate
         }
 
         if (! is_object($row)) {
-            $this->notice('site_abuse', $siteId, $day, $ceiling, $allowance);
+            $this->tellCeiling($siteId, $day, $limit, $allowance);
 
             throw new MailHeld('site', $this->nextLocalMidnight());
         }
@@ -147,6 +148,27 @@ final readonly class MailQuotaGate
         }
 
         $this->tell(app(CurrentSite::class)->id(), $day, $sent, $limit);
+    }
+
+    /**
+     * A mail found no place left: tells the day's real count, which is past the ceiling when security
+     * mails or invitations went on after it. A ceiling worked out from another limit than the website's
+     * own (allowance()) has its own once-a-day mark, so neither ceiling's notice silences the other's.
+     */
+    private function tellCeiling(int $siteId, string $day, int $limit, int $allowance): void
+    {
+        try {
+            $sent = Cast::int(DB::transaction(fn (): mixed => DB::scalar(
+                "select sent from mail_daily where site_id = ? and day = ?::date and via = 'platform'",
+                [$siteId, $day],
+            )));
+        } catch (Throwable $e) {
+            report($e); // nothing told and no mark taken: the next mail held today tells it
+
+            return;
+        }
+
+        $this->notice('site_abuse', $siteId, $day, $sent, $allowance, $allowance === $limit ? 'site_abuse' : 'site_abuse_invitation');
     }
 
     private function tell(int $siteId, string $day, int $sent, int $limit): void
@@ -194,13 +216,14 @@ final readonly class MailQuotaGate
 
     /**
      * @param  'site_80'|'site_100'|'site_abuse'|'platform_90'  $threshold
+     * @param  string|null  $mark  whose once-a-day mark it takes (noticeKey()), the threshold's by default
      */
-    private function notice(string $threshold, ?int $siteId, string $day, int $count, int $limit): void
+    private function notice(string $threshold, ?int $siteId, string $day, int $count, int $limit, ?string $mark = null): void
     {
         // After the count commits: a send that rolls back tells nobody, and its mark is not taken.
-        DB::afterCommit(function () use ($threshold, $siteId, $day, $count, $limit): void {
+        DB::afterCommit(function () use ($threshold, $siteId, $day, $count, $limit, $mark): void {
             try {
-                if (! Cache::add(self::noticeKey($threshold, $siteId, $day), 1, self::NOTICE_TTL_SECONDS)) {
+                if (! Cache::add(self::noticeKey($mark ?? $threshold, $siteId, $day), 1, self::NOTICE_TTL_SECONDS)) {
                     return;
                 }
                 if ($threshold === 'site_100') {
@@ -216,7 +239,8 @@ final readonly class MailQuotaGate
     }
 
     /**
-     * The once-a-day mark of a threshold: `mail-quota-notified:{site}:{day}:{80|100|abuse}`, and
+     * The once-a-day mark of a threshold: `mail-quota-notified:{site}:{day}:{80|100|abuse|abuse-invitation}`
+     * (the last for the invitations' ceiling where it is not the ordinary one), and
      * `mail-quota-notified:platform:{UTC day}:90` for the platform's ceiling.
      */
     public static function noticeKey(string $threshold, ?int $siteId, string $day): string
@@ -225,6 +249,7 @@ final readonly class MailQuotaGate
             'site_80' => '80',
             'site_100' => '100',
             'site_abuse' => 'abuse',
+            'site_abuse_invitation' => 'abuse-invitation',
             default => '90',
         };
 

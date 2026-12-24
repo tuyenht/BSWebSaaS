@@ -11,6 +11,7 @@ use Illuminate\Console\Events\ScheduledTaskFailed;
 use Illuminate\Console\Scheduling\CacheEventMutex;
 use Illuminate\Console\Scheduling\Event as ScheduledEvent;
 use Illuminate\Contracts\Bus\Dispatcher;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -81,6 +82,18 @@ final class MonitoringProbeEncryptedNotice extends Notification implements Shoul
     {
         throw new RuntimeException('no mail: '.strlen($this->secret));
     }
+}
+
+/** A job whose site cannot be read while it is being queued. */
+final class MonitoringProbeUnreadableSiteJob implements ShouldQueue
+{
+    use Dispatchable, InteractsWithQueue, Queueable;
+
+    public int $siteId {
+        get => throw new DomainException('the site cannot be read');
+    }
+
+    public function handle(): void {}
 }
 
 /** A real Valkey queue of its own, so a released job really comes back for its next attempt. */
@@ -226,6 +239,30 @@ it('names the site of a failed mail job that is encrypted on the queue, keeping 
         ->and($events[0]['job'])->toBe(MonitoringProbeEncryptedNotice::class)
         ->and($events[0]['siteId'])->toBe($site);
 })->with(['a website\'s' => 2, 'the platform\'s own' => null]);
+
+it('queues a job whose site cannot be read, without the id, and reports the fault', function (bool $logWorks): void {
+    $queue = monitoringRetryQueue();
+    $handler = app(ExceptionHandler::class);
+    if (! $logWorks) {
+        app()->bind(ExceptionHandler::class, fn () => throw new LogicException('nothing can be reported'));
+    }
+
+    try {
+        $queue->push(new MonitoringProbeUnreadableSiteJob);
+        $payload = json_decode((string) Redis::connection('default')->lindex($queue->getQueue(null), 0), true);
+        app()->instance(ExceptionHandler::class, $handler);
+        $told = monitoringQueuedEvents();
+        $attempt = monitoringWorkerAttempt($queue);
+    } finally {
+        app()->instance(ExceptionHandler::class, $handler);
+        forgetMonitoringRetryQueue($queue);
+    }
+
+    expect($payload['displayName'])->toBe(MonitoringProbeUnreadableSiteJob::class)
+        ->and($payload)->not->toHaveKey('siteId')
+        ->and($attempt)->toBe(1)
+        ->and(array_column($told, 'exception'))->toBe($logWorks ? [DomainException::class] : []);
+})->with(['the fault is reported' => true, 'nothing can be reported' => false]);
 
 it('names the job\'s own site for a fault reported during an early attempt', function (): void {
     $queue = monitoringRetryQueue();

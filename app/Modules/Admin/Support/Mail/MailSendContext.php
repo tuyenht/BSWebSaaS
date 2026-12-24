@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Mail;
 
+use Throwable;
+
 /**
  * What TenantMailer::apply() last set up for the mail about to leave, read by the MessageSending and
  * MessageSent listeners (ReserveMailQuota, RecordTenantMail). Bound scoped: Octane forgets it between
@@ -18,7 +20,9 @@ namespace App\Modules\Admin\Support\Mail;
  *  - fallbackReason: why the log mailer was forced (`refused_host` or `config`).
  *  - setUpFailed: an outbox is stored but could not be used just now (its access could not be renewed,
  *    its secret not read), unlike none being stored: a queued account mail is then tried again
- *    (QueuesTenantMail::applyPlatformMailer()).
+ *    (PlatformOutboxMail::setUpPlatformOutbox()).
+ *  - setUpFault: the exception that kept the outbox from being used, when there was one.
+ *  - faultCarried: whoever is setting the mailer up throws that fault on, so it is not reported here too.
  *  - reserved: a place on the website's day was reserved for this mail (counted already).
  *  - guarded: the mail is sent by a queued job under the MailQuota middleware, which can hold it back.
  *  - accountMail: applyPlatform() set it up, for a mail about who can sign in (which ones: see there).
@@ -36,6 +40,10 @@ final class MailSendContext
 
     public bool $setUpFailed = false;
 
+    public ?Throwable $setUpFault = null;
+
+    public bool $faultCarried = false;
+
     public bool $reserved = false;
 
     public bool $guarded = false;
@@ -52,6 +60,7 @@ final class MailSendContext
         $this->mailer = null;
         $this->fallbackReason = null;
         $this->setUpFailed = false;
+        $this->setUpFault = null;
         $this->reserved = false;
         $this->hostRefused = false;
         $this->accountMail = false;

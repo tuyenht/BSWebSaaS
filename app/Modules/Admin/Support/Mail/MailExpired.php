@@ -8,7 +8,8 @@ use RuntimeException;
 
 /**
  * Thrown while a queued account mail is being built, when the code or link it carries has stopped
- * working since it was made (QueuesTenantMail::$validUntil): it is not sent, and fails like any other.
+ * working since it was made (PlatformOutboxMail::$validUntil): it is not sent, and ends there, recorded
+ * as failed once (EndExpiredMail).
  */
 final class MailExpired extends RuntimeException
 {
