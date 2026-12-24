@@ -3701,9 +3701,9 @@ final class Index extends Component
             $rowEditable[$ulid] = $edit;
             $rowCan[$ulid] = [
                 'publish' => $publish,
-                'send' => $closed === null && $edit && ! $publish && $entry->status === EntryStatus::Draft->value && $user->can('submit', $entry),
+                'send' => $closed === null && ! $off && $edit && ! $publish && $entry->status === EntryStatus::Draft->value && $user->can('submit', $entry),
                 'delete' => $user->can('delete', $entry),
-                'duplicate' => $canCreate && $covered && $pagesFull === null,
+                'duplicate' => $canCreate && ! $off && $covered && $pagesFull === null,
                 'out' => ! $covered && ($editAny || ($editOwn && $own))
                     ? EntryRefusal::scopeWhy($type, $scopeRefusal) : null,
                 // a locked Thùng rác is shown on such a row only to a role that could otherwise remove it

@@ -503,10 +503,12 @@
                         $isLive = $status === 'published' && ! $trashed && ! $rowCan[$entry->ulid]['off'];
                         $slugLeaf = $t?->slug;
                         $slugPrefix = ($path !== null && $slugLeaf) ? \Illuminate\Support\Str::beforeLast($path, $slugLeaf) : '/';
-                        $quickEdit = $closed === null && ($rowEditable[$entry->ulid] ?? false) && ! $trashed;
+                        // the plan gives neither the list's section nor, in a list of every post, the one this post is filed in
+                        $rowShut = $closed !== null || $rowCan[$entry->ulid]['off'];
+                        $quickEdit = ! $rowShut && ($rowEditable[$entry->ulid] ?? false) && ! $trashed;
                         // in a section the plan does not give, the name still opens the editor (read only): it is where a
                         // post is read in full, moved to another section or taken off its schedule
-                        $readOnlyEdit = $closed !== null && ($rowEditable[$entry->ulid] ?? false) && ! $trashed;
+                        $readOnlyEdit = $rowShut && ($rowEditable[$entry->ulid] ?? false) && ! $trashed;
                         $may = $rowCan[$entry->ulid];
                         // outside the member's limits: «🔒 Xem» and the reason instead of «Sửa», its items locked
                         $out = $trashed ? null : $may['out'];
@@ -728,7 +730,7 @@
                                             </button>
                                         </div>
                                     </div>
-                                @elseif ($may['publish'] && ! $trashed && ($closed === null || $status === 'published'))
+                                @elseif ($may['publish'] && ! $trashed && (! $rowShut || $status === 'published'))
                                     {{-- the status menu as board 05 draws it: «Đổi trạng thái» over the statuses in one order, Đã đăng ·
                                          Hẹn giờ đăng · Bản nháp · Gỡ khỏi website (a live row only, what it does on a small second line),
                                          each with its colour dot; the row's own status is not listed. The live Home page stays published:
@@ -748,7 +750,7 @@
                                                 $stOpts[] = $opt;
                                             }
                                         }
-                                        if ($closed !== null) {
+                                        if ($rowShut) {
                                             $stOpts = ['archived'];
                                         }
                                         $stMenu = $menuKit->menu('panel:st', array_map(fn (string $opt): string => match (true) {
@@ -872,7 +874,7 @@
                         <x-bs-admin::list.cell col="act">
                             <x-bs-admin::list.actions-kit :name="$title" :kit="$rowMenu">
                                 @if ($trashed)
-                                    @if ($may['delete'] && ($closed === null || \App\Modules\Tenancy\Entitlement\PlanWrites::justTrashed($entry->deleted_at)))
+                                    @if ($may['delete'] && (! $rowShut || \App\Modules\Tenancy\Entitlement\PlanWrites::justTrashed($entry->deleted_at)))
                                         <x-bs-admin::button size="sm" variant="soft" color="primary" wire:click="restore('{{ $entry->ulid }}')">
                                             <x-bs-admin::icon name="ri-arrow-go-back" class="size-4" /> {{ __('entries.action_restore') }}
                                         </x-bs-admin::button>

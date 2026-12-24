@@ -1053,7 +1053,9 @@ describe('the posts screens over a section the plan does not give', function ():
         // a section that covers no category lists every post: each is judged by the section it is filed in
         pscIn(fn () => ContentSection::query()->create(['key' => 'moi-bai', 'label' => 'Mọi bài', 'entry_type' => 'post', 'taxonomy_id' => null, 'permission_prefix' => 'entries', 'sort_order' => 3]));
         $list('moi-bai')->assertViewHas('closed', null)->assertSeeHtml($preview($live))->assertDontSeeHtml('href="/bai-'.$live->id.'"')
-            ->assertDontSeeHtml($preview($shown))->assertSeeHtml('href="/bai-'.$shown->id.'"');
+            ->assertDontSeeHtml($preview($shown))->assertSeeHtml('href="/bai-'.$shown->id.'"')
+            ->assertViewHas('rowCan', fn (array $rows): bool => ! $rows[$live->ulid]['duplicate'] && $rows[$shown->ulid]['duplicate'])
+            ->tap(fn ($screen) => expect(substr_count($screen->html(), 'data-guide="row-title-qe"'))->toBe(1));   // the open one alone
 
         // a member who may only read the list has neither: the name is no link there, and one in an open section
         $this->member = pscMember(['entries.view']);
