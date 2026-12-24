@@ -266,6 +266,7 @@ final class AuditCatalog
      * @var list<string>
      */
     public const array SITE_HIDDEN_UNNAMED = [
+        'identity.email.reversed',    // nobody can press the undo yet: its sentence comes with its page
         'tenancy.plan.discarded', 'platform.ai.writing_guide.set', 'platform.ai.writing_guide.cleared', 'content.entry_authors_filled', 'rbac.owner.recovered_notice_failed',
         'auth.2fa.disabled_notice_failed', 'auth.2fa.enabled_notice_failed', 'auth.2fa.moved_notice_failed', 'auth.2fa.passkey_added_notice_failed', 'auth.2fa.passkey_removed_notice_failed',
         'billing.account.created', 'billing.account.updated', 'billing.ai_costing.set', 'billing.attention_item.resolved', 'billing.catalog_defaults.filled', 'billing.cost.recorded',
