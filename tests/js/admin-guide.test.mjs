@@ -113,6 +113,27 @@ test('the drawer opens from its button, lists only the steps on the screen, and 
     assert.equal(document.activeElement, opener);
 });
 
+test('the drawer ends with the support channels the page carries, and has no such part without them', () => {
+    const opened = () => {
+        g.openPanel(opener);
+        const p = g.state().panel;
+        const found = { links: [...p.querySelectorAll('a[href]')].map((a) => a.getAttribute('href')), last: p.querySelector('.bg-bd').lastElementChild.previousElementSibling.textContent };
+        esc();
+        return found;
+    };
+    assert.deepEqual(opened().links, []);
+
+    const t = document.createElement('template');
+    t.setAttribute('data-guide-support', '');
+    t.innerHTML = '<h3>Liên hệ hỗ trợ</h3><div><a href="tel:19001234">Gọi</a><a href="mailto:a@b.vn">Email</a></div>';
+    document.body.append(t);
+    const withChannels = opened();
+    t.remove();
+
+    assert.deepEqual(withChannels.links, ['tel:19001234', 'mailto:a@b.vn']);
+    assert.equal(withChannels.last, 'Liên hệ hỗ trợ');
+});
+
 test('«Chỉ cho tôi» shows one step, «Tiếp» skips a step that is not on the screen, and writes nothing', () => {
     localStorage.clear();
     g.openPanel(opener);

@@ -5,11 +5,15 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Search;
 
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\HiddenSections;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Storefront\Support\ListPage;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -108,7 +112,7 @@ final readonly class SearchPage
             foreach ($found->hits as $hit) {
                 if ($found->key === SiteSearch::PRODUCTS) {
                     $product = $products->get($hit->id);
-                    $card = $product instanceof Product ? ($this->lists->productCards([$product], $locale)[0] ?? null) : null;
+                    $card = $product instanceof Product ? ($this->lists->productCards([$product], $locale, offers: false)[0] ?? null) : null;
                     if ($card === null) {
                         continue;
                     }
@@ -179,12 +183,15 @@ final readonly class SearchPage
 
     /**
      * The newest product code a visitor of the page may see, the no-results page's example (null: none):
-     * the same rule as the search (published, not in the Trash, publish time reached, a translation in
+     * the same rule as the search (published, listed by the site's stock rule, not in the Trash, publish time reached, a translation in
      * the page's language), never a scheduled product's code.
      */
     public function exampleSku(string $locale): ?string
     {
-        $visible = fn (): Builder => Product::query()->where('status', 'published')->whereNotNull('sku')->where('sku', '<>', '')
+        if (! app(PlanWrites::class)->productsShown()) {
+            return null;   // the website's plan has no products
+        }
+        $visible = fn (): Builder => app(CatalogMode::class)->listed(Product::query())->where('status', 'published')->whereNotNull('sku')->where('sku', '<>', '')
             ->whereHas('translations', fn (Builder $query) => $query->where('locale', $locale));
         // in the order of the products index (site, status, newest first), so each read stops at its first
         // row: the dated ones; only when none is dated, the undated ones (the same order keeps that index)
@@ -227,9 +234,11 @@ final readonly class SearchPage
             ->join('taxonomies as t', fn (JoinClause $join) => $join->on('t.id', '=', 'tt.taxonomy_id')->where('t.site_id', '=', $site))
             ->where('tt.site_id', $site)->where('tt.locale', $locale)->where('tt.slug', $group)
             ->where('t.vocabulary', 'post_cat')->whereNull('t.parent_id')
+            ->whereRaw(...app(LegalDocumentSection::class)->openCategory('t.id'))
             ->value('t.id');
 
-        return is_numeric($id) ? 'c'.$id : null;
+        // one the website's plan hides, or of a documents section that is off, is no group either
+        return is_numeric($id) && ! app(HiddenSections::class)->hidesCategory((int) $id) ? 'c'.$id : null;
     }
 
     /**

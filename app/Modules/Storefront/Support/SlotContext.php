@@ -7,6 +7,7 @@ namespace App\Modules\Storefront\Support;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\PathBuilder;
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\LayoutSlotBlocks;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Shared\Support\Cast;
@@ -174,6 +175,7 @@ final readonly class SlotContext
         $rows = Taxonomy::query()
             ->select(['taxonomies.id', 'taxonomies.path', 'taxonomies.position'])
             ->where('vocabulary', $category->vocabulary)
+            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptCategories($query))
             ->whereRaw(...app(LegalDocumentSection::class)->openCategory('taxonomies.id'))
             ->where(fn (Builder $branch) => $branch
                 ->whereKey($rootId)
@@ -248,6 +250,9 @@ final readonly class SlotContext
      */
     private function categoryPosts(Taxonomy $category, string $locale, ?int $postId): array
     {
+        if (app(HiddenSections::class)->hidesPostsOf($category->id)) {
+            return [];   // the preview of a hidden post
+        }
         $rows = Entry::query()
             ->select(['entries.id', 'entries.site_id', 'entries.type', 'entries.published_at'])
             ->join('entry_taxonomies', fn (JoinClause $join) => $join->on('entry_taxonomies.entry_id', '=', 'entries.id')

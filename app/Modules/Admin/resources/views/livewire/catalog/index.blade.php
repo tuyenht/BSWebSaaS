@@ -97,8 +97,10 @@
     $nowAt = $siteTime->now();
     // the card's short form of the last edit: today, yesterday, this year without the year, otherwise the day
     $editedShort = fn (\DateTimeInterface $at): string => \App\Modules\Admin\Support\EditedWhen::short($siteTime->forDisplay($at) ?? $nowAt, $nowAt);
-    $hiddenAlways = $selling ? [] : ['price', 'stock'];
-    // what the table hides at first paint (the saved columns, and price and stock on a brochure website); Alpine keeps it in step
+    $hiddenAlways = [...($priced ? [] : ['price']), ...($selling ? [] : ['stock'])];
+    // the mode's own sentence says «no price»; a presenting website with the reference price on shows one
+    $modeTip = __($priced && ! $selling ? 'catalog.reference_price_help' : 'catalog.mode_tip_'.$stripMode, ['button' => $button]);
+    // what the table hides at first paint (the saved columns, price where visitors see none, stock on a brochure website); Alpine keeps it in step
     $hideNow = implode(' ', array_values(array_unique([...array_diff(['cat', 'price', 'stock', 'badge'], $cols), ...$hiddenAlways])));
     $priceNext = match ($sortOn) { 'price_asc' => 'price_desc', 'price_desc' => 'updated', default => 'price_asc' };
     $ariaPrice = $sortOn === 'price_asc' ? 'ascending' : ($sortOn === 'price_desc' ? 'descending' : 'none');
@@ -183,11 +185,11 @@
             {{-- board 08: the mode group never wraps, so «· Đổi» never falls onto a line of its own; below 600 it takes a
                  full row and the chip's own text wraps, «Đổi» staying on its last line. With «Đổi» the row keeps 4px below it,
                  so the button's 44px tap area does not reach into the sentence on the next line. --}}
-            <span data-mode-group class="inline-flex min-w-0 flex-nowrap items-center gap-x-2 max-[599.98px]:basis-full max-[599.98px]:items-baseline-last {{ $stripSettings ? 'mb-1' : '' }}" title="{{ __('catalog.mode_tip_'.$stripMode) }}">
+            <span data-mode-group class="inline-flex min-w-0 flex-nowrap items-center gap-x-2 max-[599.98px]:basis-full max-[599.98px]:items-baseline-last {{ $stripSettings ? 'mb-1' : '' }}" title="{{ $modeTip }}">
                 <span data-mode-chip class="inline-flex min-h-6 min-w-0 max-w-full items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-caption font-semibold text-primary-text">
                     <x-bs-admin::icon :name="$selling ? 'ri-shopping-bag-3' : 'ri-presentation'" class="size-[calc(0.8125rem+var(--user-text-boost))] shrink-0" />{{ __('catalog.mode_chip_'.$stripMode) }}
                 </span>
-                <span class="sr-only">{{ __('catalog.mode_tip_'.$stripMode) }}</span>
+                <span class="sr-only">{{ $modeTip }}</span>
                 @if ($stripSettings)
                     <span class="shrink-0 text-text-muted" aria-hidden="true">·</span>
                     <x-bs-admin::button variant="ghost" color="primary" size="sm" class="-my-2 shrink-0" :href="route('admin.settings.catalog')" data-mode-change
@@ -319,10 +321,12 @@
                         <x-bs-admin::list.sort :active="$sortOn === 'name'" dir="asc" wire:click="sortBy('name')">{{ __('catalog.col_product') }}</x-bs-admin::list.sort>
                     </x-bs-admin::list.cell>
                     <x-bs-admin::list.cell head col="cat">{{ __('catalog.col_opt_cat') }}</x-bs-admin::list.cell>
-                    @if ($selling)
+                    @if ($priced)
                         <x-bs-admin::list.cell head col="price" :sort="$ariaPrice">
                             <x-bs-admin::list.sort :active="in_array($sortOn, ['price_asc', 'price_desc'], true)" :dir="$sortOn === 'price_desc' ? 'desc' : 'asc'" wire:click="setSort('{{ $priceNext }}')">{{ __('catalog.col_price') }}</x-bs-admin::list.sort>
                         </x-bs-admin::list.cell>
+                    @endif
+                    @if ($selling)
                         <x-bs-admin::list.cell head col="stock" :sort="$ariaSort('stock_asc')">
                             <x-bs-admin::list.sort :active="$sortOn === 'stock_asc'" dir="asc" wire:click="sortBy('stock_asc')">{{ __('catalog.col_opt_stock') }}</x-bs-admin::list.sort>
                         </x-bs-admin::list.cell>
@@ -405,7 +409,7 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                         $saleEnd = $clock($product->sale_ends_at);
                         $priceTip = $onSale
                             ? ($saleEnd !== null ? __('catalog.price_sale_tip', ['date' => $saleEnd, 'price' => $oldText]) : __('catalog.price_sale_tip_open', ['price' => $oldText]))
-                            : ($noPrice ? __('catalog.price_ask_tip') : null);
+                            : ($noPrice ? __('catalog.price_ask_tip', ['button' => $button]) : null);
                         $stockKind = $product->stock === null ? 'none' : ($product->stock === 0 ? 'out' : ($product->stock <= 5 ? 'low' : 'in'));
                         $stockText = $stockKind === 'none' ? __('catalog.stock_none') : ($stockKind === 'out' ? __('catalog.stock_out') : __('catalog.stock_left', ['n' => $num((int) $product->stock)]));
                         $stockIcon = ['out' => 'ri-close-circle', 'low' => 'ri-error-warning', 'in' => 'ri-checkbox-circle', 'none' => 'ri-subtract'][$stockKind];
@@ -486,7 +490,7 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                             </span>
                                         @endif
                                         {{-- the price stands right under the SKU and path (a line of its own while the table folds it in) --}}
-                                        @if ($selling)
+                                        @if ($priced)
                                             <span class="list-m" data-for="price" x-show="vPrice">{{ $priceText }}@if ($oldText !== null) <span class="list-old">{{ __('catalog.price_old_card', ['price' => $oldText]) }}</span>@endif</span>
                                         @endif
                                         <x-bs-admin::list.langs :locales="$locales" :source="$locale" :name="$name" show="vLangs"
@@ -524,11 +528,13 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                         <x-bs-admin::list.cell col="cat">
                             <span class="list-ell" title="{{ $categoryPath ?? '' }}">{{ $categoryName ?? __('catalog.cat_none') }}</span>
                         </x-bs-admin::list.cell>
-                        @if ($selling)
+                        @if ($priced)
                             <x-bs-admin::list.cell col="price" :title="$priceTip">
                                 <span class="sp-pr" data-k="{{ $noPrice ? 'ask' : 'v' }}">{{ $priceText }}</span>
                                 @if ($oldText !== null)<span class="sp-old">{{ $oldText }}</span>@endif
                             </x-bs-admin::list.cell>
+                        @endif
+                        @if ($selling)
                             <x-bs-admin::list.cell col="stock">
                                 <span class="sp-stk" data-k="{{ $stockKind }}"><x-bs-admin::icon :name="$stockIcon" class="size-ic shrink-0" />{{ $stockText }}</span>
                             </x-bs-admin::list.cell>

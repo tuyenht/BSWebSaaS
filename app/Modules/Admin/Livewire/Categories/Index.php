@@ -41,6 +41,7 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Rendering\TemplateCatalog;
@@ -416,7 +417,7 @@ final class Index extends Component
             'pickOnly' => $found === null ? [] : $this->pickOnlyRoles($found['root'] === null),
             'listUrl' => $found !== null && $found['root'] === null ? route('admin.catalog.index') : route('admin.entries.index', $found !== null ? ['section' => $found['key']] : []),
             // "Liên hệ hỗ trợ" on the locked state: the platform's support mailbox
-            'supportMail' => $state === 'locked' ? (Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address'))) : '',
+            'supportMail' => $state === 'locked' ? app(PlatformBrand::class)->supportEmail() : '',
             'canManage' => Gate::allows('manage', Taxonomy::class),
             // «Quản lý ngôn ngữ» in the drawer's language panel, for a member who may change the site's languages
             'langManage' => count($locales->enabled()) > 1 && $actor->can('settings.manage') ? route('admin.settings.languages') : null,
