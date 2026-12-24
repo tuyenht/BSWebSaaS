@@ -65,7 +65,8 @@
 #   form, some buttons may do nothing until the page is loaded again. The list for people says so.
 # Two people changing one member's roles take turns. A page above a scheduled page cannot be moved, relinked or restored by
 #   somebody who may not publish the scheduled one. A person who comes back to an unfinished sign-up goes on where they
-#   were; step 0 prints whether sign-up is open (closed at the last read).
+#   were: the newest proof of the address decides how that account signs in, its other sessions end and a password link still
+#   out no longer works. Step 0 prints whether sign-up is open (closed at the last read).
 #
 # Sign-in: setting a new password by the mailed link also counts as a new proof of the address. Somebody given a platform
 #   role on the server itself is signed out of their older sessions. After an address is given back to its owner, the
@@ -101,8 +102,9 @@
 #     again hides them again, except where the page was saved meanwhile.
 #   - What a website chose for its products (catalog/display) stays stored and unread: no price shows, a hidden product is
 #     listed again, the contact button has its standard words.
-#   - New choices of a block (such as the category and the excerpt of a news card) stay stored, and the old code does not
-#     read them.
+#   - New choices of a block stay stored, and the old code does not read them: news cards whose category or excerpt was
+#     switched off show both to visitors again.
+#   - A saved version with a hidden block, restored on the old code, shows the block. The rollback counts such versions.
 #   - A mail of a new kind still queued fails in Horizon and is listed there. A step of an AI post would wait on its own
 #     queue, which the old Horizon does not read; that part is off.
 #   - The link to report a website answers 404, and reports stay stored. The five new jobs rest. A page still open in a
@@ -170,6 +172,10 @@ REL_SELLING_SQL="select count(*) from site_settings where group_name = 'catalog'
 # open websites whose plan (or own value) grants the trial line: the ones a visitor can report
 REL_TRIAL_SQL="select count(*) from sites s join tenants t on t.id = s.tenant_id where s.status = 'active' and s.deleted_at is null
     and coalesce((select f.value #>> '{}' from site_features f where f.site_id = s.id and f.feature_key = 'trial.footer_notice'), (select p.value #>> '{}' from plan_features p where p.plan_id = coalesce(s.plan_id, t.plan_id) and p.feature_key = 'trial.footer_notice'), 'false') = 'true'"
+# the names of the four switches that a settings file turns on, never a value: written with or without `export`, spaces,
+# quotes and a remark behind; false, null, empty, 0 and nothing are off, as the code reads them
+REL_ENV_ON='s/^[[:space:]]*(export[[:space:]]+)?(MCP_CONNECTIONS_ENABLED|PRICE_PAGE_ENABLED|AI_WRITE_POST_ENABLED|TRIAL_IDLE_PAUSE_ENABLED)[[:space:]]*=[[:space:]]*/\2=/; t on; d; :on
+s/=#.*$/=/; s/[[:space:]]+#.*$//; s/[[:space:]]+$//; s/=(["\x27])(.*)\1$/=\2/; /=(\(?(false|null|empty)\)?|0|)$/Id; s/=.*$//; p'
 # rows that hold a hidden block, by the condition of cms:hidden-blocks: texts of pages and posts, changes not yet published,
 # shared blocks, a website's own blocks around its lists, posts and products, a category's
 REL_HIDDEN_AT="'\$.** ? (@.disabled == true)'"
@@ -178,6 +184,8 @@ REL_HIDDEN_SQL="select (select count(*) from entry_translations where jsonb_path
     + (select count(*) from content_block_translations where jsonb_path_exists(body, $REL_HIDDEN_AT))
     + (select count(*) from site_settings where group_name = 'storefront' and key = 'layout_blocks' and jsonb_path_exists(value, $REL_HIDDEN_AT))
     + (select count(*) from taxonomies where jsonb_path_exists(meta, $REL_HIDDEN_AT))"
+# versions kept in the history: nobody sees one until it is restored
+REL_HIDDEN_KEPT_SQL="select count(*) from entry_revisions where jsonb_path_exists(snapshot, $REL_HIDDEN_AT)"
 
 # ----------------------------------------------------------------------------------------------------- helpers
 # A value that comes from a function that can stop is always assigned first: inside another command's argument the stop
@@ -310,9 +318,9 @@ release_before() { # read-only, step 0, old code serving: a stop here leaves pro
     if [ -s "$STATE/s3-ok" ]; then note "bỏ qua kiểm «chưa có phần mới trong cơ sở dữ liệu»: bước 3 đã qua lúc $(cat "$STATE/s3-ok")"
     else rel_nothing_there; fi
     rel_switches
-    # names only, never a value: a line that says false or nothing is off too. The file is read itself, since a line added
+    # names only, never a value. The file is read itself, since a line added
     # after the last reload is not in the configuration the old code runs on, and step 7 would switch it on
-    s=$(sed -nE '/^[A-Z_]+=["'"'"']?(false)?["'"'"']?[[:space:]]*$/Id; s/^(MCP_CONNECTIONS_ENABLED|PRICE_PAGE_ENABLED|AI_WRITE_POST_ENABLED|TRIAL_IDLE_PAUSE_ENABLED)=.*/\1/p' "$PROD/.env" | paste -sd' ') || die "không đọc được tên các khóa trong .env"
+    s=$(sed -nE "$REL_ENV_ON" "$PROD/.env" | paste -sd' ') || die "không đọc được tên các khóa trong .env"
     [ -z "$s" ] || die ".env trên máy chủ đang bật $s, trong khi bản này được duyệt cho lúc các phần đó tắt. Website vẫn chạy bản cũ. Anh bỏ dòng đó khỏi .env rồi chạy lại từ bước 0; hoặc nhắn AI làm tệp khai báo cho lúc nó bật"
     echo "OK   kết nối ứng dụng ngoài, trang bảng giá, AI viết bài và việc tự tạm dừng website dùng thử sẽ tắt (.env không bật phần nào)"
     n=$(rel_count "chỗ có khối mang dấu ẩn" "$REL_HIDDEN_SQL") || die "không đếm được chỗ có khối mang dấu ẩn"
@@ -450,6 +458,9 @@ release_rollback() { # after the engine has put 6e88b3d4 back
     n=$(q "$REL_HIDDEN_SQL") || n=
     if [ "$n" = 0 ]; then note "Không có khối nào đang ẩn trong trình dựng trang: khách không thấy thêm gì."
     else printf 'LƯU Ý %s chỗ có khối đã được ẩn trong trình dựng trang: bản cũ HIỆN các khối đó nếu trang đang mở cho khách, và lưu trang ở bản cũ là mất dấu ẩn. Nhắn AI ngay: tìm các chỗ đó để gỡ khối, hoặc lên lại.\n' "${n:-Không đếm được}"; fi
+    n=$(q "$REL_HIDDEN_KEPT_SQL") || n=
+    [ "$n" = 0 ] || printf 'LƯU Ý %s bản lưu trong lịch sử có khối đã ẩn: khôi phục một bản như vậy ở bản cũ thì khối hiện ra.\n' "${n:-Không đếm được}"
+    note "Thẻ tin đã tắt tên chuyên mục hoặc đoạn tóm tắt sẽ hiện lại cả hai cho khách xem."
     note "Bản cũ chạy đủ trên cơ sở dữ liệu hiện tại; hai bảng và cột mới để yên: bản cũ không đọc tới."
     note "Cách hiện giá, tồn kho và chữ trên nút liên hệ mà website đã chọn vẫn được giữ, nhưng bản cũ không dùng: không hiện giá, nút có chữ mặc định, sản phẩm hết hàng đã giấu lại hiện trong danh sách."
     note "Thư báo lạm dụng còn trong hàng đợi thì không gửi được (Horizon ghi là lỗi); báo cáo đã nhận vẫn được giữ."
