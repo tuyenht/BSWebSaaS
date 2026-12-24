@@ -18,6 +18,7 @@ use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use Illuminate\Support\Js;
+use Illuminate\Support\Number;
 use Livewire\Livewire;
 
 /*
@@ -239,23 +240,92 @@ it('counts the page in «Trang này» from the form in hand and says when it is 
         grantRole($editor, 'editor', ['entries.view', 'entries.create', 'entries.edit.any']);
         $blocks = [['type' => 'hero', 'props' => ['heading' => 'Một']], ['type' => 'cta', 'props' => ['heading' => 'Hai']]];
         $page = pbPage($editor, $blocks);
-        $bytes = strlen((string) json_encode($blocks, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
 
-        $c = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])
-            ->assertViewHas('builder', fn (array $b): bool => $b['count'] === 2 && $b['kb'] === (int) ceil($bytes / 1024) && $b['over'] === false
+        $c = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid]);
+        // the size is the form's own, which gives each block its key as it opens
+        $bytes = strlen((string) json_encode($c->get('blocks'), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        $c->assertViewHas('builder', fn (array $b): bool => $b['count'] === 2 && $b['kb'] === (string) Number::format($bytes / 1024, precision: 1, locale: app()->getLocale()) && $b['over'] === false
                 && $b['maxBlocks'] === ValidPageJson::MAX_BLOCKS && $b['maxKb'] === 256)
             ->assertSeeHtml('data-pb-count="2"')
             ->assertSee('2 / 100')
-            ->assertDontSee(__('entries.pb.page_over', ['blocks' => 100, 'kb' => 256]));
+            ->assertDontSee(__('entries.pb.page_over'));
 
         // what is typed counts before it is saved
         $c->call('addBlock', 'hero')->assertViewHas('builder', fn (array $b): bool => $b['count'] === 3)->assertSee('3 / 100');
 
         $c->set('blocks', array_fill(0, ValidPageJson::MAX_BLOCKS + 1, ['type' => 'hero', 'props' => ['heading' => 'x']]))
             ->assertViewHas('builder', fn (array $b): bool => $b['over'] === true)
-            ->assertSee(__('entries.pb.page_over', ['blocks' => 100, 'kb' => 256]));
+            ->assertSee(__('entries.pb.page_over'));
 
-        $c->set('blocks', [])->assertViewHas('builder', fn (array $b): bool => $b['count'] === 0 && $b['kb'] === 0);
+        $c->set('blocks', [])->assertViewHas('builder', fn (array $b): bool => $b['count'] === 0 && $b['pct'] === 0);
+    });
+});
+
+it('draws how full the page is, amber from 80 % and red past what a save accepts', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.create', 'entries.edit.any']);
+        $page = pbPage($editor);
+        $c = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid]);
+        $filled = fn (float $share): array => [['type' => 'hero', 'props' => ['heading' => str_repeat('a', (int) (ValidPageJson::MAX_BYTES * $share))]]];
+
+        $c->set('blocks', $filled(0.79))
+            ->assertViewHas('builder', fn (array $b): bool => $b['pct'] === 79)
+            ->assertSee('Đã dùng 79%')
+            ->assertSeeHtml('aria-valuenow="79"')
+            ->assertSeeHtml('rounded-full bg-primary-text')
+            ->assertDontSeeHtml('rounded-full bg-warning-text');
+
+        $c->set('blocks', $filled(0.80))
+            ->assertSee('Đã dùng 80%')
+            ->assertSeeHtml('rounded-full bg-warning-text')
+            ->assertDontSee('Trang đã quá dài');
+
+        // nearly full is not full: 100 % is said only with the bar red
+        $c->set('blocks', $filled(0.997))
+            ->assertSee('Đã dùng 99%')
+            ->assertSeeHtml('rounded-full bg-warning-text');
+
+        // too many blocks: red, whatever share of the bytes they take
+        $c->set('blocks', array_fill(0, ValidPageJson::MAX_BLOCKS + 1, ['type' => 'cta', 'props' => []]))
+            ->assertViewHas('builder', fn (array $b): bool => $b['over'] === true && $b['pct'] < 80)
+            ->assertSeeHtml('rounded-full bg-danger-text');
+
+        $c->set('blocks', $filled(1.01))
+            ->assertSee('Đã dùng 100%')
+            ->assertSeeHtml('rounded-full bg-danger-text')
+            ->assertSee('Trang đã quá dài nên chưa lưu được. Bớt vài khối hoặc rút ngắn chữ.');
+    });
+});
+
+it('says under each colour set whether its heading, text and button can be read', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.create', 'entries.edit.any']);
+        SiteSetting::create(['group_name' => 'theme', 'key' => 'tokens', 'value' => ['surface' => '#ffffff', 'ink' => '#111111', 'body' => '#cccccc']]);
+        $page = pbPage($editor, [['type' => 'cta', 'props' => ['heading' => 'Một']]]);
+
+        Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])
+            ->call('openBuilder')
+            ->assertViewHas('schemeColours', fn (array $sets): bool => $sets['light']['readable'] === false && $sets['dark']['readable'] === true)
+            ->assertSee('Khó đọc')
+            ->assertSee('Dễ đọc');
+    });
+});
+
+it('judges the light set on the page it is drawn on, not only on the white of a card', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.create', 'entries.edit.any']);
+        // 4.54:1 on the surface, 4.28:1 on the page behind it
+        SiteSetting::create(['group_name' => 'theme', 'key' => 'tokens', 'value' => ['surface' => '#ffffff', 'ink' => '#111111', 'body' => '#767676']]);
+        $page = pbPage($editor, [['type' => 'cta', 'props' => ['heading' => 'Một']]]);
+
+        Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])
+            ->assertViewHas('schemeColours', fn (array $sets): bool => $sets['light']['readable'] === false);
     });
 });
 
@@ -352,6 +422,29 @@ it('draws each block’s form once, in the builder, with ids of its own', functi
     });
 });
 
+it('keeps the size the script gave the page’s column when the editor is drawn again, and heads the panel with two icon buttons', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.create', 'entries.edit.any']);
+        $page = pbPage($editor, [['type' => 'hero', 'props' => ['heading' => 'Một']]]);
+
+        $html = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])->call('openBuilder')->html();
+        // its own attributes stay (the scale is written on it), what is in it still follows the editor
+        expect($html)->toMatch('~<div class="pb-center"[^>]*\swire:ignore\.self[\s>]~');
+        // the rows hear a press before their buttons do: the second one of a double-click is dropped there
+        expect($html)->toMatch('~<ol class="pb-rows"[^>]*\sx-on:click\.capture="again\(\$event\)"~');
+
+        $head = substr($html, (int) strpos($html, 'class="pb-sel"'));
+        $head = substr($head, 0, (int) strpos($head, 'class="pb-form"'));
+        preg_match_all('~<button[^>]*class="([^"]*)"[^>]*>(.*?)</button>~s', $head, $buttons);
+        expect($buttons[1])->toBe(['pb-ib pb-ib--sq', 'pb-ib pb-ib--sq'])
+            ->and(array_map(fn (string $inside): string => trim(strip_tags($inside)), $buttons[2]))->toBe(['', ''])
+            ->and($head)->toContain('title="'.e(__('entries.pb.copy')).'"', 'aria-label="'.e(__('entries.pb.copy_label')).'"')
+            ->and($head)->toContain('title="'.e(__('entries.pb.deselect_tip')).'"', 'aria-label="'.e(__('entries.pb.deselect_label')).'"');
+    });
+});
+
 it('shows nothing about language in the builder on a single-language site', function (): void {
     $editor = User::factory()->create();
 
@@ -417,10 +510,15 @@ it('has every word of the builder in the four languages, with the same placehold
     $load = fn (string $l): array => json_decode((string) file_get_contents(lang_path($l.'.json')), true);
     $vi = array_filter($load('vi'), fn (string $k): bool => str_starts_with($k, 'entries.pb.') || str_starts_with($k, 'entries.block_desc.'), ARRAY_FILTER_USE_KEY);
     $holes = function (string $s): array {
-        preg_match_all('/:([a-z_]+)/', $s, $m);
-        sort($m[1]);
+        // a counted text has a form for one and a form for many: each form must hold the same placeholders
+        $forms = array_map(function (string $form): array {
+            preg_match_all('/:([a-z_]+)/', $form, $m);
+            sort($m[1]);
 
-        return $m[1];
+            return $m[1];
+        }, explode('|', $s));
+
+        return count(array_unique(array_map('serialize', $forms))) === 1 ? $forms[0] : ['the forms differ', $s];
     };
 
     expect(count($vi))->toBeGreaterThan(90);

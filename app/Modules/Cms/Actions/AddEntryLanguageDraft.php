@@ -17,6 +17,7 @@ use App\Modules\Cms\Support\EntryBlockMediaReconciler;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryDraftFields;
 use App\Modules\Cms\Support\HomePages;
+use App\Modules\Cms\Support\ScheduledSubPages;
 use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -41,6 +42,8 @@ use Illuminate\Validation\ValidationException;
  *  - An empty link is made from the title and made free under the entry's own path in this language
  *    (BlankEntrySlug). The Home page's link is the website's root in every language, whatever was sent,
  *    unless another page holds the root in this language.
+ *  - The link is not written while it would change the address of a scheduled page under the page that
+ *    $actor may not publish (ScheduledSubPages::heldBy()), as in the editor.
  *
  * The entry itself is not written: its cover, category, place and edit time stay. It is already counted
  * in the plan's pages and posts, so the cap is not asked. As for any draft: no address, no revision, no
@@ -60,6 +63,7 @@ final readonly class AddEntryLanguageDraft
         private EntryDraftFields $fields,
         private BlankEntrySlug $blankSlug,
         private EntryBlockMediaReconciler $media,
+        private ScheduledSubPages $scheduledSubPages,
     ) {}
 
     /**
@@ -78,7 +82,7 @@ final readonly class AddEntryLanguageDraft
             'cover_alt' => $data->coverAlt,
         ]);
 
-        return DB::transaction(function () use ($entry, $data, $gate): EntryTranslation {
+        return DB::transaction(function () use ($entry, $data, $actor, $gate): EntryTranslation {
             // the lock first, then every question on the row as it is now (this website's rows only)
             $stored = Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->first()
                 ?? throw new EntryLanguageRejectedException('gone');
@@ -107,6 +111,10 @@ final readonly class AddEntryLanguageDraft
             $text['slug'] = $this->link($stored, $locale, $text['slug'], $text['title']);
             $blocks = $this->fields->blocks($data->bodyHtml);
             $this->fields->check($text, $blocks);
+            $below = $this->scheduledSubPages->heldBy($stored, $actor, [$locale => $text['slug']]);
+            if ($below !== null) {
+                throw new EntryLanguageRejectedException('subpage_scheduled', $below);
+            }
 
             $hasCover = EntryCover::identity($stored->cover_media_id, $stored->meta) !== '';
             $translation = $stored->translations()->create(EntryDraftFields::columns($locale, $text, $blocks, $hasCover));

@@ -259,7 +259,7 @@ it('offers the language chips only on a site with two or more languages, and fil
     ksPageSecondLanguage();
     $page = ksPageTest($admin, ['q' => 'khuon']);
     $page->assertSee(__('admin.search_page.lang_group'))
-        ->assertSeeHtml('title="'.e(__('admin.search_page.lang_only', ['code' => 'EN'])).'"')
+        ->assertSeeHtml('title="'.e(__('admin.search_page.lang_only', ['lang' => __('entries.lang_short_en')])).'"')
         ->assertSeeText(__('admin.search_page.lang_all'));
     // every language: the Vietnamese titles and the English one
     expect(ksPageShown($page)['type:pages'])->toContain('Khuôn mẫu một', 'Khuôn mẫu hai en');

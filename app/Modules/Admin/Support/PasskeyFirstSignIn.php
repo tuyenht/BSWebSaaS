@@ -10,6 +10,7 @@ use App\Modules\Identity\Passkeys\PasskeyCheck;
 use App\Modules\Identity\Passkeys\PasskeyService;
 use App\Modules\Rbac\Support\PlatformAccess;
 use Illuminate\Support\Str;
+use Webauthn\PublicKeyCredentialRequestOptions;
 
 /**
  * Signing in with a passkey INSTEAD of the password and the second step: the passkey is something the
@@ -24,18 +25,21 @@ use Illuminate\Support\Str;
  * therefore not offered here; it keeps working at step two.
  *
  * The caller (Livewire\Concerns\PasskeyInsteadOfPassword) checks the switch, the ceilings and the bot
- * check first, as the password form does. Here, in the password form's order and with its answers:
+ * check first, as the password form does, takes the challenge and counts the try. Here, in the password
+ * form's order and with its answers:
  * - on the console, whoever is not platform staff is refused like a wrong passkey, on record as there;
  * - on a website, platform staff are refused like a wrong passkey;
  * - platform staff with a passkey that may be copied to another device are told so;
- * - the ceilings are cleared only after those three;
- * - an email not verified yet signs nobody in and gets a fresh link;
- * - a second step paused by too many wrong codes pauses this way too (a passkey at step two waits
- *   there as well).
+ * - a passkey that has not passed step two since the account got its password is told to sign in the
+ *   ordinary way first (PasskeyService::requirePasswordFirst());
+ * - the ceilings are cleared only after those four;
+ * - an email not verified yet signs nobody in (PasskeyFirstResult::EmailUnverified).
+ * Wrong codes at step two (SecondFactorGuesses) neither pause this way, as a passkey cannot be guessed,
+ * nor are forgotten by it.
  * Whether the person may enter this website is asked where it is after a password (EnsureTenantMember).
  *
  * Whether a passkey may be copied is told by a flag in the signed answer, which must equal the one kept
- * since the passkey was made.
+ * since the passkey was made, if one is kept.
  */
 final readonly class PasskeyFirstSignIn
 {
@@ -58,11 +62,17 @@ final readonly class PasskeyFirstSignIn
         return $this->passkeys->primaryEmail();
     }
 
-    /** Checks the browser's answer; $ceilings already counted this try. */
-    public function attempt(string $response, ?string $email, SignInCeilings $ceilings): PasskeyFirstOutcome
+    /** Takes the challenge of the pending prompt, which attempt() needs; null when it is no longer good. */
+    public function takeChallenge(): ?PublicKeyCredentialRequestOptions
+    {
+        return $this->passkeys->takePrimaryChallenge(request()->getHost());
+    }
+
+    /** Checks the browser's answer to $challenge; $ceilings already counted this try. */
+    public function attempt(PublicKeyCredentialRequestOptions $challenge, string $response, ?string $email, SignInCeilings $ceilings): PasskeyFirstOutcome
     {
         $host = request()->getHost();
-        $proof = $this->passkeys->verifyPrimary($host, $response);
+        $proof = $this->passkeys->verifyPrimary($host, $challenge, $response);
         $user = $proof->user;
 
         if ($proof->check === PasskeyCheck::Unknown) {
@@ -79,7 +89,7 @@ final readonly class PasskeyFirstSignIn
             return $this->refused($email);
         }
         if ($email !== null && Str::lower($email) !== Str::lower($user->email)) {
-            return $this->refused($email, 'passkey_other_account');
+            return $this->refused($email, 'passkey_other_account', $user);
         }
 
         $staff = $this->platform->isOperator($user);
@@ -92,12 +102,17 @@ final readonly class PasskeyFirstSignIn
             return new PasskeyFirstOutcome(PasskeyFirstResult::Refused);
         }
         if (! AdminPlane::isPlatform() && $staff) {
-            return $this->refused($email);
+            return $this->refused($email, holder: $user);
         }
         if ($staff && ! $proof->deviceBound) {
             $this->failed($user->email, 'passkey_synced');
 
             return new PasskeyFirstOutcome(PasskeyFirstResult::SyncedKey);
+        }
+        if (! $proof->firstFactor) {
+            $this->failed($user->email, 'passkey_needs_password');
+
+            return new PasskeyFirstOutcome(PasskeyFirstResult::NeedsPassword);
         }
 
         $ceilings->passed();
@@ -108,11 +123,6 @@ final readonly class PasskeyFirstSignIn
 
             return new PasskeyFirstOutcome(PasskeyFirstResult::EmailUnverified);
         }
-        if (! SecondFactorGuesses::take($user)) {
-            SecondFactorGuesses::recordLocked($user, self::FACTOR);
-
-            return new PasskeyFirstOutcome(PasskeyFirstResult::TooManyTries, seconds: SecondFactorGuesses::retryIn($user));
-        }
 
         // A step begun earlier in this session (a password, Google or Facebook) had no part in this one.
         PassedFirstStep::end();
@@ -121,18 +131,19 @@ final readonly class PasskeyFirstSignIn
         return new PasskeyFirstOutcome(PasskeyFirstResult::SignedIn);
     }
 
-    private function refused(?string $label, string $reason = 'passkey_refused'): PasskeyFirstOutcome
+    /** $holder: whose passkey it proved to be, for the platform's record alone; the browser is never told. */
+    private function refused(?string $label, string $reason = 'passkey_refused', ?User $holder = null): PasskeyFirstOutcome
     {
-        $this->failed($label, $reason);
+        $this->failed($label, $reason, $holder);
 
         return new PasskeyFirstOutcome(PasskeyFirstResult::Refused);
     }
 
-    private function failed(?string $label, string $reason): void
+    private function failed(?string $label, string $reason, ?User $holder = null): void
     {
         Audit::record('auth.login.failed', [
             'actor_label' => $label,
-            'meta' => ['reason' => $reason],
+            'meta' => ['reason' => $reason, ...($holder === null ? [] : ['user_id' => $holder->getAuthIdentifier()])],
         ]);
     }
 }

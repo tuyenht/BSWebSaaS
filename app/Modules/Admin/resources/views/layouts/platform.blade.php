@@ -11,7 +11,7 @@
     <meta name="csrf-token" content="{{ csrf_token() }}">
     {{-- Where a request refused for an ended session sends the page (admin-session.js). --}}
     <meta name="bs-session-expired" content="{{ \App\Modules\Admin\Support\AdminPlane::route('session.expired') }}">
-    <title>{{ $title ?? __('admin.settings_system') }} — {{ config('admin.brand.name') }}</title>
+    <title>{{ $title ?? __('admin.settings_system') }} — {{ app(\App\Modules\Shared\Support\PlatformBrand::class)->name() }}</title>
     <link rel="icon" href="/favicon.ico" sizes="any">
     @include('admin::partials.theme-boot')
     @vite(['resources/css/app.css', 'resources/js/app.js'])

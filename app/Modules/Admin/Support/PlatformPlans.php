@@ -200,13 +200,15 @@ final readonly class PlatformPlans
             return;
         }
 
-        // the websites paying for a plan of their own kept it: the trail names them
+        // the websites paying for a plan of their own kept it, those nobody pays for stayed on the free one:
+        // the trail names both
         $this->audit($actor, 'tenancy.customer.plan_changed', array_filter([
             'customer' => $customer->ulid,
             'from' => $was === null ? null : Plan::query()->whereKey($was)->value('key'),
             'to' => $plan?->key,
             'reason' => $reason,
             'kept_sites' => $change->keptSites === [] ? null : $change->keptSites,
+            'free_sites' => $change->freeSites === [] ? null : $change->freeSites,
         ], fn (mixed $v): bool => $v !== null));
     }
 

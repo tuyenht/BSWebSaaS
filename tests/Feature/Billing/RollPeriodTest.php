@@ -16,9 +16,11 @@ use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Tenancy\Actions\ChangeCustomerPlan;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\SiteFeature;
+use App\Modules\Tenancy\Models\Tenant;
 use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Artisan;
@@ -336,6 +338,10 @@ it('records for staff, never applies, a renewal paid for a period its plan no lo
 });
 
 it('ends a plan set to stop at its period end: its checkouts cancelled, its sets retired, the website back on its customer\'s plan without what the plan gave', function (): void {
+    // room for both websites once this one pays no more: it is not past its customer's limit
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('plan_features')->updateOrInsert(['plan_id' => rollPlanOf('plan.lpk'), 'feature_key' => 'sites.max'], ['value' => '2']);
+    $admin->table('tenants')->where('id', 1)->update(['plan_id' => rollPlanOf('plan.lpk')]);
     $staff = rollStaff();
     $sub = rollCustom($staff, ['feature.intro' => 1, 'feature.lang' => 1]);
     app(CancelSubscription::class)->atPeriodEnd($staff, ROLL_SITE);
@@ -375,6 +381,45 @@ it('puts a website whose paid plan ended back on the free trial only under the t
         ->toMatchArray(['trial' => $room ? 'open' : 'over_limit', 'claim' => $room ? 'recorded' : null])
         ->and(DB::table('trial_claims')->where('kind', 'email')->pluck('site_id')->all())->toBe($room ? [1] : []);
 })->with(['no room' => false, 'room' => true]);
+
+/** Customer 1 on plan.lpk, which allows one website, with website B on it; website A's own plan ends. */
+function rollEndPastOne(array $other = []): void
+{
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('plan_features')->updateOrInsert(['plan_id' => rollPlanOf('plan.lpk'), 'feature_key' => 'sites.max'], ['value' => '1']);
+    $admin->table('tenants')->where('id', 1)->update(['plan_id' => rollPlanOf('plan.lpk')]);
+    $admin->table('sites')->where('id', 2)->update(['plan_id' => rollPlanOf('plan.lpk'), ...$other]);
+    $sub = rollRunning();
+    app(CancelSubscription::class)->atPeriodEnd(rollStaff(), ROLL_SITE);
+    rollLapse($sub);
+    rollRun();
+    expect(rollSub($sub)->status)->toBe('cancelled');
+}
+
+it('leaves a website whose paid plan ended past its customer\'s limit on the free plan, paused, when the customer\'s plan then changes and with --resync', function (): void {
+    $free = Plan::query()->where('is_free', true)->firstOrFail();
+    rollEndPastOne();
+    $ended = fn (): array => array_values((array) DB::table('sites')->where('id', 1)->first(['plan_id', 'status']));
+    expect($ended())->toBe([$free->id, 'paused']);
+
+    $change = app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail(1), Plan::query()->findOrFail(rollPlanOf('plan.ind')), 'Nâng gói');
+
+    expect($change->freeSites)->toBe([ROLL_SITE])->and($change->keptSites)->toBe([])
+        ->and($ended())->toBe([$free->id, 'paused'])
+        ->and(DB::table('sites')->where('id', 2)->value('plan_id'))->toBe(rollPlanOf('plan.ind'));
+    $this->artisan('tenancy:backfill-site-plans')->expectsOutput('Filled 0 website(s); already set 2; no plan 0; drift 0.')->assertSuccessful();
+    $this->artisan('tenancy:backfill-site-plans', ['--resync' => true])
+        ->expectsOutput("Resynced 0 website(s) to their customer's plan; drift 0.")
+        ->assertSuccessful();
+    expect($ended())->toBe([$free->id, 'paused']);
+});
+
+it('puts a website whose paid plan ended back on its customer\'s plan, open, when the only other website is a paused one', function (): void {
+    rollEndPastOne(['plan_id' => Plan::query()->where('is_free', true)->firstOrFail()->id, 'status' => 'paused']);
+
+    expect((array) DB::table('sites')->where('id', 1)->first(['plan_id', 'status']))->toBe(['plan_id' => rollPlanOf('plan.lpk'), 'status' => 'active'])
+        ->and(DB::table('sites')->where('id', 2)->value('status'))->toBe('paused');
+});
 
 /** The reason $run refused with, or null when it did not. */
 function rollRefusal(Closure $run): ?string

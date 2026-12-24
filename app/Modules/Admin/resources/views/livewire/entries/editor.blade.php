@@ -132,6 +132,9 @@
             </x-bs-admin::alert>
         @endif
         @error('workflow') <p class="{{ $error }} m-0">{{ $message }}</p> @enderror
+        @if ($presence !== null)
+            @include('admin::partials.edit-presence-strip')
+        @endif
         @if ($ulid !== null)
             {{-- Text kept on this device by «Lấy bản mới» (the stale question below): «Khôi phục» puts it
                  back in the form, unsaved; «Bỏ» forgets it. Browser state only, never sent until asked. --}}
@@ -886,6 +889,8 @@
         @if ($builderOpen)
             @include('admin::livewire.entries.partials.builder.templates')
             @include('admin::livewire.entries.partials.builder.insert')
+            {{-- with the blocks' forms, the only ones that open it: every icon in it is a drawing the closed page would carry --}}
+            @include('admin::livewire.entries.partials.builder.icon-picker')
         @endif
     @endif
     <x-bs-admin::unsaved-dialog :count="$changes" :label="$frame['title']" :save="$leave['method'] ?? 'save'" :saveable="$leave['method'] !== null" discard="discardChanges" :body="$leave['body']" :save-label="$leave['save']" :discard-label="$leave['discard']" />

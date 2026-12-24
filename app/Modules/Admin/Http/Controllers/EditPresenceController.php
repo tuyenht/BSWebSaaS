@@ -8,6 +8,7 @@ use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Support\EditPresence;
 use App\Modules\Cms\Support\EditTargetKind;
+use App\Modules\Cms\Support\EntryMark;
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Entitlement\Entitlement;
@@ -25,7 +26,8 @@ use Illuminate\Support\Facades\Gate;
  *  - beat: the item is found inside the website and the right to change it is asked every time. A
  *    member who loses that right (or the item's category), or whose item is now in the Trash, stops
  *    counting as an editor at the next beat: it takes their own row away. The answer is who else is
- *    there. Anything refused is one same empty 404, so a guessed ulid learns nothing.
+ *    there and, for a page or a post, the mark of what is stored (EntryMark). Anything refused is one same
+ *    empty 404, so a guessed ulid learns nothing.
  *  - leave: takes only the caller's own row away, so no right is asked: somebody who has just lost
  *    theirs may still close the editor. Always 204, whatever was sent.
  *
@@ -85,7 +87,7 @@ final readonly class EditPresenceController
             'name' => $other['name'],
             // in the website's own time zone: the hour in the text is the one to show
             'since' => ($this->time->forDisplay($other['since']) ?? $other['since'])->toIso8601String(),
-        ], $others)]);
+        ], $others)] + ($target instanceof Entry ? ['mark' => EntryMark::take($target)] : []));
     }
 
     public function leave(Request $request): Response
@@ -114,7 +116,7 @@ final readonly class EditPresenceController
      *
      * Read on every beat, so only the columns the right to change it is judged by (EntryPolicy,
      * CatalogPolicy, CategoryScopes): the id also finds its main category. One left out would read as
-     * null there.
+     * null there. An entry's stored state (EntryMark) comes with it, in the same statement.
      */
     private function target(EditTargetKind $kind, mixed $ulid): Entry|Product|null
     {
@@ -123,7 +125,7 @@ final readonly class EditPresenceController
         }
 
         return match ($kind) {
-            EditTargetKind::Entry => Entry::withTrashed()->where('ulid', $ulid)->first(['id', 'type', 'author_id', 'deleted_at']),
+            EditTargetKind::Entry => EntryMark::with(Entry::withTrashed()->where('ulid', $ulid)->select(['id', 'ulid', 'type', 'author_id', 'deleted_at']))->first(),
             EditTargetKind::Product => Product::withTrashed()->where('ulid', $ulid)->first(['id', 'deleted_at']),
         };
     }

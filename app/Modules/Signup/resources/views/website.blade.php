@@ -6,6 +6,10 @@
     works and the address is checked when it is sent. «Tạo website» makes the account and starts the
     website (SignupWebsiteController::complete); step 4 then shows its progress.
 
+    Drawn again on step 4 ($again) for an account that has no website yet («Tạo website đầu tiên», «Sửa tên
+    hoặc địa chỉ trước khi tạo»), filled in from its last run ($given) when there was one; it is then sent
+    to «Thử lại» (SignupWebsiteController::retry).
+
     Not drawn until the owner designs them (the board has them, the platform does not yet): «Giao diện
     mẫu» (no sample designs to copy), the suggested addresses after «đã có website khác dùng», «Quay
     lại» (a proved sign-up cannot go back without a new code), and the «GÓI ĐÃ CHỌN» side panel.
@@ -14,12 +18,20 @@
 
 @section('card')
 @php
+    $again ??= false;
+    $given ??= null;
     $bad = ['name' => $errors->has('name'), 'type' => $errors->has('type'), 'slug' => $errors->has('slug')];
     $first = array_search(true, $bad, true);
-    $typeValue = (string) old('type', count($types) === 1 ? $types[0]['key'] : '');
+    $typeValue = (string) old('type', $given['type'] ?? (count($types) === 1 ? $types[0]['key'] : ''));
 @endphp
-<form method="post" action="{{ route('signup.website') }}" novalidate data-su-once>
+<form method="post" action="{{ route($again ? 'signup.retry' : 'signup.website') }}" novalidate data-su-once>
     @csrf
+    @if ($again)
+        <input type="hidden" name="{{ \App\Modules\Signup\Http\Controllers\SignupWebsiteController::EDITING }}" value="1">
+        @if (($given['template'] ?? null) !== null)
+            <input type="hidden" name="template" value="{{ old('template', $given['template']) }}">
+        @endif
+    @endif
     @include('signup::partials.steps', ['current' => 3])
     <h1 class="su-h">{{ __('signup.page.website.title') }}</h1>
     <p class="su-ld">{{ __('signup.page.website.lead') }}</p>
@@ -30,7 +42,7 @@
 
     <label class="su-fl" for="su-site-name">{{ __('signup.page.website.name') }}</label>
     <div @class(['su-in', 'bad' => $bad['name']])>
-        <input id="su-site-name" name="name" type="text" maxlength="120" required value="{{ old('name') }}" data-su-site-name
+        <input id="su-site-name" name="name" type="text" maxlength="120" required value="{{ old('name', $given['name'] ?? '') }}" data-su-site-name
             aria-describedby="{{ trim('su-site-name-hint '.($bad['name'] ? 'su-site-name-err' : '')) }}"
             @if ($bad['name']) aria-invalid="true" @endif @if ($first === 'name') autofocus @endif>
     </div>
@@ -51,7 +63,7 @@
     </div>
     @error('type')<p class="su-err" id="su-type-err">@include('signup::partials.icon', ['name' => 'alert'])<span>{{ $message }}</span></p>@enderror
 
-    @include('signup::partials.address', ['value' => (string) old('slug'), 'bad' => $bad['slug'], 'focus' => $first === 'slug'])
+    @include('signup::partials.address', ['value' => (string) old('slug', $given['slug'] ?? ''), 'bad' => $bad['slug'], 'focus' => $first === 'slug'])
 
     <div class="su-go"><button type="submit" class="su-btn su-btn--f">{{ __('signup.page.website.submit') }}</button></div>
 </form>

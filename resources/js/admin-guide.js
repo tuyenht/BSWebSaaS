@@ -406,6 +406,11 @@ export function openPanel(btn, opt = {}) {
     if (faq.length) {
         h += '<h3>' + esc(say('faq')) + '</h3><dl class="bg-faq">' + faq.map((x) => '<dt>' + esc(x.q) + '</dt><dd>' + esc(x.a) + '</dd>').join('') + '</dl>';
     }
+    // how to reach the support desk, drawn (and escaped) by the server; absent while no channel is set
+    const support = document.querySelector('template[data-guide-support]');
+    if (support) {
+        h += support.innerHTML;
+    }
     h += '</div>';
     p.innerHTML = h;
     p.querySelector('.bg-x').onclick = closePanel;

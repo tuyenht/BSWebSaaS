@@ -24,8 +24,8 @@ final class ArticleToc
     /** The prefix of every anchor made here. */
     public const string PREFIX = 'muc-';
 
-    /** Ids the post layout itself prints. */
-    private const array LAYOUT_IDS = ['bai-viet-lien-quan', 'du-an-khac'];
+    /** Ids the post and project layouts themselves print. */
+    public const array LAYOUT_IDS = ['bai-viet-lien-quan', 'du-an-khac'];
 
     /**
      * The opening of a gallery, video or FAQ block up to its heading (groups 4 and 5), as an

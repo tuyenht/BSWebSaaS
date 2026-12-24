@@ -734,6 +734,66 @@ it('refuses to mark rows from a time that is missing, unclear, long ago or still
     'still to come' => [fn () => now()->addMinutes(5)->toIso8601String()],
 ]);
 
+it('calls a support staff member with no name «Nhân viên hỗ trợ», never by their email', function (string $name): void {
+    $reader = actMember(1, 'Ngọc Anh');
+    $staff = actStaff($name);
+    $session = (string) Str::ulid();
+    $own = ['actor_id' => $staff->id, 'actor_label' => $staff->email, 'support_session_ulid' => $session];
+    $rows = [
+        actRow('support.session.issued', 1, $own + ['meta' => ['reason' => 'Sửa trình đơn', 'minutes' => 30]]),
+        actRow('cms.menu.saved', 1, ['actor_id' => $reader->id, 'actor_label' => $reader->email, 'impersonator_id' => $staff->id, 'impersonator_label' => $staff->email, 'support_session_ulid' => $session]),
+        actRow('support.session.ended', 1, $own + ['meta' => ['why' => 'ended_by']]),
+        actRow('support.session.ended', 1, $own + ['meta' => ['why' => 'replaced']]),
+        actRow('support.session.ended', 1, $own + ['meta' => ['why' => 'a reason added later']]),
+    ];
+    $byMember = actRow('support.session.ended', 1, ['actor_id' => $reader->id, 'actor_label' => $reader->email, 'support_session_ulid' => $session, 'meta' => ['why' => 'member_ended']]);
+
+    actScreen($reader, function (Testable $page) use ($rows, $byMember, $staff): void {
+        $page->assertSee('Nhân viên hỗ trợ')->assertDontSee($staff->email);
+        expect(array_column($page->viewData('peopleChoices'), 'label'))->toBe(['Ngọc Anh', 'Nhân viên hỗ trợ']);
+        foreach ($rows as $row) {
+            $page->call('openDetail', $row->ulid)->assertSee('Nhân viên hỗ trợ')->assertDontSee($staff->email)->call('closeDetail');
+        }
+        $entries = $page->viewData('entries');
+        expect($entries->who($page->viewData('rows')->firstWhere('ulid', $byMember->ulid)))->toBe('Ngọc Anh')
+            ->and($page->set('q', $staff->email)->viewData('rows')->count())->toBe(0);
+    });
+    expect(actText(actCsv($reader)))->toContain('Nhân viên hỗ trợ')->not->toContain($staff->email);
+})->with(['empty' => '', 'a space' => ' ']);
+
+it('calls an account with no name in the person filter what its rows call it, without a query per person', function (): void {
+    $reader = actMember(1, 'Ngọc Anh');
+    $left = User::factory()->create(['name' => '']);   // was a member here: its rows show the email
+    $both = actStaff('');                              // a helper who also has a row of their own, as a member here
+    $row = fn (User $by, array $more = []): AuditLog => actRow('cms.menu.saved', 1, $more + ['actor_id' => $by->id, 'actor_label' => $by->email]);
+    $row($reader);
+    $row($left);
+    $row($reader, ['impersonator_id' => $both->id, 'impersonator_label' => $both->email, 'support_session_ulid' => (string) Str::ulid()]);
+    $row($both);
+    $labels = fn (Testable $page): array => collect($page->viewData('peopleChoices'))->pluck('label', 'value')->all();
+    $queries = function () use ($reader): int {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        actScreen($reader, fn (Testable $page) => $page->assertOk());
+
+        return tap(count(DB::getQueryLog()), fn () => DB::disableQueryLog());
+    };
+
+    actScreen($reader, function (Testable $page) use ($labels, $left, $both, $reader): void {
+        expect($labels($page))->toEqual([$reader->ulid => 'Ngọc Anh', $left->ulid => $left->email, $both->ulid => 'Nhân viên hỗ trợ']);
+        // chosen, and on none of the rows the other filters leave
+        $page->set('q', 'không có dòng nào như vậy')->set('people', [$left->ulid, $both->ulid]);
+        expect($page->viewData('rows')->count())->toBe(0)
+            ->and($labels($page))->toEqual([$left->ulid => $left->email, $both->ulid => 'Nhân viên hỗ trợ']);
+    });
+
+    $before = $queries();
+    foreach (User::factory()->count(3)->create(['name' => '']) as $other) {
+        $row($other);
+    }
+    expect($queries())->toBe($before);
+});
+
 it('still says who from the platform worked on the website in a support session, on its own rows only', function (): void {
     $reader = actMember(1, 'Ngọc Anh');
     $staff = actStaff('Phan Hỗ Trợ');
@@ -763,7 +823,7 @@ it('calls what the platform did by itself «Hệ thống», with no address and 
     $row = actRow('tenancy.domain.failing', 1, ['actor_label' => $label, 'ip_address' => '127.0.0.1', 'user_agent' => 'Symfony', 'meta' => ['hostname' => 'shop.example']]);
     // the page's own links hold the address of the test server, so the row's line and the panel's cell are read
     $check = function (Testable $page) use ($label, $row): void {
-        $page->assertSee(__('admin.audit.system'))->assertSee('— · '.__('admin.audit.automatic'))->assertDontSee('127.0.0.1 ·')
+        $page->assertSee(__('admin.audit.system'))->assertSee("—\u{A0}· ".__('admin.audit.automatic'))->assertDontSee("127.0.0.1\u{A0}·")
             ->assertDontSee('Symfony')->assertDontSee($label)->assertDontSee(__('admin.audit.device_other'))
             ->call('openDetail', $row->ulid)->assertSet('open', $row->ulid)->assertDontSeeHtml('>127.0.0.1<')->assertDontSee($label)->call('closeDetail');
     };
@@ -785,7 +845,7 @@ it('calls what the platform did by itself «Hệ thống», with no address and 
 it('shows the address of a visitor whose browser calls itself what a command does, here and on the console', function (): void {
     $reader = actMember(1, 'Ngọc Anh');
     $row = actRow('cms.menu.saved', 1, ['actor_id' => $reader->id, 'ip_address' => '203.0.113.9', 'user_agent' => 'Symfony']);
-    $check = fn (Testable $page) => $page->assertSee('203.0.113.9 · '.__('admin.audit.device_other'))
+    $check = fn (Testable $page) => $page->assertSee("203.0.113.9\u{A0}· ".__('admin.audit.device_other'))
         ->call('openDetail', $row->ulid)->assertSeeHtml('>203.0.113.9<')->call('closeDetail');
 
     actScreen($reader, function (Testable $page) use ($check): void {

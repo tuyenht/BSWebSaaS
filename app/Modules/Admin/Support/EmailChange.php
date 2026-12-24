@@ -236,7 +236,8 @@ final class EmailChange
         $old = $record['old'];
         $new = $record['new'];
         try {
-            $outcome = DB::transaction(function () use ($user, $old, $new): string {
+            $undo = null;
+            $outcome = DB::transaction(function () use ($user, $old, $new, &$undo): string {
                 $locked = $user->lockUnderSamePassword();
                 // changed some other way meanwhile, or by a second request with the same code
                 if (Str::lower($locked->email) !== Str::lower($old)) {
@@ -248,9 +249,8 @@ final class EmailChange
                     ->delete();
                 // The old address's right to undo this change, stored with it and with the app the
                 // locked row has now (none when the change itself moves the account back to an address
-                // that still has such a right). Nobody is given the token yet: there is no page to open
-                // it on (EmailChangeReversals).
-                app(EmailChangeReversals::class)->issue($locked, $old, $new);
+                // that still has such a right). Its token is known only here: it goes into the notice below.
+                $undo = app(EmailChangeReversals::class)->issue($locked, $old, $new);
 
                 return self::CHANGED;
             });
@@ -279,13 +279,36 @@ final class EmailChange
             'meta' => ['fields' => ['email']],
         ]);
 
-        $notice = (new EmailChangedNotification(app(SiteTime::class)->now()->format('d/m/Y H:i'), self::mask($new)))->forCurrentSite();
+        $notice = (new EmailChangedNotification(app(SiteTime::class)->now()->format('H:i d/m/Y'), self::mask($new)))->forCurrentSite();
+        $notice->notMeUrl = self::notMeUrl($undo);
         $notice->actorId = Cast::int($user->getKey());
-        $notice->locale(app()->getLocale());
+        $notice->locale(self::readerLocale($user));
         // after the commit: the old address never hears of a change that was rolled back
         $notice->tellAfterCommit(Notification::route('mail', $old));
 
         return self::CHANGED;
+    }
+
+    /** The language the member saved on their account, whatever this browser is switched to; else this page's. */
+    private static function readerLocale(User $user): string
+    {
+        $saved = $user->preferences['locale'] ?? null;
+
+        return is_string($saved) && in_array($saved, Locales::codes(), true) ? $saved : app()->getLocale();
+    }
+
+    /**
+     * The page where the old address takes the account back, on the plane this request is on: built here,
+     * as the worker has no request, and on the platform's own address for a website (accountRoute()).
+     * Null without a token, or when there is no such address (reported): the notice still goes out.
+     */
+    private static function notMeUrl(#[\SensitiveParameter] ?string $token): ?string
+    {
+        try {
+            return $token === null ? null : AdminPlane::accountRoute('email.not-me', ['token' => $token]);
+        } catch (AccountHostMissing) {
+            return null;
+        }
     }
 
     /** The new address of the change pending in this session, or null. */

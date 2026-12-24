@@ -25,6 +25,11 @@ beforeEach(function (): void {
     app(TeamContext::class)->forget();
 });
 
+// The platform's sender would stay for the next file, whose mails then try to leave through it.
+afterEach(function (): void {
+    DB::connection('pgsql_admin')->statement('truncate platform_settings restart identity cascade');
+});
+
 /** @return array<string, mixed> a sender the mailer can use */
 function samSender(): array
 {

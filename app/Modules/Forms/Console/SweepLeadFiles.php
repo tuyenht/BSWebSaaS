@@ -36,7 +36,11 @@ use Throwable;
  * an object that is already gone succeeds. A website with nothing to delete costs two indexed reads in one transaction.
  *
  * One audit row per website that lost anything: how many files, how many of them because their keeping
- * period had ended, and no file name or visitor data. A website that fails, or an object that could not
+ * period had ended, and no file name or visitor data. Those are the files this command took off their
+ * lead, in this run or an earlier one: a CV a member deleted, or one whose lead was deleted, is not among
+ * them, even when its period ends before the sweep. The row's updated_at tells them apart: taking a file off
+ * is the only change after its creation, a member can do it only before the period ends (DeleteLeadFile),
+ * this command only after, and the foreign key leaves the time as it was. A website that fails, or an object that could not
  * be deleted, is reported; the others go on and the command then fails. Scheduled hourly.
  */
 final class SweepLeadFiles extends Command
@@ -47,11 +51,12 @@ final class SweepLeadFiles extends Command
     protected $signature = 'forms:sweep-files';
 
     #[\Override]
-    protected $description = 'Delete the stored files (object, then row) of deleted leads and those past their keeping period';
+    protected $description = 'Delete the files that have left their lead (object, then row): the lead deleted, the CV deleted by a member, or its keeping period ended';
 
     public function handle(Tenancy $tenancy): int
     {
         $swept = 0;
+        $expired = 0;
         $failedSites = 0;
         $keptObjects = 0;
 
@@ -78,10 +83,11 @@ final class SweepLeadFiles extends Command
                 }
             }
             $swept += $site['swept'];
+            $expired += $site['expired'];
             $keptObjects += $site['kept'];
         }
 
-        $this->info("Deleted {$swept} file(s) that had left their lead.");
+        $this->info("Deleted {$swept} file(s) that had left their lead, {$expired} of them because their keeping period had ended.");
         if ($failedSites > 0 || $keptObjects > 0) {
             $this->error("{$failedSites} website(s) could not be swept and {$keptObjects} object(s) could not be deleted (see the log).");
 
@@ -125,6 +131,7 @@ final class SweepLeadFiles extends Command
     /**
      * The next CHUNK files that have left their lead, in id order after $after; on the first read
      * ($after 0) the ended ones are taken off first, so that the walk starts with all of them in it.
+     * `expired`: taken off because its period had ended (see the class comment).
      *
      * @return list<object{id: int|string, storage_key: string|null, expired: bool}>|null null while more are to be taken off
      */
@@ -142,7 +149,7 @@ final class SweepLeadFiles extends Command
             ->orderBy('id')
             ->limit(self::CHUNK)
             ->toBase()
-            ->selectRaw('id, storage_key, delete_after is not null and delete_after <= ? as expired', [now()])
+            ->selectRaw('id, storage_key, coalesce(updated_at >= delete_after, false) as expired')
             ->get()
             ->all();
 

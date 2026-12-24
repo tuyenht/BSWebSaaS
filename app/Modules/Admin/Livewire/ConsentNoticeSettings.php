@@ -520,7 +520,15 @@ final class ConsentNoticeSettings extends Component
         }
         $ai = $this->aiState();
 
+        // the open language's empty fields where the website still shows an earlier default
+        $old = array_filter(
+            isset($current[$this->tab]) ? ConsentNoticeWords::outdated($this->tab, $current[$this->tab]->text) : [],
+            fn (string $part): bool => ConsentNoticeWords::trim($this->text[$this->tab][$part] ?? '') === '',
+            ARRAY_FILTER_USE_KEY,
+        );
+
         return view('admin::livewire.consent-notice-settings', [
+            'old' => $old,
             'versions' => $rows,
             'older' => max(0, $older),
             'many' => $multi,

@@ -104,6 +104,17 @@
         </button>
         <span class="pb-vh" role="status" aria-live="polite" x-text="st === 'dirty' ? '' : stText"></span>
 
+        {{-- the editor's main button, here without leaving the builder (board 27:490-497): its words and its
+             action are the server's (Editor::builderMain); for ten seconds «Vẫn đăng» when items to look at are
+             left (admin-builder-main.js). Never disabled, so the focus stays on it; a held Enter is one press --}}
+        @if ($builder['main'] !== null)
+            <button type="button" class="pb-ib pb-main-b" x-ref="main" x-on:click="runMain()" x-on:keydown.enter="$event.repeat && $event.preventDefault()"
+                    x-bind:aria-busy="busy ? 'true' : 'false'" x-bind:data-armed="armed" x-bind:aria-describedby="armed ? 'pb-pf-arm' : null" data-pb-label="{{ $builder['main']['label'] }}">
+                <span class="contents" x-show="! armed"><x-bs-admin::icon :name="$builder['main']['icon']" :class="$tbGlyph" />{{ $builder['main']['label'] }}</span>
+                <span class="contents" x-show="armed" style="display: none"><x-bs-admin::icon name="ri-alert-fill" :class="$tbGlyph" />{{ __('entries.pb.arm') }}</span>
+            </button>
+        @endif
+
         <span class="pb-morew">
             <button type="button" class="pb-ib pb-ib--sq" x-ref="more" x-on:click="toggleMenu()" aria-haspopup="menu" aria-controls="pb-menu"
                     x-bind:aria-expanded="menu ? 'true' : 'false'" aria-expanded="false" aria-label="{{ __('entries.pb.more') }}" title="{{ __('entries.pb.more') }}">

@@ -34,6 +34,9 @@ use Throwable;
  *  - A CV is kept for $keepMonths (CvKeepingPeriod::MONTHS, never longer than its sender was told): the months and the
  *    moment they end, counted from the lead's own time, are written with its row and never changed after.
  *    Without one of those periods it is recorded as refused. No other kind has a period.
+ *  - A refused CV's row holds its sender's file name, so it ends as a kept CV's does: with the months
+ *    agreed for it, else the shortest of the periods, never later than a CV the form keeps. Any other
+ *    refused file's row stays as long as its lead.
  *
  * The object is written before its row, inside the caller's transaction. If that transaction rolls
  * back, the object is deleted again (afterRollBack); if the row cannot be written, at once. A worker
@@ -74,7 +77,7 @@ final class StoreLeadFile
             || $size > LeadFileStorage::maxBytes()
             || LeadFileKinds::refusal($kind, $name, $path) !== null;
         if ($refused) {
-            return $this->rejected($lead, $fieldKey, $name, $size);
+            return $this->rejected($lead, $fieldKey, $kind, $name, $size, $months);
         }
 
         $extension = Cast::string(LeadFileKinds::extension($name));
@@ -129,11 +132,15 @@ final class StoreLeadFile
 
     /**
      * Records $file as refused without looking at it: a file over the field's «Số tệp tối đa», or one
-     * whose sender was told an end the field no longer gives (SubmitForm).
+     * whose sender was told an end the field no longer gives (SubmitForm). $kind is what it was sent as:
+     * a CV's row ends, as in handle(), with $keepMonths.
      * Its bytes are never read or kept; a spam lead keeps nothing (null), as in handle().
      */
-    public function refuse(FormSubmission $lead, string $fieldKey, UploadedFile $file): ?FormSubmissionFile
+    public function refuse(FormSubmission $lead, string $fieldKey, string $kind, UploadedFile $file, ?int $keepMonths = null): ?FormSubmissionFile
     {
+        if (! array_key_exists($kind, LeadFileKinds::KINDS)) {
+            throw new InvalidArgumentException("Unknown file kind [{$kind}].");
+        }
         if ($fieldKey === '' || strlen($fieldKey) > 40) {
             throw new InvalidArgumentException('A field key is 1 to 40 characters.');
         }
@@ -148,11 +155,14 @@ final class StoreLeadFile
             return null;
         }
 
-        return $this->rejected($lead, $fieldKey, LeadFileKinds::cleanName($file->getClientOriginalName()), self::sentSize($file));
+        return $this->rejected($lead, $fieldKey, $kind, LeadFileKinds::cleanName($file->getClientOriginalName()), self::sentSize($file), CvKeepingPeriod::months($keepMonths));
     }
 
-    private function rejected(FormSubmission $lead, string $fieldKey, string $name, int $size): FormSubmissionFile
+    /** @param  int|null  $agreed  the months agreed for a CV, null when there are none (read for a CV only) */
+    private function rejected(FormSubmission $lead, string $fieldKey, string $kind, string $name, int $size, ?int $agreed): FormSubmissionFile
     {
+        $months = $kind === CvKeepingPeriod::KIND ? $agreed ?? min(CvKeepingPeriod::MONTHS) : null;
+
         return FormSubmissionFile::query()->create([
             'form_submission_id' => $lead->getKey(),
             'field_key' => $fieldKey,
@@ -161,6 +171,8 @@ final class StoreLeadFile
             'size_bytes' => $size,
             'storage_key' => null,
             'status' => FormSubmissionFile::REJECTED,
+            'keep_months' => $months,
+            'delete_after' => $months === null ? null : CvKeepingPeriod::endsAt($lead->created_at ?? now(), $months),
         ]);
     }
 

@@ -284,7 +284,7 @@ it('lets the website and device pieces of a phone row wrap inside the row instea
 
     $html = (string) $this->actingAs(auditOperator('support'))->get("http://{$host}/audit")->assertOk()->getContent();
 
-    foreach (['w-42.5' => 'Nha khoa Tâm Đức', 'w-37.5' => '14.232.10.5 · '] as $width => $text) {
+    foreach (['w-42.5' => 'Nha khoa Tâm Đức', 'w-37.5' => "14.232.10.5\u{A0}· "] as $width => $text) {
         $pattern = '/<span class="([^"]*(?<=\\s|")'.preg_quote($width, '/').'\\s[^"]*)">'.preg_quote($text, '/').'/u';
         expect(preg_match($pattern, $html, $m))->toBe(1, "missing: {$text}")
             ->and(explode(' ', $m[1]))->toContain('@max-[47.9375rem]:max-w-full', '@max-[47.9375rem]:shrink');
@@ -504,4 +504,17 @@ it('reads an oldest-first page with the same number of queries as a newest-first
     $old = countQueries(fn () => Livewire::actingAs($operator)->withQueryParams(['sort' => 'old'])->test(Index::class)->set('per', 10));
 
     expect($old)->toBe($new);
+});
+
+it('calls an account with no name by its email in the person filter, on a row or not', function (): void {
+    $helper = User::factory()->create(['name' => '']);
+    // the words a website reads in place of a helper's email are kept on the row too
+    auditRow('cms.menu.saved', ['impersonator_id' => $helper->id, 'impersonator_label' => __('admin.support.staff')]);
+
+    $page = Livewire::actingAs(auditOperator('support'))->test(Index::class);
+    expect(array_column($page->viewData('peopleChoices'), 'label'))->toBe([$helper->email]);
+
+    $page->set('people', [$helper->ulid])->set('q', 'không có dòng nào như vậy');
+    expect($page->viewData('rows')->count())->toBe(0)
+        ->and(array_column($page->viewData('peopleChoices'), 'label'))->toBe([$helper->email]);
 });

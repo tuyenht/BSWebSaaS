@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Support\Builder;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Support\GridCategoryKey;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -19,7 +20,8 @@ use App\Modules\Tenancy\Context\SiteLocale;
  *
  * One query per kind and language for the request, however many times the form is drawn (the block's
  * row and the builder's panel): registered scoped (AdminServiceProvider), so the memo never outlives
- * the request under Octane. Only categories with a key are offered (cms:fill-ulids fills the rest).
+ * the request under Octane. Only categories with a key are offered (cms:fill-ulids fills the rest),
+ * and none of the «Văn bản» section while the website's plan leaves it out: the block would show nothing.
  */
 final class CategoryPicker
 {
@@ -92,6 +94,7 @@ final class CategoryPicker
         $rows = Taxonomy::query()
             ->where('vocabulary', $vocabulary)
             ->whereNotNull('ulid')
+            ->whereRaw(...app(LegalDocumentSection::class)->openCategory('taxonomies.id'))
             ->select(['taxonomies.ulid', 'taxonomies.path'])
             ->selectSub($name($locale), 'name_here')
             ->selectSub($name($main), 'name_main')

@@ -62,7 +62,7 @@ function lifLead(string $name, array $files): FormSubmission
         });
         $lead = FormSubmission::query()->create(['form_id' => $form->id, 'name' => $name, 'status' => 'read', 'data' => []]);
         foreach ($files as $i => $file) {
-            $i < 2 ? app(StoreLeadFile::class)->handle($lead, 'drawing', 'cad', $file) : app(StoreLeadFile::class)->refuse($lead, 'drawing', $file);
+            $i < 2 ? app(StoreLeadFile::class)->handle($lead, 'drawing', 'cad', $file) : app(StoreLeadFile::class)->refuse($lead, 'drawing', 'cad', $file);
         }
 
         return $lead;

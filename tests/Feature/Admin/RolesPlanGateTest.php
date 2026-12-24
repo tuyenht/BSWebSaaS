@@ -103,12 +103,12 @@ it('shows the locked card, naming the screen, in the words of the platform’s u
         ->and(trim((string) $card->querySelector('p')?->textContent))->toBe($text)
         ->and($card->querySelector('a')?->getAttribute('href'))->toBe($invite ? 'mailto:hotro@example.test' : null);
 })->with([
-    'invitation on' => [true, 'Gói hiện tại chưa có Nhóm quyền', 'Tạo nhóm riêng cho đúng việc từng người, ví dụ người chỉ duyệt bài mà không sửa bài.'],
-    'invitation off' => [false, 'Nhóm quyền', 'Chưa bật cho website này — liên hệ hỗ trợ.'],
+    'invitation on' => [true, 'Gói hiện tại chưa có Nhóm quyền', 'Các nhóm đang gán cho thành viên vẫn có hiệu lực; chỉ việc quản lý nhóm bị khóa.'],
+    'invitation off' => [false, 'Nhóm quyền', 'Chưa bật cho website này — liên hệ hỗ trợ. Các nhóm đang gán cho thành viên vẫn có hiệu lực; chỉ việc quản lý nhóm bị khóa.'],
 ]);
 
 it('prints and counts nothing of the website’s roles, whatever the address asks for', function (): void {
-    $owner = rolesGateMember('owner');
+    $owner = rolesGateMember('admin');   // the website's owner alone keeps the clean-up list
     rolesGateCustom('Duyệt tin');
 
     foreach (['', '?nhom=Duy%E1%BB%87t%20tin&che=xem', '?nhom=Duy%E1%BB%87t%20tin&che=sua', '?che=moi'] as $query) {
@@ -135,7 +135,7 @@ it('prints and counts nothing of the website’s roles, whatever the address ask
 });
 
 it('refuses every public method of the screen, and any value sent to it', function (): void {
-    $owner = rolesGateMember('owner');
+    $owner = rolesGateMember('admin');   // the website's owner alone keeps the clean-up list
     rolesGateCustom('Duyệt tin');
     rolesGateModule(true);
     $actor = $owner->fresh();
@@ -166,7 +166,7 @@ it('refuses every public method of the screen, and any value sent to it', functi
 });
 
 it('writes nothing for a change prepared before the plan lost the module, and the same change goes through with it', function (string $call, Closure $prepare): void {
-    $owner = rolesGateMember('owner');
+    $owner = rolesGateMember('admin');   // the website's owner alone keeps the clean-up list
     rolesGateCustom('Duyệt tin');
     rolesGateModule(true);
     rolesGateModule(true, 'pages');   // the entries permissions belong to a module of the plan too
@@ -268,16 +268,24 @@ it('leads nowhere from the member counts while the plan has no members screen', 
     });
 });
 
-it('says why a role in use stays, without a way to a members screen the plan does not have', function (): void {
+it('says why a role in use stays while the plan has no members screen, and leads only the owner to what can still be done there', function (): void {
     $owner = rolesGateMember('owner');
+    $admin = rolesGateMember('admin');
     rolesGateCustom('Duyệt tin');
     app(Tenancy::class)->enter(1, fn () => User::factory()->create()->assignRole('Duyệt tin'));
     rolesGateModule(true);
 
-    app(Tenancy::class)->enter(1, function () use ($owner): void {
-        $page = Livewire::actingAs($owner->fresh())->test(Index::class)
+    app(Tenancy::class)->enter(1, function () use ($owner, $admin): void {
+        Livewire::actingAs($owner->fresh())->test(Index::class)
             ->call('askDelete', 'Duyệt tin')->assertSet('ask', 'inuse')
-            ->assertSee(__('admin.roles.inuse_title'))->assertSee(__('admin.close'))
+            ->assertSee('Nhóm “Duyệt tin” còn 1 thành viên. Gói hiện tại không gồm Thành viên nên không chuyển họ sang nhóm khác được. Gỡ họ khỏi website hoặc hủy lời mời ở màn Thành viên (mục «Việc dọn dẹp còn làm được»), rồi quay lại xóa nhóm. Trong lúc chờ, nhóm vẫn có hiệu lực với những người này.')
+            ->assertSee(__('admin.roles.inuse_ok'))->assertSeeHtml('wire:click="confirmAsk"')
+            ->call('confirmAsk')->assertRedirect(route('admin.users.index', ['nhom' => ['Duyệt tin']]));
+
+        $page = Livewire::actingAs($admin->fresh())->test(Index::class)
+            ->call('askDelete', 'Duyệt tin')->assertSet('ask', 'inuse')
+            ->assertSee(__('admin.roles.inuse_title'))
+            ->assertSee('Nhóm “Duyệt tin” còn 1 thành viên. Gói hiện tại không gồm Thành viên nên không chuyển họ sang nhóm khác được. Chủ website gỡ được họ hoặc hủy lời mời ở màn Thành viên; xong việc đó mới xóa được nhóm. Trong lúc chờ, nhóm vẫn có hiệu lực với những người này.')->assertSee(__('admin.close'))
             ->assertDontSee(__('admin.roles.inuse_ok'))->assertDontSeeHtml('wire:click="confirmAsk"');
         $page->call('confirmAsk')->assertNoRedirect()->assertSet('ask', '')->assertSet('asking', false);
     });

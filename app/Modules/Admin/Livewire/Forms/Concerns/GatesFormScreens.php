@@ -9,7 +9,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
-use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use Illuminate\Support\Facades\Auth;
@@ -33,7 +33,7 @@ trait GatesFormScreens
     private function lockedView(): ?View
     {
         if (! $this->entitled()) {
-            return view('admin::livewire.forms.builder-plan', ['supportMail' => Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address'))]);
+            return view('admin::livewire.forms.builder-plan', ['supportMail' => app(PlatformBrand::class)->supportEmail()]);
         }
         if (! Gate::allows('viewAny', Form::class)) {
             return view('admin::livewire.forms.builder-noperm', [

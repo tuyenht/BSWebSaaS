@@ -561,8 +561,12 @@ it('counts only the paid words of the website\'s own customer as about to run ou
     'the lot of another customer' => [2, false],
 ]);
 
-it('says that paid words are about to run out wherever a call is refused for it, with nothing sent or charged', function (): void {
-    $message = 'Một phần từ AI mua thêm sắp hết hạn nên chưa dùng được cho lần này — chưa trừ từ AI nào. Thử lại với phần ngắn hơn hoặc mua thêm từ AI.';
+it('says that paid words are about to run out wherever a call is refused for it, with nothing sent or charged', function (bool $billing, string $end): void {
+    $message = 'Một phần từ AI mua thêm sắp hết hạn nên chưa dùng được cho lần này — chưa trừ từ AI nào. Thử lại với phần ngắn hơn hoặc '.$end;
+    if ($billing) {
+        app(Tenancy::class)->enter(1, fn () => grantRole($this->member, 'apw-billing', ['billing.manage']));
+        $this->member = $this->member->fresh() ?? $this->member;
+    }
     apwSeoFake();
     aiWordsPlan(100);
     apwMonth(100);
@@ -586,4 +590,7 @@ it('says that paid words are about to run out wherever a call is refused for it,
     SeoPairAgent::assertNeverPrompted();
     expect(apwLotLeft($lot))->toBe(500)->and(apwCharged())->toBe([])->and(apwHolds())->toBe(0)
         ->and(apwBook())->toBe(['used' => 100, 'from_lots' => 0]);
-});
+})->with([
+    'billing' => [true, 'mua thêm từ AI.'],
+    'no billing' => [false, 'nhờ người quản lý thanh toán của website mua thêm từ AI.'],
+]);

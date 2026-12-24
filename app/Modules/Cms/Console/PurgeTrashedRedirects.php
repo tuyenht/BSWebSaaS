@@ -7,6 +7,7 @@ namespace App\Modules\Cms\Console;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Cms\Models\Redirect;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\SitesFailed;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -19,7 +20,7 @@ use Illuminate\Support\Facades\DB;
  * pick each site's own trash (a CLI has no site context otherwise). Ids are read first and deleted
  * in chunks, each with the site and the trash condition repeated, so a live redirect is never
  * touched. A redirect to another website gets an audit row (actor "system") in the same
- * transaction as its delete.
+ * transaction as its delete. A website whose purge failed keeps its trash for the next run.
  */
 final class PurgeTrashedRedirects extends Command
 {
@@ -36,14 +37,17 @@ final class PurgeTrashedRedirects extends Command
         $cutoff = now()->subDays(Redirect::TRASH_DAYS);
         $purged = 0;
 
-        $tenancy->eachSite(function (int $siteId) use ($cutoff, &$purged): void {
+        $failure = null;
+
+        $purge = function (int $siteId) use ($cutoff): int {
+            $gone = 0;
             $ids = array_map(
                 static fn (mixed $id): int => Cast::int($id),
                 Redirect::onlyTrashed()->where('deleted_at', '<', $cutoff)->orderBy('id')->pluck('id')->all(),
             );
 
             foreach (array_chunk($ids, self::CHUNK) as $chunk) {
-                DB::transaction(function () use ($siteId, $cutoff, $chunk, &$purged): void {
+                $gone += DB::transaction(function () use ($siteId, $cutoff, $chunk): int {
                     // forceDelete() skips the model's scopes, hence the explicit site and trash conditions.
                     $doomed = Redirect::query()->withTrashed()->where('site_id', $siteId)->whereNotNull('deleted_at')
                         ->where('deleted_at', '<', $cutoff)->whereKey($chunk);
@@ -60,12 +64,28 @@ final class PurgeTrashedRedirects extends Command
                             ],
                         ]);
                     }
-                    $purged += Cast::int($doomed->forceDelete());
+
+                    return Cast::int($doomed->forceDelete());
                 });
             }
-        });
+
+            return $gone;
+        };
+
+        try {
+            $tenancy->eachSite($purge, kept: static function (int $gone) use (&$purged): void {
+                $purged += $gone;
+            });
+        } catch (SitesFailed $failure) {
+            // told below, after what was purged
+        }
 
         $this->info("Purged {$purged} redirect(s) left in the trash over ".Redirect::TRASH_DAYS.' day(s).');
+        if ($failure !== null) {
+            $this->error($failure->getMessage());
+
+            return self::FAILURE;
+        }
 
         return self::SUCCESS;
     }

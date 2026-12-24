@@ -106,6 +106,12 @@ Schedule::command('billing:reconcile-counters')->dailyAt('20:25')->timezone('UTC
 // Vietnam, beside the other re-counts.
 Schedule::command('customers:reconcile-site-counts')->dailyAt('20:35')->timezone('UTC')->withoutOverlapping(720);
 
+// Re-count what every platform promotion has given (its uses and the money, against its limits) from the uses
+// on record and report each that differs (one warning per promotion). Nothing is corrected: a person looks
+// first, then runs it with --fix. 20:40 UTC is 03:40 in Vietnam, after the other re-counts; on one server
+// only, whichever takes it first.
+Schedule::command('billing:reconcile-promotions')->dailyAt('20:40')->timezone('UTC')->withoutOverlapping(720)->onOneServer();
+
 // Ask the e-invoice issuer again for every invoice still requested: the after-commit event that asks first
 // can be lost, so the sweep is what makes sure none is forgotten (phase 1's manual issuer answers
 // «requested» and nothing changes until staff type the number from Bkav). The overlap lock lasts 30
@@ -175,15 +181,36 @@ Schedule::command('entries:flush-views')->everyFiveMinutes()->withoutOverlapping
 // Turn each tapped site's Valkey-buffered contact button taps into its daily tallies (contact_click_daily).
 Schedule::command('contact:flush-clicks')->everyFiveMinutes()->withoutOverlapping(30);
 
+// Turn each visited site's Valkey-buffered page views into its daily totals (page_view_daily).
+// In the foreground like the taps' flush. It visits every site with traffic: measure it before that is thousands of sites.
+Schedule::command('page-views:flush')->everyFiveMinutes()->withoutOverlapping(30);
+
 // Retention: contact button tallies are kept 90 days (contact_click_daily).
 Schedule::command('contact:prune-clicks')->daily()->withoutOverlapping(720);
+
+// Retention: a site's daily page views are kept 400 days (page_view_daily).
+Schedule::command('page-views:prune')->daily()->withoutOverlapping(720);
 
 // Retention: visitors' consent records are kept 36 months, then removed with the banner texts no
 // record points at any more (consent_records, consent_notices).
 Schedule::command('consent:prune')->dailyAt('03:45')->timezone('UTC')->withoutOverlapping(720);
 
+// One mail to the platform's staff about the abuse reports of the days before that had no mail of their
+// own (abuse_reports.is_mailed); none when there is nothing to tell. After the morning summary.
+Schedule::command('abuse-reports:digest')
+    ->dailyAt('08:35')
+    ->timezone(Cast::string(config('monitoring.timezone'), 'Asia/Ho_Chi_Minh'))
+    ->withoutOverlapping(720)
+    ->onOneServer();
+
+// Retention: the abuse reports about free-trial websites are kept 12 months (abuse_reports). On one
+// machine a night, should the scheduler ever run on several.
+Schedule::command('abuse-reports:purge')->dailyAt('03:25')->timezone('UTC')->withoutOverlapping(720)->onOneServer();
+
 // Retention: in-app notifications are kept 90 days (site_notifications).
 Schedule::command('notifications:prune')->daily()->withoutOverlapping(720);
+// The same 90 days for the platform console's own notices (platform_notifications).
+Schedule::command('platform-notifications:prune')->daily()->withoutOverlapping(720);
 
 // Retention: revision history keeps the newest cms.revisions.keep per entry and language, and
 // removes older ones past cms.revisions.days (entry_revisions).
@@ -192,6 +219,10 @@ Schedule::command('cms:prune-revisions')->daily()->withoutOverlapping(720);
 // Delete what people who left an editor without closing it left behind, a day old (edit_sessions).
 // 18:33 UTC is 01:33 in Vietnam, a minute only the every-minute tasks share.
 Schedule::command('presence:purge')->dailyAt('18:33')->timezone('UTC')->withoutOverlapping(720);
+
+// Posts AI wrote that nobody changed for seven days, with the texts they were written from
+// (PurgeAiPostDrafts): 01:48 in Vietnam, beside no other daily job.
+Schedule::command('ai:purge-drafts')->dailyAt('18:48')->timezone('UTC')->withoutOverlapping(720);
 
 // Check the platform's shared Google/Facebook sign-in apps with their providers: refused keys hide
 // that sign-in button on every website using the shared app (the password still works); a network
@@ -229,6 +260,10 @@ Schedule::command('mail:prune')->dailyAt('03:35')->timezone('UTC')->withoutOverl
 // The AI usage log is one table per month (UTC), kept 13 months: same pair as the mail log.
 Schedule::command('ai:usage-months')->dailyAt('03:10')->timezone('UTC')->withoutOverlapping(720);
 Schedule::command('ai:usage-prune')->dailyAt('03:40')->timezone('UTC')->withoutOverlapping(720);
+
+// Tokens and one-time codes of outside applications (MCP) go a week after they end; an access token stays
+// while its renewal still works. Never with --revoked: a used renewal's row is how a second use is noticed.
+Schedule::command('passport:purge --expired')->dailyAt('03:20')->timezone('UTC')->withoutOverlapping(720);
 
 // Retention: a request to undo a sign-in email change is kept 7 days after it expired, then removed
 // (email_change_reversals holds email addresses).

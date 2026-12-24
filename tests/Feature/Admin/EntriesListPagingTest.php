@@ -357,7 +357,7 @@ it('lists a large page tree a top page at a time, with the pages below each one'
     });
 
     $count = countQueries(fn () => $this->actingAs($user)->get('http://a.test/admin/content')->assertOk());
-    expect($count)->toBeLessThanOrEqual(26); // +1: the website's Home page ids, read once for the kind SQL (page list on the database path); +1: the admin address limit, read once per site and then served from the shared cache; +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day); +1: the account menu's security reminder (one passkey lookup on this address)
+    expect($count)->toBeLessThanOrEqual(27); // +1: why a draft did not go up on schedule, read once for the page; +1: the website's Home page ids, read once for the kind SQL (page list on the database path); +1: the admin address limit, read once per site and then served from the shared cache; +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day); +1: the account menu's security reminder (one passkey lookup on this address)
 });
 
 it('reads a large posts list on the flat query budget', function (): void {
@@ -368,12 +368,13 @@ it('reads a large posts list on the flat query budget', function (): void {
         pagingSection();
     });
 
+    warmPlatformBrand(); // in production a request of the last minute has filled the shared copy of the platform's name
     foreach (['', '&sort=name', '&sort=creator', '&tab=trash', '&q=abc', '&page=201&per_page=50'] as $query) {
         $count = countQueries(fn () => $this->actingAs($user)->get('http://a.test/admin/content?section=posts'.$query)->assertOk());
         // +1: the top bar's bell reads the unread count (one bounded query on every admin page).
         // +3: the section's categories (the Chuyên mục filter and column), the rows' main categories, and the
         // section's workflow for the role card above the list (until the member dismisses it).
-        expect($count)->toBeLessThanOrEqual(29, "query string {$query}"); // +1: the admin address limit, read once per site and then served from the shared cache; +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day); +1: the account menu's security reminder (one passkey lookup on this address)
+        expect($count)->toBeLessThanOrEqual(30, "query string {$query}"); // +1: why a draft did not go up on schedule, read once for the page; +1: the admin address limit, read once per site and then served from the shared cache; +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day); +1: the account menu's security reminder (one passkey lookup on this address)
     }
 });
 
