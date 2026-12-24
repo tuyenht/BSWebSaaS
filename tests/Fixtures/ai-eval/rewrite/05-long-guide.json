@@ -1,0 +1,32 @@
+{
+    "language": "vi",
+    "brand": "Nội Thất Ví Dụ E",
+    "material": "Đóng tủ bếp theo kích thước, khảo sát tại nhà.",
+    "passages": [
+        {
+            "kind": "text",
+            "text": "Bếp nhỏ vẫn đủ chỗ nấu nướng nếu bố trí đúng. Trước tiên hãy đo chiều dài từng bức tường và ghi lại vị trí ổ điện, ống nước."
+        },
+        {
+            "kind": "text",
+            "text": "Khoảng trống giữa hai dãy tủ nên từ 90 cm để mở cánh thoải mái. Bếp nấu và chậu rửa cách nhau ít nhất 60 cm để có chỗ sơ chế."
+        },
+        {
+            "kind": "text",
+            "text": "Mặt bếp bằng đá dễ lau. Gỗ ấm hơn nhưng phải chống ẩm thường xuyên. Thép không gỉ bền, hợp với bếp nấu nhiều."
+        },
+        {
+            "kind": "text",
+            "text": "Đèn đặt dưới tủ trên giúp soi rõ mặt bếp. Nên dùng ánh sáng trắng trung tính để nhìn đúng màu thực phẩm."
+        }
+    ],
+    "edits": [
+        {
+            "instruction": "headings",
+            "words": 24
+        },
+        {
+            "instruction": "polish"
+        }
+    ]
+}
