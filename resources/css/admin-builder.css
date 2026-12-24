@@ -1844,13 +1844,13 @@ a.pb-pf__i {
 .pb-pf-badge {
     margin-left: 6px;
     min-width: 18px;
-    height: 18px;
+    min-height: 18px;
     padding: 0 5px;
     border-radius: 9px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: 12px;
+    font-size: calc(0.75rem + var(--user-text-boost));
     font-weight: 700;
     line-height: 1;
     color: var(--color-surface);
