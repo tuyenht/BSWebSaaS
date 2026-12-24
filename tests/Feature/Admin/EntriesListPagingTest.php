@@ -368,6 +368,7 @@ it('reads a large posts list on the flat query budget', function (): void {
         pagingSection();
     });
 
+    warmPlatformBrand(); // in production another request has already filled the shared copy of the platform
     foreach (['', '&sort=name', '&sort=creator', '&tab=trash', '&q=abc', '&page=201&per_page=50'] as $query) {
         $count = countQueries(fn () => $this->actingAs($user)->get('http://a.test/admin/content?section=posts'.$query)->assertOk());
         // +1: the top bar's bell reads the unread count (one bounded query on every admin page).

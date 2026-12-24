@@ -187,6 +187,7 @@ it('lists leads on a flat query budget (no N+1 across rows or forms)', function 
         });
     };
     $seed('contact', 5);
+    warmPlatformBrand(); // in production another request has already filled the shared copy of the platform
     // a first visit fills the request-wide lookups (zone, plan, the member's roles) the way a warm worker has them
     $cold = countQueries(fn () => $this->actingAs($viewer)->get('http://a.test/admin/forms')->assertOk());
     $few = countQueries(fn () => $this->actingAs($viewer)->get('http://a.test/admin/forms')->assertOk());
