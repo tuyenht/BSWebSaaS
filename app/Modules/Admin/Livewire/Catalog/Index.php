@@ -526,7 +526,7 @@ final class Index extends Component
      * shows the answer: `ok`, the stored `name`, and on a refusal its plain `error` and whether the
      * field `keep`s open with what was typed (an empty name only says so and puts the old name back).
      *
-     * @return array{ok: bool, keep: bool, name: string, error: string}
+     * @return array{ok: bool, keep: bool, held?: bool, name: string, error: string} held: somebody else has it open, so the focus is not called back
      */
     public function saveName(string $ulid, string $value): array
     {
@@ -539,7 +539,7 @@ final class Index extends Component
         if ($this->refusedAsHeld($product, 'unsaved')) {
             $this->typedUlid = $ulid;
 
-            return ['ok' => false, 'keep' => true, 'name' => $this->nameOf($product), 'error' => $this->toastMsg];
+            return ['ok' => false, 'keep' => true, 'held' => true, 'name' => $this->nameOf($product), 'error' => $this->toastMsg];
         }
         $locale = app(SiteLocale::class)->default();
         $before = $this->nameOf($product);
@@ -571,7 +571,7 @@ final class Index extends Component
      * is `ok`, the stored `slug`, and on a refusal its plain `error` (the field stays open with what
      * was typed).
      *
-     * @return array{ok: bool, keep: bool, slug: string, error: string}
+     * @return array{ok: bool, keep: bool, held?: bool, slug: string, error: string} held: as in saveName()
      */
     public function saveSlug(string $ulid, string $value): array
     {
@@ -585,7 +585,7 @@ final class Index extends Component
             $this->typedUlid = $ulid;
 
             // no address in the answer: the field keeps what was typed
-            return ['ok' => false, 'keep' => true, 'slug' => '', 'error' => $this->toastMsg];
+            return ['ok' => false, 'keep' => true, 'held' => true, 'slug' => '', 'error' => $this->toastMsg];
         }
         $locale = app(SiteLocale::class)->default();
         $value = mb_substr($value, 0, 5000);

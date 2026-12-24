@@ -74,9 +74,9 @@ function cppList(User $viewer): Testable
 }
 
 /** Everything a refused action could have written. */
-function cppStored(): string
+function cppStored(string $on = 'pgsql_admin'): string
 {
-    $admin = DB::connection('pgsql_admin');
+    $admin = DB::connection($on);
 
     return json_encode([
         $admin->table('products')->orderBy('id')->get(['id', 'status', 'deleted_at', 'is_featured', 'is_bestseller'])->all(),
@@ -177,7 +177,7 @@ it('keeps the field, and says nothing was saved, when typed text is refused', fu
         $list = cppList($me);
         app(EditPresence::class)->touch(EditTargetKind::Product, $product->id, $nam);
         $list->call($method, $product->ulid, $typed)
-            ->assertReturned(fn (array $r): bool => $r['ok'] === false && $r['keep'] === true && str_contains($r['error'], 'chưa được lưu'))
+            ->assertReturned(fn (array $r): bool => $r['ok'] === false && $r['keep'] === true && ($r['held'] ?? false) === true && str_contains($r['error'], 'chưa được lưu'))
             ->assertSeeHtml('x-ref="nameInput"')
             ->assertSeeHtml('wire:key="product-'.$product->ulid.'"')
             ->assertDontSeeHtml('list-qe-i');
@@ -198,12 +198,12 @@ it('does not undo a change while somebody else has the product open', function (
         }
         $list->call($method, $product->ulid, ...$args)->assertNotSet('undoOp', null);
         app(EditPresence::class)->touch(EditTargetKind::Product, $product->id, $nam);
-        $before = cppStored();
+        $before = cppStored(DB::getDefaultConnection()); // the writes above are not committed yet
 
         $list->call('undoLast')
             ->assertSet('toastMsg', __('catalog.held_refused', ['why' => 'Anh Nam đang sửa sản phẩm này']))
             ->assertSet('undoOp', null);
-        expect(cppStored())->toBe($before);
+        expect(cppStored(DB::getDefaultConnection()))->toBe($before);
     });
 })->with([
     'restore' => ['restore', []],

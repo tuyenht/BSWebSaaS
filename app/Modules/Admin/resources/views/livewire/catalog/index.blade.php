@@ -276,7 +276,7 @@
                  hidden() { const off = {{ Js::from($hiddenAlways) }}; return (this.mode === 'cols' ? ['cat', 'price', 'stock', 'badge'].filter(k => ! this.$wire.cols.includes(k)) : []).concat(off).join(' '); },
                  rowAt: null,
                  refocus(row) {
-                     // a row that turned held was drawn anew: a focus it had goes to its name
+                     // a row that turned held, or free again, was drawn anew: a focus it had goes to its name
                      if (this.rowAt !== row.dataset.rowUlid || (document.activeElement && document.activeElement !== document.body)) return;
                      ['a.list-name', '[data-guide=row-more]'].map((q) => row.querySelector(q)).find((el) => el && el.getClientRects().length > 0)?.focus();
                  },
@@ -402,6 +402,7 @@
                                     this.$el.addEventListener('list-slug-edit', () => { this.from = '.list-more [aria-haspopup]'; this.slugEditing = true; this.cancel = false; this.slugErr = ''; this.$nextTick(() => { this.$refs.slugInput.focus(); this.$refs.slugInput.select() }) })
                                 },
                                 back() { if (this.byKey) { const ulid = this.ulid, from = this.from; this.$nextTick(() => { const row = document.querySelector('[data-row-ulid=' + JSON.stringify(ulid) + ']'); const shown = (el) => el && el.getClientRects().length > 0; const to = [from, '.list-name', '.list-qe'].map((q) => row?.querySelector(q)).find(shown); to?.focus() }) } this.byKey = false },
+                                stay(r, field) { const key = this.byKey; if (r.held) { this.byKey = false; if (! key) { return } } this.$nextTick(() => field.focus()) },
                                 async saveName() {
                                     if (this.busy) { return }
                                     if (this.cancel || this.value.trim() === this.orig) { this.value = this.orig; this.err = ''; this.editing = false; this.cancel = false; this.back(); return }
@@ -409,7 +410,7 @@
                                     const r = await $wire.saveName(this.ulid, this.value)
                                     this.busy = false
                                     if (r.ok) { this.orig = this.value = r.name; this.err = ''; this.editing = false; this.back(); return }
-                                    if (r.keep) { this.err = r.error; this.$nextTick(() => this.$refs.nameInput.focus()); return }
+                                    if (r.keep) { this.err = r.error; this.stay(r, this.$refs.nameInput); return }
                                     this.value = r.name || this.orig; this.err = ''; this.editing = false; this.back()
                                 },
                                 async saveSlug() {
@@ -419,7 +420,7 @@
                                     const r = await $wire.saveSlug(this.ulid, this.slugValue)
                                     this.busy = false
                                     if (r.ok) { this.slugOrig = this.slugValue = r.slug; this.slugErr = ''; this.slugEditing = false; this.back(); return }
-                                    if (r.keep) { this.slugErr = r.error; if (r.slug) { this.slugValue = r.slug } this.$nextTick(() => this.$refs.slugInput.focus()); return }
+                                    if (r.keep) { this.slugErr = r.error; if (r.slug) { this.slugValue = r.slug } this.stay(r, this.$refs.slugInput); return }
                                     this.slugValue = this.slugOrig; this.slugErr = ''; this.slugEditing = false; this.back()
                                 }
                             }
@@ -454,7 +455,7 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                         $expiredText = $trashed || $product->status !== 'archived' || $product->expires_at === null || $product->expires_at->isFuture()
                             ? null : __('catalog.list_expired', ['date' => app(\App\Modules\Tenancy\Context\SiteTime::class)->forDisplay($product->expires_at)?->format('d/m/Y')]);
                     @endphp
-                    <x-bs-admin::list.row wire:key="{{ $rowKey }}" data-row-ulid="{{ $product->ulid }}" :selected="in_array($product->ulid, $picked, true)" :data-name="$quickEdit ? $name : null" :data-slug="$quickEdit ? ($slugLeaf ?? '') : null" x-data="{{ $rowX }}" :x-init="$held !== null ? '$nextTick(() => refocus($el))' : null">
+                    <x-bs-admin::list.row wire:key="{{ $rowKey }}" data-row-ulid="{{ $product->ulid }}" :selected="in_array($product->ulid, $picked, true)" :data-name="$quickEdit ? $name : null" :data-slug="$quickEdit ? ($slugLeaf ?? '') : null" x-data="{{ $rowX }}" :x-init="$canManage && ! $trashed ? '$nextTick(() => refocus($el))' : null">
                         @if ($canManage)
                             <x-bs-admin::list.cell col="chk">
                                 <x-bs-admin::list.check :checked="in_array($product->ulid, $picked, true)" :label="__('catalog.bulk_sel_named', ['name' => $name])" wire:click="toggleSelect(['{{ $product->ulid }}'])" data-guide="row-check" />
