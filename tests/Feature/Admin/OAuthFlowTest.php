@@ -118,7 +118,7 @@ it('sets a browser-bound nonce cookie when starting social login', function (): 
 it('completes oauth finish when the browser nonce matches the login token', function (): void {
     $user = User::factory()->create();
     $nonce = 'the-initiating-browser-nonce';
-    Cache::put('oauth-login:tok-ok', ['uid' => $user->getKey(), 'nonce' => hash('sha256', $nonce), 'trusted' => true], 120);
+    Cache::put('oauth-login:tok-ok', ['uid' => $user->getKey(), 'account' => $user->signInFingerprint(), 'nonce' => hash('sha256', $nonce), 'trusted' => true], 120);
 
     $this->withCookie('oauth_login_nonce', $nonce)
         ->get('http://a.test/admin/oauth/finish?token=tok-ok')
@@ -132,8 +132,8 @@ it('asks a login token that does not vouch for the mailbox for the emailed code'
     Notification::fake();
     $user = User::factory()->create();
     $nonce = 'the-initiating-browser-nonce';
-    // e.g. a token written before this rule: no 'trusted' flag at all means no shortcut.
-    Cache::put('oauth-login:tok-plain', ['uid' => $user->getKey(), 'nonce' => hash('sha256', $nonce), 'provider' => 'facebook'], 120);
+    // no 'trusted' flag at all means no shortcut
+    Cache::put('oauth-login:tok-plain', ['uid' => $user->getKey(), 'account' => $user->signInFingerprint(), 'nonce' => hash('sha256', $nonce), 'provider' => 'facebook'], 120);
 
     $this->withCookie('oauth_login_nonce', $nonce)
         ->get('http://a.test/admin/oauth/finish?token=tok-plain')
@@ -150,7 +150,7 @@ it('signs no platform staff in on a website\'s host, answering as for any failed
     app(PlatformAccess::class)->forgetMemo();
     app(TeamContext::class)->forget();
     $nonce = 'the-initiating-browser-nonce';
-    Cache::put('oauth-login:tok-staff', ['uid' => $user->getKey(), 'nonce' => hash('sha256', $nonce), 'provider' => 'google', 'trusted' => true], 120);
+    Cache::put('oauth-login:tok-staff', ['uid' => $user->getKey(), 'account' => $user->signInFingerprint(), 'nonce' => hash('sha256', $nonce), 'provider' => 'google', 'trusted' => true], 120);
 
     $this->withCookie('oauth_login_nonce', $nonce)
         ->get('http://a.test/admin/oauth/finish?token=tok-staff')
@@ -168,7 +168,7 @@ it('signs no platform staff in on a website\'s host, answering as for any failed
 
 it('refuses oauth finish when the browser presents no nonce cookie', function (): void {
     $user = User::factory()->create();
-    Cache::put('oauth-login:tok-nocookie', ['uid' => $user->getKey(), 'nonce' => hash('sha256', 'real-nonce')], 120);
+    Cache::put('oauth-login:tok-nocookie', ['uid' => $user->getKey(), 'account' => $user->signInFingerprint(), 'nonce' => hash('sha256', 'real-nonce')], 120);
 
     // A replayed token in a browser that never began the flow — no nonce cookie.
     $this->get('http://a.test/admin/oauth/finish?token=tok-nocookie')
@@ -179,7 +179,7 @@ it('refuses oauth finish when the browser presents no nonce cookie', function ()
 
 it('refuses oauth finish when the browser nonce does not match the token', function (): void {
     $user = User::factory()->create();
-    Cache::put('oauth-login:tok-wrong', ['uid' => $user->getKey(), 'nonce' => hash('sha256', 'real-nonce')], 120);
+    Cache::put('oauth-login:tok-wrong', ['uid' => $user->getKey(), 'account' => $user->signInFingerprint(), 'nonce' => hash('sha256', 'real-nonce')], 120);
 
     $this->withCookie('oauth_login_nonce', 'a-different-nonce')
         ->get('http://a.test/admin/oauth/finish?token=tok-wrong')
@@ -264,8 +264,8 @@ it('connects the sender only if the person still manages settings when the provi
         'openidconnect.googleapis.com/*' => Http::response(['sub' => '42', 'email' => 'box@example.com']),
     ]);
 
-    $location = (string) $this->actingAs($manager)->get('http://a.test/admin/oauth/google/start?purpose=email')->headers->get('Location');
-    parse_str((string) parse_url($location, PHP_URL_QUERY), $query);
+    $start = $this->actingAs($manager)->get('http://a.test/admin/oauth/google/start?purpose=email');
+    parse_str((string) parse_url((string) $start->headers->get('Location'), PHP_URL_QUERY), $query);
 
     if (! $keepsRight) {
         app(Tenancy::class)->enter(1, fn () => $manager->roles()->detach());
@@ -273,8 +273,14 @@ it('connects the sender only if the person still manages settings when the provi
         app(TeamContext::class)->forget();
     }
 
-    $this->get('http://a.test/oauth/callback?code=the-code&state='.$query['state'])
-        ->assertRedirectContains('/admin/settings/email');
+    $back = $this->get('http://a.test/oauth/callback?code=the-code&state='.$query['state']);
+    if ($keepsRight) {
+        // nothing is stored on the callback's host: the website's own host finishes
+        expect(siteEmailConfig(1)['method'] ?? null)->toBe('smtp_password');
+        $back = $this->withCookie('oauth_login_nonce', (string) $start->getCookie('oauth_login_nonce')?->getValue())
+            ->get((string) $back->headers->get('Location'));
+    }
+    $back->assertRedirectContains('/admin/settings/email');
 
     $email = siteEmailConfig(1);
     expect($email['method'] ?? null)->toBe($keepsRight ? 'oauth2' : 'smtp_password')

@@ -38,8 +38,10 @@ final class NotificationLink
             // The one kind also tells of two-step sign-in turned ON ('enabled') and of the app moved to a
             // new phone ('moved', it stays on), and of a passkey added or removed: nothing to turn back
             // on there, so they lead to the reader's own account security, on the plane they read it on.
+            // A linked sign-in account ('social_linked') leads to the linked accounts, where it is unlinked.
             'security.two_factor_disabled' => match ($data['sentence'] ?? null) {
                 'enabled', 'moved', 'passkey_added', 'passkey_removed' => self::to(route(AdminPlane::prefix().'.account', ['tab' => 'security'], false), 'security'),
+                'social_linked' => self::to(route(AdminPlane::prefix().'.account', ['tab' => 'linked'], false), 'linked'),
                 default => self::to(route('admin.settings.security', absolute: false), 'two_factor'),
             },
             'security.new_device_login' => self::to(route('admin.settings.security', absolute: false), 'devices'),

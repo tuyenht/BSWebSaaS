@@ -703,7 +703,29 @@ it('never takes a move to an end of the line for a send-for-review move: a membe
     });
 });
 
-it('needs the publish right to take a scheduled or waiting post into a section with an approval workflow, and not into one without', function (): void {
+it('needs the publish right to take a waiting post into a section with an approval workflow, and not into one without', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $news = mtsCategory('su-kien', mtsSection('tin-tuc'));
+        $jobs = mtsCategory('ky-thuat', mtsSection('tuyen-dung', order: 2));
+        $projects = mtsSection('du-an', order: 3);
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'tuyen-dung', active: true);
+        $publisher = mtsPublisher();
+        $writer = mtsMember('entries.view', 'entries.edit.any', 'entries.submit');
+        $waiting = mtsPost([$news], $publisher);
+        $waiting->forceFill(['status' => 'pending'])->save();
+        $move = app(MoveEntryToSection::class);
+
+        $before = mtsState($waiting);
+        expect($move->refusalFor($waiting, $writer))->toBeNull()
+            ->and($move->openSections($waiting, $writer, 'vi'))->toBe(['tin-tuc', 'du-an'])
+            ->and(fn () => mtsMove($waiting, 'tuyen-dung', $jobs, $writer))->toThrow(AuthorizationException::class, __('entries.move.err_forbidden'))
+            ->and(mtsState($waiting))->toBe($before)
+            ->and($move->openSections($waiting, $publisher, 'vi'))->toBe(['tin-tuc', 'tuyen-dung', 'du-an'])
+            ->and(mtsMove($waiting, 'du-an', $projects, $writer)->categoryId)->toBe($projects->id);
+    });
+});
+
+it('keeps a scheduled post in its section for a member who may not publish it, whatever the section it would go to', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $news = mtsCategory('su-kien', mtsSection('tin-tuc'));
         $jobs = mtsCategory('ky-thuat', mtsSection('tuyen-dung', order: 2));
@@ -713,19 +735,16 @@ it('needs the publish right to take a scheduled or waiting post into a section w
         $writer = mtsMember('entries.view', 'entries.edit.any', 'entries.submit');
         $scheduled = mtsPost([$news], $publisher);
         $scheduled->forceFill(['status' => 'scheduled', 'published_at' => now()->addDay()])->save();
-        $waiting = mtsPost([$news], $publisher);
-        $waiting->forceFill(['status' => 'pending'])->save();
         $move = app(MoveEntryToSection::class);
 
-        foreach ([$scheduled, $waiting] as $post) {
-            $before = mtsState($post);
-            expect($move->refusalFor($post, $writer))->toBeNull()
-                ->and($move->openSections($post, $writer, 'vi'))->toBe(['tin-tuc', 'du-an'])
-                ->and(fn () => mtsMove($post, 'tuyen-dung', $jobs, $writer))->toThrow(AuthorizationException::class, __('entries.move.err_forbidden'))
-                ->and(mtsState($post))->toBe($before)
-                ->and($move->openSections($post, $publisher, 'vi'))->toBe(['tin-tuc', 'tuyen-dung', 'du-an'])
-                ->and(mtsMove($post, 'du-an', $projects, $writer)->categoryId)->toBe($projects->id);
-        }
+        $before = mtsState($scheduled);
+        expect($move->refusalFor($scheduled, $writer))->toBe('scheduled_later')
+            ->and(mtsRefusal(fn () => mtsMove($scheduled, 'tuyen-dung', $jobs, $writer)))->toBe('scheduled_later')
+            ->and(mtsRefusal(fn () => mtsMove($scheduled, 'du-an', $projects, $writer)))->toBe('scheduled_later')
+            ->and(mtsState($scheduled))->toBe($before)
+            ->and($move->openSections($scheduled, $publisher, 'vi'))->toBe(['tin-tuc', 'tuyen-dung', 'du-an'])
+            ->and(mtsMove($scheduled, 'du-an', $projects, $publisher)->categoryId)->toBe($projects->id)
+            ->and($scheduled->fresh()?->status)->toBe('scheduled');
     });
 });
 

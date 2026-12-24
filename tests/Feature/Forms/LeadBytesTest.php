@@ -75,7 +75,7 @@ function lbSubmit(Form $form, string $name = 'Trần Văn Bình', bool $spam = f
 
 function lbFile(FormSubmission $lead, int $pad = 500, string $name = 'ho-so.pdf'): ?FormSubmissionFile
 {
-    return lbIn(fn (): ?FormSubmissionFile => app(StoreLeadFile::class)->handle($lead, 'cv', 'cv', UploadedFile::fake()->createWithContent($name, "%PDF-1.4\n".str_repeat('x', $pad))), $lead->site_id);
+    return lbIn(fn (): ?FormSubmissionFile => app(StoreLeadFile::class)->handle($lead, 'cv', 'cv', UploadedFile::fake()->createWithContent($name, "%PDF-1.4\n".str_repeat('x', $pad)), 3), $lead->site_id);
 }
 
 /** The reads of what rows are about to leave, while $work runs. */
@@ -125,6 +125,20 @@ it('counts a kept file at its size, a refused one at nothing, and takes it off w
     $this->artisan('forms:sweep-files')->assertSuccessful();
     expect(lbTotal())->toBe(0)
         ->and(lbTrue())->toBe(0);
+});
+
+it('counts a CV past its keeping period until the sweep deletes it, and takes it off once', function (): void {
+    $lead = lbSubmit(lbForm());
+    $text = lbTotal();
+    $file = lbFile($lead);
+    lbFile($lead, 900); // still within its period
+    lbIn(fn (): bool => FormSubmissionFile::query()->findOrFail($file?->id)->update(['delete_after' => now()->subMinute()]));
+    expect(lbTotal())->toBe($text + 509 + 909)->toBe(lbTrue());
+
+    $this->artisan('forms:sweep-files')->assertSuccessful();
+    expect(lbTotal())->toBe($text + 909)->toBe(lbTrue());
+    $this->artisan('forms:sweep-files')->assertSuccessful();
+    expect(lbTotal())->toBe($text + 909);
 });
 
 it('takes off a deleted form\'s leads, in the request or in batches, one read each', function (): void {
@@ -218,7 +232,7 @@ it('adds nothing for a file whose savepoint rolled back, and never moves another
     lbIn(function () use ($lead): void {
         try {
             DB::transaction(function () use ($lead): void {
-                app(StoreLeadFile::class)->handle($lead, 'cv', 'cv', UploadedFile::fake()->createWithContent('a.pdf', "%PDF-1.4\nxxx"));
+                app(StoreLeadFile::class)->handle($lead, 'cv', 'cv', UploadedFile::fake()->createWithContent('a.pdf', "%PDF-1.4\nxxx"), 3);
                 throw new RuntimeException('this file fails');
             });
         } catch (RuntimeException) {

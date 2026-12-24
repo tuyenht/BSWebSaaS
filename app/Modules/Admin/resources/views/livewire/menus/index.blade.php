@@ -21,7 +21,7 @@
         'delOk', 'menuDeleted', 'removeKidsTitle', 'removeKidsBody', 'removeKidsOk', 'langsToast', 'areaNone', 'areaMain', 'areaSame', 'areasSet', 'areaSaved', 'areaMainMenu', 'codeCopied',
         'checkOk', 'checkTips', 'checkBad', 'checkAndTips', 'trashKids', 'trashDays', 'restoreNeedsSave', 'restored',
         'iconHits', 'iconTipDone', 'descTaken', 'areaTip', 'codeTip', 'goneTitle', 'goneBody', 'goneKids', 'goneOk', 'goneRemoved',
-        'blockDraft', 'blocksTitle', 'blocksBody',
+        'blockDraft', 'blocksTitle', 'blocksBody', 'deepAskTitle', 'deepAskBody', 'deepAskOk',
     ])->mapWithKeys(fn (string $k): array => [$k => $u($k)])->all();
     // support staff signed in for a member: every change says why instead of happening (the server refuses it too)
     $supWhy = __('menus.reason_support_session');
@@ -38,10 +38,11 @@
         'state' => ['unpublished' => $u('state_unpublished'), 'trashed' => $u('state_trashed'), 'gone' => $u('state_gone')],
         'badges' => ['new' => $u('badge_new'), 'hot' => $u('badge_hot'), 'sale' => $u('badge_sale'), 'soon' => $u('badge_soon')],
         'no' => ['gone' => __('admin.tree.gone')],
+        'delUsed' => $u('del_used'), 'delLast' => $u('del_last'),
         'iconAuto' => $u('icon_auto'), 'iconPick' => $u('icon_pick'), 'iconOff' => $u('icon_off'), 'iconOffTip' => $u('icon_off_tip'),
         'iconChange' => $u('icon_change'), 'iconChangeTip' => $u('icon_change_tip'), 'iconAutoTip' => $u('icon_auto_tip'),
     ];
-    $config = ['initial' => $initial, 'main' => $main, 'icons' => $icons, 'kinds' => $kinds, 'texts' => $texts, 'edit' => $edit, 'support' => $support, 'blocks' => $blocks];
+    $config = ['initial' => $initial, 'main' => $main, 'icons' => $icons, 'kinds' => $kinds, 'texts' => $texts, 'edit' => $edit, 'support' => $support, 'blocks' => $blocks, 'zone' => $zone];
     // The line a locked part of the screen carries during a support session.
     $supNote = 'flex items-start gap-1.5 text-caption leading-normal text-text-muted';
 
@@ -49,6 +50,8 @@
     $head = 'hit-area -mx-4 -my-3 flex min-w-0 flex-1 items-center gap-2 px-4 py-3 text-left';
     $title = 'min-w-0 text-body font-semibold leading-snug text-text-strong [overflow-wrap:anywhere]';
     $chipHide = '@max-[32.5rem]:hidden';
+    // The same on a narrow screen, with the words still read out.
+    $chipSr = '@max-[32.5rem]:sr-only';
     // Each area's icon as its theme declares it (MenuAreas), drawn by the area's row.
     $areaIcons = array_values(array_unique(array_column(\App\Modules\Theme\Theming\MenuAreas::all(), 'icon')));
 @endphp
@@ -256,8 +259,8 @@
                                                     <x-bs-admin::list.menu-item icon="ri-edit" x-on:click="startRename(m)">{{ $u('rename') }}</x-bs-admin::list.menu-item>
                                                     <x-bs-admin::list.menu-item icon="ri-file-copy" x-on:click="dupMenu(m)">{{ $u('dup_menu') }}</x-bs-admin::list.menu-item>
                                                     <x-bs-admin::list.menu-sep />
-                                                    <x-bs-admin::list.menu-item icon="ri-delete-bin" danger x-on:click="m.use.length || delMenu(m)" x-bind:aria-disabled="m.use.length ? 'true' : null">{{ $u('del_menu') }}</x-bs-admin::list.menu-item>
-                                                    <span class="list-mwhy" x-show="m.use.length" x-text="{{ $j($u('del_used')) }}.replace(':name', m.name).replace(':where', m.use.join(', '))"></span>
+                                                    <x-bs-admin::list.menu-item icon="ri-delete-bin" danger x-on:click="m.delWhy || delMenu(m)" x-bind:aria-disabled="m.delWhy ? 'true' : null" x-bind:aria-describedby="m.delWhy ? 'menu-del-why-' + m.key : null">{{ $u('del_menu') }}</x-bs-admin::list.menu-item>
+                                                    <span class="list-mwhy" x-bind:id="'menu-del-why-' + m.key" x-show="m.delWhy"><x-bs-admin::icon name="ri-lock-2" class="me-1 inline size-3.5 align-[-0.15em]" /><span x-text="m.delWhy"></span></span>
                                                 </x-slot:menu>
                                             </x-bs-admin::list.actions>
                                         </span>
@@ -267,8 +270,8 @@
                                         <span class="hidden items-center gap-2 @min-[53.8125rem]:flex" x-on:click.stop>
                                             <x-bs-admin::button size="sm" variant="ghost" color="primary" icon x-on:click="startRename(m)" title="{{ $u('rename_tip') }}" aria-label="{{ $u('rename_tip') }}"><x-bs-admin::icon name="ri-edit" class="size-4" /></x-bs-admin::button>
                                             <x-bs-admin::button size="sm" variant="ghost" color="primary" icon x-on:click="dupMenu(m)" x-bind:title="{{ $j($u('dup_tip')) }}.replace(':name', m.name)" x-bind:aria-label="{{ $j($u('dup_tip')) }}.replace(':name', m.name)"><x-bs-admin::icon name="ri-file-copy" class="size-4" /></x-bs-admin::button>
-                                            <x-bs-admin::button size="sm" variant="ghost" color="danger" icon x-on:click="delMenu(m)" x-bind:disabled="m.use.length > 0"
-                                                x-bind:title="m.use.length ? {{ $j($u('del_used')) }}.replace(':name', m.name).replace(':where', m.use.join(', ')) : {{ $j($u('del_tip')) }}.replace(':name', m.name)" x-bind:aria-label="{{ $j($u('del_tip')) }}.replace(':name', m.name)"><x-bs-admin::icon name="ri-delete-bin" class="size-4" /></x-bs-admin::button>
+                                            <x-bs-admin::button size="sm" variant="ghost" color="danger" icon x-on:click="delMenu(m)" x-bind:disabled="!!m.delWhy"
+                                                x-bind:title="m.delWhy || {{ $j($u('del_tip')) }}.replace(':name', m.name)" x-bind:aria-label="m.delWhy || {{ $j($u('del_tip')) }}.replace(':name', m.name)"><x-bs-admin::icon name="ri-delete-bin" class="size-4" /></x-bs-admin::button>
                                         </span>
                                     </div>
                                     <template x-if="renaming === m.key">
@@ -318,7 +321,7 @@
                                         </template>
                                         <label>
                                             <span class="sr-only" x-text="a.label"></span>
-                                            <select class="field w-full rounded border border-border-input bg-surface px-3 text-text-strong disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-text-muted" :title="a.help" x-on:change="setArea(a, @js($main), $event.target.value)">
+                                            <select class="field w-full rounded border border-border-input bg-surface px-3 text-text-strong disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-text-muted" :title="a.help" x-on:change="setArea(a, @js($main), $event.target.value, $event.target)">
                                                 <template x-for="o in areaOptions(a, @js($main))" :key="o.v"><option :value="o.v" x-text="o.l" :selected="o.v === areaValue(a, @js($main))"></option></template>
                                             </select>
                                         </label>
@@ -332,7 +335,7 @@
                                                         </span>
                                                         <label>
                                                             <span class="sr-only" x-text="a.label + ' — ' + l.name"></span>
-                                                            <select class="field w-full rounded border border-border-input bg-surface px-3 text-text-strong disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-text-muted" x-on:change="setArea(a, l.code, $event.target.value)">
+                                                            <select class="field w-full rounded border border-border-input bg-surface px-3 text-text-strong disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-text-muted" x-on:change="setArea(a, l.code, $event.target.value, $event.target)">
                                                                 <template x-for="o in areaOptions(a, l.code)" :key="o.v"><option :value="o.v" x-text="o.l" :selected="o.v === areaValue(a, l.code)"></option></template>
                                                             </select>
                                                         </label>
@@ -504,14 +507,16 @@
                                         </span></template>
                                     </span>
                                     <x-bs-admin::tree.name x-on:click="pick(r.k)" x-bind:aria-expanded="sel === r.k" title="{{ $u('edit_tip') }}"
-                                        x-bind:class="r.it.options.hidden ? '!font-normal !text-text-muted line-through' : (r.lv === 1 ? '' : '!font-normal !text-text')" x-text="r.name"></x-bs-admin::tree.name>
+                                        x-bind:class="r.it.options.hidden ? '!font-normal !text-text-muted line-through' : r.underHidden ? '!font-normal !text-text-muted' : (r.lv === 1 ? '' : '!font-normal !text-text')" x-text="r.name"></x-bs-admin::tree.name>
                                     </span>
                                     <span class="flex min-w-0 flex-wrap items-center gap-1.5 self-center">
                                         <span x-show="filtering && r.it.parent" class="text-caption text-text-muted [overflow-wrap:anywhere]" x-text="r.it.parent ? '← ' + name(item(r.it.parent)) : ''"></span>
                                         <x-bs-admin::badge soft pill color="warning" x-show="r.unsaved" title="{{ $u('unsaved_tip') }}"><span class="size-1.5 rounded-full bg-current"></span><span class="{{ $chipHide }}">{{ $u('unsaved') }}</span></x-bs-admin::badge>
                                         <x-bs-admin::badge soft pill color="secondary" x-show="r.it.options.hidden" title="{{ $u('hidden_tip') }}"><x-bs-admin::icon name="ri-eye-off" class="size-3.5" /><span class="{{ $chipHide }}">{{ $u('hidden') }}</span></x-bs-admin::badge>
+                                        <x-bs-admin::badge soft pill color="secondary" x-show="r.underHidden" title="{{ $u('hidden_parent_tip') }}"><x-bs-admin::icon name="ri-eye-off" class="size-3.5" /><span class="{{ $chipSr }}">{{ $u('hidden_parent') }}</span></x-bs-admin::badge>
                                         <x-bs-admin::badge soft pill color="primary" x-show="r.it.options.cta" title="{{ $u('cta_tip') }}"><x-bs-admin::icon name="ri-cursor" class="size-3.5" /><span class="{{ $chipHide }}">{{ $u('cta') }}</span></x-bs-admin::badge>
-                                        <x-bs-admin::badge pill color="danger" x-show="r.it.options.badge"><span x-text="badgeText(r.it)"></span></x-bs-admin::badge>
+                                        <x-bs-admin::badge pill color="danger" x-show="badgeLive(r.it)"><span x-text="badgeText(r.it)"></span></x-bs-admin::badge>
+                                        <x-bs-admin::badge soft pill color="secondary" x-show="badgeExpired(r.it)" title="{{ $u('badge_expired_tip') }}"><x-bs-admin::icon name="ri-time" class="size-3.5" /><span class="{{ $chipSr }}">{{ $u('badge_expired') }}</span></x-bs-admin::badge>
                                         <x-bs-admin::badge soft pill color="danger" x-show="r.deep" x-bind:title="{{ $j($u('deep_tip')) }}.replace(':n', maxDepth)"><x-bs-admin::icon name="ri-node-tree" class="size-3.5" /><span class="{{ $chipHide }}">{{ $u('deep') }}</span></x-bs-admin::badge>
                                         <x-bs-admin::badge soft pill color="primary" x-show="r.it.options.mega" x-bind:title="megaKind(r.it) === 'block' ? {{ $j($u('mega_block_tip')) }} : {{ $j($u('mega_tip')) }}"><x-bs-admin::icon name="ri-layout-grid" class="size-3.5" /><span class="{{ $chipHide }}" x-text="!r.it.options.mega ? '' : (megaKind(r.it) === 'block' ? {{ $j($u('mega_block_chip')) }} : {{ $j($u('mega_n')) }}.replace(':n', r.it.options.mega.columns))"></span></x-bs-admin::badge>
                                         <x-bs-admin::badge soft pill color="secondary" x-show="desc(r.it)" x-bind:title="desc(r.it)"><x-bs-admin::icon name="ri-text" class="size-3.5" /><span class="{{ $chipHide }}">{{ $u('has_desc') }}</span></x-bs-admin::badge>
@@ -691,7 +696,7 @@
                                                 <template x-if="r.it.options.badge">
                                                     <span class="flex min-w-0 flex-[1_1_260px] flex-wrap items-center gap-2.5">
                                                         <label><span class="sr-only">{{ $u('f_badge_until') }}</span>
-                                                            <input type="date" class="field w-full rounded border border-border-input bg-surface px-3 text-text-strong disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-text-muted w-auto" title="{{ $u('f_badge_until') }}" :value="r.it.options.badge.until || ''" x-on:change="setBadgeUntil(r.k, $event.target.value)" /></label>
+                                                            <input type="date" class="field w-full rounded border border-border-input bg-surface px-3 text-text-strong disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-text-muted w-auto" title="{{ $u('f_badge_until') }}" :value="badgeDay(r.it)" x-on:change="setBadgeUntil(r.k, $event.target.value)" /></label>
                                                         <span class="min-w-0 flex-[1_1_180px] text-caption leading-normal text-text-muted" x-text="r.it.options.badge.until ? @js($u('badge_until_on')) : @js($u('badge_until_off'))"></span>
                                                     </span>
                                                 </template>
@@ -753,7 +758,7 @@
                                                 :aria-expanded="hasKids(it.key) || (it.options.mega && megaKind(it) === 'block') ? pvOpen === it.key : null" x-on:click="pvOpen = pvOpen === it.key ? null : it.key">
                                             <template x-if="ico(it)"><svg class="size-4" aria-hidden="true"><use :href="'#mn-ic-' + ico(it)"></use></svg></template>
                                             <span x-text="name(it)"></span>
-                                            <span x-show="it.options.badge" class="rounded-full bg-danger px-1.5 text-caption font-bold text-on-primary" x-text="badgeText(it)"></span>
+                                            <span x-show="badgeLive(it)" class="rounded-full bg-danger px-1.5 text-caption font-bold text-on-primary" x-text="badgeText(it)"></span>
                                             <span x-show="pvKids(it.key).length || megaKind(it) === 'block'"><x-bs-admin::icon name="ri-arrow-down-s" class="size-4" /></span>
                                         </button>
                                         <template x-if="pvOpen === it.key && it.options.mega && megaKind(it) === 'block'">

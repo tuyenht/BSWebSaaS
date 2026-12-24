@@ -942,13 +942,15 @@ export function builder(cfg) {
         // «Lưu & thu nhỏ» / «Lưu & thoát»: the save the editor's leave dialog runs; closes once nothing
         // is left to save and no field is in error, else stays with the focus on the field to fix.
         async saveShrink() {
-            if (this.busy) {
+            const save = this.$refs.live?.dataset.pbSave ?? 'save';
+            // '': content locked for this member, no save to run
+            if (this.busy || save === '') {
                 return;
             }
             this.busy = true;
             let sent = true;
             try {
-                await this.$wire[this.$refs.live?.dataset.pbSave || 'save']();
+                await this.$wire[save]();
             } catch {
                 sent = false;
             }

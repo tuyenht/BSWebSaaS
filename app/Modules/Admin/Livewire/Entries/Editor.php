@@ -56,6 +56,7 @@ use App\Modules\Cms\Exceptions\PageMoveRejectedException;
 use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\SchedulePastException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Exceptions\TaxonomyChangeRejectedException;
 use App\Modules\Cms\Exceptions\WorkflowGovernedException;
 use App\Modules\Cms\Models\ContentBlock;
@@ -78,12 +79,15 @@ use App\Modules\Cms\Support\EntryCap;
 use App\Modules\Cms\Support\EntryCategoryWriter;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryCoverWords;
+use App\Modules\Cms\Support\EntryShareImage;
 use App\Modules\Cms\Support\EntryTags;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\HomePages;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\PageCap;
 use App\Modules\Cms\Support\PageRules;
+use App\Modules\Cms\Support\ScheduledSubPages;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Taxonomy\TaxonomyRules;
 use App\Modules\Cms\Validation\DisplayDateNotAfterToday;
 use App\Modules\Cms\Validation\EntryContentRules;
@@ -809,7 +813,7 @@ final class Editor extends Component
         }
 
         $this->loadCover($entry->cover_media_id);
-        $this->loadShare($this->sharedShareId($entry, $translation));
+        $shareStored = $this->openShare($entry, $translation);
         if ($this->type === 'post') {
             $this->templateKey = TemplateCatalog::variant($entry->template_override) ?? '';
             $this->displayDate = $this->storedDisplayDate = DisplayDate::of($entry->meta);
@@ -835,7 +839,7 @@ final class Editor extends Component
         $change = $this->pendingChange($entry);
         $this->changeSeen = null;
         $liveCategories = $this->categoryIds;
-        if ($change !== null && ($primary = $this->openPendingChange($change)) !== null && $primary !== $category?->id) {
+        if ($change !== null && ($primary = $this->openPendingChange($entry, $change)) !== null && $primary !== $category?->id) {
             $category = $filed?->firstWhere('id', $primary) ?? Taxonomy::query()->find($primary);
         }
         $this->address = $this->previewAddress($entry, $category);
@@ -845,7 +849,7 @@ final class Editor extends Component
         // carries when it was last saved.
         $this->savedAt = self::iso($translation?->updated_at);
         // what visitors see, also while the form edits a pending change: the overwrite check compares the website
-        $this->storedPrint = self::printOf($translation, $this->coverPrint($entry->cover_media_id, $entry->meta), $entry->meta, $liveCategories, $entry->template_override, $entry->page_kind);
+        $this->storedPrint = self::printOf($translation, $this->coverPrint($entry->cover_media_id, $entry->meta), $entry->meta, $liveCategories, $entry->template_override, $entry->page_kind, $shareStored);
         $this->loadedAt = self::iso(CarbonImmutable::now());
         $this->mayPublish = $this->user()->can('publish', $entry);
         $this->frameRights($entry);
@@ -1818,6 +1822,7 @@ final class Editor extends Component
         $this->aiBar = $this->readAiBar(fn (): bool => $this->user()->can('update', $entry), $this->langBar, $entry);
         // the month's words read for the bar serve the Google card too (readSeoAi); none read, it keeps its own
         $this->seoAiLeft = $this->aiBar['left'] ?? $this->seoAiLeft;
+        $this->seoAiQuotaTip = $this->aiBar['quotaTip'] ?? $this->seoAiQuotaTip;
     }
 
     /**
@@ -2327,6 +2332,12 @@ final class Editor extends Component
     public function save(): void
     {
         $to = $this->statusChoice();
+        $closed = $this->sectionClosed();
+        if ($closed !== null) {
+            $this->saveClosed($closed, $to);
+
+            return;
+        }
         if ($to === EntryStatus::Scheduled->value && $this->status === EntryStatus::Published->value && $this->textChanges() > 0) {
             // edited after «Hẹn giờ đăng» was picked: the save would put the edits on the website and then take it
             // off until the time; the pick is dropped, so the next save updates the website as it is
@@ -2389,6 +2400,41 @@ final class Editor extends Component
         $this->dispatch('bs-toast', text: $this->status === 'draft'
             ? __('entries.ed.toast_draft', ['time' => $time])
             : __('entries.ed.toast_kept', ['status' => $this->statusPill()['label']]));
+    }
+
+    /** Why nothing written in this form can be saved (SectionWrites: the plan does not give the post's section), or null. */
+    private function sectionClosed(): ?string
+    {
+        $sections = app(SectionWrites::class);
+
+        return $this->ulid === null || $this->type !== 'post' || ! $sections->limits() ? null : $sections->refusal($this->resolveOrFail($this->ulid));
+    }
+
+    /**
+     * A save in a section the plan does not give: the post still leaves the website or its schedule, and its end
+     * time still changes, without the text being written. What is typed stays in the form, and $why says it is
+     * not saved.
+     */
+    private function saveClosed(string $why, ?string $to): void
+    {
+        $entry = $this->resolveOrFail(Cast::string($this->ulid));
+        $this->authorize('update', $entry);
+        $this->resetErrorBag();
+        $off = in_array($to, [EntryStatus::Draft->value, EntryStatus::Archived->value], true);
+        $timed = $this->expiresAt !== $this->expiresLoaded;
+        if ($off || ($timed && $to === null)) {
+            $waits = false;
+            if (! $this->applyExpiry($entry, false, $waits, $to) || ($off && ! $this->moveStatus($entry, (string) $to))
+                || ($waits && ! $this->applyExpiry($entry->refresh()))) {
+                return;
+            }
+            $this->dispatch('bs-toast', text: Cast::string($off ? __('entries.status_changed') : ($this->expiryPanel()['hint'] ?? '')));
+            if ($this->textChanges() === 0) {
+                return;
+            }
+        }
+        $this->saveFailed = true;
+        $this->addError('workflow', $why);
     }
 
     /** "Đăng" / "Cập nhật" (live content) / "Gửi duyệt" (no right to publish): save, then publish or send. */
@@ -2481,8 +2527,38 @@ final class Editor extends Component
     }
 
     /**
+     * The post as stored, when the closed section it is in still takes this move of its workflow
+     * (SectionWrites::allowsMove()); else null, and persist() says why. One approved for later is not moved
+     * from here in any section: only «Hủy hẹn giờ» takes its time back.
+     */
+    private function movableAsStored(string $key): ?Entry
+    {
+        $entry = $this->resolveOrFail(Cast::string($this->ulid));
+        $this->authorize('update', $entry);
+        if ($entry->approvedForLater()) {
+            return null;
+        }
+        $workflow = app(EntryWorkflowResolver::class)->forEntry($entry);
+
+        return $workflow !== null && app(SectionWrites::class)->allowsMove($entry, $workflow, $key) ? $entry : null;
+    }
+
+    /** The language a post moved without a save is moved in: the tab's when the post has it, else the website's default, else its first version. */
+    private function storedLocale(Entry $entry): string
+    {
+        foreach ([$this->locale, app(SiteLocale::class)->default()] as $locale) {
+            if ($entry->translationFor($locale) !== null) {
+                return $locale;
+            }
+        }
+
+        return Cast::string($entry->translations()->orderBy('id')->value('locale'), $this->locale);
+    }
+
+    /**
      * Move the post along its workflow (design screen 2 action bar). Persists first, exactly
-     * like publish(), so an unsaved post can be submitted in one move. The engine is the only
+     * like publish(), so an unsaved post can be submitted in one move; a post in a section the plan does
+     * not give is moved as stored, where that section still takes the move. The engine is the only
      * judge of the move — the pre-checks below just put the failure on the right field.
      */
     public function applyTransition(string $key): void
@@ -2491,7 +2567,10 @@ final class Editor extends Component
 
         // the save this move starts with is what a held change refuses (nothing moved): «Chưa lưu được thay đổi»
         $this->changeAct = 'save';
-        $entry = $this->persist('transition', $key);
+        $closed = $this->sectionClosed();
+        // a move a section the plan does not give still takes: the text stays in the form, unsaved, and no version is made
+        $stored = $closed !== null ? $this->movableAsStored($key) : null;
+        $entry = $stored ?? $this->persist('transition', $key);
         if (! $entry instanceof Entry || ! $this->applyExpiry($entry)) {
             return;
         }
@@ -2531,7 +2610,7 @@ final class Editor extends Component
 
         try {
             $destination = app(ApplyEntryWorkflowTransition::class)->handle(
-                $entry, $this->locale, $this->user(), $key, $note !== '' ? $note : null, $assignTo,
+                $entry, $stored !== null ? $this->storedLocale($stored) : $this->locale, $this->user(), $key, $note !== '' ? $note : null, $assignTo,
             );
         } catch (RouteConflictException $e) {
             $this->addressTaken($e, $entry);
@@ -2550,8 +2629,8 @@ final class Editor extends Component
             $this->blocked($blocked);   // a step that publishes or sends for review, its content not ready
 
             return;
-        } catch (AuthorizationException) {
-            $this->addError('workflow', __('admin.wfb.err_forbidden'));
+        } catch (AuthorizationException $refused) {
+            $this->addError('workflow', SectionReadOnlyException::said($refused) ?? __('admin.wfb.err_forbidden'));
 
             return;
         } catch (EntryNotGovernedException) {
@@ -2562,6 +2641,9 @@ final class Editor extends Component
             return;
         }
 
+        if ($closed !== null && $this->textChanges() > 0) {
+            $this->addError('workflow', $closed);
+        }
         $entry->refresh();
         $this->status = $entry->status;
         $this->liveAddress = $this->routedAddress($entry->id);
@@ -2703,8 +2785,10 @@ final class Editor extends Component
         $resolver = app(EntryWorkflowResolver::class);
 
         $actions = [];
-        // a post approved for later offers no move here: it is locked until «Hủy hẹn giờ» (the band above)
-        $moves = $entry?->approvedForLater() === true ? [] : app(WorkflowEngine::class)->allowedTransitions($workflow, $fromState, $user);
+        // a post approved for later, or scheduled and not this member's to publish, offers no move here: it is
+        // locked until «Hủy hẹn giờ» (the band above)
+        $locked = $entry !== null && app(SaveEntryDraft::class)->scheduleLock($entry, $user) !== null;
+        $moves = $locked ? [] : app(WorkflowEngine::class)->allowedTransitions($workflow, $fromState, $user);
         foreach ($moves as $transition) {
             if (! $resolver->mayApply($transition, $subject, $user)) {
                 continue;
@@ -3206,18 +3290,32 @@ final class Editor extends Component
     }
 
     /**
-     * The share picture the form opens on: the default language's; another language shows its own when it
-     * names one (as the storefront reads it), else the default language's (one more read, that language only).
+     * The form opens on the share picture this language's readers get (EntryShareImage): its own while the file
+     * is in the library, else the one another version holds. Returns what the language stands on (shareHeld),
+     * from the same read.
      */
-    private function sharedShareId(Entry $entry, ?EntryTranslation $translation): mixed
+    private function openShare(Entry $entry, ?EntryTranslation $translation): mixed
     {
-        $default = app(SiteLocale::class)->default();
         $own = $translation?->og_image_id;
-        if ($this->locale === $default || $own !== null) {
+        $this->loadShare($own);
+        if ($this->shareRow !== null) {
             return $own;
         }
+        $inherited = EntryShareImage::inheritedId($entry, $this->locale);
+        $this->loadShare($inherited);
 
-        return $entry->translationFor($default)?->og_image_id;
+        return $own !== null || $this->sharedLocked() ? $own : $inherited;
+    }
+
+    /**
+     * The share picture this language stands on as stored: its own, else, in the default language (the one
+     * that sets it), the one another version holds. A save compares it to see another member's change.
+     */
+    private function shareHeld(Entry $entry, ?EntryTranslation $translation): mixed
+    {
+        $own = $translation?->og_image_id;
+
+        return $own !== null || $this->sharedLocked() ? $own : EntryShareImage::inheritedId($entry, $this->locale);
     }
 
     /** The form takes a stored share picture by its ulid, or '' when it names none of this site's live library. */
@@ -3370,11 +3468,16 @@ final class Editor extends Component
         // writes live: nothing to read (a change opened since in another tab refuses the save as stale).
         $heldBack = $workflow !== null || ! $this->mayPublish || $this->changeSeen !== null;
         $liveRow = $this->ulid !== null && $this->status === 'published' && $heldBack ? ($row ?? Entry::query()->where('ulid', $this->ulid)->first()) : null;
+        // a scheduled entry locked for this member (approved for later: for everyone) stays so until its schedule
+        // is cancelled: the band says why, and neither the bar, the leave dialog nor the builder offers a save
+        $scheduled = $this->ulid !== null && $this->status === EntryStatus::Scheduled->value
+            ? ($row ?? Entry::query()->where('ulid', $this->ulid)->first()) : null;
+        $locked = $scheduled !== null && app(SaveEntryDraft::class)->scheduleLock($scheduled, $this->user()) !== null;
         $buttonPanel = $this->buttonPanel($schemas);
         $this->readSeoAi();
 
         $this->blocksChanged = $this->blocksHash() !== ($this->saved['blocks'] ?? '') ? 1 : 0;
-        $actions = $this->actions($workflow, $liveRow);
+        $actions = $this->actions($workflow, $liveRow, $locked);
         $unit = $this->unit();
         $title = Cast::string(__($this->ulid === null ? 'entries.ed.h1_new' : 'entries.ed.h1_edit', ['unit' => $unit]));
         $listUrl = route('admin.entries.index', $this->sectionKey !== null ? ['section' => $this->sectionKey] : []);
@@ -3411,7 +3514,7 @@ final class Editor extends Component
             'listUrl' => route('admin.entries.index', $this->sectionKey !== null ? ['section' => $this->sectionKey] : []),
             'note' => $this->saveNote(),
             'actions' => $actions,
-            'leave' => $leave = $this->leaveWords($actions),
+            'leave' => $leave = $this->leaveWords($actions, $locked),
             'builder' => $this->builderShell($liveRow, $leave),
             'changes' => $this->changeCount(),
             'move' => $this->moveOpen && $this->moveWhy === '' ? $this->moveDialog() : null,
@@ -3469,7 +3572,7 @@ final class Editor extends Component
             'expiry' => $this->expiryPanel(),
             'pdLine' => $this->type === 'post' ? $this->pdLine() : null,
             'statusPanel' => $this->statusPanel(),
-            'scheduleBand' => $this->scheduleBand($workflow, $row),
+            'scheduleBand' => $this->scheduleBand($workflow, $scheduled, $locked),
             'changeBand' => $this->changeBand($workflow, $liveRow),
             'revisions' => $this->revisionPanel(),
         ]);
@@ -3492,7 +3595,7 @@ final class Editor extends Component
         $this->saveFailed = false;
         // A language with no saved version yet loads nothing back: start from an empty form.
         $preset = $this->ulid === null ? $this->parentLoaded : null;
-        $this->reset('title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'seoProposal', 'seoUndo', 'seoAiFailed', 'seoAiLeft', 'focusKeyword', 'coverUlid', 'coverTouched', 'coverAlt', 'shareUlid', 'shareTouched', 'sharePick', 'templateKey', 'displayDate', 'storedDisplayDate', 'expiresAt', 'expiresLoaded', 'publishedDay', 'formToast', 'formUndo', 'tags', 'tagsLoaded', 'tagDraft', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'jobStored', 'blocks', 'bodyHtml', 'prose', 'proseLook', 'proseHead', 'converted', 'lookSplit', 'openBlock',
+        $this->reset('title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'seoProposal', 'seoUndo', 'seoAiFailed', 'seoAiLeft', 'seoAiQuotaTip', 'focusKeyword', 'coverUlid', 'coverTouched', 'coverAlt', 'shareUlid', 'shareTouched', 'sharePick', 'templateKey', 'displayDate', 'storedDisplayDate', 'expiresAt', 'expiresLoaded', 'publishedDay', 'formToast', 'formUndo', 'tags', 'tagsLoaded', 'tagDraft', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'jobStored', 'blocks', 'bodyHtml', 'prose', 'proseLook', 'proseHead', 'converted', 'lookSplit', 'openBlock',
             'transitionNote', 'assignTo', 'showImagePicker', 'blockImagePickerPath', 'coverToast', 'coverUndo', 'stale', 'overwrite',
             'parentUlid', 'parentLoaded', 'parentName', 'pageHome', 'kindHome', 'pageKind', 'pageKindLoaded', 'scheduleAt', 'scheduleLoaded', 'statusTo', 'autoSaved', 'slugFresh', 'slugTouched');
         $this->mount($this->ulid, $this->sectionKey, $this->locale, $preset);
@@ -3624,14 +3727,15 @@ final class Editor extends Component
      * another save that ticked or unticked one is a change too). The cover comes from the
      * locked entry row.
      *
-     * @return array{print: array<string, string>, translation: EntryTranslation|null}
+     * @return array{print: array<string, string>, translation: EntryTranslation|null, share: mixed}
      */
     private function storedNow(Entry $entry): array
     {
         // The whole row: the save writes through this same model, so the check costs no extra read.
         $translation = $entry->translations()->where('locale', $this->locale)->first();
+        $share = $this->shareHeld($entry, $translation);
 
-        return ['print' => self::printOf($translation, $this->coverPrint($entry->cover_media_id, $entry->meta), $entry->meta, $this->type === 'post' ? $this->storedCategories($entry) : [], $entry->template_override, $entry->page_kind), 'translation' => $translation];
+        return ['print' => self::printOf($translation, $this->coverPrint($entry->cover_media_id, $entry->meta), $entry->meta, $this->type === 'post' ? $this->storedCategories($entry) : [], $entry->template_override, $entry->page_kind, $share), 'translation' => $translation, 'share' => $share];
     }
 
     /**
@@ -3641,7 +3745,7 @@ final class Editor extends Component
      * @param  list<int>  $categoryIds  a post's categories, the main one first (none for a page)
      * @return array<string, string>
      */
-    private static function printOf(?EntryTranslation $translation, string $cover, mixed $meta, array $categoryIds, ?string $template, ?PageKind $kind = null): array
+    private static function printOf(?EntryTranslation $translation, string $cover, mixed $meta, array $categoryIds, ?string $template, ?PageKind $kind = null, mixed $share = null): array
     {
         return [
             'title' => md5((string) $translation?->title),
@@ -3665,7 +3769,7 @@ final class Editor extends Component
             // after them, as a later field: a form opened before it holds a print without it (see save())
             'focus_keyword' => md5((string) $translation?->focus_keyword),
             // after it, as a later field: a form opened before «Ảnh chia sẻ» holds a print without it (see save())
-            'share' => md5((string) $translation?->og_image_id),
+            'share' => md5((string) MediaRefs::id($share)),
             // after it, as a later field: a form opened before «Loại trang» holds a print without it (see save());
             // a plain page as none, whichever way it is stored
             'kind' => md5((string) PageKind::stored($kind)?->value),
@@ -3791,7 +3895,7 @@ final class Editor extends Component
             'seo_description' => [__('admin.seo.description_label'), $this->seoDescription, (string) $translation?->seo_description],
             'cover' => [__('entries.ed.card_cover'), $this->coverName($this->coverKey()), $this->coverName($cover)],
             'cover_alt' => [__('entries.ed.cover_alt_label'), $this->coverAlt, (string) $translation?->cover_alt],
-            'share' => [__('entries.ed.share.label'), $this->shareMedia() !== null ? $this->shareLabel($this->shareMedia()) : '', $this->shareNameOf($translation?->og_image_id)],
+            'share' => [__('entries.ed.share.label'), $this->shareMedia() !== null ? $this->shareLabel($this->shareMedia()) : '', $this->shareNameOf($this->shareHeld($entry, $translation))],
             'category' => [__('entries.ed.card_category'), $categoryNames($this->categoryIds), $categoryNames($theirIds)],
             // a page's layout follows its kind: the kind is the row
             'template' => $this->type === 'page' ? null : [__('entries.rev.f_tpl'), $this->templateName($this->formTemplate($entry->template_override)), $this->templateName($entry->template_override)],
@@ -4728,12 +4832,16 @@ final class Editor extends Component
      * The bar's two buttons. The secondary one saves keeping the status; the main one publishes
      * ("Đăng", "Cập nhật" on live content), sends for review for a member who may not publish
      * ("Gửi duyệt"), or saves a scheduled, private or archived entry as it is. Under an approval
-     * workflow the moves are the workflow block's, so the bar keeps only the save.
+     * workflow the moves are the workflow block's, so the bar keeps only the save. No button at all on a
+     * scheduled entry locked for this member ($locked): its save would be refused.
      *
      * @return array{secondary: string|null, primary: string|null, primaryAction: string, primaryIcon: string}
      */
-    private function actions(?Workflow $workflow, ?Entry $liveRow): array
+    private function actions(?Workflow $workflow, ?Entry $liveRow, bool $locked): array
     {
+        if ($locked) {
+            return ['secondary' => null, 'primary' => null, 'primaryAction' => 'save', 'primaryIcon' => 'ri-save-3'];
+        }
         // the status picked in «Khi lưu, bài sẽ là» decides the buttons, as it decides the save (board 07)
         $saved = $this->status ?? 'draft';
         $status = $this->effectiveStatus();
@@ -4773,29 +4881,33 @@ final class Editor extends Component
 
     /**
      * The leave dialog's sentence and its buttons, and which save it runs (the bar's save, or its
-     * main button when the bar has no other).
+     * main button when the bar has no other); none on an entry locked for this member ($locked).
      *
      * @param  array{secondary: string|null, primary: string|null, primaryAction: string, primaryIcon: string}  $actions
-     * @return array{body: string, save: string, discard: string, method: string}
+     * @return array{body: string, save: string, discard: string, method: string|null}
      */
-    private function leaveWords(array $actions): array
+    private function leaveWords(array $actions, bool $locked): array
     {
         return [
             'body' => (string) __('entries.ed.leave_body', ['unit' => $this->unit()]),
             'save' => (string) __('entries.ed.leave_save'),
             'discard' => (string) __('entries.ed.leave_discard'),
-            'method' => $actions['secondary'] !== null ? 'save' : $actions['primaryAction'],
+            'method' => match (true) {
+                $locked => null,
+                $actions['secondary'] !== null => 'save',
+                default => $actions['primaryAction'],
+            },
         ];
     }
 
     /**
      * What the full-screen builder's frame says around the page (board 27): the website's address for its
      * heading, the context note (L1: what «Lưu & thu nhỏ» does to live content), the save it runs (the
-     * leave dialog's), «Trang này» (blocks and size against the save's ceilings, from the form in hand:
+     * leave dialog's; none on a locked entry), «Trang này» (blocks and size against the save's ceilings, from the form in hand:
      * no query), the frame's address, and the theme link for a member who may change the website's look.
      *
-     * @param  array{body: string, save: string, discard: string, method: string}  $leave
-     * @return array{host: string, address: string, note: string|null, live: bool, save: string, count: int, kb: int, over: bool, maxBlocks: int, maxKb: int, preview: string|null, theme: string|null}
+     * @param  array{body: string, save: string, discard: string, method: string|null}  $leave
+     * @return array{host: string, address: string, note: string|null, live: bool, save: string|null, count: int, kb: int, over: bool, maxBlocks: int, maxKb: int, preview: string|null, theme: string|null}
      */
     private function builderShell(?Entry $liveRow, array $leave): array
     {
@@ -5147,6 +5259,10 @@ final class Editor extends Component
                 $proseBody = $this->proseBlocks();
                 $this->blocks = $proseBody;
             } else {
+                // the band's buttons go onto the slides first, so what is checked is what is stored
+                /** @var list<array<string, mixed>> $moved only a slider's props change */
+                $moved = SlideButtons::moveAll($this->blocks)['blocks'];
+                $this->blocks = $moved;
                 $layoutBody = $this->layoutForStorage();
             }
             // «Đăng» puts a scheduled entry up now: its end time is judged against now, not the old schedule
@@ -5196,6 +5312,16 @@ final class Editor extends Component
 
                     throw $e;
                 }
+            }
+            // a section the plan does not give takes no new post: refused before anything is written
+            $closed = $this->type === 'post' ? app(SectionWrites::class)->filingRefusal(null, array_values(array_unique($this->categoryIds))) : null;
+            if ($closed !== null) {
+                if ($filled) {
+                    $this->slug = '';
+                }
+                $this->saveFailed = true;
+
+                throw ValidationException::withMessages(['workflow' => $closed]);
             }
             // the plan's cap on pages and posts (the free trial's) and on pages: its lock first, held to the request's end
             $full = app(EntryCap::class)->refusal($this->type, $this->kindChanged() && ! $this->sharedLocked() ? $this->kindPicked() : null);
@@ -5257,14 +5383,30 @@ final class Editor extends Component
             $locked = Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->firstOrFail();
             $entry->setRawAttributes($locked->getAttributes(), true);
 
-            // A post approved for later goes live as it was approved: nothing is written to it until «Hủy hẹn giờ».
-            if ($entry->approvedForLater()) {
+            // A post approved for later goes live as it was approved, and a scheduled one is written only by a
+            // member who may publish it (SaveEntryDraft::scheduleLock): nothing until «Hủy hẹn giờ».
+            $lock = app(SaveEntryDraft::class)->scheduleLock($entry, $this->user());
+            if ($lock !== null) {
                 if ($filled) {
                     $this->slug = '';
                 }
-                $this->addError('workflow', __('entries.err_approved_later'));
+                if ($this->status !== $entry->status) {
+                    $this->takeStatus($entry);   // scheduled since the form was opened: the band and the bar say so
+                }
+                $this->addError('workflow', __('entries.err_'.$lock));
 
                 return null;
+            }
+
+            // a post in a section the plan does not give is only read, and none goes into one: before anything is written
+            $closed = $this->type === 'post' ? app(SectionWrites::class)->savingRefusal($entry, array_values(array_unique($this->categoryIds))) : null;
+            if ($closed !== null) {
+                if ($filled) {
+                    $this->slug = '';
+                }
+                $this->saveFailed = true;
+
+                throw ValidationException::withMessages(['workflow' => $closed]);
             }
 
             // Live content whose edits this member makes into its pending change, judged now, under the lock
@@ -5352,6 +5494,18 @@ final class Editor extends Component
             $this->shareWrite = $share;
             if ($held) {
                 return $this->persistHeld($entry, $stored['translation'], $proseBody ?? $layoutBody, $reparent, $filled);
+            }
+            // the page's link is part of the address the scheduled pages under it go live at: another link, or
+            // the first one in this language, waits for a member they are not locked for (ScheduledSubPages)
+            $below = $this->type === 'page' ? app(ScheduledSubPages::class)->heldBy($entry, $this->user(), [$this->locale => $this->slug]) : null;
+            if ($below !== null) {
+                if ($filled) {
+                    $this->slug = '';
+                }
+                $this->saveFailed = true;
+                $this->addError('slug', ScheduledSubPages::sentence($below));
+
+                return null;
             }
             // not held back: no change is open (one put on the website in another tab is gone from the bar too)
             $this->changeSeen = null;
@@ -5461,6 +5615,8 @@ final class Editor extends Component
             'focus_keyword' => $this->focusKeyword !== '' ? $this->focusKeyword : null,
             'status' => $this->translationStatus($entry, $translation),
         ] + $share)->save();
+        // the share picture set or removed (only the default language writes it): the other versions drop their own
+        $shareDropped = array_key_exists('og_image_id', $share) && EntryShareImage::clearOthers($entry, $this->locale);
         if ($coverChanged) {
             // the picture is every language's: the other languages' words described the one it replaced
             EntryCoverWords::clearOthers($entry, $this->locale);
@@ -5494,7 +5650,7 @@ final class Editor extends Component
         // A changed cover is shared by every language's page, so then every language is recorded.
         if ($entry->status === 'published') {
             $revisions = app(RecordEntryRevision::class);
-            if ($sharedChanged) {
+            if ($sharedChanged || $shareDropped) {
                 $revisions->forAllLocales($entry, RevisionKind::Edit, $this->user());
             } else {
                 $revisions->forLocale($entry, $translation, RevisionKind::Edit, $this->user());
@@ -5510,8 +5666,10 @@ final class Editor extends Component
         $this->savedAt = self::iso(CarbonImmutable::now());
         $this->loadedAt = $this->savedAt;
         // What this save stored is what the next one compares against (the written model holds it).
-        // The main category just written is the form's own value, so it needs no second read.
-        $this->storedPrint = self::printOf($translation, $this->coverPrint($entry->cover_media_id, $entry->meta), $entry->meta, $this->type === 'post' ? $this->categoryIds : [], $entry->template_override, $entry->page_kind);
+        // The main category just written is the form's own value, so it needs no second read; nor does the share
+        // picture: the one written (the other versions dropped theirs), else the one stored before, under the lock.
+        $shareStored = array_key_exists('og_image_id', $share) ? $share['og_image_id'] : ($stored['share'] ?? null);
+        $this->storedPrint = self::printOf($translation, $this->coverPrint($entry->cover_media_id, $entry->meta), $entry->meta, $this->type === 'post' ? $this->categoryIds : [], $entry->template_override, $entry->page_kind, $shareStored);
         $this->coverTouched = false;
         $this->shareTouched = false;
         $this->jobSaved($entry->meta);
@@ -5725,8 +5883,8 @@ final class Editor extends Component
             $why = Cast::string(__('entries.workflow_governed'));
         } catch (HomePageLockedException|ExpiredContentException|PublishBlockedException $refused) {
             $why = $refused->getMessage();
-        } catch (AuthorizationException) {
-            $why = EntryRefusal::for($this->user(), $entry, 'status');
+        } catch (AuthorizationException $refused) {
+            $why = SectionReadOnlyException::said($refused) ?? EntryRefusal::for($this->user(), $entry, 'status');
         }
         if ($why !== null) {
             $this->saved['scheduleAt'] = $this->scheduleLoaded;
@@ -5924,8 +6082,8 @@ final class Editor extends Component
             $why = $refused->getMessage();
         } catch (EntryDraftRejectedException $refused) {
             $why = $refused->userMessage();   // a schedule while a pending change is open
-        } catch (AuthorizationException) {
-            $why = EntryRefusal::for($this->user(), $entry, 'status');
+        } catch (AuthorizationException $refused) {
+            $why = SectionReadOnlyException::said($refused) ?? EntryRefusal::for($this->user(), $entry, 'status');
         }
         if ($why !== null) {
             $this->addError($field, $why);
@@ -6026,34 +6184,39 @@ final class Editor extends Component
      * The band of a scheduled entry (board 07): when it goes live, and «Hủy hẹn giờ» with the question the list
      * asks first. Only for a member who may publish it, where no approval workflow governs it; under one, for
      * a post approved for later, to a member who could approve it again (it goes back to waiting at its stage).
+     * On an entry locked for the member ($locked): when it goes live and why it cannot be edited, the button still
+     * only for a member who may cancel; the others are told whom to ask.
      *
-     * @return array{head: string, sub: string, ask: array{title: string, text: string, confirm: string, cancel: string}}|null
+     * @return array{head: string, sub: string, ask: array{title: string, text: string, confirm: string, cancel: string}|null}|null
      */
-    private function scheduleBand(?Workflow $workflow, ?Entry $entry): ?array
+    private function scheduleBand(?Workflow $workflow, ?Entry $entry, bool $locked): ?array
     {
         if ($this->ulid === null || $this->status !== EntryStatus::Scheduled->value) {
             return null;
         }
         if ($workflow === null) {
-            if (! $this->mayPublish) {
-                return null;
-            }
+            $mayCancel = $this->mayPublish;
             $step = Cast::string(__('entries.status_draft'));
         } else {
             $later = app(ApproveEntryForLater::class);
-            if (! $entry instanceof Entry || ! $later->mayCancel($entry, $this->user(), $workflow)) {
-                return null;
-            }
-            $step = $later->stepAfterCancel($entry, $workflow);
+            $mayCancel = $entry instanceof Entry && $later->mayCancel($entry, $this->user(), $workflow);
+            $step = $mayCancel ? $later->stepAfterCancel($entry, $workflow) : '';
+        }
+        if (! $mayCancel && ! $locked) {
+            return null;
         }
         $at = preg_match('/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/', $this->scheduleLoaded, $m) === 1 ? $m : null;
         $time = $at !== null ? $at[4].':'.$at[5] : '';
         $date = $at !== null ? $at[3].'/'.$at[2].'/'.$at[1] : '';
         $unit = $this->unit();
+        $head = Cast::string(__('entries.ed.sched_band', ['unit' => Str::ucfirst($unit), 'time' => $at !== null ? $time.' '.$date : __('entries.ed.sched_when_set')]));
+        if (! $mayCancel) {
+            return ['head' => $head, 'sub' => Cast::string(__('entries.err_scheduled_later')), 'ask' => null];
+        }
 
         return [
-            'head' => Cast::string(__('entries.ed.sched_band', ['unit' => Str::ucfirst($unit), 'time' => $at !== null ? $time.' '.$date : __('entries.ed.sched_when_set')])),
-            'sub' => Cast::string(__('entries.ed.sched_band_sub', ['unit' => $unit, 'step' => $step])),
+            'head' => $head,
+            'sub' => ($locked ? Cast::string(__('entries.err_approved_later')).' ' : '').Cast::string(__('entries.ed.sched_band_sub', ['unit' => $unit, 'step' => $step])),
             'ask' => [
                 'title' => Cast::string(__('entries.unsched_title')),
                 'text' => Cast::string(__('entries.unsched_text', ['noun' => $unit, 'time' => $time, 'date' => $date, 'step' => $step])),
@@ -6361,10 +6524,10 @@ final class Editor extends Component
         $this->authorizeEditing();
     }
 
-    /** A post approved for later, or whose change waits for review, takes no edit: its save would be refused. */
+    /** A scheduled post this member may not write to, one whose change waits for review, or one in a section the plan does not give, takes no edit: its save would be refused. */
     private function seoLocked(): ?string
     {
-        $why = $this->ulid === null ? null : $this->aiItem()->replaceRefusal($this->locale);
+        $why = $this->ulid === null ? app(SectionWrites::class)->filingRefusal(null, array_values(array_unique($this->categoryIds))) : $this->aiItem()->replaceRefusal($this->locale);
 
         return $why === null ? null : Cast::string(__($why));
     }
@@ -6397,10 +6560,10 @@ final class Editor extends Component
         $this->authorizeEditing();
     }
 
-    /** A page or post held can always be changed: the plan limits only new ones. */
-    private function aiClosed(): null
+    /** A post in a section the plan does not give takes no AI words either; any other page or post held can be changed. */
+    private function aiClosed(): ?string
     {
-        return null;
+        return $this->sectionClosed();
     }
 
     /** «Dịch bằng AI»: the stored entry, read once per request, for this member («Dịch lại» writes as their save). */
@@ -6430,7 +6593,10 @@ final class Editor extends Component
         $this->readLangBar($this->aiEntry);
     }
 
-    /** Posts and pages draw no plan lock: a plan with no AI words shows «Hết từ AI» (board 07). */
+    /**
+     * Posts and pages draw no plan lock (board 07): the bar says «Hết từ AI tháng này» once neither the plan
+     * nor a paid lot has a word left, and «Còn N từ AI» while paid words are left, whatever the plan gives.
+     */
     private function aiLockable(): bool
     {
         return false;

@@ -379,50 +379,59 @@ final class ConsentNotices
     }
 
     /**
-     * The tools the website switched on that wait for consent, by banner group (GROUPS), each with
-     * their names in catalog order; only groups with a tool. None on a website whose plan lacks
-     * `tracking.integrations`, as none of its tools is printed (read in the same query).
+     * The tools the website switched on that wait for consent, by key, each with its id (one
+     * TrackingProviders accepts) and whether it loads with the page (its load strategy). None on a
+     * website whose plan lacks `tracking.integrations`, as none of its tools is printed (read in the
+     * same query). One query.
      *
-     * @return array<string, list<string>>
+     * @return array<string, array{id: string, now: bool}>
      */
-    public function tools(): array
+    public function switchedOn(): array
     {
-        $byGroup = [];
-        foreach (TrackingProviders::all() as $key => $tool) {
-            if ($tool['consent'] !== null) {
-                $byGroup[$key] = $tool['consent'];
-            }
-        }
-
-        $on = [];
         if (! app(CurrentSite::class)->hasId()) {
             return [];
         }
+        $asked = array_keys(array_filter(TrackingProviders::all(), fn (array $tool): bool => $tool['consent'] !== null));
         // the plan's tracking.integrations rides the same read: without it no tool is printed, so none is asked for
         [$allowed, $bindings] = SiteIntegrations::allowedColumn();
         $rows = SiteIntegration::query()
-            ->select(['id', 'provider', 'public_id'])
+            ->select(['id', 'provider', 'public_id', 'load_strategy'])
             ->selectRaw($allowed, $bindings)
             ->where('enabled', true)
-            ->whereIn('provider', array_keys($byGroup))
+            ->whereIn('provider', $asked)
             ->whereNotNull('public_id')
             ->get();
+        $on = [];
         foreach ($rows as $row) {
             if (! SiteIntegrations::allowedFrom($row->getAttribute('integrations_allowed'))) {
                 return [];
             }
             // checked again here, as GoogleTag does: a hand-edited row never asks for anything
-            if (TrackingProviders::accepts($row->provider, (string) $row->public_id)) {
-                $on[$row->provider] = true;
+            $id = (string) $row->public_id;
+            if (TrackingProviders::accepts($row->provider, $id)) {
+                $on[$row->provider] = ['id' => $id, 'now' => ($row->load_strategy ?? TrackingProviders::recommendedStrategy($row->provider)) === 'now'];
             }
         }
 
+        return $on;
+    }
+
+    /**
+     * The names of the tools $on (switchedOn(), read now when not given) by banner group (GROUPS), in
+     * catalog order; only groups with a tool.
+     *
+     * @param  array<string, array{id: string, now: bool}>|null  $on
+     * @return array<string, list<string>>
+     */
+    public function tools(?array $on = null): array
+    {
+        $on ??= $this->switchedOn();
         $groups = [];
         foreach (self::GROUPS as $group => $consent) {
             $names = [];
-            foreach ($byGroup as $key => $toolGroup) {
-                if ($toolGroup === $consent && isset($on[$key])) {
-                    $names[] = TrackingProviders::all()[$key]['name'];
+            foreach (TrackingProviders::all() as $key => $tool) {
+                if ($tool['consent'] === $consent && isset($on[$key])) {
+                    $names[] = $tool['name'];
                 }
             }
             if ($names !== []) {
