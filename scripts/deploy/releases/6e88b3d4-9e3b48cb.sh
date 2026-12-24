@@ -25,18 +25,18 @@
 #   - The public price page (billing.price_page.enabled): /bang-gia and /en/pricing on the console's host answer 404 with
 #     «Bảng giá đang được cập nhật», and ask search engines to stay away. Step 8 uses that page to know the new code
 #     answers.
-#   Step 0 stops when the server's settings name the first or the third, and steps 0 and 5 when the second is on. Step 8
-#   reads all three.
+#   Step 0 stops when the server's settings file switches one of the three on, steps 0 and 5 also when the running
+#   configuration has the second on. Step 8 reads all three.
 # The mail to the owner of a free-trial website paused for want of use goes out only from the daily pass that pauses such
-#   websites, trial.idle_pause_enabled, off (steps 0 and 5 stop when it is on). MAIL_PLATFORM_BULK_PERCENT is 50 when
+#   websites, trial.idle_pause_enabled, off (steps 0, by the settings file too, and 5 stop when it is on). MAIL_PLATFORM_BULK_PERCENT is 50 when
 #   absent and is read for that mail alone.
 # The page to report a free-trial website, /bao-lam-dung on the sign-up host: the one new page that no switch closes. It is
 #   there when that host is set and the bot check has its keys, sign-up open or not. It answers 404 unless it is given an
 #   open website whose plan has the trial line; the footer of such a website links to it. Step 0 prints how many there are
 #   (0 at the last read: then nobody can send a report). Once there is one: the visitor picks a reason, may add a text and an
 #   e-mail address, and sees a page saying it was sent; no mail goes to them. The report is kept 12 months and mailed to the
-#   platform's support address. Without an address or an outbox it is only kept, and the app log says so. The website's
-#   owner is not told.
+#   platform's support address: the one of «Thông tin», else the one in the server's settings. Without either, or without
+#   an outbox, it is only kept, and the app log says so. The website's owner is not told.
 #
 # What visitors see from the reload on:
 #   - Products: each website chooses how price, stock and the contact button show. The switch is the stored setting
@@ -45,8 +45,9 @@
 #     and showed no price. So steps 0 and 5 stop when a website has chosen «Bán hàng» (0 at the last read): its prices would
 #     appear at the reload without anybody having looked at them. Step 0 keeps the price and button lines of one product
 #     page; step 8 says when they differ.
-#   - A form with a file field: a frame to drop files in, which refuses a wrong file before the send. Without the script the
-#     form works as before.
+#   - A form with a file field: a frame to drop files in, which refuses a wrong file before the send. A form that requires a
+#     CV: the send button looks off until the file and the consent are there, and the page after the send says «Đã nhận hồ
+#     sơ của bạn.» Without the script the send itself works as before.
 #   - Two block icons are drawn anew, the sliders and the wrench. An empty product list speaks of products.
 #   - Lists, tags and product pages send their view to a new address, /_view, and count in the website's views per day. A
 #     view sent by another website no longer counts.
@@ -65,6 +66,10 @@
 # Two people changing one member's roles take turns. A page above a scheduled page cannot be moved, relinked or restored by
 #   somebody who may not publish the scheduled one. A person who comes back to an unfinished sign-up goes on where they
 #   were; step 0 prints whether sign-up is open (closed at the last read).
+#
+# Sign-in: setting a new password by the mailed link also counts as a new proof of the address. Somebody given a platform
+#   role on the server itself is signed out of their older sessions. After an address is given back to its owner, the
+#   password is asked for before a passkey may be used.
 #
 # Schedule, five jobs more. Their first runs change nothing on a website:
 #   billing:reconcile-promotions 03:40 VN: counts again what promotions gave and writes one warning in the app log for each
@@ -102,7 +107,9 @@
 #     queue, which the old Horizon does not read; that part is off.
 #   - The link to report a website answers 404, and reports stay stored. The five new jobs rest. A page still open in a
 #     browser may send its view to /_view, which the old code does not know; the visitor sees nothing of it.
-#   - Going up again needs nothing more.
+#   - Going up again: step 5 asks again whether a website has chosen «Bán hàng», which people may have done after the first
+#     time. Then its prices were already shown to visitors once: the website goes back to «Giới thiệu» for the reload, or a
+#     file is made that accepts it. The rollback prints how many there are. Nothing else is needed.
 #   NEVER further back than da4a5c36: older code loses the sliders' buttons.
 # Do not run 03:10–05:20, 06:55–07:15 or 09:35–10:55 VN (backups and the daily jobs).
 #
@@ -303,15 +310,19 @@ release_before() { # read-only, step 0, old code serving: a stop here leaves pro
     if [ -s "$STATE/s3-ok" ]; then note "bỏ qua kiểm «chưa có phần mới trong cơ sở dữ liệu»: bước 3 đã qua lúc $(cat "$STATE/s3-ok")"
     else rel_nothing_there; fi
     rel_switches
-    # names only, no value: both parts are off while nothing names them, so both stay closed at the reload
-    s=$(sed -nE 's/^(MCP_CONNECTIONS_ENABLED|PRICE_PAGE_ENABLED)=.*/\1/p' "$PROD/.env" | paste -sd' ') || die "không đọc được tên các khóa trong .env"
-    [ -z "$s" ] || die ".env trên máy chủ đã có $s, trong khi bản này được duyệt cho lúc chưa có: kết nối ứng dụng ngoài và trang bảng giá phải đóng khi lên. Website vẫn chạy bản cũ. Anh bỏ dòng đó khỏi .env rồi chạy lại từ bước 0; hoặc nhắn AI làm tệp khai báo cho lúc nó bật"
-    echo "OK   kết nối ứng dụng ngoài và trang bảng giá sẽ đóng (.env không nhắc tới)"
+    # names only, never a value: a line that says false or nothing is off too. The file is read itself, since a line added
+    # after the last reload is not in the configuration the old code runs on, and step 7 would switch it on
+    s=$(sed -nE '/^[A-Z_]+=["'"'"']?(false)?["'"'"']?[[:space:]]*$/Id; s/^(MCP_CONNECTIONS_ENABLED|PRICE_PAGE_ENABLED|AI_WRITE_POST_ENABLED|TRIAL_IDLE_PAUSE_ENABLED)=.*/\1/p' "$PROD/.env" | paste -sd' ') || die "không đọc được tên các khóa trong .env"
+    [ -z "$s" ] || die ".env trên máy chủ đang bật $s, trong khi bản này được duyệt cho lúc các phần đó tắt. Website vẫn chạy bản cũ. Anh bỏ dòng đó khỏi .env rồi chạy lại từ bước 0; hoặc nhắn AI làm tệp khai báo cho lúc nó bật"
+    echo "OK   kết nối ứng dụng ngoài, trang bảng giá, AI viết bài và việc tự tạm dừng website dùng thử sẽ tắt (.env không bật phần nào)"
+    n=$(rel_count "chỗ có khối mang dấu ẩn" "$REL_HIDDEN_SQL") || die "không đếm được chỗ có khối mang dấu ẩn"
+    note "chỗ có khối mang dấu ẩn (bản cũ vẫn hiện, bản mới ẩn khỏi trang; bản cũ không ghi dấu này nên phải là 0): $n"
+    [ "$n" = 0 ] || note "!! nhắn AI xem các chỗ đó trước khi chạy tiếp: khối sẽ biến khỏi trang ngay khi nạp lại"
     s=$(rel_config signup.enabled) || die "không đọc được signup.enabled"
     note "khách tự đăng ký (signup.enabled; false là đang đóng): ${s:-không đọc được}"
     n=$(rel_count "website có dòng dùng thử" "$REL_TRIAL_SQL") || die "không đếm được website có dòng dùng thử"
     note "website có dòng dùng thử ở chân trang: $n (0: chưa ai gửi báo cáo lạm dụng được). Từ bản này, dòng đó có thêm liên kết «Báo lạm dụng» khi trang đăng ký có tên miền và khóa chống máy tự động"
-    [ "$n" = 0 ] || note "!! xem «Cài đặt» › «Thông tin» của trang nền tảng đã có email hỗ trợ chưa: báo cáo của khách được gửi tới đó"
+    [ "$n" = 0 ] || note "!! xem «Cài đặt» › «Thông tin» của trang nền tảng đã có email hỗ trợ chưa: báo cáo của khách được gửi tới đó (để trống thì gửi tới địa chỉ trong cài đặt máy chủ)"
     s=$(rel_offer_lines) || die "không đọc được trang $REL_PRODUCT"
     printf '%s\n' "$s" > "$STATE/product-lines"
     note "dòng giá và nút liên hệ của $REL_PRODUCT trước khi lên (bước 8 so lại):"
@@ -390,7 +401,8 @@ release_smoke() { # after the engine asked every address of PAGES again
         die "sau một phút Horizon chưa có nhóm xử lý mới supervisor-ai. Website vẫn chạy, và chưa việc nào phải chờ nhóm này vì AI viết bài đang tắt. Chạy lại từ bước 7 sẽ khởi động lại Horizon; vẫn vậy thì nhắn AI"
     fi
     echo "OK   Horizon có nhóm xử lý mới supervisor-ai đang chạy"
-    s=$(q "select coalesce(string_agg(x.name || '=' || x.n, ' ' order by x.name), '0') from (select coalesce(payload::jsonb ->> 'displayName', '?') as name, count(*) as n from failed_jobs where failed_at >= '$(cat "$STATE/t7")' group by 1) x") || die "không đếm được việc nền bị lỗi"
+    # the name is read as text: a payload may hold characters that a jsonb cast refuses
+    s=$(q "select coalesce(string_agg(x.name || '=' || x.n, ' ' order by x.name), '0') from (select coalesce(substring(payload from '\"displayName\":\"([^\"]*)\"'), '?') as name, count(*) as n from failed_jobs where failed_at >= '$(cat "$STATE/t7")' group by 1) x") || die "không đếm được việc nền bị lỗi"
     note "việc nền bị lỗi từ lúc nạp lại (khác 0: nhắn AI xem trong Horizon): $s"
 
     # ---- the app log since the reload
@@ -417,7 +429,7 @@ release_smoke() { # after the engine asked every address of PAGES again
     echo "       3. danh sách sản phẩm: sản phẩm người khác đang mở có ghi ai đang mở, và chỉ xem hoặc sao chép được"
     echo "       4. cài đặt sản phẩm: đang là «Giới thiệu», trang sản phẩm không có giá, nút liên hệ như cũ. Chọn «Bán hàng» là giá hiện ra cho khách ngay: chỉ chọn khi giá đã đúng"
     echo "       5. chuyên mục: mở hộp xoá một chuyên mục đang có trong menu (không cần xoá), hộp nói mục menu nào sẽ mất"
-    echo "       6. biểu mẫu có ô tệp, trên điện thoại, nếu website có: chọn sai loại tệp thì được báo ngay, chọn đúng thì gửi được"
+    echo "       6. biểu mẫu có ô tệp, trên điện thoại, nếu website có: chọn sai loại tệp thì được báo ngay, chọn đúng thì gửi được. Biểu mẫu bắt buộc có CV: nút gửi mờ tới khi có tệp và đồng ý, gửi xong hiện «Đã nhận hồ sơ của bạn.»"
     echo "       7. mở một liên hệ: có phần khách đến từ đâu; tệp danh sách tải về cũng có"
     echo "       8. «Tổng quan» có các hoạt động mới nhất; trang mã theo dõi nhắc khi trang chính sách bảo mật còn ghi là không dùng công cụ theo dõi"
     echo "       9. thành viên: đổi vai trò một người rồi «Hoàn tác»"
@@ -444,5 +456,7 @@ release_rollback() { # after the engine has put 6e88b3d4 back
     note "Năm lịch chạy mới nghỉ tới khi lên lại."
     note "Ai đang mở sẵn trang quản trị thì tải lại trang đó."
     note "Dừng ở đây; KHÔNG lùi quá da4a5c36: băng chuyển ảnh sẽ mất nút."
+    n=$(q "$REL_SELLING_SQL") || n=
+    [ "$n" = 0 ] || printf 'LƯU Ý %s website đang chọn «Bán hàng»: bước 5 khi lên lại sẽ dừng vì các website này. Trước khi lên lại, đổi tạm về «Giới thiệu» hoặc nhắn AI làm tệp khai báo chấp nhận.\n' "${n:-Không đếm được}"
     note "Lên lại: chạy dòng tmux với $forward."
 }
