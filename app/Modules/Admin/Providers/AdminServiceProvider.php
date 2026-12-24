@@ -6,6 +6,7 @@ use App\Modules\Admin\Console\CheckSocialApps;
 use App\Modules\Admin\Console\EnsureAiUsageMonths;
 use App\Modules\Admin\Console\EnsureMailMonths;
 use App\Modules\Admin\Console\FillPdfPages;
+use App\Modules\Admin\Console\GiveAccountAddress;
 use App\Modules\Admin\Console\MediaRefsById;
 use App\Modules\Admin\Console\NotifyStorageNearLimit;
 use App\Modules\Admin\Console\PruneAiUsage;
@@ -23,6 +24,7 @@ use App\Modules\Admin\Http\Controllers\EditPresenceController;
 use App\Modules\Admin\Http\Controllers\FacebookDataDeletionController;
 use App\Modules\Admin\Http\Controllers\QuickSearchController;
 use App\Modules\Admin\Http\Middleware\AddServerTiming;
+use App\Modules\Admin\Http\Middleware\AuthenticateUpdateSession;
 use App\Modules\Admin\Http\Middleware\EnforceSupportSession;
 use App\Modules\Admin\Http\Middleware\RequireConsoleAuthenticator;
 use App\Modules\Admin\Http\Middleware\ResolveLivewireContext;
@@ -61,6 +63,7 @@ use App\Modules\Admin\Livewire\Login;
 use App\Modules\Admin\Livewire\LoginSecuritySettings;
 use App\Modules\Admin\Livewire\Menus\Index as MenusIndex;
 use App\Modules\Admin\Livewire\NotificationBell;
+use App\Modules\Admin\Livewire\NotMe;
 use App\Modules\Admin\Livewire\Placeholder;
 use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog as PlatformAuditCleanupDialog;
 use App\Modules\Admin\Livewire\Platform\Audit\Index as PlatformAuditIndex;
@@ -72,6 +75,7 @@ use App\Modules\Admin\Livewire\Platform\Pricing\Index as PlatformPricingIndex;
 use App\Modules\Admin\Livewire\Platform\SearchResults as PlatformSearchResults;
 use App\Modules\Admin\Livewire\Platform\Sites\Detail as PlatformSitesDetail;
 use App\Modules\Admin\Livewire\Platform\Sites\Index as PlatformSitesIndex;
+use App\Modules\Admin\Livewire\Platform\Sites\ReopenDialog as PlatformSiteReopenDialog;
 use App\Modules\Admin\Livewire\Platform\Staff\Accept as PlatformStaffAccept;
 use App\Modules\Admin\Livewire\Platform\Staff\Index as PlatformStaffIndex;
 use App\Modules\Admin\Livewire\Platform\Support\Index as PlatformSupportIndex;
@@ -205,7 +209,7 @@ final class AdminServiceProvider extends ServiceProvider
         View::addNamespace('admin', $this->app->basePath('app/Modules/Admin/resources/views'));
 
         if ($this->app->runningInConsole()) {
-            $this->commands([CheckSocialApps::class, FillPdfPages::class, MediaRefsById::class, ReconcileBlockUsage::class, ReconcileContentUsage::class, RecoverSiteOwnerCommand::class, RekeySiteMedia::class, EnsureMailMonths::class, PruneMailLogs::class, EnsureAiUsageMonths::class, PruneAiUsage::class, PruneEmailChangeReversals::class, PurgeTemporaryUploads::class, SetWritingGuide::class, SliderSlideButtons::class, NotifyStorageNearLimit::class]);
+            $this->commands([CheckSocialApps::class, FillPdfPages::class, GiveAccountAddress::class, MediaRefsById::class, ReconcileBlockUsage::class, ReconcileContentUsage::class, RecoverSiteOwnerCommand::class, RekeySiteMedia::class, EnsureMailMonths::class, PruneMailLogs::class, EnsureAiUsageMonths::class, PruneAiUsage::class, PruneEmailChangeReversals::class, PurgeTemporaryUploads::class, SetWritingGuide::class, SliderSlideButtons::class, NotifyStorageNearLimit::class]);
         }
 
         // Meta's data-deletion callback and its status page: per IP, a burst Meta never needs.
@@ -286,6 +290,7 @@ final class AdminServiceProvider extends ServiceProvider
         Livewire::component('admin.login', Login::class);
         Livewire::component('admin.forgot-password', ForgotPassword::class);
         Livewire::component('admin.reset-password', ResetPassword::class);
+        Livewire::component('admin.not-me', NotMe::class);
         Livewire::component('admin.two-factor-challenge', TwoFactorChallenge::class);
         Livewire::component('admin.otp-challenge', EmailOtpChallenge::class);
         Livewire::component('admin.account', Account::class);
@@ -327,6 +332,7 @@ final class AdminServiceProvider extends ServiceProvider
         Livewire::component('admin.platform.tenants.change-plan-dialog', PlatformChangePlanDialog::class);
         Livewire::component('admin.platform.sites.index', PlatformSitesIndex::class);
         Livewire::component('admin.platform.sites.detail', PlatformSitesDetail::class);
+        Livewire::component('admin.platform.sites.reopen-dialog', PlatformSiteReopenDialog::class);
         Livewire::component('admin.platform.audit.index', PlatformAuditIndex::class);
         Livewire::component('admin.platform.audit.cleanup-dialog', PlatformAuditCleanupDialog::class);
         Livewire::component('admin.platform.staff.index', PlatformStaffIndex::class);
@@ -469,10 +475,11 @@ final class AdminServiceProvider extends ServiceProvider
         // Livewire's AJAX update endpoint must run inside the tenant context so component
         // interactions stay RLS-isolated (SetCurrentSite resolves the site by host —
         // the admin is on the tenant's own domain). Auth stays at the component/page
-        // level: the guest login and the authed admin share this single route. auth.session (a no-op
+        // level: the guest login and the authed admin share this single route. AuthenticateUpdateSession (a no-op
         // for a guest) signs out a session whose password changed elsewhere, as on the admin pages.
         // On the console, staff without an authenticator app may update only their account page.
+        // The address limit and those checks of the sign-in let the account recovery pages through (AccountRecoveryPages).
         Livewire::setUpdateRoute(fn (array $handle) => Route::post('/livewire/update', $handle)
-            ->middleware([AddServerTiming::class, 'web', ResolveLivewireContext::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'auth.session', TrackSignedInDevice::class, RequireConsoleAuthenticator::class]));
+            ->middleware([AddServerTiming::class, 'web', ResolveLivewireContext::class, EnforceSupportSession::class, RestrictAdminAddress::class, AuthenticateUpdateSession::class, TrackSignedInDevice::class, RequireConsoleAuthenticator::class]));
     }
 }

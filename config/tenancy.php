@@ -132,8 +132,11 @@ return [
     // Whether a website's plan decides what it may write (PlanWrites): on, a website whose plan has no
     // products (`module.catalog`) adds and changes none, one at its number of pages (`site.pages_max`)
     // makes no new page, and one without a content section (`sections.*`) adds, changes and publishes no post
-    // in it; what it holds is kept. Off, every website writes as before. A code setting, not
-    // the environment. It is turned on only after a release has run `billing:keep-existing-features
+    // in it; what it holds is kept. It decides what the website shows too: without products no product or
+    // product category, without a section none of its posts or categories, on any public address (pages always
+    // show; all of it comes back with the plan). Off, every website writes and shows as before. A code setting,
+    // not the environment. Turning it on is no write a purge hears: that release empties every website's page
+    // cache (edge) once it is live. It is turned on only after a release has run `billing:keep-existing-features
     // --key=module.catalog --key=site.pages_max --key=sections.news --key=sections.services
     // --key=sections.projects --key=sections.jobs --key=sections.documents`, so nobody loses what they used
     // before the keys existed, and `site:link-contact-page` has run for every website whose linked contact page was deleted for good:

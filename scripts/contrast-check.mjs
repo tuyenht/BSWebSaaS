@@ -332,6 +332,7 @@ const ROWS = [
     // Secondary text.
     { item: 'Chữ phụ', role: 'Chữ phụ (muted) trên thẻ', fg: '--color-text-muted', bg: ['--color-surface'], min: 4.5 },
     { item: 'Chữ phụ', role: 'Chữ phụ (muted) trên nền trang', fg: '--color-text-muted', bg: ['--color-bg'], min: 4.5 },
+    { item: 'Chữ phụ', role: 'Ghi chú dưới hàng ngôn ngữ của Mẫu thư (nền brand 10% trên thẻ)', fg: '--color-text-muted', bgs: [['--color-surface', '--color-primary-soft']], min: 4.5 },
     { item: 'Chữ phụ', role: 'Footer', fg: '--color-footer-fg', bg: ['--color-bg'], min: 4.5 },
     { item: 'Chữ phụ', role: 'Breadcrumb + phụ đề (screen-head)', fg: '--color-text-muted', bg: ['--color-bg'], min: 4.5 },
     { item: 'Chữ phụ', role: 'Tab chưa chọn (x-bs-admin::tabs, trang Nội dung)', fg: '--color-text-muted', bg: ['--color-surface'], min: 4.5 },
@@ -387,6 +388,11 @@ const ROWS = [
     // Secondary role (button + badge): the fill under white, the -text as ink / soft / outline.
     { item: 'Secondary', role: 'Secondary solid — chữ trắng (nút, badge)', fg: WHITE, bg: ['--color-secondary'], min: 4.5 },
     { item: 'Secondary', role: 'Secondary — chữ / soft / outline (nút, badge)', fg: '--color-secondary-text', bgs: [['--color-surface'], ['--color-surface', ['--color-secondary-base', 0.1]]], min: 4.5 },
+
+    // A row's quiet marks: their own ink over an 11% tint of it (.list-doc-val, the status pill).
+    { item: 'Danh sách', role: 'Tình trạng hiệu lực «Hết hiệu lực» — chữ trên nền 11% của chính nó', fg: '--color-danger-text', bg: ['--color-surface', ['--color-danger-text', 0.11]], min: 4.5 },
+    { item: 'Danh sách', role: 'Tình trạng hiệu lực «Hết hiệu lực một phần»', fg: '--color-warning-text', bg: ['--color-surface', ['--color-warning-text', 0.11]], min: 4.5 },
+    { item: 'Danh sách', role: 'Tình trạng hiệu lực «Chưa có hiệu lực» · nhãn «Đã hẹn giờ»', fg: 'color-mix(in oklab, var(--color-secondary-text) 80%, var(--color-text-strong))', bg: ['--color-surface', ['color-mix(in oklab, var(--color-secondary-text) 80%, var(--color-text-strong))', 0.11]], min: 4.5 },
 
     // Topbar text (role line under the name + platform nav links) and the icon focus rings kept in
     // item 1 (ring-topbar-fg) — measured on the light topbar AND the dark (navy) topbar.
