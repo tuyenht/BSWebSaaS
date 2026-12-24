@@ -21,6 +21,7 @@ use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryCategoryWriter;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\LegalDocumentSection;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\ContentSections;
@@ -146,7 +147,7 @@ final readonly class MoveEntryToSection
         $governedRefusal = null;
         $open = [];
         foreach ($this->sections->postSectionKeys() as $key) {
-            if ($this->legal->hides($key)) {
+            if ($this->legal->hides($key) || app(SectionWrites::class)->closed($key)) {
                 continue;
             }
             $workflow = $this->engine->activeFor($key);
@@ -210,6 +211,7 @@ final readonly class MoveEntryToSection
             $this->assertTarget($sectionKey, $category, $from);
             $this->assertMovable($entry, $actor);
             $this->authorizeTarget($category, $actor);
+            app(SectionWrites::class)->guardFiling($entry, [$category->id]);   // out of a section the plan does not give, never into one
             // the category's section is $sectionKey (assertTarget): the workflow openSections() reads
             $workflow = $this->engine->activeFor($sectionKey);
             $send = $workflow !== null
