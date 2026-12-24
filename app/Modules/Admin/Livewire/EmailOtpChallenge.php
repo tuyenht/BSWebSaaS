@@ -81,10 +81,10 @@ final class EmailOtpChallenge extends Component
         return true;
     }
 
-    /** The code way of a passkey holder starts with «Gửi mã 6 số tới …» until a code went out. */
+    /** The code way of a passkey holder starts with «Gửi mã 6 số tới …» until a code went out or an hourly cap refused one. */
     protected function codeFocusId(): string
     {
-        return $this->codeSent || ! $this->passkeyReady() ? 'code' : 'step2-send';
+        return $this->codeSent || ! $this->passkeyReady() || PassedFirstStep::codeHeldUntil() !== 0 ? 'code' : 'step2-send';
     }
 
     /** No passkey way here after all (a browser without passkeys, or none left): the code goes out now. */
@@ -103,7 +103,7 @@ final class EmailOtpChallenge extends Component
 
     /**
      * Sends the first code of this sign-in. A code still outstanding (sent within the cooldown) is
-     * the one to type; an hourly cap says from when. $quiet: sent because the passkey way closed, which
+     * the one to type; an hourly cap says from when, over the code's field and «Gửi lại mã». $quiet: sent because the passkey way closed, which
      * the screen's line already says, so no toast.
      */
     private function sendFirstCode(bool $quiet): mixed
@@ -128,6 +128,7 @@ final class EmailOtpChallenge extends Component
         }
         if (! $otp->send($user)) {
             $this->notSent($user);
+            $this->focusField($this->codeFocusId());
 
             return null;
         }
@@ -167,8 +168,10 @@ final class EmailOtpChallenge extends Component
         // one message at a time: the last try's line goes
         $this->resetErrorBag();
         // a code that cannot be one is said so, and costs no try
-        if (preg_match('/^\d{6}$/', (string) preg_replace('/\s+/', '', $this->code)) !== 1) {
-            $this->addError('code', __('auth.step2_err_format'));
+        $typed = (string) preg_replace('/\s+/', '', $this->code);
+        if (preg_match('/^\d{6}$/', $typed) !== 1) {
+            // nothing typed because none was mailed: say how to get one
+            $this->addError('code', __($typed === '' && $this->noCode(PassedFirstStep::member()) ? 'auth.step2_hint_email_none' : 'auth.step2_err_format'));
             $this->focusField('code');
 
             return null;
@@ -192,9 +195,18 @@ final class EmailOtpChallenge extends Component
             return $this->redirectRoute(AdminPlane::prefix().'.login', navigate: false);
         }
 
+        $rlKey = self::verifyKey($user);
+        // A cap held the code back and no earlier one still works: say how to get one. No code is checked
+        // here, so no try is counted; someone out of tries still gets the wait below.
+        if ($this->noCode($user) && ! RateLimiter::tooManyAttempts($rlKey, self::ATTEMPTS)) {
+            $this->addError('code', __('auth.step2_hint_email_none'));
+            $this->focusField('code');
+
+            return null;
+        }
+
         // Each try is counted before its code is checked (an atomic increment), so codes sent side
         // by side get no more than ATTEMPTS checks between them; a right code clears the count.
-        $rlKey = self::verifyKey($user);
         if (RateLimiter::hit($rlKey, self::DECAY) > self::ATTEMPTS) {
             // Hard cap: burn the code so it can't be brute-forced — a fresh one is required.
             app(EmailOtp::class)->invalidate($user);
@@ -282,8 +294,15 @@ final class EmailOtpChallenge extends Component
 
         // One message at a time: the wait replaces the last wrong-code line (the code stays, selected).
         $this->resetErrorBag();
+        $shown = $this->capUntil > now()->getTimestamp();
         $this->notSent($user);
-        $this->focusField('code');
+        // the cap's line was already on the screen: the toast shows that the press was answered
+        $capText = $shown ? $this->capView($user)['capText'] : null;
+        if ($capText !== null) {
+            $this->dispatch('bs-toast', text: $capText);
+        }
+        // with the cap lifted a passkey holder is back at «Gửi mã 6 số tới …», with no field to go to
+        $this->focusField($this->codeFocusId());
     }
 
     /** A code went out: nothing holds the next one back but the short wait. */
@@ -304,29 +323,37 @@ final class EmailOtpChallenge extends Component
     }
 
     /**
-     * The sentence of a full hourly cap while it holds, and whether no code is there to type because the
-     * last one asked for did not go out (still so once the cap has lifted, until one goes out). Shown
-     * only to someone whose first step passed, so it tells a stranger nothing about an account.
+     * The sentence of a full hourly cap while it holds, whether the last code asked for did not go out
+     * ($codeHeld: the screen then keeps «Gửi lại mã», not the first send), and whether no code is there to
+     * type because of it (still so once the cap has lifted, until one goes out). Shown only to someone
+     * whose first step passed, so it tells a stranger nothing about an account.
      *
-     * @return array{capText: ?string, noCode: bool}
+     * @return array{capText: ?string, codeHeld: bool, noCode: bool}
      */
     private function capView(?User $user): array
     {
         if ($user === null || PassedFirstStep::codeHeldUntil() === 0) {
-            return ['capText' => null, 'noCode' => false];
+            return ['capText' => null, 'codeHeld' => false, 'noCode' => false];
         }
 
-        $noCode = ! app(EmailOtp::class)->outstanding($user);
+        $noCode = $this->noCode($user);
         $left = $this->capUntil - now()->getTimestamp();
         $opens = app(SiteTime::class)->forDisplay(CarbonImmutable::createFromTimestampUTC($this->capUntil));
 
         return [
-            'capText' => $left <= 0 || (! $noCode && $this->resent !== 'cap') ? null : Cast::string(__($noCode ? 'auth.step2_cap_none' : 'auth.step2_cap_stands', [
+            'capText' => $left <= 0 ? null : Cast::string(__($noCode ? 'auth.step2_cap_none' : 'auth.step2_cap_stands', [
                 'time' => (string) $opens?->format('H:i'),
                 'minutes' => (int) ceil($left / 60),
             ])),
+            'codeHeld' => true,
             'noCode' => $noCode,
         ];
+    }
+
+    /** The last code asked for did not go out, and no earlier one can still be used. */
+    private function noCode(?User $user): bool
+    {
+        return $user !== null && PassedFirstStep::codeHeldUntil() !== 0 && ! app(EmailOtp::class)->outstanding($user);
     }
 
     private static function verifyKey(User $user): string
