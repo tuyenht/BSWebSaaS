@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Modules\Notifications\Models;
 
-use App\Modules\Notifications\Contracts\NoticeWording;
 use App\Modules\Notifications\Support\NotificationSearchText;
 use App\Modules\Shared\Concerns\HasUlidColumn;
 use App\Modules\Tenancy\Concerns\BelongsToSite;
@@ -29,6 +28,7 @@ class SiteNotification extends Model
 {
     use BelongsToSite;
     use HasUlidColumn;
+    use ReadsAsSentence;
 
     public const UPDATED_AT = null;
 
@@ -47,33 +47,6 @@ class SiteNotification extends Model
                 $notification->search_text = NotificationSearchText::for($notification->data);
             }
         });
-    }
-
-    /** The sentence the reader sees, e.g. "Anh Nam giao bài «Bàn giao dây chuyền» cho bạn". */
-    public function summary(): string
-    {
-        $placeholders = [];
-        foreach ($this->data as $key => $value) {
-            if (is_scalar($value)) {
-                $placeholders[$key] = (string) $value;
-            }
-        }
-
-        // facts stored as codes (a role, a screen) are worded now, in the reader's language
-        $placeholders = [...$placeholders, ...app(NoticeWording::class)->words($this->data)];
-
-        // A notice about a pending change to a subject (rather than the subject itself) reads its
-        // own sentence: "a change to «…»", since the subject stays as it was until approved. A
-        // kind with several sentences (a domain failing, lost, back…) names the one it reads.
-        $sentence = $this->data['sentence'] ?? null;
-        $key = 'notifications.'.$this->kind.match (true) {
-            is_string($sentence) && $sentence !== '' => '.'.$sentence,
-            ($this->data['change'] ?? false) === true => '.change',
-            default => '',
-        };
-        $line = __($key, $placeholders);
-
-        return is_string($line) ? $line : $key;
     }
 
     /**

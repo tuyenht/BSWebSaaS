@@ -7,7 +7,7 @@
     «Liên kết» asks for the password in the shared modal below ($dialog 'link') before going to the provider.
     On the platform console ($platform) the header names the console instead of a website, «Liên kết» goes on to the
     console's own link flow (platform.oauth.start), and the notification choices give way to the board's note
-    (the console has no notification store).
+    (the console's notices offer no choice per kind yet).
     Platform staff sign in with no linked account: on «Tài khoản liên kết» ($linkedStaff) nothing promises it.
     Platform staff ($keepsAuthenticator: the console, or an operator on a website) see the «required» chip and the
     rule line in place of «Tắt xác thực 2 lớp»; every other member keeps the off button.

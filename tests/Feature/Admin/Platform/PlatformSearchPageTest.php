@@ -26,8 +26,8 @@ use Spatie\Permission\PermissionRegistrar;
  * is PlatformSearchTest's; the shared page's own states are SearchResultsPageTest's.
  */
 
-/** The page opened with words, a cold request on warm caches (measured, see the budget tests below). */
-const PSP_BUDGET_GET = 7;
+/** The page opened with words, a cold request on warm caches (measured, see the budget tests below): 7, and the bell's unread count. */
+const PSP_BUDGET_GET = 8;
 
 /** One «Xem thêm»: the operator's roles, the cursor's row, the next rows, their count. */
 const PSP_BUDGET_MORE = 5;

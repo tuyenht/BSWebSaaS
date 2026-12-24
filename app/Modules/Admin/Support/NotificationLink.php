@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support;
 
+use App\Modules\Notifications\Models\PlatformNotification;
 use App\Modules\Notifications\Models\SiteNotification;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 
 /**
@@ -19,7 +21,7 @@ final class NotificationLink
     /**
      * @return array{url: string, act: string}|null
      */
-    public static function for(SiteNotification $notification): ?array
+    public static function for(SiteNotification|PlatformNotification $notification): ?array
     {
         $data = $notification->data;
         $entry = self::ulid($data['entry'] ?? null);
@@ -49,6 +51,9 @@ final class NotificationLink
             // the member who asked, their roles panel open (Thành viên checks the reader may change them)
             'member.access_requested' => ($member = self::ulid($data['requester'] ?? null)) !== null
                 ? self::to(route('admin.users.index', ['mo' => $member], false), 'member') : null,
+            // the console's notices about a promotion: its own page, once the console has one
+            'promotion.submitted', 'promotion.approved', 'promotion.rejected' => ($promotion = self::ulid($data['promotion'] ?? null)) !== null && Route::has('platform.promotions.show')
+                ? self::to(route('platform.promotions.show', ['promotion' => $promotion], false), 'promotion') : null,
             default => null,
         };
     }
