@@ -7,6 +7,7 @@ use App\Modules\Admin\Console\EnsureAiUsageMonths;
 use App\Modules\Admin\Console\EnsureMailMonths;
 use App\Modules\Admin\Console\FillPdfPages;
 use App\Modules\Admin\Console\MediaRefsById;
+use App\Modules\Admin\Console\NotifyStorageNearLimit;
 use App\Modules\Admin\Console\PruneAiUsage;
 use App\Modules\Admin\Console\PruneEmailChangeReversals;
 use App\Modules\Admin\Console\PruneMailLogs;
@@ -18,6 +19,7 @@ use App\Modules\Admin\Console\RekeySiteMedia;
 use App\Modules\Admin\Console\SetWritingGuide;
 use App\Modules\Admin\Console\SliderSlideButtons;
 use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
+use App\Modules\Admin\Http\Controllers\EditPresenceController;
 use App\Modules\Admin\Http\Controllers\FacebookDataDeletionController;
 use App\Modules\Admin\Http\Controllers\QuickSearchController;
 use App\Modules\Admin\Http\Middleware\AddServerTiming;
@@ -195,7 +197,7 @@ final class AdminServiceProvider extends ServiceProvider
         View::addNamespace('admin', $this->app->basePath('app/Modules/Admin/resources/views'));
 
         if ($this->app->runningInConsole()) {
-            $this->commands([CheckSocialApps::class, FillPdfPages::class, MediaRefsById::class, ReconcileBlockUsage::class, ReconcileContentUsage::class, RecoverSiteOwnerCommand::class, RekeySiteMedia::class, EnsureMailMonths::class, PruneMailLogs::class, EnsureAiUsageMonths::class, PruneAiUsage::class, PruneEmailChangeReversals::class, PurgeTemporaryUploads::class, SetWritingGuide::class, SliderSlideButtons::class]);
+            $this->commands([CheckSocialApps::class, FillPdfPages::class, MediaRefsById::class, ReconcileBlockUsage::class, ReconcileContentUsage::class, RecoverSiteOwnerCommand::class, RekeySiteMedia::class, EnsureMailMonths::class, PruneMailLogs::class, EnsureAiUsageMonths::class, PruneAiUsage::class, PruneEmailChangeReversals::class, PurgeTemporaryUploads::class, SetWritingGuide::class, SliderSlideButtons::class, NotifyStorageNearLimit::class]);
         }
 
         // Meta's data-deletion callback and its status page: per IP, a burst Meta never needs.
@@ -220,6 +222,11 @@ final class AdminServiceProvider extends ServiceProvider
             return Limit::perMinute(BuilderPreviewController::PER_MINUTE)
                 ->by(Cast::int($request->user()?->getAuthIdentifier()).':'.($site->hasId() ? $site->id() : 0));
         });
+
+        // An open editor's sign of life: per member, over every website (the throttle runs before the
+        // website is resolved), in a count of its own that uses up no other limit.
+        RateLimiter::for(EditPresenceController::LIMITER, static fn (Request $request): Limit => Limit::perMinute(EditPresenceController::PER_MINUTE)
+            ->by((string) Cast::int($request->user()?->getAuthIdentifier())));
 
         // The top-bar search's quick results (and the results page): per member, over every website. The throttle
         // runs before the website is resolved, so the key's site part is always 0.

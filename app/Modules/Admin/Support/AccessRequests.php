@@ -14,6 +14,7 @@ use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\LimiterGiveBack;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Entitlement\Entitlement;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Routing\Route;
@@ -58,6 +59,7 @@ final readonly class AccessRequests
         private CurrentSite $site,
         private MembershipLock $lock,
         private RoleHierarchyGuard $hierarchy,
+        private Entitlement $entitlement,
     ) {}
 
     /**
@@ -79,7 +81,8 @@ final readonly class AccessRequests
      * The permission $user would ask for on the screen $screen (a route name), or null when there
      * is nothing to ask: not a page of this website's admin, a page with no plain permission or
      * one only the platform grants (no role of the website can hold it), one they can already open,
-     * a support sign-in, or platform staff without a role here.
+     * a support sign-in, platform staff without a role here, or a website whose plan has no members
+     * screen, where nobody could give what is asked.
      */
     public function askable(User $user, string $screen): ?string
     {
@@ -91,6 +94,7 @@ final readonly class AccessRequests
         if ($permission === null
             || ! in_array($permission, PermissionRegistry::TENANT_PERMISSIONS, true)
             || $user->can($permission)
+            || ! in_array('users', $this->entitlement->entitledModuleKeys(), true)
             || $this->lock->reason($user, $this->site->id()) !== null) {
             return null;
         }
