@@ -33,8 +33,8 @@
             <div class="flex size-[46px] items-center justify-center rounded-full bg-admin-primary/8">
                 <x-bs-admin::icon name="ri-upload-cloud-2" class="size-[22px] text-accent" />
             </div>
-            <div class="text-[15px] font-semibold text-heading">{{ __('media.picker_drop_title') }}</div>
-            <div class="text-[12.5px] text-text-muted">{{ __('media.picker_drop_sub') }}</div>
+            <div class="text-lead font-semibold text-text-strong">{{ __('media.picker_drop_title') }}</div>
+            <div class="text-small text-text-muted">{{ __('media.picker_drop_sub') }}</div>
         </div>
         <div class="mp-srcstrip mx-auto grid w-full max-w-[640px] grid-cols-3 gap-3" role="list" aria-label="{{ __('media.picker_sources_label') }}">
             @foreach ($sources as $source)
@@ -45,7 +45,7 @@
                           style="background: {{ $source['color'] }}1a; color: {{ $source['color'] }};">
                         <x-bs-admin::icon :name="$source['icon']" class="size-[22px]" />
                     </span>
-                    <span class="mp-srclbl max-w-full truncate text-center text-xs font-medium leading-snug text-text">{{ $source['label'] }}</span>
+                    <span class="mp-srclbl max-w-full truncate text-center text-caption font-medium leading-snug text-text">{{ $source['label'] }}</span>
                 </button>
                 </div>
             @endforeach
@@ -57,7 +57,7 @@
         @can('media.upload')
             <div class="mx-auto mt-3.5 flex w-full max-w-[640px] items-center gap-3">
                 <span class="h-px flex-1 bg-border-strong"></span>
-                <span class="text-[11.5px] text-body-muted">{{ __('media.picker_url_divider') }}</span>
+                <span class="text-caption text-text-muted">{{ __('media.picker_url_divider') }}</span>
                 <span class="h-px flex-1 bg-border-strong"></span>
             </div>
             <div class="mx-auto mt-2.5 flex w-full max-w-[640px] gap-2">
@@ -68,12 +68,12 @@
                            class="field block w-full rounded-lg border border-border-strong bg-surface pl-[35px] pr-3 text-text placeholder:text-placeholder focus:border-primary-text">
                 </div>
                 <button type="button" wire:click="previewPickerUrl"
-                        class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-admin-primary/20 bg-admin-primary/4 px-[15px] py-[9px] text-[12.5px] font-semibold text-accent">
+                        class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-primary/20 bg-primary/4 px-[15px] py-[9px] text-small font-semibold text-primary-text">
                     <x-bs-admin::icon name="ri-eye" class="size-3.5" />{{ __('media.picker_url_preview') }}
                 </button>
             </div>
             @error('pickerUrlInput')
-                <div class="mx-auto mt-2 flex w-full max-w-[640px] items-center gap-1.5 text-xs text-admin-danger-text">
+                <div class="mx-auto mt-2 flex w-full max-w-[640px] items-center gap-1.5 text-caption text-danger-text">
                     <x-bs-admin::icon name="ri-error-warning" class="size-3.5 shrink-0" />{{ $message }}
                 </div>
             @enderror

@@ -14,7 +14,7 @@
         </div>
     @elseif ($title)
         <div class="border-b border-border px-4 py-3">
-            <h5 class="text-[1rem] font-semibold leading-tight text-body-text">{{ $title }}</h5>
+            <h5 class="text-lead font-semibold leading-tight text-text">{{ $title }}</h5>
         </div>
     @endisset
 
