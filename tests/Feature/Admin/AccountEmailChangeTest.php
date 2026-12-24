@@ -4,6 +4,7 @@ use App\Modules\Admin\Livewire\Account;
 use App\Modules\Admin\Notifications\EmailChangeCodeNotification;
 use App\Modules\Admin\Notifications\EmailChangedNotification;
 use App\Modules\Admin\Support\EmailChange;
+use App\Modules\Admin\Support\EmailChangeReversals;
 use App\Modules\Admin\Support\EmailOtp;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\SignedInDevices;
@@ -200,6 +201,44 @@ it('masks the new address in the notice to the old one and says how to reach sup
         ->and($text)->toContain('n***@congty.vn')->toContain('15/11/2026 09:30')->toContain('hotro@nentang.test')
         ->and($text)->not->toContain('nguyen.van')
         ->and($notice->via(new AnonymousNotifiable))->toBe(['mail']);
+});
+
+it('puts the undo button in the notice, with its hours, and leaves both out without a link', function (): void {
+    $notice = new EmailChangedNotification('09:30 15/11/2026', 'n***@congty.vn');
+    $draw = fn () => app(Tenancy::class)->enter(1, fn () => $notice->toMail(new AnonymousNotifiable));
+    $without = $draw();
+    $notice->notMeUrl = 'https://site.test/admin/email/not-me?token=abc';
+    $with = $draw();
+
+    expect($without->actionUrl)->toBeNull()
+        ->and($with->actionUrl)->toBe($notice->notMeUrl)
+        ->and($with->actionText)->toBe('Không phải tôi')
+        ->and(implode("\n", $with->introLines))->toContain(EmailChangeReversals::TTL_HOURS.' giờ')
+        ->and((string) $with->render())->toContain('token=abc');
+});
+
+it('writes the notice in the language the member saved, not the one this browser is switched to', function (): void {
+    $user = emMember(['preferences' => ['locale' => 'ja']]);
+    $new = emNewAddress();
+    emToLastStep($user, $new)->set('emailCode', emCode($new))->call('confirmEmailChange')->assertSet('emailStep', 0);
+
+    expect(Notification::sent(new AnonymousNotifiable, EmailChangedNotification::class)->sole()->locale)->toBe('ja');
+});
+
+it('mails each change its own working link, and leaves the token out of the audit log', function (): void {
+    $user = emMember();
+    foreach ([1, 2] as $turn) {
+        $new = emNewAddress();
+        emToLastStep($user->fresh(), $new)->set('emailCode', emCode($new))->call('confirmEmailChange')->assertSet('emailStep', 0);
+    }
+
+    $links = Notification::sent(new AnonymousNotifiable, EmailChangedNotification::class)->pluck('notMeUrl')->unique();
+    expect($links)->toHaveCount(2);
+    foreach ($links as $link) {
+        parse_str((string) parse_url((string) $link, PHP_URL_QUERY), $query);
+        expect(app(EmailChangeReversals::class)->find((string) ($query['token'] ?? '')))->not->toBeNull()
+            ->and(DB::connection('pgsql_admin')->table('audit_logs')->whereRaw('meta::text like ?', ['%'.$query['token'].'%'])->exists())->toBeFalse();
+    }
 });
 
 it('asks for the authenticator app instead of a mailed code when it is on, and takes a recovery code once', function (int $hours, bool $known): void {
