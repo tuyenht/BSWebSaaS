@@ -24,6 +24,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -143,8 +144,10 @@ it('links once in the browser and for the member that began, on record, and tell
     Notification::assertSentToTimes($member, SocialLinkedNotification::class, 1);
     Notification::assertSentTo($member, SocialLinkedNotification::class, fn (SocialLinkedNotification $notice, array $channels): bool => in_array('mail', $channels, true)
         && count($channels) === 2 && $notice->tenantSiteId === 1 && $notice->locale === 'vi');
-    $this->get('http://a.test/admin/account?tab=linked&oauth=connected')->assertOk()
-        ->assertSee(__('admin.account.linked_done'))->assertSee(__('admin.account.linked_intro'))->assertSee(__('admin.account.linked_auto'))
+    $back = $this->get('http://a.test/admin/account?tab=linked&oauth=connected')->assertOk();
+    // read out politely: it is news, not an error
+    expect((string) $back->getContent())->toMatch('/<div role="status"(?:(?!<\/div>).)*'.preg_quote(e(__('admin.account.linked_done')), '/').'/s');
+    $back->assertSee(__('admin.account.linked_done'))->assertSee(__('admin.account.linked_intro'))->assertSee(__('admin.account.linked_auto'))
         ->assertDontSee(__('admin.account.linked_done_staff'));
 });
 
@@ -517,4 +520,47 @@ it('mails the notice through the platform\'s outbox and words it in every langua
         }
         expect(app(MailSendContext::class)->via)->toBe('platform');
     });
+});
+
+it('turns «Liên kết» off for a member with no password and says why, and refuses the link all the same', function (): void {
+    $member = alMember();
+    $opened = app(Tenancy::class)->enter(1, fn () => alAccount($member)
+        ->assertSeeHtml("openDialog('link', 'google')")->assertDontSee(__('admin.account.pk_why_no_password'))
+        ->call('openDialog', 'link', 'google')->assertSet('dialogOpen', true));
+
+    // no password on record (written past the hashing cast): this account signs in by a provider only
+    User::query()->whereKey($member->id)->update(['password' => '']);
+    $member = $member->fresh();
+    app(Tenancy::class)->enter(1, function () use ($member, $opened): void {
+        $page = alAccount($member)
+            ->assertSee(__('admin.account.pk_why_no_password'))
+            ->assertDontSee(__('admin.account.linked_meta_no', ['provider' => 'Google']))
+            ->assertDontSeeHtml("openDialog('link', 'google')");
+        expect(preg_match('/<button(?=[^>]*\sdisabled)(?=[^>]*aria-describedby="ac-lk-google")[^>]*>/', $page->html()))->toBe(1);
+
+        // a dialog that asks for a password this member does not have never opens
+        $page->call('openDialog', 'link', 'google')->assertSet('dialogOpen', false)->assertSet('dialog', '');
+
+        // one opened while there was a password is refused with the reason
+        $opened->set('confirmPassword', 'gi-cung-duoc')->call('linkProvider')->assertNoRedirect()->assertHasErrors('confirmPassword');
+        expect($opened->errors()->first('confirmPassword'))->toBe(__('admin.account.pk_why_no_password'))
+            ->and(session()->has(SocialLinkGrant::KEY))->toBeFalse();
+    });
+});
+
+it('says how long the wait is after too many wrong passwords, tied to the field', function (): void {
+    $member = alMember();
+    $this->freezeSecond();
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        $page = alAccount($member)->call('openDialog', 'link', 'google');
+        foreach (range(1, 6) as $ignored) {
+            $page->set('confirmPassword', 'sai')->call('linkProvider');
+        }
+        $page->assertSee(Str::before(__('admin.account.throttled'), ':seconds'))->assertDispatched('account-focus', id: 'ac-dlg-pw')
+            ->assertSeeHtml('aria-invalid="true" aria-describedby="ac-dlg-h"')->assertSeeHtml('role="alert" id="ac-dlg-h"')
+            // while a try is checked: the button says so, and neither the field nor «Hủy» can be used
+            ->assertSee(__('admin.account.checking'));
+        expect(preg_match_all('/<(?:input|button)(?=[^>]*wire:loading\.attr="disabled")(?=[^>]*wire:target="linkProvider")/', $page->html()))->toBe(3);
+    });
+    RateLimiter::clear('confirm-identity:'.$member->id);
 });

@@ -1,8 +1,8 @@
 <div class="auth-glass">
     <h2 class="auth-title">{{ __('auth.welcome') }}</h2>
 
-    {{-- One box for the one-shot confirmations: the one flashed by the step that led here (password reset,
-         email verified), or, after «Xoá và thoát» in the ended-session dialog, the cleared-text notice
+    {{-- One box for the one-shot confirmations: the one flashed by the step that led here (email
+         verified), or, after «Xoá và thoát» in the ended-session dialog, the cleared-text notice
          (a flag in this tab's sessionStorage, read and dropped by Alpine.data('bsWiped') in admin-session.js;
          nothing goes to the server). wire:ignore.self keeps it shown when the form re-renders. --}}
     <div class="auth-alert auth-alert--success" role="status" style="margin-bottom:14px{{ $status !== '' ? '' : ';display:none' }}" x-data="bsWiped" x-show="on || @js($status !== '')" wire:ignore.self>{{ $status !== '' ? $status : __('errors.warn.wiped') }}</div>
@@ -60,6 +60,7 @@
 
         {{-- Bot challenge (Cloudflare Turnstile) — dormant until TURNSTILE_SITE_KEY is set --}}
         @include('admin::partials.turnstile-field')
+        @include('admin::partials.send-check')
 
         {{-- Error banner (auth failure / rate limit are attached to the email field) --}}
         @error('email')

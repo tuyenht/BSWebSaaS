@@ -123,6 +123,20 @@ function cnpEnglish(): void
     });
 }
 
+it('names no Meta or TikTok pixel in the preview, on a website whose visitors get them', function (): void {
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', 'a.test')->update(['kind' => 'custom']);
+    app(Tenancy::class)->enter(1, fn () => SiteIntegration::query()->create(['provider' => 'meta', 'enabled' => true, 'public_id' => '123456789012345', 'load_strategy' => 'now']));
+
+    $html = (string) cnpPreview($this, cnpManager())->assertOk()->getContent();
+    expect(cnpConfig($html))->toHaveKey('i')->not->toHaveKey('x')
+        ->and($html)->not->toContain('123456789012345');
+
+    auth()->logout();
+    app()->forgetScopedInstances();
+    $this->flushSession();
+    expect((string) $this->get('http://a.test/')->getContent())->toContain('123456789012345');
+});
+
 it('draws the home page with the bar in the unsaved words of the language asked for, marked inert', function (): void {
     cnpEnglish();
     $manager = cnpManager();

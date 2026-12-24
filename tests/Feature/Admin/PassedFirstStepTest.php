@@ -196,7 +196,7 @@ it('hands out no passkey options and counts no passkey try once the step has end
 
 it('ends the step a Google sign-in passed in the same ways', function (string $how): void {
     [$user] = pfMember(true);
-    Cache::put('oauth-login:tok', ['uid' => $user->getKey(), 'nonce' => hash('sha256', 'n'), 'provider' => 'google', 'trusted' => true], 120);
+    Cache::put('oauth-login:tok', ['uid' => $user->getKey(), 'nonce' => hash('sha256', 'n'), 'account' => $user->signInFingerprint(), 'provider' => 'google', 'trusted' => true], 120);
     $this->withCookie('oauth_login_nonce', 'n')->get('http://a.test/admin/oauth/finish?token=tok')->assertRedirect('http://a.test/admin/two-factor/challenge');
     pfOnHost('a.test');
     Livewire::test(TwoFactorChallenge::class)->assertNoRedirect();
