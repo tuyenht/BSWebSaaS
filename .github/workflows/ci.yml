@@ -885,11 +885,13 @@ jobs:
       - name: Render admin screens (no login)
         run: php artisan test tests/Tools/RenderAdminPreviewTest.php
 
-      # The screens just rendered (made-up data) and their styles and scripts, kept three days, so that a
-      # change can be looked at in a browser without rendering all of them again on the shared dev server.
+      # The screens just rendered (seeded data, all of it already in this repository) and their styles and
+      # scripts, kept three days, so that a change can be looked at in a browser without rendering all of
+      # them again on the shared dev server.
       # continue-on-error: a report, it must never be why the job goes red.
       - name: Upload the admin screens
         continue-on-error: true
+        timeout-minutes: 3
         uses: actions/upload-artifact@v7
         with:
           name: admin-screens
