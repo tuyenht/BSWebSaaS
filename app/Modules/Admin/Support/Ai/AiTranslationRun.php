@@ -39,8 +39,10 @@ use Throwable;
  *    (AiWriteRefused) is answered in plain words, its charge going back with the savepoint. Its
  *    words are held and charged exactly as a fill's.
  *    An item filled text by text (AiFillsMissing: a form, board 15) is never translated again: a part
- *    sends only the texts its version misses, and what it misses is read again under the row lock, so a
- *    text filled, changed or removed while the AI worked is neither written nor charged.
+ *    sends only the texts its version misses, read again once the job's lock is held (what another tab's
+ *    part has just filled is not sent again), and again under the row lock, so a text filled, changed or
+ *    removed while the AI worked is neither written nor charged. A version holding a text its box cannot
+ *    store (AiFillsMissing::unstorable) is refused before the call: nothing could be written there.
  *  - What is sent, in ONE call per part: the item's short fields, then its body's texts, each
  *    distinct text once.
  *  - The words of a part: the source words sent (AiWordQuota::words). Refused before the call, nothing
@@ -178,7 +180,7 @@ final readonly class AiTranslationRun
         $missing = $item->missing($from, $codes);
         $words = [];
         foreach ($codes as $code) {
-            $source = self::sendable($item, $from, $missing[$code] ?? null);
+            $source = self::sendable($item, $from, $missing[$code] ?? null, $code);
             if ($source['refused'] !== null) {
                 return self::refusePlan($source['refused']['message']);
             }
@@ -188,6 +190,10 @@ final readonly class AiTranslationRun
         }
         if ($words === []) {
             return self::refusePlan(__($item->words('filled')));
+        }
+        $held = $item->unstorable($from, array_map(strval(...), array_keys($words)));
+        if ($held !== []) {
+            return self::refusePlan(reset($held));
         }
         $total = array_sum($words);
         $left = $this->quota->state()['left'];
@@ -207,16 +213,17 @@ final readonly class AiTranslationRun
      */
     private function source(AiTranslatable $item, string $from, string $to): array
     {
-        return self::sendable($item, $from, $item instanceof AiFillsMissing ? ($item->missing($from, [$to])[$to] ?? null) : $item->saved($from));
+        return self::sendable($item, $from, $item instanceof AiFillsMissing ? ($item->missing($from, [$to])[$to] ?? null) : $item->saved($from), $to);
     }
 
     /**
-     * $saved as one part sends it, or why it cannot be sent (`refused`, with nothing else filled).
+     * $saved as one part sends it, or why it cannot be sent (`refused`, with nothing else filled). $to is the
+     * language it is for, where versions send different texts: named in what the refusal says.
      *
      * @param  Saved|null  $saved
      * @return Source
      */
-    private static function sendable(AiTranslatable $item, string $from, ?array $saved): array
+    private static function sendable(AiTranslatable $item, string $from, ?array $saved, ?string $to = null): array
     {
         if ($saved === null) {
             return self::unsendable(__($item->words('source'), ['lang' => LangBar::name($from)]));
@@ -225,12 +232,13 @@ final readonly class AiTranslationRun
         // what is sent: the fields, then the body's segments, each distinct text once
         $texts = array_values(array_unique([...array_values($saved['fields']), ...array_column($saved['segments'], 'text')]));
         $words = AiWordQuota::words($texts);
+        $lang = $to === null ? '' : LangBar::name($to);
         $max = max(1, Cast::int(config('bs-ai.translate.max_words'), 4000));
         if ($words > $max) {
-            return self::unsendable(__($item->words('long'), ['words' => self::number($words), 'max' => self::number($max)]));
+            return self::unsendable(__($item->words('long'), ['lang' => $lang, 'words' => self::number($words), 'max' => self::number($max)]));
         }
         if (array_sum(array_map(mb_strlen(...), $texts)) > $max * self::CHARS_PER_WORD) {
-            return self::unsendable(__($item->words('size'), ['max' => self::number($max * self::CHARS_PER_WORD)]));
+            return self::unsendable(__($item->words('size'), ['lang' => $lang, 'max' => self::number($max * self::CHARS_PER_WORD)]));
         }
 
         return ['refused' => null, 'texts' => $texts, 'words' => $words, 'saved' => $saved];
@@ -284,6 +292,21 @@ final readonly class AiTranslationRun
             $why = $version !== null ? self::replaceRefusal($item, $to, $version) : null;
             if ($why !== null) {
                 return self::refuse(__($why));
+            }
+            if ($item instanceof AiFillsMissing) {
+                // a part that finished since the read above may have filled some of the texts and left others:
+                // only what is still missing is held, sent and charged
+                $source = $this->source($item, $from, $to);
+                if ($source['refused'] !== null) {
+                    return $source['refused'];
+                }
+                if ($source['texts'] === []) {
+                    return self::refuse(__('entries.ai.err_filled', ['lang' => LangBar::name($to)]));
+                }
+                $held = $item->unstorable($from, [$to])[$to] ?? null;
+                if ($held !== null) {
+                    return self::refuse($held);
+                }
             }
             $result = DB::transaction(function () use ($item, $from, $to, $source, $slot, $version, &$reached, &$partial): array {
                 return $this->translate($item, $from, $to, $source, $slot, $version, $reached, $partial);
@@ -491,7 +514,7 @@ final readonly class AiTranslationRun
         $lines = [$written['head']];
         $left = $written['left'] + (count($fields) - $fieldsDone);
         if ($left > 0) {
-            $lines[] = Cast::string(__('entries.ai.r_left', ['count' => $left, 'lang' => $fromName]));
+            $lines[] = Cast::string(__($item instanceof AiFillsMissing ? $item->words('left') : 'entries.ai.r_left', ['count' => $left, 'lang' => $fromName]));
         }
         if ($cut > 0) {
             $lines[] = Cast::string(__($item->words('cut'), ['count' => $cut, 'max' => $max]));

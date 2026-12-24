@@ -54,7 +54,7 @@
         {{-- The language bar (board 15, the editors' shared bar): the language open and how far every other is
              written; another opens in this editor with its own link, through the unsaved-changes question. With
              «Dịch sang N ngôn ngữ» / «Dịch bản X», or «Dịch — đang khóa» and its band under the bar. --}}
-        @include('admin::partials.ai-lang-bar', ['focus' => 'bm-name', 'planOn' => $langManage !== null, 'glyph' => 'size-[1.15em] shrink-0', 'lockUnder' => true])
+        @include('admin::partials.ai-lang-bar', ['focus' => 'bm-name', 'planOn' => $langManage !== null, 'glyph' => 'size-[1.15em] shrink-0', 'lockUnder' => true, 'sourceLine' => $aiSourceLine])
     @endif
 
     <div class="flex flex-wrap items-start gap-4">
@@ -459,7 +459,7 @@
         </aside>
     </div>
 
-    <x-bs-admin::save-bar :changes="$changes" :invalid="$invalid" live first-error="bm-first-error" />
+    <x-bs-admin::save-bar :changes="$changes" :invalid="$invalid" :confirm="$unchecked" live first-error="bm-first-error" />
     <x-bs-admin::unsaved-dialog :count="$changes" :label="$title" save="save" discard="resetChanges" :body="$leave"
         :save-label="__('form_builder.leave_save')" :discard-label="__('form_builder.leave_discard')" />
     <x-bs-admin::toast :message="$toastMsg" :tone="$toastTone" :seq="$toastSeq" :sticky="$toastTone === 'info'" dismiss="closeToast" :undo="$removed !== null || $switchUndo !== null ? 'undoLast' : null" />

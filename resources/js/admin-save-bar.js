@@ -6,7 +6,8 @@
 //    comes from the shared unsaved-changes dialog ('bs-unsaved-typed'), so the bar and the leave
 //    guard read one and the same flag.
 //  - Nothing changed: both buttons are off and the status says so ("Chưa có thay đổi", or "Đã lưu
-//    HH:MM" once saved on this visit). "Lưu" stays focusable (aria-disabled) and does nothing.
+//    HH:MM" once saved on this visit). "Lưu" stays focusable (aria-disabled) and does nothing, unless
+//    the server marks the page as one to confirm (data-confirm): "Lưu" then works with no change.
 //  - A section that checks its fields as they are left (live) sends "Lưu" to the first field in
 //    error while any is left; the others let the server check on save.
 //  - "Lưu" shows it is busy at once and takes no second press until the round trip is over.
@@ -37,6 +38,7 @@ export function saveBar(cfg) {
     return {
         count: 0,
         invalid: 0,
+        confirm: 0,
         typed: false,
         busy: '',
         savedAt: '',
@@ -73,11 +75,12 @@ export function saveBar(cfg) {
             document.documentElement.style.removeProperty('--sb-h');
         },
 
-        /** The server's counts, as Livewire last drew them. */
+        /** The server's counts, and whether the page is one to confirm, as Livewire last drew them. */
         read() {
             const el = this.$refs.state;
             this.count = el ? Number(el.getAttribute('data-changes')) || 0 : 0;
             this.invalid = el ? Number(el.getAttribute('data-invalid')) || 0 : 0;
+            this.confirm = el ? Number(el.getAttribute('data-confirm')) || 0 : 0;
         },
 
         fit() {
@@ -95,7 +98,7 @@ export function saveBar(cfg) {
         },
 
         get blocked() {
-            return !this.dirty || (cfg.live && this.invalid > 0);
+            return (!this.dirty && !this.confirm) || (cfg.live && this.invalid > 0);
         },
 
         get changesText() {
@@ -111,7 +114,7 @@ export function saveBar(cfg) {
         },
 
         async go() {
-            if (this.busy || !this.dirty) {
+            if (this.busy || (!this.dirty && !this.confirm)) {
                 return;
             }
             if (cfg.live && this.invalid > 0) {

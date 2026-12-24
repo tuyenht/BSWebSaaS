@@ -60,8 +60,9 @@ use Livewire\Component;
  * with the main language's words as the examples, and what every language shares (switch, emails,
  * fields, their kinds, order and settings) shown locked with «Chung» (SaveForm::translate). The bar's
  * «Dịch sang N ngôn ngữ» / «Dịch bản X» (TranslatesWithAi, Support\Forms\FormAiItem) fills by AI the texts
- * another language misses, stored at once, never over a text it has; while the plan gives no AI words the
- * bar draws the board's lock.
+ * another language misses, stored at once, never over a text it has, and marks that version «AI vừa dịch —
+ * chưa kiểm» until «Lưu» there: a member who finds it right presses it with nothing changed. While the plan
+ * gives no AI words the bar draws the board's lock.
  * A file field («Tệp đính kèm») picks one of the platform's kinds of file and how many (1 to 5);
  * the kind is offered only while the website may newly add it (FormFieldTypes::addableFileKinds: the
  * platform's forms.file_kinds, and for drawings and pictures the plan's forms.attachments, asked even
@@ -489,6 +490,10 @@ final class FormEditor extends Component
         $this->dispatch('bm-focus', id: $this->errorsByKey()[$first]['id']);
     }
 
+    /**
+     * «Lưu»: the draft is stored. With nothing changed nothing is written; only a version marked «AI vừa
+     * dịch — chưa kiểm» then loses its mark (unchecked()), by the same right.
+     */
     public function save(): void
     {
         $errors = $this->errorsByKey();
@@ -498,7 +503,8 @@ final class FormEditor extends Component
 
             return;
         }
-        if ($this->changeCount() === 0 || ! $this->entitled()) {
+        $checked = $this->unchecked();
+        if (($this->changeCount() === 0 && ! $checked) || ! $this->entitled()) {
             return;
         }
 
@@ -517,7 +523,9 @@ final class FormEditor extends Component
         $draft = $this->draft();
         $dropped = 0;
         try {
-            if ($form !== null && $this->translating()) {
+            if ($form !== null && $checked) {
+                // the AI's version is right as it is: nothing to write
+            } elseif ($form !== null && $this->translating()) {
                 ['form' => $form, 'dropped' => $dropped] = app(SaveForm::class)->translate($form, $draft, $this->locale, $this->source, $this->choiceValues, $this->choiceSources);
             } else {
                 $form = app(SaveForm::class)->handle($form, $draft, $this->locale);
@@ -563,6 +571,12 @@ final class FormEditor extends Component
             return;
         }
         $this->toast(__('form_builder.toast_saved'));
+    }
+
+    /** Whether the version open is one AI made, not saved since, with nothing changed: «Lưu» then says it was checked. */
+    private function unchecked(): bool
+    {
+        return $this->ulid !== null && $this->translating() && isset($this->aiMarks[$this->locale]) && $this->changeCount() === 0;
     }
 
     /** «Bỏ thay đổi»: back to the form as last saved (a new form: its starting point). */
@@ -624,6 +638,7 @@ final class FormEditor extends Component
         return $this->titled(view('admin::livewire.forms.editor', [
             'title' => $title,
             'changes' => $changes,
+            'unchecked' => $this->unchecked(),
             'invalid' => count($errors),
             'shown' => $shown,
             'firstError' => $firstError,
@@ -651,6 +666,7 @@ final class FormEditor extends Component
             'langName' => LangBar::name($this->locale),
             'sharedWhy' => $this->translating() ? $this->sharedWhy() : '',
             'thanks' => $this->thanksView(),
+            'aiSourceLine' => $this->aiSourceLine(),
             'langManage' => $this->langBar !== [] && $user instanceof User && $user->can('settings.manage') ? route('admin.settings.languages') : null,
         ]), $title);
     }
@@ -1115,6 +1131,23 @@ final class FormEditor extends Component
             array_keys($this->aiMarks));
         // for who may change this form (asked only while AI is on)
         $this->aiBar = $this->readAiBar(fn (): bool => Gate::allows('update', $form), $this->langBar, missing: FormAiItem::costs($form, $source, $others));
+    }
+
+    /**
+     * The line under the bar on the main language while AI can fill the others (board 15): it ends with the
+     * button instead of typing them in. Null: the shared bar's own line.
+     */
+    private function aiSourceLine(): ?string
+    {
+        // the words are read only while AI is on, the plan gives it and this member may change the form
+        if ($this->translating() || ($this->aiBar['quota'] ?? null) === null || ($this->aiBar['left'] ?? 0) <= 0) {
+            return null;
+        }
+        $others = count($this->langBar) - 1;
+        $short = count(array_filter($this->langBar, static fn (array $l): bool => ! $l['source'] && $l['done'] < $l['total']));
+
+        return trans_choice('form_builder.ai.n_source', $others, ['code' => strtoupper($this->source), 'count' => $others])
+            .($short > 0 ? ' '.Cast::string(__('admin.lb.n_source_missing', ['count' => $short])) : '');
     }
 
     /** The form open in this editor as stored in the current website (404 when it is not there), its fields too. */

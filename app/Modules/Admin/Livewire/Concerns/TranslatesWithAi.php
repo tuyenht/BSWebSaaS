@@ -42,7 +42,8 @@ use Throwable;
  *
  * An editor whose versions are filled text by text (the form editor, an Ai\AiFillsMissing item) gives
  * readAiBar() the words each version misses: the button then fills what is missing in any version, a half
- * filled one too, says the words it uses, and never becomes «Dịch lại bản X».
+ * filled one too, says the words it uses, and never becomes «Dịch lại bản X». What AI writes there is on the
+ * website at once, so its privacy line asks to read it right after, not before publishing.
  *
  * Synchronous on purpose, not a queued job: one language is one AI call of at most
  * bs-ai.translate.budget seconds, under Octane's 30 s request limit, and the member sees each version
@@ -331,7 +332,7 @@ trait TranslatesWithAi
             // the month's words whenever they were read (locked too), so the editor never reads them twice
             'left' => $state['left'] ?? null,
             'busy' => Cast::string(__($replace ? 'entries.ai.busy_again' : 'entries.ai.busy')),
-            'privacy' => Cast::string(__('entries.ai.privacy')),
+            'privacy' => Cast::string(__($missing !== null ? 'form_builder.ai.privacy' : 'entries.ai.privacy')),
             // on the source version a run fills every empty version, one part per language, side by side
             'many' => $current['source'],
             // «Dịch lại bản X»: asked first (the editor's confirmation), `:words` filled in from the plan

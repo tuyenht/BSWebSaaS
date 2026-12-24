@@ -2,6 +2,7 @@
     'changes' => 0,
     'invalid' => 0,
     'live' => false,
+    'confirm' => false,
     'save' => 'save',
     'discard' => 'resetChanges',
     'firstError' => null,
@@ -14,7 +15,9 @@
     // `invalid` its count of fields in error; with `live` the section checks fields as they are left,
     // so "Lưu" takes the member to the first error instead of saving while one is left. `firstError`
     // names the page's window event that opens the group holding it (with `firstErrorDetail`);
-    // without one the bar focuses the first field marked aria-invalid. Behaviour:
+    // without one the bar focuses the first field marked aria-invalid. `confirm`: "Lưu" also works
+    // with nothing changed, because it says the member has checked what the page shows (a version
+    // AI translated); the status and "Bỏ thay đổi" stay those of a clean page. Behaviour:
     // resources/js/admin-save-bar.js (Alpine.data 'bsSaveBar', started by the shared lazy loader).
     // Livewire redraws the hidden state element only; the status and the buttons belong to the
     // browser once the part has started (typed text the server has not seen counts as a change), so
@@ -25,13 +28,13 @@
     // a "Lưu" that works without the part (a native button of the plain form after the bar, which
     // Livewire sends, typed text included) and "Thử lại", which never reloads the page here
     // (data-bs-lazy-keep), so nothing typed is lost.
-    // Enter in a one-line field of a form in the section is "Lưu" (go(): nothing to save does
+    // Enter in a one-line field of a form in the section is "Lưu" (go(): nothing to save or confirm does
     // nothing, a save under way takes no second one); the section's forms never submit themselves.
     // Not while an input method is still composing a word (Vietnamese typing).
     $changes = max(0, (int) $changes);
     $invalid = max(0, (int) $invalid);
     $clean = $changes === 0;
-    $blocked = $clean || ($live && $invalid > 0);
+    $blocked = ($clean && ! $confirm) || ($live && $invalid > 0);
     $config = [
         'save' => $save,
         'discard' => $discard,
@@ -50,7 +53,7 @@
      role="region" aria-label="{{ __('admin.savebar.region') }}"
      class="sticky bottom-0 z-20 -mb-4 mt-4 flex flex-wrap items-center gap-x-3.5 gap-y-2.5 border-t border-border bg-surface pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] lg:-mb-6">
     <span hidden x-ref="state" data-sb-state data-changes="{{ $changes }}" data-invalid="{{ $invalid }}"
-          data-first-error="{{ json_encode((object) $firstErrorDetail) }}" @if ($clean) data-clean @endif></span>
+          data-first-error="{{ json_encode((object) $firstErrorDetail) }}" @if ($clean) data-clean @endif @if ($confirm) data-confirm="1" @endif></span>
 
     <div wire:ignore data-bs-lazy-wait id="{{ $stat }}" role="status" aria-live="polite"
          class="flex min-w-0 flex-auto flex-wrap items-center gap-x-3 gap-y-1 text-[calc(0.875rem+var(--user-text-boost))] leading-snug">

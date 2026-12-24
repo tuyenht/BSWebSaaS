@@ -31,8 +31,9 @@ use InvalidArgumentException;
  *
  * The version is stored the way the member's own «Lưu» in that language stores it (SaveForm::translate,
  * with its log entry), under the form's row lock: visitors read it at once, as they read any saved form.
- * A text the AI did not answer stays empty, so visitors keep reading the main language there. Until
- * that version is saved from the editor it is marked «AI vừa dịch — chưa kiểm».
+ * A text the AI did not answer stays empty, so visitors keep reading the main language there. A version
+ * that already holds a text over its box's limit is refused before the call (unstorable()). Until that
+ * version is saved from the editor, with or without an edit, it is marked «AI vừa dịch — chưa kiểm».
  *
  * @phpstan-import-type Saved from AiTranslatable
  * @phpstan-import-type Segment from AiTranslatable
@@ -45,6 +46,7 @@ final readonly class FormAiItem implements AiFillsMissing
         'long' => 'form_builder.ai.err_long',
         'size' => 'form_builder.ai.err_size',
         'filled' => 'form_builder.ai.none',
+        'left' => 'form_builder.ai.r_left',
     ];
 
     public function __construct(private Form $form) {}
@@ -87,6 +89,42 @@ final readonly class FormAiItem implements AiFillsMissing
         $form = $this->stored();
 
         return $form === null ? [] : self::missingOf($form, $from, $codes);
+    }
+
+    public function unstorable(string $from, array $codes): array
+    {
+        $form = $this->stored();
+        if ($form === null) {
+            return [];
+        }
+        // each text by language, the name of its box in the editor and the most characters it stores
+        $boxes = [
+            [$form->name, Cast::string(__('form_builder.name_label')), FormDraft::MAX_NAME],
+            [$form->success_message, Cast::string(__('form_builder.success_label')), FormDraft::MAX_SUCCESS],
+        ];
+        foreach ($form->fields as $field) {
+            if ($field->key === Form::CONSENT_KEY) {
+                continue;
+            }
+            $label = FormDraft::own($field->label, $from);
+            $box = $label !== '' ? $label : Cast::string(__('form_builder.field_unnamed'));
+            $boxes[] = [$field->label, $box, FormDraft::MAX_NAME];
+            foreach (FormFieldTypes::isChoice($field->type) ? FormFieldTypes::choices($field) : [] as $choice) {
+                $boxes[] = [$choice['label'], $box, FormDraft::MAX_NAME];
+            }
+        }
+        $refused = [];
+        foreach ($codes as $code) {
+            foreach ($boxes as [$map, $box, $max]) {
+                if (mb_strlen(FormDraft::own($map, $code)) > $max) {
+                    $refused[$code] = Cast::string(__('form_builder.ai.err_held', ['lang' => LangBar::name($code), 'box' => $box, 'max' => $max]));
+
+                    break;
+                }
+            }
+        }
+
+        return $refused;
     }
 
     public function filled(): array
@@ -186,7 +224,8 @@ final readonly class FormAiItem implements AiFillsMissing
         try {
             app(SaveForm::class)->translate($form, $draft, $to, $from, $choiceValues, $choiceSources);
         } catch (InvalidArgumentException $e) {
-            // a text the version already held cannot be stored: the member's own save would be refused too
+            // the version now holds what its box cannot store (unstorable() found nothing before the call):
+            // the member's own save would be refused too
             throw new AiWriteRefused(Cast::string(__('form_builder.toast_failed')), previous: $e);
         }
 

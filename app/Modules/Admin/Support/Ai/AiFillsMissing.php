@@ -12,7 +12,9 @@ namespace App\Modules\Admin\Support\Ai;
  * the AI worked is then neither written nor charged.
  *
  * For such an item filled() counts a version as filled only once nothing is missing in it (0 until
- * then), and words() also knows `filled` (nothing is missing in any version asked for, no parameter).
+ * then), and words() also knows `filled` (nothing is missing in any version asked for, no parameter) and
+ * `left` (texts that did not come back, :count and the source's :lang); its `long` and `size` also take
+ * :lang, the version whose texts are too many.
  *
  * @phpstan-import-type Saved from AiTranslatable
  */
@@ -29,4 +31,16 @@ interface AiFillsMissing extends AiTranslatable
      * @phpstan-impure
      */
     public function missing(string $from, array $codes): array;
+
+    /**
+     * The versions of $codes that already hold a text longer than its box stores, so nothing can be written
+     * into them until the member shortens it: by language, the refusal in plain words. Read from the
+     * database at each call, before the AI is called, in the same number of queries whatever their number.
+     *
+     * @param  list<string>  $codes
+     * @return array<string, string>
+     *
+     * @phpstan-impure
+     */
+    public function unstorable(string $from, array $codes): array;
 }

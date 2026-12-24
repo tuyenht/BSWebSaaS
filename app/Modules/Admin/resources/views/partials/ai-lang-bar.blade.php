@@ -2,11 +2,13 @@
      the content editor (board 07), the product editor (board 09) and the form editor (board 15) draw the same
      bar, run and job card.
      Takes $langBar, $langManage, $focus (the field a version opens on), $aiBar, $aiMarks, $locale, $glyph,
-     $planOn (whether «Xem gói nâng cấp» is offered beside the locked button) and $lockUnder (true: the plan's
+     $planOn (whether «Xem gói nâng cấp» is offered beside the locked button), $lockUnder (true: the plan's
      lock as board 15 draws it, one band under the bar; else board 09's, a band above it and a line under
-     the button). --}}
+     the button) and $sourceLine (the editor's own words under the bar on the source version; null: the
+     bar's). --}}
 @php
     $lockUnder ??= false;
+    $sourceLine ??= null;
     // why «Dịch sang N ngôn ngữ» is off (Concerns\TranslatesWithAi), or null while it may run
     $aiWhy = $aiBar['why'] ?? null;
     // the button that runs (not drawn for a member who may not edit, nor while the plan locks it)
@@ -191,6 +193,20 @@
                 <span id="lb-ai-pv" class="sr-only">{{ $aiBar['privacy'] }}</span>
             </div>
         </x-slot:actions>
+    @endif
+    @if ($sourceLine !== null)
+        {{-- drawn as the bar draws its own line: a narrow bar shows the first part and «Xem thêm» --}}
+        <x-slot:note>
+            <div class="lb-note" id="lb-note" data-tone="plain" x-bind:data-open="noteOpen ? '' : null" data-ai-source-line>
+                <x-bs-admin::icon name="ri-star-fill" class="lb-g lb-note-i" />
+                <span class="lb-note-full">{{ $sourceLine }}</span>
+                <span class="lb-note-head">{{ \Illuminate\Support\Str::before($sourceLine, ' — ') }}</span>
+                <button type="button" class="lb-note-tg" aria-expanded="false" x-bind:aria-expanded="noteOpen ? 'true' : 'false'" aria-controls="lb-note" x-on:click="noteOpen = ! noteOpen">
+                    <span x-show="! noteOpen">{{ __('admin.lb.note_more') }}</span>
+                    <span x-show="noteOpen" x-cloak>{{ __('admin.lb.note_less') }}</span>
+                </button>
+            </div>
+        </x-slot:note>
     @endif
 </x-bs-admin::lang-bar>
 @if (($aiBar['locked'] ?? false) && $lockUnder)
