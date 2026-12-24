@@ -15,7 +15,6 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Support\EntryContentWriter;
-use App\Modules\Cms\Support\EntryShareImage;
 use App\Modules\Cms\Support\JobFacts;
 use App\Modules\Cms\Support\PageCap;
 use App\Modules\Cms\Validation\EntryContentRules;
@@ -120,6 +119,10 @@ final readonly class RestoreEntryRevision
                 // Live content this member's save would hold back goes into the pending change, as their save does.
                 if ($this->changes->holdsBack($entry, $actor)) {
                     $this->intoChange($entry, $revision->locale, $content, $actor, $shareGone);
+                    // the change keeps its own share picture: nothing of it is left empty
+                    if ($shareGone) {
+                        $dropped--;
+                    }
 
                     return true;
                 }
@@ -213,19 +216,13 @@ final readonly class RestoreEntryRevision
             + array_intersect_key($content, array_flip(['title', 'slug', 'excerpt', 'seo_title', 'seo_description', 'author_name', 'cover_alt', 'focus_keyword']));
         $shared = array_intersect_key($content, array_flip(['template_override', 'cover_media_id', 'meta', 'page_kind']));
         // The share picture is set in the default language only: another language's version brings none back,
-        // and a picture that left the library leaves the change's as it is. One that differs from what the
-        // change holds names its language, so approving writes it even after the default changes.
+        // and a picture that left the library leaves the change's as it is. One that differs from that
+        // language's live picture names the language, so approving writes it even after the default changes;
+        // one that equals it takes away any name the change holds, and the website's pictures stay as they are.
         if ($locale === $this->locales->default() && ! $shareGone) {
             $text['og_image_id'] = $content['og_image_id'] ?? null;
-            $setBy = $change !== null ? EntryShareImage::setBy($change) : null;
-            $named = is_string($held['share_from'] ?? null);
-            $setText = $setBy !== null ? ($change?->content['locales'][$setBy] ?? null) : null;
-            $shown = is_array($setText) && array_key_exists('og_image_id', $setText)
-                ? $setText['og_image_id']
-                : $entry->translationFor($locale)?->og_image_id;
-            if (MediaRefs::id($text['og_image_id']) !== MediaRefs::id($shown) || ($named && $setBy !== $locale)) {
-                $shared['share_from'] = $locale;
-            }
+            $differs = MediaRefs::id($text['og_image_id']) !== MediaRefs::id($entry->translationFor($locale)?->og_image_id);
+            $shared['share_from'] = $differs ? $locale : null;
         }
 
         try {

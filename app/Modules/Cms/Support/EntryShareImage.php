@@ -8,6 +8,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Media\Models\Media;
+use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Tenancy\Context\SiteLocale;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\JoinClause;
@@ -77,6 +78,24 @@ final class EntryShareImage
         $moved = $locales->defaultChangedAt();
 
         return $moved === null || ($change->created_at !== null && $moved->lessThan($change->created_at)) ? $locales->default() : null;
+    }
+
+    /**
+     * The picture $locale shows once the change is applied: the one the change writes (setBy), when it names
+     * its language or differs from that language's live one, else the language's live one.
+     */
+    public static function heldBy(EntryDraft $change, Entry $entry, string $locale): ?int
+    {
+        $from = self::setBy($change);
+        $text = $from !== null ? ($change->content['locales'][$from] ?? null) : null;
+        if (is_array($text) && array_key_exists('og_image_id', $text)) {
+            $picked = MediaRefs::id($text['og_image_id']);
+            if (is_string($change->content['shared']['share_from'] ?? null) || $picked !== MediaRefs::id($entry->translationFor((string) $from)?->og_image_id)) {
+                return $picked;
+            }
+        }
+
+        return MediaRefs::id($entry->translationFor($locale)?->og_image_id);
     }
 
     /** Whether a language other than $locale holds a picture of its own. */

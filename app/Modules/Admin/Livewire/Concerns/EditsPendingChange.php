@@ -994,6 +994,7 @@ trait EditsPendingChange
 
         // the covers named by id (a read only when one is)
         $covers = MediaRefs::rows([$change->content['shared']['cover_media_id'] ?? null, $entry->cover_media_id,
+            ...array_values($live->map(static fn (EntryTranslation $t): ?int => $t->og_image_id)->all()),
             ...array_values(array_map(static fn (array $text): mixed => $text['og_image_id'] ?? null, $change->content['locales']))]);
 
         return app(PendingChangeDiff::class)->between($entry, $change, $live, $livePrimary, $names, app(SiteLocale::class)->enabled(), $covers);

@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\Entries\EntryBodyLines;
 use App\Modules\Admin\Support\Entries\PageKindNames;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Cms\Actions\RestoreEntryRevision;
+use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\EntryCapReachedException;
@@ -18,6 +19,7 @@ use App\Modules\Cms\Queries\EntryRevisions;
 use App\Modules\Cms\Support\DisplayDate;
 use App\Modules\Cms\Support\EntryContentWriter;
 use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\EntryShareImage;
 use App\Modules\Cms\Support\JobFacts;
 use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Shared\Support\Cast;
@@ -464,17 +466,29 @@ trait ShowsEntryRevisions
         $share = false;
         if ($content !== null) {
             // only the default language's version brings a share picture back
-            if ($this->locale !== app(SiteLocale::class)->default()) {
+            $setsShare = $this->locale === app(SiteLocale::class)->default();
+            if (! $setsShare) {
                 $content['og_image_id'] = null;
             }
+            $heldBack = app(SaveEntryDraft::class)->holdsBack($entry, $this->user());
+            $picked = $content['og_image_id'];
             [$content, $missing] = $writer->withoutMissingMedia($content, lock: false);
+            // held back, a share picture that left the library leaves the change's own: nothing goes empty
+            $keepsShare = $heldBack && $picked !== null && $content['og_image_id'] === null;
+            if ($keepsShare) {
+                $missing--;
+            }
             // the job card as the restore writes it: this language's words onto the card as it is (in the
             // pending change, when there is one: a restore held back goes there)
-            $held = EntryDraft::query()->where('entry_id', $entry->id)->first()?->content['shared'] ?? null;
+            $change = EntryDraft::query()->where('entry_id', $entry->id)->first();
+            $held = $change?->content['shared'] ?? null;
             $current = is_array($held) && is_array($held['meta'] ?? null) ? $held['meta'] : $entry->meta;
             $content['meta'] = JobFacts::restored($current, $content['meta'], $this->locale, app(SiteLocale::class)->default());
             $shared = $writer->changesShared($entry, $content);
-            $share = $writer->changesShare($entry, $this->locale, $content);
+            // a restore held back also replaces the picture the change holds
+            $share = ! $keepsShare && ($writer->changesShare($entry, $this->locale, $content)
+                || ($setsShare && $heldBack && $change !== null
+                    && EntryShareImage::heldBy($change, $entry, $this->locale) !== $content['og_image_id']));
         }
         $status = $entry->status;
 

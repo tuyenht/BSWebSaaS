@@ -14,6 +14,7 @@ use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryShareImage;
 use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use Carbon\CarbonImmutable;
@@ -97,10 +98,10 @@ final readonly class PendingChangeDiff
             $share = $covers->byId($picked) !== null ? $picked : null;
             $own = MediaRefs::id($live->get($from)?->getAttribute('og_image_id'));
             if ($named || $picked !== $own) {
-                // with none of its own, the language shows another version's
-                $shown = $own ?? $live->map(static fn (EntryTranslation $t): ?int => MediaRefs::id($t->getAttribute('og_image_id')))->filter()->first();
+                // what visitors see: with none of its own in the library, the language shows another version's
+                $shown = self::seenShare($live, $from, $covers);
                 if ($picked !== null && $share === null) {
-                    $shown = $own;
+                    $shown = $covers->byId($own) !== null ? $own : null;
                 }
                 if ($share !== $shown) {
                     $rows[] = ['code' => $from, 'label' => $label, 'now' => $share !== null ? $other : $empty, 'seen' => $shown !== null ? $other : $empty];
@@ -108,7 +109,7 @@ final readonly class PendingChangeDiff
                 // the other versions' own share pictures go when it is applied
                 foreach ($picked === $share ? $live : [] as $code => $seen) {
                     $theirs = MediaRefs::id($seen->getAttribute('og_image_id'));
-                    if ($code !== $from && $theirs !== null && $theirs !== $share) {
+                    if ($code !== $from && $covers->byId($theirs) !== null && $theirs !== $share) {
                         $rows[] = ['code' => $code, 'label' => $label, 'now' => $empty, 'seen' => $other];
                     }
                 }
@@ -161,8 +162,28 @@ final readonly class PendingChangeDiff
     }
 
     /**
+     * The share picture visitors see in $locale, taken as the readers take it (EntryShareImage::order): the
+     * language's own, the default's, the former defaults', then the earliest version; files in the Trash
+     * left out. Null when no version names a live file.
+     *
+     * @param  Collection<string, EntryTranslation>  $live
+     */
+    private static function seenShare(Collection $live, string $locale, MediaRefs $files): ?int
+    {
+        $locales = app(SiteLocale::class);
+        $order = array_values(array_unique([$locale, $locales->default(), ...$locales->recordedDefaults()]));
+        $held = $live->sortBy(static function (EntryTranslation $t) use ($order): array {
+            $rank = array_search($t->locale, $order, true);
+
+            return [$rank === false ? count($order) : $rank, $t->id];
+        })->first(static fn (EntryTranslation $t): bool => $files->byId($t->getAttribute('og_image_id')) !== null);
+
+        return MediaRefs::id($held?->getAttribute('og_image_id'));
+    }
+
+    /**
      * The files the covers of these changes and of their live entries name by id, and the share pictures
-     * the changes hold, in one read (none while nothing is named by id), for between().
+     * the changes and the entries' versions hold, in one read (none while nothing is named by id), for between().
      *
      * @param  iterable<EntryDraft>  $changes  with their entry loaded
      */
@@ -177,6 +198,9 @@ final readonly class PendingChangeDiff
             $entry = $change->entry;
             if ($entry instanceof Entry) {
                 $ids[] = $entry->cover_media_id;
+                foreach ($entry->translations as $translation) {
+                    $ids[] = $translation->og_image_id;
+                }
             }
         }
 

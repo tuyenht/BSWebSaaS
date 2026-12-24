@@ -15,6 +15,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Actions\ChangeDefaultSiteLocale;
+use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
@@ -548,6 +549,7 @@ function sieEnglish(): void
     DB::connection('pgsql_admin')->table('site_locales')->insert([
         'site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now(),
     ]);
+    app(Tenancy::class)->enter(1, fn () => app(SiteLocale::class)->forget());
 }
 
 /** A live page in vi and en, each language holding the given picture (the caller is inside Tenancy::enter). */
@@ -809,5 +811,113 @@ it('holds the pick of the picture already shown when another version holds its o
             ->call('openSharePicker')->call('pickImage', $shared->id)->call('save')->assertHasNoErrors();
 
         expect(sieChange($page)->content['shared']['share_from'])->toBe('en');
+    });
+});
+
+it('takes a picked picture back out of the change when the restored version equals the live one', function (): void {
+    [$publisher, $writer] = siePeople();
+    sieEnglishDefault();
+
+    app(Tenancy::class)->enter(1, function () use ($publisher, $writer): void {
+        $old = sieMedia('anh-a');
+        $page = sieLive($publisher, $old);
+        $bare = sieVersion($page, 'en', null, $publisher);
+        $picked = sieMedia('anh-c');
+        $form = Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])
+            ->call('openSharePicker')->call('pickImage', $picked->id)->call('save')->assertHasNoErrors();
+
+        $form->call('askRestore', $bare->ulid);
+        expect($form->get('revAsk')['shared'])->toBeTrue();
+        app(RestoreEntryRevision::class)->handle($bare, $writer);
+
+        expect(sieChange($page)->content['shared']['share_from'])->toBeNull()
+            ->and(sieShareRows($page))->toBe([]);
+        sieApply($publisher, $page);
+        expect(sieShareOf($page, 'vi'))->toBe($old->id)->and(sieShareOf($page, 'en'))->toBeNull();
+    });
+});
+
+it('leaves every live picture when a change named before the default moved gets the new default\'s live version', function (): void {
+    [$publisher, $writer] = siePeople();
+    sieEnglish();
+    $page = app(Tenancy::class)->enter(1, function () use ($publisher, $writer): Entry {
+        $page = sieLive($publisher, sieMedia('anh-a'));
+        $picked = sieMedia('anh-b');
+        Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'vi'])
+            ->call('openSharePicker')->call('pickImage', $picked->id)->call('save')->assertHasNoErrors();
+
+        return $page;
+    });
+    test()->travel(1)->minutes();
+    app(Tenancy::class)->enter(1, fn () => app(ChangeDefaultSiteLocale::class)->handle('en'));
+
+    app(Tenancy::class)->enter(1, function () use ($publisher, $writer, $page): void {
+        $bare = sieVersion($page, 'en', null, $publisher);
+        $form = Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])
+            ->call('askRestore', $bare->ulid);
+        expect($form->get('revAsk')['shared'])->toBeTrue();
+        app(RestoreEntryRevision::class)->handle($bare, $writer);
+
+        expect(sieShareRows($page))->toBe([]);
+        sieApply($publisher, $page);
+        expect(sieShareOf($page, 'vi'))->toBe(Media::query()->where('slug', 'anh-a')->value('id'))
+            ->and(sieShareOf($page, 'en'))->toBeNull();
+    });
+});
+
+it('says nothing goes empty when a held restore\'s share picture left the library', function (): void {
+    [$publisher, $writer] = siePeople();
+    sieEnglishDefault();
+
+    app(Tenancy::class)->enter(1, function () use ($publisher, $writer): void {
+        $page = sieLive($publisher, sieMedia('anh-a'));
+        $gone = sieMedia('anh-da-bo');
+        $version = sieVersion($page, 'en', $gone, $publisher);
+        $gone->delete();
+
+        $form = Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])
+            ->call('askRestore', $version->ulid);
+
+        expect($form->get('revAsk')['missing'])->toBeNull()
+            ->and($form->get('revAsk')['shared'])->toBeFalse()
+            ->and(app(RestoreEntryRevision::class)->handle($version, $writer))->toBe(0);
+    });
+});
+
+it('compares with the picture visitors see: the former default\'s first, never one in the Trash', function (): void {
+    [$publisher, $writer] = siePeople();
+    sieEnglishDefault();
+    DB::connection('pgsql_admin')->table('site_locales')->insert([
+        'site_id' => 1, 'locale' => 'ja', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    app(Tenancy::class)->enter(1, fn () => app(SiteLocale::class)->forget());
+
+    app(Tenancy::class)->enter(1, function () use ($publisher, $writer): void {
+        $former = sieMedia('anh-vi');
+        $third = sieMedia('anh-ja');
+        $page = sieLive($publisher, $former);
+        $page->translations()->create(['locale' => 'ja', 'title' => 'ページ', 'slug' => 'peji', 'status' => 'published', 'body' => ['blocks' => []], 'og_image_id' => $third->id]);
+        Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])
+            ->call('openSharePicker')->call('pickImage', $third->id)->call('save')->assertHasNoErrors();
+
+        $seen = function () use ($page): array {
+            $change = sieChange($page);
+            // the versions handed over latest first: the order is the comparison's own
+            $live = $page->translations()->get()->sortByDesc('id')->keyBy('locale');
+            $rows = app(PendingChangeDiff::class)->between($page->fresh(), $change, $live, null, fn (array $ids): array => [], ['en', 'vi', 'ja'], PendingChangeDiff::coverRefs([$change]))['rows'];
+
+            return array_column(array_filter($rows, fn (array $row): bool => $row['label'] === __('entries.ed.share.label')), 'seen', 'code');
+        };
+
+        expect($seen())->toHaveKeys(['en', 'vi'])->not->toHaveKey('ja')
+            ->and($seen()['en'])->toBe(__('entries.chg.cover_other'));
+
+        $former->delete();
+        $third2 = sieMedia('anh-moi');
+        Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])
+            ->call('openSharePicker')->call('pickImage', $third2->id)->call('save')->assertHasNoErrors();
+        expect($seen())->not->toHaveKey('vi');
+        $third->delete();
+        expect($seen())->toBe(['en' => __('entries.chg.diff_empty')]);
     });
 });

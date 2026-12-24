@@ -175,14 +175,37 @@ final class SiteLocale
      */
     public function defaultChangedAt(): ?CarbonImmutable
     {
+        return $this->record()['at'];
+    }
+
+    /**
+     * Every language on record as a former default, the most recent first, whatever its state now (the order
+     * a share picture is taken in). The same read as defaultChangedAt().
+     *
+     * @return list<string>
+     */
+    public function recordedDefaults(): array
+    {
+        return $this->record()['codes'];
+    }
+
+    /** @return array{at: CarbonImmutable|null, codes: list<string>} */
+    private function record(): array
+    {
         if (! $this->current->hasId()) {
-            return null;
+            return ['at' => null, 'codes' => []];
         }
         $siteId = $this->current->id();
         if (! array_key_exists($siteId, $this->moved)) {
-            $at = SiteSetting::query()->where('site_id', $siteId)->where('group_name', self::FORMER_GROUP)
-                ->where('key', self::FORMER_KEY)->first(['updated_at'])?->getAttribute('updated_at');
-            $this->moved[$siteId] = $at instanceof \DateTimeInterface ? CarbonImmutable::instance($at) : null;
+            $row = SiteSetting::query()->where('site_id', $siteId)->where('group_name', self::FORMER_GROUP)
+                ->where('key', self::FORMER_KEY)->first(['value', 'updated_at']);
+            $at = $row?->getAttribute('updated_at');
+            $value = $row?->getAttribute('value');
+            $codes = is_array($value) && is_array($value['codes'] ?? null) ? $value['codes'] : [];
+            $this->moved[$siteId] = [
+                'at' => $at instanceof \DateTimeInterface ? CarbonImmutable::instance($at) : null,
+                'codes' => array_values(array_filter($codes, is_string(...))),
+            ];
         }
 
         return $this->moved[$siteId];

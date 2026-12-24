@@ -25,7 +25,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  *  locales: {<locale>: {title, slug, body, excerpt, seo_title, seo_description, og_image_id, author_name}}}.
  * A change saved before author_name existed has no such key; applying it leaves the author as it is.
  * share_from is the language whose save set or removed the share picture: applying the change writes that
- * language's picture and drops the other versions' own.
+ * language's picture and drops the other versions' own (null: no language; a restore took the name back).
  * page_kind is held for a page only (null: a plain page); a change without it leaves the page's kind.
  *
  * site_id is not mass-assignable: BelongsToSite stamps it from the tenant context.
