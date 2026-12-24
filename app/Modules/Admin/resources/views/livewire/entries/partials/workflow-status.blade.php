@@ -132,7 +132,7 @@
                                 $title = ($action['note'] ? __('admin.wfb.tip_note').' ' : '')
                                     .__('admin.wfb.tip_move', ['label' => $action['to_label']])
                                     .($action['to_published'] ? ' '.__('admin.wfb.tip_public') : '')
-                                    .($workflow['is_live'] && ! $action['to_published'] ? ' '.($closed !== null ? \App\Modules\Admin\Support\Entries\LeaveWebsiteAsk::text($closed, $offer) : __('admin.wfb.tip_offline')) : '');
+                                    .($workflow['is_live'] && ! $action['to_published'] ? ' '.($closed !== null ? '— '.\App\Modules\Admin\Support\Entries\LeaveWebsiteAsk::text($closed, $offer) : __('admin.wfb.tip_offline')) : '');
                             @endphp
                             @if ($action['to_published'])
                                 <x-bs-admin::button color="primary" wire:click="applyTransition({{ \Illuminate\Support\Js::from($action['key']) }})" wire:loading.attr="disabled" title="{{ $title }}" wire:key="wf-action-{{ $action['key'] }}" class="@max-[35rem]:w-full">

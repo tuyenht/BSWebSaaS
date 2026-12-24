@@ -3688,6 +3688,7 @@ final class Index extends Component
         $noun = Cast::string(__('entries.noun_'.$type));
 
         $deleter = $user->can('entries.delete.any') || $user->can('entries.delete.own');
+        $shut = $this->tab !== 'trash' ? $this->closedSection() : null;
         $specs = [];
         if ($this->tab === 'trash') {
             if ($deleter) {
@@ -3712,7 +3713,8 @@ final class Index extends Component
                 }
                 $taken = 0;
                 foreach ($flow->transitions as $move) {
-                    if ($taken === 2 || $move->requires_note || ! isset($offered[$move->key])) {
+                    // a closed section offers only the moves off the website, so no other takes one of the two places
+                    if ($taken === 2 || $move->requires_note || ! isset($offered[$move->key]) || ($shut !== null && ! self::offMove($flow, $move->key))) {
                         continue;
                     }
                     $taken++;
@@ -3737,10 +3739,8 @@ final class Index extends Component
         }
 
         // a section the plan does not give: of the status buttons only those that take off the website, no copy
-        $shut = $this->tab !== 'trash' ? $this->closedSection() : null;
         if ($shut !== null) {
-            $specs = array_values(array_filter($specs, static fn (array $spec): bool => in_array($spec[0], ['unpublish', 'trash'], true)
-                || (isset($spec[6]) && $flow !== null && self::offMove($flow, $spec[6]))));
+            $specs = array_values(array_filter($specs, static fn (array $spec): bool => in_array($spec[0], ['unpublish', 'trash'], true) || isset($spec[6])));
         }
 
         $actions = [];

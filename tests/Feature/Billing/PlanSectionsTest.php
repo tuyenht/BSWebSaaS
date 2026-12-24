@@ -1114,15 +1114,22 @@ describe('the posts screens over a section the plan does not give', function ():
         $list()->assertSeeHtml('data-wf="retract" data-row="'.$live->ulid.'" data-note')->assertSeeHtml('data-off-warn')
             ->assertSeeHtml(e(substr((string) Js::from(['warn' => $words]), strlen("JSON.parse('{"), -strlen("}')"))))
             ->assertSeeHtml('data-wf="archive" data-row="'.$live->ulid.'" data-off')->assertSeeHtml(e(LeaveWebsiteAsk::js('Tin tức', false)));
-        $form()->assertSee($words)->assertDontSee(__('admin.wfb.modal_retract'))->assertDontSee(__('admin.wfb.tip_offline'))->assertSeeHtml('data-off-ask');
+        $form()->assertSee('— '.$words)->assertDontSee(__('admin.wfb.modal_retract'))->assertDontSee(__('admin.wfb.tip_offline'))->assertSeeHtml('data-off-ask');
 
-        // a post not on the website offers no step here; ticked with a live one, the bar has only the step off the website
+        // a post not on the website offers no step here; ticked with a live one, the bar has only the steps off the website
         $waiting = pscPost($this->news, 'pending', ['workflow_state' => 'pending']);
+        $draft = pscPost($this->news, 'draft', ['workflow_state' => 'draft']);
         $list()->assertDontSeeHtml('data-row="'.$waiting->ulid.'" data-note')
             ->assertViewHas('rowMoves', fn (array $moves): bool => $moves[$waiting->ulid] === [] && array_column($moves[$live->ulid], 'key') === ['retract', 'archive']);
-        pscIn(function () use ($live, $waiting): void {
-            $bulk = Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts'])->set('selected', [$live->ulid, $waiting->ulid])->viewData('bulk');
-            expect(array_column($bulk, 'key'))->toBe(['tr-archive', 'trash']);
+        pscIn(function () use ($live, $waiting, $draft): void {
+            $keys = fn (): array => array_column(Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts'])
+                ->set('selected', [$live->ulid, $waiting->ulid, $draft->ulid])->viewData('bulk'), 'key');
+            expect($keys())->toBe(['tr-archive', 'trash']);
+            // a step back to the first stage that asks for no reason is one of them
+            $back = Workflow::query()->firstOrFail()->transitions()->where('key', 'retract');
+            $back->update(['requires_note' => false]);
+            expect($keys())->toBe(['tr-retract', 'tr-archive', 'trash']);
+            $back->update(['requires_note' => true]);
         });
         config(['tenancy.writes_by_plan' => false]);
         $list()->assertDontSee($words);
