@@ -245,7 +245,7 @@ it('writes the sentence in each admin language, and keeps the capitals of a word
     });
 })->with([
     ['vi', 'Ngọc Anh lưu trình đơn «Menu <b>A</b>»', 'Ngọc Anh yêu cầu bật HTTPS cho tên miền «shop.example, www.shop.example»'],
-    ['en', 'Ngọc Anh menu saved «Menu <b>A</b>»', 'Ngọc Anh HTTPS requested for a domain «shop.example, www.shop.example»'],
-    ['ja', 'Ngọc Anh メニューを保存「Menu <b>A</b>」', 'Ngọc Anh ドメインの HTTPS を要求「shop.example, www.shop.example」'],
+    ['en', 'Ngọc Anh: menu saved «Menu <b>A</b>»', 'Ngọc Anh: HTTPS requested for a domain «shop.example, www.shop.example»'],
+    ['ja', 'Ngọc Anh： メニューを保存「Menu <b>A</b>」', 'Ngọc Anh： ドメインの HTTPS を要求「shop.example, www.shop.example」'],
     ['zh', '「Menu <b>A</b>」', '「shop.example, www.shop.example」'],
 ]);
