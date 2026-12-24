@@ -10135,7 +10135,7 @@
     "form_builder.toast_more_leads": "New contacts have just come in. Check how many will be deleted, then confirm again.",
     "form_builder.ai.tip": "Uses about :words AI words · :left left after translating. Only empty boxes are filled.",
     "form_builder.ai.none": "Every label already has a translation",
-    "form_builder.ai.short": "Needs about :words AI words, :left left — contact support if you need more.",
+    "form_builder.ai.short": "Not enough AI words — about :words needed, :left left.",
     "form_builder.ai.err_source": "The :lang version has no form name yet — write and save the source version before translating.",
     "form_builder.ai.err_long": ":lang version: the empty boxes hold :words words, more than the :max words of one translation — no AI words were used. Fill in a few boxes of that version yourself, then translate the rest.",
     "form_builder.ai.err_size": ":lang version: the empty boxes send more than :max characters for one translation — no AI words were used. Fill in a few boxes of that version yourself, then translate the rest.",

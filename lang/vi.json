@@ -10135,7 +10135,7 @@
     "form_builder.toast_more_leads": "Vừa có thêm liên hệ gửi đến. Xem lại số liên hệ sẽ bị xóa rồi xác nhận lần nữa.",
     "form_builder.ai.tip": "Dùng khoảng :words từ AI · còn :left sau khi dịch. Chỉ điền ô còn trống.",
     "form_builder.ai.none": "Mọi nhãn đã có bản dịch",
-    "form_builder.ai.short": "Cần khoảng :words từ AI, còn :left — liên hệ bộ phận hỗ trợ nếu cần thêm.",
+    "form_builder.ai.short": "Không đủ từ AI — cần khoảng :words, còn :left.",
     "form_builder.ai.err_source": "Bản :lang chưa có tên biểu mẫu — viết và lưu bản nguồn trước khi dịch.",
     "form_builder.ai.err_long": "Bản :lang: các ô còn trống dài :words từ, quá :max từ cho một lần dịch — chưa trừ từ AI nào. Tự nhập bớt vài ô ở bản đó rồi dịch phần còn lại.",
     "form_builder.ai.err_size": "Bản :lang: các ô còn trống gửi quá :max ký tự cho một lần dịch — chưa trừ từ AI nào. Tự nhập bớt vài ô ở bản đó rồi dịch phần còn lại.",

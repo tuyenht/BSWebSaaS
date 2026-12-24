@@ -498,6 +498,23 @@ it('refuses two languages that fit one by one and not together, calling nothing'
     });
 });
 
+it('names the bought words in what is left when they are too few for every language', function (): void {
+    faiOn();
+    $member = faiMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        faiLanguages('en', 'ja');
+        [$en, $ja] = [AiWordQuota::words(faiGaps()), AiWordQuota::words(faiAll())];
+        aiWordsPlan(0);
+        aiWordsBought(max($en, $ja));
+        $plan = faiReturned(faiOpen($member, faiForm())->call('aiTranslatePlan', ['en', 'ja']));
+        expect($plan['ok'])->toBeFalse()
+            ->and($plan['message'])->toBe(__('entries.ai.err_quota', ['words' => $en + $ja, 'left' => max($en, $ja)]))
+            ->and(faiUsed())->toBe(0);
+        TextTranslationAgent::assertNeverPrompted();
+    });
+})->after(fn () => DB::connection('pgsql_admin')->statement('truncate billing_checkouts, billing_discount_groups, billing_items restart identity cascade'));
+
 it('names the language whose empty boxes are too much for one translation', function (): void {
     faiOn();
     $member = faiMember();

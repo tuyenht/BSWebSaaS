@@ -10135,7 +10135,7 @@
     "form_builder.toast_more_leads": "新しい問い合わせが届きました。削除される件数を確認してから、もう一度確定してください。",
     "form_builder.ai.tip": "AI語数を約:words語使用・翻訳後の残り:left語。空欄だけを埋めます。",
     "form_builder.ai.none": "すべてのラベルに翻訳があります",
-    "form_builder.ai.short": "AI語数が約:words語必要ですが、残りは:left語です。追加が必要な場合はサポートにお問い合わせください。",
+    "form_builder.ai.short": "AI語数が足りません。約:words語必要ですが、残りは:left語です。",
     "form_builder.ai.err_source": "「:lang」版にはまだフォーム名がありません。翻訳の前に元の版を書いて保存してください。",
     "form_builder.ai.err_long": "「:lang」版: 空欄の内容は:words語あり、1回の翻訳の上限:max語を超えています。AI語数は使われていません。その版のいくつかの欄を自分で入力してから、残りを翻訳してください。",
     "form_builder.ai.err_size": "「:lang」版: 空欄の内容は1回の翻訳で:max文字を超えます。AI語数は使われていません。その版のいくつかの欄を自分で入力してから、残りを翻訳してください。",
