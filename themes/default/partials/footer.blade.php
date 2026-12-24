@@ -8,9 +8,14 @@
     A site with the `storefront.footer` setting gets the rich footer instead ($footer, normalized).
     The floating contact buttons, the site's analytics beacon and the consent banner follow it, once
     per page (every layout prints this footer last in its body); the consent links end its last line.
+    A free-trial website ($trial, TrialNotices) has the platform's ad block above the footer and, as the
+    footer's very last line, the «trial» line.
     The footer is dark, so it shows the logo for a dark background (BrandImages: the normal logo
     when the site has none).
 --}}
+@if (! empty($trial['ad']))
+@include('theme::partials.trial-ad')
+@endif
 @if (! empty($footer))
 @include('theme::partials.footer-rich')
 @else
@@ -78,6 +83,9 @@
             {{ __('storefront.rights_unnamed', ['year' => date('Y')]) }}
         @endif
 @include('theme::partials.consent-links')
+@if (! empty($trial['line']))
+@include('theme::partials.trial-line')
+@endif
     </div>
 </footer>
 @endif

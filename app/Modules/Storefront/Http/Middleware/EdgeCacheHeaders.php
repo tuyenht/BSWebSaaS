@@ -44,7 +44,8 @@ use Symfony\Component\HttpFoundation\Response;
  * a minute), when what a page shows by date alone — a job's deadline state, "closing soon" — moves
  * with no write to purge it. A page whose item has an end time («Gỡ khỏi website lúc», PageEndTime)
  * is kept only until then, with no stale window: the edge never shows it past its end, even when the
- * purge of the sweep that takes it down fails.
+ * purge of the sweep that takes it down fails. A free-trial website's page drawn before its ad day is
+ * cut the same way at that day.
  */
 final readonly class EdgeCacheHeaders
 {
@@ -97,7 +98,7 @@ final readonly class EdgeCacheHeaders
 
         $seconds = min($seconds, max(self::MIDNIGHT_FLOOR, $midnight->getTimestamp() - $now->getTimestamp()));
 
-        // the item leaves the website at its end time: never kept past it
+        // the item leaves the website at its end time, or the trial's ad day comes: never kept past it
         $left = app(PageEndTime::class)->secondsLeft();
 
         return $left !== null ? min($seconds, $left) : $seconds;
