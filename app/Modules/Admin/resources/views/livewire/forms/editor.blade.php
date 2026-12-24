@@ -16,10 +16,11 @@
     $shownName = $translating ? $or($name, $src['name']) : trim($name);
 @endphp
 {{-- After «Lên»/«Xuống» (`back`) the moved rows are put in again and lose the focus: it goes back to the button,
-     or to what the member pressed or entered since. --}}
+     or to what the member entered since. A focus that was not lost stays (the search of the top bar). Some
+     browsers give a pressed button no focus, so the press counts too. --}}
 <div class="flex flex-col gap-4" x-data="{ at: null, seen(el) { this.at = el.closest('button, a, input, select, textarea') ?? this.at } }"
-     x-on:focusin="seen($event.target)" x-on:pointerdown="seen($event.target)"
-     x-on:bm-focus.window="requestAnimationFrame(() => { const to = document.getElementById($event.detail.id); if (! $event.detail.back || ! at || at === to) { to?.focus() } else if (document.activeElement === document.body && at.isConnected) { at.focus() } })"
+     x-on:focusin="seen($event.target)" x-on:pointerdown="if ($event.target.closest('button')) seen($event.target)"
+     x-on:bm-focus.window="requestAnimationFrame(() => { const to = document.getElementById($event.detail.id); if (! $event.detail.back) { to?.focus() } else if (document.activeElement === document.body) { (at?.isConnected ? at : to)?.focus() } })"
      x-on:bm-first-error.window="$wire.openFirstError()">
     <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
         {{-- the way back sits on its own line on a phone, beside the title from 640 --}}

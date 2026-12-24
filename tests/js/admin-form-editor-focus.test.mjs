@@ -8,17 +8,18 @@ import { JSDOM } from 'jsdom';
 const view = readFileSync(new URL('../../app/Modules/Admin/resources/views/livewire/forms/editor.blade.php', import.meta.url), 'utf8');
 const root = view.slice(view.indexOf('<div class="flex flex-col gap-4" x-data='), view.indexOf('x-on:bm-first-error.window'));
 const attr = (name) => root.split(`${name}="`)[1].split('"')[0];
-const run = (code, scope) => new Function('scope', `with (scope) { return ${code} }`)(scope);
+const run = (code, scope) => new Function('scope', `with (scope) { ${code.startsWith('if') ? '' : 'return '}${code} }`)(scope);
 
 function editor() {
-    const { document } = new JSDOM('<body><div id="rows"><button id="bm-up-email"><svg id="sign"></svg></button><input id="bm-l-email"></div><input id="bm-name"></body>').window;
+    const { document } = new JSDOM('<body><input id="search"><main><div id="rows"><button id="bm-up-email"><svg id="sign"></svg></button><input id="bm-l-email"></div><input id="bm-name"></main></body>').window;
     const data = run(`(${attr('x-data')})`, {});
     const on = (name, event) => run(attr(name), new Proxy(data, {
         has: (t, k) => k !== Symbol.unscopables,
         get: (t, k) => k in t ? (typeof t[k] === 'function' ? t[k].bind(t) : t[k]) : { $event: event, document, requestAnimationFrame: (f) => f() }[k],
     }));
-    document.addEventListener('focusin', (e) => on('x-on:focusin', e));
-    document.addEventListener('pointerdown', (e) => on('x-on:pointerdown', e));
+    const main = document.querySelector('main');
+    main.addEventListener('focusin', (e) => on('x-on:focusin', e));
+    main.addEventListener('pointerdown', (e) => on('x-on:pointerdown', e));
     const el = (id) => document.getElementById(id);
 
     return {
@@ -26,7 +27,7 @@ function editor() {
         focused: () => document.activeElement.id,
         press: (id) => el(id).dispatchEvent(new document.defaultView.Event('pointerdown', { bubbles: true })),
         // the page puts the moved rows in again: what had the focus there loses it
-        moved: () => { const rows = el('rows'); rows.remove(); document.body.prepend(rows); },
+        moved: () => { const rows = el('rows'); rows.remove(); main.prepend(rows); },
         asked: (detail) => on('x-on:bm-focus.window', { detail }),
     };
 }
@@ -59,6 +60,24 @@ test('a member who went on to another field stays there, also in the row that mo
         e.asked({ id: 'bm-up-email', back: true });
         assert.equal(e.focused(), id);
     }
+});
+
+test('a field outside the editor keeps the focus', () => {
+    const e = editor();
+    e.el('bm-up-email').focus();
+    e.el('search').focus();
+    e.moved();
+    e.asked({ id: 'bm-up-email', back: true });
+    assert.equal(e.focused(), 'search');
+});
+
+test('a finger that only starts a scroll on a field did not enter it', () => {
+    const e = editor();
+    e.el('bm-up-email').focus();
+    e.press('bm-l-email');
+    e.moved();
+    e.asked({ id: 'bm-up-email', back: true });
+    assert.equal(e.focused(), 'bm-up-email');
 });
 
 test('any other call for the focus always moves it', () => {
