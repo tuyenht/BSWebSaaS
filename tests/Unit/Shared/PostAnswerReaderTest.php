@@ -172,6 +172,9 @@ it('passes plain text only', function (string $text, ?string $flaw): void {
         ->and(parSection([['kind' => 'paragraph', 'text' => PAR_TEXT.' '.$text]])->value === null)->toBe($flaw !== null);
 })->with([
     'a tag' => ['Xem <b>ngay</b>', 'HTML'],
+    'an address with a full-width dot' => ['Xem evil-site．com/x', 'a link'],
+    'an address with an ideographic dot' => ['Xem evil-site。com/x', 'a link'],
+    'a Japanese sentence before a Latin word' => ['使用できます。Web/モバイル', null],
     'a script' => ['<script>alert(1)</script>', 'HTML'],
     'a tag behind an invisible character' => ["<\u{200B}b>", 'HTML'],
     'a script behind control characters' => ["<\x01script>alert(1)<\x01/script>", 'HTML'],

@@ -23,6 +23,7 @@ use App\Modules\Shared\Ai\Writing\PostStorageException;
 use App\Modules\Shared\Ai\Writing\WrittenSection;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -66,6 +67,7 @@ final readonly class AiPostDrafts
         private AiWordQuota $quota,
         private Entitlement $entitlement,
         private SectionResolver $sections,
+        private SiteLocale $locales,
     ) {}
 
     /** AI words one written word costs. */
@@ -137,7 +139,7 @@ final readonly class AiPostDrafts
             return self::refuse(self::sentence($why));
         }
         $problem = PostBriefLimits::configured()->problem($brief);
-        if ($problem !== null || ! self::storable($brief->toStorage())) {
+        if ($problem !== null || ! $this->locales->isEnabled($brief->language) || ! self::storable($brief->toStorage())) {
             return self::refuse(self::sentence('refused'), problem: $problem);
         }
 
@@ -273,7 +275,6 @@ final readonly class AiPostDrafts
      */
     private function view(AiPostDraft $draft): array
     {
-        $figures = static fn (array $toRead): array => array_values(array_map(static fn (PostFigure $figure): array => $figure->toStorage(), $toRead));
         $stalled = $draft->isStalled();
         $view = [
             'ulid' => $draft->ulid, 'run' => $draft->run, 'locale' => $draft->locale, 'step' => $draft->step,
@@ -301,12 +302,12 @@ final readonly class AiPostDrafts
         return [
             ...$view,
             'brief' => $brief->toStorage(),
-            'rows' => array_values(array_map(static fn (PostOutlineRow $row, int $i): array => self::row($row, $sections[$i] ?? null), $outline->rows ?? [], array_keys($outline->rows ?? []))),
+            'rows' => array_map(static fn (PostOutlineRow $row, int $i): array => self::row($row, $sections[$i] ?? null), $outline->rows ?? [], array_keys($outline->rows ?? [])),
             // the places are the answered rows', so they are named only while the outline is still that one
-            'outline_to_read' => $draft->outline == ($draft->outline_written['outline'] ?? null) ? $figures($answered->toRead ?? []) : [],
+            'outline_to_read' => $draft->outline == ($draft->outline_written['outline'] ?? null) ? self::figures($answered->toRead ?? []) : [],
             'titles' => $finish->titles ?? [],
             'excerpt' => $finish->excerpt ?? '',
-            'finish_to_read' => $figures($finish->toRead ?? []),
+            'finish_to_read' => self::figures($finish->toRead ?? []),
             'estimate' => self::estimate($brief, $outline, $sections),
         ];
     }
@@ -318,8 +319,17 @@ final readonly class AiPostDrafts
             'heading' => $row->heading, 'question' => $row->question, 'points' => $row->points, 'words' => $row->words, 'part' => $row->extra?->value,
             'written' => $section !== null,
             'blocks' => array_map(static fn (PostBlock $block): array => $block->toStorage(), $section->blocks ?? []),
-            'to_read' => array_map(static fn (PostFigure $figure): array => $figure->toStorage(), $section->toRead ?? []),
+            'to_read' => self::figures($section->toRead ?? []),
         ];
+    }
+
+    /**
+     * @param  list<PostFigure>  $toRead
+     * @return list<Figure>
+     */
+    private static function figures(array $toRead): array
+    {
+        return array_map(static fn (PostFigure $figure): array => $figure->toStorage(), $toRead);
     }
 
     /**

@@ -123,9 +123,20 @@ final class PostText
         return null;
     }
 
+    /**
+     * A text with the dots of a website's name written «.», character for character: a browser reads the
+     * full-width and ideographic ones as that. The ideographic ones also end a sentence, so they are one only
+     * between two plain letters or digits.
+     */
+    public static function dotted(string $text): string
+    {
+        return preg_replace('/(?<=[\p{L}\d])\x{FF0E}(?=[\p{L}\d])|(?<=[a-z\d])[\x{3002}\x{FF61}](?=[a-z\d])/iu', '.', $text) ?? $text;
+    }
+
     /** Whether a text holds a web address that $given does not, or an address of any other kind. */
     private static function holdsLink(string $text, string $given): bool
     {
+        [$text, $given] = [self::dotted($text), self::dotted($given)];
         if (preg_match(self::SCHEME, $text) === 1) {
             return true;
         }

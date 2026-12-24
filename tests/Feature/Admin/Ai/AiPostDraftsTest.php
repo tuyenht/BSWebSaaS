@@ -484,8 +484,8 @@ it('refuses to start without the plan, the right, or for a page and a legal docu
     Queue::assertNothingPushed();
 });
 
-it('refuses a brief over its limits or with a character the database cannot store, before anything is held', function (): void {
-    foreach ([apdBrief(''), apdBrief(str_repeat('a', 301)), apdBrief("Thép\0")] as $brief) {
+it('refuses a brief over its limits, in a language the website does not have, or with a character the database cannot store, before anything is held', function (): void {
+    foreach ([apdBrief(''), apdBrief(str_repeat('a', 301)), apdBrief(language: 'en'), apdBrief("Thép\0")] as $brief) {
         expect(apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, $brief, null)))->toMatchArray(['ok' => false, 'message' => __('entries.write_ai.err_refused')]);
     }
     expect(apdRow())->toBeNull();

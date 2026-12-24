@@ -104,7 +104,7 @@ return [
     // AI_WRITE_POST_TIMEOUT, AI_WRITE_POST_BUDGET, AI_WRITE_POST_REPAIR, AI_WRITE_POST_MAX_TOKENS,
     // AI_WRITE_POST_CONCURRENT, AI_WRITE_POST_PLATFORM.
     'write_post' => [
-        'enabled' => (bool) env('AI_WRITE_POST_ENABLED', false),
+        'enabled' => filter_var(env('AI_WRITE_POST_ENABLED', false), FILTER_VALIDATE_BOOL),
         'provider' => env('AI_WRITE_POST_PROVIDER', 'anthropic'),
         'model' => env('AI_WRITE_POST_MODEL', 'claude-sonnet-5-5'),
 
@@ -115,7 +115,7 @@ return [
         // timeout has to be longer than the first.
         'timeout' => (int) env('AI_WRITE_POST_TIMEOUT', 90),
         'budget' => (int) env('AI_WRITE_POST_BUDGET', 150),
-        'repair' => (bool) env('AI_WRITE_POST_REPAIR', true),
+        'repair' => filter_var(env('AI_WRITE_POST_REPAIR', true), FILTER_VALIDATE_BOOL),
 
         // The most tokens one answer may take. The longest row is 1,200 words, at most twice that is
         // accepted, and a Vietnamese word is 2 to 3 tokens; the rest is room for the answer's JSON.
