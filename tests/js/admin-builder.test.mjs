@@ -601,10 +601,26 @@ test('says «các khối» when the template\'s count is not known, never «0 kh
     assert.equal(askFor('k', { n: 2, m: 3, name: 'x', page: 'y' }, say).text, 'đặt 3 khối của mẫu');
     assert.equal(askFor('k', { n: 2, m: 3, name: 'x', page: 'y' }, say).v, null, 'no version given: none kept');
 
-    // a page too large to be brought back: the sentence without «Hoàn tác», the reason, «Thay toàn bộ» off
-    const big = askFor('k', { n: 2, m: 3, name: 'x', page: 'y', v: 1, big: true }, { ...say, ask_text_big: 'không hoàn tác được :m', ask_big: 'lớn quá' });
-    assert.deepEqual([big.big, big.text, big.bigText], [true, 'không hoàn tác được 3', 'lớn quá']);
-    assert.equal(askFor('k', { n: 2, m: 3, name: 'x', page: 'y', v: 1 }, say).big, undefined);
+    // a page that could not be brought back: the sentence without «Hoàn tác», the editor's reason
+    const words = { ...say, ask_text_big: 'không hoàn tác được :m' };
+    const stays = askFor('k', { n: 2, m: 3, name: 'x', page: 'y', v: 1, why: 'lớn quá', both: true }, words);
+    assert.deepEqual([stays.why, stays.both, stays.text], ['lớn quá', true, 'không hoàn tác được 3']);
+    assert.equal(askFor('k', { n: 2, m: 3, name: 'x', page: 'y', v: 1, why: 'lớn quá' }, words).both, false);
+    assert.equal('why' in askFor('k', { n: 2, m: 3, name: 'x', page: 'y', v: 1 }, say), false);
+});
+
+test('sends no answer the question has turned off: never «Thay toàn bộ», «Thêm vào cuối trang» only when it can go', () => {
+    const part = tplPick({ rows: libRows(), say: {} });
+    const sent = [];
+    part.apply = (key, mode, v) => sent.push([key, mode, v]);
+    part.ask = { key: 'k', v: 1, why: 'lớn quá', both: true };
+    part.choose('replace');
+    part.choose('append');
+    assert.deepEqual(sent, []);
+    part.ask = { key: 'k', v: 1, why: 'có khối lạ', both: false };
+    part.choose('replace');
+    part.choose('append');
+    assert.deepEqual(sent, [['k', 'append', 1]]);
 });
 
 // A page that has blocks: the editor answers with the question; it takes the dialog's place, once the

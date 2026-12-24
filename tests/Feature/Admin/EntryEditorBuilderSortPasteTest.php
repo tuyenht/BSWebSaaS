@@ -123,10 +123,10 @@ function espTooBig(): string
     return 'Trang chứa tối đa 256 KB nội dung nên chưa thêm được khối này. Xóa bớt khối hoặc rút gọn nội dung rồi thử lại.';
 }
 
-/** What a member is told of the things a pasted block names that are no longer on the website. */
+/** What a member is told of the things a pasted block names that cannot be used on this page. */
 function espGone(int $n, string $list): string
 {
-    return "Đã bỏ {$n} phần không còn trên website: {$list} — hãy kiểm tra và chọn lại.";
+    return "Có {$n} phần không dùng được ở đây: {$list} — hãy kiểm tra và chọn lại.";
 }
 
 /** A block on this member's clipboard of website 1, as «Sao chép khối» leaves it. */
@@ -731,7 +731,7 @@ it('leaves out a background video no longer in the library', function (): void {
         $video->delete();
 
         $c = espEditor($member, espPage($member, [espCta('A')]));
-        $c->call('pasteBlock')->assertReturned(1)->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(1, '1 video'));
+        $c->call('pasteBlock')->assertReturned(1)->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(1, '1 video'), stay: true, close: __('admin.close'));
 
         expect($c->get('blocks.1.props.bg_video'))->toBeNull();
     });
@@ -780,7 +780,7 @@ it('keeps the picked products of this website, in their order, and leaves out th
 
         $c = espEditor($member, espPage($member, [espCta('A')]));
         $c->call('pasteBlock')->assertHasNoErrors()->assertReturned(1)
-            ->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(2, '1 sản phẩm, sản phẩm «Máy B»'));
+            ->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(2, 'sản phẩm «Máy B», 1 sản phẩm'));
 
         expect($c->get('blocks.1.props.product_keys'))->toBe([$last->ulid, $first->ulid]);
     });
@@ -807,6 +807,28 @@ it('says a pasted form is gone and keeps its name, so it never sends to another 
         Form::query()->create(['key' => 'tu-van', 'name' => ['vi' => 'Nhận tư vấn'], 'status' => 'disabled']);
         espClip($member, ['type' => 'form', 'props' => ['form_key' => 'tu-van']]);
         $d->call('pasteBlock')->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(1, 'biểu mẫu «Nhận tư vấn»'));
+    });
+});
+
+it('names at most three of the things left out of a pasted block, those with a name first, then how many more', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = espMember();
+        $keys = [];
+        foreach (['a', 'b', 'c', 'd'] as $n) {
+            $product = StorefrontCards::product('Máy '.strtoupper($n), 'may-'.$n);
+            $keys[] = $product->ulid;
+            $product->delete();
+        }
+        // two more this website never had
+        $keys[] = (string) Str::ulid();
+        $keys[] = (string) Str::ulid();
+        espClip($member, ['type' => 'product_grid', 'props' => ['heading' => 'Máy bán chạy', 'source' => 'picked', 'product_keys' => $keys]]);
+
+        espEditor($member, espPage($member, [espCta('A')]))->call('pasteBlock')->assertHasNoErrors()->assertReturned(1)
+            ->assertDispatched('bs-toast', function (string $name, array $params): bool {
+                return preg_match('/^Đã dán khối: Khối\. Có 6 phần không dùng được ở đây: (sản phẩm «Máy [A-D]», ){2}sản phẩm «Máy [A-D]» và 3 phần khác — hãy kiểm tra và chọn lại\.$/u', $params['text']) === 1
+                    && $params['stay'] === true && $params['close'] === __('admin.close');
+            });
     });
 });
 

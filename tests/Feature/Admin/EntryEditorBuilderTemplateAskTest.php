@@ -441,14 +441,18 @@ it('replaces nothing on a page «Hoàn tác» could not bring back, saying so, a
         $step = $written ? [['type' => EntryProseBody::TYPE, 'props' => ['html' => $html]]] : $blocks;
         $component->call('restoreLayout', (string) json_encode($step, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $version)->assertReturned(null);
 
-        // the question itself already says the page cannot be replaced
+        // the question itself already says so of both answers, and each is refused in the same words
+        $why = __('entries.tpl.err_undo_big', ['max' => intdiv(ValidPageJson::MAX_BYTES, 1024)]);
+        expect($why)->toContain('256 KB');
         $component->call('applyPageTemplate', $key)
-            ->assertReturned(fn (mixed $r): bool => ($r['ask']['big'] ?? null) === true);
+            ->assertReturned(fn (mixed $r): bool => ($r['ask']['why'] ?? null) === $why && ($r['ask']['both'] ?? null) === true);
 
-        $component->call('applyPageTemplate', $key, 'replace', $version)
-            ->assertHasErrors('blocks')
-            ->assertReturned(['error' => __('entries.tpl.err_undo_big')])
-            ->assertNotDispatched('bs-toast');
+        foreach (['replace', 'append'] as $mode) {
+            $component->call('applyPageTemplate', $key, $mode, $version)
+                ->assertHasErrors('blocks')
+                ->assertReturned(['error' => $why])
+                ->assertNotDispatched('bs-toast');
+        }
         expect($component->get('blocks'))->toBe($blocks)
             ->and($component->get('bodyHtml'))->toBe($html)
             ->and($component->get('prose'))->toBe($written)
@@ -461,6 +465,36 @@ it('replaces nothing on a page «Hoàn tác» could not bring back, saying so, a
         expect(array_column($component->get('blocks'), 'type'))->toBe(['cta']);
     });
 })->with(['blocks', 'written text']);
+
+it('does not replace a page «Hoàn tác» could not bring back for its count or its kinds, and adds to it when it can', function (string $over): void {
+    $key = tasLibrary($this, [['type' => 'cta', 'props' => ['heading' => 'Khối của mẫu']]]);
+
+    app(Tenancy::class)->enter(1, function () use ($key, $over): void {
+        $member = tasMember();
+        $page = tasPage($member, $over === 'blocks'
+            ? array_fill(0, ValidPageJson::MAX_BLOCKS + 1, ['type' => 'cta', 'props' => ['heading' => 'Gọi ngay']])
+            : array_map(fn (): array => ['type' => BlockReference::TYPE, 'props' => ['block' => (string) Str::ulid()]], range(0, BlockReference::LIST_MAX)));
+        $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid]);
+        $version = $component->get('layoutVersion');
+        $had = count($component->get('blocks'));
+        $refused = __('entries.pb.undo_refused');
+        $full = __('entries.tpl.err_full', ['n' => 1, 'max' => ValidPageJson::MAX_BLOCKS]);
+
+        $component->call('applyPageTemplate', $key)->assertReturned(fn (mixed $r): bool => $r['ask']['why'] === ($over === 'blocks' ? $refused.' '.$full : $refused)
+            && $r['ask']['both'] === ($over === 'blocks'));
+        $component->call('applyPageTemplate', $key, 'replace', $version)->assertReturned(['error' => $refused]);
+        $component->call('applyPageTemplate', $key, 'append', $version)->assertReturned($over === 'blocks' ? ['error' => $full] : ['at' => $had]);
+    });
+})->with(['blocks', 'shared blocks']);
+
+it('promises «Hoàn tác» in the question only when the page can come back, in every language', function (): void {
+    foreach (['vi' => ['Hoàn tác', 'Thêm vào cuối trang'], 'en' => ['Undo', 'Add to the end'], 'ja' => ['元に戻す', '最後に追加'], 'zh' => ['撤销', '添加到页面末尾']] as $locale => [$undo, $append]) {
+        foreach (['', '_some'] as $end) {
+            expect(__('entries.tpl.ask_text'.$end, [], $locale))->toContain($undo)
+                ->and(__('entries.tpl.ask_text_big'.$end, [], $locale))->not->toContain($undo)->not->toContain($append);
+        }
+    }
+});
 
 it('gives each block of a template a block id of its own, and a number to an anchor the page already has, its buttons with it', function (string $mode): void {
     app(Tenancy::class)->enter(1, function () use ($mode): void {

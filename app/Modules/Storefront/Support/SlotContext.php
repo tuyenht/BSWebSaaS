@@ -12,6 +12,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\SectionProps;
+use App\Modules\Theme\Rendering\LayoutSlots;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Query\JoinClause;
@@ -27,7 +28,7 @@ use Illuminate\Database\Query\JoinClause;
 final readonly class SlotContext
 {
     /** The slots of a post page: the side column and the band below the post. */
-    public const array POST_SLOTS = ['post_aside', 'after_post'];
+    public const array POST_SLOTS = LayoutSlots::POST_SLOTS;
 
     /** The slots of a category list page (posts or products): the band above its list and the band below it. */
     public const array LIST_SLOTS = ['before_list', 'after_list'];

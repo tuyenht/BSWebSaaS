@@ -13,6 +13,7 @@
     'changeIcon' => null,
     'busy' => null,
     'off' => null,
+    'offWhy' => null,
     'wide' => false,
 ])
 @php
@@ -37,13 +38,17 @@
     // `busy` (Alpine only, optional) is an expression that holds while the host's answer is on its
     // way: Hủy and the change are then aria-busy and aria-disabled (faded, still focusable), so a press
     // or Escape that has to wait for it shows why (the host's `alt` buttons bind the same themselves).
-    // `off` (Alpine only, optional) holds while the change cannot be made at all: its button is disabled
-    // and the slot says why.
+    // `off` (Alpine only, optional) holds while the change cannot be made at all: its button is then
+    // aria-disabled (faded, still focusable: the focus is not lost when it turns off under it), the host's
+    // `confirm` does nothing, and the slot says why, in the element whose id is `off-why`.
     $alpine = $state !== null;
     $busyBind = $alpine && $busy !== null
         ? ['x-bind:aria-busy' => "({$busy}) ? 'true' : 'false'", 'x-bind:aria-disabled' => "({$busy}) ? 'true' : 'false'"]
         : [];
-    $changeBind = $busyBind + ($alpine && $off !== null ? ['x-bind:disabled' => $off] : []);
+    $changeBind = $alpine && $off !== null
+        ? ['x-bind:aria-disabled' => '('.($busy !== null ? "({$busy}) || " : '')."({$off})) ? 'true' : 'false'"] + $busyBind
+            + ($offWhy !== null ? ['x-bind:aria-describedby' => "({$off}) ? '{$offWhy}' : null"] : [])
+        : $busyBind;
     $seed = substr(md5((string) ($model ?? $state)), 0, 8);
     $tid = 'confirm-title-'.$seed;
     $did = 'confirm-lines-'.$seed;

@@ -299,8 +299,13 @@ trait EditsBlockList
             $this->renameAnchor($at, $anchor, $this->freeAnchor($anchor, $at));
         }
         $this->resetErrorBag('blocks');
-        $words = ['name' => $clip['name'], 'n' => $dropped, 'list' => implode(', ', $taken['gone'])];
-        $this->dispatch('bs-toast', text: Cast::string(__($dropped > 0 ? 'entries.pb.pasted_dropped' : 'entries.pb.pasted', $words)));
+        if ($dropped > 0) {
+            // what to choose again is read, not glimpsed: it stays until closed
+            $text = Cast::string(__('entries.pb.pasted_dropped', ['name' => $clip['name'], 'n' => $dropped, 'list' => $taken['list']]));
+            $this->dispatch('bs-toast', text: $text, stay: true, close: Cast::string(__('admin.close')));
+        } else {
+            $this->dispatch('bs-toast', text: Cast::string(__('entries.pb.pasted', ['name' => $clip['name']])));
+        }
 
         return $at;
     }

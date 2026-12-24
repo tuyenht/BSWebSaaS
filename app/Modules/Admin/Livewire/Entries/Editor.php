@@ -69,6 +69,7 @@ use App\Modules\Cms\Queries\EntryRevisions;
 use App\Modules\Cms\Queries\PublishChecklist;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Routing\SectionResolver;
+use App\Modules\Cms\Support\AnchorHost;
 use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Cms\Support\CategoryItemCounts;
 use App\Modules\Cms\Support\CategoryScopes;
@@ -1687,10 +1688,18 @@ final class Editor extends Component
             $builders[$lang['code']] = $lang['href'].(str_contains($lang['href'], '?') ? '&' : '?').'builder=1';
         }
 
-        $panel = PreflightPanel::view(app(PublishChecklist::class)->check($bodies), $this->locale, $builders);
+        $panel = PreflightPanel::view(app(PublishChecklist::class)->check($bodies, $this->anchorHost()), $this->locale, $builders);
         $this->preflightDrawn = $panel['items'] === [] ? '' : md5((string) json_encode($panel['items']));
 
         return $panel + ['print' => $this->preflightDrawn, 'shown' => $this->preflightDrawn !== '' && $this->preflightDrawn === $this->preflightShown];
+    }
+
+    /** The entry as the form has it: a post with its main category, or a page of its kind. */
+    protected function anchorHost(): AnchorHost
+    {
+        return $this->type === 'post'
+            ? AnchorHost::post(fn (): ?Taxonomy => $this->categoryId === null ? null : Taxonomy::query()->whereKey($this->categoryId)->first())
+            : AnchorHost::page(PageKind::tryFrom($this->pageKind));
     }
 
     /** The page was drawn and is on its way to the browser: from now on it holds this list. */
@@ -2238,14 +2247,6 @@ final class Editor extends Component
         $json = json_encode($this->prose ? $this->proseLayout() : $this->blocks, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
         return $json !== false && $this->restorable($json) !== null;
-    }
-
-    /** «Hoàn tác» would not take this layout back for its size alone: past what a page may hold. */
-    private function tooBigToComeBack(): bool
-    {
-        $json = json_encode($this->prose ? $this->proseLayout() : $this->blocks, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-
-        return $json !== false && strlen($json) > ValidPageJson::MAX_BYTES && ! $this->canComeBack();
     }
 
     /**

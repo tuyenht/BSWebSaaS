@@ -2295,15 +2295,16 @@ export function askFor(key, ask, say) {
     const known = Number.isInteger(ask.m) && ask.m > 0;
     const vars = { n: ask.n, m: known ? ask.m : '', name: ask.name, page: ask.page };
 
-    // too large to be brought back: nothing promises «Hoàn tác», and the page is not replaced
-    const big = ask.big === true;
-    const text = big ? (known ? say.ask_text_big : say.ask_text_big_some) : (known ? say.ask_text : say.ask_text_some);
+    // a page that could not be brought back (`why`): nothing promises «Hoàn tác», and the page is not
+    // replaced; `both`: the template cannot go at its end either
+    const why = ask.why || '';
+    const text = why ? (known ? say.ask_text_big : say.ask_text_big_some) : (known ? say.ask_text : say.ask_text_some);
 
     return {
         key,
         v: Number.isInteger(ask.v) ? ask.v : null,
         n: ask.n,
-        ...(big ? { big, bigText: say.ask_big } : {}),
+        ...(why ? { why, both: ask.both === true } : {}),
         title: fill(say.ask_title, vars),
         text: fill(text, vars),
         ok: fill(say.ask_replace, vars),
@@ -2419,7 +2420,7 @@ export function tplPick(cfg) {
 
         // «Thêm vào cuối trang» ('append') / «Thay toàn bộ N khối» ('replace') in the question
         choose(mode) {
-            if (this.ask === null || this.busy !== null || (mode === 'replace' && this.ask.big)) {
+            if (this.ask === null || this.busy !== null || (mode === 'replace' ? this.ask.why : this.ask.both)) {
                 return undefined;
             }
 

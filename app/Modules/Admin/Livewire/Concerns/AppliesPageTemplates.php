@@ -39,11 +39,13 @@ trait AppliesPageTemplates
      * 'replace' (in place of them all), answering the question asked on the layout's version $asked;
      * without one, or on a layout changed since $asked, such a page gets the question back (`ask`: how
      * many blocks the page has, how many the template has, the template's and the page's names, and the
-     * layout's version `v` to answer on) and nothing changes, nothing is copied. An empty page takes the
-     * template whatever $mode says. Applied, `at` is the position of its first block; when nothing was
-     * applied, `error` says why in plain words (also the `blocks` error), for the dialog to show it.
+     * layout's version `v` to answer on; `why` when «Hoàn tác» could not bring the page back, so it is not
+     * replaced, and `both` when the template cannot be added at its end either) and nothing changes,
+     * nothing is copied. An empty page takes the template whatever $mode says. Applied, `at` is the
+     * position of its first block; when nothing was applied, `error` says why in plain words (also the
+     * `blocks` error), for the dialog to show it.
      *
-     * @return array{at: int}|array{error: string}|array{ask: array{n: int, m: int, name: string, page: string, v: int, big?: true}}
+     * @return array{at: int}|array{error: string}|array{ask: array{n: int, m: int, name: string, page: string, v: int, why?: string, both?: bool}}
      */
     public function applyPageTemplate(mixed $key, mixed $mode = null, mixed $asked = null): array
     {
@@ -55,6 +57,10 @@ trait AppliesPageTemplates
         }
 
         $had = $this->blockCount();
+        // «Hoàn tác» would refuse this layout: it is not taken away. One past the size a save takes holds no more either
+        $stays = $had > 0 && ! $this->canComeBack();
+        $tooBig = $stays && ! $this->fitsSave($this->keptLayout());
+        $why = Cast::string($tooBig ? __('entries.tpl.err_undo_big', ['max' => intdiv(ValidPageJson::MAX_BYTES, 1024)]) : __('entries.pb.undo_refused'));
         if ($had > 0 && (($mode !== 'append' && $mode !== 'replace') || ! $this->askedOnThisLayout($asked))) {
             $page = trim($this->title);
 
@@ -64,13 +70,12 @@ trait AppliesPageTemplates
                 'name' => $template['label'],
                 'page' => $page !== '' ? $page : Cast::string(__('entries.untitled')),
                 'v' => $this->layoutVersionOut(),
-            ] + ($this->tooBigToComeBack() ? ['big' => true] : [])];
+            ] + ($stays ? $this->whyStays($template['blocks'], $why, $tooBig) : [])];
         }
 
         $replace = $had > 0 && $mode === 'replace';
-        // the question promises «Hoàn tác»: a layout it would refuse to bring back is not taken away
-        if ($replace && ! $this->canComeBack()) {
-            return $this->templateRefused(Cast::string(__($this->tooBigToComeBack() ? 'entries.tpl.err_undo_big' : 'entries.pb.undo_refused')));
+        if ($tooBig || ($replace && $stays)) {
+            return $this->templateRefused($why);
         }
         // a replacement is measured on the template alone: its refusals say so, never «delete some blocks»
         $at = $replace
@@ -145,29 +150,11 @@ trait AppliesPageTemplates
      */
     private function placeLibraryBlocks(array $from, mixed $at, string $full, string $big, bool $replace = false): int|array
     {
-        $kept = match (true) {
-            $replace => [],
-            $this->prose => $this->proseLayout(),
-            default => $this->blocks,
-        };
-        if (count($kept) + count($from) > ValidPageJson::MAX_BLOCKS) {
-            return $this->templateRefused(Cast::string(__($full, ['n' => count($from), 'max' => ValidPageJson::MAX_BLOCKS])));
+        $fitted = $this->fitLibraryBlocks($from, $replace ? [] : $this->keptLayout(), $full, $big);
+        if (is_string($fitted)) {
+            return $this->templateRefused($fitted);
         }
-        $refs = SharedBlockPicker::referenceCount($from);
-        if ($refs > 0 && SharedBlockPicker::referenceCount($kept) + $refs > BlockReference::LIST_MAX) {
-            return $this->templateRefused(Cast::string(__('entries.err_block_refs_too_many', ['max' => BlockReference::LIST_MAX])));
-        }
-
-        // the pictures are still named by slot here: they get their ids last, once everything else is settled
-        $from = $this->freeAnchors($this->layoutForEditor($this->normalizeBlocks($from)), $kept);
-        $slots = TemplateMedia::slotsIn($from);
-        /** @var list<array<string, mixed>> $widest */
-        $widest = TemplateMedia::resolve($from, array_fill_keys($slots, PHP_INT_MAX));
-        // each with a block id, as placeBlocks gives it one
-        $widest = array_map(static fn (array $block): array => ['id' => BlockIds::fresh()] + $block, $widest);
-        if (! $this->fitsSave([...$kept, ...$widest])) {
-            return $this->templateRefused(Cast::string(__($big, ['max' => intdiv(ValidPageJson::MAX_BYTES, 1024)])));
-        }
+        ['blocks' => $from, 'slots' => $slots] = $fitted;
 
         try {
             $ids = app(TemplateMedia::class)->place($slots, $this->user()->id, Gate::allows('media.upload'));
@@ -187,6 +174,62 @@ trait AppliesPageTemplates
         }
 
         return $this->placeBlocks($blocks, $at);
+    }
+
+    /**
+     * This language's layout as a template finds it: its blocks, or a written body as the one block it becomes.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function keptLayout(): array
+    {
+        return $this->prose ? $this->proseLayout() : $this->blocks;
+    }
+
+    /**
+     * The part of the question about a page that is not replaced ($why): whether these blocks can still go
+     * at its end, and when not, the reason of that too.
+     *
+     * @param  list<array{type: string, props: array<string, mixed>}>  $from
+     * @return array{why: string, both: bool}
+     */
+    private function whyStays(array $from, string $why, bool $tooBig): array
+    {
+        $fitted = $tooBig ? $why : $this->fitLibraryBlocks($from, $this->keptLayout(), 'entries.tpl.err_full', 'entries.tpl.err_big');
+
+        return ['why' => is_string($fitted) && ! $tooBig ? $why.' '.$fitted : $why, 'both' => is_string($fitted)];
+    }
+
+    /**
+     * The library's blocks in the editor's form with their picture slots, or why the page cannot hold
+     * them beside $kept (placeLibraryBlocks says how each limit is measured). Changes and copies nothing.
+     *
+     * @param  list<array{type: string, props: array<string, mixed>}>  $from
+     * @param  list<array<string, mixed>>  $kept
+     * @return array{blocks: list<array{type: string, props: array<array-key, mixed>}>, slots: list<string>}|string
+     */
+    private function fitLibraryBlocks(array $from, array $kept, string $full, string $big): array|string
+    {
+        if (count($kept) + count($from) > ValidPageJson::MAX_BLOCKS) {
+            return Cast::string(__($full, ['n' => count($from), 'max' => ValidPageJson::MAX_BLOCKS]));
+        }
+        $refs = SharedBlockPicker::referenceCount($from);
+        if ($refs > 0 && SharedBlockPicker::referenceCount($kept) + $refs > BlockReference::LIST_MAX) {
+            return Cast::string(__('entries.err_block_refs_too_many', ['max' => BlockReference::LIST_MAX]));
+        }
+
+        // the pictures are still named by slot here: they get their ids last, once everything else is settled
+        $from = $this->freeAnchors($this->layoutForEditor($this->normalizeBlocks($from)), $kept);
+        $slots = TemplateMedia::slotsIn($from);
+        /** @var list<array<string, mixed>> $widest */
+        $widest = TemplateMedia::resolve($from, array_fill_keys($slots, PHP_INT_MAX));
+        // each with a block id, as placeBlocks gives it one
+        $widest = array_map(static fn (array $block): array => ['id' => BlockIds::fresh()] + $block, $widest);
+        if (! $this->fitsSave([...$kept, ...$widest])) {
+            return Cast::string(__($big, ['max' => intdiv(ValidPageJson::MAX_BYTES, 1024)]));
+        }
+
+        return ['blocks' => $from, 'slots' => $slots];
     }
 
     /**

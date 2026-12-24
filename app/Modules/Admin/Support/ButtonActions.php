@@ -6,6 +6,8 @@ namespace App\Modules\Admin\Support;
 
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\SiteRoute;
+use App\Modules\Cms\Queries\PageAnchors;
+use App\Modules\Cms\Support\AnchorHost;
 use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SafeLink;
@@ -39,6 +41,8 @@ final class ButtonActions
         'application/vnd.openxmlformats-officedocument.wordprocessingml.document' => 'ri-file-word-2',
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' => 'ri-file-excel-2',
     ];
+
+    public function __construct(private readonly PageAnchors $places) {}
 
     /**
      * Every button link on the page: path in $blocks ("0.props.cta_url", "2.props.items.1.url") =>
@@ -112,9 +116,10 @@ final class ButtonActions
      * @param  array<string, array<array-key, mixed>>  $schemas
      * @param  array{open: ?string, touched: array<string, bool>, searching: array<string, bool>, queries: array<string, string>, results: array<string, array{q: string, rows: list<array{ulid: string, title: string, meta: string, icon: string}>}>}  $state  `results`: a search's rows from an earlier redraw, reused while its text is unchanged
      * @param  \Closure(): string  $sitePhone  read only when a phone or Zalo button is shown
+     * @param  AnchorHost|null  $host  what the blocks are drawn in (null: a plain page)
      * @return array<string, array<string, mixed>>
      */
-    public function views(array $blocks, array $schemas, array $state, string $locale, \Closure $sitePhone): array
+    public function views(array $blocks, array $schemas, array $state, string $locale, \Closure $sitePhone, ?AnchorHost $host = null): array
     {
         $paths = self::paths($blocks, $schemas);
         if ($paths === []) {
@@ -126,6 +131,7 @@ final class ButtonActions
         $ulids = [];
         $legacyPaths = [];
         $fileUlids = [];
+        $places = [];
         foreach (array_keys($paths) as $path) {
             $buttons[$path] = self::current($blocks, $path);
             $value = $buttons[$path]['value'];
@@ -140,11 +146,16 @@ final class ButtonActions
             if ($file !== null) {
                 $fileUlids[] = $file;
             }
+            $place = $value['k'] === 'anchor' ? trim(Cast::string($value['anchor'] ?? '')) : '';
+            if ($place !== '') {
+                $places[] = $place;
+            }
         }
 
         $pages = $this->pages(array_values(array_unique($ulids)), array_values(array_unique($legacyPaths)), $locale);
         $files = $this->files(array_values(array_unique($fileUlids)));
         $anchors = $this->anchors($blocks, $schemas);
+        $gone = $places === [] ? [] : $this->places->missing($places, $blocks, $locale, $host ?? AnchorHost::page());
         $searches = [];
 
         $views = [];
@@ -192,7 +203,7 @@ final class ButtonActions
                 $view['fileGone'] = $view['file'] === null && ($ref !== null || ButtonLink::problem($value) !== null);
             }
 
-            $problem = $this->problem($view, $anchors);
+            $problem = $this->problem($view, $gone);
             $view['error'] = $problem !== null && ($problem['now'] || ($state['touched'][$fid] ?? false)) ? $problem['text'] : null;
             $views[$path] = $view;
         }
@@ -223,10 +234,10 @@ final class ButtonActions
      * part or a file that has gone; a link that is unsafe) rather than after the field is left.
      *
      * @param  array<string, mixed>  $view
-     * @param  list<array{id: string, label: string, meta: string, icon: string}>  $anchors
+     * @param  list<string>  $gone  the anchors that lead nowhere on the page
      * @return array{text: string, now: bool}|null
      */
-    private function problem(array $view, array $anchors): ?array
+    private function problem(array $view, array $gone): ?array
     {
         /** @var array<string, mixed> $value */
         $value = $view['value'];
@@ -261,7 +272,7 @@ final class ButtonActions
                     return $this->say('btn_err_anchor_none');
                 }
 
-                return in_array($anchor, array_column($anchors, 'id'), true) ? null : $this->say('btn_err_anchor_gone', true, ['anchor' => $anchor]);
+                return in_array($anchor, $gone, true) ? $this->say('btn_err_anchor_gone', true, ['anchor' => $anchor]) : null;
             case 'tel':
                 $phone = $text('phone');
                 if ($phone === '') {

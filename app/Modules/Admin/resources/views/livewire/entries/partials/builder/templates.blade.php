@@ -42,7 +42,7 @@
         'err_403' => __('entries.pb.err_403', ['unit' => mb_strtolower($unit)]), 'err_404' => __('entries.pb.err_404', ['unit' => mb_strtolower($unit)]),
         'ask_title' => __('entries.tpl.ask_title'), 'ask_text' => __('entries.tpl.ask_text'), 'ask_text_some' => __('entries.tpl.ask_text_some'),
         'ask_replace' => __('entries.tpl.ask_replace'), 'ask_stale' => __('entries.tpl.ask_stale'),
-        'ask_text_big' => __('entries.tpl.ask_text_big'), 'ask_text_big_some' => __('entries.tpl.ask_text_big_some'), 'ask_big' => __('entries.tpl.err_undo_big')]];
+        'ask_text_big' => __('entries.tpl.ask_text_big'), 'ask_text_big_some' => __('entries.tpl.ask_text_big_some')]];
 @endphp
 <div x-ignore wire:ignore.self data-bs-lazy="bsTplPick" x-data="bsTplPick(@js($tplCfg))" x-on:bs-tpl-pick.window="open()" data-tpl-picker>
     <x-bs-admin::modal state="tp" close="tp = false" size="wider" :title="__('entries.tpl.title')" :subtitle="$tplSub" :close-label="__('entries.tpl.close')">
@@ -87,12 +87,13 @@
         </x-slot:footer>
     </x-bs-admin::modal>
     <div data-tpl-ask>
-        <x-bs-admin::confirm-dialog state="ask" cancel="cancelAsk()" confirm="choose('replace')" busy="busy !== null" off="!! ask && ask.big" icon="ri-layout-grid" wide>
+        <x-bs-admin::confirm-dialog state="ask" cancel="cancelAsk()" confirm="choose('replace')" busy="busy !== null" off="!! ask && !! ask.why" off-why="tpl-ask-why" icon="ri-layout-grid" wide>
             <p class="m-0 [overflow-wrap:anywhere]" x-text="ask ? ask.text : ''"></p>
-            {{-- a page too large to be brought back is not replaced: said here, «Thay toàn bộ» off --}}
-            <template x-if="ask && ask.big">
-                <x-bs-admin::alert color="danger" icon="ri-error-warning" data-tpl-ask-big>
-                    <span class="block text-small" x-text="ask ? ask.bigText : ''"></span>
+            {{-- a page «Hoàn tác» could not bring back is not replaced: said here, «Thay toàn bộ» off (and
+                 «Thêm vào cuối trang» when the page cannot hold the template either) --}}
+            <template x-if="ask && ask.why">
+                <x-bs-admin::alert color="danger" icon="ri-error-warning" id="tpl-ask-why" data-tpl-ask-why>
+                    <span class="block text-small [overflow-wrap:anywhere]" x-text="ask ? ask.why : ''"></span>
                 </x-bs-admin::alert>
             </template>
             <template x-if="ask && error !== ''">
@@ -105,7 +106,7 @@
             <p class="m-0 inline-flex items-center gap-2 text-small text-text-muted" x-show="busy !== null" style="display: none" aria-hidden="true" data-tpl-going><x-bs-admin::icon name="ri-loader-4" class="size-4 shrink-0 animate-spin motion-reduce:animate-none" />{{ __('entries.tpl.going') }}</p>
             <x-bs-admin::sr-live x-text="busy !== null ? {{ \Illuminate\Support\Js::from(__('entries.tpl.going')) }} : ''" />
             <x-slot:alt>
-                <x-bs-admin::button variant="outline" color="secondary" x-on:click="choose('append')" x-bind:aria-busy="busy !== null ? 'true' : 'false'" x-bind:aria-disabled="busy !== null ? 'true' : 'false'" data-tpl-append>
+                <x-bs-admin::button variant="outline" color="secondary" x-on:click="choose('append')" x-bind:aria-busy="busy !== null ? 'true' : 'false'" x-bind:aria-disabled="busy !== null || (ask && ask.both) ? 'true' : 'false'" x-bind:aria-describedby="ask && ask.both ? 'tpl-ask-why' : null" data-tpl-append>
                     <x-bs-admin::icon name="ri-add" class="size-ic" />
                     <span>{{ __('entries.tpl.ask_append') }}</span>
                 </x-bs-admin::button>

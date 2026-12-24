@@ -42,6 +42,9 @@ final readonly class BuilderClipboard
 
     public const int HOURS = 24;
 
+    /** The most things the paste's message names; the rest are counted. */
+    private const int NAMED = 3;
+
     public function __construct(private CurrentSite $site, private ComponentRegistry $registry) {}
 
     /** The cache key for the member signed in on the current website, or null without either. */
@@ -95,26 +98,26 @@ final readonly class BuilderClipboard
     }
 
     /**
-     * A copied block as it may go into this website now, and what it named that is no longer there
-     * (`dropped` how many, `gone` each as a sentence names it); null with the reason when it cannot go in at all (a kind no page holds, a shared block that is
-     * not the website's).
+     * A copied block as it may go into this website now, and what it named that cannot be used here
+     * (`dropped` how many, `list` as the message names them: at most NAMED, the rest counted); null with the
+     * reason when it cannot go in at all (a kind no page holds, a shared block that is not the website's).
      *
      * @param  array{type: string, props: array<string, mixed>}  $block
-     * @return array{block: array{type: string, props: array<string, mixed>}|null, dropped: int, gone: list<string>, why: string|null}
+     * @return array{block: array{type: string, props: array<string, mixed>}|null, dropped: int, list: string, why: string|null}
      */
     public function pastable(array $block): array
     {
         $type = $block['type'];
         if (! $this->registry->has($type) || $this->registry->slotOnly($type)) {
-            return ['block' => null, 'dropped' => 0, 'gone' => [], 'why' => Cast::string(__('entries.err_block_unsupported', ['type' => $type]))];
+            return ['block' => null, 'dropped' => 0, 'list' => '', 'why' => Cast::string(__('entries.err_block_unsupported', ['type' => $type]))];
         }
         if (BlockReference::is($block)) {
             $ulid = BlockReference::ulid($block);
             $here = $ulid !== null && ContentBlock::query()->where('ulid', $ulid)->exists();
 
             return $here
-                ? ['block' => ['type' => $type, 'props' => [BlockReference::PROP => $ulid]], 'dropped' => 0, 'gone' => [], 'why' => null]
-                : ['block' => null, 'dropped' => 0, 'gone' => [], 'why' => Cast::string(__('entries.pb.paste_ref_gone'))];
+                ? ['block' => ['type' => $type, 'props' => [BlockReference::PROP => $ulid]], 'dropped' => 0, 'list' => '', 'why' => null]
+                : ['block' => null, 'dropped' => 0, 'list' => '', 'why' => Cast::string(__('entries.pb.paste_ref_gone'))];
         }
 
         $schema = $this->registry->schemaFor($type);
@@ -126,16 +129,10 @@ final readonly class BuilderClipboard
         $props = $this->ownButtons($props, $schema, $count);
         $props = $this->ownSources($type, $props, $count, $named);
 
-        $gone = [];
-        foreach (array_filter($count) as $kind => $n) {
-            $gone[] = trans_choice('entries.pb.gone_'.$kind, $n, ['n' => $n]);
-        }
-        foreach ($named as [$kind, $name]) {
-            $gone[] = Cast::string(__('entries.pb.gone_'.$kind.'_named', ['name' => $name]));
-        }
+        $dropped = array_sum($count) + count($named);
 
         /** @var array<string, mixed> $props the walks keep the props' own keys */
-        return ['block' => ['type' => $type, 'props' => $props], 'dropped' => array_sum($count) + count($named), 'gone' => $gone, 'why' => null];
+        return ['block' => ['type' => $type, 'props' => $props], 'dropped' => $dropped, 'list' => self::listOf($count, $named, $dropped), 'why' => null];
     }
 
     /**
@@ -255,11 +252,37 @@ final readonly class BuilderClipboard
         $form = $type === 'form' ? ($props['form_key'] ?? null) : null;
         if (is_string($form) && $form !== '' && ! Form::query()->where('key', $form)->where('status', 'active')->exists()) {
             $off = Form::query()->where('key', $form)->first();
-            $name = $off === null ? '' : Cast::string($off->name[app()->getLocale()] ?? array_values($off->name)[0] ?? '');
+            $names = $off === null ? [] : Cast::arr($off->getAttribute('name'));
+            $name = Cast::string($names[app()->getLocale()] ?? array_values($names)[0] ?? '');
             $this->gone('form', $name, $count, $named);
         }
 
         return $props;
+    }
+
+    /**
+     * What cannot be used here as one sentence names it: the first NAMED of them, then how many more.
+     *
+     * @param  array<string, int>  $count
+     * @param  list<array{string, string}>  $named
+     */
+    private static function listOf(array $count, array $named, int $dropped): string
+    {
+        $said = [];
+        $rest = $dropped;
+        $count = array_filter($count);
+        // the ones with a name first: a count says less
+        foreach (array_slice($named, 0, self::NAMED) as [$kind, $name]) {
+            $said[] = Cast::string(__('entries.pb.gone_'.$kind.'_named', ['name' => $name]));
+            $rest--;
+        }
+        foreach (array_slice($count, 0, self::NAMED - count($said), true) as $kind => $n) {
+            $said[] = trans_choice('entries.pb.gone_'.$kind, $n, ['n' => $n]);
+            $rest -= $n;
+        }
+        $list = implode(', ', $said);
+
+        return $rest > 0 ? Cast::string(__('entries.pb.gone_more', ['list' => $list, 'n' => $rest])) : $list;
     }
 
     /**
