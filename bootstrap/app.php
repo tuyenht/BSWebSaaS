@@ -4,6 +4,7 @@ use App\Http\Middleware\AddSecurityHeaders;
 use App\Http\Middleware\ValidatePostSize;
 use App\Modules\Admin\Errors\AdminErrorPages;
 use App\Modules\Admin\Errors\ErrorReference;
+use App\Modules\Admin\Http\Middleware\HoldSessionToHost;
 use App\Modules\Admin\Livewire\TwoFactorChallenge;
 use App\Modules\Monitoring\ErrorReporter;
 use App\Modules\Rbac\Http\Middleware\EnsurePlatformAccess;
@@ -11,6 +12,7 @@ use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
 use App\Modules\Signup\Http\Middleware\GuardSignupHost;
 use App\Modules\Tenancy\Http\Middleware\EnsureModuleEnabled;
 use App\Modules\Tenancy\Http\Middleware\EnsureSiteActive;
+use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -54,6 +56,11 @@ return Application::configure(basePath: dirname(__DIR__))
         // web group means headers are applied after routing but before the response
         // leaves the pipeline, and they survive any earlier post-processing middleware.
         $middleware->web(append: [AddSecurityHeaders::class]);
+
+        // A signed-in session holds on the host it was signed in on: compared right after the session
+        // starts, before any middleware that asks who is signed in (`auth`, the limiters, `auth.session`).
+        $middleware->web(append: [HoldSessionToHost::class]);
+        $middleware->prependToPriorityList(before: AuthenticatesRequests::class, prepend: HoldSessionToHost::class);
 
         // The customer sign-up host only: closed while sign-up is off, sign-up routes only, __Host-
         // session and XSRF cookies. First in the group, so it decides before any session starts.
