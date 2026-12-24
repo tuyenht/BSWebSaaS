@@ -427,6 +427,27 @@ it('counts only the applications that could still work, and ends as many as it s
     mcpEnded($this->b);
 });
 
+it('removes the passkey and ends the connections though the line in the log cannot be written', function (): void {
+    Notification::fake();
+    Exceptions::fake();
+    $host = config('tenancy.platform_host');
+    $passkey = mcpPasskey($this->user, $host);
+    DB::listen(function (QueryExecuted $query): void {
+        if (str_starts_with($query->sql, 'insert into "audit_logs"') && in_array('auth.passkey.removed', $query->bindings, true)) {
+            throw new RuntimeException('the log is full');
+        }
+    });
+
+    mcpSecurityTab($this->user->fresh(), $host, fn ($page) => $page->call('openPasskeyRemove', $passkey->ulid)->call('removePasskey')
+        ->assertSet('dialogOpen', false));
+
+    expect($passkey->fresh())->toBeNull()->and(mcpRemovalLines())->toBe([]);
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'the log is full');
+    Notification::assertSentToTimes($this->user, TwoFactorDisabledNotification::class, 1);
+    mcpEnded($this->a);
+    mcpEnded($this->b);
+});
+
 it('keeps the passkey, and tells nobody, when the connections could not be ended', function (): void {
     Notification::fake();
     $host = config('tenancy.platform_host');

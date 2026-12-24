@@ -2,8 +2,12 @@
 
 declare(strict_types=1);
 
+use App\Modules\Admin\Support\AccountPasskeys;
+use App\Modules\Identity\Models\Passkey;
+use App\Modules\Identity\Models\User;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Laravel\Passport\Passport;
 use Symfony\Component\Process\Process;
 
@@ -11,8 +15,8 @@ require_once __DIR__.'/../Feature/Mcp/helpers.php';
 
 /*
  * Two things that must not both happen, at the same moment: one refresh token or code exchanged twice, a
- * password change beside a consent or an exchange, and a consent or an exchange beside the person being taken
- * off the platform's staff. The rival, a PHP process of its own, does one of them and holds its
+ * password change or a passkey's removal beside a consent or an exchange, and a consent or an exchange beside
+ * the person being taken off the platform's staff. The rival, a PHP process of its own, does one of them and holds its
  * transaction open just before the commit until Postgres shows ours waiting on it; ours then reads what it
  * committed. A rival nobody waited on fails, so each test also proves the lock. The last test holds the
  * person's row itself and lets a rival run into it.
@@ -161,6 +165,13 @@ it('gives one token for one refresh token or code, however close two exchanges a
     'a code sent twice ends what it gave' => ['code', 0],
 ]);
 
+/** $user removes a passkey on their account screen, which ends the connections they allowed. */
+function mcpPasskeyRemoved(User $user): void
+{
+    $passkey = Passkey::query()->create(['user_id' => $user->id, 'rp_id' => request()->getHost(), 'credential_id' => Str::random(22), 'credential' => [], 'name' => 'Laptop văn phòng']);
+    expect(app(AccountPasskeys::class)->remove($user, $passkey->ulid))->not->toBeNull();
+}
+
 it('refuses a consent that meets a password change on its way', function (): void {
     $user = mcpStaff();
     $client = mcpRegistered();
@@ -175,19 +186,22 @@ it('refuses a consent that meets a password change on its way', function (): voi
         ->and(DB::table('oauth_auth_codes')->count())->toBe(0);
 });
 
-it('ends a consent that a password change meets on its way', function (): void {
+it('ends a consent that a password change or a passkey\'s removal meets on its way', function (Closure $change): void {
     $user = mcpStaff();
     $client = mcpRegistered();
 
     $rival = mcpRival('consent', ['user' => $user->id, 'query' => (string) parse_url(mcpConsentUrl($client), PHP_URL_QUERY)]);
-    mcpNewPassword($user);
+    $change($user);
     $address = mcpRivalSaid($rival);
     parse_str((string) parse_url($address, PHP_URL_QUERY), $answer);
 
     expect($address)->toStartWith(MCP_CALLBACK.'?code=');
     mcpExchange(mcpCodeForm($client, $answer['code']))->assertUnauthorized()->assertJsonPath('error', 'invalid_client');
     expect(mcpLiveTokens($client))->toBe(0);
-});
+})->with([
+    'a new password' => [mcpNewPassword(...)],
+    'a passkey removed' => [mcpPasskeyRemoved(...)],
+]);
 
 it('gives nothing for a code or refresh token that meets a password change on its way', function (string $kind): void {
     $user = mcpStaff();
@@ -204,19 +218,22 @@ it('gives nothing for a code or refresh token that meets a password change on it
         ->and(mcpLiveTokens($client))->toBe(0);
 })->with(['code', 'refresh token']);
 
-it('ends what an exchange gave when a password change meets it on its way', function (string $kind): void {
+it('ends what an exchange gave when a password change or a passkey\'s removal meets it on its way', function (string $kind, Closure $change): void {
     $user = mcpStaff();
     $client = mcpRegistered();
     $code = mcpCodeForm($client, mcpCode($user, $client));
     $form = $kind === 'code' ? $code : mcpRefreshForm($client, mcpExchange($code)->assertOk()->json('refresh_token'));
 
     $rival = mcpRival('exchange', $form);
-    mcpNewPassword($user);
+    $change($user);
 
     expect(mcpRivalSaid($rival))->toBe('200')
         ->and(DB::table('oauth_access_tokens')->where('client_id', $client)->count())->toBe($kind === 'code' ? 1 : 2)
         ->and(mcpLiveTokens($client))->toBe(0);
-})->with(['code', 'refresh token']);
+})->with(['code', 'refresh token'])->with([
+    'a new password' => [mcpNewPassword(...)],
+    'a passkey removed' => [mcpPasskeyRemoved(...)],
+]);
 
 it('ends a connection whose consent was on its way when the person was taken off the staff', function (): void {
     $user = mcpStaff();

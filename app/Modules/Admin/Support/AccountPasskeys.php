@@ -175,8 +175,10 @@ final readonly class AccountPasskeys
      * signalAllAcceptedCredentials() (AcceptedPasskeys::toArray()).
      *
      * Every outside application the member let into a website stops with it, as with a new password: the
-     * removal, its line in the log and the end of the connections are saved together or not at all. The member's
-     * row is held first, as everywhere connections end, so of two removals sent together one finds nothing.
+     * removal and the end of the connections are saved together or not at all. Its line in the log goes with
+     * them, but a log that cannot be written (reported) never keeps the passkey of a lost device alive. The
+     * member's row is held first, as everywhere connections end, so of two removals sent together one finds
+     * nothing.
      */
     public function remove(User $user, string $ulid): ?AcceptedPasskeys
     {
