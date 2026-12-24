@@ -518,8 +518,8 @@ it('marks every saved tool as paused on a plan without the tools and leaves them
         $board = $page->viewData('board');
         expect([$board['kb'], $board['cats'], $board['origins'], $board['marketingOn'], $board['hint']])->toBe([0, [], [], false, null]);
 
-        // asking is off while a marketing tool is saved: never the green «asks first»
-        $page->assertSee(__('admin.int.sec_consent_off'))->assertDontSee(__('admin.int.sec_consent_on'));
+        // asking is off and the plan lets no tool run: nothing to warn of
+        $page->assertSee(__('admin.int.sec_consent_none'))->assertDontSee(__('admin.int.consent_ga_unasked'))->assertDontSee(__('admin.int.sec_consent_on'));
 
         // the ownership code is not tied to the plan
         $page->assertSee(__('admin.int.status_added'));

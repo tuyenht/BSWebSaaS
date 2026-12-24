@@ -609,7 +609,7 @@ final class IntegrationsSettings extends Component
      * Without the plan's tools nothing of theirs runs: a connected one is held, and none is summed. A pixel
      * that no visitor gets (AdPixels::waitsFor()) says why and counts neither as data collected nor as weight.
      *
-     * @return array{tools: array<string, array<string, mixed>>, marketingOn: bool, cats: list<string>, kb: int, over: bool, hint: string|null, origins: list<string>, dupGtm: bool, pixelsOff: list<string>, pixelsSent: list<string>}
+     * @return array{tools: array<string, array<string, mixed>>, marketingOn: bool, cats: list<string>, kb: int, over: bool, hint: string|null, origins: list<string>, dupGtm: bool, pixelsOff: list<string>, pixelsSent: list<string>, adsSaved: bool}
      */
     private function board(): array
     {
@@ -625,7 +625,8 @@ final class IntegrationsSettings extends Component
         $ownDomain = null;   // whether the main address can run a pixel, asked once and only for a switched-on one
         $pixelKb = 0;
         $pixelsSent = [];   // the pixels the weight counts
-        $pixelsOff = [];   // the switched-on pixels nobody gets while the website does not ask
+        $pixelsOff = [];   // the switched-on pixels and Google Ads, which nobody gets while the website does not ask
+        $adsSaved = false;   // an advertising tool is connected (the tag manager is not one)
         $tools = [];
         if ($serverSide) {
             $cats['marketing'] = true;
@@ -669,9 +670,10 @@ final class IntegrationsSettings extends Component
             if (! $on || ! $running) {
                 continue;
             }
-            if ($pixel && $this->consentMode === 'off') {
+            if (($pixel || $key === 'gads') && $this->consentMode === 'off') {
                 $pixelsOff[] = $tool['name'];
             }
+            $adsSaved = $adsSaved || ($connected && $tool['consent'] === 'marketing' && $key !== 'gtm');
             if ($tool['consent'] !== null && $waits === null) {
                 $cats[$tool['consent']] = true;
                 $marketingOn = $marketingOn || $tool['consent'] === 'marketing';
@@ -740,6 +742,7 @@ final class IntegrationsSettings extends Component
             'origins' => array_keys($origins),
             'pixelsOff' => $pixelsOff,
             'pixelsSent' => $pixelsSent,
+            'adsSaved' => $adsSaved,
             'dupGtm' => ($this->on['gtm'] ?? false) && (($this->on['ga4'] ?? false) || ($this->on['meta'] ?? false) || ($this->on['gads'] ?? false)),
         ];
     }
