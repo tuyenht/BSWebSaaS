@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Catalog\Components\ProductGridComponent;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Catalog\Support\ContactPageSetting;
@@ -13,6 +14,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
 use Tests\Fixtures\StorefrontCards;
 
 /*
@@ -338,4 +340,56 @@ it('gives no link to a product list that would be empty, and the list itself say
         expect(offerGet($path))->toContain(__('storefront.no_products'))
             ->not->toContain('<article class="sf-card')->not->toContain(__('storefront.empty_category_title'));
     }
+});
+
+it('lets a block\'s ticks take away price, earlier price, stock and photo, and add the sale\'s percent', function (): void {
+    $site = offerSite();
+    offerSettings($site, 'commerce');
+    $this->travelTo(CarbonImmutable::parse('2026-10-20 02:00', 'UTC'));
+    app(Tenancy::class)->enter($site, fn () => Product::query()->where('sku', 'KH-001')->first()?->update(['sale_price' => 990000, 'sale_ends_at' => now()->addDay()]));
+    $cards = fn (array $ticks, string $variant = 'grid'): array => app(Tenancy::class)->enter($site, function () use ($ticks, $variant): array {
+        offerFresh();
+        $items = app(ProductGridComponent::class)->data(['variant' => $variant, 'limit' => 6, 'locale' => 'vi'] + $ticks)['items'];
+
+        return collect($items)->keyBy('title')->all();
+    });
+    $sale = "990.000\u{00A0}₫";
+    $before = "1.250.000\u{00A0}₫";
+
+    foreach (['grid', 'overlay'] as $variant) {
+        expect($cards([], $variant)['Khuôn còn hàng']['offer'])->toMatchArray(['price' => $sale, 'was' => $before])->not->toHaveKey('off')
+            // 260.000 of 1.250.000 is 20.8%
+            ->and($cards(['show_badge' => true], $variant)['Khuôn còn hàng']['offer']['off'])->toBe(21)
+            ->and($cards(['show_badge' => true], $variant)['Khuôn hết hàng']['offer'])->not->toHaveKey('off')
+            ->and($cards(['show_compare' => false], $variant)['Khuôn còn hàng']['offer'])->toMatchArray(['price' => $sale, 'was' => ''])
+            ->and($cards(['show_price' => false], $variant)['Khuôn còn hàng']['offer'])->toMatchArray(['amount' => null, 'price' => '', 'was' => '', 'state' => 'in'])
+            ->and($cards(['show_price' => false, 'show_badge' => true], $variant)['Khuôn còn hàng']['offer'])->toMatchArray(['price' => '', 'off' => 21])
+            ->and($cards(['show_stock' => false], $variant)['Khuôn hết hàng']['offer'])->toMatchArray(['state' => null, 'stock' => ''])
+            ->and($cards(['show_price' => false, 'show_stock' => false], $variant)['Khuôn còn hàng'])->not->toHaveKey('offer');
+    }
+
+    // the queries of the block are the same with every tick
+    $queries = function (array $ticks) use ($cards): int {
+        $cards($ticks);
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $cards($ticks);
+        $count = count(DB::getQueryLog());
+        DB::disableQueryLog();
+
+        return $count;
+    };
+    expect($queries(['show_image' => false, 'show_price' => false, 'show_badge' => true]))->toBe($queries([]));
+
+    // what a tick hides is not in the page nor in its Markdown reading
+    app(Tenancy::class)->enter($site, fn () => StorefrontCards::page('/an-gia', 'Ẩn giá', [
+        ['type' => 'product_grid', 'props' => ['heading' => 'Lưới', 'limit' => 6, 'show_price' => false, 'show_image' => false, 'show_badge' => true]],
+    ]));
+    foreach (['/an-gia', '/an-gia?format=markdown'] as $path) {
+        expect(offerGet($path))->toContain('Khuôn còn hàng')->toContain('-21%')->not->toContain('990.000')->not->toContain('1.250.000')->not->toContain('<img class="entry-grid__image"');
+    }
+
+    // the website's own choice stays above the block's
+    offerSettings($site, 'brochure');
+    expect($cards(['show_price' => true, 'show_compare' => true, 'show_badge' => true, 'show_stock' => true])['Khuôn còn hàng'])->not->toHaveKey('offer');
 });

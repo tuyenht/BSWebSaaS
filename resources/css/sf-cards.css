@@ -490,6 +490,16 @@
     color: #fff;
 }
 
+.sf-card__off,
+.entry-grid__off {
+    display: inline-block;
+    padding: 0 0.375rem;
+    border-radius: 0.25rem;
+    background: #b91c1c;
+    color: #fff;
+    font-size: 0.75rem;
+}
+
 /* Project card. */
 .sf-card--project .sf-card__title {
     margin-bottom: 0.5rem;

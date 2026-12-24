@@ -136,7 +136,7 @@
     $sfHasHead = \App\Modules\Theme\Components\SectionProps::text($props, 'heading') !== '';
     $sfTitleTag = $sfHasHead ? 'h3' : 'h2';
     $sfCardLevel = $sfHasHead ? 'h4' : 'h3';
-    $sfNewsCard = \App\Modules\Theme\Components\ListDisplay::newsCard($props);
+    $sfParts = $cardParts ?? [];
 @endphp
 @component('theme::partials.sf-band', ['bg' => $sfBg, 'class' => 'sf-cards sf-cards--'.$sfKind])
 @include('theme::partials.sf-section-head', [
@@ -161,7 +161,7 @@
 @endif
 <ul class="{{ $sfDisplay['class'] ?? 'sf-grid '.$sfTabGrid }}"@if ($sfDisplay['scrolls'] ?? false) tabindex="0"@endif>
 @foreach ($sfTab['items'] as $card)
-@php $sfCardPriority = $sfHighLeft && ! empty($card['image']) ? 'high' : 'lazy'; @endphp
+@php $sfCardPriority = $sfHighLeft && ! empty($card['image']) && ($sfParts['show_image'] ?? true) ? 'high' : 'lazy'; @endphp
 @php $sfHighLeft = $sfHighLeft && $sfCardPriority !== 'high'; @endphp
 <li>@include('theme::partials.sf-card', [
     'card' => $card,
@@ -170,8 +170,11 @@
     'level' => $sfCardLevel,
     'sizes' => $sfTabSizes,
     'linkLabel' => $sfLinkLabel,
-    'showCategory' => $sfNewsCard['show_category'],
-    'showExcerpt' => $sfNewsCard['show_excerpt'],
+    'showImage' => $sfParts['show_image'] ?? true,
+    'showCategory' => $sfParts['show_category'] ?? true,
+    'showDate' => $sfParts['show_date'] ?? true,
+    'showExcerpt' => $sfParts['show_excerpt'] ?? true,
+    'showMore' => $sfParts['show_more'] ?? null,
 ])</li>
 @endforeach
 </ul>
@@ -206,7 +209,7 @@
 ])
 @php
     $sfDisplay = $display ?? null;
-    $sfNewsCard = \App\Modules\Theme\Components\ListDisplay::newsCard($props);
+    $sfParts = $cardParts ?? [];
 @endphp
 @if (count($items) > 0)
 @if ($sfDisplay !== null)
@@ -214,7 +217,7 @@
 @endif
 <ul class="{{ $sfDisplay['class'] ?? 'sf-grid '.$sfGrid }}"@if ($sfDisplay['scrolls'] ?? false) tabindex="0"@endif>
 @foreach ($items as $card)
-@php $sfCardPriority = $sfHighLeft && ! empty($card['image']) ? 'high' : 'lazy'; @endphp
+@php $sfCardPriority = $sfHighLeft && ! empty($card['image']) && ($sfParts['show_image'] ?? true) ? 'high' : 'lazy'; @endphp
 @php $sfHighLeft = $sfHighLeft && $sfCardPriority !== 'high'; @endphp
 <li>@include('theme::partials.sf-card', [
     'card' => $card,
@@ -223,8 +226,11 @@
     'level' => 'h3',
     'sizes' => $sfSizes,
     'linkLabel' => \App\Modules\Theme\Components\SectionProps::text($props, 'link_label', __('storefront.view_detail')),
-    'showCategory' => $sfNewsCard['show_category'],
-    'showExcerpt' => $sfNewsCard['show_excerpt'],
+    'showImage' => $sfParts['show_image'] ?? true,
+    'showCategory' => $sfParts['show_category'] ?? true,
+    'showDate' => $sfParts['show_date'] ?? true,
+    'showExcerpt' => $sfParts['show_excerpt'] ?? true,
+    'showMore' => $sfParts['show_more'] ?? null,
 ])</li>
 @endforeach
 </ul>
@@ -245,7 +251,7 @@
     {{-- $items are SERVER-resolved cards (EntryGridComponent::data), not author Page-JSON props —
          hence a data var ($card), like latest_posts' $post. url = a stored route path; image = a
          site meta field. Neither is author-injected Page-JSON, so they are not type:url props. --}}
-@php $sfDisplay = $display ?? null; @endphp
+@php $sfDisplay = $display ?? null; $sfParts = $cardParts ?? []; @endphp
     @if (count($items) > 0)
 @if ($sfDisplay !== null)
 @include('theme::partials.sf-rail-open', ['display' => $sfDisplay, 'label' => \App\Modules\Theme\Components\SectionProps::text($props, 'heading', __('storefront.list_rail'))])
@@ -253,7 +259,7 @@
         <ul class="{{ $sfDisplay['class'] ?? 'entry-grid__list' }}"@if ($sfDisplay['scrolls'] ?? false) tabindex="0"@endif>
             @foreach ($items as $card)
                 <li class="entry-grid__card">
-                    @if (! empty($card['image']))
+                    @if (! empty($card['image']) && ($sfParts['show_image'] ?? true))
                         {{-- Featured image is smart: a path/URL value renders as <img> (CLS-safe via
                              width/height; lazy), otherwise it is a curated glyph key (e.g. a service
                              icon). Same image_url concept across post-type content. --}}
@@ -274,10 +280,10 @@
 @if (! empty($card['offer']))
 @include('theme::partials.sf-offer', ['offer' => $card['offer'], 'base' => 'entry-grid__'])
 @endif
-                    @if (! empty($card['sector']))
+                    @if (! empty($card['sector']) && ($sfParts['show_category'] ?? true))
                         <span class="entry-grid__sector">{{ $card['sector'] }}</span>
                     @endif
-                    @if (! empty($card['short_outcome']))
+                    @if (! empty($card['short_outcome']) && ($sfParts['show_excerpt'] ?? true))
                         <p class="entry-grid__outcome">{{ $card['short_outcome'] }}</p>
                     @endif
                 </li>

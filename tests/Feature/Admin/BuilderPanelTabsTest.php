@@ -232,8 +232,8 @@ it('ticks what a news card shows as the page draws it, and keeps the older look 
     app(Tenancy::class)->enter(1, function (): void {
         $c = bptOpen([['type' => 'entry_grid', 'props' => ['variant' => 'news-cards', 'heading' => 'Tin']]]);
         $ticks = fn (): array => preg_match_all('/role="checkbox" class="pb-ck" aria-checked="(true|false)" wire:click="setBlockTick\(0, \'(\w+)\', (true|false)\)"/', bptTab($c, 'content'), $m) > 0 ? array_combine($m[2], $m[1]) : [];
-        expect($ticks())->toBe(['show_category' => 'true', 'show_excerpt' => 'true'])
-            ->and(bptTab($c, 'content'))->toContain('Hiện trên mỗi thẻ')->toContain('Chuyên mục, Đoạn tóm tắt');
+        expect($ticks())->toBe(['show_image' => 'true', 'show_category' => 'true', 'show_date' => 'true', 'show_excerpt' => 'true', 'show_more' => 'true'])
+            ->and(bptTab($c, 'content'))->toContain('Hiện trên mỗi thẻ')->toContain('Ảnh, Chuyên mục, Ngày đăng, Đoạn tóm tắt, Nút «Xem thêm»');
 
         $before = $c->get('blocks.0.props');
         $c->call('setBlockTick', 0, 'show_excerpt', true);
@@ -241,13 +241,16 @@ it('ticks what a news card shows as the page draws it, and keeps the older look 
 
         $c->call('setBlockTick', 0, 'show_excerpt', false);
         expect($c->get('blocks.0.props'))->toMatchArray(['layout' => 'grid', 'columns' => '4', 'mobile' => 'one', 'view_all' => 'show', 'show_category' => true, 'show_excerpt' => false])
-            ->and($ticks())->toBe(['show_category' => 'true', 'show_excerpt' => 'false']);
+            ->and($ticks())->toBe(['show_image' => 'true', 'show_category' => 'true', 'show_date' => 'true', 'show_excerpt' => 'false', 'show_more' => 'true']);
 
         // another prop, or a look with no such part: nothing
         $now = $c->get('blocks.0.props');
         $c->call('setBlockTick', 0, 'heading', true)->call('setBlockTick', 3, 'show_excerpt', true);
         expect($c->get('blocks.0.props'))->toBe($now);
-        $c->set('blocks.0.props.variant', 'icon-cards')->call('setBlockTick', 0, 'show_excerpt', true);
+        // icon cards have an excerpt and a button, the alternating rows none of the parts
+        $c->set('blocks.0.props.variant', 'icon-cards');
+        expect($ticks())->toBe(['show_excerpt' => 'false', 'show_more' => 'true']);
+        $c->set('blocks.0.props.variant', 'zigzag')->call('setBlockTick', 0, 'show_excerpt', true);
         expect($c->get('blocks.0.props.show_excerpt'))->toBeFalse()->and($ticks())->toBe([]);
     });
 });
@@ -257,7 +260,21 @@ it('adds an article list with its category and its excerpt ticked, as the board 
         $props = bptOpen([])->call('addBlock', 'entry_grid')->get('blocks.0.props');
 
         expect($props)->toHaveKey('layout')->toMatchArray(['show_category' => true, 'show_excerpt' => true])
-            ->and(array_column(LookRows::ticks('entry_grid', app(ComponentRegistry::class)->schemaFor('entry_grid'), ['variant' => 'news-cards'] + $props), 'on'))->toBe([true, true]);
+            ->and(array_column(LookRows::ticks('entry_grid', app(ComponentRegistry::class)->schemaFor('entry_grid'), ['variant' => 'news-cards'] + $props), 'on'))->toBe([true, true, true, true, true]);
+    });
+});
+
+it('writes only its own key for a tick that no other setting depends on', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $c = bptOpen([['type' => 'product_grid', 'props' => ['heading' => 'Sản phẩm']], ['type' => 'entry_grid', 'props' => ['variant' => 'news-cards']]]);
+        $before = [$c->get('blocks.0.props'), $c->get('blocks.1.props')];
+
+        $c->call('setBlockTick', 0, 'show_badge', false)->call('setBlockTick', 0, 'show_price', true)->call('setBlockTick', 1, 'show_date', true);
+        expect([$c->get('blocks.0.props'), $c->get('blocks.1.props')])->toBe($before, 'drawn already');
+
+        $c->call('setBlockTick', 0, 'show_badge', true)->call('setBlockTick', 1, 'show_date', false);
+        expect($c->get('blocks.0.props'))->toBe($before[0] + ['show_badge' => true])
+            ->and($c->get('blocks.1.props'))->toBe($before[1] + ['show_date' => false]);
     });
 });
 

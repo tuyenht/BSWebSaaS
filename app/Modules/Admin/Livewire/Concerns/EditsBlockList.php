@@ -463,8 +463,9 @@ trait EditsBlockList
     }
 
     /**
-     * One tick of «Hiện trên mỗi thẻ» (LookRows::ticks). What the page draws already changes nothing; the
-     * first one on an older block starts the list's settings like any other (setBlockChoice).
+     * One tick of «Hiện trên mỗi thẻ» (LookRows::ticks). What the page draws already changes nothing. A news
+     * card's category and excerpt start an older list's settings like any other (setBlockChoice): what a
+     * silent block draws of them follows those. Every other tick writes its own key only.
      */
     public function setBlockTick(int $index, string $prop, bool $on): void
     {
@@ -480,7 +481,9 @@ trait EditsBlockList
             return;
         }
 
-        $props = $this->listBegun($type, $props);
+        if (ListDisplay::kind($type, $props) === 'news' && in_array($prop, ['show_category', 'show_excerpt'], true)) {
+            $props = $this->listBegun($type, $props);
+        }
         $props[$prop] = $on;
         $this->setBlockProp("{$index}.props", $props);
     }

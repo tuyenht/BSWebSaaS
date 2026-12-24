@@ -59,6 +59,12 @@ final readonly class ProductGridComponent implements Component
             'taxonomy_key' => ['type' => 'text', 'pattern' => SectionProps::ULID_PATTERN],
             // The hand-picked products' ulids, in the order to show them.
             'product_keys' => ['type' => 'list', 'of' => ['type' => 'text', 'pattern' => SectionProps::ULID_PATTERN], 'max' => SectionProps::PRODUCT_PICK_MAX],
+            // What a card shows (ListDisplay::cardParts). No starter value: saved only when ticked.
+            'show_image' => ['type' => 'bool'],
+            'show_price' => ['type' => 'bool'],
+            'show_compare' => ['type' => 'bool'],
+            'show_badge' => ['type' => 'bool'],
+            'show_stock' => ['type' => 'bool'],
             'description' => ['type' => 'textarea'],
             'view_all_label' => ['type' => 'text'],
             'view_all_url' => ['type' => 'url'],
@@ -110,17 +116,18 @@ final readonly class ProductGridComponent implements Component
             ->where('locale', $locale)
             ->pluck('path', 'product_id');
 
+        $parts = ListDisplay::cardParts('product_grid', $props);
         if ($variant === 'overlay') {
-            return ['props' => $props, 'items' => $this->cards($products, $locale, $paths), 'variant' => $variant, 'display' => $display];
+            return ['props' => $props, 'items' => $this->cards($products, $locale, $paths, $parts), 'variant' => $variant, 'display' => $display, 'cardParts' => $parts];
         }
 
         $mode = app(CatalogMode::class);
-        $items = $products->map(function (Product $product) use ($locale, $paths, $mode): array {
+        $items = $products->map(function (Product $product) use ($locale, $paths, $mode, $parts): array {
             $translation = $product->translationFor($locale);
             $media = $product->images->first()?->media;
             $image = $media?->storage_key;
             $path = $paths->get($product->id);
-            $offer = $mode->offer($product);
+            $offer = self::narrowed($mode->offer($product), $product->price, $parts);
 
             return [
                 'title' => $translation !== null ? $translation->name : '',
@@ -133,7 +140,42 @@ final readonly class ProductGridComponent implements Component
             ];
         })->all();
 
-        return ['props' => $props, 'items' => $items, 'variant' => $variant, 'display' => $display];
+        return ['props' => $props, 'items' => $items, 'variant' => $variant, 'display' => $display, 'cardParts' => $parts];
+    }
+
+    /**
+     * What the card shows of the website's offer: the block's ticks only take away. `off` is the running
+     * sale's reduction in whole percent, only when the block asks for the badge and the website shows the
+     * price before the sale.
+     *
+     * @param  array{amount: int|null, price: string, was: string, state: 'in'|'out'|null, stock: string}|null  $offer
+     * @param  array<string, bool>  $parts
+     * @return array{amount: int|null, price: string, was: string, state: 'in'|'out'|null, stock: string, off?: int}|null
+     */
+    private static function narrowed(?array $offer, ?int $regular, array $parts): ?array
+    {
+        if ($offer === null) {
+            return null;
+        }
+        if (($parts['show_badge'] ?? false) && $offer['was'] !== '' && $offer['amount'] !== null && $regular !== null && $regular > 0) {
+            // half up; a sale that still costs something never reads as 100%
+            $off = intdiv(($regular - $offer['amount']) * 200 + $regular, $regular * 2);
+            $off = $offer['amount'] > 0 ? min(99, $off) : $off;
+            if ($off > 0) {
+                $offer['off'] = $off;
+            }
+        }
+        if (! ($parts['show_price'] ?? true)) {
+            $offer = ['amount' => null, 'price' => '', 'was' => ''] + $offer;
+        }
+        if (! ($parts['show_compare'] ?? true)) {
+            $offer['was'] = '';
+        }
+        if (! ($parts['show_stock'] ?? true)) {
+            $offer = ['state' => null, 'stock' => ''] + $offer;
+        }
+
+        return $offer['price'] === '' && $offer['state'] === null && ! isset($offer['off']) ? null : $offer;
     }
 
     /**
@@ -205,9 +247,10 @@ final readonly class ProductGridComponent implements Component
      *
      * @param  iterable<Product>  $products
      * @param  Collection<int|string, mixed>  $paths
-     * @return list<array{title: string, url: string, image: string, srcset: string|null, icon: string, excerpt: string, date: string, datetime: string, label: string, offer?: array{amount: int|null, price: string, was: string, state: 'in'|'out'|null, stock: string}}>
+     * @param  array<string, bool>  $parts
+     * @return list<array{title: string, url: string, image: string, srcset: string|null, icon: string, excerpt: string, date: string, datetime: string, label: string, offer?: array{amount: int|null, price: string, was: string, state: 'in'|'out'|null, stock: string, off?: int}}>
      */
-    private function cards(iterable $products, string $locale, Collection $paths): array
+    private function cards(iterable $products, string $locale, Collection $paths, array $parts): array
     {
         $mode = app(CatalogMode::class);
         $cards = [];
@@ -217,7 +260,7 @@ final readonly class ProductGridComponent implements Component
             $key = $media?->storage_key;
             $path = $paths->get($product->id);
             $category = $product->primaryCategory();
-            $offer = $mode->offer($product);
+            $offer = self::narrowed($mode->offer($product), $product->price, $parts);
 
             $cards[] = [
                 'title' => $translation !== null ? $translation->name : '',

@@ -75,10 +75,14 @@ final readonly class EntryGridComponent implements Component
             'limit' => ['type' => 'int', 'default' => 6, 'min' => ListDisplay::LIMIT_MIN, 'max' => ListDisplay::LIMIT_MAX],
             'variant' => ['type' => 'enum', 'options' => SectionProps::ENTRY_GRID_VARIANTS, 'default' => 'list'],
             'tabs' => ['type' => 'enum', 'options' => SectionProps::ENTRY_GRID_TABS, 'default' => 'off'],
-            // What a news card shows beside its picture, date and title (ListDisplay::newsCard says what a
-            // block without them draws). A new block starts with both on.
+            // What a card shows (ListDisplay::cardParts says which look has which part, and what a block
+            // without them draws). A new block starts with category and excerpt on; the others are saved only
+            // when ticked.
+            'show_image' => ['type' => 'bool'],
             'show_category' => ['type' => 'bool', 'default' => true],
+            'show_date' => ['type' => 'bool'],
             'show_excerpt' => ['type' => 'bool', 'default' => true],
+            'show_more' => ['type' => 'bool'],
             'description' => ['type' => 'textarea'],
             'link_label' => ['type' => 'text'],
             'view_all_label' => ['type' => 'text'],
@@ -122,7 +126,7 @@ final readonly class EntryGridComponent implements Component
             ? $this->tabs($taxonomyId, $locale, $limit, $props, $variant)
             : null;
         if ($tabs !== null) {
-            return ['props' => $props, 'items' => [], 'variant' => $variant, 'display' => null, 'tabs' => $tabs];
+            return ['props' => $props, 'items' => [], 'variant' => $variant, 'display' => null, 'tabs' => $tabs, 'cardParts' => ListDisplay::cardParts('entry_grid', $props)];
         }
 
         $items = $closed ? new EloquentCollection : Entry::query()
@@ -153,7 +157,7 @@ final readonly class EntryGridComponent implements Component
         }
 
         if ($variant !== 'list') {
-            return ['props' => $props, 'items' => $this->cards($items, $locale, $variant), 'variant' => $variant, 'display' => $display];
+            return ['props' => $props, 'items' => $this->cards($items, $locale, $variant), 'variant' => $variant, 'display' => $display, 'cardParts' => ListDisplay::cardParts('entry_grid', $props)];
         }
 
         $refs = EntryCover::refs($items);
@@ -178,7 +182,7 @@ final readonly class EntryGridComponent implements Component
             })
             ->all();
 
-        return ['props' => $props, 'items' => $items, 'variant' => $variant, 'display' => null];
+        return ['props' => $props, 'items' => $items, 'variant' => $variant, 'display' => null, 'cardParts' => ListDisplay::cardParts('entry_grid', $props)];
     }
 
     /**

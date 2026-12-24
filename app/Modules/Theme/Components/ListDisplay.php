@@ -129,6 +129,53 @@ final class ListDisplay
     }
 
     /**
+     * «Hiện trên mỗi thẻ»: for each look of a list block, the parts of a card it can tick, in the panel's
+     * order, each with what the page draws for a block that does not say. A look that is not here (the job
+     * list, the alternating rows) has none.
+     */
+    private const array CARD_PARTS = [
+        'product_grid' => [
+            'grid' => ['show_image' => true, 'show_price' => true, 'show_compare' => true, 'show_badge' => false, 'show_stock' => true],
+            // the photo is the card itself
+            'overlay' => ['show_price' => true, 'show_compare' => true, 'show_badge' => false, 'show_stock' => true],
+        ],
+        'entry_grid' => [
+            'list' => ['show_image' => true, 'show_category' => true, 'show_excerpt' => true],
+            // an icon, not a photo
+            'icon-cards' => ['show_excerpt' => true, 'show_more' => true],
+            'project-cards' => ['show_image' => true, 'show_excerpt' => true, 'show_more' => false],
+            'news-cards' => ['show_image' => true, 'show_category' => true, 'show_date' => true, 'show_excerpt' => true, 'show_more' => true],
+        ],
+    ];
+
+    /**
+     * The parts a card of this block draws: each as saved, else as the page draws a block that says
+     * nothing (for a news card's category and excerpt, newsCard() says). A part only narrows what the card
+     * holds: what the website hides for every product stays hidden whatever is saved.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @return array<string, bool>
+     */
+    public static function cardParts(string $type, array $props): array
+    {
+        $variants = match ($type) {
+            'product_grid' => SectionProps::PRODUCT_GRID_VARIANTS,
+            'entry_grid' => SectionProps::ENTRY_GRID_VARIANTS,
+            default => null,
+        };
+        if ($variants === null) {
+            return [];
+        }
+        $variant = SectionProps::choice($props, 'variant', $variants);
+        $parts = self::CARD_PARTS[$type][$variant] ?? [];
+        foreach ($parts as $part => $drawn) {
+            $parts[$part] = is_bool($props[$part] ?? null) ? $props[$part] : $drawn;
+        }
+
+        return $variant === 'news-cards' ? array_replace($parts, self::newsCard($props)) : $parts;
+    }
+
+    /**
      * The settings of the group that change something on the page with these props (whether the block's
      * schema has them or not). Those of a row that scrolls count wherever the row does: on a wide screen,
      * or only on a tablet or a phone. How many items are drawn is the most the block may draw.
