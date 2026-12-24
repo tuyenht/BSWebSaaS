@@ -719,7 +719,7 @@ it('leaves a website that appears while a resync batch runs on the plan it was m
         }
     });
 
-    $this->artisan('tenancy:backfill-site-plans', ['--resync' => true])->run();
+    $this->artisan('tenancy:backfill-site-plans', ['--resync' => true])->assertFailed()->run();   // it stands apart from its customer, and the command says so
 
     expect($made)->toBeTrue()
         ->and(spSitePlans())->toBe([1 => $now->id, 2 => $now->id, 5 => $old->id, 9 => $now->id]);

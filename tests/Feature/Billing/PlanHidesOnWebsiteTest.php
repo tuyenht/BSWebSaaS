@@ -12,6 +12,7 @@ use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Queries\PublishChecklist;
 use App\Modules\Cms\Support\EntryViewCounter;
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -829,6 +830,22 @@ it('asks nothing and draws the same page while the switch is off, and reads the 
 
 /** The most reads a page of a website with closed sections adds, however deep their trees: the plan (1) and the closed categories (1). */
 const PHW_EXTRA = 2;
+
+it('answers for each website by its own plan when one pass reads several', function (): void {
+    $one = phwSite('news');
+    $two = phwSite('news', 2);
+    phwPlan(PHW_NO_NEWS);
+    phwPlan(PHW_NO_PRODUCTS, 2);
+    app()->forgetScopedInstances();
+    $hidden = app(HiddenSections::class);   // one instance for the whole pass, as in a job over several websites
+    $ask = static fn (int $site, array $at): array => app(Tenancy::class)->enter($site, static fn (): array => [
+        $hidden->hidesCategory($at['newsChild']->id), $hidden->hidesPostsOf($at['news']->id), $hidden->hidesCategory($at['group']->id), $hidden->hidesPostsOf($at['services']->id),
+    ]);
+
+    expect($ask(1, $one))->toBe([true, true, false, false])
+        ->and($ask(2, $two))->toBe([false, false, true, false])
+        ->and($ask(1, $one))->toBe([true, true, false, false]);
+});
 
 it('counts no view of a post the plan does not show, and counts it again with the plan', function (): void {
     phwPlan(PHW_ALL);
