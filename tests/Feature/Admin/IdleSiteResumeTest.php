@@ -383,6 +383,7 @@ it('lets a paused website through only to the sign-in pages and to the signed-in
         'admin.locale',
         'admin.login',
         'admin.oauth.finish',
+        'admin.oauth.return',
         'admin.oauth.start',
         'admin.otp.challenge',
         'admin.password.request',
@@ -391,5 +392,6 @@ it('lets a paused website through only to the sign-in pages and to the signed-in
         'admin.session.state',
         'admin.two-factor.challenge',
         'admin.verification.verify',
+        'storefront.bot-check', // the background check of the sign-in and reset pages
     ]);
 });

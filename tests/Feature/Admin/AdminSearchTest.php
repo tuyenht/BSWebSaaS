@@ -19,6 +19,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\ContentSection;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
@@ -629,6 +630,34 @@ it('walks the newest items when even the rarest word is too common, and says the
     $groups = adminFindGroups(1, $admin, 'pho');
     expect($groups['type:pages']->lower)->toBeTrue()
         ->and(array_map(fn (SearchHit $h): string => $h->title, $groups['type:pages']->hits))->toBe(['Phớt chặn dầu']);
+});
+
+it('counts the word rows of each needle in the order of their key, up to one past the gather limit', function (): void {
+    $member = adminFindMember(1, ['catalog.view']);
+    // on website 1 a word with 20 rows more than the limit and one of 40 rows; website 2 has more of both
+    foreach ([1 => [SearchContext::GATHER + 20, 40], 2 => [SearchContext::GATHER + 50, 90]] as $site => [$common, $rare]) {
+        app(Tenancy::class)->enter($site, function () use ($site, $common, $rare): void {
+            $product = adminFindProduct('Hàng mẫu');
+            DB::statement("insert into product_search_words (site_id, word, product_id)
+                select ?, 'pho' || lpad(g::text, 5, '0'), ? from generate_series(1, ?) as g", [$site, $product->id, $common]);
+            DB::statement("insert into product_search_words (site_id, word, product_id)
+                select ?, 'zoang' || lpad(g::text, 5, '0'), ? from generate_series(1, ?) as g", [$site, $product->id, $rare]);
+        });
+    }
+    $sent = [];
+    DB::listen(function (QueryExecuted $query) use (&$sent): void {
+        $sent[] = $query->sql;
+    });
+
+    $plan = app(Tenancy::class)->enter(1, fn (): array => (new SearchContext(SearchQuery::from('pho zoang'), $member, 1, ['vi'], 'vi'))->plan());
+
+    $counted = array_values(array_filter($sent, fn (string $sql): bool => str_contains($sql, 'from product_search_words')));
+    expect($counted)->toHaveCount(1)
+        // a limit without an order lets the planner read the whole table when a website has far more matches
+        ->and(substr_count($counted[0], 'from product_search_words where'))->toBe(2)
+        ->and(preg_match_all('/from product_search_words where [^()]* order by word limit \? *\)/', $counted[0]))->toBe(2)
+        // the longest needle first, each stopped one past the limit
+        ->and($plan['products'])->toBe([40, SearchContext::GATHER + 1]);
 });
 
 it('reads at most 100 characters and 8 words of what was typed', function (): void {

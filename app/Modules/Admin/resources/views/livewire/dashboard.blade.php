@@ -169,9 +169,8 @@
                 <div class="grid w-full grid-cols-[repeat(auto-fit,minmax(min(100%,12.5rem),1fr))] gap-x-5 gap-y-3">
                     @foreach ($room['rows'] as $row)
                         @php
-                            $unit = $row['key'] === 'storage' ? '_mb' : '';
-                            $rowValue = __('dash.tr_value'.$unit, ['used' => $row['used'], 'limit' => $row['limit']]);
-                            $rowSay = $row['state'] === 'full' ? __('dash.tr_row_full') : __('dash.tr_left'.$unit, ['left' => $row['left']]);
+                            $rowValue = __('dash.tr_value', ['used' => $row['used'], 'limit' => $row['limit']]);
+                            $rowSay = $row['state'] === 'full' ? __('dash.tr_row_full') : __($row['key'] === 'storage' ? 'dash.tr_left_size' : 'dash.tr_left', ['left' => $row['left']]);
                         @endphp
                         <div class="flex min-w-0 flex-col gap-1.5" data-meter="{{ $row['key'] }}" data-k="{{ $row['state'] }}">
                             <div class="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-body">

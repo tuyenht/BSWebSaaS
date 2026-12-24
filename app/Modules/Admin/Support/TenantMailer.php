@@ -104,12 +104,14 @@ final readonly class TenantMailer implements TenantMailConfigurator
      * For an account mail, one about who can sign in. Either about the person's account, which opens
      * every website they belong to (a password-reset or email-verification link, a sign-in code, a code
      * that changes the sign-in email, an invitation, the notice that the sign-in email, the second step
-     * or a passkey changed), or about access the platform gave to a website (an owner restored, support
-     * staff signed in). It leaves only through the platform's shared outbox, never the website's own: a
-     * website's mail server never sees it, nor can stop it. The website's sender name stays; the address
-     * and the server are the platform's. No platform outbox → the log mailer (sent nowhere), never the
-     * website's own. Nor does it carry the website's Reply-To (MailSendContext::$accountMail, read by
-     * SetTenantReplyTo).
+     * or a passkey changed, or that a sign-in account was linked), or about access the platform gave to a
+     * website (an owner restored, support staff signed in). It leaves only through the platform's shared
+     * outbox, never the website's own: a website's mail server never sees it, nor can stop it. The
+     * website's sender name stays; the address and the server are the platform's. No platform outbox → the
+     * log mailer (sent nowhere), never the website's own. Nor does it carry the website's Reply-To
+     * (MailSendContext::$accountMail, read by SetTenantReplyTo). False with MailSendContext::$setUpFailed:
+     * an outbox is stored, but could not be used just now, for the reason in $setUpFault. That fault is
+     * reported here, unless the caller throws it on ($faultCarried).
      */
     public function applyPlatform(): bool
     {
@@ -156,6 +158,7 @@ final readonly class TenantMailer implements TenantMailConfigurator
             // the previous request's live mailer (another site's server) in place in this worker.
             config(['mail.default' => 'log']);
             $context->applied($via, 'log', $context->hostRefused ? 'refused_host' : 'config');
+            $context->setUpFailed = true;
 
             return false;
         }
@@ -408,7 +411,11 @@ final readonly class TenantMailer implements TenantMailConfigurator
             try {
                 $tokens = app(OAuthFlow::class)->refreshToken($provider, $refreshToken, $clientId, $clientSecret);
             } catch (Throwable $e) {
-                report($e);
+                $context = app(MailSendContext::class);
+                $context->setUpFault = $e;
+                if (! $context->faultCarried) {
+                    report($e);
+                }
 
                 return null;
             }

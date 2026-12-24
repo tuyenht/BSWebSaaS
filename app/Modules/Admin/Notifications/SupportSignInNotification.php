@@ -82,7 +82,10 @@ final class SupportSignInNotification extends Notification implements ShouldBeEn
         return (new MailMessage)
             ->subject(__('notifications.mail.support_sign_in_subject'))
             ->greeting(__('rbac.invitation.mail_greeting'))
-            ->line(__('notifications.mail.support_sign_in_intro', array_map(MailText::plain(...), $this->facts())))
+            ->line(__('notifications.mail.support_sign_in_intro', array_map(MailText::plain(...), [
+                ...$this->facts(),
+                'staff' => $this->staff !== '' ? $this->staff : Cast::string(__('admin.support.staff')),
+            ])))
             ->line(__('notifications.mail.support_sign_in_action'));
     }
 

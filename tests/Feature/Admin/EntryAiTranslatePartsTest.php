@@ -150,7 +150,7 @@ it('refuses a run whose parts together need more words than the month has left, 
 
         $c = aipOpen($member, $page)->call('aiTranslatePlan', ['en', 'ja', 'zh']);
         expect(aipReturned($c)['ok'])->toBeFalse()
-            ->and(aipReturned($c)['message'])->toBe(__('entries.ai.err_quota', ['words' => (string) (aipWords() * 3), 'left' => (string) (aipWords() * 3 - 1)]))
+            ->and(aipReturned($c)['message'])->toBe(__('entries.ai.err_quota_month', ['words' => (string) (aipWords() * 3), 'left' => (string) (aipWords() * 3 - 1)]))
             ->and(aipReturned($c)['codes'])->toBe([]);
 
         // a language that is not one of the website's, the default one or an unsaved form: refused too

@@ -15,6 +15,7 @@ use Throwable;
  * target_invalid · has_children · has_items · section_bound · section_changed · workflow_governed ·
  * path_taken · has_scoped_members · outside_category_limits (a member limited to some categories
  * reached outside them) · changes_member_limits (a move would change another member's limits) ·
+ * section_read_only (the website's plan does not give the section: SectionWrites) ·
  * description_invalid · seo_invalid · card_label_invalid · cover_invalid (not a picture of this site's library) ·
  * move_stale (an undo of a move after the tree changed since) · version_stale (a category's band
  * changed elsewhere since the screen read it) · documents_incomplete (published posts, in the Trash

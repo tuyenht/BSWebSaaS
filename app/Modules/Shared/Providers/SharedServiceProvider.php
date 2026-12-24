@@ -8,8 +8,13 @@ use App\Modules\Shared\Ai\AnthropicSeoSuggester;
 use App\Modules\Shared\Ai\AnthropicTextTranslator;
 use App\Modules\Shared\Ai\Console\AiEvalCommand;
 use App\Modules\Shared\Ai\CurrentWritingGuide;
+use App\Modules\Shared\Contracts\BotChallenge;
 use App\Modules\Shared\Contracts\SeoSuggester;
 use App\Modules\Shared\Contracts\TextTranslator;
+use App\Modules\Shared\Support\BotCheck\AltchaChallenge;
+use App\Modules\Shared\Support\BotCheck\Console\BotCheckRatesCommand;
+use App\Modules\Shared\Support\BotCheck\NoChallenge;
+use App\Modules\Shared\Support\BotCheck\TurnstileChallenge;
 use App\Modules\Shared\Support\NoSeoSuggester;
 use App\Modules\Shared\Support\PlainTextMarkdown;
 use App\Modules\Shared\Support\PlatformBrand;
@@ -58,6 +63,13 @@ final class SharedServiceProvider extends ServiceProvider
         // one request or queued job, for the same reason.
         $this->app->scoped(PlatformBrand::class);
 
+        // The background bot check, by config (`botcheck.driver`); no driver holds any state.
+        $this->app->bind(BotChallenge::class, static fn (Application $app): BotChallenge => match (config('botcheck.driver')) {
+            'altcha' => $app->make(AltchaChallenge::class),
+            'turnstile' => $app->make(TurnstileChallenge::class),
+            default => $app->make(NoChallenge::class),
+        });
+
         // The mail renderer whose plain-text part carries no Markdown marks (the HTML part is the
         // framework's own). Replaces the framework's instance with the same options.
         $this->app->extend(Markdown::class, static function (Markdown $markdown, Application $app): Markdown {
@@ -75,7 +87,8 @@ final class SharedServiceProvider extends ServiceProvider
     {
         if ($this->app->runningInConsole()) {
             // `ai:eval <task>`: compares AI models on a job's fixed samples (Shared\Ai\AiGateway::probe)
-            $this->commands([AiEvalCommand::class]);
+            // `bot-check:rates`: how the background bot check would have judged the last days
+            $this->commands([AiEvalCommand::class, BotCheckRatesCommand::class]);
         }
     }
 }

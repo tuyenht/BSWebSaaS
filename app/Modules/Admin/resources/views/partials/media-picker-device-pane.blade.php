@@ -28,13 +28,13 @@
 @endphp
 <div class="flex shrink-0 items-center gap-3 border-b border-border px-[18px] py-[11px]">
     <button type="button" wire:click="backToPickerSources"
-            class="inline-flex items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-[11px] py-1.5 text-small text-body-text">
+            class="inline-flex items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-[11px] py-1.5 text-small text-text">
         <x-bs-admin::icon name="ri-arrow-left" class="size-3.5" />{{ __('media.picker_back_sources') }}
     </button>
     <span class="flex size-[30px] items-center justify-center rounded-lg" style="background: color-mix(in srgb, var(--color-primary-text) 10%, transparent); color: var(--color-primary-text);">
         <x-bs-admin::icon name="ri-image" class="size-4" />
     </span>
-    <span class="text-body font-semibold text-heading">{{ __('media.picker_source_device') }}</span>
+    <span class="text-body font-semibold text-text-strong">{{ __('media.picker_source_device') }}</span>
 </div>
 
 {{-- wire:ignore: the island builds progress rows inside [data-progress]; Livewire must not morph them. --}}
@@ -56,13 +56,13 @@
             <x-bs-admin::icon name="ri-upload-cloud-2" class="size-[30px] text-accent" />
         </div>
         <div>
-            <div class="text-body font-semibold text-heading">{{ __('media.picker_drop_title') }}</div>
-            <div class="mt-0.5 text-small text-body-muted">{{ __('media.picker_device_or') }}</div>
+            <div class="text-body font-semibold text-text-strong">{{ __('media.picker_drop_title') }}</div>
+            <div class="mt-0.5 text-small text-text-muted">{{ __('media.picker_device_or') }}</div>
         </div>
-        <span class="inline-flex items-center gap-1.5 rounded-lg bg-admin-primary px-[18px] py-[9px] text-body font-semibold text-white">
+        <span class="inline-flex items-center gap-1.5 rounded-lg bg-primary px-[18px] py-[9px] text-body font-semibold text-white">
             <x-bs-admin::icon name="ri-folder-open" class="size-[15px]" />{{ __('media.picker_device_browse') }}
         </span>
-        <div class="text-small text-body-muted">{{ __('media.picker_device_hint', ['types' => $types, 'max' => $max]) }}</div>
+        <div class="text-small text-text-muted">{{ __('media.picker_device_hint', ['types' => $types, 'max' => $max]) }}</div>
     </div>
 
     <input type="file" data-input multiple accept="{{ implode(',', $ext) }}" class="hidden">
