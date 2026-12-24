@@ -47,6 +47,14 @@ final class MailTemplateDefaults
                     .'<p>'.$t('rbac.invitation.mail_expiry', ['date' => '{expires_at}']).'</p>'
                     .'<p>'.$t('rbac.invitation.mail_ignore').'</p>',
             ],
+            'staff_invite' => [
+                'subject' => Cast::string(__('rbac.staff_invitation.mail_subject', ['platform' => '{site_name}'], $locale)),
+                'body' => '<p>'.$t('rbac.invitation.mail_greeting').'</p>'
+                    .'<p>'.$t('rbac.staff_invitation.mail_intro', ['inviter' => '{inviter_name}', 'platform' => '{site_name}', 'role' => '{roles}']).'</p>'
+                    .'<p><a href="{accept_url}">'.$t('rbac.invitation.mail_action').'</a></p>'
+                    .'<p>'.$t('rbac.staff_invitation.mail_expiry', ['date' => '{expires_at}']).'</p>'
+                    .'<p>'.$t('rbac.invitation.mail_ignore').'</p>',
+            ],
             default => [
                 'subject' => Cast::string(__('admin.mt_def_'.$key.'_s', [], $locale)),
                 'body' => Cast::string(__('admin.mt_def_'.$key.'_b', [], $locale)),
@@ -61,6 +69,7 @@ final class MailTemplateDefaults
             'reset' => 'auth.reset_email_subject',
             'verify' => 'auth.verify_email_subject',
             'team_invite' => 'rbac.invitation.mail_subject',
+            'staff_invite' => 'rbac.staff_invitation.mail_subject',
             default => 'admin.mt_def_'.$key.'_s',
         };
 

@@ -12,6 +12,7 @@ use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
@@ -645,6 +646,9 @@ final class ReviewChanges extends Component
         } catch (EntryCapReachedException|SectionReadOnlyException $full) {
             $error = 'entries.err_pages_full';
             $said = $full->getMessage();   // the number the plan holds, «try again», or the section it does not give
+        } catch (PublishBlockedException $blocked) {
+            $said = $blocked->getMessage();
+            $error = 'entries.pf.refused';
         } catch (AuthorizationException) {
             $error = 'admin.wfb.err_forbidden';
         } catch (EntryNotGovernedException) {

@@ -84,6 +84,10 @@ const ADMIN_HAND_BUILT_PARTS = [
     'platform/audit/index.blade.php' => [0, 2, 0],
     // the lists' error states
     'platform/plans/index.blade.php' => [0, 2, 0],
+    // the same sign-in surface: the closed link, a refusal, and «signed in with another address»
+    'platform/staff/accept.blade.php' => [0, 3, 0],
+    // the filter line, the list's loading line and its error state
+    'platform/staff/index.blade.php' => [0, 3, 0],
     // the list's loading line, read out while it loads, as board 20 draws it
     'platform/support/index.blade.php' => [0, 1, 0],
     // the list's loading line and its error state, as board 04 draws them

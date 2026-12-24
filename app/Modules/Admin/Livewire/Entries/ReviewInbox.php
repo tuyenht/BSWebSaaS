@@ -14,6 +14,7 @@ use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Actions\SaveEntrySeo;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\SchedulePastException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
@@ -745,6 +746,10 @@ final class ReviewInbox extends Component
             $this->addError('inbox', __('admin.inbox.err_stale'));
 
             return null;
+        } catch (PublishBlockedException $blocked) {
+            $this->addError('inbox', $blocked->getMessage());
+
+            return null;
         } catch (AuthorizationException $refused) {
             $this->addError('inbox', SectionReadOnlyException::said($refused) ?? __('admin.wfb.err_forbidden'));
 
@@ -785,6 +790,8 @@ final class ReviewInbox extends Component
             app(ApplyEntryWorkflowTransition::class)->handle($entry, $locale, $this->actor(), $key, $note, $assignTo);
         } catch (InvalidTransitionException) {
             return Cast::string(__('admin.inbox.err_stale'));
+        } catch (PublishBlockedException $blocked) {
+            return $blocked->getMessage();
         } catch (AuthorizationException $refused) {
             return SectionReadOnlyException::said($refused) ?? Cast::string(__('admin.wfb.err_forbidden'));
         } catch (IncompleteLegalDocumentException $refused) {

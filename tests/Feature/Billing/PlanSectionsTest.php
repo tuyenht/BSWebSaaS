@@ -431,7 +431,7 @@ describe('a post in a section the plan does not give', function (): void {
         $post = pscPost($this->news);
         $service = pscPost($this->services);
         $before = pscStored();
-        pscIn(fn () => expect(app(MoveEntryToSection::class)->openSections($service, $this->member, 'vi'))->not->toContain('posts'));
+        pscIn(fn () => expect(app(MoveEntryToSection::class)->sectionsFor($service, $this->member, 'vi')['open'])->not->toContain('posts'));
         expect(pscRefusal(fn () => app(MoveEntryToSection::class)->handle($service, 'posts', $this->news, $this->member, 'vi')))->toBe(pscWords())
             // the road every filing takes, whoever files (nobody: a change folded in by the system)
             ->and(pscRefusal(fn () => app(EntryCategoryWriter::class)->assign($service, [$this->news->id], null)))->toBe(pscWords())
@@ -1161,19 +1161,25 @@ describe('the posts screens over a section the plan does not give', function ():
     });
 
     it('lead to a higher plan only while the platform invites to one', function (): void {
-        $list = fn () => pscIn(fn () => Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts']));
+        $list = fn (?User $as = null) => pscIn(fn () => Livewire::actingAs($as ?? $this->member)->test(Index::class, ['section' => 'posts']));
         $live = pscPost($this->news, 'published');
-        $form = fn () => pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $live->ulid]));
-        $tree = fn () => pscIn(fn () => Livewire::withQueryParams(['section' => 'posts'])->actingAs($this->member)->test(CategoriesScreen::class));
+        $form = fn (?User $as = null) => pscIn(fn () => Livewire::actingAs($as ?? $this->member)->test(Editor::class, ['ulid' => $live->ulid]));
+        $tree = fn (?User $as = null) => pscIn(fn () => Livewire::withQueryParams(['section' => 'posts'])->actingAs($as ?? $this->member)->test(CategoriesScreen::class));
         foreach ([$list, $form, $tree] as $screen) {
             $screen()->assertSeeHtml('data-read-only-strip')->assertDontSee(__('admin.ro_strip.cta'))->assertDontSee('âng gói');
         }
         expect(pscWords())->not->toContain('âng gói');   // a refusal says what the plan lacks, never an offer
 
         app(UpgradeInvitation::class)->set(true);
-        $list()->assertSee(__('admin.ro_strip.cta'))->assertSee(__('entries.ro_text_up'))->assertSeeHtml(e(LeaveWebsiteAsk::js('Tin tức', true)));
-        $form()->assertSee(__('admin.ro_strip.cta'))->assertSee(__('entries.ro_text_up'))->assertSeeHtml('this.'.e(LeaveWebsiteAsk::js('Tin tức', true)));
-        $tree()->assertSee(__('admin.ro_strip.cta'))->assertSee(__('categories.ui_ro_text_up'))->assertSee(__('categories.reason_section_read_only_up'));
+        // the words name the offer to everyone, the button is for who may see the plan
+        $keeper = pscMember(['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish', 'taxonomies.manage', 'settings.manage']);
+        foreach ([$list, $form, $tree] as $screen) {
+            $screen()->assertDontSee(__('admin.ro_strip.cta'));
+            $screen($keeper)->assertSee(__('admin.ro_strip.cta'));
+        }
+        $list()->assertSee(__('entries.ro_text_up'))->assertSeeHtml(e(LeaveWebsiteAsk::js('Tin tức', true)));
+        $form()->assertSee(__('entries.ro_text_up'))->assertSeeHtml('this.'.e(LeaveWebsiteAsk::js('Tin tức', true)));
+        $tree()->assertSee(__('categories.ui_ro_text_up'))->assertSee(__('categories.reason_section_read_only_up'));
         Livewire::withQueryParams([]);
     });
 
