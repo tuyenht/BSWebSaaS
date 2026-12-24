@@ -286,13 +286,15 @@ it('tells the source control of a grid what that source puts in it', function ()
             ['type' => 'entry_grid', 'props' => ['variant' => 'project-cards', 'layout' => 'auto']],
             ['type' => 'product_grid', 'props' => ['source' => 'latest', 'sort' => 'oldest', 'layout' => 'auto']],
             ['type' => 'product_grid', 'props' => ['source' => 'category', 'sort' => 'oldest', 'layout' => 'auto']],
+            ['type' => 'product_grid', 'props' => ['source' => 'category', 'sort' => 'newest', 'layout' => 'auto']],
         ]);
 
         expect(blsDescribed($html, 'blocks.0.props.source'))->toContain(__('entries.pb.src_hint_latest'))
             ->and(blsDescribed($html, 'blocks.1.props.taxonomy_key'))->toContain(__('entries.pb.src_hint_posts'))
             // the site's products sorted oldest first are not its newest ones
             ->and(blsDescribed($html, 'blocks.2.props.source'))->toContain('cũ nhất trước')->not->toContain('mới thêm gần nhất')
-            ->and(blsDescribed($html, 'blocks.3.props.source'))->toContain(__('entries.pb.src_hint_category'))
+            ->and(blsDescribed($html, 'blocks.3.props.source'))->toContain('trong danh mục chọn bên dưới, cũ nhất trước')->not->toContain('sẽ tự hiện')
+            ->and(blsDescribed($html, 'blocks.4.props.source'))->toContain(__('entries.pb.src_hint_category'))
             // the order is sent at once: the sentence above it follows
             ->and($html)->toContain('wire:model.live="blocks.0.props.sort"');
     });
