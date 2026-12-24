@@ -25,6 +25,12 @@ enum PasskeyFirstResult: string
     /** The bot check did not pass; the page gets a fresh one. */
     case BotCheck = 'bot_check';
 
+    /**
+     * The prompt's challenge ran out, was replaced by a newer one or was already used: nothing was checked
+     * or counted, and the page asks for fresh options.
+     */
+    case Expired = 'expired';
+
     /** The one ordinary refusal: it never says why, nor whether an account exists. */
     case Refused = 'refused';
 
@@ -41,8 +47,15 @@ enum PasskeyFirstResult: string
     case SyncedKey = 'synced_key';
 
     /**
+     * The passkey was right, but has not passed step two since the account got its password: the person
+     * signs in once with the password, or with Google or Facebook, and this passkey at step two, and it
+     * works alone again after that.
+     */
+    case NeedsPassword = 'needs_password';
+
+    /**
      * The passkey was right, the account's email is not verified yet. A fresh link is sent, unless the
-     * address cannot be reached or had its share of links this hour.
+     * address cannot be reached, had its share of links this hour, or no link can be built.
      */
     case EmailUnverified = 'email_unverified';
 }
