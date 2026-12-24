@@ -667,6 +667,25 @@ function ldNames(Entry $entry): array
     return array_column(app(LegalDocumentFiles::class)->of([$entry->id])[$entry->id] ?? [], 'name');
 }
 
+it('changes no file of a scheduled post for a member who may not publish it', function (): void {
+    ldSwitch(1, true);
+    app(Tenancy::class)->enter(1, function (): void {
+        $post = ldPost(ldSection(), 'Quyết định hẹn giờ có tệp');
+        $before = ldFile('ban-duyet');
+        ldAttach($post, [$before], ldEditor());
+        $post->update(['status' => 'scheduled', 'published_at' => now()->addDay()]);
+        $publisher = User::factory()->create();
+        grantRole($publisher, 'ld-file-publisher', ['entries.view', 'entries.edit.any', 'entries.publish']);
+
+        expect(fn () => ldAttach($post, [ldFile('ban-khac')], ldEditor()))->toThrow(AuthorizationException::class, __('entries.err_scheduled_later'))
+            ->and(fn () => ldAttach($post, [], ldEditor()))->toThrow(AuthorizationException::class, __('entries.err_scheduled_later'))
+            ->and(app(LegalDocumentFiles::class)->of([$post->id])[$post->id][0]['ulid'])->toBe($before->ulid);
+
+        ldAttach($post, [], $publisher->fresh());
+        expect(app(LegalDocumentFiles::class)->of([$post->id]))->toBe([]);
+    });
+});
+
 /** @return list<array{media_id: int|null, sort_order: int}> the post's stored document rows */
 function ldRows(Entry $entry): array
 {
