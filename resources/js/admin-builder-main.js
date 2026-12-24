@@ -16,7 +16,7 @@ export function mainParts() {
     let timer = null;
     let asked = null; // what the open question named
     let askedSeq = 0; // its message
-    let stoppedAt = -Infinity; // when a press was stopped for words not kept
+    let stoppedAt = -Infinity; // when a press was stopped for words not kept (performance.now(): never set back)
 
     return {
         armed: false,
@@ -71,20 +71,24 @@ export function mainParts() {
         // ends as the button is pressed down, before the click, and other messages may have come over the one
         // that said so: it is said again here, once, and the next press goes on
         unkeptStops() {
-            if (!this.unkept) {
+            if (this.unkept.size === 0) {
                 return false;
             }
             this.disarm();
-            this.toast = { text: this.unkept.text, tone: 'info', seq: ++this.toastSeq };
-            this.unkept = null;
-            stoppedAt = Date.now();
+            this.toast = { text: [...this.unkept.values()].pop(), tone: 'info', seq: ++this.toastSeq };
+            this.unkept.clear();
+            stoppedAt = performance.now();
 
             return true;
         },
 
+        // the second half of a double press that was stopped
+        justStopped() {
+            return performance.now() - stoppedAt < ARM_REST;
+        },
+
         async runMain() {
-            // the second half of a double press
-            if (this.busy || Date.now() - Math.max(stoppedAt, this.armed ? this.armedAt : -Infinity) < ARM_REST) {
+            if (this.busy || this.justStopped() || (this.armed && Date.now() - this.armedAt < ARM_REST)) {
                 return;
             }
             const was = document.activeElement;

@@ -109,6 +109,9 @@ export function emptyKey(path) {
 }
 
 /** The part of the builder that types on the page; `mark` marks a field of the right panel (markHint, markItem). */
+/** One field of one block; a block without an id of its own goes by its place. */
+const fieldKey = (t) => `${t.id ?? `#${t.i}`}|${t.path}`;
+
 export function typeParts({ mark }) {
     return {
         // the text being typed on the page: { ask, i, id, path, was, last, … }, or null
@@ -120,9 +123,9 @@ export function typeParts({ mark }) {
         asking: false,
         // the member was told that typing on the page is not available
         offSaid: false,
-        // words typed on the page that were not kept: { id, path, text (what was said) }, until a press of
-        // «Cập nhật» / «Đăng» was stopped by it or the same field was typed again and kept; null: none
-        unkept: null,
+        // the fields whose words typed on the page were not kept, each with what was said of it, until a press
+        // that saves or publishes was stopped by them, or the same field was typed again and kept
+        unkept: new Map(),
 
         typeProps(i) {
             const b = this.blocksNow()[i];
@@ -241,8 +244,9 @@ export function typeParts({ mark }) {
         },
 
         typeUnkept(t, key) {
-            this.unkept = { id: t.id, path: t.path, text: this.say(key) };
-            this.toast = { text: this.unkept.text, tone: 'info', seq: ++this.toastSeq };
+            this.unkept.delete(fieldKey(t));
+            this.unkept.set(fieldKey(t), this.say(key));
+            this.toast = { text: this.say(key), tone: 'info', seq: ++this.toastSeq };
         },
 
         typeSay(d) {
@@ -289,8 +293,8 @@ export function typeParts({ mark }) {
             }
             const f = this.shown ? this.frames[this.shown] : null;
             if (el && (out !== t.was || t.sent)) {
-                if (kept && this.unkept?.id === t.id && this.unkept.path === t.path) {
-                    this.unkept = null; // typed anew, and kept
+                if (kept) {
+                    this.unkept.delete(fieldKey(t)); // typed anew
                 }
                 if (f) {
                     f.typed = this.typeCurrent(f, this.rev);

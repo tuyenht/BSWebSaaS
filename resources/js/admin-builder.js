@@ -1050,13 +1050,19 @@ export function builder(cfg) {
         async saveShrink() {
             const save = this.$refs.live?.dataset.pbSave ?? 'save';
             // '': content locked for this member, no save to run
-            if (this.busy || save === '') {
+            if (this.busy || save === '' || this.justStopped()) {
                 return;
             }
             this.busy = true;
             let sent = true;
             if (this.typing) {
                 await this.typeStop();
+            }
+            if (this.unkeptStops()) {
+                // the message goes with the builder: it is said before the builder closes
+                this.busy = false;
+
+                return;
             }
             try {
                 await this.$wire[save]();

@@ -222,6 +222,33 @@ test('words typed on the page that were not kept: said, and the page is not publ
         field.value = 'Cũ';
         await rest();
     }
+
+    // two fields not kept: one of them typed again leaves the other to stop for
+    typed(b, 'chữ khác', 'Tiêu đề mới');
+    b.typing.path = 'items.0.name';
+    await b.flush();
+    typed(b, 'chữ khác', 'Tiêu đề mới');
+    await b.flush();
+    field.value = 'Cũ';
+    typed(b, 'Cũ', 'Mới');
+    await b.flush();
+    assert.equal(b.unkept.size, 1);
+    await b.runMain();
+    assert.deepEqual([calls.includes('publish'), b.armed, b.unkept.size], [false, false, 0]);
+    await rest();
+
+    // «Lưu & thu nhỏ» closes the builder and its message: it stops once too
+    field.value = 'Cũ';
+    typed(b, 'chữ khác', 'Tiêu đề mới');
+    await b.flush();
+    await b.saveShrink();
+    assert.deepEqual([calls.includes('save'), b.open, b.busy, b.toast.text], [false, true, false, 'chữ chưa được giữ']);
+    await b.saveShrink();
+    assert.equal(calls.includes('save'), false, 'the second half of a double press');
+    await rest();
+    b.close = () => calls.push('close');
+    await b.saveShrink();
+    assert.deepEqual(calls.slice(-2), ['save', 'close']);
 });
 
 test('a page not checked yet is checked first; with no answer it is not published', async (t) => {
