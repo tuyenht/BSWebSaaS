@@ -195,9 +195,18 @@ final class EmailOtpChallenge extends Component
             return $this->redirectRoute(AdminPlane::prefix().'.login', navigate: false);
         }
 
+        $rlKey = self::verifyKey($user);
+        // A cap held the code back and no earlier one still works: say how to get one. No code is checked
+        // here, so no try is counted; someone out of tries still gets the wait below.
+        if ($this->noCode($user) && ! RateLimiter::tooManyAttempts($rlKey, self::ATTEMPTS)) {
+            $this->addError('code', __('auth.step2_hint_email_none'));
+            $this->focusField('code');
+
+            return null;
+        }
+
         // Each try is counted before its code is checked (an atomic increment), so codes sent side
         // by side get no more than ATTEMPTS checks between them; a right code clears the count.
-        $rlKey = self::verifyKey($user);
         if (RateLimiter::hit($rlKey, self::DECAY) > self::ATTEMPTS) {
             // Hard cap: burn the code so it can't be brute-forced — a fresh one is required.
             app(EmailOtp::class)->invalidate($user);
@@ -292,7 +301,8 @@ final class EmailOtpChallenge extends Component
         if ($capText !== null) {
             $this->dispatch('bs-toast', text: $capText);
         }
-        $this->focusField('code');
+        // with the cap lifted a passkey holder is back at «Gửi mã 6 số tới …», with no field to go to
+        $this->focusField($this->codeFocusId());
     }
 
     /** A code went out: nothing holds the next one back but the short wait. */

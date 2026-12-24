@@ -874,7 +874,8 @@ final class Account extends Component
             'regen' => $twoFactorOn,
             // Platform staff cannot turn the authenticator app off, on the console or on a website.
             'disable' => $twoFactorOn && ! $this->keepsAuthenticator($user),
-            'link' => $this->linkable($user, $provider),
+            // the dialog asks for the password: nothing to open for a member who has none
+            'link' => ! $this->lacksPassword($user) && $this->linkable($user, $provider),
             'unlink' => $user->socialIdentities()->where('provider', $provider)->exists(),
             default => false,
         };

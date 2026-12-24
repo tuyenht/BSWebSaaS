@@ -366,6 +366,7 @@ it('lets the browser change none of what the link fixed, and refuses it as a 419
     'the sent mark' => ['sent', true],
     'the finished mark' => ['done', true],
     'the linked providers' => ['stillLinked', ['google' => '01/2020']],
+    'one linked provider' => ['stillLinked.google', '01/2020'],
     'the staff mark' => ['staff', true],
     'the wait' => ['resendWait', 0],
     'the reason' => ['deadReason', 'expired'],

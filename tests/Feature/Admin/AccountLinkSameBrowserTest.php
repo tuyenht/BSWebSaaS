@@ -524,22 +524,26 @@ it('mails the notice through the platform\'s outbox and words it in every langua
 
 it('turns «Liên kết» off for a member with no password and says why, and refuses the link all the same', function (): void {
     $member = alMember();
-    app(Tenancy::class)->enter(1, fn () => alAccount($member)
-        ->assertSeeHtml("openDialog('link', 'google')")->assertDontSee(__('admin.account.pk_why_no_password')));
+    $opened = app(Tenancy::class)->enter(1, fn () => alAccount($member)
+        ->assertSeeHtml("openDialog('link', 'google')")->assertDontSee(__('admin.account.pk_why_no_password'))
+        ->call('openDialog', 'link', 'google')->assertSet('dialogOpen', true));
 
     // no password on record (written past the hashing cast): this account signs in by a provider only
     User::query()->whereKey($member->id)->update(['password' => '']);
     $member = $member->fresh();
-    app(Tenancy::class)->enter(1, function () use ($member): void {
+    app(Tenancy::class)->enter(1, function () use ($member, $opened): void {
         $page = alAccount($member)
             ->assertSee(__('admin.account.pk_why_no_password'))
             ->assertDontSee(__('admin.account.linked_meta_no', ['provider' => 'Google']))
             ->assertDontSeeHtml("openDialog('link', 'google')");
         expect(preg_match('/<button(?=[^>]*\sdisabled)(?=[^>]*aria-describedby="ac-lk-google")[^>]*>/', $page->html()))->toBe(1);
 
-        $page->call('openDialog', 'link', 'google')->set('confirmPassword', 'gi-cung-duoc')->call('linkProvider')
-            ->assertNoRedirect()->assertHasErrors('confirmPassword');
-        expect($page->errors()->first('confirmPassword'))->toBe(__('admin.account.pk_why_no_password'))
+        // a dialog that asks for a password this member does not have never opens
+        $page->call('openDialog', 'link', 'google')->assertSet('dialogOpen', false)->assertSet('dialog', '');
+
+        // one opened while there was a password is refused with the reason
+        $opened->set('confirmPassword', 'gi-cung-duoc')->call('linkProvider')->assertNoRedirect()->assertHasErrors('confirmPassword');
+        expect($opened->errors()->first('confirmPassword'))->toBe(__('admin.account.pk_why_no_password'))
             ->and(session()->has(SocialLinkGrant::KEY))->toBeFalse();
     });
 });
