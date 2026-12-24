@@ -36,6 +36,8 @@ use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Routing\RouteSync;
+use App\Modules\Cms\Support\EditPresence;
+use App\Modules\Cms\Support\EditTargetKind;
 use App\Modules\Cms\Support\EntryDraftAudit;
 use App\Modules\Cms\Support\EntryDraftFolder;
 use App\Modules\Cms\Support\PageCap;
@@ -318,6 +320,16 @@ describe('products in a plan without them', function (): void {
         expect(plwStored())->toBe($before);
     })->with(['member', 'super_admin', 'console']);
 
+    it('carries no «somebody else is editing» strip on a product it takes no save of', function (): void {
+        $member = plwMember();
+        $product = plwProduct();
+
+        plwIn(1, function () use ($member, $product): void {
+            Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $product->ulid])
+                ->assertOk()->assertDontSeeHtml('data-edit-presence');
+        });
+    });
+
     it('writes nothing from the list and says the plan\'s words, while the Trash and deleting for good stay open', function (): void {
         $member = plwMember();
         $kept = plwProduct('Đồ gá giữ');
@@ -377,6 +389,30 @@ describe('products in a plan without them', function (): void {
             $row->call('undoLast');
             $rows->call('undoLast');
             expect(Product::onlyTrashed()->pluck('status')->all())->toBe(['draft', 'draft', 'draft']);
+        });
+    });
+
+    it('asks nobody who else has a product open: no one can save it, so its row stays to be read and moved to the Trash', function (): void {
+        [$member, $other, $product] = [plwMember(), plwMember(), plwProduct('Đồ gá đang mở')];
+        plwIn(1, fn () => app(EditPresence::class)->touch(EditTargetKind::Product, $product->id, $other));
+
+        plwIn(1, function () use ($member, $product): void {
+            Livewire::actingAs($member)->test(ProductIndex::class)
+                ->assertDontSeeHtml('data-row-held')
+                ->assertSeeHtml('aria-label="'.e(__('catalog.view_named', ['name' => 'Đồ gá đang mở'])).'"')
+                ->call('trash', $product->ulid);
+            expect(Product::onlyTrashed()->pluck('id')->all())->toBe([$product->id]);
+        });
+
+        // with products in the plan the same row is held for the colleague
+        $second = plwProduct('Đồ gá thứ hai');
+        plwIn(1, function () use ($second, $other): void {
+            SiteFeature::query()->create(['feature_key' => 'module.catalog', 'value' => true]);
+            app(EditPresence::class)->touch(EditTargetKind::Product, $second->id, $other);
+        });
+        plwIn(1, function () use ($member, $second): void {
+            Livewire::actingAs($member)->test(ProductIndex::class)->assertSeeHtml('data-row-held')->call('trash', $second->ulid);
+            expect(Product::query()->whereKey($second->id)->exists())->toBeTrue();
         });
     });
 

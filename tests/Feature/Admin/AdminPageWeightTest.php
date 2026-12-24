@@ -92,5 +92,6 @@ it('keeps the post editor within its page weight', function (): void {
         // 19 more with the look panel's text sizes (10) and its «Theo máy» tile (9)
         // 5 more with the support desk's channels at the end of «Hướng dẫn»: the heading, the list and one row per channel that is set
         // 7 more with «… đang sửa bài này» (two boxes, head, line, icon and its shared copy; none per person)
-        ->and($weight['elements'])->toBeLessThanOrEqual(1544);
+        // 3 more with the groups that turn the form off when the plan does not give the post's section
+        ->and($weight['elements'])->toBeLessThanOrEqual(1547);
 });

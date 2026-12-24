@@ -61,7 +61,7 @@
             'mvHere', 'mvLockDepth', 'mvLock', 'mvLevel', 'mvTop', 'mvUnder', 'cxOk', 'mvPick', 'mvGoTop', 'mvGoUnder', 'mvGo',
             'cxTitle', 'cxText', 'cxLine', 'cxTrashLine', 'nounProducts', 'nounPosts', 'mergeTitle', 'delTitle', 'mergeLead', 'nKids', 'and',
             'delLead', 'delLeadNone', 'noProducts', 'noPosts', 'home', 'fxPagesKids', 'fxPage', 'fxItemsMove', 'fxItemsDetach',
-            'fxRedirects', 'fxMenu', 'fxKidsUp', 'outer', 'mergeOk', 'delOk', 'mergeOkItems', 'delOkMany', 'andItems', 'delAnd',
+            'fxRedirects', 'fxMenu', 'fxMenuOne', 'fxMenuLost', 'fxMenuLostOne', 'fxMenuLostBelow', 'fxMenuLostBelowOne', 'fxMenuPick', 'fxMenuMerge', 'fxKidsUp', 'outer', 'mergeOk', 'delOk', 'mergeOkItems', 'delOkMany', 'andItems', 'delAnd',
             'delMoveItems', 'delDetachItems', 'pickTarget', 'mergeInto', 'attached', 'scopeLegend', 'scopeAsk', 'scopePick', 'scopeFollow', 'scopeWider', 'cxLeaveTitle', 'cxLeaveLine', 'cxLeaveTrashTitle', 'cxLeaveTrashLine', 'cxLeaveTrashNote', 'merged', 'deletedKids', 'deleted',
             'movedItems', 'movedItemsTo', 'detachedItems', 'tooDeepAdd', 'editTitle', 'addChildTitle', 'addTitle', 'lineSrc',
             'lineFull', 'lineEmpty', 'lineSrcAi', 'lineEmptyAi', 'lineAi', 'lineStale', 'stAi', 'stStale', 'slugPage', 'slugAuto', 'slugKeep', 'slugWarn', 'outerOpt', 'unsavedTitle', 'unsavedText',
@@ -679,7 +679,9 @@
                         </template>
                         <x-bs-admin::alert color="info">
                             <b>{{ $u('after') }}</b>
-                            <ul class="ms-4 list-disc"><template x-for="f in delFx"><li x-text="f"></li></template></ul>
+                            <ul id="cm-del-fx" tabindex="-1" class="ms-4 list-disc"><template x-for="f in delFx"><li x-text="f"></li></template></ul>
+                            <template x-if="delMenuChecking"><p class="mt-1.5 text-small">{{ $u('fx_menu_checking') }}</p></template>
+                            <template x-if="del && del.changed"><p class="mt-1.5 font-semibold">{{ $u('fx_menu_changed') }}</p></template>
                             <span class="mt-1.5 block text-small">{{ $u('no_undo') }}</span>
                         </x-bs-admin::alert>
                         <template x-if="del.err"><x-bs-admin::alert color="danger"><span x-text="del.err"></span></x-bs-admin::alert></template>

@@ -4,6 +4,7 @@ use App\Modules\Admin\Support\EmailChange;
 use App\Modules\Admin\Support\EmailChangeReversals;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\EmailChangeReversal;
+use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
@@ -11,6 +12,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Str;
 
 /*
  * account:give-address: support gives a sign-in address again to an account that has none, on record,
@@ -73,6 +75,10 @@ it('ends what is open or waiting on the account', function (): void {
     $remember = $user->getRememberToken();
     Password::broker()->createToken($user);
     app(EmailChange::class)->begin($user, 'some-session', 'x@give.example.com');
+    $passkey = Passkey::query()->forceCreate([
+        'user_id' => $user->id, 'rp_id' => 'www.example.test', 'credential_id' => Str::random(40), 'credential' => [],
+        'name' => 'Phone', 'is_first_factor' => true,
+    ]);
 
     gaaRun($user->ulid, 'new@give.example.com')->assertSuccessful();
 
@@ -81,7 +87,8 @@ it('ends what is open or waiting on the account', function (): void {
         ->and($after->getRememberToken())->not->toBe($remember)
         ->and(DB::table('password_reset_tokens')->count())->toBe(0)
         ->and(EmailChangeReversal::query()->whereNull('used_at')->count())->toBe(0)
-        ->and(app(EmailChange::class)->newAddress($user, 'some-session'))->toBeNull();
+        ->and(app(EmailChange::class)->newAddress($user, 'some-session'))->toBeNull()
+        ->and($passkey->fresh()?->is_first_factor)->toBeFalse();
 });
 
 it('names a staff account that runs it as the one who did', function (): void {

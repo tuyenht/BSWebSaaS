@@ -70,6 +70,9 @@
         @if ($readOnly)
             <x-bs-admin::read-only-strip :title="__('catalog.ro_title')" :text="\App\Modules\Admin\Support\UpgradeInvitation::words('catalog.ro_text', $upsell)" :offer="$upsell" />
         @endif
+        @if ($presence !== null)
+            @include('admin::partials.edit-presence-strip')
+        @endif
         {{-- the role's own «Chỉ được xem»: a member the plan alone stops reads the strip above instead --}}
         @if ($roRole !== null || (! $canEdit && ! $readOnly))
             <div class="flex items-start gap-2.5 rounded-md border border-[color-mix(in_srgb,var(--color-primary-text)_26%,var(--color-surface))] bg-[color-mix(in_srgb,var(--color-primary-text)_7%,var(--color-surface))] px-3.5 py-3 text-body text-text-strong" role="note" data-state="readonly">
