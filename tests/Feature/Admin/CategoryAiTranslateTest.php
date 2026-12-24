@@ -151,16 +151,14 @@ it('translates the name into the panel, charges the words sent, and stores nothi
         && str_contains((string) $prompt->agent->instructions(), 'the category title'));
 });
 
-it('translates the name of a category that is not saved yet, at the top and under another', function (): void {
+it('translates the name of a category that is not saved yet, at the top and under another', function (string $place): void {
     caiFake();
-    caiIn(['en'], function (): void {
-        $page = caiPage($this->editor);
-        foreach ([null, $this->root->ulid, $this->category->ulid] as $parent) {
-            expect(caiCall($page, 'aiFill', caiItem(null, ['parent' => $parent, 'read' => []]), 'en')['texts'])->toBe(['name' => 'EN: '.CAI_NAME]);
-        }
-        expect(Taxonomy::query()->count())->toBe(2);
+    caiIn(['en'], function () use ($place): void {
+        $parent = ['top' => null, 'root' => $this->root->ulid, 'category' => $this->category->ulid][$place];
+        expect(caiCall(caiPage($this->editor), 'aiFill', caiItem(null, ['parent' => $parent, 'read' => []]), 'en')['texts'])->toBe(['name' => 'EN: '.CAI_NAME])
+            ->and(Taxonomy::query()->count())->toBe(2);
     });
-});
+})->with(['top', 'root', 'category']);
 
 it('never fills a language that has a name, typed in the panel or stored by somebody else', function (): void {
     caiFake();
