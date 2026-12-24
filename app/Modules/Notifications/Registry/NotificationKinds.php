@@ -12,7 +12,8 @@ namespace App\Modules\Notifications\Registry;
  *  - in_app / mail: what a person gets until they choose otherwise (users.preferences).
  *  - locked: security notices cannot be switched off — someone changing your account must not be
  *    able to silence the warning first.
- *  - mail is only honoured where the kind's sender can mail (security notices and domain problems, today).
+ *  - mail is only honoured where the kind's sender can mail (security notices, domain problems, storage
+ *    and a member asking for a larger plan, today).
  *  - one kind may read several sentences: `data.sentence` picks `notifications.<kind>.<sentence>`.
  */
 final class NotificationKinds
@@ -36,6 +37,7 @@ final class NotificationKinds
             'system.storage_near_limit' => ['group' => 'system', 'in_app' => true, 'mail' => true, 'locked' => false],
             'system.domain_problem' => ['group' => 'system', 'in_app' => true, 'mail' => true, 'locked' => false],
             'member.access_requested' => ['group' => 'system', 'in_app' => true, 'mail' => false, 'locked' => false],
+            'member.upgrade_requested' => ['group' => 'system', 'in_app' => true, 'mail' => false, 'locked' => false],
             'member.role_changed' => ['group' => 'system', 'in_app' => true, 'mail' => false, 'locked' => false],
         ];
     }

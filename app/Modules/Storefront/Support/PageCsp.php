@@ -6,6 +6,7 @@ namespace App\Modules\Storefront\Support;
 
 use App\Modules\Storefront\Http\Controllers\RecordCspReport;
 use App\Modules\Storefront\Tracking\AdPixels;
+use App\Modules\Storefront\Tracking\ChatWidget;
 use App\Modules\Storefront\Tracking\GoogleTag;
 use App\Modules\Storefront\Tracking\TrackingProviders;
 use App\Modules\Theme\Chrome\StorefrontCsp;
@@ -29,6 +30,8 @@ use App\Modules\Theme\Chrome\StorefrontCsp;
  *    the tools that may load now, and no Report-Only policy is sent. A tool held back until a consent
  *    update (Google Ads) is named only in the Report-Only policy where the website never asks for consent;
  *    the pixels are not printed there at all.
+ *  - It printed the website's «Chat» button (ChatWidget): the provider's own hosts, exactly as listed, join
+ *    whichever of these policies the page sends; alone, they join the strict one and nothing opens wider.
  *  - Anything else, and any answer that is not the page as drawn (200, or its 304): the strict policy.
  */
 final readonly class PageCsp
@@ -40,7 +43,7 @@ final readonly class PageCsp
     /** Where a browser sends the Report-Only policy's violations (RecordCspReport). */
     public const string REPORT_PATH = RecordCspReport::PATH;
 
-    public function __construct(private SiteEmbedCode $embed, private GoogleTag $google, private AdPixels $pixels) {}
+    public function __construct(private SiteEmbedCode $embed, private GoogleTag $google, private AdPixels $pixels, private ChatWidget $chat) {}
 
     /**
      * @return array<string, string> header name → value, for a response with $status
@@ -52,11 +55,12 @@ final readonly class PageCsp
         if ($drawn && $this->embed->printed()) {
             return [self::HEADER => StorefrontCsp::withEmbedCode()];
         }
+        $chat = $drawn ? $this->chat->sources() : [];
         if ($drawn && ($this->google->printed() || $this->pixels->printed())) {
             $pixels = $this->pixels->sources();
             $allowed = TrackingProviders::mergeSources($this->google->sources(enforced: true), $pixels);
             if (config('storefront.tracking_csp.enforce_exact') === true) {
-                return [self::HEADER => StorefrontCsp::header($allowed)];
+                return [self::HEADER => StorefrontCsp::header(TrackingProviders::mergeSources($allowed, $chat))];
             }
             $proved = TrackingProviders::mergeSources($this->google->sources(), $pixels);
             $open = [
@@ -66,12 +70,12 @@ final readonly class PageCsp
             ];
 
             return [
-                self::HEADER => StorefrontCsp::header($open),
-                self::REPORT_ONLY_HEADER => StorefrontCsp::reporting(StorefrontCsp::header($proved), self::REPORT_PATH),
+                self::HEADER => StorefrontCsp::header(TrackingProviders::mergeSources($open, $chat)),
+                self::REPORT_ONLY_HEADER => StorefrontCsp::reporting(StorefrontCsp::header(TrackingProviders::mergeSources($proved, $chat)), self::REPORT_PATH),
             ];
         }
 
-        return [self::HEADER => StorefrontCsp::header()];
+        return [self::HEADER => StorefrontCsp::header($chat)];
     }
 
     /** The headers as one string, for the page's ETag. */
