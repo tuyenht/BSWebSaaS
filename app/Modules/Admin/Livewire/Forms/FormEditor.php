@@ -14,6 +14,7 @@ use App\Modules\Cms\Routing\FormPagePaths;
 use App\Modules\Forms\Actions\SaveForm;
 use App\Modules\Forms\Exceptions\NotifyEmailRefused;
 use App\Modules\Forms\Models\Form;
+use App\Modules\Forms\Support\CvKeepingPeriod;
 use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Forms\Support\FormLangStates;
@@ -231,7 +232,7 @@ final class FormEditor extends Component
     {
         // in another language than the main one only its texts change; what every language shares is locked
         $shared = $this->translating() && ($property === 'newEmail' || $property === 'active' || $property === 'afterPage' || $property === 'thanksPage' || $property === 'thanksSearch'
-            || preg_match('/^fields\.\d+\.(type|required|accept|max_files)$/', $property) === 1);
+            || preg_match('/^fields\.\d+\.(type|required|accept|max_files|keep_months)$/', $property) === 1);
         $scalar = $shared ? false : match ($property) {
             'name', 'success', 'newEmail' => is_string($value),
             'active', 'showThanks', 'afterPage' => is_bool($value),
@@ -240,13 +241,14 @@ final class FormEditor extends Component
             'openKey' => $value === null || is_string($value),
             default => null,
         };
-        if (! $shared && $scalar === null && preg_match('/^fields\.(\d+)\.(label|type|required|choices|accept|max_files)$/', $property, $m) === 1) {
+        if (! $shared && $scalar === null && preg_match('/^fields\.(\d+)\.(label|type|required|choices|accept|max_files|keep_months)$/', $property, $m) === 1) {
             // only a row the draft has, with a value of the column's own kind
             $scalar = isset($this->fields[(int) $m[1]]) && match ($m[2]) {
                 'required' => is_bool($value),
                 'type' => is_string($value) && (array_key_exists($value, $this->kinds()) || ($value === FormFieldTypes::FILE && $this->keepsFile($this->fields[(int) $m[1]]))),
                 'accept' => is_string($value) && (in_array($value, FormFieldTypes::addableFileKinds(), true) || $value === ($this->savedKind($this->fields[(int) $m[1]]['key']) ?? '')),
                 'max_files' => (is_int($value) || (is_string($value) && ctype_digit($value))) && (int) $value >= 1 && (int) $value <= FormFieldTypes::MAX_FILES,
+                'keep_months' => CvKeepingPeriod::months($value) !== null,
                 default => is_string($value),
             };
         }
@@ -318,7 +320,7 @@ final class FormEditor extends Component
                 $key = $type.'_'.base_convert((string) $n++, 10, 36);
             } while ($this->indexOf($key) !== null || ! FormFieldTypes::isUsableKey($key));
         }
-        $this->fields[] = $this->fileSettings(['key' => $key, 'type' => $type, 'label' => '', 'required' => false, 'choices' => '', 'accept' => '', 'max_files' => 0]);
+        $this->fields[] = $this->fileSettings(['key' => $key, 'type' => $type, 'label' => '', 'required' => false, 'choices' => '', 'accept' => '', 'max_files' => 0, 'keep_months' => null]);
         $this->openKey = $key;
         $this->dispatch('bm-focus', id: 'bm-l-'.$key);
     }
@@ -596,6 +598,7 @@ final class FormEditor extends Component
                 mb_strlen($label) > FormDraft::MAX_NAME => ['msg' => __('form_builder.too_long', ['max' => FormDraft::MAX_NAME]), 'id' => 'bm-l-'.$f['key']],
                 FormFieldTypes::isChoice($f['type']) && $lines === [] => ['msg' => __('form_builder.choices_error'), 'id' => 'bm-o-'.$f['key']],
                 FormFieldTypes::isChoice($f['type']) && ($count > FormDraft::MAX_CHOICES || array_filter($lines, fn (string $l): bool => mb_strlen($l) > FormDraft::MAX_NAME) !== []) => ['msg' => __('form_builder.choices_long', ['n' => FormDraft::MAX_CHOICES, 'max' => FormDraft::MAX_NAME]), 'id' => 'bm-o-'.$f['key']],
+                $this->needsPeriod($f) => ['msg' => __('form_builder.cv_keep_error'), 'id' => 'bm-k-'.$f['key']],
                 default => null,
             };
             if ($msg !== null) {
@@ -637,6 +640,7 @@ final class FormEditor extends Component
                     : FormDraft::lines(Cast::string($f['choices']), unique: false)), // repeats kept: two choices can show the same words
                 'accept' => Cast::string($f['accept']),
                 'max_files' => Cast::int($f['max_files']),
+                'keep_months' => CvKeepingPeriod::months($f['keep_months'] ?? null),
             ]), $this->fields),
         ];
     }
@@ -814,8 +818,8 @@ final class FormEditor extends Component
 
     /**
      * $field with its file settings made whole: a file field gets a kind it may have (unless it has one,
-     * the kind it was saved with, else the first the website takes) and 1 to 5 files (3 unless set); any
-     * other field '' and 0.
+     * the kind it was saved with, else the first the website takes) and 1 to 5 files (3 unless set), a CV
+     * field the keeping period chosen for it, if any; any other field '', 0 and none.
      *
      * @param  DraftField  $field
      * @return DraftField
@@ -823,7 +827,7 @@ final class FormEditor extends Component
     private function fileSettings(array $field): array
     {
         if ($field['type'] !== FormFieldTypes::FILE) {
-            return [...$field, 'accept' => '', 'max_files' => 0];
+            return [...$field, 'accept' => '', 'max_files' => 0, 'keep_months' => null];
         }
         $kinds = FormFieldTypes::addableFileKinds();
         $saved = $this->savedKind($field['key']);
@@ -832,7 +836,23 @@ final class FormEditor extends Component
             : ($saved ?? $kinds[0] ?? FormFieldTypes::DEFAULT_KIND);
         $max = (int) $field['max_files'];
 
-        return [...$field, 'accept' => $accept, 'max_files' => $max >= 1 && $max <= FormFieldTypes::MAX_FILES ? $max : FormFieldTypes::DEFAULT_MAX_FILES];
+        return [
+            ...$field,
+            'accept' => $accept,
+            'max_files' => $max >= 1 && $max <= FormFieldTypes::MAX_FILES ? $max : FormFieldTypes::DEFAULT_MAX_FILES,
+            'keep_months' => $accept === CvKeepingPeriod::KIND ? CvKeepingPeriod::months($field['keep_months'] ?? null) : null,
+        ];
+    }
+
+    /**
+     * Whether $field takes CVs and has no keeping period chosen: such a form is not saved (SaveForm).
+     *
+     * @param  DraftField  $field
+     */
+    private function needsPeriod(array $field): bool
+    {
+        return $field['type'] === FormFieldTypes::FILE && $field['accept'] === CvKeepingPeriod::KIND
+            && CvKeepingPeriod::required() && CvKeepingPeriod::months($field['keep_months'] ?? null) === null;
     }
 
     private function indexOf(string $key): ?int

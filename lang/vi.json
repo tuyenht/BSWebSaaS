@@ -9896,6 +9896,7 @@
     "form_builder.choices_label": "Các lựa chọn — mỗi dòng một lựa chọn",
     "form_builder.choices_placeholder": "Inox 304",
     "form_builder.choices_error": "Ghi ít nhất một lựa chọn, mỗi dòng một lựa chọn.",
+    "form_builder.cv_keep_error": "Chọn thời hạn giữ CV thì mới nhận CV được.",
     "form_builder.choices_long": "Tối đa :n lựa chọn, mỗi lựa chọn tối đa :max ký tự.",
     "form_builder.choices_count_error": "Bản :lang có :n lựa chọn — ghi tối đa :n dòng, mỗi dòng một lựa chọn, theo đúng thứ tự của bản :lang.",
     "form_builder.shared_fields_hint": "Thứ tự, loại ô và \"Bắt buộc\" dùng chung cho mọi ngôn ngữ — đổi ở bản nguồn.",

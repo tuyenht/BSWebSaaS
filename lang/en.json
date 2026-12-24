@@ -9896,6 +9896,7 @@
     "form_builder.choices_label": "Choices — one per line",
     "form_builder.choices_placeholder": "Stainless steel 304",
     "form_builder.choices_error": "Write at least one choice, one per line.",
+    "form_builder.cv_keep_error": "Choose how long CVs are kept before this field can take them.",
     "form_builder.choices_long": "At most :n choices, each at most :max characters.",
     "form_builder.choices_count_error": "{1} The :lang version has :n choice — write at most :n line, in the :lang version's order.|[2,*] The :lang version has :n choices — write at most :n lines, one choice per line, in the :lang version's order.",
     "form_builder.shared_fields_hint": "The order, field kinds and \"Required\" are shared by every language — change them in the source version.",

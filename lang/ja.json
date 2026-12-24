@@ -9896,6 +9896,7 @@
     "form_builder.choices_label": "選択肢 — 1行に1つ",
     "form_builder.choices_placeholder": "ステンレス 304",
     "form_builder.choices_error": "選択肢を1行に1つ、少なくとも1つ入力してください。",
+    "form_builder.cv_keep_error": "履歴書を受け付けるには、保存期間を選んでください。",
     "form_builder.choices_long": "選択肢は最大 :n 個、各 :max 文字までです。",
     "form_builder.choices_count_error": ":lang 版の選択肢は :n 個です。:lang 版と同じ順で、1 行に 1 つ、最大 :n 行まで書いてください。",
     "form_builder.shared_fields_hint": "順序・項目の種類・「必須」はすべての言語で共通です。元の版で変更してください。",

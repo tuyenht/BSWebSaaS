@@ -85,7 +85,7 @@ function fapForm(string $kind = 'cad'): Form
         $form->fields()->createMany([
             ['key' => 'name', 'type' => 'text', 'label' => ['vi' => 'Họ tên'], 'is_required' => true, 'sort_order' => 1],
             ['key' => 'drawing', 'type' => 'file', 'label' => ['vi' => 'Tệp kèm theo'], 'is_required' => false, 'sort_order' => 2,
-                'options' => ['accept' => $kind], 'validation' => ['max_files' => 2]],
+                'options' => ['accept' => $kind], 'validation' => ['max_files' => 2, ...($kind === 'cv' ? ['keep_months' => 3] : [])]],
         ]);
 
         return $form;

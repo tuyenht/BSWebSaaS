@@ -9896,6 +9896,7 @@
     "form_builder.choices_label": "选项 — 每行一个",
     "form_builder.choices_placeholder": "304 不锈钢",
     "form_builder.choices_error": "请至少填写一个选项，每行一个。",
+    "form_builder.cv_keep_error": "请先选择简历保存期限，才能接收简历。",
     "form_builder.choices_long": "最多 :n 个选项，每个最多 :max 个字符。",
     "form_builder.choices_count_error": ":lang 版本有 :n 个选项——请按 :lang 版本的顺序，每行一个，最多写 :n 行。",
     "form_builder.shared_fields_hint": "顺序、字段类型和“必填”为所有语言共用——请在源版本中修改。",
