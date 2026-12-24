@@ -357,6 +357,7 @@
         "Tests\\Feature\\Admin\\ToastDialogSpotTest": 0.22,
         "Tests\\Feature\\Admin\\TopbarChromeTest": 10.83,
         "Tests\\Feature\\Admin\\TopbarSearchQuickTest": 2.87,
+        "Tests\\Feature\\Admin\\UnsentMailLogTest": 4.0,
         "Tests\\Feature\\Admin\\UsersBulkActionsTest": 8.04,
         "Tests\\Feature\\Admin\\UsersGatingTest": 1.04,
         "Tests\\Feature\\Admin\\UsersInvitationsTabTest": 9.34,
