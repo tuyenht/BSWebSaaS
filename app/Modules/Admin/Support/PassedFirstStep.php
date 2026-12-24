@@ -57,6 +57,22 @@ final class PassedFirstStep
         return $user;
     }
 
+    /**
+     * No code went out for this step because an hourly cap is full: until when (EmailOtp::opensAt), so
+     * the next screen says it; 0 once a code went out. Ends with the step.
+     */
+    public static function holdCode(int $until): void
+    {
+        if (session()->has(self::KEY)) {
+            session()->put(self::KEY.'.code_held_until', $until);
+        }
+    }
+
+    public static function codeHeldUntil(): int
+    {
+        return Cast::int(session(self::KEY.'.code_held_until'));
+    }
+
     /** The second step passed: nobody waits any more. Returns the provider of the first step, for the log ('' for a password). */
     public static function finish(): string
     {

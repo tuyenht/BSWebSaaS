@@ -11,11 +11,13 @@ use App\Modules\Cms\Exceptions\ExpiredContentException;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\SchedulePastException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Support\EntryNotifier;
 use App\Modules\Cms\Support\EntryStatusAudit;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -66,6 +68,9 @@ final readonly class ApproveEntryForLater
     /** The audit mark of an official document taken out of the due queue because its facts are not complete. */
     public const string HELD_DOCUMENT = 'document';
 
+    /** The audit mark of a post taken out of the due queue because its section is outside the website's plan. */
+    public const string HELD_PLAN = 'plan';
+
     public function __construct(
         private EntryWorkflowResolver $workflows,
         private ApplyEntryWorkflowTransition $transitions,
@@ -91,6 +96,7 @@ final readonly class ApproveEntryForLater
             if ($entry->trashed()) {
                 throw new AuthorizationException(__('entries.err_publish_forbidden'));
             }
+            app(SectionWrites::class)->guard($entry);
             if ($publishAt <= now()) {
                 throw new SchedulePastException;
             }
@@ -260,6 +266,7 @@ final readonly class ApproveEntryForLater
      *
      * @throws RouteConflictException
      * @throws IncompleteLegalDocumentException
+     * @throws SectionReadOnlyException the plan no longer gives the post's section (nothing was written)
      */
     public function publishDue(Entry $entry): string
     {
@@ -280,6 +287,8 @@ final readonly class ApproveEntryForLater
             if (! $due) {
                 return 'not_due';
             }
+
+            app(SectionWrites::class)->guard($entry);   // before any other answer: its section is not the plan's any more
 
             $approverId = $entry->scheduled_by;
             $workflow = $this->workflows->forEntry($entry);
@@ -373,6 +382,19 @@ final readonly class ApproveEntryForLater
     {
         return $this->leaveQueue($entry, 'failed_document', ['held' => self::HELD_DOCUMENT, 'missing' => $refused->missing],
             static fn (string $locale): array => ['missing' => $refused->missing]);
+    }
+
+    /**
+     * entries:publish-due after a due post was refused because the website's plan no longer gives its
+     * section (SectionWrites): the post is kept and only read there, so its time passes and it leaves the
+     * due queue the way holdTakenAddress() takes a post out of it, not one word of it changed. Its author
+     * and whoever scheduled it are told once, not every minute.
+     *
+     * @return bool false when the row was no longer due (trashed, cancelled, rescheduled or gone) and nothing was written
+     */
+    public function holdClosedSection(Entry $entry): bool
+    {
+        return $this->leaveQueue($entry, 'failed_plan', ['held' => self::HELD_PLAN], static fn (string $locale): array => []);
     }
 
     /**

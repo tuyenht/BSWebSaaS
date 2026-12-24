@@ -174,7 +174,7 @@ function peiCancelledPrice(Plan $plan, int $vnd): void
     $admin = DB::connection('pgsql_admin');
     $id = $admin->table('billing_item_prices')->insertGetId([
         'item_id' => DB::table('billing_items')->where('plan_id', $plan->id)->value('id'),
-        'effective_from' => DB::raw("clock_timestamp() + interval '500 milliseconds'"), 'price_vnd' => $vnd, 'yearly_months' => 10,
+        'effective_from' => DB::raw("clock_timestamp() + interval '2 seconds'"), 'price_vnd' => $vnd, 'yearly_months' => 10,
     ]);
     $admin->table('billing_item_prices')->where('id', $id)->update(['cancelled_at' => now()]);
     $admin->select('select pg_sleep(greatest(0, extract(epoch from effective_from - clock_timestamp())) + 0.05) from billing_item_prices where id = ?', [$id]);
