@@ -61,7 +61,7 @@
             'fxRedirects', 'fxMenu', 'fxKidsUp', 'outer', 'mergeOk', 'delOk', 'mergeOkItems', 'delOkMany', 'andItems', 'delAnd',
             'delMoveItems', 'delDetachItems', 'pickTarget', 'mergeInto', 'attached', 'scopeLegend', 'scopeAsk', 'scopePick', 'scopeFollow', 'scopeWider', 'cxLeaveTitle', 'cxLeaveLine', 'cxLeaveTrashTitle', 'cxLeaveTrashLine', 'cxLeaveTrashNote', 'merged', 'deletedKids', 'deleted',
             'movedItems', 'movedItemsTo', 'detachedItems', 'tooDeepAdd', 'editTitle', 'addChildTitle', 'addTitle', 'lineSrc',
-            'lineFull', 'lineEmpty', 'slugPage', 'slugAuto', 'slugKeep', 'slugWarn', 'outerOpt', 'unsavedTitle', 'unsavedText',
+            'lineFull', 'lineEmpty', 'lineSrcAi', 'lineEmptyAi', 'lineAi', 'lineStale', 'stAi', 'stStale', 'slugPage', 'slugAuto', 'slugKeep', 'slugWarn', 'outerOpt', 'unsavedTitle', 'unsavedText',
             'unsavedDrop', 'unsavedSave', 'saved', 'added', 'copied', 'example', 'tplGone', 'lockedOpt', 'onSave', 'saveMove',
             'cxSaveTitle', 'save', 'stFull', 'stEmpty', 'stMiss', 'langProg',
             'bandTop', 'bandBot', 'bandShortNone', 'bandShortOwnN', 'bandShortOwnEmpty', 'bandShortDefN', 'bandShortDefEmpty',
@@ -70,10 +70,34 @@
             'bandOpening', 'bandMapAria', 'bandItem', 'bandItems',
         ])->mapWithKeys(fn (string $k): array => [$k => $u(\Illuminate\Support\Str::snake($k))])
             ->merge(['inTrash' => $u($products ? 'in_trash_products' : 'in_trash_posts'), 'heldItems' => $u($products ? 'held_products' : 'held_posts')])->all();
+        // «Dịch» in the drawer (partials/ai-form-fill, resources/js/admin-ai-fill.js); support staff see it off
+        $aiOn = $ai !== null && $ai['on'] && ! $ai['locked'];
+        $aiJs = $ai === null ? null : [
+            'main' => 'name', 'on' => $ai['on'] && ! $support, 'locked' => $ai['locked'], 'left' => $ai['left'], 'lots' => $ai['lots'], 'per' => 3,
+            'limitWhy' => $words('reason_outside_category_limits'),
+            'w' => [
+                'toMany' => __('entries.ai.to_many'),
+                'toOne' => __('entries.ai.to_one'),
+                'busy' => __('entries.ai.busy'),
+                'off' => $support ? $supWhy : __('entries.ai.off'),
+                'failed' => __('entries.ai.err_failed'),
+                'quota' => __('entries.ai.quota'),
+                'quotaOut' => __('entries.ai.quota_out'),
+                // bought words carry over, so with any left the sentence no longer says «trong tháng»
+                'quotaTip' => $u('ai_quota_tip'.($ai['lots'] > 0 ? '_lots' : '').($ai['plan'] !== '' ? '' : '_no_plan'), ['plan' => $ai['plan']]),
+                'need' => $u('ai_need', ['name' => $langNames[$main]]),
+                'full' => $u('ai_full'),
+                'short' => __('admin.ai_form.short'),
+                'tip' => __('admin.ai_form.tip'),
+                'done' => __('admin.ai_form.done'),
+                'locked' => __('media.drw.ai_lock_toast'),
+                'close' => __('admin.close'),
+            ],
+        ];
         $config = [
             'section' => $screen['section']['key'], 'label' => $label, 'main' => $main, 'locales' => $locales, 'langNames' => $langNames,
             'bases' => $bases, 'layouts' => $layouts, 'detailLayouts' => $detailLayouts, 'products' => $products, 'canManage' => $canManage, 'limits' => $screen['limits'], 'texts' => $texts,
-            'support' => $support, 'supportWhy' => $supWhy,
+            'support' => $support, 'supportWhy' => $supWhy, 'ai' => $aiJs, 'aiLines' => $aiOn,
             'bandSite' => $bandSite, 'bandUrl' => $bandUrl, 'open' => $open, 'flash' => $flash,
         ];
         // a few names to start from, for the standard sections (a section of the website's own has none)
@@ -355,7 +379,7 @@
                                         'inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-surface px-3 text-small whitespace-nowrap text-text hover:bg-surface-hover any-pointer-coarse:min-h-hit',
                                         'aria-pressed:border-primary-text aria-pressed:bg-primary-soft aria-pressed:font-semibold aria-pressed:text-primary-text',
                                     ])>
-                                    <span class="lb-dot" x-bind:data-k="pan && langSt('{{ $c }}') === 'full' ? null : (pan && langSt('{{ $c }}') === 'empty' ? 'empty' : 'partial')" aria-hidden="true"></span>
+                                    <span class="lb-dot" x-bind:data-k="langDot('{{ $c }}')" aria-hidden="true"></span>
                                     <span class="@max-[18.75rem]:hidden">{{ $langNames[$c] }}</span><span class="hidden @max-[18.75rem]:inline">{{ strtoupper($c) }}</span>
                                     @if ($c === $main)<span class="lb-star" title="{{ __('admin.lb.source_tip') }}"><x-bs-admin::icon name="ri-star-fill" class="!size-[calc(0.8125rem+var(--user-text-boost))]" /></span>@endif
                                 </button>
@@ -376,7 +400,7 @@
                                 @foreach ($locales as $c)
                                     <button type="button" data-cm-lang-row x-show="langHit('{{ $c }}')" x-on:click="langGo('{{ $c }}')" x-bind:aria-current="(cur === '{{ $c }}').toString()"
                                         class="grid min-h-hit w-full cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 rounded px-2.5 py-1.5 text-start text-text hover:bg-surface-hover aria-[current=true]:bg-primary-soft">
-                                        <span class="lb-dot" x-bind:data-k="pan && langSt('{{ $c }}') === 'full' ? null : (pan && langSt('{{ $c }}') === 'empty' ? 'empty' : 'partial')" aria-hidden="true"></span>
+                                        <span class="lb-dot" x-bind:data-k="langDot('{{ $c }}')" aria-hidden="true"></span>
                                         <span class="min-w-0"><b class="font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $langNames[$c] }}</b><small class="block text-caption text-text-muted" x-text="langState('{{ $c }}'){{ $c === $main ? ' + '.$j(' · '.$u('st_src')) : '' }}"></small></span>
                                         @if ($c === $main)<span class="lb-star" title="{{ __('admin.lb.source_tip') }}"><x-bs-admin::icon name="ri-star-fill" class="!size-[calc(0.8125rem+var(--user-text-boost))]" /></span>@else<span></span>@endif
                                     </button>
@@ -390,9 +414,13 @@
                                     </x-slot:foot>
                                 @endif
                             </x-bs-admin::lang-panel>
+                            @if ($ai !== null)
+                                @include('admin::partials.ai-form-fill', ['bar' => $ai, 'id' => 'cm-ai', 'label' => __('entries.ai.to_many', ['count' => count($locales) - 1]), 'lockNote' => __('media.drw.ai_lock_note')])
+                            @endif
                         </div>
-                        <p class="flex items-start gap-2 rounded px-3 py-2 text-small leading-normal" x-bind:class="lineWarn ? 'bg-warning-soft text-warning-text' : 'border border-border bg-surface-muted text-text'">
-                            <span x-show="!lineWarn"><x-bs-admin::icon name="ri-information" class="mt-0.5 size-4 shrink-0" /></span>
+                        <p class="flex items-start gap-2 rounded px-3 py-2 text-small leading-normal" x-bind:class="{ warn: 'bg-warning-soft text-warning-text', ai: 'bg-info-soft text-info-text' }[lineTone] || 'border border-border bg-surface-muted text-text'">
+                            <span x-show="lineTone === 'src'"><x-bs-admin::icon name="ri-information" class="mt-0.5 size-4 shrink-0" /></span>
+                            <span x-show="lineTone === 'ai'" x-cloak><x-bs-admin::icon name="ri-sparkling-2" class="mt-0.5 size-4 shrink-0" /></span>
                             <span x-show="lineWarn" x-cloak><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 size-4 shrink-0" /></span>
                             <span x-text="pan ? lineText : ''"></span>
                         </p>
@@ -402,7 +430,7 @@
                 <div class="flex flex-col gap-1.5">
                     <label for="cm-name" class="text-small font-semibold text-text-strong">{{ $u('f_name') }} <span class="text-danger-text" aria-hidden="true">*</span>@if ($multi) <x-bs-admin::lang-chip :code="$main" x="cur" />@endif</label>
                     <x-bs-admin::input id="cm-name" maxlength="{{ $screen['limits']['name'] }}" aria-required="true" aria-describedby="cm-name-m" x-model="fName"
-                        x-bind:dir="'ltr'" x-on:blur="pan && cur === {{ $j($main) }} && (pan.touched = true)" x-bind:aria-invalid="pan && nameBad ? 'true' : null" placeholder="{{ $namePh }}" />
+                        x-bind:dir="'ltr'" x-on:blur="pan && cur === {{ $j($main) }} && (pan.touched = true)" x-bind:aria-invalid="pan && nameBad ? 'true' : null" x-bind:readonly="aiHeld(cur)" x-bind:aria-busy="aiWait.includes(cur) ? 'true' : null" placeholder="{{ $namePh }}" />
                     <p id="cm-name-m" x-show="pan && nameBad" role="alert" class="text-small text-danger-text">{{ $words('reason_name_invalid') }}</p>
                     <p x-show="!(pan && nameBad)" class="text-small text-text-muted">{{ $u('f_name_hint') }}</p>
                 </div>
@@ -557,8 +585,8 @@
             </div>
             <x-slot:footer>
                 <x-bs-admin::button variant="outline" color="secondary" x-on:click="panClose()">{{ __('admin.cancel') }}</x-bs-admin::button>
-                <span x-show="pan && pan.mode === 'add'" class="max-[599.98px]:*:w-full"><x-bs-admin::button variant="outline" color="secondary" x-on:click="save(true)" x-bind:aria-disabled="pan && pan.saving ? 'true' : null"><x-bs-admin::icon name="ri-add" class="size-4" /> {{ $u('save_new') }}</x-bs-admin::button></span>
-                <x-bs-admin::button x-on:click="save()" x-bind:aria-disabled="(pan && pan.saving) || {{ $support ? 'true' : 'false' }} ? 'true' : null" :title="$support ? $supWhy : null">
+                <span x-show="pan && pan.mode === 'add'" class="max-[599.98px]:*:w-full"><x-bs-admin::button variant="outline" color="secondary" x-on:click="! aiBusy && save(true)" x-bind:aria-disabled="(pan && pan.saving) || aiBusy ? 'true' : null" x-bind:title="aiBusy ? {{ $j(__('entries.ai.busy')) }} : null"><x-bs-admin::icon name="ri-add" class="size-4" /> {{ $u('save_new') }}</x-bs-admin::button></span>
+                <x-bs-admin::button x-on:click="! aiBusy && save()" x-bind:aria-disabled="(pan && pan.saving) || aiBusy || {{ $support ? 'true' : 'false' }} ? 'true' : null" x-bind:title="aiBusy ? {{ $j(__('entries.ai.busy')) }} : {{ $support ? $j($supWhy) : 'null' }}" :title="$support ? $supWhy : null">
                     <x-bs-admin::icon name="ri-save-3" class="size-4" /> <span x-text="pan && pan.saving ? {{ $j($u('saving')) }} : (pan ? saveText : {{ $j($u('save')) }})">{{ $u('save') }}</span>
                 </x-bs-admin::button>
             </x-slot:footer>

@@ -82,6 +82,19 @@ it('gives each website its own slots and the platform a shared cap, and frees th
     expect($ai->acquire(AiTask::Translate, 3))->toBeInstanceOf(AiSlot::class);
 });
 
+it('lets a part cost nothing only where a written post says so', function (): void {
+    seedTenancy();
+    resetAiLedger();
+    $ai = app(AiGateway::class);
+    foreach ([[AiTask::Translate, AiReserve::Busy], [AiTask::WritePost, AiReserve::Held]] as [$task, $answer]) {
+        $slot = $ai->acquire($task, 1);
+        expect(app(Tenancy::class)->enter(1, fn (): AiReserve => $ai->reserve($slot, 0, 100)))->toBe($answer)
+            ->and($slot->hold() === null)->toBe($answer === AiReserve::Busy);
+        app(Tenancy::class)->enter(1, fn () => $slot->release());
+    }
+    expect(DB::connection('pgsql_admin')->table('ai_usage_holds')->count())->toBe(0);
+});
+
 it('refuses every slot while the cache store\'s locks are not shared, or the store is down', function (): void {
     $ai = app(AiGateway::class);
     config(['cache.stores.array.driver' => 'file']);

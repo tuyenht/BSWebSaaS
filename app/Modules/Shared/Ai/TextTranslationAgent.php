@@ -162,6 +162,7 @@ final class TextTranslationAgent implements Agent, HasProviderOptions, HasStruct
             'post' => 'post',
             'product' => 'product',
             'picture' => 'picture',
+            'category' => 'category',
             default => 'page',
         };
         $lines = [];

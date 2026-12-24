@@ -146,15 +146,28 @@ function epeRefused(TestResponse $response): void
     expect((string) $response->getContent())->toBe('');
 }
 
+/**
+ * The answer to a beat on a page or a post: these others, the mark of what is stored, and nothing more.
+ *
+ * @param  list<array{name: string, since: string}>  $others
+ */
+function epeOthers(TestResponse $response, array $others): void
+{
+    $answer = $response->assertOk()->json();
+    expect(array_keys($answer))->toBe(['others', 'mark'])
+        ->and($answer['others'])->toBe($others)
+        ->and($answer['mark'])->toMatch('/^[0-9a-f]{20}$/');
+}
+
 it('tells an editor who else is there and since when, in the website\'s own time, and nothing more', function (): void {
     [$hoa, $minh] = [epeMember('Lê Hoa'), epeMember('Trần Minh')];
     $page = epePage();
     app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->create(['group_name' => 'general', 'key' => 'timezone', 'value' => ['tz' => 'Asia/Tokyo']]));
 
-    epeBeat($hoa, $page->ulid)->assertOk()->assertExactJson(['others' => []]);
+    epeOthers(epeBeat($hoa, $page->ulid), []);
     $this->travel(20)->seconds();
-    epeBeat($minh, $page->ulid)->assertOk()->assertExactJson(['others' => [['name' => 'Lê Hoa', 'since' => '2026-12-24T12:42:00+09:00']]]);
-    epeBeat($hoa, $page->ulid)->assertExactJson(['others' => [['name' => 'Trần Minh', 'since' => '2026-12-24T12:42:20+09:00']]]);
+    epeOthers(epeBeat($minh, $page->ulid), [['name' => 'Lê Hoa', 'since' => '2026-12-24T12:42:00+09:00']]);
+    epeOthers(epeBeat($hoa, $page->ulid), [['name' => 'Trần Minh', 'since' => '2026-12-24T12:42:20+09:00']]);
 });
 
 it('takes the website from the address and the person from the sign-in, whatever else is sent', function (): void {
@@ -205,7 +218,7 @@ it('stops counting a member at the beat after they lose the right to edit', func
     epeRefused(epeBeat($hoa, $page->ulid));
 
     expect(epePeople())->toBe([]);
-    epeBeat($minh, $page->ulid)->assertExactJson(['others' => []]);
+    epeOthers(epeBeat($minh, $page->ulid), []);
 });
 
 it('stops naming a member removed from the website at once, and lets none of their beats in', function (): void {
@@ -214,7 +227,7 @@ it('stops naming a member removed from the website at once, and lets none of the
     epeBeat($hoa, $page->ulid)->assertOk();
     epeRights($hoa, []);
 
-    epeBeat($minh, $page->ulid)->assertExactJson(['others' => []]);
+    epeOthers(epeBeat($minh, $page->ulid), []);
     epeBeat($hoa, $page->ulid)->assertForbidden();
 });
 
@@ -249,7 +262,7 @@ it('stops counting the editors of an item in the Trash, each at their own next b
 
     // taken back out of it, the item can be worked on again
     app(Tenancy::class)->enter(1, fn () => $item->restore());
-    epeBeat($hoa, $item->ulid, epeKind($item))->assertExactJson(['others' => [['name' => 'Vũ Hà', 'since' => '2026-12-24T10:42:00+07:00']]]);
+    epeBeat($hoa, $item->ulid, epeKind($item))->assertOk()->assertJsonPath('others', [['name' => 'Vũ Hà', 'since' => '2026-12-24T10:42:00+07:00']]);
 })->with(['page', 'post', 'product']);
 
 it('refuses an item of another website, and leaves the caller\'s own row there alone', function (string $what, bool $trashed): void {
