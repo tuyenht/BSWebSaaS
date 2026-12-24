@@ -935,7 +935,7 @@ it('finds the category of «Danh sách bài» by its key as the block does: in t
     });
 });
 
-it('reads a category of the documents section, and its address, as missing while the plan leaves the section out', function (): void {
+it('reads a category of the documents section, and the addresses of it and its posts, as missing while the plan leaves the section out', function (): void {
     $siteId = StorefrontCards::site();
     $plan = static fn (bool $on) => DB::connection('pgsql_admin')->table('site_features')->upsert(
         [['site_id' => $siteId, 'feature_key' => LegalDocumentSection::FEATURE, 'value' => $on ? 'true' : 'false', 'created_at' => now(), 'updated_at' => now()]],
@@ -948,17 +948,21 @@ it('reads a category of the documents section, and its address, as missing while
 
         return array_map(
             static fn (array $i): string => $i['level'].':'.$i['index'],
-            app(PublishChecklist::class)->check(['vi' => [pubCheckGrid($root->ulid), $link('/van-ban'), $link('/tin-tuc')]]),
+            app(PublishChecklist::class)->check(['vi' => [pubCheckGrid($root->ulid), $link('/van-ban'), $link('/tin-tuc'), $link('/van-ban/quyet-dinh-15')]]),
         );
     });
 
     $plan(true);
-    app(Tenancy::class)->enter($siteId, fn (): bool => app(OpenLegalDocumentSection::class)->handle());
+    app(Tenancy::class)->enter($siteId, function (): void {
+        app(OpenLegalDocumentSection::class)->handle();
+        $root = Taxonomy::query()->findOrFail(ContentSection::query()->where('key', LegalDocumentSection::KEY)->sole()->taxonomy_id);
+        StorefrontCards::post($root, 'Quyết định số 15', 'quyet-dinh-15');
+    });
     $open = $found();
     $plan(false);
 
-    expect($open)->not->toContain('err:0')->not->toContain('warn:1')
-        ->and(array_values(array_diff($found(), $open)))->toBe(['err:0', 'warn:1']);
+    expect($open)->not->toContain('err:0')->not->toContain('warn:1')->not->toContain('warn:3')
+        ->and(array_values(array_diff($found(), $open)))->toBe(['err:0', 'warn:1', 'warn:3']);
 });
 
 /** A live page or post of $siteId in vi and en, both holding an error. */
