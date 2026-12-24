@@ -12283,6 +12283,7 @@
     "admin.bl.paid": "お支払い済みです。",
     "admin.bl.overpaid": "お支払い済み（:amount の過払い）。",
     "admin.bl.overpaid_text": "プランは適用されました。過払い分は返金します。",
+    "admin.bl.overpaid_text_service": "お支払いを確認しました。過払い分は返金します。",
     "admin.bl.over_expired": "この注文は期限切れです。",
     "admin.bl.over_cancelled": "この注文はキャンセルされました。",
     "admin.bl.over_text": "この注文にはもう振り込まないでください。",

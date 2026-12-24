@@ -2,12 +2,14 @@
 
 use App\Modules\Admin\Livewire\Settings\Billing;
 use App\Modules\Admin\Livewire\Settings\BillingOrder;
+use App\Modules\Admin\Navigation\AdminNav;
 use App\Modules\Admin\Navigation\SettingsMenu;
 use App\Modules\Billing\Actions\SaveBillingAccount;
 use App\Modules\Billing\Exceptions\BillingAccountRefused;
 use App\Modules\Billing\Jobs\SaveCustomerBuyer;
 use App\Modules\Billing\Support\BuyerSave;
 use App\Modules\Billing\Support\CustomerBilling;
+use App\Modules\Billing\Support\OrderStanding;
 use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
@@ -188,7 +190,7 @@ it('lists the website\'s own orders newest first, 20 at a time, with where each 
     for ($i = 0; $i < 18; $i++) {
         cbsOrder(cbsPaid());
     }
-    $lapsed = cbsOrder(['expires_at' => now()->addMinute()]);
+    $lapsed = cbsOrder(['expires_at' => now()->addMinute(), 'gateway' => 'whmcs']);
     $open = cbsOrder(label: '<b>Nhập</b> nội dung');
     $this->travel(2)->minutes();
 
@@ -229,8 +231,8 @@ it('shows how to pay a waiting order, from the receiving account and the order\'
     expect($html)->toContain('data-bl-standing="waiting"')->toContain('Vietcombank (VCB)')->toContain('0123 4567 89')->toContain('CONG TY BAO SON')
         ->toContain((string) $content)->toContain('data:image/svg+xml;base64,')->toContain('Thuế GTGT 8%')->toContain('108.000 ₫')->toContain('hạn trả ')
         ->toContain('Mã QR chuyển khoản 108.000 ₫ cho đơn '.$code)->toContain('Chi tiết đơn');
-    preg_match_all('/writeText\(([^)]*)\)/', html_entity_decode($html), $copied);
-    expect(implode(' ', $copied[1]))->toContain('0123456789')->toContain('108000');
+    preg_match_all('/x-on:click="copy\(\'([^\']*)\'\)"/', html_entity_decode($html), $copied);
+    expect($copied[1])->toBe(['Vietcombank (VCB)', '0123456789', 'CONG TY BAO SON', '108000', $content]);
 });
 
 it('has the state of an order in the place of the transfer once it no longer waits', function (Closure $with, string $look, string $standing, array $says, bool $pays): void {
@@ -239,9 +241,19 @@ it('has the state of an order in the place of the transfer once it no longer wai
     $code = cbsOrder(['expires_at' => $due, ...$with()]);
     Carbon::setTestNow($due->modify($look));
 
-    $html = html_entity_decode(cbsShown(cbsOwner(), $code));
-    expect($html)->toContain('data-bl-standing="'.$standing.'"')->not->toContain('Chọn lại gói')
-        ->and(str_contains($html, '0123 4567 89'))->toBe($pays);
+    $owner = cbsOwner();
+    $html = html_entity_decode(cbsShown($owner, $code));
+    expect($html)->toContain('data-bl-standing="'.$standing.'"')->not->toContain('Chọn lại gói')->not->toContain('Gói đã được áp dụng')
+        ->and(str_contains($html, '0123 4567 89'))->toBe($pays)
+        // it asks again by itself while it shows where to send money, and only then
+        ->and(str_contains($html, 'data-bl-ask'))->toBe($pays);
+    // the list says the same of it, and leads to it with the same word
+    $list = html_entity_decode((string) cbsPage($owner, fn (Testable $page): string => $page->html()));
+    $chip = ['paid' => 'Đã thanh toán', 'overpaid' => 'Đã thanh toán', 'cancelled' => 'Đã hủy', 'expired' => 'Hết hạn'][$standing] ?? 'Chờ thanh toán';
+    $chips = fn (string $page): array => array_values(array_unique(array_filter(array_map(trim(...), array_map(static fn (Element $e): string => (string) $e->textContent,
+        iterator_to_array(HTMLDocument::createFromString($page, LIBXML_NOERROR)->querySelectorAll('span')))), static fn (string $t): bool => in_array($t, ['Chờ thanh toán', 'Đã thanh toán', 'Hết hạn', 'Đã hủy'], true))));
+    expect($chips($html))->toBe([$chip])->and($chips($list))->toBe([$chip])
+        ->and(str_contains($list, 'Trả tiền đơn '.$code))->toBe($pays)->and(str_contains($list, 'Xem đơn '.$code))->toBe(! $pays);
     foreach ($says as $text) {
         expect($html)->toContain(str_replace(':due', $due->setTimezone('Asia/Ho_Chi_Minh')->format('d/m/Y'), $text));
     }
@@ -298,12 +310,22 @@ it('does not find another website\'s order, and says when no receiving account i
 
 it('lists the e-invoices with their look-up, a failed one as still waiting', function (): void {
     $owner = cbsOwner();
+    $listed = fn (): array => app(Tenancy::class)->enter(1, fn (): array => app(CustomerBilling::class)->invoiceList($owner->fresh())['rows']);
     $looked = cbsOrder(cbsPaid());
     cbsInvoice($looked, ['series' => '1C26TBS', 'number' => 1234, 'lookup_code' => 'BK7Q2M9XZ', 'lookup_url' => 'https://tracuu.example.test/x']);
     $bare = cbsOrder(cbsPaid());
     cbsInvoice($bare, ['series' => '1C26TBS', 'number' => 1290]);
     $failed = cbsOrder(cbsPaid());
     DB::table('einvoices')->where('ulid', cbsInvoice($failed))->update(['status' => 'failed']);
+    // one staff asked for in the place of another and withdrew is never issued: it is not told of
+    foreach (['replacement' => $looked, 'adjustment' => $bare] as $kind => $code) {
+        $original = DB::table('einvoices as e')->join('billing_checkouts as c', 'c.id', '=', 'e.checkout_id')->where('c.code', $code)->first(['e.id', 'e.checkout_id', 'e.buyer_snapshot']);
+        $withdrawn = DB::table('einvoices')->insertGetId(['ulid' => (string) Str::ulid(), 'checkout_id' => $original->checkout_id, 'kind' => $kind, 'replaces_id' => $original->id, 'provider' => 'bkav',
+            'status' => 'requested', 'buyer_snapshot' => $original->buyer_snapshot, ...($kind === 'adjustment' ? ['adjust_net_vnd' => -1_000, 'adjust_vat_vnd' => -80] : [])]);
+        expect($listed())->toHaveCount(4);
+        DB::table('einvoices')->where('id', $withdrawn)->update(['status' => 'failed']);
+        expect($listed())->toHaveCount(3);
+    }
     $other = cbsOrder(cbsPaid(), site: 3, tenant: 2);
     cbsInvoice($other);
 
@@ -344,14 +366,17 @@ it('saves the details through a job, outside the page\'s transaction, and keeps 
     $owner = cbsOwner();
 
     $save = cbsPage($owner, function (Testable $page): string {
-        $page->set('form', CBS_COMPANY)->call('save')->assertHasNoErrors()->assertSee('Đang lưu…');
+        $page->set('form', CBS_COMPANY)->call('save')->assertHasNoErrors()->assertSee('Đang lưu…')
+            // the poll is an element of its own: put on one that stays, each save would add another beside it
+            ->assertSeeHtml('<span hidden wire:key="bl-save-poll" wire:poll.2s.keep-alive="answer"></span>');
+        expect(substr_count($page->html(), 'wire:poll'))->toBe(1);
         $save = $page->get('saving');
         // a second press while it is under way starts nothing, on this page or another
         $page->call('save')->assertSet('saving', $save)->call('answer')->assertSet('saving', $save);
 
         return $save;
     }, ['tab' => 'buyer']);
-    cbsPage($owner, fn (Testable $page) => $page->set('form', CBS_COMPANY)->call('save')->assertSet('saving', null)->assertSee('hãy thử lại sau ít phút'), ['tab' => 'buyer']);
+    cbsPage($owner, fn (Testable $page) => $page->set('form', CBS_COMPANY)->call('save')->assertSet('saving', null)->assertSee('hãy thử lại sau ít phút')->assertDispatched('bl-focus', id: 'bl-result'), ['tab' => 'buyer']);
 
     $jobs = Queue::pushed(SaveCustomerBuyer::class);
     expect($jobs)->toHaveCount(1);
@@ -377,10 +402,12 @@ it('tells how a save ended, with what was typed still in the form unless it was 
     $page = cbsPage(cbsOwner(), fn (Testable $page): Testable => $page->set('form', CBS_COMPANY)->call('save'), ['tab' => 'buyer']);
     app(BuyerSave::class)->end(Queue::pushed(SaveCustomerBuyer::class)->first(), $outcome);
     app(Tenancy::class)->enter(1, function () use ($page, $says, $kept): void {
-        $page->call('answer')->assertSet('saving', null)->assertSee($says)->assertSet('form.buyer_name', $kept ? 'Công ty TNHH An Vinh' : '');
+        $page->call('answer')->assertSet('saving', null)->assertSee($says)->assertSeeHtml('id="bl-result" tabindex="-1"')->assertDispatched('bl-focus', id: 'bl-result')->assertDontSeeHtml('wire:poll')->assertSet('form.buyer_name', $kept ? 'Công ty TNHH An Vinh' : '');
         // and it can be pressed again at once
         $page->set('form', CBS_COMPANY)->call('save')->assertNotSet('saving', null);
     });
+    // and is really queued, although the lock of the first job still stands
+    Queue::assertPushed(SaveCustomerBuyer::class, 2);
 })->with([
     'saved' => [BuyerSave::SAVED, 'Đã lưu thông tin xuất hóa đơn.', false],
     'failed' => [BuyerSave::FAILED, 'do lỗi từ phía chúng tôi', true],
@@ -388,6 +415,56 @@ it('tells how a save ended, with what was typed still in the form unless it was 
     'no answer from the gateway' => [BillingAccountRefused::GATEWAY_UNAVAILABLE, 'hãy thử lại sau ít phút', true],
     'a conflict at the gateway' => [BillingAccountRefused::GATEWAY_CONFLICT, 'liên hệ bộ phận hỗ trợ', true],
     'refused by the database' => [BillingAccountRefused::INVALID, 'có giá trị không hợp lệ', true],
+]);
+
+it('saves nothing for who stopped being the account owner, or lost the right, before the job ran', function (Closure $changed): void {
+    Queue::fake();
+    cbsSwitchOn();
+    $owner = cbsOwner();
+    $page = cbsPage($owner, fn (Testable $page): Testable => $page->set('form', CBS_COMPANY)->call('save'), ['tab' => 'buyer']);
+    $changed($owner);
+    $job = Queue::pushed(SaveCustomerBuyer::class)->sole();
+    app()->call([$job, 'handle']);
+
+    expect(DB::table('billing_accounts')->count())->toBe(0)
+        ->and(app(Tenancy::class)->enter(1, fn () => app(BuyerSave::class)->outcome($owner, $job->save)))->toBe(BuyerSave::NOT_ALLOWED);
+})->with([
+    'another owner' => [function (User $owner): void {
+        DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['owner_user_id' => blockLibraryUser(1, 'owner')->getKey()]);
+    }],
+    'the right taken away' => [function (User $owner): void {
+        app(Tenancy::class)->enter(1, fn () => $owner->fresh()?->syncRoles([]));
+        app(TeamContext::class)->forget();
+    }],
+]);
+
+it('says of a save whose answer is not kept any more only what the stored details tell', function (?array $stored, bool $later, ?string $says): void {
+    Queue::fake();
+    cbsSwitchOn();
+    $owner = cbsOwner();
+    $row = ['tenant_id' => 1, 'gateway' => 'self', 'gateway_client_ref' => 'ref-1', 'updated_at' => now()->subDay()];
+    if ($stored !== null && ! $later) {
+        DB::table('billing_accounts')->insert([...$row, ...$stored]);
+    }
+    $page = cbsPage($owner, fn (Testable $page): Testable => $page->set('form', CBS_COMPANY)->call('save'), ['tab' => 'buyer']);
+    if ($stored !== null && $later) {
+        DB::table('billing_accounts')->insert([...$row, ...$stored, 'updated_at' => now()->addSeconds(5)]);
+    }
+    $this->travel(BuyerSave::ANSWER_KEPT)->seconds();
+
+    app(Tenancy::class)->enter(1, function () use ($page, $stored, $says): void {
+        $page->call('answer')->assertSet('saving', null)->assertSet('saved', $says)
+            // what was typed stays only when it is certain that it was not saved
+            ->assertSet('form.buyer_name', $says === BuyerSave::FAILED ? CBS_COMPANY['buyer_name'] : $stored['buyer_name'])
+            ->assertDispatched('bl-focus', id: $says === null ? 'bl-buyer_name' : 'bl-result');
+        expect(str_contains($page->html(), 'data-bl-saved'))->toBe($says === BuyerSave::SAVED)
+            ->and(str_contains($page->html(), 'data-bl-not-saved'))->toBe($says === BuyerSave::FAILED);
+    });
+})->with([
+    'stored as typed' => [CBS_COMPANY, true, BuyerSave::SAVED],
+    'nothing stored' => [null, false, BuyerSave::FAILED],
+    'not changed since the press' => [[...CBS_COMPANY, 'buyer_name' => 'Tên cũ'], false, BuyerSave::FAILED],
+    'changed to something else since' => [[...CBS_COMPANY, 'buyer_name' => 'Tên khác'], true, null],
 ]);
 
 it('gives up a save never answered, and a job that comes later than that saves nothing', function (): void {
@@ -454,6 +531,7 @@ it('lets only the account owner change the details, outside a support session, w
 });
 
 it('is in the settings menu once there is something to pay, for who may read it', function (): void {
+    DB::connection('pgsql_admin')->table('site_modules')->insertOrIgnore(['site_id' => 1, 'module_key' => 'settings', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
     $owner = cbsOwner();
     $admin = blockLibraryUser(1, 'admin');
     $listed = fn (User $user): bool => app(Tenancy::class)->enter(1, function () use ($user): bool {
@@ -470,6 +548,25 @@ it('is in the settings menu once there is something to pay, for who may read it'
     DB::connection('pgsql_admin')->statement('truncate billing_checkouts cascade');
     cbsSwitchOn();
     expect($listed($owner))->toBeTrue()->and($listed($admin))->toBeFalse();
+
+    // «Cài đặt» leads there for who has no other section, exactly while it is listed
+    $payer = blockLibraryUser(1, 'accountant', ['billing.manage']);
+    $member = blockLibraryUser(1, 'editor');
+    $leads = function (User $user): array {
+        [$entry, $menu] = app(Tenancy::class)->enter(1, function () use ($user): array {
+            $this->actingAs($user->fresh());
+
+            return [SettingsMenu::entryUrlForMember(), collect(app(AdminNav::class)->items($user->fresh()))->firstWhere('key', 'settings')?->url];
+        });
+        expect($menu)->toBe($entry);
+
+        return [str_contains($entry, '/admin/settings/billing'), str_contains($entry, 'tab=security')];
+    };
+    expect($leads($payer))->toBe([true, false])->and($leads($member))->toBe([false, true])->and($leads($owner))->toBe([false, false]);
+    DB::connection('pgsql_admin')->table('platform_settings')->where('group_name', 'billing')->delete();
+    expect($leads($payer))->toBe([false, true]);
+    cbsOrder();
+    expect($leads($payer))->toBe([true, false]);
 
     // the console has no website, so none to pay for
     expect(app(PlatformAccess::class)->onPlatform(function (): array {
@@ -496,6 +593,67 @@ it('leads each page with one trail and lights the settings in the main menu', fu
     }
 });
 
+it('stops showing the account by itself once the money would not count, or staff confirmed it', function (): void {
+    TransferAccount::tidy('970436', '0123456789', 'CONG TY BAO SON')->save();
+    $owner = cbsOwner();
+    $code = cbsOrder();
+    app(Tenancy::class)->enter(1, function () use ($owner, $code): void {
+        $page = Livewire::actingAs($owner->fresh() ?? $owner)->test(BillingOrder::class, ['code' => $code])->assertSee('0123 4567 89')->assertSeeHtml('data-bl-ask');
+        DB::table('billing_checkouts')->where('code', $code)->update([...cbsPaid(), 'updated_at' => now()]);
+        $page->call('$refresh')->assertSeeHtml('data-bl-standing="paid"')->assertDontSee('0123 4567 89')->assertDontSeeHtml('data:image/svg+xml')->assertDontSeeHtml('data-bl-ask');
+    });
+});
+
+it('tells the same of renewals and plan changes in the list as on their pages, in as many queries for many as for one', function (): void {
+    TransferAccount::tidy('970436', '0123456789', 'CONG TY BAO SON')->save();
+    $owner = cbsOwner();
+    $end = CarbonImmutable::now()->addDays(20)->startOfSecond();
+    $plan = cbsPlan();
+    DB::table('subscriptions')->where('id', $plan)->update(['status' => 'active', 'current_period_start' => $end->subYear(), 'current_period_end' => $end]);
+    $from = DB::table('subscriptions')->where('id', $plan)->first(['item_id', 'price_id']);
+    // a subscription has one order of a kind waiting at a time; those over are written past the guards
+    $add = function (string $purpose, array $composition, array $with = []) use ($plan): string {
+        $code = Str::upper(Str::random(10));
+        DB::connection('pgsql_admin')->transaction(function ($admin) use ($purpose, $composition, $with, $plan, $code): void {
+            $admin->statement('set local session_replication_role = replica');
+            $admin->table('billing_checkouts')->insert(['ulid' => (string) Str::ulid(), 'code' => $code, 'tenant_id' => 1, 'site_id' => 1, 'subscription_id' => $plan, 'purpose' => $purpose, 'cycle' => 'yearly',
+                'net_vnd' => 100_000, 'vat_vnd' => 8_000, 'amount_vnd' => 108_000, 'pricing_version' => 1, 'status' => 'open', 'gateway' => 'self', 'expires_at' => now()->addDays(5),
+                'opened_xact' => DB::raw("'1'::xid8"), 'composition' => json_encode($composition), ...$with]);
+        });
+
+        return $code;
+    };
+    $renewal = fn (CarbonImmutable $at): array => ['renewal' => ['from' => $at->toIso8601String(), 'item' => $from?->item_id, 'cycle' => 'yearly', 'set' => null]];
+    $change = fn (?int $item): array => ['kind' => 'change', 'from' => ['item' => $item, 'price' => $from?->price_id, 'set' => null], 'period' => ['end' => $end->toIso8601String()]];
+    $over = ['status' => 'expired', 'created_at' => now()->subDays(9), 'expires_at' => now()->subDay()];
+
+    $orders = [
+        $add('renew', $renewal($end), $over) => 'late_open',
+        $add('renew', $renewal($end->subYear()), $over) => 'expired',
+        $add('upgrade', $change((int) $from?->item_id)) => 'waiting',
+        $add('addon', $change((int) $from?->item_id), $over) => 'expired',
+    ];
+    $rows = fn (): array => app(Tenancy::class)->enter(1, fn (): array => app(CustomerBilling::class)->orders($owner->fresh())['rows']);
+    $told = array_map(static fn (OrderStanding $s): string => $s->value, array_column($rows(), 'standing', 'code'));
+    ksort($told);
+    ksort($orders);
+    expect($told)->toBe($orders);
+    foreach ($orders as $code => $standing) {
+        expect(cbsShown($owner, (string) $code))->toContain('data-bl-standing="'.$standing.'"');
+    }
+
+    $few = countQueries($rows);
+    for ($i = 0; $i < 6; $i++) {
+        $add('renew', $renewal($end->subYears($i + 2)), $over);
+        $add('upgrade', $change(0), $over);
+    }
+    expect(countQueries($rows))->toBe($few);
+
+    // the next period paid already: neither its other renewal nor a change is asked for any more
+    $add('renew', $renewal($end), cbsPaid());
+    expect(array_filter($rows(), static fn (array $o): bool => $o['standing']->asksTransfer()))->toBe([]);
+});
+
 it('reads a list in as many queries for twenty orders as for one', function (): void {
     $owner = cbsOwner();
     cbsInvoice(cbsOrder(cbsPaid()));
@@ -507,3 +665,28 @@ it('reads a list in as many queries for twenty orders as for one', function (): 
     }
     expect([$count('orders'), $count('invoices')])->toBe($before)->and(max($before))->toBeLessThanOrEqual(30);
 });
+
+it('reads the third page of a list in as many queries as the second, every row shown again in one read', function (string $tab): void {
+    $owner = cbsOwner();
+    for ($i = 0; $i < 61; $i++) {
+        cbsInvoice(cbsOrder(cbsPaid()));
+    }
+    [$queries, $reads, $shown] = cbsPage($owner, function (Testable $page): array {
+        $queries = [];
+        $reads = [];
+        for ($n = 2; $n <= 3; $n++) {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $page->call('more')->assertSet('pages', $n);
+            $log = array_column(DB::getQueryLog(), 'query');
+            DB::disableQueryLog();
+            $queries[] = count($log);
+            $reads[] = count(array_filter($log, static fn (string $sql): bool => str_contains($sql, 'order by "c"."created_at" desc')));
+        }
+
+        return [$queries, $reads, substr_count($page->html(), 'data-bl-row="')];
+    }, ['tab' => $tab]);
+
+    // each row stands in the table and in the cards
+    expect($queries[1])->toBe($queries[0])->toBeLessThanOrEqual(30)->and($reads)->toBe([1, 1])->and($shown)->toBe(120);
+})->with([['orders'], ['invoices']]);

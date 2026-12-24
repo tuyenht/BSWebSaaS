@@ -66,7 +66,7 @@
                                         </thead>
                                         <tbody>
                                             @foreach ($orders['rows'] as $order)
-                                                @php $state = OrderText::state($order); @endphp
+                                                @php $state = OrderText::state($order['standing']); @endphp
                                                 <tr wire:key="bl-o-{{ $order['code'] }}" data-bl-row="{{ $loop->index }}">
                                                     <td><b class="font-mono font-semibold text-text-strong">{{ $order['code'] }}</b></td>
                                                     <td class="[overflow-wrap:anywhere]">{{ OrderText::subject($order) }}</td>
@@ -81,7 +81,7 @@
                                 </div>
                                 <ul class="m-0 flex list-none flex-col gap-3 p-0 @min-[48rem]:hidden">
                                     @foreach ($orders['rows'] as $order)
-                                        @php $state = OrderText::state($order); @endphp
+                                        @php $state = OrderText::state($order['standing']); @endphp
                                         <li class="{{ $mc }}" wire:key="bl-oc-{{ $order['code'] }}" data-bl-row="{{ $loop->index }}">
                                             <div class="flex flex-wrap items-start justify-between gap-2">
                                                 <b class="font-mono font-semibold text-text-strong">{{ $order['code'] }}</b>
@@ -160,9 +160,9 @@
                         @elseif ($buyer !== null)
                             @php $company = $form['buyer_kind'] === 'company'; $still = ! $mayEdit || $saving !== null; @endphp
                             @if ($saved === \App\Modules\Billing\Support\BuyerSave::SAVED)
-                                <x-bs-admin::alert color="info" icon="ri-check" role="status" data-bl-saved>{{ __('admin.bl.saved') }}</x-bs-admin::alert>
+                                <x-bs-admin::alert color="info" icon="ri-check" role="status" id="bl-result" tabindex="-1" data-bl-saved>{{ __('admin.bl.saved') }}</x-bs-admin::alert>
                             @elseif ($failure !== null)
-                                <x-bs-admin::alert color="danger" icon="ri-cloud-off" data-bl-not-saved>{{ $failure }}</x-bs-admin::alert>
+                                <x-bs-admin::alert color="danger" icon="ri-cloud-off" id="bl-result" tabindex="-1" data-bl-not-saved>{{ $failure }}</x-bs-admin::alert>
                             @elseif ($buyer['none'] && $mayEdit && $saving === null)
                                 <x-bs-admin::alert color="info" icon="ri-information" role="status">{{ __('admin.bl.buyer_first') }}</x-bs-admin::alert>
                             @endif
@@ -198,7 +198,9 @@
                                     @endforeach
                                 </div>
                                 @if ($mayEdit)
-                                    <div class="flex flex-wrap items-center justify-end gap-2" @if ($saving !== null) wire:poll.2s="answer" @endif>
+                                    <div class="flex flex-wrap items-center justify-end gap-2">
+                                        {{-- its own element, new for each save: a poll put back on one that stayed runs beside the old one. In a background tab too: it ends by itself --}}
+                                        @if ($saving !== null) <span hidden wire:key="bl-save-poll" wire:poll.2s.keep-alive="answer"></span> @endif
                                         <x-bs-admin::sr-live>{{ $saving !== null ? __('admin.bl.saving') : '' }}</x-bs-admin::sr-live>
                                         <x-bs-admin::button type="submit" color="primary" :disabled="$saving !== null" wire:loading.attr="disabled" wire:target="save">
                                             @if ($saving !== null)

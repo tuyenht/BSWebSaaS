@@ -12283,6 +12283,7 @@
     "admin.bl.paid": "Paid.",
     "admin.bl.overpaid": "Paid, :amount too much.",
     "admin.bl.overpaid_text": "The plan is applied; the excess will be returned to you.",
+    "admin.bl.overpaid_text_service": "Your payment is recorded; the excess will be returned to you.",
     "admin.bl.over_expired": "The order has expired.",
     "admin.bl.over_cancelled": "The order was cancelled.",
     "admin.bl.over_text": "Do not transfer money for this order any more.",

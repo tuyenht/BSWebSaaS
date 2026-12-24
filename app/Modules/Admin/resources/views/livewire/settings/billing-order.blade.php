@@ -13,6 +13,21 @@
         @else
             @php $due = OrderText::day($order['expires_at']); @endphp
             <div class="@container flex min-w-0 flex-col gap-4" data-bl-standing="{{ $standing }}">
+                {{-- Where to send money is on the screen: ask again every 30 s, and on coming back to the tab when it
+                     is that long ago (a phone goes to the bank's app and back). Never while the tab is hidden. --}}
+                @if ($pays)
+                    <span hidden wire:key="bl-order-ask" data-bl-ask
+                          x-data="{
+                              asked: Date.now(), timer: null,
+                              init() { this.timer = setInterval(() => this.ask(), 5000) },
+                              destroy() { clearInterval(this.timer) },
+                              ask() {
+                                  if (document.hidden || ! navigator.onLine || Date.now() - this.asked < 30000) { return }
+                                  this.asked = Date.now();
+                                  this.$wire.$refresh();
+                              },
+                          }" x-on:visibilitychange.document="ask()" x-on:online.window="ask()"></span>
+                @endif
                 <div class="flex flex-wrap items-start justify-between gap-3">
                     <div class="min-w-0">
                         <h2 class="m-0 flex flex-wrap items-center gap-2 text-[calc(1.25rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong">
@@ -42,7 +57,7 @@
                                 <x-bs-admin::alert color="info" icon="ri-checkbox-circle" role="status"><b>{{ __('admin.bl.paid') }}</b> {{ __('billing.mail.paid_received', ['amount' => OrderText::vnd($order['received_vnd'] ?? $order['amount_vnd']), 'code' => $order['code']]) }}</x-bs-admin::alert>
                                 @break
                             @case ('overpaid')
-                                <x-bs-admin::alert color="info" icon="ri-coins" role="status"><b>{{ __('admin.bl.overpaid', ['amount' => OrderText::vnd($order['overpaid_vnd'])]) }}</b> {{ __('admin.bl.overpaid_text') }}</x-bs-admin::alert>
+                                <x-bs-admin::alert color="info" icon="ri-coins" role="status"><b>{{ __('admin.bl.overpaid', ['amount' => OrderText::vnd($order['overpaid_vnd'])]) }}</b> {{ __($order['purpose'] === 'service' ? 'admin.bl.overpaid_text_service' : 'admin.bl.overpaid_text') }}</x-bs-admin::alert>
                                 @break
                             @case ('expired')
                             @case ('cancelled')

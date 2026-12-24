@@ -12283,6 +12283,7 @@
     "admin.bl.paid": "已付款。",
     "admin.bl.overpaid": "已付款，多转了 :amount。",
     "admin.bl.overpaid_text": "套餐已生效；多付部分将退还给您。",
+    "admin.bl.overpaid_text_service": "款项已确认；多付部分将退还给您。",
     "admin.bl.over_expired": "订单已过期。",
     "admin.bl.over_cancelled": "订单已取消。",
     "admin.bl.over_text": "请勿再为此订单转账。",

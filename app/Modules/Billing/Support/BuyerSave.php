@@ -29,7 +29,7 @@ use Throwable;
  *  - The fields are checked in the request, so an error is told at once; the support session is refused there
  *    too, as the job has none to read. The job asks everything else again.
  *  - One save per customer at a time: a press while another is under way is refused, never dropped in silence.
- *  - How a save ended is one word in the cache, kept a few minutes under the website, the member and the save:
+ *  - How a save ended is one word in the cache, kept ANSWER_KEPT seconds under the website, the member and the save:
  *    no other member, and no other website, can ask for it, and it never holds what was typed.
  *  - A job may start only within START_WITHIN seconds of the press and runs TIMEOUT seconds at most, so once
  *    ANSWER_WITHIN seconds went by with no answer nothing is saved any more: the page may say so.
@@ -47,7 +47,8 @@ final readonly class BuyerSave
 
     public const int ANSWER_WITHIN = self::START_WITHIN + SaveCustomerBuyer::TIMEOUT + 10;
 
-    private const int KEPT_SECONDS = 600;
+    /** Seconds an answer is kept: asked for later than that after the press, no answer says nothing of how the save ended. */
+    public const int ANSWER_KEPT = 600;
 
     public function __construct(private SupportSession $support, private BillingAccess $staff) {}
 
@@ -115,7 +116,7 @@ final readonly class BuyerSave
     /** Told by the job: how it ended. */
     public function end(SaveCustomerBuyer $job, string $outcome): void
     {
-        Cache::put(self::outcomeKey($job->site, $job->userId, $job->save), $outcome, self::KEPT_SECONDS);
+        Cache::put(self::outcomeKey($job->site, $job->userId, $job->save), $outcome, self::ANSWER_KEPT);
         $this->release($job->customer, $job->save);
     }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Billing;
 
+use App\Modules\Billing\Support\OrderStanding;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteTime;
 use Carbon\CarbonImmutable;
@@ -49,32 +50,33 @@ final class OrderText
     }
 
     /**
-     * Where an order stands in the list: open only while its time to pay runs.
+     * The chip of an order, in the list and on its own page: open while the customer is asked for a transfer.
      *
-     * @param  array{status: string, expires_at: CarbonImmutable}  $order
      * @return 'open'|'paid'|'expired'|'cancelled'
      */
-    public static function state(array $order): string
+    public static function state(OrderStanding $standing): string
     {
         return match (true) {
-            $order['status'] === 'paid' => 'paid',
-            $order['status'] === 'cancelled' => 'cancelled',
-            $order['status'] === 'open' && $order['expires_at']->isFuture() => 'open',
+            $standing->asksTransfer() => 'open',
+            $standing === OrderStanding::Paid, $standing === OrderStanding::Overpaid => 'paid',
+            $standing === OrderStanding::Cancelled => 'cancelled',
             default => 'expired',
         };
     }
 
     /**
-     * The date that goes with that state; null for a cancelled order whose day is not kept.
+     * The date that goes with that state; null for a cancelled order whose day is not kept, and for one that ended
+     * before its time to pay did.
      *
-     * @param  array{status: string, expires_at: CarbonImmutable, paid_at: CarbonImmutable|null, cancelled_at: CarbonImmutable|null}  $order
+     * @param  array{standing: OrderStanding, expires_at: CarbonImmutable, paid_at: CarbonImmutable|null, cancelled_at: CarbonImmutable|null}  $order
      */
     public static function date(array $order): ?string
     {
-        $state = self::state($order);
+        $state = self::state($order['standing']);
         $at = match ($state) {
             'paid' => $order['paid_at'],
             'cancelled' => $order['cancelled_at'],
+            'expired' => $order['expires_at']->isPast() ? $order['expires_at'] : null,
             default => $order['expires_at'],
         };
 

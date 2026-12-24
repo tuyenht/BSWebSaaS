@@ -72,6 +72,22 @@ final readonly class ApplyPaidCheckout
     /** Why the website's plan changed when a plan change is paid, in the customer's history. */
     public const string CHANGE_REASON = 'Khách nâng gói website';
 
+    /**
+     * The SQL condition that plan change checkout `c` would be applied to subscription `s` now, its money received
+     * at the one value bound (changeStillFits() says it in words).
+     */
+    private const string CHANGE_FITS = <<<'SQL'
+        c.purpose in ('upgrade', 'addon') and c.composition->>'kind' = 'change'
+        and s.status = 'active' and s.cycle = c.cycle
+        and s.item_id = (c.composition->'from'->>'item')::bigint
+        and s.price_id is not distinct from (c.composition->'from'->>'price')::bigint
+        and s.current_period_end = (c.composition->'period'->>'end')::timestamptz
+        and s.current_period_end > now()
+        and ?::timestamptz <= c.expires_at
+        and (c.composition->'from'->>'set')::bigint is not distinct from
+            (select st.id from subscription_item_sets st where st.subscription_id = s.id and st.state = 'current')
+        SQL;
+
     public function __construct(
         private SetSitePlan $plans,
         private SiteComposition $composition,
@@ -158,19 +174,30 @@ final readonly class ApplyPaidCheckout
      */
     public static function changeStillFits(int $checkoutId, int $subscriptionId, DateTimeInterface $receivedAt): bool
     {
-        return DB::selectOne(<<<'SQL'
+        return DB::selectOne(sprintf(<<<'SQL'
             select 1 as fits
             from subscriptions s join billing_checkouts c on c.subscription_id = s.id
-            where s.id = ? and c.id = ? and c.purpose in ('upgrade', 'addon') and c.composition->>'kind' = 'change'
-                and s.status = 'active' and s.cycle = c.cycle
-                and s.item_id = (c.composition->'from'->>'item')::bigint
-                and s.price_id is not distinct from (c.composition->'from'->>'price')::bigint
-                and s.current_period_end = (c.composition->'period'->>'end')::timestamptz
-                and s.current_period_end > now()
-                and ?::timestamptz <= c.expires_at
-                and (c.composition->'from'->>'set')::bigint is not distinct from
-                    (select st.id from subscription_item_sets st where st.subscription_id = s.id and st.state = 'current')
-            SQL, [$subscriptionId, $checkoutId, ConfirmPayment::sql($receivedAt)]) instanceof stdClass;
+            where s.id = ? and c.id = ? and %s
+            SQL, self::CHANGE_FITS), [$subscriptionId, $checkoutId, ConfirmPayment::sql($receivedAt)]) instanceof stdClass;
+    }
+
+    /**
+     * Those of the plan change checkouts $checkoutIds that changeStillFits() at $receivedAt, in one query and
+     * without locks: what a page tells of many orders.
+     *
+     * @param  list<int>  $checkoutIds
+     * @return list<int>
+     */
+    public static function changesStillFitting(array $checkoutIds, DateTimeInterface $receivedAt): array
+    {
+        if ($checkoutIds === []) {
+            return [];
+        }
+
+        return array_map(Cast::int(...), array_column(DB::select(sprintf(
+            'select c.id from subscriptions s join billing_checkouts c on c.subscription_id = s.id where c.id in (%s) and %s',
+            implode(',', array_fill(0, count($checkoutIds), '?')), self::CHANGE_FITS,
+        ), [...$checkoutIds, ConfirmPayment::sql($receivedAt)]), 'id'));
     }
 
     /**

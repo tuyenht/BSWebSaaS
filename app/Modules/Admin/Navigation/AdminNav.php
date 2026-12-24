@@ -401,7 +401,8 @@ final class AdminNav
         // Settings → one item, as on the design board: the sections are listed by the settings
         // frame itself (SettingsMenu). Shown if the site carries the settings module (corporate
         // always does). Security is every-member, so a plain member's «Cài đặt» opens their own
-        // «Bảo mật»; a holder of settings.manage lands on the first section (the list on phones).
+        // «Bảo mật»; a holder of settings.manage lands on the first section (the list on phones), and one
+        // who may only pay for the website on «Thanh toán & hóa đơn».
         if (in_array('settings', $entitled, true)) {
             $items[] = new NavItem(
                 key: 'settings',

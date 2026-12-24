@@ -7,6 +7,7 @@ namespace App\Modules\Billing\Support;
 use App\Modules\Billing\Exceptions\CheckoutRefused;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use stdClass;
 
@@ -34,13 +35,39 @@ final class RenewalCheckouts
             where st.subscription_id = s.id and st.state = case when s.next_item_id is null then 'current' else 'next' end)
         SQL;
 
+    /** The SQL condition that renewal checkout `c` may be paid now for subscription `s` (stillFits() says it in words). */
+    private const string PAYABLE = "s.kind = 'plan' and s.status in ('active', 'past_due') and not s.cancel_at_period_end and ".self::FITS.<<<'SQL'
+
+        and not exists (
+            select 1 from billing_checkouts o
+            where o.subscription_id = s.id and o.purpose = 'renew' and o.status = 'paid' and o.id <> c.id
+                and (o.composition->'renewal'->>'from')::timestamptz = s.current_period_end)
+        SQL;
+
     /** Whether subscription $subscriptionId's next period (from its current_period_end) is paid already. */
     public static function nextPaid(int $subscriptionId): bool
     {
+        return self::paidForNext([$subscriptionId])->exists();
+    }
+
+    /**
+     * Those of $subscriptionIds whose next period is paid already (nextPaid()), in one query.
+     *
+     * @param  list<int>  $subscriptionIds
+     * @return list<int>
+     */
+    public static function nextPaidAmong(array $subscriptionIds): array
+    {
+        return $subscriptionIds === [] ? []
+            : array_values(array_map(Cast::int(...), self::paidForNext($subscriptionIds)->distinct()->pluck('c.subscription_id')->all()));
+    }
+
+    /** @param  list<int>  $subscriptionIds */
+    private static function paidForNext(array $subscriptionIds): Builder
+    {
         return DB::table('billing_checkouts as c')->join('subscriptions as s', 's.id', '=', 'c.subscription_id')
-            ->where('c.subscription_id', $subscriptionId)->where('c.purpose', 'renew')->where('c.status', 'paid')
-            ->whereRaw("(c.composition->'renewal'->>'from')::timestamptz = s.current_period_end")
-            ->exists();
+            ->whereIn('c.subscription_id', $subscriptionIds)->where('c.purpose', 'renew')->where('c.status', 'paid')
+            ->whereRaw("(c.composition->'renewal'->>'from')::timestamptz = s.current_period_end");
     }
 
     /**
@@ -55,12 +82,27 @@ final class RenewalCheckouts
         return DB::selectOne(sprintf(<<<'SQL'
             select 1 as fits
             from subscriptions s join billing_checkouts c on c.id = ?
-            where s.id = ? and s.kind = 'plan' and s.status in ('active', 'past_due') and not s.cancel_at_period_end and %s
-                and not exists (
-                    select 1 from billing_checkouts o
-                    where o.subscription_id = s.id and o.purpose = 'renew' and o.status = 'paid' and o.id <> c.id
-                        and (o.composition->'renewal'->>'from')::timestamptz = s.current_period_end)
-            SQL, self::FITS), [$checkoutId, $subscriptionId]) instanceof stdClass;
+            where s.id = ? and %s
+            SQL, self::PAYABLE), [$checkoutId, $subscriptionId]) instanceof stdClass;
+    }
+
+    /**
+     * Those of the renewal checkouts $checkoutIds that stillFits(), in one query and without locks: what a page
+     * tells of many orders.
+     *
+     * @param  list<int>  $checkoutIds
+     * @return list<int>
+     */
+    public static function stillFitting(array $checkoutIds): array
+    {
+        if ($checkoutIds === []) {
+            return [];
+        }
+
+        return array_map(Cast::int(...), array_column(DB::select(sprintf(
+            'select c.id from subscriptions s join billing_checkouts c on c.subscription_id = s.id where c.id in (%s) and %s',
+            implode(',', array_fill(0, count($checkoutIds), '?')), self::PAYABLE,
+        ), $checkoutIds), 'id'));
     }
 
     /**

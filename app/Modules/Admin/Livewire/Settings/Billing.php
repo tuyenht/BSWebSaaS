@@ -31,12 +31,16 @@ use Throwable;
  * for them, and every action asks the right again. Of an order the browser gets its code, never an id.
  *
  * Saving the invoice details is queued (BuyerSave): the page asks how it ended until it is told, or until
- * nothing can be saved any more. What was typed stays in the form unless it was saved.
+ * nothing can be saved any more; an answer asked for too late to be kept is read from the stored details. What
+ * was typed stays in the form unless it was saved.
  */
 #[Layout('admin::layouts.app')]
 final class Billing extends Component
 {
     public const array TABS = ['orders', 'buyer', 'invoices'];
+
+    /** Every row shown is read again in one query, which gives so many rows at the most. */
+    private const int MAX_PAGES = CustomerBilling::MAX_PAGE / CustomerBilling::PAGE;
 
     #[Url]
     public string $tab = 'orders';
@@ -103,7 +107,7 @@ final class Billing extends Component
     public function more(): void
     {
         $this->allowed();
-        $this->pages++;
+        $this->pages = min($this->pages + 1, self::MAX_PAGES);
         $this->dispatch('bl-more', row: ($this->pages - 1) * CustomerBilling::PAGE);
     }
 
@@ -125,24 +129,35 @@ final class Billing extends Component
             $this->dispatch('bl-focus', id: 'bl-'.array_key_first($e->validator->errors()->messages()));
         } catch (BillingAccountRefused $e) {
             $this->saved = $e->reason;
+            $this->dispatch('bl-focus', id: 'bl-result');
         }
     }
 
-    /** Asked while a save is under way: how it ended, or, past the last moment it could have, that it did not. */
+    /**
+     * Asked while a save is under way: how it ended, or, past the last moment it could have, that it did not. Once
+     * the answer would not be kept any more, that is read from the stored details, and nothing is said when they do
+     * not tell it.
+     */
     public function answer(BuyerSave $saves): void
     {
         $user = $this->allowed();
         if ($this->saving === null) {
             return;
         }
-        $outcome = $saves->outcome($user, $this->saving)
-            ?? (now()->getTimestamp() > $this->savingSince + BuyerSave::ANSWER_WITHIN ? BuyerSave::FAILED : null);
+        $outcome = $saves->outcome($user, $this->saving);
         if ($outcome === null) {
-            return;
+            $waited = now()->getTimestamp() - $this->savingSince;
+            if ($waited <= BuyerSave::ANSWER_WITHIN) {
+                return;
+            }
+            $outcome = $waited < BuyerSave::ANSWER_KEPT ? BuyerSave::FAILED : $this->traced($user);
         }
         $this->saving = null;
         $this->saved = $outcome;
-        $this->filled = $this->filled && $outcome !== BuyerSave::SAVED;
+        // what was typed stays only when it was not saved; else the form takes the stored details again
+        $this->filled = $this->filled && $outcome !== null && $outcome !== BuyerSave::SAVED;
+        // the button was off meanwhile: the keyboard goes on from the result, or from the form when none is told
+        $this->dispatch('bl-focus', id: $outcome === null ? 'bl-buyer_name' : 'bl-result');
     }
 
     public function render(CustomerBilling $billing, BuyerSave $saves): View
@@ -153,8 +168,8 @@ final class Billing extends Component
         if ($open) {
             $data = [...$data, ...match ($this->tab) {
                 'buyer' => $this->buyerTab($billing, $saves, $user),
-                'invoices' => ['invoices' => self::block(fn (): array => $this->pagesOf(static fn (?string $after): array => $billing->invoiceList($user, $after)))],
-                default => ['orders' => self::block(fn (): array => $this->pagesOf(static fn (?string $after): array => $billing->orders($user, $after)))],
+                'invoices' => ['invoices' => self::block(fn (): array => $this->shown($billing->invoiceList($user, limit: $this->rows())))],
+                default => ['orders' => self::block(fn (): array => $this->shown($billing->orders($user, limit: $this->rows())))],
             }];
         }
         $view = view('admin::livewire.settings.billing', $data);
@@ -205,27 +220,51 @@ final class Billing extends Component
     }
 
     /**
-     * The pages shown of one list, read one after the other by its cursor.
+     * What the stored details tell of a save whose answer is not kept any more: saved when they are those typed,
+     * not saved when nobody changed them since the press; null when they became something else meanwhile.
+     */
+    private function traced(User $user): ?string
+    {
+        $stored = app(CustomerBilling::class)->buyer($user);
+
+        return match (true) {
+            $stored === null => BuyerSave::FAILED,
+            $this->typedAs($stored) => BuyerSave::SAVED,
+            $stored['updated_at']->getTimestamp() < $this->savingSince => BuyerSave::FAILED,
+            default => null,
+        };
+    }
+
+    /** @param  array{buyer_kind: string, buyer_name: string, tax_code: string|null, address: string|null, invoice_email: string}  $stored */
+    private function typedAs(array $stored): bool
+    {
+        try {
+            $typed = SaveBillingAccount::buyer(str_repeat('0', 26), $this->input());
+        } catch (ValidationException) {
+            return false;
+        }
+
+        return [$typed->buyerKind->value, $typed->buyerName, $typed->taxCode, $typed->address, $typed->invoiceEmail]
+            === [$stored['buyer_kind'], $stored['buyer_name'], $stored['tax_code'], $stored['address'], $stored['invoice_email']];
+    }
+
+    /** How many rows the open list shows. */
+    private function rows(): int
+    {
+        return $this->pages * CustomerBilling::PAGE;
+    }
+
+    /**
+     * The rows shown of the open list, and whether «Xem thêm» has more to show.
      *
      * @template T of array<string, mixed>
      *
-     * @param  Closure(string|null): array{rows: list<T>, next: string|null}  $read
+     * @param  array{rows: list<T>, next: string|null}  $read
      * @return array{rows: list<T>, more: bool}
      */
-    private function pagesOf(Closure $read): array
+    private function shown(array $read): array
     {
-        $rows = [];
-        $after = null;
-        for ($page = 0; $page < $this->pages; $page++) {
-            $got = $read($after);
-            $rows = [...$rows, ...$got['rows']];
-            $after = $got['next'];
-            if ($after === null) {
-                break;
-            }
-        }
-
-        return ['rows' => $rows, 'more' => $after !== null];
+        return ['rows' => $read['rows'], 'more' => $read['next'] !== null && $this->pages < self::MAX_PAGES];
     }
 
     /**
