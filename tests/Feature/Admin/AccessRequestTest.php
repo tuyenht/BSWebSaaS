@@ -101,7 +101,7 @@ it('tells the member managers above the requester, and nobody else', function ()
 
     $notice = app(Tenancy::class)->enter(1, fn () => SiteNotification::query()->where('user_id', $admin->id)->sole());
     expect($notice->data)->toEqual([
-        'actor' => $member->name, 'requester' => $member->ulid, 'screen' => __('admin.settings'), 'permission' => 'settings.manage',
+        'actor' => $member->name, 'requester' => $member->ulid, 'screen_route' => 'admin.settings.general', 'permission' => 'settings.manage',
     ])
         ->and($notice->summary())->toBe(__('notifications.member.access_requested', ['actor' => $member->name, 'screen' => __('admin.settings')]))
         ->and(app(Tenancy::class)->enter(1, fn () => NotificationLink::for($notice)))
@@ -229,7 +229,7 @@ it('gives the request back when nobody could be told', function (): void {
     $member = askMember('media-only', 10, ['media.view']);
     $requests = app(AccessRequests::class);
 
-    $asked = app(Tenancy::class)->enter(1, fn (): string => $requests->ask($member, 'admin.settings.general', 'settings.manage', 'Cài đặt'));
+    $asked = app(Tenancy::class)->enter(1, fn (): string => $requests->ask($member, 'admin.settings.general', 'settings.manage'));
 
     expect($asked)->toBe('ready')
         ->and(app(Tenancy::class)->enter(1, fn (): string => $requests->state($member, 'admin.settings.general')))->toBe('ready')
@@ -276,7 +276,7 @@ it('asks for entries.view on this website from the content list\'s card, then re
 
     $notice = app(Tenancy::class)->enter(1, fn () => SiteNotification::query()->where('user_id', $admin->id)->sole());
     expect($notice->data)->toEqual([
-        'actor' => $member->name, 'requester' => $member->ulid, 'screen' => __('errors.screen.content'), 'permission' => 'entries.view',
+        'actor' => $member->name, 'requester' => $member->ulid, 'screen_route' => 'admin.entries.index', 'permission' => 'entries.view',
     ])->and(askNotices($otherSite, 2))->toBe([]);
 
     $html = $this->actingAs($member)->get('http://a.test/admin/content')->assertOk()->getContent();

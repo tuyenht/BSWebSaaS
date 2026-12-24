@@ -24,8 +24,8 @@ use Throwable;
 
 /**
  * Give each slide of every «Băng chuyển ảnh» (hero_slider) block saved with one pair of buttons for the
- * whole band its own copy of them, and drop the band's (SlideButtons::move): the page shows the same
- * buttons, and from then on each slide's buttons are its own. Covers every place a block list is kept:
+ * whole band its own copy of them, and drop the band's (SlideButtons::move). The page draws only a
+ * slide's own buttons, so a row not moved yet shows none of the band's until this has run. Covers every place a block list is kept:
  * page and post bodies (entry_translations.body), pending changes (each language's body in
  * entry_drafts.content), reusable blocks (content_block_translations.body), the saved versions of a
  * page or post (the body in entry_revisions.snapshot, so a version put back brings no band buttons),
@@ -47,7 +47,8 @@ use Throwable;
  *   cannot deadlock with an editor.
  *
  * A move is not an edit: updated_at (and who saved a setting last) is left as it was and no model event
- * runs (what the page shows does not change); a body still goes through its sanitizing cast. A
+ * runs, so no cached page is purged: after moving rows that are on the website, purge the cache for the
+ * buttons to appear. A body still goes through its sanitizing cast. A
  * category's `meta` is written at its `layout_blocks` key alone, as SetCategoryLayoutBlocks writes it,
  * so its other keys stay exactly as stored. Running it again moves 0.
  *
