@@ -11760,7 +11760,7 @@
     "signup.code_mail.intro": "Mã xác minh email để tạo tài khoản của bạn:",
     "signup.code_mail.expiry": "Mã hết hạn sau :minutes phút. Không đưa mã này cho ai, kể cả người tự nhận là nhân viên :brand.",
     "signup.code_mail.not_you": "Bạn không đăng ký? Bỏ qua thư này, sẽ không có tài khoản nào được tạo.",
-    "signup.handoff.invalid": "Liên kết vào trang quản trị này không còn dùng được. Hãy đăng nhập bằng email và mật khẩu bạn vừa tạo.",
+    "signup.handoff.invalid": "Liên kết vào trang quản trị này không còn dùng được. Hãy đăng nhập bằng cách bạn vừa đăng ký.",
     "signup.ready_mail.subject": "Website của bạn trên :brand đã sẵn sàng",
     "signup.ready_mail.ready": "Website «:site» đã sẵn sàng. Xem thử tại :host.",
     "signup.ready_mail.ready_plain": "Website của bạn đã sẵn sàng. Xem thử tại :host.",

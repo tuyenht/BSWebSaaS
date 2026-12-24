@@ -254,7 +254,7 @@ final readonly class SignupWebsiteController
      * «Mở trang quản trị»: sends the browser to its new website with a one-time sign-in link (a GET on the
      * website's host, which the link leaves at once), bound to this browser. Refused unless the website is
      * ready and is the customer's, the account is the session's own and may be handed off, and it was
-     * made less than SignupHandoff::ISSUE_MINUTES ago (later, the customer signs in with their password).
+     * made less than SignupHandoff::ISSUE_MINUTES ago (later, the customer signs in the way they signed up).
      */
     public function handoff(Request $request): RedirectResponse
     {

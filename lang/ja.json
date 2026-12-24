@@ -11760,7 +11760,7 @@
     "signup.code_mail.intro": "メールアドレスを確認してアカウントを作成するためのコードです：",
     "signup.code_mail.expiry": "このコードは :minutes 分後に無効になります。:brand のスタッフを名乗る人も含め、誰にも教えないでください。",
     "signup.code_mail.not_you": "登録していない場合は、このメールを無視してください。アカウントは作成されません。",
-    "signup.handoff.invalid": "この管理画面へのリンクはもう使えません。作成したメールアドレスとパスワードでログインしてください。",
+    "signup.handoff.invalid": "この管理画面へのリンクはもう使えません。先ほど登録したときと同じ方法でログインしてください。",
     "signup.ready_mail.subject": ":brand のウェブサイトの準備ができました",
     "signup.ready_mail.ready": "ウェブサイト「:site」の準備ができました。:host でご確認ください。",
     "signup.ready_mail.ready_plain": "ウェブサイトの準備ができました。:host でご確認ください。",

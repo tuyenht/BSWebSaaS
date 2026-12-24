@@ -50,9 +50,11 @@ use Throwable;
  * way), so the form tells nobody whether an address has an account. Only whoever proves the code —
  * the owner of the mailbox — learns it, at step 2.
  *
- * Every step that mails a code (step 1, «Gửi lại mã» and «Gửi mã tới email mới») passes the bot check
- * first, failing closed (SignupTurnstile), and is counted per network address (PendingSignups); every
- * form post is also throttled per network address (ThrottleSignupPosts) before any of that runs.
+ * Every step here that mails a code (step 1, «Gửi lại mã» and «Gửi mã tới email mới») passes the bot check
+ * first, failing closed (SignupTurnstile); Google's card mails its first code without one
+ * (GoogleSignupController says why). Each code, the card's included, is counted per network address
+ * (PendingSignups), and every form post is throttled per network address (ThrottleSignupPosts) before any
+ * of that runs.
  *
  * Pressing «Tiếp tục» twice, or going Back and sending the form again, within the resend wait goes on
  * with the sign-up whose code was mailed (the first form's details are kept, and step 2 says so),

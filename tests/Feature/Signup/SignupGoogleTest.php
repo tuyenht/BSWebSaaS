@@ -2,7 +2,11 @@
 
 declare(strict_types=1);
 
+use App\Modules\Admin\Livewire\ForgotPassword;
+use App\Modules\Admin\Livewire\ResetPassword;
+use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
 use App\Modules\Admin\Support\OAuthNonces;
+use App\Modules\Admin\Support\OAuthRoundTrip;
 use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SocialSignup;
@@ -19,19 +23,25 @@ use App\Modules\Signup\Http\Controllers\SignupWebsiteController;
 use App\Modules\Signup\Notifications\SignupCodeNotification;
 use App\Modules\Signup\Support\GoogleCards;
 use App\Modules\Signup\Support\PendingSignups;
+use App\Modules\Tenancy\Context\SiteResolver;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\Domain;
 use App\Modules\Tenancy\Support\SignupHost;
 use App\Modules\Theme\Chrome\StorefrontCsp;
 use Carbon\CarbonImmutable;
+use Illuminate\Cache\Events\KeyWritten;
 use Illuminate\Contracts\Session\Session;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Testing\TestResponse;
+use Livewire\Livewire;
 
 /*
  * «Tiếp tục với Google» on the sign-up host: out through the one canonical callback with the platform's
@@ -154,6 +164,51 @@ function sgWebsite(): TestResponse
     return sgSend('POST', '/dang-ky/website', ['name' => 'Cơ khí Tân Phát', 'slug' => 'tanphat', 'type' => 'corporate']);
 }
 
+/** The code mailed to $email last. */
+function sgCode(string $email): string
+{
+    $code = null;
+    Notification::assertSentOnDemand(SignupCodeNotification::class, function (SignupCodeNotification $mail, array $channels, object $notifiable) use (&$code, $email): bool {
+        if (($notifiable->routes['mail'] ?? null) === $email) {
+            $code = (fn (): string => $this->code)->call($mail);
+        }
+
+        return true;
+    });
+
+    return (string) $code;
+}
+
+/** What a step 2 form carries: the sign-up it was drawn for. */
+function sgKey(): array
+{
+    return [SignupController::FORM_KEY => SignupController::formKey((string) sgAt(SignupController::TOKEN))];
+}
+
+/** The account and its website made with Google (step 4 done): the website's id. */
+function sgMadeWebsite(): int
+{
+    sgReturn();
+    sgSend('POST', '/dang-ky/google/hoan-tat', SG_CARD);
+    sgWebsite();
+    spRun(spJob((string) sgAt(SignupWebsiteController::MADE.'.customer')));
+
+    return Domain::query()->where('hostname', 'tanphat.platform.test')->sole()->site_id;
+}
+
+/** «Đăng nhập bằng Google» on the new website, there and back, in a browser signed in nowhere. */
+function sgSignIn(): TestResponse
+{
+    auth()->forgetGuards();
+    $start = sgSend('GET', 'https://tanphat.platform.test/admin/oauth/google/start?purpose=login');
+    parse_str((string) parse_url((string) $start->headers->get('Location'), PHP_URL_QUERY), $query);
+    $GLOBALS['sgJar'][OAuthNonces::name()] = (string) $start->getCookie(OAuthNonces::name())?->getValue();
+    $back = sgCallback((string) ($query['state'] ?? ''));
+    expect($back)->toStartWith('https://tanphat.platform.test/admin/oauth/finish?token=');
+
+    return sgSend('GET', $back);
+}
+
 // ── the button ──
 
 it('offers Google on step 1 only while the platform has its Google app ready, and widens form-action for that page alone', function (): void {
@@ -233,6 +288,28 @@ it('gives the session a new id when Google comes back, and the old one holds not
     expect(sgAt(GoogleCards::KEY))->toBeNull();
 });
 
+it('leaves no card in a session that held one when Google comes back again', function (): void {
+    sgReturn();
+    $before = $GLOBALS['sgJar'][SignupHost::SESSION_COOKIE];
+    expect(sgAt(GoogleCards::KEY))->toBeString();
+    sgReturn(['sub' => 'g-200', 'email' => 'binh.tran@gmail.com']);
+    $GLOBALS['sgJar'][SignupHost::SESSION_COOKIE] = $before;
+    expect(sgAt(GoogleCards::KEY))->toBeNull();
+});
+
+it('gives way to the Google account that came back last, over a sign-up at step 2 or 3', function (array $first, string $held): void {
+    sgReturn($first);
+    sgSend('POST', '/dang-ky/google/hoan-tat', SG_CARD);
+    expect(sgAt($held))->toBeString();
+
+    expect(sgText(sgReturn(['sub' => 'g-200', 'email' => 'binh.tran@gmail.com'])))->toContain(__('signup.page.google.title'), 'binh.tran@gmail.com')
+        ->and(sgAt(SignupController::TOKEN))->toBeNull()
+        ->and(sgAt(SignupController::VERIFIED))->toBeNull();
+})->with([
+    'waiting for its code' => [['email' => 'an@cokhitanphat.vn'], SignupController::TOKEN],
+    'proved' => [[], SignupController::VERIFIED],
+]);
+
 it('leads every failure back to the sign-up page with both ways on', function (array $info, ?string $query): void {
     sgGoogle($info);
     $back = sgCallback(sgBegin(), $query ?? 'code=c-1');
@@ -288,6 +365,65 @@ it('takes no sign-up answer once sign-up is switched off', function (): void {
     expect(sgCallback($state))->toContain('oauth_error=failed')->not->toContain('token=');
     Http::assertNothingSent();
 });
+
+it('opens a card for a sign-up\'s own answer alone, whatever else the browser brings back', function (string $purpose, string $origin, bool $opens): void {
+    sgGoogle();
+    sgBegin();
+    $token = OAuthRoundTrip::hold([
+        'purpose' => $purpose, 'origin' => $origin, 'nonce' => hash('sha256', (string) $GLOBALS['sgJar'][SG_NONCE]),
+        'answer' => ['sub' => 'g-100', 'email' => 'an.nguyen@gmail.com', 'name' => 'An', 'vouched' => true],
+    ]);
+    sgSend('GET', '/dang-ky/google/tro-ve?token='.$token)->assertRedirect('https://signup.test/dang-ky');
+
+    if ($opens) {
+        expect(sgAt(GoogleCards::KEY))->toBeString();
+
+        return;
+    }
+    sgFailed(sgPage());
+    expect(sgAt(GoogleCards::KEY))->toBeNull()
+        ->and(sgAt(SignupController::TOKEN))->toBeNull()
+        ->and(sgAt(SignupController::VERIFIED))->toBeNull();
+    $this->assertGuest();
+})->with([
+    'a sign-up of this host' => ['signup', 'https://signup.test', true],
+    'a link' => ['connect', 'https://signup.test', false],
+    'a sign-in' => ['login', 'https://signup.test', false],
+    'a sender' => ['email', 'https://signup.test', false],
+    'a sign-up of another host' => ['signup', 'https://a.test', false],
+]);
+
+it('takes no website sign-in\'s token for a sign-up', function (): void {
+    $user = User::factory()->create();
+    sgGoogle();
+    sgBegin();
+    $token = str_repeat('a', 48);
+    cache()->put('oauth-login:'.$token, ['uid' => $user->id, 'nonce' => hash('sha256', (string) $GLOBALS['sgJar'][SG_NONCE]), 'provider' => 'google', 'trusted' => true], 120);
+    sgSend('GET', '/dang-ky/google/tro-ve?token='.$token)->assertRedirect('https://signup.test/dang-ky');
+
+    sgFailed(sgPage());
+    expect(sgAt(GoogleCards::KEY))->toBeNull();
+    $this->assertGuest();
+});
+
+it('signs nobody in and links nothing with a sign-up\'s answer brought to a website', function (bool $member): void {
+    $user = User::factory()->create(['email' => 'an.nguyen@gmail.com']);
+    foreach (['return' => $member ? 'account?tab=linked&oauth_error=failed' : 'login?oauth_error=failed', 'finish' => 'login'] as $end => $lands) {
+        sgGoogle();
+        parse_str((string) parse_url(sgCallback(sgBegin()), PHP_URL_QUERY), $query);
+        // even with the nonce the flow began with
+        $GLOBALS['sgJar'][OAuthNonces::name()] = $GLOBALS['sgJar'][SG_NONCE];
+        auth()->forgetGuards();
+        if ($member) {
+            $this->actingAs($user);
+        }
+        sgSend('GET', 'https://a.test/admin/oauth/'.$end.'?token='.$query['token'])->assertRedirect('https://a.test/admin/'.$lands);
+        if (! $member) {
+            $this->assertGuest();
+        }
+    }
+    expect(SocialIdentity::query()->count())->toBe(0);
+})->with(['by a guest' => [false], 'by a signed-in member' => [true]]);
 
 // ── the card ──
 
@@ -369,6 +505,64 @@ it('makes one sign-up of two presses, and the second goes on with the first one\
     $session = app('session')->driver();
     $session->put(GoogleCards::KEY, $card);
     expect(app(GoogleCards::class)->finish($session, 'other'))->toBeFalse();
+});
+
+it('goes on with the sign-up of the press that finished the card first, and drops its own', function (): void {
+    sgReturn();
+    $lost = null;
+    $winner = null;
+    // the other press finishes the card once this one has read it and started its own sign-up
+    Event::listen(KeyWritten::class, function (KeyWritten $event) use (&$lost, &$winner): void {
+        if ($lost !== null || ! str_starts_with($event->key, 'signup:pending:')) {
+            return;
+        }
+        $lost = $event->key;
+        $session = request()->session();
+        $card = app(GoogleCards::class)->current($session);
+        $signups = app(PendingSignups::class);
+        $winner = (string) $signups->start('An', (string) $card?->email, null, null, null, null, '1', false, SP_IP, $session->getId(), $card);
+        expect($signups->proveByGoogle($winner, $session->getId()))->toBeTrue()
+            ->and(app(GoogleCards::class)->finish($session, $winner))->toBeTrue();
+    });
+    sgSend('POST', '/dang-ky/google/hoan-tat', SG_CARD)->assertRedirect('https://signup.test/dang-ky');
+
+    expect($winner)->toBeString()
+        ->and(sgAt(SignupController::VERIFIED))->toBe($winner)
+        ->and(cache()->has((string) $lost))->toBeFalse()
+        ->and(sgText(sgPage()))->toContain(__('signup.page.website.address'));
+});
+
+it('keeps the card when the network had its codes of the hour, unless Google proves the email', function (): void {
+    config(['signup.mails_per_ip_per_hour' => 1]);
+    $signups = app(PendingSignups::class);
+    expect($signups->sendCode((string) $signups->start('An', 'x@cokhitanphat.vn', null, 'mat-khau-dai-1', null, null, '1', false, SP_IP), SP_IP))->toBeNull();
+
+    sgReturn(['email' => 'an@cokhitanphat.vn']);
+    sgSend('POST', '/dang-ky/google/hoan-tat', SG_CARD);
+    expect(sgText(sgPage()))->toContain('đã đăng ký nhiều lần', __('signup.page.google.title'))
+        ->and(sgAt(SignupController::TOKEN))->toBeNull();
+    Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 1);
+
+    sgReturn();
+    sgSend('POST', '/dang-ky/google/hoan-tat', SG_CARD);
+    expect(sgAt(SignupController::VERIFIED))->toBeString();
+});
+
+it('makes the account under the email changed at step 2, once its code is proved, with the same Google link', function (): void {
+    sgReturn(['email' => 'an@cokhitanphat.vn']);
+    sgSend('POST', '/dang-ky/google/hoan-tat', SG_CARD);
+    sgSend('POST', '/dang-ky/doi-email', ['email' => 'binh@cokhitanphat.vn'] + sgKey())->assertRedirect('https://signup.test/dang-ky');
+    expect(sgAt(SignupController::VERIFIED))->toBeNull()
+        ->and(sgText(sgPage()))->toContain('Đã gửi mã 6 số tới b•••@cokhitanphat.vn.');
+
+    sgSend('POST', '/dang-ky/xac-minh', ['code' => sgCode('binh@cokhitanphat.vn')] + sgKey());
+    sgWebsite()->assertRedirect('https://signup.test/dang-ky/tien-do');
+
+    $user = User::query()->sole();
+    expect($user->email)->toBe('binh@cokhitanphat.vn')
+        ->and($user->getAuthPassword())->toBe('')
+        ->and(SocialIdentity::query()->sole()->only(['user_id', 'provider', 'sub', 'email']))
+        ->toBe(['user_id' => $user->id, 'provider' => 'google', 'sub' => 'g-100', 'email' => 'an@cokhitanphat.vn']);
 });
 
 it('says so when the card\'s time ran out, and starts step 1 again', function (): void {
@@ -535,6 +729,70 @@ it('opens the new website\'s admin from step 4 for a person without a password',
     (fn () => $this->defaultCookies = [])->call(test()->target);
     test()->get($enter)->assertRedirect('https://tanphat.platform.test/admin');
     $this->assertAuthenticatedAs(User::query()->where('email', 'an.nguyen@gmail.com')->sole());
+});
+
+it('stays on the address the page of step 4 names after «Mở trang quản trị», whatever the website\'s primary domain is', function (): void {
+    $site = sgMadeWebsite();
+    $domains = DB::connection('pgsql_admin')->table('domains');
+    $domains->clone()->where('site_id', $site)->update(['is_primary' => false]);
+    $domains->clone()->insert(['site_id' => $site, 'hostname' => 'cokhitanphat.vn', 'kind' => 'custom', 'is_primary' => true, 'verified_at' => now(), 'ssl_status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
+    app(SiteResolver::class)->forgetSite($site);
+    expect(app(SiteResolver::class)->resolve('tanphat.platform.test')?->primaryHost)->toBe('cokhitanphat.vn');
+
+    expect((string) sgSend('GET', '/dang-ky/tien-do')->headers->get('Content-Security-Policy'))
+        ->toBe(StorefrontCsp::header(['form-action' => ['https://tanphat.platform.test']]));
+    $response = sgSend('POST', '/dang-ky/vao-quan-tri');
+    app('session')->driver()->flush();
+    (fn () => $this->defaultCookies = [])->call(test()->target);
+    for ($hops = 0; $response->isRedirect() && $hops < 6; $hops++) {
+        $to = (string) $response->headers->get('Location');
+        expect($to)->toStartWith('https://tanphat.platform.test/');
+        $response = test()->get($to);
+    }
+    $response->assertOk();
+    $this->assertAuthenticated();
+});
+
+it('tells a customer whose link is spent to sign in as they signed up, naming no password', function (): void {
+    sgMadeWebsite();
+    $enter = (string) sgSend('POST', '/dang-ky/vao-quan-tri')->headers->get('Location');
+    sgSend('GET', $enter)->assertRedirect('https://tanphat.platform.test/admin');
+    auth()->forgetGuards();
+    sgSend('GET', $enter)->assertRedirect('https://tanphat.platform.test/admin/login')
+        ->assertSessionHasErrors(['email' => __('signup.handoff.invalid')]);
+    $this->assertGuest();
+
+    foreach (['vi' => 'mật khẩu', 'en' => 'password', 'ja' => 'パスワード', 'zh' => '密码'] as $locale => $password) {
+        expect(__('signup.handoff.invalid', [], $locale))->not->toBe('signup.handoff.invalid')->not->toContain($password);
+    }
+});
+
+it('lets an account made with Google sign in with Google again, and set a password through «Quên mật khẩu»', function (): void {
+    fakePwnedVerifier();
+    $site = sgMadeWebsite();
+    $user = User::query()->where('email', 'an.nguyen@gmail.com')->sole();
+
+    sgSignIn()->assertRedirect('https://tanphat.platform.test/admin');
+    $this->assertAuthenticatedAs($user);
+    auth()->forgetGuards();
+
+    app(Tenancy::class)->enter($site, fn () => Livewire::test(ForgotPassword::class)->set('email', $user->email)->call('submit')->assertSet('sent', true));
+    $link = '';
+    Notification::assertSentTo($user, ResetPasswordLinkNotification::class, function (ResetPasswordLinkNotification $mail) use (&$link): bool {
+        $link = (string) (new ReflectionProperty($mail, 'resetUrl'))->getValue($mail);
+
+        return true;
+    });
+    parse_str((string) parse_url($link, PHP_URL_QUERY), $query);
+    app(Tenancy::class)->enter($site, fn () => Livewire::withQueryParams($query)->test(ResetPassword::class)
+        ->assertSet('linkValid', true)
+        ->set('password', SP_PASSWORD)->set('password_confirmation', SP_PASSWORD)
+        ->call('resetPassword')->assertHasNoErrors()->assertSet('done', true));
+
+    expect(Auth::validate(['email' => $user->email, 'password' => SP_PASSWORD]))->toBeTrue();
+    // the password is one more way in: Google still is one
+    sgSignIn()->assertRedirect('https://tanphat.platform.test/admin');
+    $this->assertAuthenticatedAs($user);
 });
 
 it('names its purpose in the provider settings of Google alone', function (): void {

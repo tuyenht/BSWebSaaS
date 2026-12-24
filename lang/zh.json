@@ -11760,7 +11760,7 @@
     "signup.code_mail.intro": "请使用以下验证码验证您的邮箱并创建账户：",
     "signup.code_mail.expiry": "验证码将在 :minutes 分钟后过期。请勿告诉任何人，包括自称是 :brand 员工的人。",
     "signup.code_mail.not_you": "如果您没有注册，请忽略此邮件，不会创建任何账户。",
-    "signup.handoff.invalid": "此管理后台链接已无法使用。请使用您刚创建的邮箱和密码登录。",
+    "signup.handoff.invalid": "此管理后台链接已无法使用。请使用您刚才注册时的方式登录。",
     "signup.ready_mail.subject": "您在 :brand 上的网站已准备就绪",
     "signup.ready_mail.ready": "网站“:site”已准备就绪。请在 :host 查看。",
     "signup.ready_mail.ready_plain": "您的网站已准备就绪。请在 :host 查看。",
