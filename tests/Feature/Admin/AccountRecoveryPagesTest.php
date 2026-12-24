@@ -342,8 +342,10 @@ it('keeps the account taken back when the support session cannot be closed on re
     DB::beforeExecuting(function (string $query, array $bindings) use (&$armed, $verb, $action, $code, $fault): void {
         if ($armed && str_starts_with($query, $verb) && in_array($action, $bindings, true) && in_array($code, $bindings, true)) {
             $armed = false;
-            // PostgreSQL itself raises it, so the transaction it runs in is aborted for real
-            DB::unprepared("do \$\$ begin raise exception 'staged' using errcode = '{$fault}'; end \$\$");
+            // PostgreSQL itself raises it, so the transaction it runs in is aborted for real; Laravel knows a
+            // lock conflict by these very words
+            $said = $fault === '40P01' ? 'deadlock detected' : 'staged';
+            DB::unprepared("do \$\$ begin raise exception '{$said}' using errcode = '{$fault}'; end \$\$");
         }
     });
     $pressed = rpPress($this, $sid, $page, $url, 'block');
