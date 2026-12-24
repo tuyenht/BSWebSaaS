@@ -7,19 +7,20 @@
     shared x-trap, as the modal); wider, it stays a non-modal popover. Until the part has loaded, a
     click on the bell after a lost download tries again (data-bs-lazy-retry).
 
-    - A website's admin (admin::livewire.notification-bell, $platform false): the unread badge, the
-      list asked for the first time the panel opens and said politely when it has arrived, «Đánh dấu
-      đã đọc tất cả», and the shared error alert with "Thử lại" when a request is lost (inserted, so a
-      screen reader reads it out). Uses the component's $unread, $badge, $loaded, $days, $supporting.
-    - The platform console ($platform true): no notification store yet, so the same panel shows the
-      empty state: no badge, no list, no request to a server.
+    - The bell component of a website's admin or of the platform console ($still false): the unread
+      badge, the list asked for the first time the panel opens and said politely when it has arrived,
+      «Đánh dấu đã đọc tất cả», and the shared error alert with "Thử lại" when a request is lost
+      (inserted, so a screen reader reads it out). Uses the component's $platform (where the foot
+      leads), $unread, $badge, $loaded, $days, $supporting.
+    - A still frame ($still true): on the console, whoever may not read its notices (staff who have not set
+      up the authenticator app yet, whose only open screen is their account; a member the console refuses):
+      the same panel shows the empty state, with no badge, no list and no request to a server.
 --}}
 @php
-    $platform = (bool) ($platform ?? false);
-    $unread = $platform ? 0 : $unread;
+    $unread = $still ? 0 : $unread;
 @endphp
-<div class="relative" x-ignore @unless ($platform) wire:ignore.self @endunless data-bs-lazy="bsBell" x-data="bsBell"
-     @unless ($platform) data-loaded="{{ __('admin.bell.loaded') }}" @endunless
+<div class="relative" x-ignore @unless ($still) wire:ignore.self @endunless data-bs-lazy="bsBell" x-data="bsBell"
+     @unless ($still) data-loaded="{{ __('admin.bell.loaded') }}" @endunless
      x-on:keydown.escape="close(true)" x-on:focusout="leave($event)" x-on:click.outside="close(false)">
     <x-bs-admin::topbar-button x-ref="bell" data-bs-lazy-retry x-on:click="toggle()"
             aria-haspopup="dialog" aria-controls="bs-bell-panel" aria-expanded="false" x-bind:aria-expanded="open ? 'true' : 'false'"
@@ -43,7 +44,7 @@
             </x-bs-admin::button>
         </div>
 
-        @if (! $platform && $loaded && $unread > 0)
+        @if (! $still && $loaded && $unread > 0)
             <div class="ntf-tools">
                 <x-bs-admin::button variant="ghost" size="sm" wire:click="readAll"
                                     :aria-disabled="$supporting ? 'true' : null"
@@ -54,7 +55,7 @@
         @endif
 
         <div class="ntf-list">
-            @if ($platform)
+            @if ($still)
                 <div class="ntf-empty">
                     <x-bs-admin::icon name="ri-notification-off" class="size-7" />
                     <span>{{ __('admin.notifications_empty') }}</span>
