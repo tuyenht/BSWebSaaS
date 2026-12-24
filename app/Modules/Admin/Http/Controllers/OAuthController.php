@@ -301,9 +301,12 @@ final readonly class OAuthController
     private function completeSignup(Request $request, string $verifier, string $nonceHash): RedirectResponse
     {
         $code = $request->query('code');
-        $app = $this->signup->credentials();
-        if ($request->query('error') !== null || ! is_string($code) || $app === null) {
+        if ($request->query('error') !== null || ! is_string($code)) {
             return $this->signup->failed();
+        }
+        $app = $this->signup->credentials();
+        if ($app === null) {
+            return $this->signup->noAnswer();
         }
 
         try {
@@ -312,7 +315,7 @@ final readonly class OAuthController
         } catch (Throwable $e) {
             report($e);
 
-            return $this->signup->failed();
+            return $this->signup->noAnswer();
         }
 
         return $this->signup->answer($info, $nonceHash);

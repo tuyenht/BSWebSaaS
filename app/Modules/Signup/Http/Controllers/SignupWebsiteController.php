@@ -173,7 +173,8 @@ final readonly class SignupWebsiteController
         $prefix = trim(Cast::string(config('admin.prefix', 'admin')), '/');
         // 4b names the account's email in its text, 4d and 4h in the header
         $named = $state === SignupProgress::FAILED && in_array($reason, ['trial_used', 'account_gone'], true);
-        $email = $ready || $named ? Cast::string(User::query()->whereKey($made['user'])->value('email')) : null;
+        $user = $ready || $named ? User::query()->whereKey($made['user'])->first(['id', 'email', 'password']) : null;
+        $email = $ready || $named ? Cast::string($user?->email) : null;
 
         // the page shows the account's email and its website's address: never kept by a browser or a cache
         $page = response()->view('signup::progress', [
@@ -187,6 +188,8 @@ final readonly class SignupWebsiteController
             // «Mở trang quản trị» signs in by a one-time link while one may still be issued; after that
             // (or once it was refused) it leads to the website's own sign-in page
             'handoff' => $handoff,
+            // 4k: refused, for an account made with Google (it has no password): sign in with Google instead
+            'unopened' => $ready && $notice === 'handoff_refused' && $user?->getAuthPassword() === '',
             'signInAt' => $ready ? 'https://'.$hostname.'/'.$prefix.'/login' : null,
             'notice' => is_string($notice) ? $notice : null,
             'base' => SiteWizard::base(),

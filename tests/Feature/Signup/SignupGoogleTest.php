@@ -24,6 +24,7 @@ use App\Modules\Signup\Http\Controllers\SignupWebsiteController;
 use App\Modules\Signup\Notifications\SignupCodeNotification;
 use App\Modules\Signup\Support\GoogleCards;
 use App\Modules\Signup\Support\PendingSignups;
+use App\Modules\Signup\Support\SignupHandoff;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Domain;
@@ -231,7 +232,13 @@ it('offers Google on step 1 only while the platform has its Google app ready, an
     expect(sgText($page))->not->toContain(__('signup.page.google.button'))
         ->and($page->headers->get('Content-Security-Policy'))->toBe(StorefrontCsp::header());
     sgSend('POST', '/dang-ky/google')->assertRedirect('https://signup.test/dang-ky');
-    expect(sgText(sgPage()))->toContain(__('signup.page.google.failed'))->not->toContain(__('signup.page.google.again'));
+    $page = sgPage();
+    expect(sgText($page))->toContain(__('signup.page.google.unready'), __('signup.page.google.by_hand'))
+        ->not->toContain(__('signup.page.google.failed'))->not->toContain(__('signup.page.google.again'))->not->toContain(__('signup.page.google.button'))
+        ->and((string) $page->getContent())->toMatch('/su-al--warn"[^>]*role="status"/')
+        ->and($page->headers->get('Content-Security-Policy'))->toBe(StorefrontCsp::header());
+    // the next look is step 1 itself
+    expect(sgText(sgPage()))->toContain(__('signup.page.field.password'));
 });
 
 it('reads the kept answer as Valkey gives it back, a number as text', function (string $kept, bool $offered): void {
@@ -376,7 +383,7 @@ it('keeps nothing of the answer when the account cannot be looked up', function 
 
     Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'unreadable');
     expect(sgAt(GoogleCards::KEY))->toBeNull();
-    sgFailed(sgPage());
+    expect(sgText(sgPage()))->toContain(__('signup.page.google.unready'), __('signup.page.google.by_hand'));
 });
 
 it('takes the mailbox as run by the provider for Google alone', function (): void {
@@ -392,8 +399,12 @@ it('leads back when Google does not answer, and when the state is spent or too o
     $state = sgBegin();
     Http::swap(new Factory);
     Http::fake(['*' => Http::response('down', 500)]);
-    expect(sgCallback($state))->toBe('https://signup.test/dang-ky/google/tro-ve')
+    $back = sgCallback($state);
+    expect($back)->toBe('https://signup.test/dang-ky/google/tro-ve?error=unavailable')
         ->and(sgCallback($state))->toBe('https://signup.test/dang-ky/google/tro-ve');
+    sgSend('GET', $back)->assertRedirect('https://signup.test/dang-ky');
+    expect(sgText(sgPage()))->toContain(__('signup.page.google.unready'))->not->toContain(__('signup.page.google.failed'))
+        ->and(sgAt(GoogleCards::KEY))->toBeNull();
 
     sgGoogle();
     $state = sgBegin();
@@ -530,7 +541,9 @@ it('passes step 2 for a mailbox Google runs, whatever email the form names', fun
 ]);
 
 it('mails a code for any other address, and goes on once it is proved', function (): void {
-    sgReturn(['email' => 'an@cokhitanphat.vn']);
+    // the card says a code follows, and its button does not promise the account yet
+    expect(sgText(sgReturn(['email' => 'an@cokhitanphat.vn'])))->toContain(__('signup.page.google.lead_code'), __('signup.page.account.continue'))
+        ->not->toContain(__('signup.page.google.lead'))->not->toContain(__('signup.page.google.submit'));
     sgSend('POST', '/dang-ky/google/hoan-tat', SG_CARD);
     expect(sgAt(SignupController::VERIFIED))->toBeNull()
         ->and(sgText(sgPage()))->toContain('Đã gửi mã 6 số tới a•••@cokhitanphat.vn.');
@@ -625,12 +638,67 @@ it('makes the account under the email changed at step 2, once its code is proved
         ->toBe(['user_id' => $user->id, 'provider' => 'google', 'sub' => 'g-100', 'email' => 'an@cokhitanphat.vn']);
 });
 
-it('says so when the card\'s time ran out, and starts step 1 again', function (): void {
+it('says so once when the card\'s time ran out, sent or only looked at again, and offers both ways on', function (bool $sent): void {
     sgReturn();
     $this->travel(GoogleCards::MINUTES + 1)->minutes();
-    sgSend('POST', '/dang-ky/google/hoan-tat', SG_CARD);
-    expect(sgText(sgPage()))->toContain(__('signup.page.error.gone'), __('signup.page.field.password'));
+    if ($sent) {
+        sgSend('POST', '/dang-ky/google/hoan-tat', SG_CARD);
+    }
+    $page = sgPage();
+    expect(sgText($page))->toContain(__('signup.page.google.expired'), __('signup.page.google.button'), __('signup.page.google.by_hand'))
+        ->not->toContain(__('signup.page.field.password'))
+        ->and((string) $page->getContent())->toMatch('/su-al--warn"[^>]*role="status"/')
+        ->and($page->headers->get('Content-Security-Policy'))
+        ->toBe(StorefrontCsp::header(['form-action' => ['https://accounts.google.com', 'https://console.test']]));
+
+    expect(sgText(sgPage()))->toContain(__('signup.page.field.password'))->not->toContain(__('signup.page.google.expired'));
     $this->travelBack();
+})->with(['sent' => [true], 'looked at' => [false]]);
+
+it('names no way back to Google for a card out of time while Google is not ready', function (): void {
+    sgReturn();
+    $this->travel(GoogleCards::MINUTES + 1)->minutes();
+    Cache::put(SocialSignup::READY_CACHE, 0, 60);
+    expect(sgText(sgPage()))->toContain(__('signup.page.google.unready'), __('signup.page.google.by_hand'))
+        ->not->toContain(__('signup.page.google.button'))->not->toContain(__('signup.page.google.expired'));
+    $this->travelBack();
+});
+
+it('drops the sign-up made with Google on «Đăng ký lại từ đầu»: its code and its card are over', function (): void {
+    sgReturn(['email' => 'an@cokhitanphat.vn']);
+    $card = (string) sgAt(GoogleCards::KEY);
+    sgSend('POST', '/dang-ky/google/hoan-tat', SG_CARD);
+    $key = sgKey();
+    $token = (string) sgAt(SignupController::TOKEN);
+    $code = sgCode('an@cokhitanphat.vn');
+    expect(sgText(sgPage()))->toContain(__('signup.page.restart.why'), __('signup.page.restart.go'));
+
+    sgSend('POST', '/dang-ky/lam-lai', $key)->assertStatus(303)->assertRedirect('https://signup.test/dang-ky');
+    $page = sgPage();
+    expect(sgText($page))->toContain(__('signup.page.field.password'))
+        ->and((string) $page->getContent())->not->toContain('an@cokhitanphat.vn')->not->toContain('Nguyễn Văn An')
+        ->and(app(PendingSignups::class)->find($token))->toBeNull()
+        ->and(sgAt(GoogleCards::KEY))->toBeNull();
+    sgSend('POST', '/dang-ky/xac-minh', ['code' => $code] + $key);
+    expect(sgAt(SignupController::VERIFIED))->toBeNull();
+
+    // a copy of the session that still names the card opens nothing with it
+    sgSession(fn (Session $session) => $session->put(GoogleCards::KEY, $card));
+    sgSend('POST', '/dang-ky/google/hoan-tat', SG_CARD);
+    expect(sgAt(SignupController::TOKEN))->toBeNull()
+        ->and(sgAt(SignupController::VERIFIED))->toBeNull();
+    Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 1);
+});
+
+it('drops a card still open in the session on «Đăng ký lại từ đầu»', function (): void {
+    sgReturn();
+    $card = (string) sgAt(GoogleCards::KEY);
+    sgSend('POST', '/dang-ky/lam-lai')->assertRedirect('https://signup.test/dang-ky');
+    expect(sgText(sgPage()))->toContain(__('signup.page.field.password'))->and(sgAt(GoogleCards::KEY))->toBeNull();
+
+    sgSession(fn (Session $session) => $session->put(GoogleCards::KEY, $card));
+    sgSend('POST', '/dang-ky/google/hoan-tat', SG_CARD);
+    expect(sgAt(SignupController::VERIFIED))->toBeNull();
 });
 
 it('drops Google\'s answer on «Dùng email khác» and when the typed form is sent instead', function (): void {
@@ -648,8 +716,15 @@ it('refuses a throwaway address and a second free trial as the typed path does',
     expect(sgText(sgReturn(['email' => 'an@mailinator.com'])))->toContain(__('signup.page.error.disposable'), 'Còn 1 chỗ cần sửa bên dưới.');
 
     DB::transaction(fn (): bool => app(TrialClaims::class)->claim(TrialClaimKind::Email, 'an.nguyen@gmail.com', null, true));
-    expect(sgText(sgReturn()))->toContain('đã có một website dùng thử')->not->toContain('Đã gửi mã')
+    $page = sgReturn();
+    expect(sgText($page))->toContain(__('signup.page.google.title'), 'đã có một website dùng thử', 'an.nguyen@gmail.com', __('signup.page.google.other'))
+        ->not->toContain('Đã gửi mã')
+        ->and((string) $page->getContent())->toContain('aria-current="step">1. ')->toContain('https://console.test/dang-nhap')
         ->and(sgAt(GoogleCards::KEY))->toBeNull();
+    // «Dùng email khác» is step 1, empty
+    $page = sgPage();
+    expect(sgText($page))->toContain(__('signup.page.field.password'))
+        ->and((string) $page->getContent())->not->toContain('an.nguyen@gmail.com');
 });
 
 it('counts the card against the sign-ups of the network', function (): void {
@@ -666,8 +741,9 @@ it('counts the card against the sign-ups of the network', function (): void {
 it('says an account exists to whoever holds the mailbox now, creates nothing and signs nobody in', function (): void {
     User::factory()->create(['email' => 'an.nguyen@gmail.com']);
     $page = sgReturn();
-    expect(sgText($page))->toContain('Email này đã có tài khoản.')
-        ->and((string) $page->getContent())->toContain('https://console.test/dang-nhap', 'value="an.nguyen@gmail.com"')
+    expect(sgText($page))->toContain('Email này đã có tài khoản.', 'an.nguyen@gmail.com', __('signup.page.google.none_made'), __('signup.page.google.other'))
+        ->not->toContain(__('signup.page.field.password'))->not->toContain(__('signup.page.google.linked'))
+        ->and((string) $page->getContent())->toContain('https://console.test/dang-nhap')
         ->and(sgAt(GoogleCards::KEY))->toBeNull()
         ->and(User::query()->count())->toBe(1);
     $this->assertGuest();
@@ -680,11 +756,48 @@ it('keeps quiet about the account of an address Google does not run until its co
     expect(sgText(sgPage()))->toContain('Đã gửi mã 6 số tới')->not->toContain('Email này đã có tài khoản');
 });
 
-it('says so for a Google account that is linked already, whatever its email is now', function (): void {
+it('sends a Google account that signs in to another account there, whoever has its email, naming no account', function (?string $signIn, bool $emailTaken): void {
+    config(['signup.sign_in_url' => $signIn]);
     $user = User::factory()->create(['email' => 'khac@cokhitanphat.vn']);
     SocialIdentity::query()->create(['user_id' => $user->id, 'provider' => 'google', 'sub' => 'g-100', 'email' => 'cu@gmail.com']);
-    expect(sgText(sgReturn()))->toContain('Email này đã có tài khoản.')->and(sgAt(GoogleCards::KEY))->toBeNull();
+    if ($emailTaken) {
+        User::factory()->create(['email' => 'an.nguyen@gmail.com']);
+    }
+
+    $page = sgReturn();
+    $html = (string) $page->getContent();
+    expect(sgText($page))->toContain(__('signup.page.google.linked'), __('signup.page.google.by_hand'))
+        ->not->toContain('Email này đã có tài khoản')->not->toContain('khac@cokhitanphat.vn')->not->toContain('cu@gmail.com')
+        ->and(str_contains(sgText($page), __('signup.page.google.sign_in')))->toBe($signIn !== null)
+        ->and(substr_count($html, 'autofocus'))->toBe(1)
+        ->and(sgAt(GoogleCards::KEY))->toBeNull();
     $this->assertGuest();
+})->with([
+    'with a sign-in page' => ['https://console.test/dang-nhap', false],
+    'its email has an account of its own' => ['https://console.test/dang-nhap', true],
+    'no sign-in page set' => [null, false],
+]);
+
+it('says the email has an account when the Google account signs in to that very one', function (string $email): void {
+    $user = User::factory()->create(['email' => $email]);
+    SocialIdentity::query()->create(['user_id' => $user->id, 'provider' => 'google', 'sub' => 'g-100', 'email' => null]);
+    expect(sgText(sgReturn(['email' => $email])))->toContain('Email này đã có tài khoản.')->not->toContain(__('signup.page.google.linked'));
+})->with(['a Gmail address' => ['an.nguyen@gmail.com'], 'an address Google does not run' => ['an@cokhitanphat.vn']]);
+
+it('never says on the typed form that a Google account signs in elsewhere, before or after the code', function (): void {
+    $user = User::factory()->create(['email' => 'khac@cokhitanphat.vn']);
+    SocialIdentity::query()->create(['user_id' => $user->id, 'provider' => 'google', 'sub' => 'g-100', 'email' => 'an.nguyen@gmail.com']);
+    sgSend('POST', '/dang-ky', SG_CARD + ['email' => 'an.nguyen@gmail.com', 'password' => 'mot cau de nho 2026']);
+    expect(sgText(sgPage()))->toContain(__('signup.page.verify.code'))->not->toContain(__('signup.page.google.linked'));
+    sgSend('POST', '/dang-ky/xac-minh', ['code' => sgCode('an.nguyen@gmail.com')] + sgKey());
+    expect(sgText(sgPage()))->toContain(__('signup.page.website.address'))->not->toContain(__('signup.page.google.linked'));
+
+    // an account's own email, typed: the same page as any other
+    sgSession(fn (Session $session) => $session->flush());
+    $this->travel(61)->seconds();
+    sgSend('POST', '/dang-ky', SG_CARD + ['email' => 'khac@cokhitanphat.vn', 'password' => 'mot cau de nho 2026']);
+    expect(sgText(sgPage()))->toContain(__('signup.page.verify.code'))->not->toContain(__('signup.page.google.linked'))->not->toContain('đã có tài khoản.');
+    $this->travelBack();
 });
 
 // ── the account ──
@@ -826,6 +939,24 @@ it('tells a customer whose link is spent to sign in as they signed up, naming no
         expect(__('signup.handoff.invalid', [], $locale))->not->toBe('signup.handoff.invalid')->not->toContain($password);
     }
 });
+
+it('sends a person who signed up with Google to the website\'s sign-in page when its admin cannot be opened', function (bool $password): void {
+    sgMadeWebsite();
+    if ($password) {
+        // set one since: any way in works, so the page names none
+        User::query()->where('email', 'an.nguyen@gmail.com')->sole()->forceFill(['password' => SP_PASSWORD])->save();
+    }
+    // the account's one hand-off is spent
+    expect(app(SignupHandoff::class)->claim(User::query()->where('email', 'an.nguyen@gmail.com')->sole()))->toBeTrue();
+    sgSend('POST', '/dang-ky/vao-quan-tri')->assertRedirect('https://signup.test/dang-ky/tien-do');
+
+    $page = sgSend('GET', '/dang-ky/tien-do')->assertOk();
+    expect(sgText($page))->toContain(...($password
+            ? [__('signup.page.progress.ready'), __('signup.handoff.invalid')]
+            : [__('signup.page.progress.unopened'), __('signup.handoff.google'), __('signup.page.google.sign_in')]))
+        ->not->toContain(__($password ? 'signup.handoff.google' : 'signup.handoff.invalid'))
+        ->and((string) $page->getContent())->toContain('href="https://tanphat.platform.test/admin/login"');
+})->with(['no password' => [false], 'a password set since' => [true]]);
 
 it('lets an account made with Google sign in with Google again, and set a password through «Quên mật khẩu»', function (): void {
     fakePwnedVerifier();

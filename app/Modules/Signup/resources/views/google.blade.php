@@ -1,5 +1,6 @@
 {{--
-    Step 1 after Google: «Hoàn tất đăng ký» (board 1h, 390 included; 1i for the errors). The email is shown,
+    Step 1 after Google: «Hoàn tất đăng ký» (board 1h, 390 included; 1i for the errors; 1n when
+    Google does not run the mailbox, so a code follows). The email is shown,
     not asked: it comes from Google's answer kept on the server, and nothing the form sends can change it.
     Both ticks start empty. «Dùng email khác» drops Google's answer and starts step 1 again.
 --}}
@@ -13,7 +14,7 @@
 @endphp
 @include('signup::partials.steps', ['current' => 1])
 <h1 class="su-h">{{ __('signup.page.google.title') }}</h1>
-<p class="su-ld">{{ __('signup.page.google.lead') }}</p>
+<p class="su-ld">{{ __($account->vouched ? 'signup.page.google.lead' : 'signup.page.google.lead_code') }}</p>
 
 @if ($form !== '' || $bad !== [])
     <div class="su-al su-al--bad" role="alert">
@@ -24,8 +25,7 @@
 
 <form method="post" action="{{ route('signup.google.complete') }}" novalidate data-su-once>
     @csrf
-    <span class="su-fl" id="su-g-email">{{ __('signup.page.google.email') }} <em>· {{ __('signup.page.google.from') }}</em></span>
-    <div class="su-in su-in--lock" role="group" aria-labelledby="su-g-email">@include('signup::partials.google-mark')<span>{{ $account->email }}</span></div>
+    @include('signup::partials.google-email', ['email' => $account->email])
 
     <label class="su-fl" for="su-name">{{ __('signup.page.field.name') }}</label>
     <div @class(['su-in', 'bad' => isset($bad['name'])])>
@@ -43,7 +43,7 @@
 
     @include('signup::partials.ticks', ['first' => $first])
 
-    <div class="su-go"><button type="submit" class="su-btn su-btn--f">{{ __('signup.page.google.submit') }}</button></div>
+    <div class="su-go"><button type="submit" class="su-btn su-btn--f">{{ __($account->vouched ? 'signup.page.google.submit' : 'signup.page.account.continue') }}</button></div>
 </form>
 <div class="su-lnks">
     <form method="post" action="{{ route('signup.google.other') }}">@csrf<button type="submit" class="su-lk">{{ __('signup.page.google.other') }}</button></form>

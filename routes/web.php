@@ -313,6 +313,7 @@ if (($signupHost = SignupHost::host()) !== null) {
                 Route::post('/dang-ky/xac-minh', [SignupController::class, 'verify'])->name('signup.verify');
                 Route::post('/dang-ky/gui-lai-ma', [SignupController::class, 'resend'])->name('signup.resend');
                 Route::post('/dang-ky/doi-email', [SignupController::class, 'changeEmail'])->name('signup.change-email');
+                Route::post('/dang-ky/lam-lai', [SignupController::class, 'restart'])->name('signup.restart');
                 // step 3 «Website đầu tiên», and «Thử lại» and «Mở trang quản trị» on step 4
                 Route::post('/dang-ky/website', [SignupWebsiteController::class, 'complete'])->name('signup.website');
                 Route::post('/dang-ky/thu-lai', [SignupWebsiteController::class, 'retry'])->name('signup.retry');

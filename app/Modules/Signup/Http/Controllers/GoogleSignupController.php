@@ -24,8 +24,8 @@ use Throwable;
 
 /**
  * «Tiếp tục với Google» at step 1 of the sign-up. Every address here answers with a redirect to the
- * sign-up page, which SignupController draws: the card «Hoàn tất đăng ký» (board 1h, 1i) or «Google chưa trả
- * về được» (1k).
+ * sign-up page, which SignupController draws: the card «Hoàn tất đăng ký» (board 1h, 1i; 1n when a
+ * code follows) or why there is none (1k to 1q).
  *
  * Which Google account and email a sign-up has comes from Google's answer kept on the server
  * (GoogleCards), never from a form. When Google runs the mailbox itself the email is proved and step 2
@@ -34,7 +34,8 @@ use Throwable;
  *
  * Whether the email has an account is said on the way back only when Google runs the mailbox: whoever
  * holds it now asked. For any other address it is said once its code is proved, as for a typed one. A
- * Google account that is linked already is said at once: its holder asked.
+ * Google account that is linked already is said at once: its holder asked. That it signs in to an account
+ * under another email (1l) is said here alone, never where an email is typed.
  *
  * No bot check on this path: nothing is mailed to an address of the visitor's choosing, a person at
  * Google's screens stands in for it, and the limits per network address, per person and per minute are
@@ -57,7 +58,7 @@ final readonly class GoogleSignupController
             return $this->page()->withErrors(['form' => __('signup.page.error.ip_limit')]);
         }
 
-        return $this->google->begin($request) ?? $this->failed($request);
+        return $this->google->begin($request) ?? $this->stopped($request, SignupController::GOOGLE_UNREADY);
     }
 
     /**
@@ -68,7 +69,9 @@ final readonly class GoogleSignupController
     public function back(Request $request): RedirectResponse
     {
         ['answer' => $answer, 'cookie' => $cookie] = $this->google->take($request);
-        $response = $answer === null ? $this->failed($request) : $this->received($request, $answer);
+        $response = $answer === null
+            ? $this->stopped($request, SocialSignup::unavailable($request) ? SignupController::GOOGLE_UNREADY : SignupController::GOOGLE_FAILED)
+            : $this->received($request, $answer);
 
         return $cookie instanceof Cookie ? $response->withCookie($cookie) : $response;
     }
@@ -83,7 +86,7 @@ final readonly class GoogleSignupController
             // pressed twice: the first press's sign-up goes on. Otherwise the card's time ran out.
             $on = $session->has(SignupController::VERIFIED) || $session->has(SignupController::TOKEN) || $session->has(SignupWebsiteController::MADE);
 
-            return $on ? $this->page() : $this->page()->withErrors(['form' => __('signup.page.error.gone')]);
+            return $on ? $this->page() : $this->stopped($request, SignupController::GOOGLE_EXPIRED);
         }
 
         $back = $this->page()->withInput(SignupController::kept($request, ['name', 'phone', 'terms', 'marketing']));
@@ -158,19 +161,22 @@ final readonly class GoogleSignupController
     {
         $email = EmailAddress::normalize($answer['email']);
         if ($email === null) {
-            return $this->failed($request);
+            return $this->stopped($request, SignupController::GOOGLE_FAILED);
         }
         $account = new GoogleAccount($answer['sub'], $email, $answer['vouched'], mb_substr(trim($answer['name']), 0, SignupController::MAX_NAME));
 
         try {
-            $taken = SocialIdentity::query()->where('provider', SocialSignup::PROVIDER)->where('sub', $account->sub)->exists()
-                || ($account->vouched && User::query()->where('email', $email)->exists());
+            $owner = SocialIdentity::query()->where('provider', SocialSignup::PROVIDER)->where('sub', $account->sub)->value('user_id');
+            $linked = $owner !== null;
+            // to the account of this very email: that email has an account, as below
+            $elsewhere = $linked && EmailAddress::normalize(Cast::string(User::query()->whereKey($owner)->value('email'))) !== $email;
+            $taken = $linked || ($account->vouched && User::query()->where('email', $email)->exists());
             $trialUsed = ! $taken && $account->vouched && $this->claims->isClaimed(TrialClaimKind::Email, $email);
         } catch (Throwable $e) {
-            // nothing is kept: the page offers Google again
+            // nothing is kept
             report($e);
 
-            return $this->failed($request);
+            return $this->stopped($request, SignupController::GOOGLE_UNREADY);
         }
 
         $session = $request->session();
@@ -179,29 +185,31 @@ final readonly class GoogleSignupController
         $this->cards->drop($session);
         $session->forget([SignupController::TOKEN, SignupController::VERIFIED, SignupController::UNSENT]);
 
-        $typed = ['name' => $account->name, 'email' => $email];
+        if ($elsewhere) {
+            return $this->stopped($request, SignupController::GOOGLE_LINKED);
+        }
         if ($taken) {
-            $session->flash(SignupController::EMAIL_TAKEN, true);
-
-            return $this->page()->withInput($typed);
+            return $this->stopped($request, SignupController::GOOGLE_TAKEN, $email);
         }
         if ($this->disposable->matches($email)) {
-            return $this->page()->withInput($typed)->withErrors(['email' => __('signup.page.error.disposable')]);
+            return $this->page()->withInput(['name' => $account->name, 'email' => $email])->withErrors(['email' => __('signup.page.error.disposable')]);
         }
         if ($trialUsed) {
-            $session->flash(SignupController::TRIAL_USED, SignupController::mask($email));
-            $session->flash(SignupController::BY_GOOGLE, true);
-
-            return $this->page();
+            return $this->stopped($request, SignupController::GOOGLE_TRIAL, $email);
         }
         $this->cards->open($session, $account);
 
         return $this->page();
     }
 
-    private function failed(Request $request): RedirectResponse
+    /** No card: the page says why ($why, one of SignupController::GOOGLE_*), naming Google's email where it is given. */
+    private function stopped(Request $request, string $why, string $email = ''): RedirectResponse
     {
-        $request->session()->flash(SignupController::GOOGLE_FAILED, true);
+        // whatever card there was is over too, so «hết hạn» is said once
+        if ($why === SignupController::GOOGLE_EXPIRED) {
+            $this->cards->drop($request->session());
+        }
+        $request->session()->flash(SignupController::GOOGLE_STOPPED, ['why' => $why, 'email' => $email]);
 
         return $this->page();
     }

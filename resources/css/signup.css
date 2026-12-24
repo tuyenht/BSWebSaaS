@@ -537,6 +537,15 @@ button.su-lk {
     align-items: center;
 }
 
+/* «Đăng ký lại từ đầu» (board .rst) */
+.su-rst {
+    gap: 0 6px;
+    margin-top: 4px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+    font-size: 14px;
+}
+
 .su-ts:empty {
     display: none;
 }
@@ -588,10 +597,6 @@ button.su-lk {
 
 /* the board's phone frames (390 px) */
 @media (max-width: 480px) {
-    .su-hd {
-        padding: 0 24px;
-    }
-
     .su-hd__t {
         display: none;
     }
@@ -604,13 +609,8 @@ button.su-lk {
         padding: 18px 16px;
     }
 
-    .su-otp {
-        gap: 10px;
-    }
-
     .su-otp input {
         flex: 0 1 44px;
-        min-width: 0;
         height: 54px;
     }
 }

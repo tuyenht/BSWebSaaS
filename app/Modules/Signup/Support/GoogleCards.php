@@ -45,6 +45,18 @@ final readonly class GoogleCards
         return GoogleAccount::fromArray(SignupStore::repository()->get($this->key($token)));
     }
 
+    /** Whether the card this session names ran out of time without being finished; told once, then forgotten. */
+    public function ranOut(Session $session): bool
+    {
+        $token = $session->get(self::KEY);
+        if (! is_string($token) || $this->next($token) !== null || $this->current($session) !== null) {
+            return false;
+        }
+        $this->drop($session);
+
+        return true;
+    }
+
     public function drop(Session $session): void
     {
         $token = $session->pull(self::KEY);

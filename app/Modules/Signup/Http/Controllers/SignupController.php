@@ -44,7 +44,8 @@ use Throwable;
  * sign-up by the step that follows (SignupWebsiteController::complete, CompleteSignup), which also
  * refuses an address that got an account in the meantime.
  *
- * «Tiếp tục với Google» is GoogleSignupController's; its card and its «Google chưa trả về được» are drawn here.
+ * «Tiếp tục với Google» is GoogleSignupController's; its card, and why there is none
+ * (GOOGLE_STOPPED), are drawn here.
  *
  * What a new and an already-used email are answered at step 1 is the same (a code is mailed either
  * way), so the form tells nobody whether an address has an account. Only whoever proves the code —
@@ -75,11 +76,29 @@ final readonly class SignupController
     /** Flashed (the email, masked) when the proved email already had a website on the free trial. */
     public const string TRIAL_USED = 'signup.trial_used';
 
-    /** Flashed with TRIAL_USED when Google proved the email: the page then speaks of no code. */
-    public const string BY_GOOGLE = 'signup.by_google';
+    /**
+     * Flashed when the way through Google opened no card: why (a GOOGLE_* below) and, for the two that name
+     * it, the email Google gave (array{why: string, email?: string}).
+     */
+    public const string GOOGLE_STOPPED = 'signup.google_stopped';
 
-    /** Flashed when Google could not be used: the page says so and offers both ways on. */
-    public const string GOOGLE_FAILED = 'signup.google_failed';
+    /** The window was closed, or Google named no verified email (board 1k). */
+    public const string GOOGLE_FAILED = 'failed';
+
+    /** That Google account signs in to an account under another email (1l). Said on the way back from Google only. */
+    public const string GOOGLE_LINKED = 'linked';
+
+    /** The email has an account (1m). */
+    public const string GOOGLE_TAKEN = 'taken';
+
+    /** The platform's Google app is off, or Google did not answer (1o). */
+    public const string GOOGLE_UNREADY = 'unready';
+
+    /** The card's hour ran out (1p). */
+    public const string GOOGLE_EXPIRED = 'expired';
+
+    /** The email had its free trial (1q). */
+    public const string GOOGLE_TRIAL = 'trial';
 
     /** Flashed when the proved email got an account meanwhile: step 1 says so (step 3 sets it too). */
     public const string EMAIL_TAKEN = 'signup.email_taken';
@@ -135,8 +154,9 @@ final readonly class SignupController
             $session->forget(SignupMade::KEY);
         }
 
-        if ($session->get(self::GOOGLE_FAILED) === true) {
-            return $this->page('google-failed', $this->googleButton($request));
+        $stopped = $session->get(self::GOOGLE_STOPPED);
+        if (is_array($stopped)) {
+            return $this->googleStopped($request, Cast::string($stopped['why'] ?? null), Cast::string($stopped['email'] ?? null));
         }
 
         $card = $this->cards->current($session);
@@ -146,7 +166,7 @@ final readonly class SignupController
 
         $trialUsed = $session->get(self::TRIAL_USED);
         if (is_string($trialUsed)) {
-            return $this->page('verify', ['masked' => $trialUsed, 'trialUsed' => true, 'byGoogle' => $session->get(self::BY_GOOGLE) === true]);
+            return $this->page('verify', ['masked' => $trialUsed, 'trialUsed' => true]);
         }
 
         $token = $this->current($session);
@@ -180,11 +200,26 @@ final readonly class SignupController
         if ($gone) {
             $session->forget(self::TOKEN);
         }
+        if ($this->cards->ranOut($session) && ! $gone) {
+            return $this->googleStopped($request, self::GOOGLE_EXPIRED);
+        }
 
         return $this->page('account', [
             'gone' => $gone,
             'emailTaken' => $session->get(self::EMAIL_TAKEN) === true,
         ] + $this->googleButton($request));
+    }
+
+    /** The page that says why the way through Google opened no card, and what to do instead. */
+    private function googleStopped(Request $request, string $why, string $email = ''): Response
+    {
+        $button = in_array($why, [self::GOOGLE_FAILED, self::GOOGLE_EXPIRED], true) ? $this->googleButton($request) : ['googleReady' => false];
+        // «Hãy tiếp tục với Google lần nữa» only while the page can offer it
+        if ($why === self::GOOGLE_EXPIRED && ! $button['googleReady']) {
+            $why = self::GOOGLE_UNREADY;
+        }
+
+        return $this->page('google-stopped', ['why' => $why, 'email' => $email] + $button);
     }
 
     /**
@@ -513,6 +548,42 @@ final readonly class SignupController
     }
 
     /**
+     * «Đăng ký lại từ đầu»: the session's sign-up is dropped, its code and Google's card with it, and step 1
+     * opens empty. Only what this session holds: another browser's sign-up for the same email goes on. No
+     * account exists yet, so nothing is asked first; the limits (network, codes of the day, the lock) stay
+     * as counted. A second press finds nothing left and lands on step 1 too.
+     *
+     * As with the other forms of step 2, one drawn for another sign-up drops nothing, and a proved sign-up is
+     * dropped only by the session its proof was handed to: a copy of the session from before the renewal just
+     * lets go of it. One that is at step 3 already goes on there.
+     */
+    public function restart(Request $request): RedirectResponse
+    {
+        $session = $request->session();
+        $start = redirect()->route('signup.start', status: 303);
+        // a card another press finished names a sign-up of this session too
+        $this->cards->resume($session);
+        $verified = $session->get(self::VERIFIED);
+        if (is_string($verified) && $this->signups->find($verified) !== null) {
+            return $start;
+        }
+
+        $token = $this->current($session);
+        if ($token !== null && $this->signups->find($token) !== null) {
+            if (! self::drawnFor($request, $token)) {
+                return $this->stale();
+            }
+            if ($this->signups->proved($token) === null || $this->signups->holdsProof($token, $session->getId())) {
+                $this->signups->forget($token);
+            }
+        }
+        $this->cards->drop($session);
+        $this->drop($session);
+
+        return $start;
+    }
+
+    /**
      * The answer to a change of email that found the sign-up $token already changed by another request of
      * this browser: step 2 when it was changed to $typed, else the page drawn again. Null when it was not.
      */
@@ -668,7 +739,7 @@ final readonly class SignupController
      * A page of steps 1 to 3. It may show what was typed (the email, after an error) or the email masked,
      * so no browser or cache keeps it.
      *
-     * @param  'account'|'google'|'google-failed'|'verify'|'change-email'|'website'  $step
+     * @param  'account'|'google'|'google-stopped'|'verify'|'change-email'|'website'  $step
      * @param  array<string, mixed>  $values
      */
     private function page(string $step, array $values): Response

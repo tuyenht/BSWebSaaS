@@ -29,6 +29,8 @@ final readonly class SocialSignup
     /** Whether the platform's app is ready, as the page last found it. */
     public const string READY_CACHE = 'signup:google:ready';
 
+    private const string UNAVAILABLE = 'unavailable';
+
     /** Seconds a page may go on that answer. */
     private const int READY_SECONDS = 60;
 
@@ -113,6 +115,18 @@ final readonly class SocialSignup
     public function failed(): RedirectResponse
     {
         return $this->back('');
+    }
+
+    /** Back with nothing because Google, or the platform's app, did not answer: trying again now is no help. */
+    public function noAnswer(): RedirectResponse
+    {
+        return $this->back('?error='.self::UNAVAILABLE);
+    }
+
+    /** Whether the browser came back that way (noAnswer()). It only picks the words of the page. */
+    public static function unavailable(Request $request): bool
+    {
+        return $request->query('error') === self::UNAVAILABLE;
     }
 
     /**

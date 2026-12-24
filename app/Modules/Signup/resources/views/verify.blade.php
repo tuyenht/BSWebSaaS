@@ -20,7 +20,6 @@
 @section('card')
 @php
     $trialUsed ??= false;
-    $byGoogle ??= false;
     $unsent ??= false;
     $kept ??= false;
     $proved ??= false;
@@ -38,7 +37,7 @@
 @endphp
 @include('signup::partials.steps', ['current' => 2])
 <h1 class="su-h">{{ __('signup.page.verify.title') }}</h1>
-@unless ($noneSent || $byGoogle)
+@unless ($noneSent)
     <p class="su-ld">{{ __($lead, ['email' => $masked]) }}</p>
 @endunless
 
@@ -132,5 +131,6 @@
             <a class="su-lk" id="su-change" href="{{ $cardUrl }}">{{ __('signup.page.verify.change_email') }}</a>
         @endif
     </div>
+    @include('signup::partials.restart')
 @endif
 @endsection
