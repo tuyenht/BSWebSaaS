@@ -1399,9 +1399,9 @@ it('drops the notice once the hour it named has come, and never says a code went
     app(Tenancy::class)->enter(1, function () use ($other): void {
         $page = emStart($other, emNewAddress())->assertSet('emailCap', 'entry');
         $this->travel(3)->minutes();
-        $page->call('$refresh')->assertSee('tạm chưa gửi được mã mới')->assertDontSee('đã gửi mã 6 số')
+        $page->call('$refresh')->assertSee('chưa có mã nào gửi tới email hiện tại')->assertDontSee('đã gửi mã 6 số')
             ->assertSet('emailCap', 'entry');
-        expect(emHint($page, 'ac-em-f-h'))->toBe(['text' => 'Không thấy thư? Xem thư mục Quảng cáo hoặc Thư rác, rồi bấm Gửi lại mã.', 'icon' => false]);
+        expect(emHint($page, 'ac-em-f-h'))->toBe(['text' => 'Chưa có mã nào để nhập. Bấm Gửi lại mã để nhận mã mới.', 'icon' => false]);
 
         $page->call('resendEmailCode')->assertSet('emailCap', '')->assertSee('đã gửi mã 6 số');
     });
@@ -1544,3 +1544,30 @@ it('draws «Đổi email» disabled, with the reason, while support staff are si
         expect(emTag($page, 'ac-em-open'))->toMatch('/\sdisabled(="[^"]*")?[\s>]/')->toContain('aria-describedby="ac-lockwhy"');
     });
 });
+
+it('says no code was mailed, never that one was, once a code can be asked for again', function (int $step): void {
+    $this->freezeSecond();
+    $user = emMember();
+    $new = emNewAddress();
+    $field = $step === 2 ? 'emailFactorCode' : 'emailCode';
+    if ($step === 2) {
+        emFillCap('account', $user, 600);
+        $page = emStart($user, $new);
+    } else {
+        $page = emStart($user, $new);
+        emFillCap('account', $user, 600);
+        $page->set('emailFactorCode', emCode($user->email))->call('verifyEmailFactor');
+    }
+    $page->assertSet('emailStep', $step)->assertSet('emailCap', 'entry');
+
+    $this->travel(590)->seconds();
+    $page->call('$refresh')->assertDontSee('Chưa có mã nào để nhập');
+    $this->travel(70)->seconds();
+    $page->call('$refresh');
+    $none = 'Chưa có mã nào để nhập. Bấm Gửi lại mã để nhận mã mới.';
+    expect(emHint($page, $step === 2 ? 'ac-em-f-h' : 'ac-em-code-h'))->toBe(['text' => $none, 'icon' => false]);
+    $page->assertSee($step === 2
+        ? 'Bước 2/3 · Xác nhận là bạn: chưa có mã nào gửi tới email hiện tại '.$user->email.'.'
+        : 'Bước 3/3 · Chưa có mã nào gửi tới email mới '.$new.'.')
+        ->call($step === 2 ? 'verifyEmailFactor' : 'confirmEmailChange')->assertHasErrors($field)->assertSee($none);
+})->with(['the current address' => 2, 'the new address' => 3]);
