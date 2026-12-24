@@ -170,6 +170,7 @@ it('asks to save first when the tool, its token or the server switch changed in 
 
 it('allows five tests a minute per member and website', function (): void {
     iteTool('meta', ITE_META, ITE_TOKEN);
+    iteAsks('mode');
     Http::fake([ITE_PIXEL.'*' => Http::response(['id' => ITE_META])]);
     $admin = iteAdmin();
 
@@ -326,6 +327,14 @@ it('says the own domain is missing though Meta takes the key, and a refused key 
         ->and(iteTest('meta')[1])->toBe('error');
 });
 
+it('says asking for consent is off though Meta takes the key', function (): void {
+    iteTool('meta', ITE_META, ITE_TOKEN);
+    iteAsks('off');
+    Http::fake([ITE_PIXEL.'*' => Http::response(['id' => ITE_META])]);
+
+    expect(iteTest('meta'))->toBe(['Website đang tắt hỏi đồng ý cookie nên mã Meta Pixel (Facebook) không chạy với khách nào. Bật hỏi đồng ý để dùng công cụ này.', 'info']);
+});
+
 it('says what a tag that needs the visitor’s consent is waiting for, as it is on that website', function (string $tool, string $id, string $mode, bool $ownDomain, TestEventOutcome $outcome, string $says): void {
     iteTool($tool, $id);
     iteAsks($mode, $ownDomain);
@@ -391,6 +400,16 @@ it('tells what a pixel gets from the website’s settings and address, and asks 
     });
 });
 
+it('counts no data collected for a pixel without its id on a platform subdomain', function (): void {
+    iteAsks('mode', ownDomain: false);
+
+    $cats = fn (): array => itePage(fn (Testable $page): array => $page->call('toggle', 'meta')->viewData('board')['cats']);
+    expect($cats())->toBe([]);
+    iteAsks('mode');
+    app()->forgetScopedInstances();
+    expect($cats())->toBe(['marketing']);
+});
+
 it('counts a pixel the pages carry in the browser’s total, the server switch on or off, and one they do not carry never', function (): void {
     iteTool('meta', ITE_META);
     iteTool('tiktok', ITE_TIKTOK);
@@ -446,6 +465,7 @@ it('runs the server check of a server-only token only with the server switch and
 
 it('checks a Meta token without the server switch, as a lead is sent', function (): void {
     iteTool('meta', ITE_META, ITE_TOKEN);
+    iteAsks('mode');
     iteServer(false, false);
     Http::fake([ITE_PIXEL.'*' => Http::response(['id' => ITE_META])]);
 
@@ -509,6 +529,7 @@ it('leaves the request\'s own tag printer untouched: it still prints nothing', f
 
 it('reads the database only before it calls the platform, never while or after', function (string $tool, string $url, array $body): void {
     iteTool($tool, $tool === 'ga4' ? ITE_GA4 : ITE_META, $tool === 'ga4' ? ITE_SECRET : ITE_TOKEN);
+    iteAsks('mode');
     iteServer(true, true);
     $running = false;
     $called = false;

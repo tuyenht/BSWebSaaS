@@ -622,7 +622,7 @@ final class IntegrationsSettings extends Component
         $marketingOn = $serverSide;   // the server row sends marketing events too
         $heavyNow = 0;
         $serverSavings = 0;
-        $ownDomain = null;   // whether the main address can run a pixel, asked once and only for a connected one
+        $ownDomain = null;   // whether the main address can run a pixel, asked once and only for a switched-on one
         $pixelKb = 0;
         $pixelsSent = [];   // the pixels the weight counts
         $pixelsOff = [];   // the switched-on pixels nobody gets while the website does not ask
