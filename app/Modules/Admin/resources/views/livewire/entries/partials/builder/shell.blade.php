@@ -79,5 +79,8 @@
         <x-bs-admin::toast state="toast" dismiss="toastOff" undo="toastUndo" />
         {{-- «Đã hoàn tác» / «Đã làm lại»: heard, not shown (the page itself shows the step) --}}
         <x-bs-admin::sr-live x-text="said" data-pb-said />
+        {{-- «Trước khi đăng: …», read out when it changes: outside the panels, so it is heard whichever
+             tab is open and with the drawer shut --}}
+        <x-bs-admin::sr-live data-pf-said>{{ $preflight['title'] ?? '' }}</x-bs-admin::sr-live>
     </div>
 </div>
