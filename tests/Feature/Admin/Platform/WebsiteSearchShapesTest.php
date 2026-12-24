@@ -15,7 +15,9 @@ use Illuminate\Support\Facades\DB;
  *
  * Seeded (ids in this order): 1,200 old websites named "Web Lò Hơi …" (every tenth in the trash), 5,200
  * websites that match nothing, then 30 new ones: a third by name, a third through their customer's name,
- * a third nothing. Every website but A and B has one address, w{id}.example.vn.
+ * a third nothing. Every website but A and B has one address, w{id}.example.vn. The websites found by
+ * their own name or not at all are spread over 100 customers: each new website adds one to its
+ * customer's count, and thousands of additions to one row in one statement take 17 seconds.
  */
 
 beforeEach(function (): void {
@@ -23,16 +25,20 @@ beforeEach(function (): void {
     $admin = DB::connection('pgsql_admin');
     $admin->table('tenants')->insert([
         ['ulid' => 'TENANT0000000000000000002', 'name' => 'Công ty Lò Hơi Việt', 'settings' => '{}', 'created_at' => now(), 'updated_at' => now()],
-        ['ulid' => 'TENANT0000000000000000003', 'name' => 'Khách khác', 'settings' => '{}', 'created_at' => now(), 'updated_at' => now()],
     ]);
+    // ids 3 to 102
+    $admin->statement(<<<'SQL'
+        insert into tenants (ulid, name, settings, created_at, updated_at)
+        select lpad(upper(to_hex(i)), 26, 'K'), 'Khách khác ' || i, '{}', now(), now() from generate_series(1, 100) as i order by i
+        SQL);
     $admin->statement(<<<'SQL'
         insert into sites (ulid, tenant_id, name, status, created_at, updated_at, deleted_at)
-        select lpad(upper(to_hex(i)), 26, 'L'), 3, 'Web Lò Hơi ' || i, 'active', now(), now(), case when i % 10 = 0 then now() end
+        select lpad(upper(to_hex(i)), 26, 'L'), 3 + i % 100, 'Web Lò Hơi ' || i, 'active', now(), now(), case when i % 10 = 0 then now() end
         from generate_series(1, 1200) as i
         SQL);
     $admin->statement(<<<'SQL'
         insert into sites (ulid, tenant_id, name, status, created_at, updated_at)
-        select lpad(upper(to_hex(i)), 26, 'N'), 3, 'Trang ' || i, 'active', now(), now() from generate_series(1, 5200) as i
+        select lpad(upper(to_hex(i)), 26, 'N'), 3 + i % 100, 'Trang ' || i, 'active', now(), now() from generate_series(1, 5200) as i
         SQL);
     $admin->statement(<<<'SQL'
         insert into sites (ulid, tenant_id, name, status, created_at, updated_at)
