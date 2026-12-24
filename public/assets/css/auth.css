@@ -1766,13 +1766,13 @@ label.text-base {
     font-size: calc(12px * var(--auth-zoom, 1));
   }
 }
-/* A laptop with a touch screen reports a fine pointer (its touchpad) but is still touched: any device
-   with a touch screen goes back to 44x44 with 13px text, like the show-password button below. */
-@media (min-width: 768px) and (any-pointer: coarse) {
-  .auth-lang-btn {
-    width: 44px;
-    height: 44px;
-    font-size: calc(13px * var(--auth-zoom, 1));
+/* A laptop with a touch screen reports a fine pointer (its touchpad): it looks the same as any computer, and
+   only the area that takes the tap grows, unseen, to 44px high and up to the next button. */
+@media (min-width: 768px) and (pointer: fine) and (any-pointer: coarse) {
+  .auth-lang-btn::before {
+    content: '';
+    position: absolute;
+    inset: -6px -2px;
   }
 }
 
