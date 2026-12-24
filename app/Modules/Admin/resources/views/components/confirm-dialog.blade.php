@@ -26,7 +26,8 @@
     // (entangled); `confirm` and `cancel` are the host's public methods. Below 600px it is a sheet
     // from the bottom with its buttons stacked, the change on top. The `alt` slot holds a second
     // way through (buttons between Hủy and the change). `cancel-label` renames Hủy where the
-    // question itself is about cancelling something ("Giữ lời mời"). `ok-icon` names the danger
+    // question itself is about cancelling something ("Giữ lời mời"). `ok` false = there is nothing to go on to:
+    // the dialog only says why, with its one button to close it. `ok-icon` names the danger
     // button's icon when the change is not a delete ("Kết thúc phiên": ri-logout-box-r). `wide`: 520px,
     // for three buttons with long words on one line.
     //
@@ -110,11 +111,13 @@
                 @else
                     <x-bs-admin::button variant="outline" color="secondary" autofocus x-on:click="dismiss()">{{ $cancelLabel ?? __('admin.cancel') }}</x-bs-admin::button>
                     {{ $alt ?? '' }}
+                    @if ($ok !== false)
                     <x-bs-admin::button :color="$danger ? 'danger' : 'primary'" wire:click="{{ $confirm }}">
                         @if ($danger)<x-bs-admin::icon :name="$okIcon" class="size-ic" />@endif
                         {{-- a host fills its labels only when it opens the dialog: closed, the button still has a name --}}
                         <span>{{ $ok !== '' ? $ok : __('admin.confirm') }}</span>
                     </x-bs-admin::button>
+                    @endif
                 @endif
             </div>
         </div>

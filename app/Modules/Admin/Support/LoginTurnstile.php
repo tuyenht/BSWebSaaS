@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support;
 
+use App\Modules\Audit\Facades\Audit;
 use App\Modules\Shared\Support\TurnstileHosts;
 use App\Modules\Shared\Support\TurnstileVerifier;
 
@@ -17,8 +18,8 @@ use App\Modules\Shared\Support\TurnstileVerifier;
  *      the per-address limits and the second step still guard the form.
  *
  * This login-specific policy lives in the Admin module — NOT baked into TurnstileVerifier, which the
- * storefront lead form also uses. Both login gate points (Login::login() + the turnstile-field partial)
- * call active() so render and enforcement never disagree.
+ * storefront lead form also uses. Every login gate point (passes() for a password and for a passkey
+ * instead of one, and the turnstile-field partial) asks active(), so render and enforcement never disagree.
  */
 final class LoginTurnstile
 {
@@ -29,6 +30,24 @@ final class LoginTurnstile
     public static function active(): bool
     {
         return app(TurnstileVerifier::class)->isConfigured() && self::enabled() && TurnstileHosts::covers(self::host());
+    }
+
+    /**
+     * Whether a sign-in try may go on: nothing is asked where the challenge is not active, else $token
+     * must pass for this host. A refusal is on record under $label, the email typed (null: none).
+     * Fail-open on a Cloudflare OUTAGE only, never on a bad token.
+     */
+    public static function passes(string $token, ?string $label): bool
+    {
+        if (! self::active()
+            || app(TurnstileVerifier::class)->verify($token, (string) request()->ip(), failOpenOnTransportError: true, hostname: self::host())) {
+            return true;
+        }
+
+        // An empty token means the page sent before the check answered; a refused one, Cloudflare said no.
+        Audit::record('auth.login.captcha_failed', ['actor_label' => $label, 'meta' => ['token' => $token === '' ? 'missing' : 'refused']]);
+
+        return false;
     }
 
     /**

@@ -649,3 +649,21 @@ it('encodes every value the panel writes into a call', function (): void {
             ->toContain('pickButtonPage('.Js::from($path).', '.Js::from($name).')');
     });
 });
+
+it('changes no block for a button path whose index has a leading zero', function (string $path): void {
+    app(Tenancy::class)->enter(1, function () use ($path): void {
+        $c = Livewire::actingAs(actionEditor())->test(Editor::class)->set('blocks', [
+            ['type' => 'cta', 'props' => ['button_label' => 'Gọi']],
+            ['type' => 'quick_links', 'props' => ['items' => [['icon' => 'link', 'label' => 'Gọi', 'url' => '']]]],
+        ]);
+        $before = $c->get('blocks');
+
+        $c->call('setButtonKind', $path, 'tel')->call('setButtonField', $path, 'phone', '0915668383');
+
+        expect($c->get('blocks'))->toBe($before);
+    });
+})->with([
+    'the block' => ['00.props.button_url'],
+    'the block of an item' => ['01.props.items.0.url'],
+    'the item' => ['1.props.items.00.url'],
+]);

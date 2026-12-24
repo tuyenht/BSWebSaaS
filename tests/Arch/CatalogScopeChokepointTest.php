@@ -54,6 +54,7 @@ it('touches products in the admin only in the known places', function (): void {
     ));
 
     expect($admin)->toBe([
+        'app/Modules/Admin/Http/Controllers/EditPresenceController.php', // finds the product an open editor names, asks the policy about it, writes nothing on it
         'app/Modules/Admin/Livewire/Catalog/Editor.php',            // writes: asks the policy about the product
         'app/Modules/Admin/Livewire/Catalog/Index.php',             // writes: through products() / the list query
         'app/Modules/Admin/Navigation/AdminNav.php',               // asks the policy whether the reader may add a product, reads no rows
