@@ -39,6 +39,9 @@ it('gives every foreign key an index that its parent-delete lookup can use', fun
             'billing_item_prices.cancelled_by', 'billing_item_prices.created_by', 'billing_item_translations.approved_by',
             // who opened a checkout and who resolved its item in the staff queue of money to handle by hand
             'billing_checkouts.attention_resolved_by', 'billing_checkouts.created_by',
+            // who created, last changed, submitted, decided or stopped a promotion, listed a customer or gave a use back (staff)
+            'billing_promotion_accounts.added_by', 'billing_promotion_reversals.created_by', 'billing_promotions.created_by',
+            'billing_promotions.decided_by', 'billing_promotions.stopped_by', 'billing_promotions.submitted_by', 'billing_promotions.terms_by',
             // who marked an e-invoice issued, and who corrected what was typed (staff)
             'einvoices.corrected_by', 'einvoices.issued_by',
             // who recorded and who resolved a payment to handle by hand (staff)
@@ -47,6 +50,9 @@ it('gives every foreign key an index that its parent-delete lookup can use', fun
             'consent_notices.published_by',
             // who started an import run
             'import_runs.started_by_id',
+            // who let an outside application work in a website, and who stopped it; whose one-time code it is
+            // (minutes long, purged)
+            'mcp_grants.revoked_by_id', 'mcp_grants.user_id', 'oauth_auth_codes.user_id',
         ],
         // Soft-deleted only.
         'sites' => ['form_fields.site_id', 'form_submission_files.site_id', 'mediables.site_id', 'site_profile_translations.site_id'],

@@ -7,6 +7,8 @@ use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Password;
 use Livewire\Livewire;
@@ -63,6 +65,22 @@ it('audits a completed reset and rejects a password shorter than 10', function (
     expect(
         AuditLog::query()->where('action', 'auth.password.reset')->where('actor_id', $user->id)->exists()
     )->toBeTrue();
+});
+
+it('takes a link whose address is written in other letter case', function (): void {
+    seedTenancy();
+    fakePwnedVerifier();
+    $user = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'reset-member', []));
+    $token = Password::createToken($user);
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::withQueryParams(['token' => $token, 'email' => mb_strtoupper($user->email)])->test(ResetPassword::class)
+        ->set('password', 'a-fresh-secure-pass')->set('password_confirmation', 'a-fresh-secure-pass')
+        ->call('resetPassword')
+        ->assertHasNoErrors());
+
+    expect(Hash::check('a-fresh-secure-pass', $user->fresh()->password))->toBeTrue()
+        ->and(DB::table('password_reset_tokens')->where('email', $user->email)->exists())->toBeFalse();
 });
 
 it('queues the reset mail with a request-built link so the reply never blocks on SMTP', function (): void {

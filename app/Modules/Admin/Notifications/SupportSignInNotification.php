@@ -11,6 +11,7 @@ use App\Modules\Notifications\Contracts\ToSiteDatabase;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\MailText;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
@@ -20,8 +21,13 @@ use Throwable;
  * Security notice to each owner of a website: platform staff just signed in as one of its members
  * (design.md v2.34) — who, as whom, when, and why. In the bell AND by mail, and it cannot be
  * switched off (NotificationKinds: locked). Queued like the other tenant mails.
+ *
+ * The mail leaves through the platform's outbox only (TenantMailer::applyPlatform()): it reports what
+ * the platform's staff did, so its arrival does not hang on the website's own mail server.
+ *
+ * Encrypted on the queue (ShouldBeEncrypted): it carries people's names and the reason.
  */
-final class SupportSignInNotification extends Notification implements ShouldQueue, ToSiteDatabase
+final class SupportSignInNotification extends Notification implements ShouldBeEncrypted, ShouldQueue, ToSiteDatabase
 {
     use Queueable;
     use QueuesTenantMail;
@@ -64,14 +70,22 @@ final class SupportSignInNotification extends Notification implements ShouldQueu
         return ['kind' => 'security.support_sign_in', 'data' => $this->facts()];
     }
 
+    protected function platformOutboxOnly(): bool
+    {
+        return true;
+    }
+
     public function toMail(object $notifiable): MailMessage
     {
-        $this->applyTenantMailer();
+        $this->applyPlatformMailer();
 
         return (new MailMessage)
             ->subject(__('notifications.mail.support_sign_in_subject'))
             ->greeting(__('rbac.invitation.mail_greeting'))
-            ->line(__('notifications.mail.support_sign_in_intro', array_map(MailText::plain(...), $this->facts())))
+            ->line(__('notifications.mail.support_sign_in_intro', array_map(MailText::plain(...), [
+                ...$this->facts(),
+                'staff' => $this->staff !== '' ? $this->staff : Cast::string(__('admin.support.staff')),
+            ])))
             ->line(__('notifications.mail.support_sign_in_action'));
     }
 

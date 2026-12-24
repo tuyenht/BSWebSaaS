@@ -63,8 +63,10 @@ return [
     | customer a name the platform needs. The defaults (DomainName::RESERVED_LABELS) ALWAYS apply,
 | even with a stale config cache; TENANCY_RESERVED_LABELS
     | (comma-separated) only adds to them, so a typo in an env file can never drop `admin`.
-    | Whole-label match: `admins` or `my-admin` stay free. Generic shop words (shop, store,
-    | blog) and environment words (demo, staging) are left to customers on purpose.
+    | The first label of each platform base (the brand) is kept as well.
+    | Hyphens are ignored in the comparison (`sign-in` is `signin`). Whole-label match: `admins` or
+    | `my-admin` stay free. Generic shop words (shop, store, blog) and environment words (demo,
+    | staging) are left to customers on purpose.
     */
 
     'reserved_labels' => array_values(array_unique(array_filter(
@@ -95,7 +97,10 @@ return [
     | Like the console host it has no tenant context: no site is resolved there and no tenant
     | table is read. Its session and XSRF cookies carry the __Host- prefix, so no other host of
     | the brand domain can set or read them. Blank = no sign-up host: its routes are not even
-    | registered. It must never be a customer website's address.
+    | registered. It must never be a customer website's address. Behind Cloudflare on another domain
+    | than the ones the web server's @platform_zone names (docker/caddy/Caddyfile), add that domain
+    | there first: otherwise visitors share the sign-up limits of the few Cloudflare addresses they
+    | come through.
     */
 
     'signup_host' => env('SIGNUP_HOST') ?: null,
@@ -123,6 +128,18 @@ return [
     | that has no domain of its own yet does not drop out of search by surprise.
     */
     'noindex_platform_subdomains' => (bool) env('NOINDEX_PLATFORM_SUBDOMAINS', false),
+
+    // Whether a website's plan decides what it may write (PlanWrites): on, a website whose plan has no
+    // products (`module.catalog`) adds and changes none, one at its number of pages (`site.pages_max`)
+    // makes no new page, and one without a content section (`sections.*`) adds, changes and publishes no post
+    // in it; what it holds is kept. Off, every website writes as before. A code setting, not
+    // the environment. It is turned on only after a release has run `billing:keep-existing-features
+    // --key=module.catalog --key=site.pages_max --key=sections.news --key=sections.services
+    // --key=sections.projects --key=sections.jobs --key=sections.documents`, so nobody loses what they used
+    // before the keys existed, and `site:link-contact-page` has run for every website whose linked contact page was deleted for good:
+    // the one made again (published, at /lien-he) counts as a page of its own until then. A content pack's
+    // dry run does not ask the plan: over it, the load itself is refused and rolled back.
+    'writes_by_plan' => false,
 
     'custom_domains' => [
         'target' => env('CUSTOM_DOMAIN_TARGET') ?: env('PLATFORM_HOST', 'platform.bswebsaas.test'),

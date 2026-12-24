@@ -26,9 +26,9 @@ use Illuminate\Support\Facades\DB;
  * queries, which fire no model event, so each of those calls removing() or removingForm() in its
  * transaction, BEFORE the delete (EraseLead, DeleteForm, DeleteLargeForm, PurgeOldLeads,
  * PurgeTrashedLeads): one statement for all of them, no answer loaded, which locks the leads in id
- * order, so one that another request deleted first takes nothing off again. A deleted lead's files stay in
- * the bucket until SweepLeadFiles deletes them: they leave the total then (removingFiles()), not
- * with the lead. The nightly `counters:reconcile` (LeadBytesReconciler) corrects any drift.
+ * order, so one that another request deleted first takes nothing off again. A deleted lead's files, and
+ * a file that left its lead alone (its keeping period ended, or a member deleted it), stay in the bucket
+ * until SweepLeadFiles deletes them: they leave the total then (removingFiles()), not before. The nightly `counters:reconcile` (LeadBytesReconciler) corrects any drift.
  *
  * Nothing here ever refuses a lead: a website past its plan's storage still receives them.
  *
@@ -71,7 +71,7 @@ final readonly class LeadBytes
     }
 
     /**
-     * The rows of these files, whose lead is gone, are about to be deleted. They are locked, so two
+     * The rows of these files, which have left their lead, are about to be deleted. They are locked, so two
      * sweeps at once take a file off once: the second finds it gone.
      *
      * @param  list<int>  $ids
@@ -90,7 +90,7 @@ final readonly class LeadBytes
     /**
      * Everything the current website's leads take, as one scalar SQL expression. No index of
      * form_submission_files leads with site_id alone, so its files are reached the two ways that have
-     * one: through the website's leads, and the ones whose lead is gone.
+     * one: through the website's leads, and the ones that have left their lead.
      *
      * @return array{0: string, 1: list<int|string>}
      */

@@ -8,11 +8,13 @@ use App\Modules\Admin\Errors\AdminErrorPages;
 use App\Modules\Admin\Support\AccountPasskeys;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\EmailChange;
+use App\Modules\Admin\Support\PassedFirstStep;
 use App\Modules\Admin\Support\PasskeySignIn;
 use App\Modules\Admin\Support\PasskeySignInResult;
 use App\Modules\Admin\Support\SecondFactorGuesses;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
+use App\Modules\Identity\Passwords\PasswordReplaced;
 use App\Modules\Identity\Security\AccountSecurity;
 use App\Modules\Identity\Security\SecurityTask;
 use App\Modules\Identity\Support\SupportSession;
@@ -485,7 +487,11 @@ trait PasskeySecondStep
         $this->offerBusy = false;
         // add() takes the challenge whatever it says: these options are spent
         $this->offerOptions = '';
-        $passkey = app(AccountPasskeys::class)->add($user, $response, afterSignIn: true);
+        try {
+            $passkey = app(AccountPasskeys::class)->add($user, $response, afterSignIn: true);
+        } catch (PasswordReplaced) {
+            $passkey = null;
+        }
         if ($passkey === null) {
             $this->offerError = true;
 
@@ -615,10 +621,7 @@ trait PasskeySecondStep
 
     protected function stagedMember(): ?User
     {
-        $id = session('2fa.user_id');
-        $user = $id === null ? null : User::find($id);
-
-        return $user instanceof User ? $user : null;
+        return PassedFirstStep::member();
     }
 
     /**

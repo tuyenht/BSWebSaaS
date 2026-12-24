@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Livewire\Concerns;
 use App\Modules\Admin\Support\Ai\AiTranslatable;
 use App\Modules\Admin\Support\Ai\AiTranslationRun;
 use App\Modules\Admin\Support\Ai\AiWordQuota;
+use App\Modules\Admin\Support\Ai\AiWordsShort;
 use App\Modules\Admin\Support\LangBar;
 use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiTask;
@@ -62,6 +63,9 @@ use Throwable;
  */
 trait TranslatesWithAi
 {
+    /** The sentence for no word left, asked once a request: who is offered to buy costs a permission read. */
+    private ?string $aiOutWords = null;
+
     /**
      * The AI button of the language bar (readAiBar), read with the bar; empty: no button.
      *
@@ -156,7 +160,7 @@ trait TranslatesWithAi
         $why = $this->aiRefusal($code);
         if ($why !== null || ! is_string($code)) {
             $message = Cast::string(__($why ?? 'entries.ai.err_language'));
-            $this->dispatch('bs-toast', text: $message, icon: 'error', stay: true);
+            $this->dispatch('bs-toast', text: $message, icon: 'error', stay: true, close: __('admin.close'));
 
             return self::aiRefused($message);
         }
@@ -164,7 +168,7 @@ trait TranslatesWithAi
         $confirmed = $replace === true && is_string($version) && $version !== '' ? $version : null;
         $result = app(AiTranslationRun::class)->run($this->aiItem(), app(SiteLocale::class)->default(), $code, $confirmed);
         if (! $result['ok']) {
-            $this->dispatch('bs-toast', text: $result['message'], icon: 'error', stay: true);
+            $this->dispatch('bs-toast', text: $result['message'], icon: 'error', stay: true, close: __('admin.close'));
 
             return $result;
         }
@@ -190,7 +194,8 @@ trait TranslatesWithAi
 
     /**
      * Why $code cannot be translated into now (a lang key), or null: an item saved, a site in several
-     * languages, $code one of its enabled ones other than the default, AI on, the plan or a paid lot giving AI
+     * languages, $code one of its enabled ones other than the default, the item open to changes under the
+     * website's plan (aiClosed()), AI on, the plan or a paid lot giving AI
      * words where the editor draws its lock, and no unsaved change.
      */
     private function aiRefusal(mixed $code): ?string
@@ -199,6 +204,10 @@ trait TranslatesWithAi
         if ($this->ulid === null || ! $this->multiLocale || ! is_string($code)
             || $code === $languages->default() || ! in_array($code, $languages->enabled(), true)) {
             return 'entries.ai.err_language';
+        }
+        $closed = $this->aiClosed();
+        if ($closed !== null) {
+            return $closed;
         }
         if (! AiGateway::enabled(AiTask::Translate)) {
             return 'entries.ai.off';
@@ -282,7 +291,7 @@ trait TranslatesWithAi
         } elseif ($state !== null) {
             ['quota' => $quota, 'quotaTip' => $quotaTip, 'low' => $low] = self::aiQuotaWords($state);
             if ($state['left'] <= 0) {
-                $why = Cast::string(__('entries.ai.err_out'));
+                $why = $this->aiOutWords ??= AiWordsShort::out();
             }
         }
         if ($why === null && $targets === []) {
@@ -351,8 +360,8 @@ trait TranslatesWithAi
 
     /**
      * The month's words as the bar says them: the chip, its tooltip, and whether few are left. The
-     * tooltip's «đã dùng» is what the month's allowance paid, beside the allowance; what is left counts
-     * the paid lots too.
+     * tooltip's «đã dùng» is what the month's allowance paid, beside the allowance; the paid words left
+     * stand on their own while there are some. The chip counts both.
      *
      * @param  array{used: int, limit: int, left: int, from_lots: int, lots_left: int}  $state
      * @return array{quota: string, quotaTip: string, low: bool}
@@ -363,13 +372,13 @@ trait TranslatesWithAi
 
         return [
             'quota' => Cast::string(__($state['left'] > 0 ? 'entries.ai.quota' : 'entries.ai.quota_out', ['left' => $left])),
-            'quotaTip' => Cast::string(__('entries.ai.quota_tip', [
+            'quotaTip' => Cast::string(__($state['lots_left'] > 0 ? 'entries.ai.quota_tip_lots' : 'entries.ai.quota_tip', [
                 'limit' => number_format($state['limit'], 0, ',', '.'),
                 'used' => number_format($state['used'] - $state['from_lots'], 0, ',', '.'),
                 'left' => $left,
+                'lots' => number_format($state['lots_left'], 0, ',', '.'),
             ])),
-            // few: a fifth or less of what the month had, the paid words counted
-            'low' => $state['limit'] + $state['from_lots'] + $state['lots_left'] >= $state['left'] * 5,
+            'low' => AiWordQuota::low($state),
         ];
     }
 
@@ -385,7 +394,7 @@ trait TranslatesWithAi
         }
         $this->aiBar = ['left' => $state['left'], ...self::aiQuotaWords($state)] + $this->aiBar;
         if ($state['left'] <= 0) {
-            $this->aiBar['why'] = Cast::string(__('entries.ai.err_out'));
+            $this->aiBar['why'] = $this->aiOutWords ??= AiWordsShort::out();
         }
     }
 
@@ -408,6 +417,9 @@ trait TranslatesWithAi
 
     /** The editor's gate of a change to the stored item (403 / 404 otherwise). */
     abstract private function aiAuthorize(): void;
+
+    /** Why the website's plan takes no change to this item (a lang key), so no AI word is spent on it; null when it does. */
+    abstract private function aiClosed(): ?string;
 
     /** The stored item the editor shows, as the AI run fills it. */
     abstract private function aiItem(): AiTranslatable;

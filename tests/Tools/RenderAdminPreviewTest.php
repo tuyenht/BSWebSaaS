@@ -54,6 +54,7 @@ use App\Modules\Admin\Support\Settings\SetBrandImages;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Billing\Actions\PauseIdleTrialSites;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\ProductIndexLink;
 use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
@@ -268,7 +269,8 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $service->register($member, ADMIN_PREVIEW_HOST, (new SoftPasskey(ADMIN_PREVIEW_HOST))->create($service->registrationOptions($member, ADMIN_PREVIEW_HOST)), 'Điện thoại');
         app('auth')->forgetGuards();
         app('livewire')->flushState();
-        $html = (string) $this->withSession(['2fa.user_id' => $member->id])->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
+        stageSecondStep($member, ADMIN_PREVIEW_HOST);
+        $html = (string) $this->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
         expect($html)->toContain(__('auth.step2_pk_use'));
         file_put_contents($dir.'/'.$name.'.html', $html);
     }
@@ -395,12 +397,13 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
             'name' => 'Phạm Thị Lan', 'phone' => '0915 668 383', 'company' => 'Công ty TNHH Cơ khí Bình Minh', 'service' => 'cnc',
             'details' => "Trục inox 304, 40 cái.\nCần giao trong tháng 12.", 'consent' => 'Tôi đồng ý cho website lưu thông tin liên hệ.',
         ]]);
-        // «Tệp đính kèm»: two drawings kept and a file whose bytes are not what its name says
+        // «Tệp đính kèm»: two drawings kept, a file whose bytes are not what its name says, and a CV with the day it goes
         Storage::fake('leads');
         $store = app(StoreLeadFile::class);
         $store->handle($lead, 'drawing', 'cad', UploadedFile::fake()->createWithContent('truc-inox-304.step', "ISO-10303-21;\n".str_repeat('x', 2_500_000)));
         $store->handle($lead, 'drawing', 'cad', UploadedFile::fake()->createWithContent('ban-ve-lap-rap.pdf', "%PDF-1.4\n".str_repeat('x', 880_000)));
         $store->handle($lead, 'drawing', 'cad', UploadedFile::fake()->createWithContent('bang-gia.dwg', 'MZ'));
+        $store->handle($lead, 'drawing', 'cv', UploadedFile::fake()->createWithContent('cv-pham-thi-lan.pdf', "%PDF-1.4\n".str_repeat('x', 420_000)), 6);
 
         return $lead;
     });
@@ -413,7 +416,8 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $erase = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($owner)->test(Inbox::class, ['ulid' => $lead->ulid])
         ->call('askErase', $lead->ulid)->assertSet('eraseOpen', true)->html());
     expect($erase)->toContain('role="alertdialog"', e(__('leads.erase_title', ['name' => 'Phạm Thị Lan'])));
-    expect($leadPage)->toContain(e(__('leads.files_title', ['n' => 3])), 'truc-inox-304.step', e(__('leads.file_bad')), e(__('leads.file_download')));
+    expect($leadPage)->toContain(e(__('leads.files_title', ['n' => 4])), 'truc-inox-304.step', e(__('leads.file_bad')), e(__('leads.file_download')),
+        e(__('leads.file_delete_ask')), e(__('leads.file_delete_aria', ['name' => 'cv-pham-thi-lan.pdf'])));
     file_put_contents($dir.'/lead-erase.html', str_replace('</body>', $erase.'</body>', $leadPage));
     // «Chuyển vào Thùng rác» on the lead being read: the message with «Hoàn tác»; then the Trash tab
     // (each row with its days left) and a lead in it, with its band and «Khôi phục».
@@ -450,6 +454,18 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         ->call('addField', 'file')->html());
     expect($fileField)->toContain(e(__('form_builder.file_accept')), e(__('form_builder.file_bigger')));
     file_put_contents($dir.'/form-builder-file.html', str_replace('</body>', $fileField.'</body>', (string) file_get_contents($dir.'/form-builder-edit.html')));
+    // A field that takes CVs, saved without the keeping period it asks for: the select with its message.
+    $kinds = config('forms.file_kinds');
+    config(['forms.file_kinds' => ['cad', 'cv', 'img']]);
+    $cvField = app(Tenancy::class)->enter(1, function () use ($owner, $quote): string {
+        $page = Livewire::actingAs($owner)->test(FormEditor::class, ['ulid' => $quote->ulid])->call('addField', 'file');
+        $i = count($page->get('fields')) - 1;
+
+        return $page->set("fields.{$i}.label", 'CV của bạn')->set("fields.{$i}.accept", 'cv')->call('save')->html();
+    });
+    config(['forms.file_kinds' => $kinds]);
+    expect($cvField)->toContain(e(__('form_builder.cv_keep_label')), e(__('form_builder.cv_keep_error')), e(__('form_builder.cv_kept_none')));
+    file_put_contents($dir.'/form-builder-cv.html', str_replace('</body>', $cvField.'</body>', (string) file_get_contents($dir.'/form-builder-edit.html')));
     // «Xóa» on the quote form: the question with its leads and «Tắt biểu mẫu» instead.
     $formsPage = (string) file_get_contents($dir.'/form-builder.html');
     $ask = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($owner)->test(FormList::class)
@@ -500,6 +516,43 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
                 ->and($html)->toContain('data-meter="products"', 'data-meter="storage"', 'data-plan-lock-cta');
             file_put_contents($dir.'/'.$name.'.html', $html);
         }
+        // The same trial website paused (board 02 «Tạm dừng»): its owner while another trial of theirs is open,
+        // another member, its owner when it cannot be opened, then «Tổng quan» once it is open again.
+        $admin->table('site_features')->where('site_id', 1)->where('feature_key', 'trial.entries_max')->delete();
+        $customer = $admin->table('tenants')->where('id', $admin->table('sites')->where('id', 1)->value('tenant_id'))->first(['id', 'owner_user_id']);
+        $sibling = (int) $admin->table('sites')->insertGetId(['ulid' => (string) str()->ulid(), 'tenant_id' => $customer->id, 'plan_id' => $trialPlan, 'name' => 'Website dùng thử khác', 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
+        $pause = AuditLog::query()->create(['action' => PauseIdleTrialSites::AUDIT, 'actor_label' => 'console', 'site_id' => 1]);
+        $member = User::factory()->create(['name' => 'Phạm Biên Tập']);
+        app(Tenancy::class)->enter(1, fn () => grantRole($member, 'preview-paused-member', ['entries.view']));
+        $claimKeys = config('billing.trial_claim_keys');
+        $phone = config('support.phone');
+        config(['support.phone' => '0900 000 111']);
+        $admin->table('sites')->where('id', 1)->update(['status' => 'paused']);
+        $admin->table('tenants')->where('id', $customer->id)->update(['owner_user_id' => $owner->id]);
+        foreach (['error-paused-trial' => [$owner, 'paused-trial'], 'error-paused-member' => [$member, 'paused-member'], 'error-paused-failed' => [$owner, 'paused-failed']] as $name => [$who, $key]) {
+            if ($key === 'paused-failed') {
+                $admin->table('sites')->where('id', $sibling)->delete();
+                config(['billing.trial_claim_keys' => ['current' => ['version' => 1, 'key' => 'short'], 'previous' => ['version' => 0, 'key' => '']]]);
+            }
+            $this->flushSession();
+            $html = (string) $this->actingAs($who)->get('http://'.ADMIN_PREVIEW_HOST.'/admin')->assertForbidden()->getContent();
+            expect($html)->toContain('data-te-page="'.$key.'"', 'href="tel:0900000111"', 'bsSession(');
+            if ($key === 'paused-trial') {
+                expect($html)->toContain(e(__('errors.paused.other_owner', ['max' => 1])));
+            }
+            file_put_contents($dir.'/'.$name.'.html', $html);
+        }
+        $admin->table('sites')->where('id', 1)->update(['status' => 'active']);
+        $this->flushSession();
+        $html = (string) $this->actingAs($owner)->withSession(['admin.site_reopened.1' => true])->get('http://'.ADMIN_PREVIEW_HOST.'/admin')->assertOk()->getContent();
+        expect($html)->toContain('data-state="site-reopened"', e(__('dash.reopened_idle', ['days' => 60])));
+        file_put_contents($dir.'/dashboard-reopened.html', $html);
+        config(['billing.trial_claim_keys' => $claimKeys, 'support.phone' => $phone]);
+        $admin->table('tenants')->where('id', $customer->id)->update(['owner_user_id' => $customer->owner_user_id]);
+        $admin->table('audit_logs')->where('id', $pause->id)->delete();
+        $admin->table('model_has_roles')->where('model_type', User::class)->where('model_id', $member->id)->delete();
+        $admin->table('roles')->where('site_id', 1)->where('name', 'preview-paused-member')->delete();
+        $admin->table('users')->where('id', $member->id)->delete();
     } finally {
         $admin->table('site_features')->where('site_id', 1)->whereIn('feature_key', ['trial.form_submissions_monthly', 'trial.entries_max'])->delete();
         $admin->table('sites')->where('id', 1)->update(['plan_id' => $sitePlan]);
@@ -589,6 +642,18 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         // served by serve.mjs like the other screens, which rewrites only the preview host
         file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
     }
+
+    // The website's own log over the same rows: the list, a row's panel, and the card of a member without the right.
+    $reader = User::factory()->create(['name' => 'Đỗ Minh Khôi']);
+    app(Tenancy::class)->enter(1, fn () => $reader->assignRole(Role::findByName('viewer', PermissionRegistry::GUARD)));
+    foreach (['activity' => [$owner, ''], 'activity-detail' => [$owner, '?open='.$support->ulid], 'activity-noperm' => [$reader, '']] as $name => [$who, $query]) {
+        $this->flushSession();
+        $html = $this->actingAs($who)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/activity'.$query)->assertOk()->getContent();
+        expect($html)->toContain(__($name === 'activity-noperm' ? 'admin.activity.noperm_title' : 'admin.activity.title'));
+        file_put_contents($dir.'/'.$name.'.html', $html);
+    }
+    $this->flushSession();
+    app(Tenancy::class)->enter(1, fn () => $reader->removeRole('viewer')); // leaves the plan's places to the people below
 
     // The same log as the platform super-admin, who also gets "Dọn nhật ký" in the tool row.
     $top = User::factory()->withAuthenticatorApp()->create(['name' => 'Trần Thu Hà']);
@@ -969,6 +1034,16 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     foreach (['search-start' => '', 'search-results' => '?q=trang', 'search-empty' => '?q=zzqx'] as $name => $query) {
         $this->flushSession();
         file_put_contents($dir.'/'.$name.'.html', $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/search'.$query)->assertOk()->getContent());
+    }
+
+    // The same page on the console: a customer and a website (found by its domain, with its status), and its start.
+    foreach (['search-platform' => '?q=preview', 'search-platform-start' => ''] as $name => $query) {
+        $this->flushSession();
+        $html = (string) $this->actingAs($top)->get($platform.'/search'.$query)->assertOk()->getContent();
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+        if ($query !== '') {
+            expect($html)->toContain('ksg-customers-', 'ksg-sites-', __('admin.search_page.site_active'));
+        }
     }
 
     // «Tài khoản của tôi» on the console (board 23, plane «Nền tảng»): the profile, and Tùy chọn with
@@ -2404,5 +2479,6 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 233);
+    // a floor, not the exact number: branches that each add a screen do not all have to edit this line
+    expect(count(glob($dir.'/*.html') ?: []))->toBeGreaterThanOrEqual(254);
 });

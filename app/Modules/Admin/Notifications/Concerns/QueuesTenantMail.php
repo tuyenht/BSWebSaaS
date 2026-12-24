@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Notifications\Concerns;
 
+use App\Modules\Admin\Support\Mail\MailExpired;
 use App\Modules\Admin\Support\Mail\MailLogWriter;
 use App\Modules\Admin\Support\Mail\MailQuota;
+use App\Modules\Admin\Support\Mail\PlatformOutboxNotReady;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Jobs\WithinSite;
@@ -20,8 +22,9 @@ use Throwable;
  *   1. re-enter the sending site's isolation (CurrentSite + RLS app.current_site_id),
  *      done by returning WithinSite job middleware (design.md §5 — the single audited
  *      tenant entry point, identical to HTTP);
- *   2. re-apply the resolved mailer, done by calling applyTenantMailer() at the top of
- *      the notification's toMail(), which now runs inside that WithinSite context.
+ *   2. re-apply the resolved mailer, done by calling applyTenantMailer() (applyPlatformMailer()
+ *      for an account mail) at the top of the notification's toMail(), which now runs inside
+ *      that WithinSite context.
  *
  * Bind the site at DISPATCH time (in the request, where CurrentSite is resolved) with
  * forCurrentSite(). The platform plane has no site → no middleware is added and the
@@ -29,6 +32,8 @@ use Throwable;
  */
 trait QueuesTenantMail
 {
+    use PlatformOutboxMail;
+
     /** Site this mail is sent for; null on the platform plane (operator console). */
     public ?int $tenantSiteId = null;
 
@@ -57,7 +62,8 @@ trait QueuesTenantMail
      * isolation an HTTP request gets (transaction + SET LOCAL app.current_site_id +
      * CurrentSite), and on the mail channel MailQuota (after it, inside the site) may hold an
      * ordinary mail back to the next day when the website's shared-outbox ceiling is reached.
-     * No site (platform plane) → no middleware → platform-default mailer.
+     * No site (platform plane) → none of these → platform-default mailer. Around them all, a mail whose
+     * code or link has an end finishes at once past it (EndExpiredMail).
      *
      * @return array<int, object>
      */
@@ -67,12 +73,13 @@ trait QueuesTenantMail
             $this->queuedChannel = $channel;
         }
 
+        $end = $channel === 'mail' ? $this->endMiddleware() : [];
         if ($this->tenantSiteId === null) {
-            return [];
+            return $end;
         }
 
         return $channel === 'mail'
-            ? [new WithinSite($this->tenantSiteId), new MailQuota]
+            ? [...$end, new WithinSite($this->tenantSiteId), new MailQuota]
             : [new WithinSite($this->tenantSiteId)];
     }
 
@@ -110,11 +117,19 @@ trait QueuesTenantMail
     }
 
     /**
-     * As applyTenantMailer(), but only ever the platform's shared outbox: for a mail carrying a link
-     * or code that acts on the person's account on every website (TenantMailer::applyPlatform()).
+     * As applyTenantMailer(), but only ever the platform's shared outbox: for a mail about who can sign
+     * in, to the person's account or to a website (TenantMailer::applyPlatform() names them). Such a
+     * mail says so in platformOutboxOnly() too.
+     *
+     * An outbox that is stored but cannot be used just now fails this try before anything leaves: the
+     * queue tries the mail again (its $tries and backoff()), and only the last failure is recorded. With
+     * none stored a retry would change nothing: the mail goes to the log mailer, recorded as not sent.
+     *
+     * @throws MailExpired
+     * @throws PlatformOutboxNotReady
      */
     protected function applyPlatformMailer(): void
     {
-        app(TenantMailer::class)->applyPlatform();
+        $this->setUpPlatformOutbox();
     }
 }

@@ -18,6 +18,11 @@
 | day, wrong codes before the lock, checks per code) are fixed in code
 | (App\Modules\Signup\Support\PendingSignups): they are the signed rules of the sign-up board.
 |
+| mail_alert_per_hour — how many codes mailed in a one-hour window, all networks together, are reported
+| as an error: the staff get a notice the first time in 24 hours, later windows are counted in the
+| morning summary. 0 or blank = never. Nothing is refused: the codes share the outbox of the sign-in codes and
+| password links of every website, so someone should look.
+|
 | posts_per_ip_per_minute — how many sign-up form posts (any step) one network address may send in a
 | minute, counted before the bot check: what keeps a flood off Cloudflare and off the code checks.
 |
@@ -27,11 +32,13 @@
 |
 | sign_in_url, password_reset_url — where «Đăng nhập» and «lấy lại mật khẩu» on the sign-up pages
 | lead: a full http(s) address. Blank or anything else (a path, another scheme) = the words are shown
-| without a link.
+| without a link. sign_in_url is also the button of the welcome mail; blank = no button there.
 |
 | support_phone, support_url — «Gọi hỗ trợ» and «Gửi yêu cầu hỗ trợ» on the page that says a new
 | website could not be made yet (step 4c). support_url must be a full http(s) address and the phone
-| must hold digits; blank or anything else = that link is not shown.
+| must hold digits; blank or anything else = that link is not shown there. The phone is also what
+| «gọi hỗ trợ» calls in the messages of steps 1 and 2 about the bot check and the network's hourly
+| limit; with none, those words stay, without a link.
 */
 
 return [
@@ -43,6 +50,8 @@ return [
     'per_ip_per_hour' => (int) env('SIGNUP_PER_IP_PER_HOUR', 10),
 
     'mails_per_ip_per_hour' => (int) env('SIGNUP_MAILS_PER_IP_PER_HOUR', 20),
+
+    'mail_alert_per_hour' => (int) env('SIGNUP_MAIL_ALERT_PER_HOUR', 100),
 
     'posts_per_ip_per_minute' => (int) env('SIGNUP_POSTS_PER_IP_PER_MINUTE', 20),
 

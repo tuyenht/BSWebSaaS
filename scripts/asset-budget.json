@@ -18,7 +18,7 @@
     },
     "resources/css/sf-hero.css": {
       "js": 0,
-      "css": 1122
+      "css": 1167
     },
     "resources/css/sf-slider.css": {
       "js": 0,
@@ -90,14 +90,14 @@
     },
     "resources/css/sf-consent.css": {
       "js": 0,
-      "css": 1690
+      "css": 1988
     },
     "resources/css/sf-builder-bridge.css": {
       "js": 0,
       "css": 1397
     },
     "resources/js/app.js": {
-      "js": 33344,
+      "js": 34410,
       "css": 0
     },
     "resources/js/sections.js": {
@@ -145,19 +145,19 @@
       "css": 0
     },
     "resources/js/sf-turnstile.js": {
-      "js": 655,
+      "js": 677,
       "css": 0
     },
     "resources/css/signup.css": {
       "js": 0,
-      "css": 2337
+      "css": 2445
     },
     "resources/js/signup.js": {
       "js": 1658,
       "css": 0
     },
     "resources/js/sf-lead-form.js": {
-      "js": 766,
+      "js": 1841,
       "css": 0
     },
     "resources/js/sf-map.js": {
@@ -185,7 +185,11 @@
       "css": 0
     },
     "resources/js/sf-consent.js": {
-      "js": 2970,
+      "js": 4040,
+      "css": 0
+    },
+    "resources/js/sf-ad-pixels.js": {
+      "js": 673,
       "css": 0
     },
     "resources/js/storefront.js": {
@@ -199,7 +203,7 @@
       "css": 0
     },
     "resources/js/admin-categories.js": {
-      "js": 41333,
+      "js": 42712,
       "css": 0
     },
     "resources/js/admin-picker-wait-frame.js": {
@@ -263,7 +267,7 @@
       "css": 0
     },
     "resources/js/admin-menus.js": {
-      "js": 43073,
+      "js": 45068,
       "css": 0
     },
     "resources/js/admin-bell.js": {
@@ -272,6 +276,14 @@
     },
     "resources/js/admin-floating-contact-icon.js": {
       "js": 735,
+      "css": 0
+    },
+    "_worker_assets/pbkdf2.js": {
+      "js": 1521,
+      "css": 0
+    },
+    "resources/js/page-check.js": {
+      "js": 1005,
       "css": 0
     },
     "resources/js/admin-passkey.js": {
@@ -295,7 +307,7 @@
       "css": 0
     },
     "resources/js/admin-search-quick.js": {
-      "js": 1633,
+      "js": 1751,
       "css": 0
     },
     "resources/js/admin-consent-notice.js": {

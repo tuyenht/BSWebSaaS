@@ -18,7 +18,7 @@
     @include('admin::partials.brand-tokens')
     @livewireStyles
 </head>
-<body class="admin-shell min-h-full bg-bg font-sans text-base text-text antialiased">
+<body class="admin-shell min-h-full bg-bg font-sans text-body text-text antialiased">
 @php
     $hasNav = ! empty($platformNav);
     // The current page's row: white ink, the active fill and an inset bar on the left — told
@@ -179,7 +179,21 @@
                 <x-bs-admin::brand-logo context="topbar" />
             </a>
 
+            {{-- Search (board 01), as on a website's admin, with the console's addresses and words: the screens, the
+                 customers and the websites the operator may open. $consoleSearch: who the results page lets in. --}}
+            @if ($consoleSearch)
+                @include('admin::partials.topbar-search', [
+                    'quickUrl' => route('platform.search.quick'),
+                    'allUrl' => route('platform.search'),
+                    'placeholders' => [__('admin.search_page.platform_placeholder'), __('admin.search_placeholder_4'), __('admin.search_placeholder_5')],
+                    'hint' => __('admin.search_page.platform_start_text'),
+                    'words' => ['sites' => array_map(__(...), \App\Modules\Admin\Support\Search\Platform\WebsiteSource::STATUS_WORDS)],
+                    'glyphs' => ['screen' => 'ri-arrow-right-up', 'customer' => 'ri-building-2', 'site' => 'ri-window'],
+                ])
+            @endif
+
             <div class="ms-auto flex shrink-0 items-center gap-1">
+                @includeWhen($consoleSearch, 'admin::partials.topbar-search-trigger')
                 @include('admin::partials.topbar-tools')
                 <span class="mx-1 hidden h-6 w-px bg-topbar-border sm:block" aria-hidden="true"></span>
                 @include('admin::partials.topbar-user')

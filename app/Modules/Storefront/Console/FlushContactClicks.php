@@ -217,6 +217,7 @@ final class FlushContactClicks extends Command
             Log::notice('contact clicks: dropped taps on channels the website has not saved', ['site_id' => $siteId, 'fields' => $unsaved]);
         }
 
+        ksort($grouped); // the same row order in every run: two side by side never wait for each other in a circle
         foreach (array_chunk(array_values($grouped), self::ROWS_PER_INSERT) as $chunk) {
             $bindings = [];
             foreach ($chunk as [$day, $channel, $placement, $clicks]) {

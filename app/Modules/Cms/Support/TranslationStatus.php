@@ -38,4 +38,19 @@ final class TranslationStatus
             $translation->status = self::of($entry);
         }
     }
+
+    /**
+     * A save from the editor of one language, filled and not yet saved: the language takes the entry's
+     * status where it can hold it, changed or not. A scheduled or private entry's keeps its own, as
+     * TransitionEntryStatus leaves it, unless its text was rewritten.
+     */
+    public static function ofEditorSave(Entry $entry, EntryTranslation $translation): void
+    {
+        if (in_array($entry->status, self::STATES, true)) {
+            $translation->status = $entry->status;
+
+            return;
+        }
+        self::beforeSave($entry, $translation);
+    }
 }

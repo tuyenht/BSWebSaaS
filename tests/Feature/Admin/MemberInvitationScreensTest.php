@@ -18,6 +18,7 @@ use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
 use Illuminate\Notifications\AnonymousNotifiable;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\URL;
@@ -129,6 +130,8 @@ it('mails a link to the invitation page on the site’s own host', function (): 
         $mail = $note->toMail($notifiable);
 
         return $notifiable->routes['mail'] === 'moi@example.test'
+            // never sent once the invitation is past its date
+            && $note->validUntil === Carbon::parse(DB::connection('pgsql_admin')->table('invitations')->where('email', 'moi@example.test')->sole()->expires_at)->getTimestamp()
             && str_starts_with((string) $mail->actionUrl, 'http://a.test/admin/invitations/')
             && str_contains(implode(' ', $mail->introLines), 'Chỉ xem');   // role by its label, never `viewer`
     });
@@ -200,7 +203,8 @@ it('returns to the page that sent the visitor to sign in, after the second facto
     $secret = $service->generateSecret();
     $user = User::factory()->create();
     $service->enable($user, $secret, totpCode($secret, -1));
-    session(['2fa.user_id' => $user->getAuthIdentifier(), 'url.intended' => 'http://a.test/admin/invitations/'.str_repeat('a', 64)]);
+    stageSecondStep($user);
+    session(['url.intended' => 'http://a.test/admin/invitations/'.str_repeat('a', 64)]);
 
     // a browser without passkeys: no offer to make one after the code, straight on
     Livewire::test(TwoFactorChallenge::class)
@@ -218,7 +222,7 @@ it('brings an invited account that passes the emailed code back to the invitatio
     $token = screensInvite('da-co@example.test');
     $accept = route('admin.invitations.accept', ['token' => $token]);
     app(Tenancy::class)->enter(1, fn () => Livewire::test(AcceptInvitation::class, ['token' => $token])->call('signIn'));
-    session(['2fa.user_id' => $invited->id]);
+    stageSecondStep($invited);
 
     app(Tenancy::class)->enter(1, function () use ($invited, $accept): void {
         app(EmailOtp::class)->send($invited);

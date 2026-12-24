@@ -8,7 +8,9 @@ use App\Modules\Admin\Support\AccountHostMissing;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\EmailOtp;
 use App\Modules\Admin\Support\LoginTurnstile;
+use App\Modules\Admin\Support\PassedFirstStep;
 use App\Modules\Admin\Support\PasskeySignIn;
+use App\Modules\Admin\Support\SignInBotCheck;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
@@ -45,7 +47,8 @@ final class Login extends Component
     public string $email = '';
 
     /**
-     * The one-shot confirmation flashed by the step that led here (password reset, email verified),
+     * The one-shot confirmation flashed by the step that led here (password reset, email verified), or
+     * the line that an earlier sign-in was stopped at its second step (PassedFirstStep),
      * kept for the life of this page: the flash is gone by the first re-render (a wrong password), and
      * the notice box would otherwise fall back to another notice's words.
      */
@@ -54,14 +57,18 @@ final class Login extends Component
 
     public function mount(): void
     {
+        $stopped = PassedFirstStep::stopped() ? __('auth.step2_ended') : '';
         $status = session('status');
-        $this->status = is_string($status) ? $status : '';
+        $this->status = is_string($status) ? $status : $stopped;
     }
 
     public string $password = '';
 
     /** Cloudflare Turnstile token, sent with the login call through a hidden wire:model field (see turnstile-field). */
     public string $turnstileToken = '';
+
+    /** The background check's answer, sent through a hidden wire:model field (send-check partial): only counted. */
+    public ?string $botCheck = '';
 
     /**
      * Cloudflare Turnstile tokens are single-use: a successful verify consumes the token, and a
@@ -73,6 +80,7 @@ final class Login extends Component
     private function refreshChallenge(): void
     {
         $this->turnstileToken = '';
+        $this->botCheck = '';
         $this->dispatch('bs-turnstile-reset');
     }
 
@@ -107,6 +115,8 @@ final class Login extends Component
         if (RateLimiter::tooManyAttempts($key, self::MAX_ATTEMPTS) || RateLimiter::tooManyAttempts($ipKey, self::MAX_IP_ATTEMPTS)) {
             return $this->throttled(max(1, RateLimiter::availableIn($key), RateLimiter::availableIn($ipKey)));
         }
+
+        $check = SignInBotCheck::observe($this->botCheck); // counted, never decides
 
         // Bot challenge next: a missing/failed Turnstile never reaches the credential check. Active
         // only when the CF keys are configured, the operator's system-wide toggle is on, and this host
@@ -245,8 +255,8 @@ final class Login extends Component
         // Second factor is mandatory: the authenticator app when enrolled, otherwise a
         // one-time code emailed to the (verified) address. The user is NOT authenticated
         // here — Auth::login happens only after the challenge passes.
-        session()->put('2fa.user_id', $user->getAuthIdentifier());
-        session()->forget('2fa.via');
+        PassedFirstStep::begin($user);
+        SignInBotCheck::passed($check);
 
         if ($user->two_factor_confirmed_at !== null) {
             return $this->redirectRoute(AdminPlane::prefix().'.two-factor.challenge', navigate: false);
@@ -258,7 +268,8 @@ final class Login extends Component
         // A member with a passkey for this host gets no mail yet: the next screen offers the
         // passkey first and sends the code when they ask for it (or their browser has no passkeys).
         if (! app(PasskeySignIn::class)->available($user) && app(EmailOtp::class)->canResend($user)) {
-            app(EmailOtp::class)->send($user);
+            $otp = app(EmailOtp::class);
+            PassedFirstStep::holdCode($otp->send($user) ? 0 : $otp->opensAt($user));
         }
 
         return $this->redirectRoute(AdminPlane::prefix().'.otp.challenge', navigate: false);
