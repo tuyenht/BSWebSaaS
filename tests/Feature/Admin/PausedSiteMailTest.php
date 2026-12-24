@@ -496,6 +496,11 @@ final class PsmUnlistedMail extends Illuminate\Notifications\Notification implem
         return (new MailMessage)->line('unlisted');
     }
 
+    public function failed(Throwable $e): void
+    {
+        report($e);
+    }
+
     protected function platformOutboxOnly(): bool
     {
         return true;
