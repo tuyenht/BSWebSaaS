@@ -17,6 +17,7 @@ use App\Modules\Cms\Actions\ChangeEntryExpiry;
 use App\Modules\Cms\Actions\CreateEntryDraft;
 use App\Modules\Cms\Actions\DuplicateEntry;
 use App\Modules\Cms\Actions\MoveEntryToSection;
+use App\Modules\Cms\Actions\OpenLegalDocumentSection;
 use App\Modules\Cms\Actions\PublishEntry;
 use App\Modules\Cms\Actions\PublishScheduledEntry;
 use App\Modules\Cms\Actions\RecordEntryRevision;
@@ -42,9 +43,11 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Models\LegalDocumentDetail;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\EntryCategoryWriter;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Identity\Models\User;
@@ -1434,4 +1437,28 @@ it('offers only a legal page at the plan\'s number of pages, and locks the add b
         ->assertViewHas('rowCan', fn (array $rows): bool => $rows[$page->ulid]['duplicate'])
         ->set('selected', [$page->ulid])
         ->assertViewHas('bulk', fn (array $bulk): bool => in_array('duplicate', array_column($bulk, 'key'), true)));
+});
+
+it('shows a document of a section the plan does not give to be read only: no fact saved, no kept text offered back', function (): void {
+    $features = fn () => DB::connection('pgsql_admin')->table('site_features')->where('site_id', 1)->where('feature_key', LegalDocumentSection::FEATURE);
+    $features()->insert(['site_id' => 1, 'feature_key' => LegalDocumentSection::FEATURE, 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]);
+    pscIn(fn (): bool => app(OpenLegalDocumentSection::class)->handle());
+    $kind = pscIn(fn (): Taxonomy => Taxonomy::query()->where('parent_id', ContentSection::query()->where('key', LegalDocumentSection::KEY)->firstOrFail()->taxonomy_id)->firstOrFail());
+    $document = pscPost($kind);
+    $kept = 'data-entry-kept';
+    pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $document->ulid])->assertSet('sectionShut', null)->assertSeeHtml($kept));
+
+    $features()->delete();
+    $before = pscStored();
+    pscIn(function () use ($document, $kept): void {
+        $form = Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $document->ulid])
+            ->assertViewHas('legalCard', fn (?array $card): bool => $card !== null && $card['read'] && $card['typeRead'])
+            ->assertDontSeeHtml($kept);
+        expect($form->get('sectionShut'))->not->toBeNull();
+        foreach (['save', 'publish', 'autosave'] as $press) {
+            $form->set('legalNumber', '15/QĐ')->call($press);
+        }
+        expect(LegalDocumentDetail::query()->count())->toBe(0);
+    });
+    expect(pscStored())->toBe($before);
 });

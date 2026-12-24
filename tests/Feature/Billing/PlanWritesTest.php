@@ -504,6 +504,31 @@ describe('products in a plan without them', function (): void {
         });
     });
 
+    it('writes nothing over another member\'s save once the plan takes no products, whichever answer the question gets', function (): void {
+        [$member, $other] = [plwMember(), plwMember()];
+        $product = plwProduct();
+
+        plwIn(1, function () use ($member, $other, $product): void {
+            config(['tenancy.writes_by_plan' => false]);
+            $asked = function (string $name) use ($member, $other, $product) {
+                $mine = Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $product->ulid]);
+                Livewire::actingAs($other)->test(ProductEditor::class, ['ulid' => $product->ulid])->set('name', $name)->call('save')->assertHasNoErrors();
+                $this->actingAs($member);
+                $mine->set('name', 'Tên đang gõ')->call('save');
+                expect($mine->get('stale'))->not->toBeNull();
+
+                return $mine;
+            };
+            [$keeps, $takes] = [$asked('Tên mới'), $asked('Tên mới hơn')];
+            config(['tenancy.writes_by_plan' => true]);
+            $before = plwStored();
+
+            $keeps->call('keepMine')->assertDispatched('bs-toast', text: __('catalog.err_plan_read_only'))->assertSet('name', 'Tên đang gõ');
+            $takes->call('takeNewer')->assertSet('name', 'Tên mới hơn')->call('undoLast')->assertSet('name', 'Tên đang gõ');
+            expect(plwStored())->toBe($before);
+        });
+    });
+
     it('says only the plan\'s sentence when a field is wrong too: no count of fields to fix', function (string $button): void {
         $member = plwMember();
         $product = plwProduct();

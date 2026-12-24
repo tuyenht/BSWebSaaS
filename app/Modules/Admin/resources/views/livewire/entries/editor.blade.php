@@ -140,9 +140,10 @@
         @if ($presence !== null)
             @include('admin::partials.edit-presence-strip')
         @endif
-        @if ($ulid !== null)
+        @if ($ulid !== null && $closed === null)
             {{-- Text kept on this device by «Lấy bản mới» (the stale question below): «Khôi phục» puts it
-                 back in the form, unsaved; «Bỏ» forgets it. Browser state only, never sent until asked. --}}
+                 back in the form, unsaved; «Bỏ» forgets it. Browser state only, never sent until asked. Not offered in
+                 a form that is only read: what was kept stays on the device for when the form takes changes again. --}}
             <div wire:ignore data-entry-kept x-show="rec" x-cloak x-on:bs-entry-kept.window="if ($event.detail && $event.detail.key === key) { rec = $event.detail.rec; }" x-data="{
                     key: @js($keptKey),
                     cfg: @js($keptWhen),
