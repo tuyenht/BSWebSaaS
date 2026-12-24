@@ -582,10 +582,11 @@ final readonly class StorefrontController
 
         $products = [];
         $extra = $chrome;
+        // an empty product list speaks of products on either layout, never of posts
+        $extra['emptyKey'] = 'storefront.no_products';
         if ($cards) {
             $extra['cards'] = $this->lists->productCards($rows, $locale);
             $extra['chips'] = $this->lists->chips($taxonomy, $locale)['chips'];
-            $extra['emptyKey'] = 'storefront.no_products';
             $extra['band'] = $this->listBand($resolved);
         } else {
             foreach ($rows as $product) {

@@ -307,6 +307,7 @@ it('gives no link to a product list that would be empty, and the list itself say
     offerSettings($site, null, ['out_of_stock' => 'hide']);
     expect($link())->toBeNull();
     foreach (['/san-pham', '/khuon-dap'] as $path) {
-        expect(offerGet($path))->toContain(__('storefront.no_products'))->not->toContain('<article class="sf-card');
+        expect(offerGet($path))->toContain(__('storefront.no_products'))
+            ->not->toContain('<article class="sf-card')->not->toContain(__('storefront.empty_category_title'));
     }
 });
