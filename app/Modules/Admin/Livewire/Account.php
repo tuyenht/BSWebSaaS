@@ -69,7 +69,7 @@ use Throwable;
  * The same page serves both planes: a website's admin (/admin/account, its layout) and the
  * platform console (/account, the console's layout, operators only). On the console it reads no
  * website: no site chip, no site defaults, and the notification choices give way to a note (the
- * console has no notification store yet).
+ * console's notices offer no choice per kind yet).
  */
 final class Account extends Component
 {
@@ -2497,7 +2497,7 @@ final class Account extends Component
 
     private function receives(User $user, string $kind): bool
     {
-        // The console has no notification store yet: nothing there to choose.
+        // The console's notices (PlatformNotificationKinds) offer no choice per kind yet.
         if (AdminPlane::isPlatform() || ! array_key_exists($kind, self::NOTICE_AUDIENCE)) {
             return false;
         }
