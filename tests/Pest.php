@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Support\ListMenuKit;
+use App\Modules\Admin\Support\PassedFirstStep;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
@@ -22,6 +23,7 @@ use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Bus\UniqueLock;
 use Illuminate\Contracts\Validation\UncompromisedVerifier;
+use Illuminate\Http\Request;
 use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -756,6 +758,15 @@ function totpCode(string $secret, int $steps = 0): string
     $engine = new Google2FA;
 
     return $engine->oathTotp($secret, $engine->getTimestamp() + $steps);
+}
+
+/** $user passed the first step of signing in and waits at the second one, on $host (default: the current request's). */
+function stageSecondStep(User $user, ?string $host = null): void
+{
+    if ($host !== null) {
+        app()->instance('request', Request::create("http://{$host}/"));
+    }
+    PassedFirstStep::begin($user);
 }
 
 /**

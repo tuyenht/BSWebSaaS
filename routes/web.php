@@ -60,6 +60,7 @@ use App\Modules\Admin\Livewire\Platform\Notifications as PlatformNotifications;
 use App\Modules\Admin\Livewire\Platform\Plans\Edit as PlanEdit;
 use App\Modules\Admin\Livewire\Platform\Plans\Index as PlansIndex;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PricingIndex;
+use App\Modules\Admin\Livewire\Platform\SearchResults as PlatformSearchResults;
 use App\Modules\Admin\Livewire\Platform\Sites\Create as SiteCreate;
 use App\Modules\Admin\Livewire\Platform\Sites\Detail as SiteDetail;
 use App\Modules\Admin\Livewire\Platform\Sites\Index as SiteIndex;
@@ -241,6 +242,8 @@ Route::domain((string) config('tenancy.platform_host'))
         Route::get('/notifications', PlatformNotifications::class)->name('platform.notifications');
         // The top-bar search's quick results (JSON): any operator; each group asks the right of its own screen.
         Route::get('/search/quick', [QuickSearchController::class, 'platform'])->middleware('throttle:'.QuickSearchController::LIMITER)->name('platform.search.quick');
+        // «Kết quả tìm kiếm», the full results of the same search: any operator; each group asks the right of its own screen.
+        Route::get('/search', PlatformSearchResults::class)->name('platform.search');
         // "Tài khoản của tôi": the operator's own account, the same page as a website's (own
         // profile, password, two-step sign-in, devices, linked accounts, preferences).
         Route::get('/account', Account::class)->name('platform.account');
