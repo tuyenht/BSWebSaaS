@@ -41,6 +41,10 @@ if (chromePath === '' || !existsSync(join(pages, 'index.json'))) {
 mkdirSync(out, { recursive: true });
 
 const index = JSON.parse(readFileSync(join(pages, 'index.json'), 'utf8')).filter((p) => only.length === 0 || only.includes(p.slug));
+if (index.length === 0) {
+    console.error('no page to measure: check --only and index.json');
+    process.exit(2);
+}
 const templates = Object.fromEntries(JSON.parse(readFileSync(join(repo, 'database/page-templates/templates.json'), 'utf8')).items
     .map((t) => [t.key.replace('template:', ''), t.body.vi]));
 // the drawn pictures (decorative in media.json): only these have a decoration text must keep clear of
@@ -251,9 +255,12 @@ const shot = async (file, clip) => {
     writeFileSync(join(out, file), Buffer.from(r.data, 'base64'));
 };
 
+// blocks that draw nothing on a new website: they list its branches, its posts or products, or play a video whose link is still empty
+const waitsForData = (b) => ['branches', 'entry_grid', 'product_grid'].includes(b.type) || (b.type === 'video' && !b.props.url);
+
 const rows = [];
 let flagged = 0;
-for (const { slug, blocks } of index) {
+const sweep = async () => { for (const { slug, blocks } of index) {
     for (const [width, height] of [[1440, 900], [375, 812]]) {
         current = { console: [], failed: [] };
         await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 768 });
@@ -274,7 +281,8 @@ for (const { slug, blocks } of index) {
         const row = { slug, width, overflow: m.scrollWidth > m.clientWidth, wide: m.wide, broken: m.broken, failed: current.failed, console: current.console,
             overlap: m.overlap, zeroPlans: zeroPlans.length, priceWrong, yearsChecked: years.length, yearsWrong, empty: m.empty, clipped: m.clipped,
             blocks: blocks.length, drawn: m.blocks.length, grids: m.blocks.map((b) => ({ el: b.el, ...b.grid })), missing, flatBlocks: m.blocks.filter((b) => b.h < 8).map((b) => b.el), height: m.height };
-        const bad = row.overflow || row.broken.length || row.failed.length || row.console.length || row.overlap.length || row.priceWrong.length || row.yearsWrong.length || row.empty.length;
+        const bad = row.overflow || row.broken.length || row.failed.length || row.console.length || row.overlap.length || row.priceWrong.length || row.yearsWrong.length || row.empty.length
+            || row.clipped.length || row.flatBlocks.length || row.missing > body.filter(waitsForData).length;
         row.flagged = Boolean(bad);
         flagged += bad ? 1 : 0;
         rows.push(row);
@@ -286,7 +294,8 @@ for (const { slug, blocks } of index) {
             }
         }
     }
-}
+} };
+await sweep().catch(async (e) => { console.error(String(e)); await cleanUp(); process.exit(2); });
 
 writeFileSync(join(out, 'sweep.json'), JSON.stringify({ year: thisYear, pages: rows.length, flagged, rows }, null, 1));
 console.log(`${rows.length} page×width rows, ${flagged} flagged → ${join(out, 'sweep.json')}`);

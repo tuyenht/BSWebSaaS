@@ -76,7 +76,7 @@ final class PageTemplates
                 return $value;
             }
             if (count($value) === 1 && is_string($value['media'] ?? null)) {
-                return isset($media[$value['media']]) ? $media[$value['media']]->id : null;
+                return ($media[$value['media']] ?? throw new RuntimeException("no picture for the slot {$value['media']}"))->id;
             }
 
             return array_map($resolve, $value);
