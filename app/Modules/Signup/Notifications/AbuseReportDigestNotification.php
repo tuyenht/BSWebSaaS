@@ -21,7 +21,7 @@ use RuntimeException;
 use Throwable;
 
 /**
- * The abuse reports that had no mail of their own, in one mail to the platform's support mailbox
+ * The abuse reports that had no mail of their own, in one mail to the platform's support address (AbuseReports::mailbox())
  * (Signup\Console\SendAbuseReportDigest). The same outbox, queue and encryption as the mail of one report
  * (AbuseReportNotification), and the same care for what reporters typed: shown as typed, cut when long,
  * never a link, a picture or markup, never in the subject. No reporter's address is in it; a report's code

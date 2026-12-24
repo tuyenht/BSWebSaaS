@@ -23,7 +23,7 @@ use Throwable;
 
 /**
  * The reports visitors send about a free-trial website («Báo lạm dụng»). A report is stored first, then a
- * mail with the whole of it is queued to the platform's support mailbox; whatever happens to the mail, the
+ * mail with the whole of it is queued to the platform's support address (mailbox()); whatever happens to the mail, the
  * report is kept.
  *
  * Limits (config signup.report). Per network address and hour (the same network rule as sign-up), counted

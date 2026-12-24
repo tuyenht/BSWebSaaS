@@ -20,7 +20,7 @@ use RuntimeException;
 use Throwable;
 
 /**
- * One abuse report, whole, to the platform's support mailbox. Sent only through the platform's own
+ * One abuse report, whole, to the platform's support address (AbuseReports::mailbox()). Sent only through the platform's own
  * outbox and from its own address; with none set up it fails rather than pass as sent. Queued, with a few
  * retries; the queued job is encrypted (it may name the reporter). The report itself is stored already, and
  * when every try fails it is kept as one with no mail of its own, for the next morning's mail.
