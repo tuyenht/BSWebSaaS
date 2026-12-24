@@ -7,6 +7,7 @@ use App\Modules\Admin\Http\Controllers\FacebookDataDeletionController;
 use App\Modules\Admin\Http\Controllers\HintPreferenceController;
 use App\Modules\Admin\Http\Controllers\LeadExportController;
 use App\Modules\Admin\Http\Controllers\LeadFileDownloadController;
+use App\Modules\Admin\Http\Controllers\LocaleSwitchController;
 use App\Modules\Admin\Http\Controllers\MediaFileDownloadController;
 use App\Modules\Admin\Http\Controllers\OAuthController;
 use App\Modules\Admin\Http\Controllers\QuickSearchController;
@@ -84,7 +85,6 @@ use App\Modules\Admin\Livewire\WebsiteAppearanceSettings;
 use App\Modules\Admin\Livewire\WorkflowSettings;
 use App\Modules\Admin\Navigation\SettingsMenu;
 use App\Modules\Admin\Support\Leads\LeadExportTicket;
-use App\Modules\Admin\Support\Locales;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Routing\PathBuilder;
@@ -97,6 +97,8 @@ use App\Modules\Signup\Http\Controllers\SignupWebsiteController;
 use App\Modules\Signup\Http\Middleware\ThrottleSignupPosts;
 use App\Modules\Storefront\Http\Controllers\ConsentNoticePreviewController;
 use App\Modules\Storefront\Http\Controllers\FormSubmissionController;
+use App\Modules\Storefront\Http\Controllers\IssueBotCheck;
+use App\Modules\Storefront\Http\Controllers\LlmsTxtController;
 use App\Modules\Storefront\Http\Controllers\MaintenancePreviewController;
 use App\Modules\Storefront\Http\Controllers\ProductPreviewController;
 use App\Modules\Storefront\Http\Controllers\RecordConsent;
@@ -110,9 +112,11 @@ use App\Modules\Storefront\Http\Controllers\StorefrontController;
 use App\Modules\Storefront\Http\Middleware\ConditionalGet;
 use App\Modules\Storefront\Http\Middleware\EdgeCacheHeaders;
 use App\Modules\Storefront\Http\Middleware\PreloadHeadAssets;
+use App\Modules\Storefront\Http\Middleware\ServePageFormat;
 use App\Modules\Storefront\Http\Middleware\ShowSiteStatePage;
 use App\Modules\Storefront\Http\Middleware\StorefrontSession;
 use App\Modules\Storefront\IndexNow\IndexNowKey;
+use App\Modules\Storefront\Markdown\PageFormat;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Http\Controllers\CaddyAskController;
 use App\Modules\Tenancy\Http\Middleware\ServeOnPrimaryDomain;
@@ -175,15 +179,10 @@ Route::domain((string) config('tenancy.platform_host'))
         })->name('platform.verification.verify');
 
         // Switch UI locale on the platform console — mirrors admin.locale so the shared auth
-        // layout's language switcher (AdminPlane::route('locale')) resolves on this plane too.
-        Route::get('/locale', function () {
-            $set = (string) request('set');
-            if (in_array($set, Locales::codes(), true)) {
-                session(['locale' => $set]);
-            }
-
-            return back(fallback: route('platform.login'));
-        })->name('platform.locale');
+        // layout's language switcher (AdminPlane::route('locale')) resolves on this plane too. It saves a
+        // signed-in member's pick to their account, so a session that was ended may not use it.
+        Route::get('/locale', LocaleSwitchController::class)
+            ->middleware(['auth.session', TrackSignedInDevice::class])->name('platform.locale');
 
         // The console host's front page: a signed-in member goes on to the console; a visitor (and the
         // Google/Facebook app reviews, which need a public page saying what the app is) gets the intro.
@@ -410,16 +409,9 @@ Route::prefix(config('admin.prefix', 'admin'))
             return redirect()->route('admin.login')->with('status', __('auth.email_verified'));
         })->name('admin.verification.verify');
 
-        // Switch UI locale (the language switcher links here). Session-scoped, applied
-        // by SetLocale; only accepts codes that have a lang/{code}.json file on disk.
-        Route::get('/locale', function () {
-            $set = (string) request('set');
-            if (in_array($set, Locales::codes(), true)) {
-                session(['locale' => $set]);
-            }
-
-            return back(fallback: route('admin.login'));
-        })->name('admin.locale');
+        // Switch UI locale (the language switcher links here); same guard as on the console.
+        Route::get('/locale', LocaleSwitchController::class)
+            ->middleware(['auth.session', TrackSignedInDevice::class])->name('admin.locale');
     });
 
 // ── Tenant admin plane — protected (auth + tenant context + site membership). A free trial paused as
@@ -672,6 +664,21 @@ Route::post('/forms/{key}', FormSubmissionController::class)
     ->middleware([SetCurrentSite::class, 'site.active'])
     ->name('storefront.forms.submit');
 
+// ── Background bot check — GET /_check/{contact|login}, asked by the page's own script when a visitor
+//    starts on a contact form or a sign-in page: one signed challenge as JSON, never stored. No
+//    session, no cookie; per-address rate limit. On a website's host it is bound to that website (a
+//    paused one too: its people still sign in); the platform console's host, first here, has none. ──
+Route::domain((string) config('tenancy.platform_host'))
+    ->get(IssueBotCheck::PATH.'/{scope}', IssueBotCheck::class)
+    ->whereIn('scope', ['login'])
+    ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
+    ->name('platform.bot-check');
+Route::get(IssueBotCheck::PATH.'/{scope}', IssueBotCheck::class)
+    ->whereIn('scope', ['contact', 'login'])
+    ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
+    ->middleware([SetCurrentSite::class, 'site.active:paused'])
+    ->name('storefront.bot-check');
+
 // ── Storefront page views — POST /_view/{entry ulid}, sent by the visitor's browser (sf-view.js)
 //    so a page served from the edge is counted too. Public like the lead form: no session, no
 //    cookie, no CSRF token (it records a tally, acts as nobody); per-IP rate limit, bots ignored.
@@ -714,7 +721,7 @@ Route::post(RecordCspReport::PATH, RecordCspReport::class)
 $storefrontSessionless = [StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class];
 $storefrontPage = [
     StorefrontSession::class, ServeOnPrimaryDomain::class, SetCurrentSite::class, 'site.active',
-    ConditionalGet::class, PreloadHeadAssets::class, EdgeCacheHeaders::class,
+    ConditionalGet::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
 ];
 
 // ── Per-tenant sitemap + robots (same middleware as storefront; registered BEFORE the
@@ -737,6 +744,15 @@ Route::get('/robots.txt', function (Request $request, SiteSeo $seo) {
 
     return response($seo->robotsTxt($sitemap), 200, ['Content-Type' => 'text/plain; charset=utf-8', 'X-Content-Type-Options' => 'nosniff']);
 })->withoutMiddleware($storefrontSessionless)->middleware($storefrontPage);
+
+// The website's index for AI tools (LlmsTxtController): the default language unprefixed, every other
+// public language under its prefix, like the search page's addresses. Before the catch-all page route,
+// which refuses any address with a dot in it.
+Route::get(PageFormat::INDEX_PATH, LlmsTxtController::class)
+    ->withoutMiddleware($storefrontSessionless)->middleware($storefrontPage);
+Route::get('/{locale}'.PageFormat::INDEX_PATH, LlmsTxtController::class)
+    ->where('locale', '[A-Za-z]{2}(-[A-Za-z0-9]{2,8})?')
+    ->withoutMiddleware($storefrontSessionless)->middleware($storefrontPage);
 
 // The website's IndexNow key, read by the search engines to check that an announcement of its pages
 // (AnnounceSitePages) comes from it. Only this website's own key answers; any other name of that shape
@@ -772,7 +788,7 @@ Route::prefix(config('admin.prefix', 'admin'))
 //    page here too; its slug is reserved, so no content can take the address (PathBuilder). ─────────
 $storefrontSearch = [
     StorefrontSession::class, ServeOnPrimaryDomain::class, SetCurrentSite::class, ShowSiteStatePage::class,
-    ConditionalGet::class, PreloadHeadAssets::class, EdgeCacheHeaders::class,
+    ConditionalGet::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
 ];
 Route::get(PathBuilder::SEARCH_PATH, SearchController::class)
     ->withoutMiddleware($storefrontSessionless)->middleware($storefrontSearch);
@@ -800,5 +816,5 @@ Route::fallback(StorefrontController::class)
     ->withoutMiddleware($storefrontSessionless)
     ->middleware([
         StorefrontSession::class, ServeOnPrimaryDomain::class, SetCurrentSite::class, ShowSiteStatePage::class,
-        ConditionalGet::class, PreloadHeadAssets::class, EdgeCacheHeaders::class,
+        ConditionalGet::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
     ]);

@@ -156,7 +156,7 @@ trait TranslatesWithAi
         $why = $this->aiRefusal($code);
         if ($why !== null || ! is_string($code)) {
             $message = Cast::string(__($why ?? 'entries.ai.err_language'));
-            $this->dispatch('bs-toast', text: $message, icon: 'error', stay: true);
+            $this->dispatch('bs-toast', text: $message, icon: 'error', stay: true, close: __('admin.close'));
 
             return self::aiRefused($message);
         }
@@ -164,7 +164,7 @@ trait TranslatesWithAi
         $confirmed = $replace === true && is_string($version) && $version !== '' ? $version : null;
         $result = app(AiTranslationRun::class)->run($this->aiItem(), app(SiteLocale::class)->default(), $code, $confirmed);
         if (! $result['ok']) {
-            $this->dispatch('bs-toast', text: $result['message'], icon: 'error', stay: true);
+            $this->dispatch('bs-toast', text: $result['message'], icon: 'error', stay: true, close: __('admin.close'));
 
             return $result;
         }
