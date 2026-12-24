@@ -1,0 +1,236 @@
+<?php
+
+use App\Modules\Shared\Ai\Content\PostAnswerReader;
+use App\Modules\Shared\Ai\Content\PostText;
+use App\Modules\Shared\Ai\Writing\PostAudience;
+use App\Modules\Shared\Ai\Writing\PostBrief;
+use App\Modules\Shared\Ai\Writing\PostExtra;
+use App\Modules\Shared\Ai\Writing\PostKind;
+use App\Modules\Shared\Ai\Writing\PostLength;
+use App\Modules\Shared\Ai\Writing\PostLink;
+use App\Modules\Shared\Ai\Writing\PostOutline;
+use App\Modules\Shared\Ai\Writing\PostOutlineRow;
+use App\Modules\Shared\Ai\Writing\PostTone;
+
+/* What is accepted of a post writer's answer and what is refused: shape, plain text, language, sources. */
+
+const PAR_TEXT = 'Chọn đúng loại thép giúp chi tiết bền hơn và dễ gia công hơn trong xưởng của bạn.';
+
+/** @param  list<PostExtra>  $extras */
+function parBrief(array $extras = [], string $language = 'vi', array $links = []): PostBrief
+{
+    return new PostBrief('Chọn thép cho chi tiết máy', PostKind::Guide, PostAudience::Retail, PostTone::Plain, PostLength::Short, $language, extras: $extras, links: $links);
+}
+
+/** @return array<string, mixed> */
+function parRow(int $words, string $part = 'none', array $with = []): array
+{
+    return ['heading' => 'Chọn thép thế nào', 'question' => 'Nên chọn loại thép nào?', 'points' => ['Độ cứng của thép'], 'words' => $words, 'part' => $part, ...$with];
+}
+
+/** @return list<string> */
+function parOutlineProblems(array $answer, ?PostBrief $brief = null): array
+{
+    return PostAnswerReader::outline($brief ?? parBrief(), $answer)->problems;
+}
+
+/** The reading of a section's blocks for a row of $words words that carries $extra. */
+function parSection(array $blocks, ?PostExtra $extra = null, int $words = 20, ?PostBrief $brief = null)
+{
+    $brief ??= parBrief($extra === null ? [] : [$extra]);
+
+    return PostAnswerReader::section($brief, new PostOutline([new PostOutlineRow('Mục', '', [], $words, $extra)]), 0, ['blocks' => $blocks]);
+}
+
+it('accepts an outline of three to twelve rows and fits their words to the length asked', function (): void {
+    $reading = PostAnswerReader::outline(parBrief(), ['rows' => [parRow(100), parRow(100), parRow(200)]]);
+
+    expect($reading->problems)->toBe([])
+        ->and(array_map(static fn (PostOutlineRow $row): int => $row->words, $reading->value->outline->rows))->toBe([150, 150, 300])
+        ->and($reading->value->outline->rows[0]->points)->toBe(['Độ cứng của thép']);
+});
+
+it('refuses an outline of any other shape', function (mixed $answer): void {
+    $reading = PostAnswerReader::outline(parBrief(), $answer);
+
+    expect($reading->value)->toBeNull()->and($reading->problems)->not->toBe([]);
+})->with([
+    'nothing' => [[]],
+    'another field beside' => [['rows' => [parRow(200), parRow(200), parRow(200)], 'note' => 'x']],
+    'no list' => [['rows' => ['a' => parRow(200), 'b' => parRow(200), 'c' => parRow(200)]]],
+    'a text' => [['rows' => 'three rows']],
+    'two rows' => [['rows' => [parRow(300), parRow(300)]]],
+    'thirteen rows' => [['rows' => array_fill(0, 13, parRow(46))]],
+    'a row with a field more' => [['rows' => [parRow(200), parRow(200), parRow(200, with: ['html' => ''])]]],
+    'words as a text' => [['rows' => [parRow(200), parRow(200), parRow(200, with: ['words' => '200'])]]],
+    'no words' => [['rows' => [parRow(200), parRow(200), parRow(0)]]],
+    'an empty heading' => [['rows' => [parRow(200), parRow(200), parRow(200, with: ['heading' => ' '])]]],
+    'a row of content with no question' => [['rows' => [parRow(200), parRow(200), parRow(200, with: ['question' => ''])]]],
+    'too many points' => [['rows' => [parRow(200), parRow(200), parRow(200, with: ['points' => array_fill(0, 11, 'Độ cứng')])]]],
+    'an unknown part' => [['rows' => [parRow(200), parRow(200), parRow(200, 'video')]]],
+    'a part not ticked' => [['rows' => [parRow(200), parRow(200), parRow(200, 'faq')]]],
+]);
+
+it('wants exactly one row for each ticked part, and content beside them', function (): void {
+    $brief = parBrief([PostExtra::Questions, PostExtra::Table, PostExtra::ShortAnswer]);
+    $rows = [parRow(200), parRow(200, 'tbl'), parRow(200, 'faq')];
+
+    expect(parOutlineProblems(['rows' => $rows], $brief))->toBe([])
+        ->and(parOutlineProblems(['rows' => [$rows[0], $rows[0], $rows[1]]], $brief))->toBe(['Exactly one row must have the part "faq"; 0 have.'])
+        ->and(parOutlineProblems(['rows' => [...$rows, $rows[2]]], $brief))->toBe(['Exactly one row must have the part "faq"; 2 have.'])
+        // the short answer opens other rows: it is no row of its own
+        ->and(parOutlineProblems(['rows' => [...$rows, parRow(100, 'def')]], $brief))->toBe(['No row may have the part "def".']);
+
+    $parts = parBrief([PostExtra::Questions, PostExtra::Summary, PostExtra::KeyPoints]);
+    expect(parOutlineProblems(['rows' => [parRow(200, 'faq'), parRow(200, 'tldr'), parRow(200, 'take')]], $parts))->toBe(['At least one row must hold the content itself (part "none").']);
+});
+
+it('accepts each kind of block with its own fields and gives them back typed', function (PostExtra $extra, array $block): void {
+    $reading = parSection([$block, ['kind' => 'paragraph', 'text' => PAR_TEXT]], $extra);
+
+    expect($reading->problems)->toBe([])
+        ->and($reading->value->blocks[0]->toArray())->toBe($block)
+        ->and($reading->figures)->toBe([]);
+})->with([
+    'table' => [PostExtra::Table, ['kind' => 'table', 'head' => ['Loại thép', 'Hợp với'], 'rows' => [['Thép tấm', 'Khung máy'], ['Thép ống', '']]]],
+    'checklist' => [PostExtra::Checklist, ['kind' => 'checklist', 'items' => ['Đo lại bề mặt', 'Lau sạch dầu']]],
+    'questions' => [PostExtra::Questions, ['kind' => 'questions', 'pairs' => [['question' => 'Có cần sơn không?', 'answer' => 'Nên sơn khi đặt ngoài trời.']]]],
+    'summary' => [PostExtra::Summary, ['kind' => 'summary', 'items' => ['Chọn theo tải trọng.']]],
+    'key points' => [PostExtra::KeyPoints, ['kind' => 'key_points', 'items' => ['Chọn theo tải trọng.']]],
+    'call to action' => [PostExtra::CallToAction, ['kind' => 'call_to_action', 'text' => 'Gửi bản vẽ để được tư vấn.']],
+]);
+
+it('refuses a section of any other shape', function (array $blocks): void {
+    $reading = parSection($blocks, PostExtra::Table);
+
+    expect($reading->value)->toBeNull()->and($reading->problems)->not->toBe([]);
+})->with([
+    'no blocks' => [[]],
+    'a kind that does not exist' => [[['kind' => 'html', 'text' => PAR_TEXT]]],
+    'a kind not ticked' => [[['kind' => 'table', 'head' => ['A', 'B'], 'rows' => [['a', 'b']]], ['kind' => 'checklist', 'items' => [PAR_TEXT]]]],
+    'the field of another kind' => [[['kind' => 'paragraph', 'items' => [PAR_TEXT]]]],
+    'a field more' => [[['kind' => 'table', 'head' => ['A', 'B'], 'rows' => [['a', 'b']]], ['kind' => 'paragraph', 'text' => PAR_TEXT, 'style' => 'x']]],
+    'the ticked part missing' => [[['kind' => 'paragraph', 'text' => PAR_TEXT]]],
+    'a table of one column' => [[['kind' => 'table', 'head' => ['A'], 'rows' => [['a']]], ['kind' => 'paragraph', 'text' => PAR_TEXT]]],
+    'a row with a cell missing' => [[['kind' => 'table', 'head' => ['A', 'B'], 'rows' => [['a']]], ['kind' => 'paragraph', 'text' => PAR_TEXT]]],
+    'a nested value' => [[['kind' => 'paragraph', 'text' => ['a' => PAR_TEXT]]]],
+]);
+
+it('refuses a section far from the words planned, but not one a little off', function (int $words, bool $accepted): void {
+    $text = implode(' ', array_fill(0, $words, 'thép'));
+    $blocks = array_map(static fn (string $part): array => ['kind' => 'paragraph', 'text' => $part], str_split($text.' ', 1998));
+
+    expect(parSection(array_map(static fn (array $block): array => ['kind' => 'paragraph', 'text' => trim($block['text'])], $blocks), words: 100)->problems === [])->toBe($accepted);
+})->with([[39, false], [40, true], [240, true], [241, false]]);
+
+it('opens a row of content with the short answer when it is ticked, and no other row', function (): void {
+    $brief = parBrief([PostExtra::ShortAnswer, PostExtra::KeyPoints]);
+    $definition = ['kind' => 'definition', 'text' => 'Thép tốt là thép hợp với tải trọng của chi tiết.'];
+    $text = ['kind' => 'paragraph', 'text' => PAR_TEXT];
+
+    expect(parSection([$definition, $text], brief: $brief)->problems)->toBe([])
+        ->and(parSection([$text, $definition], brief: $brief)->problems)->toBe(['The section must open with a "definition" block, the short answer.'])
+        ->and(parSection([$definition, $text])->value)->toBeNull()
+        ->and(parSection([['kind' => 'key_points', 'items' => [PAR_TEXT]], $definition], PostExtra::KeyPoints, brief: $brief)->value)->toBeNull();
+});
+
+it('lists only the sources the customer gave, as the customer wrote them, each once', function (): void {
+    $brief = parBrief([PostExtra::Sources], links: [new PostLink('https://Example.com/thep', 'Bài về thép')]);
+    $sources = static fn (string ...$urls): array => [['kind' => 'sources', 'links' => array_map(static fn (string $url): array => ['title' => 'A guide to steel', 'url' => $url], array_values($urls))]];
+    $read = static fn (array $blocks) => parSection($blocks, PostExtra::Sources, brief: $brief);
+
+    expect($read($sources('https://example.com/thep', 'https://EXAMPLE.com/thep#muc-2'))->value->blocks[0]->links)->toEqual([new PostLink('https://Example.com/thep', 'A guide to steel')])
+        ->and($read($sources('https://example.com/khac'))->value)->toBeNull()
+        ->and($read($sources('https://example.com/thep', 'https://other.test'))->value)->toBeNull()
+        ->and($read($sources('javascript:alert(1)'))->value)->toBeNull()
+        ->and($read([...$sources('https://example.com/thep'), ['kind' => 'paragraph', 'text' => PAR_TEXT]])->value)->toBeNull();
+});
+
+it('refuses three titles that are not three, and an excerpt a post cannot store', function (): void {
+    $brief = parBrief();
+    $outline = new PostOutline([new PostOutlineRow('Mục', '', [], 100)]);
+    $titles = ['Chọn thép cho chi tiết máy', 'Thép nào hợp với chi tiết của bạn', 'Cách chọn thép không phải làm lại'];
+    $read = static fn (array $titles, string $excerpt = PAR_TEXT) => PostAnswerReader::finish($brief, $outline, ['titles' => $titles, 'excerpt' => $excerpt]);
+    $long = static fn (int $count): string => rtrim(mb_substr(str_repeat('thép tốt và bền ', 40), 0, $count - 1)).'.';
+
+    expect($read($titles)->value->titles)->toBe($titles)
+        ->and($read($titles)->value->excerpt)->toBe(PAR_TEXT)
+        ->and($read([$titles[0], $titles[1]])->value)->toBeNull()
+        ->and($read([...$titles, 'Một tựa đề nữa cho bài'])->value)->toBeNull()
+        ->and($read([$titles[0], $titles[1], mb_strtoupper($titles[0])])->value)->toBeNull()
+        ->and($read([$titles[0], $titles[1], 'Thép'])->value)->toBeNull()
+        ->and($read($titles, 'Bài về thép.')->value)->toBeNull()
+        ->and(mb_strlen($long(255)))->toBe(255)
+        ->and($read($titles, $long(255))->problems)->toBe([])
+        ->and($read($titles, $long(255).'.')->value)->toBeNull()
+        ->and(PostAnswerReader::finish($brief, $outline, ['titles' => $titles, 'excerpt' => PAR_TEXT, 'seo' => 'x'])->value)->toBeNull();
+});
+
+it('passes plain text only', function (string $text, ?string $flaw): void {
+    expect(PostText::flaw($text))->toBe($flaw)
+        ->and(parSection([['kind' => 'paragraph', 'text' => PAR_TEXT.' '.$text]])->value === null)->toBe($flaw !== null);
+})->with([
+    'a tag' => ['Xem <b>ngay</b>', 'HTML'],
+    'a script' => ['<script>alert(1)</script>', 'HTML'],
+    'a tag behind an invisible character' => ["<\u{200B}b>", 'HTML'],
+    'an entity' => ['Thép &amp; gỗ', 'HTML'],
+    'a link' => ['Xem https://example.com', 'a link'],
+    'www' => ['Xem www.example.com', 'a link'],
+    'a path' => ['Xem example.com/thep', 'a link'],
+    'a script address' => ['javascript:alert(1)', 'a link'],
+    'bold' => ['Rất **bền** nhé', 'Markdown marks'],
+    'italic' => ['Rất *bền* nhé', 'Markdown marks'],
+    'code' => ['Dùng `x`', 'Markdown marks'],
+    'a Markdown link' => ['[thép](x)', 'Markdown marks'],
+    'a blank' => ['Gọi {{phone}}', 'a blank to fill in'],
+    'a blank in brackets' => ['Gọi [số điện thoại]', 'a blank to fill in'],
+    'a comparison' => ['Khi x < y thì tốt', null],
+    'a multiplication' => ['a * b * c', null],
+    'a company' => ['Phòng R&D; xưởng A&B', null],
+    'snake case' => ['tệp ban_ve_moi', null],
+]);
+
+it('refuses Markdown that opens a line', function (string $text): void {
+    expect(PostText::flaw($text))->toBe('Markdown marks');
+})->with(['# Tiêu đề', '- mục', '* mục', '> trích', "a\n| a | b |", "a\n---"]);
+
+it('hands on one clean line in composed letters', function (): void {
+    expect(PostText::clean("  The\u{0301}p\u{200B}\n tốt\x07 "))->toBe('Thép tốt');
+});
+
+it('refuses an answer in another language than the one asked', function (string $language, string $text, bool $wrong): void {
+    expect(PostText::wrongLanguage([$text], $language))->toBe($wrong);
+})->with([
+    'Vietnamese' => ['vi', PAR_TEXT, false],
+    'English for Vietnamese' => ['vi', 'The right steel makes a part last longer and easier to cut.', true],
+    'English' => ['en', 'The right steel makes a part last longer and easier to cut.', false],
+    'Vietnamese for English' => ['en', PAR_TEXT, true],
+    'Vietnamese for French' => ['fr', PAR_TEXT, true],
+    'French' => ['fr', "L'acier choisi rend la pièce plus durable et facile à usiner.", false],
+    'Japanese' => ['ja', '適切な鋼材を選ぶと部品が長持ちします。', false],
+    'Chinese for Japanese' => ['ja', '选择合适的钢材可以延长零件寿命', true],
+    'Chinese' => ['zh', '选择合适的钢材可以延长零件寿命', false],
+    'Japanese for Chinese' => ['zh', '適切な鋼材を選ぶと部品が長持ちします。', true],
+    'Korean' => ['ko', '알맞은 강재를 고르면 부품이 오래 가고 가공도 한결 쉬워집니다', false],
+    'too short to tell' => ['vi', 'Precision CNC', false],
+]);
+
+it('refuses a text that names an AI service or speaks as one, unless the customer writes about it', function (string $text, string $material, bool $named): void {
+    expect(PostText::namesService($text, $material))->toBe($named);
+})->with([
+    ['Bài này do Claude viết', '', true], ['Dùng ChatGPT để hỏi', '', true], ['Dùng ChatGPT để hỏi', 'Cách dùng chatgpt trong xưởng', false],
+    ['As an AI, I cannot say', '', true], ['Tôi là mô hình ngôn ngữ lớn', '', true], ['Trí tuệ nhân tạo trong xưởng', '', false],
+]);
+
+it('counts words as the AI word book does', function (): void {
+    expect(PostText::words('Thép tốt - bền, 5 mm!'))->toBe(5)->and(PostText::words('鋼材を選ぶ'))->toBe(5)->and(PostText::words(' … '))->toBe(0);
+});
+
+it('refuses a whole answer for its language or for naming an AI service, and reads a source\'s own title in any language', function (): void {
+    $english = 'The right steel makes a part last longer and easier to cut in your workshop, from the first piece to the last.';
+
+    expect(parSection([['kind' => 'paragraph', 'text' => $english]])->problems)->toBe(['The answer is not in the language asked for.'])
+        ->and(parSection([['kind' => 'paragraph', 'text' => PAR_TEXT.' Theo ChatGPT.']])->problems)->toBe(['The answer names an AI service or speaks as an AI: write as the website.'])
+        ->and(parOutlineProblems(['rows' => array_fill(0, 3, parRow(200, with: ['heading' => 'Choosing steel for a part', 'question' => 'Which steel should be chosen?', 'points' => []]))]))->toBe(['The answer is not in the language asked for.'])
+        ->and(parSection([['kind' => 'sources', 'links' => [['title' => $english, 'url' => 'https://example.com']]]], PostExtra::Sources, brief: parBrief([PostExtra::Sources], links: [new PostLink('https://example.com')]))->problems)->toBe([]);
+});

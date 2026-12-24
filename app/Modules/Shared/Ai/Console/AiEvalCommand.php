@@ -6,6 +6,7 @@ namespace App\Modules\Shared\Ai\Console;
 
 use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiTask;
+use App\Modules\Shared\Ai\AnthropicPostWriter;
 use App\Modules\Shared\Ai\AnthropicTextTranslator;
 use App\Modules\Shared\Ai\Content\TranslationRules;
 use App\Modules\Shared\Ai\TranslationContext;
@@ -30,13 +31,17 @@ use Throwable;
  * website's editor sends it (TranslationContext). Each answer is checked by TranslationLint (rules
  * version printed) and a blocked one gets the same single repair call as the website's translator:
  * the table shows the Block issues of the first answers and after repair, and, with `--repeat=N`,
- * how many of the N runs gave the sample's expected label for its navigation page title. P0 knows the translation job only; the results are
+ * how many of the N runs gave the sample's expected label for its navigation page title. The results are
  * printed, not stored (P1 keeps them in `ai_eval_runs`).
+ *
+ * `php artisan ai:eval write_post`: writes a whole post for each brief of made-up companies and prints its
+ * words, tokens, cost and failed steps (WritePostEval), a line per run. It needs the provider's key but not
+ * the job's switch: the job is measured before it is switched on. A post is 5 to 28 provider calls.
  */
 final class AiEvalCommand extends Command
 {
     /** @var string */
-    protected $signature = 'ai:eval {task : the job to evaluate (translate)}
+    protected $signature = 'ai:eval {task : the job to evaluate (translate, write_post)}
         {--model=* : a model to compare (repeatable); default: the job\'s model and bs-ai.eval.models}
         {--repeat=1 : runs of each sample and language (reports how often the navigation page title is the expected label)}
         {--no-repair : skip the repair call, to see the first answers only}
@@ -48,8 +53,11 @@ final class AiEvalCommand extends Command
     public function handle(AiGateway $ai): int
     {
         $task = AiTask::tryFrom(Cast::string($this->argument('task')));
+        if ($task === AiTask::WritePost) {
+            return $this->writePosts();
+        }
         if ($task !== AiTask::Translate) {
-            $this->error('Only the translate job can be evaluated in this version.');
+            $this->error('Only the translate and write_post jobs can be evaluated in this version.');
 
             return self::INVALID;
         }
@@ -72,7 +80,7 @@ final class AiEvalCommand extends Command
         $timeout = max(1, Cast::int(config('bs-ai.translate.timeout'), 20));
         $rows = [];
         $misses = [];
-        foreach ($this->models() as $model) {
+        foreach ($this->models($task) as $model) {
             $all = ['score' => 0.0, 'texts' => 0, 'cost' => 0.0, 'ms' => 0, 'errors' => 0, 'first' => 0, 'after' => 0];
             foreach ($sets as $set) {
                 $titles = $set['context']?->titles() ?? [];
@@ -146,16 +154,49 @@ final class AiEvalCommand extends Command
         return self::SUCCESS;
     }
 
+    /** `ai:eval write_post`. */
+    private function writePosts(): int
+    {
+        if (! AnthropicPostWriter::hasKey()) {
+            $this->error('AI post writing is off: the provider has no key.');
+
+            return self::FAILURE;
+        }
+        $dir = Cast::string($this->option('fixtures'));
+        $dir = $dir !== '' ? $dir : base_path('tests/Fixtures/ai-eval/'.AiTask::WritePost->value);
+        $briefs = WritePostEval::briefs($dir);
+        foreach (array_keys(array_filter($briefs, is_null(...))) as $name) {
+            $this->warn("{$name}: no brief in the file, skipped.");
+        }
+        $briefs = array_filter($briefs);
+        if ($briefs === []) {
+            $this->error("No sample file in {$dir}.");
+
+            return self::FAILURE;
+        }
+        $rows = [];
+        foreach ($this->models(AiTask::WritePost) as $model) {
+            foreach ($briefs as $name => $brief) {
+                for ($run = 0; $run < max(1, Cast::int($this->option('repeat'), 1)); $run++) {
+                    $rows[] = WritePostEval::run((string) $name, $brief, $model, $this->option('no-repair') !== true);
+                }
+            }
+        }
+        $this->table(WritePostEval::HEAD, $rows);
+
+        return self::SUCCESS;
+    }
+
     /**
      * The models compared: the ones named, else the job's own and bs-ai.eval.models, each once.
      *
      * @return list<string>
      */
-    private function models(): array
+    private function models(AiTask $task): array
     {
         $named = array_filter(Cast::strings($this->option('model')), static fn (string $m): bool => trim($m) !== '');
         if ($named === []) {
-            $named = [Cast::string(config('bs-ai.translate.model'), 'claude-haiku-4-5'), ...explode(',', Cast::string(config('bs-ai.eval.models')))];
+            $named = [Cast::string(config("bs-ai.{$task->value}.model")), ...explode(',', Cast::string(config('bs-ai.eval.models')))];
         }
 
         return array_values(array_unique(array_filter(array_map(trim(...), $named), static fn (string $m): bool => $m !== '')));

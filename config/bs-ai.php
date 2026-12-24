@@ -98,6 +98,61 @@ return [
         'units' => (int) env('AI_SEO_UNITS', 45),
     ],
 
+    // «Viết bài bằng AI» (Shared\Ai\AnthropicPostWriter): the outline of a post, each of its rows, then
+    // its titles and excerpt, one step per call. Off until `enabled` is true, key or not. Optional environment
+    // names, each with the default below: AI_WRITE_POST_ENABLED, AI_WRITE_POST_PROVIDER, AI_WRITE_POST_MODEL,
+    // AI_WRITE_POST_TIMEOUT, AI_WRITE_POST_BUDGET, AI_WRITE_POST_REPAIR, AI_WRITE_POST_MAX_TOKENS,
+    // AI_WRITE_POST_CONCURRENT, AI_WRITE_POST_PLATFORM.
+    'write_post' => [
+        'enabled' => (bool) env('AI_WRITE_POST_ENABLED', false),
+        'provider' => env('AI_WRITE_POST_PROVIDER', 'anthropic'),
+        'model' => env('AI_WRITE_POST_MODEL', 'claude-sonnet-5-5'),
+
+        // Seconds one call may take, and a step's call with its one repair call together (a repair needs at
+        // least 20 s left). For a queued job, never a web request: Octane stops a request after 30 s. A
+        // running step holds its slot for `budget` + `timeout` + 25 s at most and its words for `budget` +
+        // `timeout` + 145 s at most (Shared\Ai\AiGateway::lockSeconds, ::holdSeconds): the job's own
+        // timeout has to be longer than the first.
+        'timeout' => (int) env('AI_WRITE_POST_TIMEOUT', 90),
+        'budget' => (int) env('AI_WRITE_POST_BUDGET', 150),
+        'repair' => (bool) env('AI_WRITE_POST_REPAIR', true),
+
+        // The most tokens one answer may take. The longest row is 1,200 words, at most twice that is
+        // accepted, and a Vietnamese word is 2 to 3 tokens; the rest is room for the answer's JSON.
+        'max_tokens' => (int) env('AI_WRITE_POST_MAX_TOKENS', 16000),
+
+        // How many steps may run at once for one website and across the platform. A post's steps follow each
+        // other, so one per website; two for the platform, so one website's long post never stops another's.
+        'concurrent' => (int) env('AI_WRITE_POST_CONCURRENT', 1),
+        'platform' => (int) env('AI_WRITE_POST_PLATFORM', 2),
+
+        // The most characters (and entries) of what is sent (Shared\Ai\Writing\PostBriefLimits). Over a
+        // limit is refused with the field and the number, never shortened.
+        'limits' => [
+            // a topic is one or two sentences; a keyword what someone types into a search box
+            'topic' => 300,
+            'keyword' => 100,
+            'further_keywords' => 10,
+            // about 800 Vietnamese words of notes; a pasted reference about 1,200, some two pages
+            'notes' => 4000,
+            'references' => 3,
+            'reference' => 6000,
+            // more sources than this is a list nobody reads
+            'links' => 10,
+            'link_title' => 200,
+            // the website's name, tagline and short description
+            'about' => 5,
+            'about_line' => 400,
+            // Everything together, less than the most of each. It is sent again with every row, so its cost is
+            // paid up to 14 times in a post.
+            'total' => 16000,
+            // the last paragraph or two of the section before, enough to follow on from
+            'previous' => 1200,
+            // 12 rows of about 650 characters, for the titles and the excerpt
+            'digest' => 8000,
+        ],
+    ],
+
     // AI words one plan brings a month (Asia/Ho_Chi_Minh) when it names no number, and a customer with
     // no plan has (FeatureRegistry `ai.words_monthly`, pooled over the customer's websites: no website
     // override).

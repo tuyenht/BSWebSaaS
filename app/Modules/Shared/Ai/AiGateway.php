@@ -4,7 +4,14 @@ declare(strict_types=1);
 
 namespace App\Modules\Shared\Ai;
 
+use App\Modules\Shared\Ai\Writing\PostBrief;
+use App\Modules\Shared\Ai\Writing\PostOutline;
+use App\Modules\Shared\Ai\Writing\PostWriterException;
+use App\Modules\Shared\Ai\Writing\WrittenFinish;
+use App\Modules\Shared\Ai\Writing\WrittenOutline;
+use App\Modules\Shared\Ai\Writing\WrittenSection;
 use App\Modules\Shared\Contracts\AiUsageBook;
+use App\Modules\Shared\Contracts\PostWriter;
 use App\Modules\Shared\Contracts\SeoSuggester;
 use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Shared\Support\Cast;
@@ -91,14 +98,18 @@ final readonly class AiGateway
     /** SQLSTATEs of a hold that waited too long for another part's (lock_timeout, statement_timeout). */
     private const array BUSY_STATES = ['55P03', '57014'];
 
-    public function __construct(private TextTranslator $translator, private AiUsageBook $book, private SeoSuggester $suggester) {}
+    public function __construct(private TextTranslator $translator, private AiUsageBook $book, private SeoSuggester $suggester, private PostWriter $writer) {}
 
-    /** Whether the job can run on this system (P0: translation and the Google title and description, while their provider has a key). */
+    /**
+     * Whether the job can run on this system (P0: translation and the Google title and description, while
+     * their provider has a key; writing a post, while it is switched on as well).
+     */
     public static function enabled(AiTask $task): bool
     {
         return match ($task) {
             AiTask::Translate => AnthropicTextTranslator::configured(),
             AiTask::SeoPair => AnthropicSeoSuggester::configured(),
+            AiTask::WritePost => AnthropicPostWriter::configured(),
             default => false,
         };
     }
@@ -302,6 +313,38 @@ final readonly class AiGateway
     }
 
     /**
+     * The outline of a post (AiTask::WritePost, Shared\Contracts\PostWriter). A post takes many steps; a
+     * slot's locks and hold last for one (lockSeconds), so each step has a slot of its own. Every
+     * provider call is added to the slot's usage, also when the step throws.
+     *
+     * @throws PostWriterException
+     */
+    public function writeOutline(PostBrief $brief, AiSlot $slot): WrittenOutline
+    {
+        return $this->writer->outline($brief, $slot->usage);
+    }
+
+    /**
+     * One row of a post's outline, written.
+     *
+     * @throws PostWriterException
+     */
+    public function writeSection(PostBrief $brief, PostOutline $outline, int $index, string $endOfPrevious, AiSlot $slot): WrittenSection
+    {
+        return $this->writer->section($brief, $outline, $index, $endOfPrevious, $slot->usage);
+    }
+
+    /**
+     * The titles and the excerpt of a written post.
+     *
+     * @throws PostWriterException
+     */
+    public function finishPost(PostBrief $brief, PostOutline $outline, string $digest, AiSlot $slot): WrittenFinish
+    {
+        return $this->writer->finish($brief, $outline, $digest, $slot->usage);
+    }
+
+    /**
      * The cost in micro-USD of the job's tokens at its model's list prices (config
      * `bs-ai.prices.<model>`, micro-USD per million tokens), rounded up once so a cost is never
      * understated; 0 when the model has no price (reported, so the gap is seen).
@@ -316,6 +359,12 @@ final readonly class AiGateway
      */
     public static function costMicroUsd(AiTask $task, int $input, int $output, int $cacheRead = 0, int $cacheWrite = 0): int
     {
+        return self::modelCostMicroUsd(Cast::string(config("bs-ai.{$task->value}.model")), $input, $output, $cacheRead, $cacheWrite);
+    }
+
+    /** costMicroUsd() for a model by name: `ai:eval` compares models no job is set to. */
+    public static function modelCostMicroUsd(string $model, int $input, int $output, int $cacheRead = 0, int $cacheWrite = 0): int
+    {
         $input = max(0, $input);
         $output = max(0, $output);
         $cacheRead = max(0, $cacheRead);
@@ -323,7 +372,6 @@ final readonly class AiGateway
         if ($input === 0 && $output === 0 && $cacheRead === 0 && $cacheWrite === 0) {
             return 0;
         }
-        $model = Cast::string(config("bs-ai.{$task->value}.model"));
         $price = config('bs-ai.prices.'.$model);
         if (! is_array($price)) {
             report(new RuntimeException("AI model {$model} has no list price (bs-ai.prices): its cost is recorded as 0."));

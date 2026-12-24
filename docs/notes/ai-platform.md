@@ -129,6 +129,23 @@ Mỗi lần gọi đi đúng một đường:
   trong các model đạt, chọn cái rẻ hơn. Model mới có thể chạy thử qua `share_pct` (ví dụ 10%) trước khi lên chính.
 - Gói cao có thể dùng tuyến tốt hơn (ví dụ ảnh chất lượng cao, nhiều phương án) — ghi đè theo `plan_id`.
 
+### 2.5 Viết bài (`WritePost`) — phần lõi đã có, đang tắt
+- **Có trong code**: contract `Shared\Contracts\PostWriter` (bản Anthropic `Shared\Ai\AnthropicPostWriter`; tắt hoặc
+  thiếu khoá thì là `NoPostWriter`), ba bước: `outline` (dàn ý 3–12 mục, tổng số từ lệch tối đa 10%), `section` (một
+  mục, trả về khối có kiểu), `finish` (3 tiêu đề + 1 mô tả ngắn). Mỗi bước là một lần gọi, thêm tối đa một lần sửa.
+  Qua điều phối: `AiGateway::writeOutline` / `writeSection` / `finishPost`. **Chưa có** màn hình, đường dẫn, hàng đợi,
+  bảng, trừ từ.
+- **Bật**: cần cả khoá của nhà cung cấp và `AI_WRITE_POST_ENABLED=true` (`config/bs-ai.php`, `write_post`; giới hạn độ dài
+  từng ô nằm ở `limits`, vượt thì từ chối kèm tên ô và con số, không tự cắt).
+- **Kiểm câu trả lời** (`Shared\Ai\Content\PostAnswerReader`): sai khuôn, có HTML / Markdown / đường dẫn, sai ngôn ngữ,
+  nhắc tên dịch vụ AI, nguồn không phải của khách → sửa một lần rồi báo lỗi, không đưa ra. Con số, giá, năm, tiêu chuẩn,
+  chứng nhận, số điện thoại không có trong dữ liệu của khách (`PostFigures`) → sửa một lần; còn sót thì trả kèm đúng cụm
+  từ ở `toRead` để người đọc lại.
+- **Mỗi bước một slot**: khoá của slot giữ tối đa 265 giây, từ giữ tối đa 385 giây (với `timeout` 90, `budget` 150), nên
+  chạy trong hàng đợi có thời gian chờ dài hơn, không chạy trong một request.
+- **Đo trước khi bật**: `php artisan ai:eval write_post` viết trọn bài cho 10 đề bài của công ty ví dụ
+  (`tests/Fixtures/ai-eval/write_post`), in số từ, token, giá vốn, con số cần đọc lại và bước lỗi; chỉ cần khoá.
+
 ## 3. Giá vốn — ước tính để chọn hướng (tra 06/12; đo thật sau P1)
 
 | Việc | Model hợp lý | Giá vốn ước tính |
