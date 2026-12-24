@@ -13,8 +13,10 @@
     (photo left, title right; the excerpt of news, the tag and the footers are hidden there).
     A card without a photo keeps its frame: the soft brand tint with a picture glyph in it.
     `featured` (news only): the wide first card of a news list, with its "featured" mark.
-    `showCategory` / `showExcerpt` (a block's news card only, ListDisplay::newsCard): false leaves out the category
-    chip or the excerpt. Without both it is the short card of the design: its date, the title and "read more".
+    `showImage` / `showCategory` / `showDate` / `showExcerpt` / `showMore` (a block's cards, ListDisplay::cardParts):
+    false leaves that part out, photo frame and all; a project card of a block draws "view project" only with
+    `showMore`. A news card without category and excerpt is the short card of the design: its date, the title
+    and "read more".
 --}}
 @php
     $sfKind = in_array($kind ?? 'news', ['icon', 'product', 'product-overlay', 'project', 'news', 'job'], true) ? $kind : 'news';
@@ -29,7 +31,10 @@
     $sfFeatured = (bool) ($featured ?? false) && $sfKind === 'news';
     $sfInBlock = $sfKind === 'news' && ! $sfList && ! $sfFeatured;
     $sfNoChip = $sfInBlock && ! ($showCategory ?? true);
-    $sfNoExcerpt = $sfInBlock && ! ($showExcerpt ?? true);
+    $sfNoExcerpt = ! $sfList && ! ($showExcerpt ?? true);
+    $sfNoImage = ! ($showImage ?? true);
+    $sfDate = ($showDate ?? true) ? (string) ($card['date'] ?? '') : '';
+    $sfMore = $showMore ?? null;
     $sfClass = 'sf-card sf-card--'.$sfKind
         .($sfList ? ' sf-card--list' : '')
         .($sfFeatured ? ' sf-card--featured' : ($sfList && in_array($sfKind, ['news', 'project'], true) ? ' sf-card--row' : ''));
@@ -49,10 +54,10 @@
     @include('theme::partials.icon', ['name' => $card['icon'], 'stroke' => 1.5, 'wrap' => 'sf-card__icon'])
 @endif
     <{{ $sfLevel }} class="sf-card__title">@if ($sfUrl !== null)<a class="sf-card__link" href="{{ $sfUrl }}"@if ($sfLink['blank'] ?? false) target="_blank" rel="noopener"@elseif ($sfLink['download'] ?? false) download=""@endif>{{ $sfTitle }}@if ($sfLink['blank'] ?? false)<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>@else{{ $sfTitle }}@endif</{{ $sfLevel }}>
-@if ($sfExcerpt !== '')
+@if ($sfExcerpt !== '' && ! $sfNoExcerpt)
     <p class="sf-card__text">{{ $sfExcerpt }}</p>
 @endif
-@if ($sfUrl !== null)
+@if ($sfUrl !== null && ($sfMore ?? true))
     <span class="sf-card__more" aria-hidden="true">{{ $linkLabel ?? __('storefront.view_detail') }} <span class="sf-card__arrow">→</span></span>
 @endif
 @elseif ($sfKind === 'job')
@@ -96,6 +101,7 @@
         </div>
     </div>
 @else
+@if (! $sfNoImage)
     <div class="{{ $sfFrameClass }}">
 @if ($sfNoPhoto)
         <span class="sf-card__nophoto" aria-hidden="true">@include('theme::partials.sf-icon', ['name' => 'image', 'size' => 32, 'stroke' => 1.5])</span>
@@ -108,13 +114,14 @@
 @endif
 @endif
     </div>
+@endif
     <div class="sf-card__body">
-@if ($sfKind === 'news' && (($sfLabel !== '' && ! $sfNoChip) || ($card['date'] ?? '') !== ''))
+@if ($sfKind === 'news' && (($sfLabel !== '' && ! $sfNoChip) || $sfDate !== ''))
         <div class="sf-card__meta{{ $sfNoChip ? ' sf-card__meta--plain' : '' }}">
 @if ($sfLabel !== '' && ! $sfNoChip)
             <span class="sf-card__chip">{{ $sfLabel }}</span>
 @endif
-@if (($card['date'] ?? '') !== '')
+@if ($sfDate !== '')
             <time class="sf-card__date" datetime="{{ $card['datetime'] ?? '' }}">{{ $card['date'] }}</time>
 @endif
 @if ($sfFeatured)
@@ -131,9 +138,9 @@
 @if ($sfKind !== 'product' && $sfExcerpt !== '' && ! $sfNoExcerpt)
         <p class="sf-card__text{{ $sfList && $sfKind === 'news' ? ' sf-card__row-hide' : '' }}">{{ $sfExcerpt }}</p>
 @endif
-@if ($sfKind === 'news' && $sfUrl !== null)
+@if ($sfKind === 'news' && $sfUrl !== null && ($sfMore ?? true))
         <span class="sf-card__more{{ $sfList ? ' sf-card__row-hide' : '' }}" aria-hidden="true">{{ __($sfFeatured ? 'storefront.read_article' : 'storefront.read_more') }} <span class="sf-card__arrow">→</span></span>
-@elseif ($sfList && $sfKind === 'project' && $sfUrl !== null)
+@elseif (($sfList || $sfMore === true) && $sfKind === 'project' && $sfUrl !== null)
         <span class="sf-card__more sf-card__row-hide" aria-hidden="true">{{ __('storefront.view_project') }} <span class="sf-card__arrow">→</span></span>
 @elseif ($sfList && $sfKind === 'product' && $sfUrl !== null)
         <span class="sf-card__foot" aria-hidden="true"><span class="sf-card__more">{{ __('storefront.product_details') }} <span class="sf-card__arrow">→</span></span></span>
