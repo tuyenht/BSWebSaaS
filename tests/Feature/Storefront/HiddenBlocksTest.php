@@ -80,7 +80,9 @@ it('leaves a hidden block out of a page, in the page, its description and its re
     ]));
 
     $html = hbsGet('/gioi-thieu');
-    expect($html)->toContain('Xưởng cơ khí chính xác từ năm 2010.')->not->toContain(HBS_SECRET)->not->toContain('data-pb-')->not->toContain('disabled');
+    expect($html)->toContain('Xưởng cơ khí chính xác từ năm 2010.')->not->toContain(HBS_SECRET)->not->toContain('data-pb-');
+    // the stored mark itself is not printed (the cookie notice around the page has a disabled switch of its own)
+    expect(preg_match('~<main\b.*</main>~s', $html, $main))->toBe(1)->and($main[0])->not->toContain('disabled');
     preg_match('/<meta name="description" content="([^"]*)"/', $html, $description);
     expect($description[1] ?? '')->toContain('Xưởng cơ khí');
 
@@ -117,15 +119,15 @@ it('chooses the first heading and the picture that loads first among the blocks 
     app(Tenancy::class)->enter($site, function (): void {
         $a = StorefrontCards::media('anh-an');
         $b = StorefrontCards::media('anh-hien');
-        $hero = static fn (string $heading, int $photo): array => ['type' => 'hero', 'props' => ['heading' => $heading, 'image_url' => $photo]];
-        StorefrontCards::page('/dau-trang', 'Đầu trang', [$hero(HBS_SECRET, $a->id) + ['disabled' => true], $hero('Tiêu đề khách thấy', $b->id)]);
-        StorefrontCards::page('/khong-an', 'Đầu trang', [$hero('Tiêu đề khách thấy', $b->id)]);
+        $band = static fn (string $title, int $photo): array => ['type' => 'page_header', 'props' => ['title' => $title, 'image_url' => $photo]];
+        StorefrontCards::page('/dau-trang', 'Đầu trang', [$band(HBS_SECRET, $a->id) + ['disabled' => true], $band('Tiêu đề khách thấy', $b->id)]);
+        StorefrontCards::page('/khong-an', 'Đầu trang', [$band('Tiêu đề khách thấy', $b->id)]);
     });
     $body = static fn (string $html): string => preg_match('~<main\b.*</main>~s', $html, $m) === 1 ? (string) preg_replace('~/_view/[0-9A-Z]{26}~', '', $m[0]) : '';
 
     $html = hbsGet('/dau-trang');
     expect(substr_count($html, '<h1'))->toBe(1)
-        ->and($html)->toMatch('~<h1[^>]*>\s*Tiêu đề khách thấy~u')
+        ->and($html)->toMatch('~<h1[^>]*>\s*Tiêu đề khách thấy~u')->toContain('fetchpriority="high"')
         ->not->toContain('anh-an')
         // the page is exactly the page without the hidden block
         ->and($body($html))->toBe($body(hbsGet('/khong-an')));
@@ -247,7 +249,7 @@ it('names no page for a form only a hidden block holds, on a save, for a new for
     $site = StorefrontCards::site();
     $form = static fn (string $key): Form => Form::query()->create(['key' => $key, 'name' => ['vi' => 'Biểu mẫu '.$key], 'status' => 'active']);
     $block = static fn (string $key, bool $hidden): array => ['type' => 'form', 'props' => ['form_key' => $key]] + ($hidden ? ['disabled' => true] : []);
-    $rows = static fn (): array => DB::table('form_placements as p')->join('forms as f', 'f.id', '=', 'p.form_id')->orderBy('f.key')->pluck('f.key')->all();
+    $rows = static fn (): array => DB::table('form_placements as p')->join('forms as f', 'f.id', '=', 'p.form_id')->where('f.key', '<>', Form::SYSTEM_KEY)->orderBy('f.key')->pluck('f.key')->all(); // the contact page every site is made with shows the system form
 
     $page = app(Tenancy::class)->enter($site, function () use ($form, $block, $rows): Entry {
         $form('bao-gia');
