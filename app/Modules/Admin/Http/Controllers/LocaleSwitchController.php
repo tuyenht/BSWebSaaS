@@ -45,19 +45,21 @@ final class LocaleSwitchController
 
     /**
      * Back to the page the switcher was on. This address can also be where a sign-in returns to (the
-     * session had ended when it was opened): the page before is then a sign-in page, or the step
-     * of a Google or Facebook sign-in that works once, which has nothing left for a signed-in member, so they go to the first page of the admin. The page before is
-     * never this address itself, which would send the browser round in circles.
+     * session had ended when it was opened): the page before is then a sign-in page, or the step of a
+     * Google or Facebook sign-in that works once, which has nothing left for a signed-in member, so
+     * they go to the first page of the admin. The page before is never this address itself, which would
+     * send the browser round in circles, nor a page of another host, whoever asks.
      */
     private function back(Request $request): RedirectResponse
     {
         $fallback = Auth::check() ? AdminErrorPages::home() : AdminPlane::route('login');
         $previous = parse_url(url()->previous($fallback));
         $path = is_array($previous) ? ($previous['path'] ?? '/') : '';
+        $host = is_array($previous) ? ($previous['host'] ?? '') : '';
 
-        if (trim($path, '/') === $request->path()
+        if (strcasecmp($host, $request->getHost()) !== 0 || trim($path, '/') === $request->path()
             || (Auth::check() && (str_contains($path, '/oauth/')
-                || AdminErrorPages::safeReturnPath($request, $path, $previous['host'] ?? '') === null))) {
+                || AdminErrorPages::safeReturnPath($request, $path, $host) === null))) {
             return redirect()->to($fallback);
         }
 

@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Listeners\TellSiteAboutDomain;
 use App\Modules\Admin\Livewire\ForgotPassword;
 use App\Modules\Admin\Notifications\DomainHelpRequestNotification;
 use App\Modules\Admin\Notifications\DomainNoticeNotification;
@@ -11,6 +12,7 @@ use App\Modules\Admin\Support\AccountPasskeys;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Events\DomainNeedsAttention;
 use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Contracts\Translation\HasLocalePreference;
 use Illuminate\Mail\Events\MessageSending;
@@ -119,6 +121,28 @@ it('tells each manager about a domain in their own language', function (): void 
         Notification::assertSentTo($english, DomainNoticeNotification::class, fn ($n, $channels, $to, ?string $locale): bool => $locale === 'en');
     });
 });
+
+it('sends each manager of a website’s domain a mail in their own language, from a worker that is on no website', function (string $site): void {
+    mrlSiteLanguage($site);
+    [$plain, $japanese] = User::factory()->count(2)->create()->all();
+    UserPreferences::set($japanese, ['locale'], 'ja');
+    app(Tenancy::class)->enter(1, function () use ($plain, $japanese): void {
+        grantRole($plain, 'mrl-domains', ['domains.manage']);
+        grantRole($japanese, 'mrl-domains', ['domains.manage']);
+    });
+    $sent = [];
+    Event::listen(MessageSending::class, function (MessageSending $event) use (&$sent): void {
+        $sent[$event->message->getTo()[0]->getAddress()] = (string) $event->message->getSubject();
+    });
+    app()->setLocale('zh');
+
+    app(TellSiteAboutDomain::class)->handle(new DomainNeedsAttention(1, 'lost', ['shop.test']));
+
+    $subject = static fn (string $code): string => __('notifications.mail.domain_lost_subject', ['domains' => 'shop.test'], $code);
+    expect($sent)->toEqualCanonicalizing([$plain->email => $subject($site), $japanese->email => $subject('ja')])
+        ->and($sent[$plain->email])->toBe($subject($site))
+        ->and(app()->getLocale())->toBe('zh');
+})->with(['vi', 'en']);
 
 it('writes a request for help in the support team’s language, not the worker’s', function (Closure $notice, string $key): void {
     $subjects = mrlSubjects(fn () => Notification::route('mail', 'support@platform.test')->notify($notice()));

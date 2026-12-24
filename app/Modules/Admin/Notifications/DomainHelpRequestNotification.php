@@ -37,7 +37,7 @@ final class DomainHelpRequestNotification extends Notification implements Should
         public readonly array $records,
     ) {
         // read by the support team, not by the member who asked
-        $this->locale = Cast::string(config('monitoring.locale')) ?: 'vi';
+        $this->locale = Cast::string(config('monitoring.locale')) ?: Cast::string(config('app.fallback_locale'));
     }
 
     /** Sent with no website: nothing is logged (recordMailFailure() needs one). */

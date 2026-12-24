@@ -77,8 +77,8 @@ class User extends Authenticatable implements HasLocalePreference, MustVerifyEma
 
     /**
      * The language a notice to this person is written in when its sender names none: the one they
-     * picked (the top bar's switcher, «Tài khoản của tôi»), else the website's default ('vi' with no website), as their own admin opens
-     * (SetLocale). A mail is written by a worker, whose own language says nothing about its reader.
+     * picked (the top bar's switcher, «Tài khoản của tôi»), else the website's default ('vi' with no
+     * website), as their own admin opens (SetLocale). A mail is written by a worker, whose own language says nothing about its reader.
      * A notice about what the person just did themselves names the language on their screen instead.
      */
     public function preferredLocale(): ?string

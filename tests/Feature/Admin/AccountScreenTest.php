@@ -513,6 +513,18 @@ it('keeps a guest on the sign-in page the language was picked on', function (): 
         ->assertRedirect('http://a.test/admin/login')->assertSessionHas('locale', 'ja');
 });
 
+it('never returns to a page of another host, a guest or a member', function (bool $member, string $home): void {
+    if ($member) {
+        $this->actingAs(accountMember());
+    }
+
+    $this->get('http://a.test/admin/locale?set=ja', ['Referer' => 'http://elsewhere.example/admin/posts'])
+        ->assertRedirect($home)->assertSessionHas('locale', 'ja');
+})->with([
+    'a guest' => [false, 'http://a.test/admin/login'],
+    'a member' => [true, 'http://a.test/admin'],
+]);
+
 it('changes this session only when the language address is opened without the admin\'s own link', function (): void {
     // A plain GET can be fired from another site (an <img>), so it must not write the account.
     $user = accountMember(attributes: ['preferences' => ['locale' => 'en']]);
