@@ -11,6 +11,7 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Rendering\LayoutSlots;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\Log;
@@ -37,12 +38,17 @@ use Illuminate\Support\Facades\Log;
  * out, with a warning in the log); and a shared block's link anchor that the page already uses (its
  * own blocks', or the same block placed earlier) is left off (an id is never printed twice).
  *
+ * A block hidden from visitors (HiddenBlocks) is left out before anything is read or counted: in the
+ * page's own list, in a slot and inside a shared block; a hidden reference costs no query.
+ *
  * In the page builder's preview frame (BuilderPreview) every block of the body carries its place in
  * the editor's list (BuilderPreview::INDEX), the blocks a shared block brings carry the place of the
  * reference, and a reference that shows nothing leaves an empty mark there (BuilderPreview::EMPTY_TYPE,
  * «draft» or «gone»: one more query, only in that frame and only when such a reference is placed;
  * «hidden»: published, but none of its blocks may stand there, no query), so
- * the frame can point at every block the editor lists. A visitor's page never carries any of it.
+ * the frame can point at every block the editor lists. There alone the body's own hidden blocks stay,
+ * still marked as hidden (the blocks a hidden reference brings carry the mark too), counting for nothing
+ * else on the page. A visitor's page never carries any of it.
  */
 final class ReusableBlockExpander
 {
@@ -62,8 +68,17 @@ final class ReusableBlockExpander
      */
     public function expand(array $body, array $slots, string $locale): array
     {
-        $own = is_array($body['blocks'] ?? null) ? array_values($body['blocks']) : [];
         $marks = BuilderPreview::on() && array_key_exists('blocks', $body);
+        if (! $marks) {
+            $body = HiddenBlocks::body($body);
+        }
+        foreach ($slots as $slot => $list) {
+            if (HiddenBlocks::any($list)) {
+                $slots[$slot] = HiddenBlocks::visible($list);
+            }
+        }
+        $slots = array_filter($slots, static fn (array $list): bool => $list !== []);
+        $own = is_array($body['blocks'] ?? null) ? array_values($body['blocks']) : [];
         $ulids = BlockReference::ulids($own);
         foreach ($slots as $slot => $list) {
             if (LayoutSlots::accepts($slot, BlockReference::TYPE)) {
@@ -73,7 +88,7 @@ final class ReusableBlockExpander
         if ($ulids === [] && ! $this->holdsReference($own, $slots)) {
             if ($marks) {
                 // no reference anywhere: nothing is put in, only the body's places are marked
-                $none = ['count' => 0, 'anchors' => [], 'dropped' => 0];
+                $none = ['count' => 0, 'anchors' => [], 'dropped' => 0, 'hidden' => 0];
                 $body['blocks'] = $this->replace($own, [], null, $none, true);
             }
 
@@ -82,11 +97,12 @@ final class ReusableBlockExpander
         $found = $this->load(array_values(array_unique($ulids)), $locale);
 
         // The page's own blocks count first, so a shared block's blocks take only what room is left.
-        $ownCount = self::ownBlocks($own);
+        $shownOwn = HiddenBlocks::visible($own);
+        $ownCount = self::ownBlocks($shownOwn);
         foreach ($slots as $list) {
             $ownCount += self::ownBlocks($list);
         }
-        $state = ['count' => $ownCount, 'anchors' => self::anchors([$own, ...array_values($slots)]), 'dropped' => 0];
+        $state = ['count' => $ownCount, 'anchors' => self::anchors([$shownOwn, ...array_values($slots)]), 'dropped' => 0, 'hidden' => 0];
         if (array_key_exists('blocks', $body)) {
             $body['blocks'] = $this->replace($own, $found, null, $state, $marks);
         }
@@ -157,7 +173,7 @@ final class ReusableBlockExpander
      *
      * @param  array<array-key, mixed>  $blocks
      * @param  array<string, list<array<array-key, mixed>>|null>  $found
-     * @param  array{count: int, anchors: array<string, true>, dropped: int}  $state
+     * @param  array{count: int, anchors: array<string, true>, dropped: int, hidden: int}  $state  `hidden`: the blocks hidden references brought (the frame only)
      * @return list<array<array-key, mixed>>
      */
     private function replace(array $blocks, array $found, ?string $slot, array &$state, bool $marks = false): array
@@ -181,12 +197,13 @@ final class ReusableBlockExpander
             $inner = $takesReferences && $ulid !== null ? ($found[$ulid] ?? null) : null;
             if ($inner === null) {
                 if ($marks) {
-                    $out[] = ['type' => BuilderPreview::EMPTY_TYPE, 'props' => [], BuilderPreview::INDEX => $place, 'state' => $ulid !== null && isset($drafts[$ulid]) ? 'draft' : 'gone'];
+                    $out[] = ['type' => BuilderPreview::EMPTY_TYPE, 'props' => [], BuilderPreview::INDEX => $place, 'state' => $ulid !== null && isset($drafts[$ulid]) ? 'draft' : 'gone'] + HiddenBlocks::keyOf($block);
                 }
 
                 continue;
             }
             $shown = 0;
+            $hidden = HiddenBlocks::is($block);
             foreach ($inner as $one) {
                 $type = $one['type'] ?? null;
                 if (! is_string($type) || $type === BlockReference::TYPE) {
@@ -196,6 +213,18 @@ final class ReusableBlockExpander
                     ? $this->registry->has($type) && $this->registry->slotOnly($type)
                     : ! LayoutSlots::accepts($slot, $type);
                 if ($refused) {
+                    continue;
+                }
+                if ($hidden) {
+                    // drawn in the frame only: it takes no room and no anchor from what visitors get
+                    if ($state['hidden'] < BlockReference::PAGE_MAX) {
+                        $props = is_array($one['props'] ?? null) ? $one['props'] : [];
+                        unset($props['anchor_id']);
+                        $out[] = ['props' => $props] + $one + [HiddenBlocks::KEY => true, BuilderPreview::INDEX => $place];
+                        $state['hidden']++;
+                        $shown++;
+                    }
+
                     continue;
                 }
                 if ($state['count'] >= BlockReference::PAGE_MAX) {
@@ -221,7 +250,7 @@ final class ReusableBlockExpander
             // a published shared block none of whose blocks may stand here (only slot types, or the
             // page already holds the most blocks it may) still leaves its mark in the frame
             if ($marks && $shown === 0) {
-                $out[] = ['type' => BuilderPreview::EMPTY_TYPE, 'props' => [], BuilderPreview::INDEX => $place, 'state' => 'hidden'];
+                $out[] = ['type' => BuilderPreview::EMPTY_TYPE, 'props' => [], BuilderPreview::INDEX => $place, 'state' => 'hidden'] + HiddenBlocks::keyOf($block);
             }
         }
 
@@ -300,7 +329,7 @@ final class ReusableBlockExpander
             $bodies = [];
             foreach ($rows as $row) {
                 $decoded = is_string($row->body ?? null) ? json_decode($row->body, true) : null;
-                $blocks = is_array($decoded) && is_array($decoded['blocks'] ?? null) ? array_values(array_filter($decoded['blocks'], 'is_array')) : [];
+                $blocks = is_array($decoded) && is_array($decoded['blocks'] ?? null) ? array_values(array_filter(HiddenBlocks::visible($decoded['blocks']), 'is_array')) : [];
                 $bodies[Cast::string($row->ulid)][Cast::string($row->locale)] = $blocks;
             }
             foreach ($missing as $ulid) {

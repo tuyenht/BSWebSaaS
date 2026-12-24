@@ -217,7 +217,7 @@ describe('saving', function (): void {
         app()->setLocale('vi');
         expect(__('entries.err_block_button_page_missing'))->toStartWith('Một')->toEndWith('nút.')
             ->and(__('entries.btn_kind_page'))->toBe('Mở trang trong website')
-            ->and(__('entries.btn_err_url_unsafe'))->toStartWith('Liên kết')
+            ->and(__('entries.btn_err_url_unsafe'))->toStartWith('Địa chỉ này')
             ->and(__('entries.btn_url_new_tab'))->toBe('Mở ở thẻ mới')
             ->and(__('entries.btn_err_file_gone'))->toStartWith('Tệp')->toEndWith('khác.');
     });
