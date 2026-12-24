@@ -1508,7 +1508,7 @@
     "admin.em_info_mailbox": "用您自己的邮箱登录一次，网站的邮件将直接从该邮箱发出，发送权限会自动续期。目前网站需要在服务商处创建自己的应用 — 请按下方框内的指南操作。",
     "admin.em_info_other_t": "其他邮件服务商",
     "admin.em_info_other": "需要大量发送且仍要进入收件箱时，请使用专门的邮件服务。",
-    "admin.em_info_accounts": "邀请和与登录账号有关的邮件仍从共用邮箱发出。",
+    "admin.em_info_accounts": "邀请和与登录账号有关的邮件仍从共享邮箱发出。",
     "admin.em_prov_title": "选择服务",
     "admin.em_rl_sendgrid": "SendGrid",
     "admin.em_rl_postmark": "Postmark",
