@@ -15,7 +15,7 @@ use App\Modules\Theme\Components\ListDisplay;
  */
 final class ListCount
 {
-    /** @param  array<array-key, mixed>  $props */
+    /** @param  array<string, mixed>  $props */
     public static function of(string $type, array $props, string $locale): int
     {
         return match ($type) {

@@ -193,10 +193,10 @@ final readonly class EntryGridComponent implements Component
             return 0;
         }
 
-        return $this->posts($category->taxonomy_id)
+        return count($this->posts($category->taxonomy_id)
             ->limit(SectionProps::clampInt($props, 'limit', ListDisplay::LIMIT_MIN, ListDisplay::LIMIT_MAX, 6))
             ->pluck('entries.id')
-            ->count();
+            ->all());
     }
 
     /**
