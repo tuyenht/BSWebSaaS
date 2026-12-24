@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support;
 
 use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
 
 /**
@@ -12,8 +13,9 @@ use App\Modules\Shared\Support\Cast;
  * the second one. Kept in the session, never signed in yet.
  *
  * It holds for `auth.second_step_timeout` seconds from the first step (using the page does not
- * lengthen it), on the host it was made on, and while the password is the one it was made under. Every
- * way of the second step asks member() before it counts a try, mails a code or burns one, so a step
+ * lengthen it), on the host it was made on, and while the password is the one it was made under. On a
+ * website's host it also ends when the person joins the platform's staff meanwhile: staff sign in on the
+ * console only. Every way of the second step asks member() before it counts a try, mails a code or burns one, so a step
  * that has ended touches nothing of the account: the member signs in again, and the sign-in page says so.
  */
 final class PassedFirstStep
@@ -48,7 +50,8 @@ final class PassedFirstStep
         $user = ($step['host'] ?? null) === request()->getHost() && $age < Cast::int(config('auth.second_step_timeout', 900))
             ? User::find(Cast::int($step['user_id'] ?? null))
             : null;
-        if (! $user instanceof User || ! hash_equals(SignedInDevices::fingerprint($user), Cast::string($step['password'] ?? null))) {
+        if (! $user instanceof User || ! hash_equals(SignedInDevices::fingerprint($user), Cast::string($step['password'] ?? null))
+            || (! AdminPlane::isPlatform() && app(PlatformAccess::class)->isOperator($user))) {
             self::stop();
 
             return null;
